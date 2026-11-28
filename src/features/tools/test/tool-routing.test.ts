@@ -308,13 +308,14 @@ test("the shared tools run only the mise the office pins, by its real path; anot
 
     try {
       expect(officeMise(config)).toEqual({ path: copy, version: defaultPins.mise.version });
+      write(join(office, "office.yaml"), yaml.replace("minimum_release_age: 3d\n", "minimum_release_age: 3d\ntools:\n  mise: 2026.11.99\n"));
+      expect(() => officeMise(loadOffice(office))).toThrow(`${copy} reports ${defaultPins.mise.version}`);
     } finally {
       if (xdg === undefined) delete process.env.XDG_DATA_HOME;
       else process.env.XDG_DATA_HOME = xdg;
     }
 
-    // The office pins a version: that one, and nothing else, is accepted.
-    write(join(office, "office.yaml"), yaml.replace("minimum_release_age: 3d\n", "minimum_release_age: 3d\ntools:\n  mise: 2026.11.99\n"));
+    // With no managed install, the version on PATH can serve the pin.
     expect(officeMise(loadOffice(office))).toEqual({ path: join(fake, "mise"), version: "2026.11.99" });
   } finally {
     delete process.env.FAKE_MISE_VERSION;

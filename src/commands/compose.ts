@@ -28,11 +28,10 @@ import { displayLines } from "../report/reporter.ts";
 import { type Gathered, gatherPackages, problemLines } from "../gather.ts";
 import { runPackageHooks } from "../lifecycle-inputs.ts";
 import { type Office, OfficeError, readEnvFile } from "../office.ts";
-import { hostLayout, hostWrappers } from "../features/tools/sfw.ts";
 import { markServerStopped, planServer, serverIncumbent, startServer } from "../features/opencode/host-server.ts";
 import { claim } from "../features/machine/record.ts";
 import { globalConfD } from "../features/mise-integration/machine-files.ts";
-import { installSfw } from "../features/tools/firewall.ts";
+import { installSfw, miseInstallCommand } from "../features/tools/firewall.ts";
 import { removeUnwantedServer, requireServerConsent, stopRecordedServer, writeServerUnit } from "../features/opencode/server-units.ts";
 import { machineFiles } from "../features/mise-integration/delivery.ts";
 import { appliedSpawns, packageComposeFile, serviceFiles, serviceSettings, type UpgradedServices } from "../features/compose/services.ts";
@@ -197,16 +196,6 @@ function removeExecutorFiles(office: Office): void {
 }
 
 /**
- * The mise that installs the office's tools: the wrapper that runs installs through Socket Firewall
- * when the office wrote it and sfw is installed, else the host's mise.
- */
-export function installingMise(office: Office): string {
-  const wrapper = join(hostWrappers(), "mise");
-
-  return office.socketFirewall && claim(office).kind === "ours" && existsSync(wrapper) && existsSync(hostLayout("").sfw) ? wrapper : hostTool("mise");
-}
-
-/**
  * Runs `mise install` in `dir`, through sfw where it applies, its output to the running stage; as
  * in the container, a failure must not keep the office from starting, so it is a warning with
  * mise's last lines.
@@ -217,7 +206,9 @@ async function miseInstall(office: Office, dir: string, trust: string[] = []): P
   try {
     for (const config of trust) await streamChecked(hostTool("mise"), ["trust", "--quiet", config]);
 
-    await streamChecked(installingMise(office), ["install", "--quiet"], { cwd: dir });
+    const { command, prefix, env } = miseInstallCommand(office, hostTool("mise"));
+
+    await streamChecked(command, [...prefix, "install", "--quiet"], { cwd: dir, env });
   } catch (error) {
     const lines = error instanceof CommandFailed ? displayLines(`${error.result.stdout}\n${error.result.stderr}`).slice(-5) : [String(error)];
 

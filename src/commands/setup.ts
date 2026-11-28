@@ -22,7 +22,7 @@ import { decrypt, encrypt, initializeIdentity, prepareSecrets, requireTool } fro
 import { configureStartup, interactiveShell } from "../features/machine/shell-startup.ts";
 import { offerRestart, systemStep, verifySystems } from "../features/mise-integration/system-setup.ts";
 import { check } from "./check/run.ts";
-import { installingMise, startExecutor, up } from "./compose.ts";
+import { startExecutor, up } from "./compose.ts";
 import { ports } from "../lib/ports.ts";
 import { bootstrapExecutor } from "./executor.ts";
 import { summarize, sync } from "./sync.ts";
@@ -65,7 +65,7 @@ export async function setup(initial: Office, options: SetupOptions, reporter: Re
   requireTool("git");
 
   stage.detail("checking the office's tools");
-  await onboardHostTools(office, options.installDeps === true, ask, { installer: () => installingMise(office) });
+  await onboardHostTools(office, options.installDeps === true, ask);
   stage.done("docker, git and the office's tools");
 
   // Secrets: the age identity and the Executor owner secret.

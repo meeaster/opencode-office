@@ -25,12 +25,13 @@ import { type Office, OfficeError } from "../../office.ts";
 import { floors } from "../../../packages/office/floors.ts";
 import { packagesFile, packagesPath } from "../mise-integration/delivery.ts";
 import { newestRelease, type Candidate } from "./releases.ts";
-import { hostToolsRoot, installMise, type InstalledTool, reported, requireHostPlatform } from "./mise-bootstrap.ts";
+import { hostToolsRoot, installMise, type InstalledTool, miseExecutable, reported, requireHostPlatform } from "./mise-bootstrap.ts";
 import { appliedExecutable } from "./applied.ts";
 import { check } from "../../parse.ts";
 import { compareVersions } from "../../versions.ts";
 import { currentReporter, progress, say, stream, warn } from "../../report/index.ts";
 import { displayLines } from "../../report/reporter.ts";
+import { miseInstallCommand } from "./firewall.ts";
 
 /** A command the office CLI runs that comes from the office package's tools. */
 export type OfficeCommand = "sops" | "age" | "age-keygen" | "gh" | "pre-commit";
@@ -67,16 +68,10 @@ export function ghLink(): string {
   return join(hostToolsRoot(), "bin/gh");
 }
 
-/** The newest of the mise on PATH and the private one in host-tools; PATH wins ties. */
 export function installedTool(tool: "mise"): InstalledTool | undefined {
-  const external = reported(tool, tool);
-  const managed = reported(tool, join(hostToolsRoot(), "bin", tool));
+  const path = miseExecutable();
 
-  if (external === undefined) return managed;
-
-  if (managed === undefined) return external;
-
-  return compareVersions(managed.version, external.version) > 0 ? managed : external;
+  return path === undefined ? undefined : reported(tool, path);
 }
 
 /** mise, on PATH or the private copy: the one program office installs for itself. */
@@ -233,8 +228,7 @@ function describe(tool: string, installed: InstalledTool | undefined, version: s
 }
 
 type OnboardOptions = {
-  /** The mise that installs the office's tools: the Socket Firewall wrapper where it applies, else mise itself. */
-  installer?: () => string;
+  installer?: (mise: string, env: NodeJS.ProcessEnv) => ReturnType<typeof miseInstallCommand>;
   lookupMise?: () => Promise<Candidate | undefined>;
 };
 
@@ -251,7 +245,7 @@ export async function onboardHostTools(
   office: Office,
   installDeps: boolean,
   confirm: ((text: string) => Promise<string>) | undefined,
-  { installer = () => hostTool("mise"), lookupMise = async () => (await newestRelease("mise", "3d")).chosen }: OnboardOptions = {},
+  { installer = (mise, env) => miseInstallCommand(office, mise, env), lookupMise = async () => (await newestRelease("mise", "3d")).chosen }: OnboardOptions = {},
 ): Promise<void> {
   const wanted = wantedVersions(office);
   const names = Object.entries(wanted).map(([tool, version]) => `${tool} ${version}`).join(", ");
@@ -326,7 +320,8 @@ export async function onboardHostTools(
     progress(`installing ${proposals.map((proposal) => `${proposal.tool} ${proposal.version}`).join(", ")} with mise`);
 
     // Checked command by command below; a required one missing fails setup.
-    const result = await stream(installer(), ["install", ...proposals.map((proposal) => `${proposal.tool}@${proposal.version}`)], { cwd: "/", timeout: 600_000, env: miseEnvironment() });
+    const { command, prefix, env } = installer(mise.path, miseEnvironment());
+    const result = await stream(command, [...prefix, "install", ...proposals.map((proposal) => `${proposal.tool}@${proposal.version}`)], { cwd: "/", timeout: 600_000, env });
 
     if (result.status !== 0) said = displayLines(`${result.stdout}\n${result.stderr}`).slice(-5);
   }

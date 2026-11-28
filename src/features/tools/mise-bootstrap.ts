@@ -1,22 +1,76 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { accessSync, closeSync, constants, mkdirSync, mkdtempSync, openSync, readSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 
 import { fetchBytes } from "../../lib/download.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { OfficeError } from "../../office.ts";
+import { home, miseShims, xdgHome } from "../machine/paths.ts";
 import type { Candidate } from "./releases.ts";
+import { hostWrappers } from "./sfw.ts";
 
 export type InstalledTool = { path: string; version: string };
 
 export function hostToolsRoot(): string {
-  return join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local/share"), "office/host-tools");
+  return join(xdgHome("DATA"), "office/host-tools");
+}
+
+function isNative(path: string): boolean {
+  let fd;
+
+  try {
+    fd = openSync(path, "r");
+    const head = Buffer.alloc(2);
+
+    return readSync(fd, head, 0, 2, 0) === 2 && head.toString("latin1") !== "#!";
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+export function managedMisePath(): string {
+  return join(hostToolsRoot(), "bin/mise");
+}
+
+function executable(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK);
+
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export function miseExecutable(): string | undefined {
+  const managed = managedMisePath();
+
+  if (executable(managed)) return managed;
+  const skip = [resolve(hostWrappers()), miseShims()];
+  const pathDirs = (process.env.PATH ?? "").split(":").filter(entry => isAbsolute(entry)).map(entry => resolve(entry)).sort();
+  const dirs = new Set([join(home(), ".local/bin"), "/usr/local/bin", "/usr/bin", "/bin", ...pathDirs]);
+  let script;
+
+  for (const dir of dirs) {
+    if (skip.includes(dir)) continue;
+    const path = join(dir, "mise");
+
+    if (!executable(path)) continue;
+
+    if (isNative(path)) return path;
+
+    if (script === undefined && reported("mise", path) !== undefined) script = path;
+  }
+
+  return script;
 }
 
 export function reported(tool: string, path: string): InstalledTool | undefined {
   try {
-    const text = execFileSync(path, ["--version"], { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "pipe"] });
+    const env = tool === "mise" ? { ...process.env, MISE_NO_CONFIG: "1" } : process.env;
+    const text = execFileSync(path, ["--version"], { env, encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "pipe"] });
     const version = (tool === "mise" ? /^(\d+\.\d+\.\d+(?:-[\w.-]+)?)/ : /(?:^|\s)v?(\d+\.\d+\.\d+(?:-[\w.-]+)?)/).exec(text)?.[1];
 
     if (version !== undefined) return { path, version };

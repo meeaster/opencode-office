@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -11,6 +11,8 @@ import { loadOffice, type Office } from "../../../office.ts";
 import { toolPath } from "../../../tool.ts";
 import { type Candidate, type Release, selectToolRelease } from "../releases.ts";
 import { activate } from "../applied.ts";
+import { wantedFirewall } from "../firewall.ts";
+import { hostWrappers } from "../sfw.ts";
 
 let dir: string;
 const previous = { PATH: process.env.PATH, XDG_DATA_HOME: process.env.XDG_DATA_HOME };
@@ -215,7 +217,7 @@ test("before sync writes machine.packages.toml, setup installs the package's sta
 test("installs go through the installer setup passes, such as the Socket Firewall wrapper", async () => {
   fakeMise();
   fakeMise(join(dir, "wrapper/mise"));
-  await onboardHostTools(office(pins), true, undefined, { installer: () => join(dir, "wrapper/mise"), lookupMise: async () => candidate() });
+  await onboardHostTools(office(pins), true, undefined, { installer: (_mise, env) => ({ command: join(dir, "wrapper/mise"), prefix: [], env }), lookupMise: async () => candidate() });
 
   expect(requests().filter((request) => request.args[0] === "install")).toHaveLength(1);
   expect(officeTool(office(), "pre-commit")?.version).toBe("4.7.0");
@@ -287,14 +289,39 @@ test("a tool mise installed that doesn't run is named as such, not as a failed d
   expect(printed.at(-1)).toBe(`Warning: mise installed pre-commit ${pins["pre-commit"]} (it needs Python 3), but it doesn't run on this host (\`--version\` fails); install what it needs and rerun office setup`);
 });
 
-test("PATH wins ties against host-tools' private mise, which wins when newer", () => {
-  const bin = join(hostToolsRoot(), "bin");
+test("office and the generated firewall wrapper use the managed mise ahead of an older mise on PATH", () => {
+  const managed = join(hostToolsRoot(), "bin/mise");
+  const external = join(dir, "path/mise");
+  const native = join(dir, "native/mise");
+  const wrapper = join(hostWrappers(), "mise");
+  const config = office();
 
-  executable(join(dir, "path/mise"), "2026.11.2");
-  executable(join(bin, "mise"), "2026.11.7");
-  expect(installedTool("mise")?.path).toBe(join(bin, "mise"));
-  executable(join(dir, "path/mise"), "2026.11.7");
-  expect(installedTool("mise")?.path).toBe("mise");
+  const wrapperText = () => {
+    const entry = wantedFirewall(config).wanted.find(({ file }) => file.path === wrapper);
+
+    return entry && "text" in entry ? entry.text : undefined;
+  };
+
+  executable(external, "2026.11.2");
+  expect(installedTool("mise")?.path).toBe(external);
+  mkdirSync(dirname(native));
+  copyFileSync("/usr/bin/false", native);
+  process.env.PATH += `:${dirname(native)}`;
+  expect(wrapperText()).toContain(native);
+  executable(managed, "2026.11.7");
+  expect(installedTool("mise")?.path).toBe(managed);
+
+  const text = wrapperText();
+
+  if (text === undefined) throw Error("expected a mise wrapper");
+  mkdirSync(dirname(wrapper), { recursive: true });
+  writeFileSync(wrapper, text, { mode: 0o755 });
+  const result = Bun.spawnSync([wrapper, "--version"]);
+
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  expect(result.stdout.toString().trim()).toBe("2026.11.7");
+  executable(external, "2026.11.99");
+  expect(installedTool("mise")?.path).toBe(managed);
 });
 
 test("integrity failures fail closed, and bootstrap checks the exact executable version before selection", async () => {

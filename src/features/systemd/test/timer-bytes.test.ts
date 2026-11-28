@@ -1,10 +1,8 @@
-// The bytes `office up` writes for a cron job's timer and for the image refresh timer, and the
-// systemctl calls that write them, fixed against the release before cron became a package (whose
-// kernel wrote them): installed timers are adopted in place only while these stay the same.
+// The unit bytes and systemctl calls for a host cron job and the container's image refresh.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 import type { Entries } from "../../../../sdk/index.ts";
 import cron from "../../../../packages/cron/office.ts";
@@ -12,6 +10,7 @@ import { officeInfo, packageHost } from "../../../lifecycle-inputs.ts";
 import { refreshOwner, refreshTimer, writeTimers } from "../timers.ts";
 import { loadOffice } from "../../../office.ts";
 import { officeCommand } from "../../../tool.ts";
+import { writeMachine } from "../../machine/record.ts";
 
 let root: string;
 let saved: NodeJS.ProcessEnv;
@@ -87,19 +86,55 @@ WantedBy=timers.target
 `;
 }
 
-test("a cron job's timer and service, its Git identity and its systemctl calls are the release's", async () => {
+test("a host cron job keeps the same units and Git identity across caller paths and explicit profile defaults", async () => {
   const { dir, office } = prepare("{ mode: host, url: 'http://127.0.0.1:49374' }");
   const entries: Entries = () => [];
+  const home = join(root, "home");
+  const data = join(home, ".local/share/office");
+  const packageBin = join(dir, "packages/demo/bin");
 
-  // The cron package's up, for one of the office's own jobs, through the kernel's host helpers.
-  await cron.up?.({ office: officeInfo(office), entries, settings: { jobs: { digest: { schedule: "15 6 * * 1", script: "run.sh" } } }, host: packageHost(office, "cron"), runtimes: () => [], updateExcluded: () => [] });
+  const install = () => cron.up?.({ office: officeInfo(office), entries, settings: { jobs: { digest: { schedule: "15 6 * * 1", script: "run.sh" } } }, host: packageHost(office, "cron"), runtimes: () => [], updateExcluded: () => [] });
+
+  writeMachine({
+    office: { name: office.name, dir: office.dir },
+    consented: "fixture",
+    files: [{ kind: "file", package: null, path: join(data, "env.sh"), sha256: "0".repeat(64), contributions: [{ name: "demo", path: [packageBin], variables: [] }] }],
+  });
+
+  await install();
 
   const unit = "office-bytes-cron-office.digest";
+  const original = units();
+  const unitDir = dir.replaceAll("%", "%%");
+  const path = `${data}/sfw/bin:${unitDir}/state/tools/current/bin:${home}/.local/share/mise/shims:${home}/.opencode/bin:${packageBin.replaceAll("%", "%%")}:${dirname(officeCommand())}:${home}/.local/bin:${home}/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
 
-  expect(units()).toEqual({
-    [`${unit}.service`]: service("office.digest", '"cron" "run" "office.digest"'),
-    [`${unit}.timer`]: timer("office.digest", "Mon *-*-* 06:15:00 UTC"),
-  });
+  expect(original[`${unit}.timer`]).toBe(timer("office.digest", "Mon *-*-* 06:15:00 UTC"));
+  expect(original[`${unit}.service`]).toBe(`${header}
+[Unit]
+Description=office bytes: office.digest
+
+[Service]
+Type=oneshot
+Environment="PATH=${path}"
+Environment="HOME=${home}"
+Environment="XDG_CONFIG_HOME=${home}/.config"
+Environment="XDG_DATA_HOME=${home}/.local/share"
+Environment="XDG_STATE_HOME=${home}/.local/state"
+Environment="XDG_CACHE_HOME=${home}/.cache"
+Environment="MISE_CONFIG_DIR=${home}/.config/mise"
+Environment="MISE_DATA_DIR=${home}/.local/share/mise"
+Environment="MISE_STATE_DIR=${home}/.local/state/mise"
+Environment="MISE_CACHE_DIR=${home}/.cache/mise"
+Environment="TMPDIR=/tmp"
+Environment="OFFICE_MACHINE_DIR=${data}"
+Environment="OFFICE_MACHINE_RECORD=${data}/machine.json"
+Environment="OFFICE_MISE_CONFIG_DIR=${home}/.config/mise"
+Environment="OFFICE_SYSTEMD_USER_DIR=${root}/units"
+Environment="EXECUTOR_PORT=42440"
+Environment="OPENCODE_PORT=41497"
+Environment="GIT_CONFIG_GLOBAL=${unitDir}/state/cron-gitconfig"
+ExecStart="${officeCommand()}" "--office" "${unitDir.replaceAll("$", "$$$$")}" "cron" "run" "office.digest"
+`);
   expect(readFileSync(join(root, "calls"), "utf8")).toBe(`--user show --property=FragmentPath --value ${unit}.timer
 --user show --property=FragmentPath --value ${unit}.service
 --user daemon-reload
@@ -107,11 +142,18 @@ test("a cron job's timer and service, its Git identity and its systemctl calls a
 `);
   expect(readFileSync(join(dir, "state/cron-gitconfig"), "utf8")).toBe(`[include]
 \tpath = ${root}/home/.config/git/config
-\tpath = ${homedir()}/.gitconfig
+\tpath = ${root}/home/.gitconfig
 [user]
 \tname = Office Bot
 \temail = bot@example.com
 `);
+
+  delete process.env.XDG_CONFIG_HOME;
+  process.env.PATH = `${root}/bin:/usr/bin:/bin`;
+  process.env.OPENCODE_PORT = "41497";
+  process.env.OFFICE_MACHINE_RECORD = join(root, "home/.local/share/office/machine.json");
+  await install();
+  expect(units()).toEqual(original);
 });
 
 test("the image refresh timer and service and their systemctl calls are the release's", () => {

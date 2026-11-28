@@ -14,7 +14,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import * as v from "valibot";
 
@@ -22,6 +22,12 @@ import type { Timer, TimerState } from "../../../sdk/index.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { argument, quoted, requireLocalUnit, systemctl, unitDir, unitDirVariable } from "./systemd.ts";
 import { officeCommand } from "../../tool.ts";
+import { ports } from "../../lib/ports.ts";
+import { envFilePath, home, machineDir, machineRecordPath, miseHome, xdgHome } from "../machine/paths.ts";
+import { claim } from "../machine/record.ts";
+import { projectionPath } from "../tools/applied.ts";
+import { hostWrappers } from "../tools/sfw.ts";
+import { hostBinDirs, profileEnvironment, systemBinDirs } from "./host-profile.ts";
 
 /** A timer to write: its unit name without the suffix, OnCalendar value, a description, and the `office` arguments its service runs. */
 export type UnitTimer = { unit: string; calendar: string; description: string; args: readonly string[] };
@@ -107,7 +113,7 @@ export function packageUnits(office: Pick<Office, "name">): string[] {
  * checkout's launcher), without mise's per-version install folders: an upgrade removes those, and
  * mise's shims resolve each tool for the folder the service runs in.
  */
-function servicePath(): string {
+function containerRefreshPath(): string {
   const dirs: string[] = [];
 
   for (const dir of (process.env.PATH ?? "/usr/bin:/bin").split(":")) {
@@ -126,7 +132,7 @@ function servicePath(): string {
  * The environment `office up` ran with that the office's commands read: PATH, and the ports, so a
  * timer brings up an office started on other ports (EXECUTOR_PORT=42440) on the same ones.
  */
-function serviceEnvironment(): string[] {
+function containerRefreshEnvironment(): string[] {
   const context = new Set([
     "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "TMPDIR",
     "MISE_CONFIG_DIR", "MISE_DATA_DIR", "MISE_STATE_DIR", "MISE_CACHE_DIR",
@@ -134,10 +140,43 @@ function serviceEnvironment(): string[] {
     "OFFICE_APP_CONFIG_DIR", "OFFICE_APP_PANELS_DIR",
   ]);
 
-  const environment = [`PATH=${servicePath()}`];
+  const environment = [`PATH=${containerRefreshPath()}`];
 
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined && (key.endsWith("_PORT") || context.has(key))) environment.push(`${key}=${value}`);
+  }
+
+  return environment;
+}
+
+function hostTimerEnvironment(office: Office): string[] {
+  const current = claim(office);
+  const recorded = current.kind === "ours" ? current.record.files.find(file => file.path === envFilePath()) : undefined;
+  const packageDirs = recorded?.kind === "file" ? recorded.contributions?.flatMap(item => item.path) ?? [] : [];
+  const [local, shims, opencode, bun] = hostBinDirs();
+  const dirs = [projectionPath(office), shims, opencode, ...packageDirs, dirname(officeCommand()), local, bun, ...systemBinDirs];
+
+  if (office.socketFirewall) dirs.unshift(hostWrappers());
+  const port = ports();
+
+  const environment = [
+    `PATH=${[...new Set(dirs)].join(":")}`,
+    ...profileEnvironment(),
+    `TMPDIR=${resolve(process.env.TMPDIR || "/tmp")}`,
+    `OFFICE_MACHINE_DIR=${resolve(machineDir())}`,
+    `OFFICE_MACHINE_RECORD=${resolve(machineRecordPath())}`,
+    `OFFICE_MISE_CONFIG_DIR=${resolve(process.env.OFFICE_MISE_CONFIG_DIR || miseHome("CONFIG"))}`,
+    `${unitDirVariable}=${resolve(unitDir())}`,
+    `EXECUTOR_PORT=${port.executor}`,
+    `OPENCODE_PORT=${port.opencode}`,
+  ];
+
+  const appOverrides = new Set(["OFFICE_APP_CONFIG_DIR", "OFFICE_APP_PANELS_DIR"]);
+
+  for (const key of Object.keys(process.env).sort()) {
+    const value = process.env[key];
+
+    if (value !== undefined && (appOverrides.has(key) || (key.endsWith("_PORT") && key !== "OPENCODE_PORT" && key !== "EXECUTOR_PORT"))) environment.push(`${key}=${value}`);
   }
 
   return environment;
@@ -151,7 +190,9 @@ function serviceGitConfig(office: Office): string | undefined {
   if (office.git?.name === undefined || office.git.email === undefined) return undefined;
 
   const path = join(office.state, "cron-gitconfig");
-  const own = process.env.GIT_CONFIG_GLOBAL === undefined ? [join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git/config"), join(homedir(), ".gitconfig")] : [process.env.GIT_CONFIG_GLOBAL];
+  const homeDir = office.opencode.mode === "host" ? home() : homedir();
+  const xdgConfig = office.opencode.mode === "host" ? xdgHome("CONFIG") : process.env.XDG_CONFIG_HOME ?? join(homeDir, ".config");
+  const own = process.env.GIT_CONFIG_GLOBAL === undefined ? [join(xdgConfig, "git/config"), join(homeDir, ".gitconfig")] : [process.env.GIT_CONFIG_GLOBAL];
   const set = (...args: string[]) => execFileSync("git", ["config", "--file", path, ...args], { stdio: "ignore" });
 
   mkdirSync(office.state, { recursive: true });
@@ -246,7 +287,7 @@ export function writeTimers(office: Office, owner: TimerOwner, wanted: readonly 
   if (wanted.length === 0) return removeUnits(own);
   const lines = stopUnits(own.filter((file) => !keep.includes(file)));
   const gitConfig = serviceGitConfig(office);
-  const environment = serviceEnvironment();
+  const environment = office.opencode.mode === "host" ? hostTimerEnvironment(office) : containerRefreshEnvironment();
   // A package whose name has a dash says so under the header: its name's first part is another package's.
   const head = "package" in owner && owner.package.includes("-") ? [header(office), ownerLine(owner.package)] : [header(office)];
 

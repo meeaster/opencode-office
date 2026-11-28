@@ -3,13 +3,14 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
-import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 import * as v from "valibot";
 
-import { hasSystemd, unitDirVariable } from "../systemd/systemd.ts";
-import { envFilePath, miseShims, opencodeBin } from "../machine/paths.ts";
+import { hasSystemd, unitDir } from "../systemd/systemd.ts";
+import { profileEnvironment, systemBinDirs } from "../systemd/host-profile.ts";
+import { envFilePath, home, miseShims, opencodeBin, xdgHome } from "../machine/paths.ts";
+import { claim } from "../machine/record.ts";
 import { officeTool, requireOfficeTool } from "../tools/host-tools.ts";
 import { type Office, OfficeError, readEnvFile } from "../../office.ts";
 import { check, type Parsed } from "../../parse.ts";
@@ -27,7 +28,7 @@ export function serverUnit(office: Office): string {
 }
 
 export function serverUnitPath(office: Office): string {
-  return resolve(process.env[unitDirVariable] ?? join(xdg("CONFIG", ".config"), "systemd/user"), serverUnit(office));
+  return resolve(unitDir(), serverUnit(office));
 }
 
 function serverWantedFile(office: Office): string {
@@ -36,10 +37,6 @@ function serverWantedFile(office: Office): string {
 
 export function markServerStopped(office: Office): void {
   rmSync(serverWantedFile(office), { force: true });
-}
-
-function xdg(kind: "CONFIG" | "DATA" | "STATE" | "CACHE", fallback: string): string {
-  return resolve(process.env[`XDG_${kind}_HOME`] || join(homedir(), fallback));
 }
 
 export function userSystemd(args: string[]): string {
@@ -70,8 +67,14 @@ function absoluteProgram(path: string): string {
   return resolve(found);
 }
 
-function opencodePath(): string {
-  const path = Bun.which("opencode", { PATH: opencodeBin() }) ?? Bun.which("opencode");
+function opencodePath(office: Office, servicePath: string): string {
+  const standard = Bun.which("opencode", { PATH: `${opencodeBin()}:${servicePath}` });
+
+  if (standard !== null) return absoluteProgram(standard);
+  const current = claim(office);
+  const recorded = current.kind === "ours" ? current.record.files.find(file => file.path === serverUnitPath(office)) : undefined;
+  const program = recorded?.kind === "file" && recorded.service === "opencode" ? recorded.program : undefined;
+  const path = (program === undefined ? null : Bun.which(program)) ?? Bun.which("opencode");
 
   if (path === null) throw new OfficeError("install OpenCode on this host first; office does not install it in host mode");
 
@@ -116,7 +119,7 @@ function matchesServiceHost(url: URL, host: string, listenHost?: "0.0.0.0"): boo
 }
 
 function checkAddress(url: URL, listenHost?: "0.0.0.0"): void {
-  const path = join(xdg("CONFIG", ".config"), "opencode/service.json");
+  const path = join(xdgHome("CONFIG"), "opencode/service.json");
   const result = readServiceFile(path, serviceConfig);
 
   if (!result.ok) throw new OfficeError(`${path}: invalid OpenCode service configuration (contents withheld)`);
@@ -143,7 +146,8 @@ export function planServer(office: Office): ServerPlan {
   if (office.opencode.managed === undefined) throw new OfficeError("office.yaml does not select a managed OpenCode server");
 
   const url = serverAddress(office);
-  const program = opencodePath();
+  const servicePath = [miseShims(), join(home(), ".local/bin"), opencodeBin(), ...systemBinDirs].join(":");
+  const program = opencodePath(office, servicePath);
   const file = office.secrets?.server;
   const sops = file === undefined ? undefined : absoluteProgram(requireOfficeTool(office, "sops"));
   const identity = file === undefined ? undefined : requireHostIdentity(office);
@@ -185,25 +189,14 @@ export function planServer(office: Office): ServerPlan {
       : `exec ${shellQuote(sops)} exec-env --same-process ${shellQuote(encrypted)} ${shellQuote(launch)}`,
   ].join("\n");
 
-  const variables = [
-    `HOME=${homedir()}`,
-    `XDG_CONFIG_HOME=${xdg("CONFIG", ".config")}`,
-    `XDG_DATA_HOME=${xdg("DATA", ".local/share")}`,
-    `XDG_STATE_HOME=${xdg("STATE", ".local/state")}`,
-    `XDG_CACHE_HOME=${xdg("CACHE", ".cache")}`,
-    `PATH=${[miseShims(), join(homedir(), ".local/bin"), opencodeBin(), "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"].join(":")}`,
-  ];
+  const variables = [...profileEnvironment(), `PATH=${servicePath}`];
 
   if (identity !== undefined) variables.push(`SOPS_AGE_KEY_FILE=${identity}`);
 
-  if (process.env.TMPDIR) variables.push(`TMPDIR=${resolve(process.env.TMPDIR)}`);
-
-  if (process.env.GH_CONFIG_DIR) variables.push(`GH_CONFIG_DIR=${resolve(process.env.GH_CONFIG_DIR)}`);
-
-  for (const key of ["MISE_CONFIG_DIR", "MISE_DATA_DIR", "MISE_STATE_DIR", "MISE_CACHE_DIR"]) {
+  for (const [key, fallback] of [["TMPDIR", "/tmp"], ["GH_CONFIG_DIR", join(xdgHome("CONFIG"), "gh")]]) {
     const value = process.env[key];
 
-    if (value) variables.push(`${key}=${resolve(value)}`);
+    variables.push(`${key}=${resolve(value || fallback)}`);
   }
 
   const unit = serverUnit(office);
@@ -286,7 +279,7 @@ function mainPid(unit: string): number {
 
 function registeredHere(office: Office, pid: number): boolean {
   try {
-    const file = join(xdg("STATE", ".local/state"), "opencode/service.json");
+    const file = join(xdgHome("STATE"), "opencode/service.json");
     const result = readServiceFile(file, registrationSchema);
 
     if (!result.ok || result.value.pid !== pid) return false;
@@ -325,11 +318,11 @@ function occupied(office: Office): Promise<boolean> {
 /** The old Mindframe-Z unit uses the manager's HOME/XDG roots. Do not consider it in a scratch profile. */
 function legacyActive(): boolean {
   const values = readManagerEnvironment();
-  const home = values.HOME ?? homedir();
+  const managerHome = values.HOME ?? home();
 
-  return homedir() === home &&
-    xdg("STATE", ".local/state") === (values.XDG_STATE_HOME || join(home, ".local/state")) &&
-    xdg("CONFIG", ".config") === (values.XDG_CONFIG_HOME || join(home, ".config")) &&
+  return home() === managerHome &&
+    xdgHome("STATE") === (values.XDG_STATE_HOME || join(managerHome, ".local/state")) &&
+    xdgHome("CONFIG") === (values.XDG_CONFIG_HOME || join(managerHome, ".config")) &&
     activeUnit(legacyUnit);
 }
 

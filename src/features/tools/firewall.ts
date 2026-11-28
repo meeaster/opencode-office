@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 import { type Change, isFailure } from "../../lib/change.ts";
@@ -10,51 +10,11 @@ import type { Lock } from "../../lock-schema.ts";
 import { defaultPins } from "../../versions.ts";
 import { hostPlatform, readApplied, wantedPins } from "./runtime-pins.ts";
 import { fileState, type MachineLine, occupied, type WantedFile, type WantedFiles } from "../machine/owned-files.ts";
-import { machineRecordPath, miseShims } from "../machine/paths.ts";
+import { machineRecordPath } from "../machine/paths.ts";
 import { claim, consentCommand, type MachineFile, replaceReceipt } from "../machine/record.ts";
-import { hostToolsRoot } from "./mise-bootstrap.ts";
+import { miseExecutable } from "./mise-bootstrap.ts";
 import { platformAsset } from "./releases.ts";
-import { hostLayout, hostWrappers, wrapperFiles } from "./sfw.ts";
-
-/** Whether `path` is an executable program file, not a script: a wrapper such as the office's or mise-guard starts with `#!`. */
-function isProgram(path: string): boolean {
-  let fd;
-
-  try {
-    const stats = statSync(path);
-
-    if (!stats.isFile() || (stats.mode & 0o111) === 0) return false;
-
-    fd = openSync(path, "r");
-
-    const head = Buffer.alloc(2);
-
-    return readSync(fd, head, 0, 2, 0) === 2 && head.toString("latin1") !== "#!";
-  } catch {
-    return false;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
-}
-
-/**
- * The real mise the mise wrapper runs: the first mise program on PATH outside the wrappers' folder
- * and mise's shims, skipping wrappers such as Mindframe-Z's mise-guard, else the office's own copy
- * in host-tools. Undefined when there is none.
- */
-function realMise(): string | undefined {
-  const skip = [hostWrappers(), miseShims()];
-
-  for (const dir of (process.env.PATH ?? "").split(":")) {
-    if (dir === "" || skip.includes(dir)) continue;
-
-    if (isProgram(join(dir, "mise"))) return join(dir, "mise");
-  }
-
-  const managed = join(hostToolsRoot(), "bin/mise");
-
-  return isProgram(managed) ? managed : undefined;
-}
+import { behindSfwVariable, hostLayout, hostWrappers, wrapperFiles } from "./sfw.ts";
 
 /** The sfw pin `office up` runs: the one it last applied, else office.yaml's, else the tool's default. */
 function appliedSfw(office: Office): Lock["sfw"] {
@@ -82,7 +42,7 @@ export function wantedFirewall(office: Office): WantedFiles {
 
   if (!office.socketFirewall) return { wanted, problems };
 
-  const mise = realMise();
+  const mise = miseExecutable();
   const files = wrapperFiles(hostLayout(mise ?? ""));
   const digest = sfwDigest(appliedSfw(office));
 
@@ -96,6 +56,24 @@ export function wantedFirewall(office: Office): WantedFiles {
   if (digest !== undefined) wanted.push({ file: { kind: "file", path: hostLayout("").sfw, package: null, sha256: digest }, what: "Socket Firewall", made: "", text: undefined });
 
   return { wanted, problems };
+}
+
+type InstallCommand = { command: string; prefix: string[]; env: NodeJS.ProcessEnv };
+
+export function miseInstallCommand(office: Office, mise: string, env = process.env): InstallCommand {
+  if (!office.socketFirewall) return { command: mise, prefix: [], env };
+  const current = claim(office);
+  const sfw = hostLayout("").sfw;
+  const installed = current.kind === "ours" ? current.record.files.find(file => file.path === sfw) : undefined;
+  const state = installed === undefined ? "missing" : fileState(installed);
+
+  if (state === "missing") return { command: mise, prefix: [], env };
+
+  if (state !== "present") throw new OfficeError(`Socket Firewall at ${sfw} changed since office installed it; restore it before running mise installs`);
+  const path = env.PATH?.split(":").filter(dir => dir !== hostWrappers()).join(":");
+  const screened = { ...env, PATH: path, [behindSfwVariable]: "1" };
+
+  return env[behindSfwVariable] === "1" ? { command: mise, prefix: [], env: screened } : { command: sfw, prefix: [mise], env: screened };
 }
 
 /** Whether a wanted file is sfw, which `office up` installs rather than sync. */

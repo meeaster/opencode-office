@@ -1,23 +1,26 @@
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Office } from "../../office.ts";
 import { officeCommand } from "../../tool.ts";
-import { machineDir, machineRecordPath, miseShims } from "../machine/paths.ts";
+import { home, machineDir, machineRecordPath } from "../machine/paths.ts";
+import { hostBinDirs, profileEnvironment } from "./host-profile.ts";
 import { argument, quoted } from "./systemd.ts";
 
 /** The unit lines for running a package script with the verified machine environment. */
 export function packageLaunch(office: Office, dir: string, script: string): string {
   const command = officeCommand();
-  const home = homedir();
-  const path = [...new Set([dirname(command), join(home, ".local/bin"), resolve(miseShims()), resolve(process.env.BUN_INSTALL || join(home, ".bun"), "bin")])].join(":");
-  // Capture profile directories; the user manager supplies the fallback PATH.
-  const profile = [`HOME=${home}`, `OFFICE_MACHINE_RECORD=${resolve(machineRecordPath())}`, `OFFICE_MACHINE_DIR=${resolve(machineDir())}`, "MISE_AUTO_INSTALL=0", "MISE_NOT_FOUND_AUTO_INSTALL=0"];
+  const path = [...new Set([dirname(command), ...hostBinDirs()])].join(":");
+  const defaultCodex = join(home(), ".codex");
+  const codex = resolve(process.env.CODEX_HOME || defaultCodex);
 
-  for (const key of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "MISE_CONFIG_DIR", "MISE_DATA_DIR", "MISE_STATE_DIR", "MISE_CACHE_DIR", "CODEX_HOME"]) {
-    const value = process.env[key];
+  const profile = [
+    ...profileEnvironment({ omitDefaults: true }),
+    `OFFICE_MACHINE_RECORD=${resolve(machineRecordPath())}`,
+    `OFFICE_MACHINE_DIR=${resolve(machineDir())}`,
+    "MISE_AUTO_INSTALL=0",
+    "MISE_NOT_FOUND_AUTO_INSTALL=0",
+  ];
 
-    if (value) profile.push(`${key}=${resolve(value)}`);
-  }
+  if (codex !== defaultCodex) profile.push(`CODEX_HOME=${codex}`);
 
   const setup = [
     'export PATH="$1:$PATH"',

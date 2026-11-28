@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { OfficeError } from "../../office.ts";
+import { xdgHome } from "../machine/paths.ts";
 
 export const unitDirVariable = "OFFICE_SYSTEMD_USER_DIR";
 
 export function unitDir(): string {
-  return process.env[unitDirVariable] ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "systemd/user");
+  return process.env[unitDirVariable] ?? join(xdgHome("CONFIG"), "systemd/user");
 }
 
 export function systemctl(args: string[], { capture = false } = {}): string {

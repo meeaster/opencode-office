@@ -3,13 +3,10 @@
 // for itself. Read offline from the operation's one mise (src/features/tools/host.ts), without any
 // config file, whose aliases and settings would make the answer depend on the machine.
 import { execFileSync } from "node:child_process";
-import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { realpathSync } from "node:fs";
 import * as v from "valibot";
 
-import { hostWrappers } from "./sfw.ts";
-import { miseShims } from "../machine/paths.ts";
-import { hostToolsRoot } from "./mise-bootstrap.ts";
+import { managedMisePath, miseExecutable } from "./mise-bootstrap.ts";
 import type { Office } from "../../office.ts";
 import { check } from "../../parse.ts";
 import { defaultPins } from "../../versions.ts";
@@ -61,26 +58,6 @@ export function miseRegistry(mise: string): ToolRegistry {
 /** The mise an operation on the shared tools runs, by its real absolute path, and the version that file reports. */
 export type AttestedMise = { path: string; version: string };
 
-/** The first executable file `name` on PATH outside the office's wrappers and mise's shims, by absolute path. */
-function onPath(name: string): string | undefined {
-  const skip = [hostWrappers(), miseShims()];
-
-  for (const dir of (process.env.PATH ?? "").split(":")) {
-    if (!dir.startsWith("/") || skip.includes(dir)) continue;
-    const path = join(dir, name);
-
-    try {
-      accessSync(path, constants.X_OK);
-
-      if (statSync(path).isFile()) return path;
-    } catch {
-      // Not here.
-    }
-  }
-
-  return undefined;
-}
-
 /** The version the mise at `path` reports, or undefined when it reports none. */
 function reportedVersion(path: string): string | undefined {
   try {
@@ -97,20 +74,20 @@ function misePin(office: Pick<Office, "tools">): string {
 
 /**
  * The one mise every step of an operation on the shared tools runs (registry, planning and
- * staging): the copy on PATH (the first outside the office's wrappers and mise's shims) or office's
- * private copy, by its real absolute path, whose own report is exactly `pin`. Never a bare name
- * that PATH could resolve differently later, and never another version: a newer or older mise is
- * refused, not installed over, replaced or repinned. Throws naming what each copy reports.
+ * staging): the office's private copy when installed, else the copy on PATH outside its wrappers
+ * and mise's shims. Use its real absolute path and require it to report exactly `pin`.
  */
 function toolsMise(pin: string): AttestedMise {
-  const candidates = [...new Set([onPath("mise"), join(hostToolsRoot(), "bin/mise")].flatMap(path => (path !== undefined && existsSync(path) ? [realpathSync(path)] : [])))];
-  const reports = candidates.map(path => ({ path, version: reportedVersion(path) }));
-  const exact = reports.find(report => report.version === pin);
+  const executable = miseExecutable();
+  const path = executable === undefined ? undefined : realpathSync(executable);
+  const version = path === undefined ? undefined : reportedVersion(path);
 
-  if (exact !== undefined) return { path: exact.path, version: pin };
-  const found = reports.map(report => `${report.path} reports ${report.version ?? "no version"}`).join(", ") || "there is no mise on PATH or in office's host tools";
+  if (path !== undefined && version === pin) return { path, version };
+  const found = path === undefined ? "there is no mise on PATH or in office's host tools" : `${path} reports ${version ?? "no version"}`;
 
-  throw new Error(`the shared tools run only mise ${pin}, the version this office pins (office.yaml tools.mise), but ${found}; office doesn't install, replace or repin your mise for them: install mise ${pin} on the host PATH, or pin the version you run in office.yaml and run office pin`);
+  const remedy = executable === managedMisePath() ? `install mise ${pin} in the office's host-tools, or pin its installed version` : `install mise ${pin} on the host PATH, or pin the version you run`;
+
+  throw new Error(`the shared tools run only mise ${pin}, the version this office pins (office.yaml tools.mise), but ${found}; office doesn't install, replace or repin your mise for them: ${remedy} in office.yaml and run office pin`);
 }
 
 /** The mise the shared tools of `office` run: its pin (`toolsMise`). */

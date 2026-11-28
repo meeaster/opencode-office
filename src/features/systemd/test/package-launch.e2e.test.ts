@@ -89,6 +89,24 @@ esac
     cli("sync", "--packages");
     cli("up");
 
+    const original = readFileSync(unit, "utf8");
+
+    rmSync(join(home, "started"));
+
+    const terminal = Bun.spawnSync([exe, "--office", dir, "up"], {
+      env: {
+        ...env,
+        XDG_CONFIG_HOME: join(home, ".config"),
+        XDG_DATA_HOME: join(home, ".local/share"),
+        XDG_STATE_HOME: join(home, ".local/state"),
+        XDG_CACHE_HOME: join(home, ".cache"),
+      },
+      cwd: root,
+    });
+
+    expect(terminal.exitCode, terminal.stderr.toString()).toBe(0);
+    expect(readFileSync(unit, "utf8")).toBe(original);
+
     // Retain the actual argv and profile from the compiled executable. Do not re-render after
     // changing YAML, removing it, or transferring the machine record to its replacement.
     const lines = readFileSync(unit, "utf8").split("\n");

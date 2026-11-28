@@ -1,7 +1,7 @@
 // The cron package's timers through the compiled office: `office up` installs them through
 // host.timers, `office check` compares them with the jobs as they are now, `office down` removes
 // them through cron's `down` even with another package broken, and leaves them, saying so, when cron
-// itself can't load. Timers the release before wrote are adopted unchanged. systemctl and Docker
+// itself can't load. Timers the release before wrote are adopted in place. systemctl and Docker
 // are stand-ins recording their calls; cron-container.e2e.test.ts covers container mode.
 import { expect, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
@@ -70,7 +70,7 @@ function released(f: DefinitionFixture, name: string, id: string) {
   };
 }
 
-test("timers installed by the release before are adopted unchanged: nothing stopped, disabled or removed, each enabled; down then clears them", () => {
+test("existing cron units are adopted in place, refreshing the service environment; down clears them", () => {
   const f = fixture("adopt");
   cronOffice(f, write);
   mode(f, write, hostMode);
@@ -90,7 +90,15 @@ test("timers installed by the release before are adopted unchanged: nothing stop
   f.cli(0, "up");
   const calls = take(f);
 
-  expect(cronUnits(f)).toEqual(before);
+  const after = cronUnits(f);
+
+  expect(Object.keys(after)).toEqual(Object.keys(before));
+
+  for (const [file, text] of Object.entries(after)) {
+    if (file.endsWith(".timer")) expect(text).toBe(before[file]);
+    else expect(text).not.toContain(`Environment="PATH=${f.env.PATH}"`);
+  }
+
   expect(calls.filter(line => /^systemctl --user (disable|stop) .*-cron-/.test(line))).toEqual([]);
   expect(calls.find(line => line.startsWith("systemctl --user enable --now "))?.split(" ").slice(4).sort()).toEqual(ids.map(id => `office-adopt-cron-${id}.timer`));
 

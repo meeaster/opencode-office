@@ -107,11 +107,9 @@ function namesEnvFile(line: string): boolean {
  * Where the user's shell startup sources the environment file: the first startup file (read through
  * its link, as a dotfiles repository keeps them) or a file one of them sources that names it.
  * Undefined when none does. It reads files only and never runs a shell, so it can't see a line
- * built at run time; a shell that has sourced the file has OFFICE_ENV_FILE set, which is checked first.
+ * built at run time; in that case a shell that has sourced the file still has OFFICE_ENV_FILE set.
  */
 export function sourcedBy(): string | undefined {
-  if (process.env.OFFICE_ENV_FILE === envFilePath()) return "this shell's environment (OFFICE_ENV_FILE)";
-
   for (const file of startupFiles()) {
     if (!existsSync(file)) continue;
 
@@ -127,7 +125,7 @@ export function sourcedBy(): string | undefined {
     }
   }
 
-  return undefined;
+  return process.env.OFFICE_ENV_FILE === envFilePath() ? "this shell's environment (OFFICE_ENV_FILE)" : undefined;
 }
 
 /** The environment file's own path, which it exports, so `office check` and a shell can tell it was sourced. */

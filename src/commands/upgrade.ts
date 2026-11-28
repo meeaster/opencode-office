@@ -18,7 +18,8 @@ import * as v from "valibot";
 
 import { git } from "../git.ts";
 import { entryPattern, toolPins } from "../features/mise-integration/mise-toml.ts";
-import { installedTool } from "../features/tools/host-tools.ts";
+import { miseExecutable } from "../features/tools/mise-bootstrap.ts";
+import { miseInstallCommand } from "../features/tools/firewall.ts";
 import { machineFile, pinnedMachineFiles } from "../features/mise-integration/delivery.ts";
 import { type Document, isMap, isNode, isScalar, parseDocument } from "yaml";
 
@@ -88,7 +89,7 @@ export function withVersion(line: string, version: string): string {
 const outdatedSchema = v.record(v.string(), v.object({ requested: v.string(), current: v.nullable(v.string()), latest: v.string() }));
 
 /** Ask about the requests in this file, including machine pins shadowed in the active config. */
-async function upgradeFile(office: Office, path: string, stage: Stage, executable: string, held: ReadonlySet<string> = new Set()) {
+async function upgradeFile(office: Office, path: string, stage: Stage, executable: string | undefined, held: ReadonlySet<string> = new Set()) {
   const dir = dirname(path);
   const text = readFileSync(path, "utf8");
   const lines = text.split("\n");
@@ -97,6 +98,8 @@ async function upgradeFile(office: Office, path: string, stage: Stage, executabl
   const failures: string[] = [];
 
   if (!pins.length) return { moves, failures };
+
+  if (executable === undefined) return { moves, failures: ["no usable mise in office's host-tools or on PATH; run office setup --install-deps"] };
 
   stage.detail(`${relative(office.dir, path)}: checking ${pins.length} tool pins`);
   const age = ageFor(office);
@@ -152,7 +155,8 @@ async function upgradeFile(office: Office, path: string, stage: Stage, executabl
     }
 
     stage.detail(`Installing ${pin.tool} ${latest}`);
-    const installed = await mise(executable, ["install", `${pin.tool}@${latest}`], dir);
+    const { command, prefix, env } = miseInstallCommand(office, executable);
+    const installed = await mise(command, [...prefix, "install", `${pin.tool}@${latest}`], dir, env);
 
     if (!installed.ok) {
       failures.push(`${pin.tool} ${pin.version} → ${latest}: install failed: ${installed.error}`);
@@ -351,7 +355,7 @@ export async function upgradeTools(office: Office, stage: Stage, { commit }: { c
   // versions of the packages' tools are the office's too, with the same ages.
   const officeToml = join(office.dir, "mise.toml");
   const files = [...(existsSync(officeToml) ? [officeToml] : []), ...pinnedMachineFiles(office)];
-  const executable = installedTool("mise")?.path ?? "mise";
+  const executable = miseExecutable();
 
   const changed: string[] = [];
   const report: (Move & { file: string })[] = [];
@@ -388,7 +392,7 @@ export async function upgradeTools(office: Office, stage: Stage, { commit }: { c
 
     for (const failure of result.failures) failures.push(`${name}: ${failure}`);
 
-    if (result.moves.length === 0) continue;
+    if (result.moves.length === 0 || executable === undefined) continue;
 
     // The lock file, when the office uses one, follows the pins of the mise.toml beside it. The
     // machine-wide files apply through the global conf.d, which no lock in the office covers.

@@ -1,11 +1,11 @@
 import { mkdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, join, relative } from "node:path";
 
 import type { GatheredPackage } from "../../gather.ts";
 import { sha256 } from "../../lib/hash.ts";
 import type { Office } from "../../office.ts";
 import { type PlanContext, stillRecorded, type WantedFile } from "../machine/owned-files.ts";
+import { miseHome } from "../machine/paths.ts";
 import type { LinkFile, MachineFile } from "../machine/record.ts";
 import { heldKeys } from "../tools/admission.ts";
 import { fragmentOwner, machineFile, machineFiles, ownerProjection, packagesFile } from "./delivery.ts";
@@ -14,7 +14,7 @@ export const miseConfigVariable = "OFFICE_MISE_CONFIG_DIR";
 
 /** mise's global config folder: `$OFFICE_MISE_CONFIG_DIR`, else as mise finds it, `$MISE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/mise`, else `~/.config/mise`. */
 function miseConfigDir(): string {
-  return process.env[miseConfigVariable] || process.env.MISE_CONFIG_DIR || join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "mise");
+  return process.env[miseConfigVariable] || miseHome("CONFIG");
 }
 
 /** Where the office's machine-wide files are linked: the global conf.d, which mise loads in every folder. */
