@@ -217,13 +217,8 @@ export type CheckInputs<Settings = Readonly<Record<string, SettingValue>>> = Lif
  */
 export type UpInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & ExecutorInputs & {
   readonly host: Host;
-  /**
-   * The folders of the runtimes (node, pnpm) for a tool the package runs: in a host-mode office those
-   * the office's pinned mise resolves for the office, never PATH's; in a container-mode office the
-   * first on PATH outside mise's shims and the image's Socket Firewall wrappers, read when called,
-   * so call it only once the package knows it runs inside the office's container.
-   */
-  runtimes(): readonly string[];
+  /** Whether a package's tool postinstall failed in this up. */
+  toolPostinstallFailed?(packageName: string): boolean;
 } & ExclusionUpdate;
 
 /** What a package's `down` gets: no registries, since `office down` runs no `setup`. */

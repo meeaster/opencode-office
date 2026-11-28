@@ -122,11 +122,15 @@ const link = (id: string) => join(office, ".agents/skills", id);
 
 const host = { timers: { set: () => [], clear: () => [], status: () => [] } };
 
-test("skills.add takes only a package-relative folder ending in a skill ID", () => {
+test("skills.add takes a package-relative skill directory or an office-relative folder of skills", () => {
   expect(skills.parse({ directory: "skills/review" })).toEqual({ directory: "skills/review" });
   expect(() => skills.parse({ directory: "../review" })).toThrow("directory must be a relative path inside the package");
   expect(() => skills.parse({ directory: "skills/Review" })).toThrow("must end in a skill ID");
   expect(() => skills.parse({ directory: "skills/review", name: "x" })).toThrow("unknown key name");
+  expect(skills.parse({ folder: ".office/data/demo/skills/" })).toEqual({ folder: ".office/data/demo/skills" });
+  expect(() => skills.parse({ folder: "/outside" })).toThrow("folder must be a path relative to the office root");
+  expect(() => skills.parse({ folder: "x\n/../../outside" })).toThrow("folder must be a path relative to the office root");
+  expect(() => skills.parse({ directory: "skills/review", folder: "skills" })).toThrow("must have either directory or folder");
 });
 
 test("list gives every offer's ID, source and status, sorted, from packages, a folder and a Git source, without fetching or writing", async () => {

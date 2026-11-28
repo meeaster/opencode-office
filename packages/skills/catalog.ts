@@ -1,13 +1,8 @@
-// The catalog: every skill the sources offer, enabled or not, read without fetching anything.
-// Packages offer folders with skills.add, and generated sources offer what office up last
-// published; a { folder } source offers each child folder holding a SKILL.md; a Git source
-// offers the folders it names, at its pinned commit's checkout. Nothing is found by scanning a
-// folder the settings or a publication record don't name.
-import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+// Every skill the declared sources offer, enabled or not, read without fetching anything.
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, posix, relative, sep } from "node:path";
 import type { Entries } from "@office/sdk";
 import { redactUrl } from "@office/sdk/redact-url";
-import { declaredSources, type Published, pendingReason, readPublished, type Runner } from "./generated.ts";
 import { checkoutFolder, short } from "./git.ts";
 import { skills } from "./handles.ts";
 import { isGit, type SkillSettings, skillId } from "./settings.ts";
@@ -21,42 +16,49 @@ export const linkFolder = ".agents/skills";
  */
 export type Offer = { id: string; source: string; bundle: string; within: string; git: boolean; copy: boolean };
 
-/** A generated source that hasn't published yet, so offers nothing so far: its label and why it waits. */
-export type Pending = { label: string; reason: string };
-
 const portable = (path: string) => path.split(sep).join("/");
 
-/**
- * The offers of every source, in the settings' order after the packages' and the generated
- * sources', notes on what offers nothing, the generated sources still waiting for their first
- * publication, and problems with a generated source's declaration. A generated source in
- * `candidates` offers staged output for checking it before up
- * publishes it.
- */
-export function catalog(office: string, settings: SkillSettings, entries: Entries, runner: Runner, candidates: ReadonlyMap<string, Published> = new Map()) {
+export function catalog(office: string, settings: SkillSettings, entries: Entries, toolPostinstallFailed?: (owner: string) => boolean) {
   const offers: Offer[] = [];
   const notes: string[] = [];
-  const pending: Pending[] = [];
+  const unavailable: string[] = [];
+  const problems: string[] = [];
 
-  for (const { owner, root, value } of entries(skills)) {
-    const within = portable(relative(office, root));
+  function fromFolder(folder: string, source: string, copy: boolean) {
+    const dir = join(office, folder);
 
-    offers.push({ id: posix.basename(value.directory), source: `package ${owner}`, bundle: posix.join(within, value.directory), within, git: false, copy: within.startsWith(".office/packages/") });
+    for (const name of readdirSync(dir).sort()) {
+      if (!existsSync(join(dir, name, "SKILL.md"))) continue;
+
+      if (skillId.test(name)) offers.push({ id: name, source, bundle: posix.join(folder, name), within: folder, git: false, copy });
+      else notes.push(`${posix.join(folder, name)} isn't offered: a skill ID is lowercase letters and digits, joined by single dashes`);
+    }
   }
 
-  const { sources, problems } = declaredSources(entries);
+  for (const { owner, root, value } of entries(skills)) {
+    const source = `package ${owner}`;
 
-  for (const { source, label } of sources) {
-    const published = candidates.get(source.id) ?? readPublished(office, source.id);
+    if ("folder" in value) {
+      const { folder } = value;
+      const label = `folder ${folder} (${source})`;
+      const dir = join(office, folder);
 
-    if (published === undefined) {
-      pending.push({ label, reason: pendingReason(office, source, runner) });
+      if (toolPostinstallFailed?.(owner)) {
+        unavailable.push(`${label} had a failed postinstall`);
+        continue;
+      }
+
+      const info = lstatSync(dir, { throwIfNoEntry: false });
+
+      if (info === undefined) unavailable.push(`missing ${label}`);
+      else if (!info.isDirectory() || realpathSync(dir) !== join(realpathSync(office), folder)) problems.push(`${label} must be a real folder inside the office, without symlinks`);
+      else fromFolder(folder, label, true);
       continue;
     }
 
-    const within = published.folder;
+    const within = portable(relative(office, root));
 
-    for (const id of published.skills) offers.push({ id, source: label, bundle: posix.join(within, id), within, git: false, copy: true });
+    offers.push({ id: posix.basename(value.directory), source, bundle: posix.join(within, value.directory), within, git: false, copy: within.startsWith(".office/packages/") });
   }
 
   for (const source of settings.sources) {
@@ -76,15 +78,10 @@ export function catalog(office: string, settings: SkillSettings, entries: Entrie
       continue;
     }
 
-    for (const name of readdirSync(dir).sort()) {
-      if (!existsSync(join(dir, name, "SKILL.md"))) continue;
-
-      if (skillId.test(name)) offers.push({ id: name, source: `folder ${source.folder}`, bundle: posix.join(source.folder, name), within: source.folder, git: false, copy: false });
-      else notes.push(`${posix.join(source.folder, name)} isn't offered: a skill ID is lowercase letters and digits, joined by single dashes`);
-    }
+    fromFolder(source.folder, `folder ${source.folder}`, false);
   }
 
-  return { offers, notes, pending, problems };
+  return { offers, notes, unavailable, problems };
 }
 
 /** The link text for an offer, from `.agents/skills/`: relative, so it resolves on the host and in the container. */
@@ -128,8 +125,8 @@ export function bundleProblem(office: string, offer: Offer): string | undefined 
 
 /**
  * The enabled offers by ID, and every problem that stops delivery: an ID two sources offer, and an
- * enabled ID no source offers. While some generated source hasn't published yet (`deferring`), an
- * enabled ID no source offers may be one it will, so it is deferred rather than a problem.
+ * enabled ID no source offers. While a package's offered folder is unavailable, any unoffered
+ * ID may come from it, so it is deferred rather than a problem.
  */
 export function selection(settings: SkillSettings, offers: readonly Offer[], deferring: boolean) {
   const byId = Map.groupBy(offers, offer => offer.id);

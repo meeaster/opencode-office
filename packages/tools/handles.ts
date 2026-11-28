@@ -16,7 +16,7 @@ import { Registry, type RegistryEntry, type SetupContext } from "@office/sdk";
  * with. `bin` names each executable it exposes. A `hostOnly` requirement applies only where OpenCode
  * runs on the host.
  */
-export type Requirement = { name: string; minimum: string; bin: string[]; hostOnly?: boolean };
+export type Requirement = { name: string; minimum: string; bin: string[]; hostOnly?: boolean; postinstall?: string };
 
 /**
  * One release a provider lists: its exact version, when it was published (ISO 8601 with a time zone,
@@ -47,6 +47,7 @@ export type ToolHandle = { readonly name: string; readonly bin: readonly string[
 const toolName = /^[A-Za-z0-9_.:@/-]+$/;
 const exactVersion = /^v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?$/;
 const executable = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+const packageScript = /^(?:[A-Za-z0-9_][\w.-]*\/)*[A-Za-z0-9_][\w.-]*\.(?:sh|ts)$/;
 
 function fieldsOf(input: RegistryEntry, allowed: readonly string[], what: string): void {
   const unknown = Object.keys(input).filter(key => !allowed.includes(key));
@@ -76,9 +77,9 @@ const requirements = Registry.define<Requirement>({
   parse(input: RegistryEntry): Requirement {
     const name = named(input.name, "a tool requirement");
     const what = `tool requirement ${name}`;
-    const { minimum, hostOnly } = input;
+    const { minimum, hostOnly, postinstall } = input;
 
-    fieldsOf(input, ["name", "minimum", "bin", "hostOnly"], what);
+    fieldsOf(input, ["name", "minimum", "bin", "hostOnly", "postinstall"], what);
 
     if (typeof minimum !== "string" || !exactVersion.test(minimum)) throw new Error(`${what}: minimum must be the exact version the package was tested with, such as 2.1.0`);
 
@@ -86,6 +87,11 @@ const requirements = Registry.define<Requirement>({
     const requirement: Requirement = { name, minimum, bin: executables(input.bin, what) };
 
     if (hostOnly) requirement.hostOnly = true;
+
+    if (postinstall !== undefined) {
+      if (typeof postinstall !== "string" || !packageScript.test(postinstall)) throw new Error(`${what}: postinstall must be a package-relative .sh or .ts script, such as scripts/skills.sh`);
+      requirement.postinstall = postinstall;
+    }
 
     return requirement;
   },
@@ -137,7 +143,7 @@ function handle(name: string, bin: readonly string[], minimum?: string): ToolHan
 }
 
 /** What a package's `setup` passes to `tools.require`; `bin` is one executable or a list. */
-export type RequireOptions = { name: string; minimum: string; bin: string | string[]; hostOnly?: boolean };
+export type RequireOptions = { name: string; minimum: string; bin: string | string[]; hostOnly?: boolean; postinstall?: string };
 
 /** What a package's `setup` passes to `tools.provide`. */
 export type ProvideOptions = { name: string; versionSetting: string; install: TaskBinding; releases: Releases; bin: string | string[] };

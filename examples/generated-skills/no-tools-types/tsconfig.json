@@ -1,10 +1,11 @@
 {
   // An authoring office without the tools package's sources: a package that only offers skill
-  // folders still typechecks; only the generating package's own import of tools fails.
+  // folders still typechecks; only the package that requires a tool fails.
   "extends": "../tsconfig.json",
   "compilerOptions": {
     "paths": {
       "@office/sdk": ["../../../sdk/index.ts"],
+      "@office/sdk/applied-settings": ["../../../sdk/applied-settings.ts"],
       "@office/skills": ["../../../packages/skills/handles.ts"]
     }
   },

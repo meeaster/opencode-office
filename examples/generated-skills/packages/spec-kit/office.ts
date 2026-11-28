@@ -1,20 +1,16 @@
-import { execFileSync } from "node:child_process";
 import { Package } from "@office/sdk";
 import { skills } from "@office/skills";
 import { tools } from "@office/tools";
 
 export default Package.define({
+  settings: {
+    type: "object",
+    additionalProperties: false,
+    properties: { profile: { type: "string", default: "default", description: "The profile described in the spec-review skill" } },
+  },
   setup(ctx) {
-    const cli = tools.require(ctx, { name: "npm:spec-cli", minimum: "1.4.0", bin: "spec" });
-
-    skills.sources.generated(ctx, {
-      id: "spec",
-      tool: cli,
-      revision: "1",
-      inputs: () => ({ profile: process.env.SPEC_PROFILE ?? "default" }),
-      generate({ executable, output, inputs }) {
-        execFileSync(executable, ["skills", "--profile", inputs.profile, "--out", output]);
-      },
-    });
+    tools.require(ctx, { name: "jq", minimum: "1.8.1", bin: "jq", postinstall: "scripts/spec-review.ts" });
+    tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: "bun" });
+    skills.add(ctx, { folder: ".office/data/spec-kit/skills" });
   },
 });

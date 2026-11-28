@@ -8,7 +8,7 @@ export default Package.integration<typeof definition>()({
   setup(ctx) {
     ctx.add(apps, { app: ctx.settings.executor.name, tools: [{ name: "gmail.search", readOnly: "yes" }] });
     ctx.add(apps, { app: ctx.settings.rotues.gmail, tools: [] });
-    skills.add(ctx, { folder: "skills/review" });
+    skills.add(ctx, { source: "skills/review" });
     ctx.add(apps, { app: "doop", tools: [], namespace: "doop" });
   },
 });

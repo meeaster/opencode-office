@@ -5,8 +5,6 @@ import { join } from "node:path";
 
 import { runtimeFolders } from "../host.ts";
 import { miseShims } from "../../machine/paths.ts";
-import { upRuntimes } from "../../../lifecycle-inputs.ts";
-import type { Office } from "../../../office.ts";
 
 let dir: string;
 const dataDir = process.env.MISE_DATA_DIR;
@@ -40,28 +38,4 @@ test("on a host whose node only mise resolves, with nothing but mise's shims on 
   executable(mise, `#!/bin/sh\n[ "$1" = which ] && [ "$2" = node ] && [ "$PWD" = "${office}" ] && echo "${installs}/node" && exit 0\nexit 1\n`);
 
   expect(runtimeFolders({ dir: office }, mise, { PATH: miseShims(), HOME: dir })).toEqual([installs]);
-});
-
-const officeIn = (mode: "host" | "container", folder: string) => ({ dir: folder, opencode: { mode }, tools: {} }) as unknown as Office;
-
-test("a host-mode office's up gets only the runtimes its pinned mise resolves, never one on PATH", () => {
-  const office = join(dir, "office");
-  const onPath = join(dir, "path/bin");
-  const mise = join(dir, "pinned/mise");
-
-  mkdirSync(office);
-  executable(join(onPath, "node"), "#!/bin/sh\n");
-  executable(join(onPath, "pnpm"), "#!/bin/sh\n");
-  executable(mise, "#!/bin/sh\nexit 1\n");
-
-  expect(upRuntimes(officeIn("host", office), { PATH: onPath, HOME: dir }, () => mise)).toEqual([]);
-});
-
-test("a container-mode office's up gets the runtimes on PATH outside mise's shims, without asking mise", () => {
-  const onPath = join(dir, "usr/bin");
-
-  executable(join(miseShims(), "node"), "#!/bin/sh\nexit 1\n");
-  executable(join(onPath, "node"), "#!/bin/sh\n");
-
-  expect(upRuntimes(officeIn("container", dir), { PATH: `${miseShims()}:${onPath}` }, () => { throw new Error("mise isn't asked in container mode"); })).toEqual([onPath]);
 });

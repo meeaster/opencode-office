@@ -24,7 +24,6 @@ import { miseShims } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";
 import { fileState } from "../machine/owned-files.ts";
 import type { Office } from "../../office.ts";
-import { containerLayout } from "./sfw.ts";
 import { lockFile } from "../../versions.ts";
 import { type Application, applyTools, checkTools, liveReleases, stagingNeeded } from "./apply.ts";
 import { type AttestedMise, miseRegistry, officeMise } from "./registry.ts";
@@ -70,16 +69,6 @@ function folders(find: (command: string) => string | undefined): string[] {
  */
 export function runtimeFolders(office: Pick<Office, "dir">, mise: string, env: Readonly<Record<string, string | undefined>>): string[] {
   return folders(command => miseWhich(office, mise, env, command) ?? onPath(env, [miseShims(), hostWrappers()], command));
-}
-
-/** The folder of each runtime the office's pinned `mise` resolves in the office's folder, and nothing from PATH. */
-export function pinnedRuntimeFolders(office: Pick<Office, "dir">, mise: string, env: Readonly<Record<string, string | undefined>>): string[] {
-  return folders(command => miseWhich(office, mise, env, command));
-}
-
-/** The folder of each runtime first on a container's PATH outside mise's shims and the image's Socket Firewall wrappers. */
-export function containerRuntimeFolders(env: Readonly<Record<string, string | undefined>>): string[] {
-  return folders(command => onPath(env, [miseShims(), containerLayout.bin], command));
 }
 
 /** What an operation on the shared tools runs: its one mise, attested, and the command and inputs it gives selection and staging. */

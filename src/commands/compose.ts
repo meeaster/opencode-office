@@ -45,6 +45,7 @@ import { baseImage, changes, describeMove, executorImage, readApplied, wantedPin
 import { compareVersions, defaultPins } from "../versions.ts";
 import { connection } from "../features/executor/executor.ts";
 import { precheckTools, reconcileTools } from "../features/tools/host.ts";
+import { runToolPostinstalls } from "../features/tools/postinstall.ts";
 import { ports } from "../lib/ports.ts";
 
 /** The opencode container's image: the base image, or the office's own on top of it, named for the versions. */
@@ -525,6 +526,7 @@ export async function up(office: Office, { upgrade = false, refresh = false, gat
 
   // What the services of a package that stops created themselves goes with them, as on office down.
   const finishSweep = sweepSpawned(services.apply(), "removing what stopped packages' services created");
+  let failedPostinstalls: ReadonlySet<string> | undefined;
 
   if (office.opencode.mode === "host") {
     // An opencode container left from container mode would answer on the old port.
@@ -555,6 +557,7 @@ export async function up(office: Office, { upgrade = false, refresh = false, gat
     sharedToolsOutcome(tools);
 
     await installTools(office);
+    failedPostinstalls = await runToolPostinstalls(office, packages.packages);
 
     if (refresh) say("host mode has no opencode image to refresh", "office: ");
   } else {
@@ -595,7 +598,7 @@ export async function up(office: Office, { upgrade = false, refresh = false, gat
     await startServer(office, plan, upgrade, writeServerUnit(office, plan, { upgrade }));
   }
 
-  for await (const result of runPackageHooks(office, packages, { phase: "up", starting: name => progress(`running package ${name}'s up`) })) {
+  for await (const result of runPackageHooks(office, packages, { phase: "up", toolPostinstallFailed: name => failedPostinstalls?.has(name) === true, starting: name => progress(`running package ${name}'s up`) })) {
     if (!result.ok) throw new OfficeError(result.problem);
 
     for (const line of result.lines) say(line);

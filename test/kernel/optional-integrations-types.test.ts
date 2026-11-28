@@ -1,7 +1,7 @@
 // The package authoring examples under strict TypeScript. The optional-integrations one: it passes with the providers'
 // sources as development types, its negative twin fails exactly where a setting or an entry is
 // wrong, and without a provider's types only the adapter's import of it fails. The generated-skills
-// one: without the tools package's types, only the generating package's import of it fails.
+// one: without the tools package's types, only its consumer's import of it fails.
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { toolPath } from "../../src/tool.ts";
@@ -27,11 +27,11 @@ test("the author example typechecks; a misspelled setting, in an adapter or a ba
   expect(typecheck("no-provider-types")).toEqual({ status: 1, diagnostics: ["examples/optional-integrations/packages/chatgpt-routing/executor.ts(1,22) TS2307"] });
 });
 
-test("a generated skill source typechecks with the handle tools.require returned; without the tools package's types, a package offering only skill folders still does", () => {
-  const generated = join(checkout, "examples/generated-skills");
+test("a tool postinstall and a skill folder offer typecheck; a skill-only package needs no tools types", () => {
+  const example = join(checkout, "examples/generated-skills");
 
-  expect(typecheck(".", generated)).toEqual({ status: 0, diagnostics: [] });
-  expect(typecheck("no-tools-types", generated)).toEqual({ status: 1, diagnostics: ["examples/generated-skills/packages/spec-kit/office.ts(4,23) TS2307"] });
+  expect(typecheck(".", example)).toEqual({ status: 0, diagnostics: [] });
+  expect(typecheck("no-tools-types", example)).toEqual({ status: 1, diagnostics: ["examples/generated-skills/packages/spec-kit/office.ts(3,23) TS2307"] });
 });
 
 test("the package-work author example typechecks under strict TypeScript", () => {

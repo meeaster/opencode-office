@@ -18,8 +18,8 @@ export function reservedWord(word: string) {
   return reserved.has(word);
 }
 
-function inspectRoute(name: string) {
-  return name === "opencode inspect" || name.startsWith("opencode inspect ");
+function coreSubcommand(first: string, second: string | undefined) {
+  return (first === "opencode" && second === "inspect") || (first === "tools" && second === "postinstall");
 }
 
 /** A command's name followed by its aliases. */
@@ -35,7 +35,7 @@ export type NameProblem = { name: string; owners: string[]; message: string };
 
 /**
  * The naming rule for the commands registered in one run: each name or alias has one owner, and
- * none takes a first word of the CLI's own commands, nor `opencode inspect` or a name under it.
+ * none takes a core command's name or a name under it.
  */
 export function nameProblems(commands: OwnedCommand[]): NameProblem[] {
   const owners = new Map<string, string>();
@@ -44,10 +44,11 @@ export function nameProblems(commands: OwnedCommand[]): NameProblem[] {
   for (const { owner, command } of commands) {
     for (const name of commandNames(command)) {
       const first = owners.get(name);
+      const [family, action] = name.split(" ");
 
       if (first === owner) problems.push({ name, owners: [owner], message: `command ${name} claimed twice by package ${owner}` });
       else if (first) problems.push({ name, owners: [first, owner], message: `command ${name} claimed by both package ${first} and package ${owner}` });
-      else if (reservedWord(name.split(" ")[0]) || inspectRoute(name)) problems.push({ name, owners: [owner], message: `package ${owner}: command ${name} is reserved` });
+      else if (reservedWord(family) || coreSubcommand(family, action)) problems.push({ name, owners: [owner], message: `package ${owner}: command ${name} is reserved` });
       owners.set(name, owner);
     }
   }
@@ -59,7 +60,7 @@ export function nameProblems(commands: OwnedCommand[]): NameProblem[] {
  * A package command's words, when the first word isn't one of the CLI's own commands: the tokens as
  * given, with `--office <dir>` taken out, before any parsing. Only tokens before `--` are the CLI's:
  * `--` and every token after it reach the package as they are. Undefined for the CLI's own
- * commands, for `opencode inspect`, and when `--help`, `-h` or `--version` is given before `--`,
+ * commands and subcommands, and when `--help`, `-h` or `--version` is given before `--`,
  * which stay the CLI's. Throws for `--office` before `--` without a value or with one that starts
  * with a dash, which the CLI's option parser refuses too, whatever the command (`--office=<dir>`
  * takes any).
@@ -84,7 +85,7 @@ export function packageRoute(args: readonly string[]): { office?: string; words:
   if (problem !== undefined) throw new OfficeError(problem);
   const [first, second] = words;
 
-  if (first === undefined || first.startsWith("-") || reservedWord(first) || (first === "opencode" && second === "inspect")) return;
+  if (first === undefined || first.startsWith("-") || reservedWord(first) || coreSubcommand(first, second)) return;
 
   if (words.some(word => word === "--help" || word === "-h" || word === "--version")) return;
 

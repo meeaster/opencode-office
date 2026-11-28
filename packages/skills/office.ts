@@ -1,15 +1,12 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { type Entries, type ExclusionUpdate, type OfficeInfo, Package, type Problem } from "@office/sdk";
+import { type Entries, type ExclusionUpdate, Package, type Problem, type SyncInputs, type UpInputs } from "@office/sdk";
 import { copyExcludePath } from "@office/sdk/copy-tree";
 import { redactUrl } from "@office/sdk/redact-url";
-import { bundleProblem, catalog, linkFolder, linkTarget, type Pending, selection } from "./catalog.ts";
-import { type Declared, declaredSources, nextGeneration, type Published, readPublished, type Runner } from "./generated.ts";
+import { bundleProblem, catalog, linkFolder, linkTarget, selection } from "./catalog.ts";
 import { checkoutFolder, checkoutProblem, comparison, ensureCheckout, resolveTrack, short } from "./git.ts";
 import { skills } from "./handles.ts";
-import { generatedSources } from "./sources.ts";
 import { applyDelivery, type Delivery, deliveryProblems, lostLinks, ownedPaths, planDelivery, readReceipt } from "./links.ts";
-import { discard, exclusively, generate, publish } from "./publication.ts";
 import { isGit, readSettings, type SkillSettings, settingsSchema } from "./settings.ts";
 
 /** Fetches each Git source's pinned commit that isn't here yet; one that is here is used offline. */
@@ -21,18 +18,15 @@ function fetchSources(office: string, settings: SkillSettings): string[] {
   });
 }
 
-/**
- * Checks even disabled Git offers so a pin stands only at a commit holding every named skill.
- * Up can plan against staged output before publishing it.
- */
-function wantedSkills(office: string, settings: SkillSettings, entries: Entries, runner: Runner, candidates?: ReadonlyMap<string, Published>) {
-  const final = candidates !== undefined;
-  const { offers, notes, pending, problems: declared } = catalog(office, settings, entries, runner, candidates);
-  const { enabled, problems, deferred } = selection(settings, offers, !final && pending.length > 0);
+/** Checks even disabled Git offers so a pin stands only at a commit holding every named skill. */
+type ToolPostinstallFailed = UpInputs["toolPostinstallFailed"];
+
+function wantedSkills(office: string, settings: SkillSettings, entries: Entries, toolPostinstallFailed?: ToolPostinstallFailed) {
+  const { offers, notes, unavailable, problems: declared } = catalog(office, settings, entries, toolPostinstallFailed);
+  const { enabled, problems, deferred } = selection(settings, offers, unavailable.length > 0);
 
   problems.unshift(...declared);
 
-  if (final && problems.length) problems.push(...pending.map(pendingLine));
   const chosen = new Set(enabled.values());
   const wanted = new Map<string, Delivery>();
 
@@ -50,19 +44,18 @@ function wantedSkills(office: string, settings: SkillSettings, entries: Entries,
     }
   }
 
-  return { wanted, notes, problems, pending, deferred };
+  return { wanted, notes, problems, unavailable, deferred };
 }
 
-const pendingLine = ({ label, reason }: Pending) => `${label} hasn't published yet: ${reason}`;
+function deferredNotes(unavailable: readonly string[], deferred: readonly string[] = []): string[] {
+  if (!unavailable.length) return [];
 
-/** The line naming the enabled IDs deferred until a pending source publishes, if any are. */
-function deferredLine(pending: readonly Pending[], deferred: readonly string[]): string | undefined {
-  return deferred.length ? `enabled skills ${deferred.join(", ")} are deferred: no source offers them until ${pending.map(each => each.label).join(" or ")} publishes` : undefined;
+  const folders = unavailable.join("; ");
+
+  return [deferred.length ? `enabled skills ${deferred.join(", ")} are deferred: ${folders}` : folders];
 }
 
 type UpdateExcluded = ExclusionUpdate["updateExcluded"];
-
-const runnerOf = (office: OfficeInfo): Runner => ({ container: office.mode === "container" });
 
 /**
  * Releases the exclusions of recorded links that are no longer the package's, so Git shows what
@@ -94,8 +87,8 @@ function reporting<T>(released: readonly string[], act: () => T): T {
   }
 }
 
-function prepare(office: string, settings: SkillSettings, entries: Entries, runner: Runner, candidates?: ReadonlyMap<string, Published>) {
-  const { wanted, notes, problems, pending, deferred } = wantedSkills(office, settings, entries, runner, candidates);
+function prepare(office: string, settings: SkillSettings, entries: Entries, toolPostinstallFailed?: ToolPostinstallFailed) {
+  const { wanted, notes, problems, unavailable, deferred } = wantedSkills(office, settings, entries, toolPostinstallFailed);
   const receipt = readReceipt(office);
   const deferredPaths = new Set(deferred.map(id => `${linkFolder}/${id}`));
   const plan = planDelivery(office, wanted, receipt, deferredPaths);
@@ -103,126 +96,50 @@ function prepare(office: string, settings: SkillSettings, entries: Entries, runn
   problems.push(...plan.problems);
 
   if (problems.length) throw new Error(`no skill delivery changed: ${problems.join("; ")}`);
-  const ids = deferredLine(pending, deferred);
   const copying = new Map(plan.changes.flatMap(change => change.kind === "copy" ? [[change.path, copyExcludePath(office, change.path)] as const] : []));
 
   const owned = [...wanted.keys(), ...[...deferredPaths].filter(path => receipt.copies.has(path))].sort();
 
-  return { notes: [...notes, ...pending.map(pendingLine), ...(ids === undefined ? [] : [ids])], receipt, changes: plan.changes, owned, copying };
+  return { notes: [...notes, ...deferredNotes(unavailable, deferred)], receipt, changes: plan.changes, owned, copying };
 }
 
-/**
- * `up`: stages output for each source whose key changed, checks the whole selection (no deferral),
- * excludes new deliveries, installs the output and copies the skills under the generated-skills
- * lock. A generator failure or a failed check leaves the published output and deliveries as they
- * were. With no generated source declared it does nothing: sync and `skills update` deliver the rest.
- */
-async function deliver(office: string, settings: SkillSettings, entries: Entries, runner: Runner, runtimes: () => readonly string[], updateExcluded: UpdateExcluded): Promise<string[]> {
-  const { sources, problems } = declaredSources(entries);
+/** Sync fetches pinned checkouts; up reconciles the same deliveries using only local files. */
+function deliver(office: string, settings: SkillSettings, entries: Entries, updateExcluded: UpdateExcluded, { exclude, toolPostinstallFailed }: { exclude?: SyncInputs["exclude"]; toolPostinstallFailed?: ToolPostinstallFailed }): string[] {
+  const released = releaseLost(office, updateExcluded);
 
-  if (sources.length === 0 && problems.length === 0) return [];
+  return reporting(released, () => {
+    const lines = [...released];
 
-  for (const source of settings.sources) {
-    const problem = isGit(source) ? checkoutProblem(office, source.repo, source.ref) : undefined;
+    if (exclude !== undefined) lines.push(...fetchSources(office, settings));
+    else {
+      const problems = settings.sources.flatMap(source => isGit(source) ? checkoutProblem(office, source.repo, source.ref) ?? [] : []);
 
-    if (problem !== undefined) problems.push(problem);
-  }
-
-  if (problems.length) throw new Error(`no skill delivery changed: ${problems.join("; ")}`);
-
-  return exclusively(office, () => publishSources(office, settings, entries, runner, runtimes, updateExcluded, sources));
-}
-
-async function publishSources(office: string, settings: SkillSettings, entries: Entries, runner: Runner, runtimes: () => readonly string[], updateExcluded: UpdateExcluded, sources: readonly Declared[]): Promise<string[]> {
-  const lines: string[] = [];
-  const candidates = new Map<string, Published>();
-  let prepared: ReturnType<typeof prepare>;
-  let adding: string[] = [];
-  let excluded = new Set<string>();
-
-  try {
-    for (const declared of sources) {
-      const { source, label } = declared;
-      const published = readPublished(office, source.id);
-      const next = nextGeneration(office, source, runner);
-
-      if ("waiting" in next) {
-        // A source that never published is named once, by the selection's notes or problems.
-        if (published !== undefined) lines.push(`${label} keeps its published skills: ${next.waiting}`);
-        continue;
-      }
-
-      if (published?.key === next.ready.key) continue;
-      const candidate = await generate(office, declared, next.ready, runtimes);
-
-      candidates.set(source.id, candidate);
-      lines.push(`${label}: generated ${candidate.skills.length ? candidate.skills.join(", ") : "no skills"} with ${source.tool.name} ${next.ready.version}`);
+      if (problems.length) throw new Error(`no skill delivery changed: ${problems.join("; ")}`);
     }
 
-    prepared = prepare(office, settings, entries, runner, candidates);
-    const { owned, receipt } = prepared;
+    const { notes, receipt, changes, owned } = prepare(office, settings, entries, toolPostinstallFailed);
 
-    const recorded = new Set(ownedPaths(receipt));
+    lines.push(...notes, ...applyDelivery(office, changes, receipt, path => updateExcluded({ add: [path] }), exclude === undefined));
 
-    adding = owned.filter(path => !recorded.has(path));
-    excluded = new Set(adding.map(path => prepared.copying.get(path) ?? path));
-    lines.push(...updateExcluded({ add: [...excluded] }));
-  } catch (error) {
-    for (const { folder } of candidates.values()) discard(office, folder);
+    if (exclude !== undefined) exclude(owned);
+    else {
+      const gone = ownedPaths(receipt).filter(path => !owned.includes(path));
 
-    throw new Error(`${error instanceof Error ? error.message : String(error)}; published generated skills and their deliveries stay as they were`, { cause: error });
-  }
+      if (gone.length) lines.push(...updateExcluded({ remove: gone }));
+    }
 
-  const { notes, receipt, owned } = prepared;
-
-  try {
-    for (const [id, { folder }] of candidates) publish(office, id, folder);
-    // The preflight plans read from staging. Replan from the newly installed output.
-    const delivery = candidates.size ? prepare(office, settings, entries, runner, new Map()) : prepared;
-
-    lines.push(...applyDelivery(office, delivery.changes, delivery.receipt, path => excluded.has(path) ? [] : updateExcluded({ add: [path] })));
-  } catch (error) {
-    const held = new Set(ownedPaths(readReceipt(office)));
-
-    updateExcluded({ remove: adding.filter(path => !held.has(path)) });
-    throw error;
-  } finally {
-    for (const { folder } of candidates.values()) discard(office, folder);
-  }
-
-  const gone = ownedPaths(receipt).filter(path => !owned.includes(path));
-
-  lines.push(...updateExcluded({ remove: gone }));
-
-  return [...lines, ...notes];
-}
-
-/**
- * What check says about published generated sources: a tool that is missing, below the minimum or
- * changed since activation, or a key that changed, is a warning, since the published skills stay
- * delivered until office up.
- */
-function publishedProblems(office: string, entries: Entries, runner: Runner): Problem[] {
-  return declaredSources(entries).sources.flatMap(({ source, label }): Problem[] => {
-    const published = readPublished(office, source.id);
-
-    if (published === undefined) return [];
-    const next = nextGeneration(office, source, runner);
-
-    if ("waiting" in next) return [{ level: "warning", message: `${label} keeps its published skills: ${next.waiting}` }];
-
-    return next.ready.key === published.key ? [] : [{ level: "warning", message: `${label} was generated for another tool or profile; office up generates it again` }];
+    return lines;
   });
 }
 
 /** `office skills list`: one row per offer, ID, source and status, sorted; diagnostics go to standard error. */
-function list(office: string, settings: SkillSettings, entries: Entries, runner: Runner): string {
-  const { offers, notes, pending, problems } = catalog(office, settings, entries, runner);
+function list(office: string, settings: SkillSettings, entries: Entries): string {
+  const { offers, notes, unavailable, problems } = catalog(office, settings, entries);
   const enabled = new Set(settings.enabled);
   const byId = Map.groupBy(offers, offer => offer.id);
-  const unoffered = pending.length ? "enabled, deferred until a generated source publishes" : "enabled, offered by no source";
+  const unoffered = unavailable.length ? "enabled, deferred until package folders exist" : "enabled, offered by no source";
 
-  for (const note of [...problems, ...notes, ...pending.map(pendingLine)]) console.error(note);
+  for (const note of [...problems, ...notes, ...deferredNotes(unavailable)]) console.error(note);
 
   for (const source of settings.sources) {
     if (isGit(source) && !existsSync(join(office, checkoutFolder(source.repo, source.ref)))) console.error(`${redactUrl(source.repo)} at ${short(source.ref)} isn't fetched yet; office sync fetches it`);
@@ -243,14 +160,14 @@ function list(office: string, settings: SkillSettings, entries: Entries, runner:
 /**
  * `office skills update`: checks each Git pin's candidate and deliveries before moving the pin.
  */
-function update(office: string, start: SkillSettings, entries: Entries, runner: Runner, replaceSetting: (path: (string | number)[], value: string) => SkillSettings, updateExcluded: UpdateExcluded) {
+function update(office: string, start: SkillSettings, entries: Entries, replaceSetting: (path: (string | number)[], value: string) => SkillSettings, updateExcluded: UpdateExcluded) {
   const released = releaseLost(office, updateExcluded);
 
   for (const line of released) console.log(line);
-  reporting(released, () => moveTracks(office, start, entries, runner, replaceSetting, updateExcluded));
+  reporting(released, () => moveTracks(office, start, entries, replaceSetting, updateExcluded));
 }
 
-function moveTracks(office: string, start: SkillSettings, entries: Entries, runner: Runner, replaceSetting: (path: (string | number)[], value: string) => SkillSettings, updateExcluded: UpdateExcluded) {
+function moveTracks(office: string, start: SkillSettings, entries: Entries, replaceSetting: (path: (string | number)[], value: string) => SkillSettings, updateExcluded: UpdateExcluded) {
   let settings = start;
   let notes: readonly string[] = [];
   const sources = settings.sources.flatMap((source, index) => (isGit(source) ? [{ source, index }] : []));
@@ -286,7 +203,7 @@ function moveTracks(office: string, start: SkillSettings, entries: Entries, runn
     let prepared;
 
     try {
-      prepared = prepare(office, candidate, entries, runner);
+      prepared = prepare(office, candidate, entries);
     } catch (error) {
       throw new Error(`${label} at ${short(found.commit)} (${found.via}): ${error instanceof Error ? error.message : String(error)}; ${unchanged}`, { cause: error });
     }
@@ -317,7 +234,7 @@ export default Package.define({
       result({ office, settings, entries, args }) {
         if (args.length) throw new Error("usage: office skills list");
 
-        return list(office.dir, readSettings(settings), entries, runnerOf(office));
+        return list(office.dir, readSettings(settings), entries);
       },
     },
     "skills update": {
@@ -325,36 +242,23 @@ export default Package.define({
       run({ office, settings, entries, args, replaceSetting, updateExcluded }) {
         if (args.length) throw new Error("usage: office skills update");
 
-        update(office.dir, readSettings(settings), entries, runnerOf(office), (path, value) => readSettings(replaceSetting(path, value)), updateExcluded);
+        update(office.dir, readSettings(settings), entries, (path, value) => readSettings(replaceSetting(path, value)), updateExcluded);
       },
     },
   },
   setup(ctx) {
     ctx.registry(skills);
-    ctx.registry(generatedSources);
   },
-  up({ office, settings, entries, runtimes, updateExcluded }) {
-    return deliver(office.dir, readSettings(settings), entries, runnerOf(office), runtimes, updateExcluded);
+  up({ office, settings, entries, updateExcluded, toolPostinstallFailed }) {
+    return deliver(office.dir, readSettings(settings), entries, updateExcluded, { toolPostinstallFailed });
   },
   sync({ office, settings, entries, exclude, updateExcluded }) {
-    const read = readSettings(settings);
-    const released = releaseLost(office.dir, updateExcluded);
-
-    return reporting(released, () => {
-      const fetched = fetchSources(office.dir, read);
-      const { notes, receipt, changes, owned } = prepare(office.dir, read, entries, runnerOf(office));
-      const lines = applyDelivery(office.dir, changes, receipt, path => updateExcluded({ add: [path] }));
-
-      exclude(owned);
-
-      return [...released, ...fetched, ...notes, ...lines];
-    });
+    return deliver(office.dir, readSettings(settings), entries, updateExcluded, { exclude });
   },
   check({ office, settings, entries }) {
     const read = readSettings(settings);
     const problems: Problem[] = [];
-    const { wanted, problems: selected, pending, deferred } = wantedSkills(office.dir, read, entries, runnerOf(office));
-    const ids = deferredLine(pending, deferred);
+    const { wanted, problems: selected, unavailable, deferred } = wantedSkills(office.dir, read, entries);
     const plan = planDelivery(office.dir, wanted, readReceipt(office.dir), new Set(deferred.map(id => `${linkFolder}/${id}`)));
 
     for (const source of read.sources) {
@@ -365,11 +269,7 @@ export default Package.define({
 
     for (const message of [...selected, ...plan.problems]) problems.push({ level: "failed", message });
 
-    for (const line of pending.map(pendingLine)) problems.push({ level: ids === undefined ? "warning" : "failed", message: line });
-
-    problems.push(...publishedProblems(office.dir, entries, runnerOf(office)));
-
-    if (ids !== undefined) problems.push({ level: "failed", message: ids });
+    for (const message of deferredNotes(unavailable, deferred)) problems.push({ level: deferred.length ? "failed" : "warning", message });
 
     problems.push(...deliveryProblems(plan.changes));
 

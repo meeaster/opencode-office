@@ -28,9 +28,10 @@ import { summarize, sync } from "./commands/sync.ts";
 import { update } from "./commands/update.ts";
 import { upgradeTools } from "./commands/upgrade.ts";
 import { bump } from "./commands/bump.ts";
+import { runToolPostinstalls } from "./features/tools/postinstall.ts";
 import { serviceEnvironment } from "./features/machine/record.ts";
 import { currentOffice, findOffice, type Office, OfficeError } from "./office.ts";
-import { type Gathered, gatherPackages } from "./gather.ts";
+import { type Gathered, gatherPackages, problemLines } from "./gather.ts";
 import { hasPublishedSet } from "./loader/installed/paths.ts";
 import { bindReader, runReader } from "./loader/installed/reader.ts";
 import { evaluateAdmission } from "./loader/publication/admission.ts";
@@ -118,6 +119,8 @@ const usage = `usage: office <command> [--office <dir>]
   bump                         select a release of each mise tool the packages require, at least
                                minimum_release_age old (or a package entry's own), and record it
                                in office.lock; installs nothing. machine.toml's exact pins are held
+  tools postinstall [<package>] [--force]
+                               run pending host tool postinstall scripts; --force reruns them
   upgrade-tools [--commit] [--apply]
                                bump exact pins in mise.toml files, machine.toml,
                                machine.packages.toml and office.yaml's tools to releases at
@@ -239,6 +242,7 @@ function commandArgs(args: string[]) {
       references: { type: "boolean" },
       packages: { type: "boolean" },
       upgrade: { type: "boolean" },
+      force: { type: "boolean" },
       apply: { type: "boolean" },
       commit: { type: "boolean" },
       refresh: { type: "boolean" },
@@ -366,6 +370,8 @@ async function main(): Promise<void> {
 
   const { values: flags, positionals } = parsed;
   const [command, ...rest] = positionals;
+
+  if (flags.force && command !== "tools") throw new OfficeError("Unknown option '--force'");
   const inspectCommand = command === "opencode" && rest[0] === "inspect";
 
   // The office this first process found; unset in a reader.
@@ -556,6 +562,18 @@ async function main(): Promise<void> {
     if (action === "get" && rest.length === 3) process.stdout.write(packageSecret(currentOffice(flags), target, key));
     else if (action === "decrypt" && rest.length === 2) process.stdout.write(decrypt(currentOffice(flags), target));
     else throw new OfficeError("usage: office secrets get <package> <key> | office secrets decrypt <file>");
+  } else if (command === "tools" && rest[0] === "postinstall") {
+    if (rest.length > 2) throw new OfficeError("usage: office tools postinstall [<package>] [--force]");
+    const office = currentOffice(flags);
+
+    if (office.opencode.mode !== "host") throw new OfficeError("tool postinstall scripts do not run in container mode");
+    const gathered = await gatherPackages(office);
+
+    if (!gathered.complete) throw new OfficeError(`packages didn't load, so no postinstall ran: ${problemLines(gathered.problems).join("; ") || `not loaded: ${[...gathered.unread].join(", ")}`}; fix them and run office sync`);
+
+    const failed = await runToolPostinstalls(office, gathered.packages, { owner: rest[1], force: flags.force });
+
+    if (failed.size > 0) process.exitCode = 1;
   } else if (command === "bump") {
     if (rest.length > 0) throw new OfficeError("usage: office bump");
     const result = await bump(currentOffice(flags));

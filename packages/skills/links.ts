@@ -189,7 +189,7 @@ function place(office: string, path: string, target: string) {
   }
 }
 
-export function applyDelivery(office: string, changes: readonly Change[], receipt: Receipt, exclude: (path: string) => readonly string[]): string[] {
+export function applyDelivery(office: string, changes: readonly Change[], receipt: Receipt, exclude: (path: string) => readonly string[], excludeLinks = false): string[] {
   const held = { links: new Map(receipt.links), copies: new Set(receipt.copies) };
   const lines: string[] = [];
 
@@ -199,6 +199,8 @@ export function applyDelivery(office: string, changes: readonly Change[], receip
     // Checked again just before: an edit since the plan is the owner's.
     if (change.kind === "link") {
       if (linkAt(office, path) !== undefined) throw new Error(`${path} appeared during sync; left as it is`);
+
+      if (excludeLinks) lines.push(...exclude(path));
       place(office, path, change.target);
       held.links.set(path, change.target);
       lines.push(`linked ${path} (${change.label})`);

@@ -1,6 +1,6 @@
 {
   "name": "@office/spec-kit",
-  "description": "Requires a spec CLI and delivers the skills it generates for the machine's profile",
+  "description": "Uses jq to make a standalone spec-review skill from the package's settings",
   "private": true,
   "exports": {},
   "office": {
