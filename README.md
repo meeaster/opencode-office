@@ -602,7 +602,7 @@ Sync stages and checks the candidate and installs managed packages as real folde
 **Full-sync work, access and session text.** A package that keeps something outside the office up to date, such as checkouts it fetches, uses three parts of the package API, each shown by [examples/package-work](examples/package-work/) (`mirrors`, which checks repositories at each full sync and lists them in every session; copy it into an office's `packages/` to try it):
 
 - **`fullSync(inputs)`** gets `{ office, settings, verbose }`, `verbose` true when the sync runs with `--verbose` (show progress such as Git's meter then, and only what went wrong otherwise), and returns a list of items, each `{ item, run(output) }` with `item` unique in the list. Only a full `office sync` runs them (and the syncs `office setup` and `office refresh` run), after the references are cloned and updated, and only when that same sync admitted and applied the package set with every selected package loaded and no step of it failed (an owner's folder where a package's plugin belongs, say): never at `office sync --packages` or `office packages update`, not after a rejected candidate, not while a package is unread, and not after a `sync` function throws, which still stops the sync there. The reader loads the installed packages and refuses to run if their recorded selection differs from `office.yaml`. Items run alongside each other, each a part of sync's progress; `output(line)` shows a line of progress under it as it comes. An item the work stopped before it settled, or anything else that leaves the work incomplete, is a FAILED line too. `run` returns `{ ok: true, summary? }` or `{ ok: false, reason }`; a failed or throwing item is named with its package and reason, makes sync exit 1, and every other item, of this package or another, still runs. A `fullSync` that throws is named the same way and runs none of its items.
-- **`office.access`** in package.json names a module whose default export is `Package.access(settings => [{ name, url, access: "read" | "read-write" }])`. `office setup` reads every declared repository anonymously to plan the GitHub login (a `read-write` one is planned for pushing), then with this machine's credentials, before it clones anything; `office check` checks the login for their hosts. It runs before any package set exists, on a fresh clone of an office included, with office.yaml's settings as written: it imports only `@office/sdk` and the package's own files and reads each setting only when it has the expected type, since the schema check comes later, in sync. Built-in and local packages' declarations are read; a Git package's code isn't fetched before the first sync, so its declaration isn't. A declaration that throws or returns anything else stops setup, naming the package, before any clone, and so does a local package whose package.json names `office.access` but doesn't read. The `skills` package declares its Git sources this way.
+- **`office.access`** in package.json names a module whose default export is `Package.access(settings => [{ name, url, access: "read" | "read-write" }])`. `office setup` reads every declared repository anonymously to plan the GitHub login (a `read-write` one is planned for pushing), then with this machine's credentials, before it clones anything; `office check` checks the login for their hosts. It runs before any package set exists, on a fresh clone of an office included, with office.yaml's settings as written: it imports only `effect`, `@office/sdk` and the package's own files and reads each setting only when it has the expected type (the example decodes the fields it reads with `Schema.decodeUnknownResult`), since the schema check comes later, in sync. Built-in and local packages' declarations are read; a Git package's code isn't fetched before the first sync, so its declaration isn't. A declaration that throws or returns anything else stops setup, naming the package, before any clone, and so does a local package whose package.json names `office.access` but doesn't read. The `skills` package declares its Git sources this way.
 - **`session(inputs)`** gets `{ office, settings }`, with the settings the last sync applied, and returns text every new session gets: the packages' texts, in load order, separated by blank lines, are what `office instructions --packages` prints from the published package set. The `office` package's OpenCode plugin attaches it to each session as the `packages` instruction entry (`office instructions --session <id>` shows it), and its Claude Code plugin's SessionStart hook prints it, so both read the files the text describes as the session starts. Each runs the `office` on its own PATH: the plugin the one on the OpenCode server's PATH (its service unit's, the container's, or that of the shell that started it), the hook the one on the PATH Claude Code was launched with; where two executables are installed side by side, check that both resolve to the one meant for that office. A package selected but not yet synced adds nothing, and blocks no other's text; nor does one that doesn't load (a rejected or missing copy, say), which adds nothing with the packages that import it; after the sync that deselects a package, new sessions no longer get its text. A `session` that throws adds nothing and is named on standard error.
 
 **Up, down and host timers.** A definition's `up` runs at the end of `office up`, `office setup` and `office refresh`'s finishing step and `office upgrade-tools --apply`, once every selected package has loaded: `office up` gathers every package before it starts anything, and with one that doesn't load it starts nothing and names it. `down` runs at the start of `office down`, in a process of its own that checks the selection without running anything, leaves out each package that fails a check and every package that depends on one, imports the rest, and calls each `down` with its settings checked against its own schema; no `setup` runs, so a `setup` that would throw isn't seen. Each package left out, and each `down` that throws, is named, and `office down` exits 1; what a package left out installed, such as its timers, stays installed. The office's own shutdown runs whatever happens there, even when that process can't start. With no published package set, no package takes part. An `up` that throws stops `office up` with a failing status, naming the package; the `up` functions of packages after it don't run. An `up` gets `updateExcluded`, as a command does, to exclude a path it places, such as a link, before it appears, and to release one it gives up; unlike a command's, it throws when the exclude block can't be edited (an office outside Git has nothing to edit), so the `up` stops before placing the path.
@@ -651,36 +651,41 @@ The package keeps one settings schema for everything, the integration's options 
 
 ```ts
 // packages/chatgpt-routing/office.ts (abridged)
+const Routes = Schema.Struct({
+  gmail: Schema.Literals(["off", "direct", "executor", "both"]).pipe(Schema.withDecodingDefaultKey(Effect.succeed("direct"))),
+});
+
+const Executor = Schema.Struct({
+  app: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  name: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("chatgpt"))),
+});
+
 export default Package.define({
-  settings: {
-    type: "object",
-    properties: {
-      routes: { type: "object", default: {}, properties: { gmail: { enum: ["off", "direct", "executor", "both"], default: "direct" } } },
-      executor: { type: "object", default: {}, properties: { app: { type: "boolean", default: false }, name: { type: "string", default: "chatgpt" } } },
-    },
+  settings: Schema.Struct({
+    routes: Routes.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    executor: Executor.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+  }).check(Schema.makeFilter(({ routes, executor }) =>
     // Gmail through Executor needs the app: there is no fallback to the direct route.
-    if: { properties: { routes: { properties: { gmail: { enum: ["executor", "both"] } }, required: ["gmail"] } }, required: ["routes"] },
-    then: { properties: { executor: { properties: { app: { const: true } }, required: ["app"] } }, required: ["executor"] },
-  },
+    executor.app || (routes.gmail !== "executor" && routes.gmail !== "both") || { path: ["executor", "app"], issue: "must be true while routes.gmail is executor or both" })),
   // The app is an explicit request: without its provider, fail rather than fall back to the direct route.
-  setup(ctx) {
-    if (ctx.settings.executor.app) ctx.providers.require("mock-executor", "executor.app");
-  },
+  setup: ctx => Effect.gen(function* () {
+    if (ctx.settings.executor.app) yield* ctx.providers.require("mock-executor", "executor.app");
+  }),
 });
 ```
 
 ```ts
 // packages/chatgpt-routing/executor.ts
+import { Effect } from "effect";
 import { mockExecutor } from "@office/mock-executor";
 import { Package } from "@office/sdk";
 import type definition from "./office.ts";
 
 export default Package.integration<typeof definition>()({
-  setup(ctx) {
+  setup: ctx => {
     const { routes, executor } = ctx.settings;
 
-    if (!executor.app) return;
-    mockExecutor.apps.add(ctx, { app: executor.name, tools: routes.gmail === "executor" || routes.gmail === "both" ? [{ name: "gmail.search", readOnly: true }] : [] });
+    return executor.app ? mockExecutor.apps.add(ctx, { app: executor.name, tools: routes.gmail === "executor" || routes.gmail === "both" ? [{ name: "gmail.search", readOnly: true }] : [] }) : Effect.void;
   },
 });
 ```
@@ -956,7 +961,7 @@ run = "bun scripts/stage-widget.ts"
 
 #### Tool postinstall scripts
 
-A `tools.require` declaration can include `postinstall: "scripts/collect-skills.sh"`. In host mode, `office up` runs it after applying and installing tools, before package `up` hooks. It runs from the office root with `bash` for `.sh`, or the applied `bun` for `.ts` (the package also requires `bun`).
+A `tools.require` declaration can include `postinstall: "scripts/collect-skills.sh"`. In host mode, `office up` runs it after applying and installing tools, before package `up` hooks. It runs from the office root with `bash` for `.sh`, or the applied `bun` for `.ts` (the package also requires `bun`). A `.ts` script that imports `effect`, as [the example's](examples/generated-skills/packages/spec-kit/scripts/spec-review.ts) does, gets the office's own install of it, at the version office pins.
 
 The applied tools go first on `PATH`; `OFFICE_TOOL` is the applied path of the first executable named in `bin`, and `OFFICE_ROOT` is the office root. `HOME` is unchanged. The script chooses where to write; the recommended `OFFICE_PACKAGE_DATA` is `.office/data/<package>/`, reserved from Git and left alone by sync.
 

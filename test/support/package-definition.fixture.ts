@@ -45,6 +45,10 @@ export function definitionFixture({ second = true } = {}) {
 
   beforeAll(async () => {
     mkdirSync(bin);
+    // An office installs `effect` for its Bun scripts, at the version office pins: the checkout's
+    // copy, above every fixture office, stands for that install.
+    mkdirSync(join(root, "node_modules"));
+    symlinkSync(toolPath("node_modules/effect"), join(root, "node_modules/effect"));
     await fixtureExecutable(exe);
     const gitPath = Bun.which("git");
 

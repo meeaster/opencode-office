@@ -1,17 +1,19 @@
 // What office setup reads before cloning anything: each mirror with a URL, read-write when the
-// office pushes to it. Settings here are office.yaml's as written, not yet checked, so each field is
-// read only when it has the expected type.
-import { Package } from "@office/sdk";
+// office pushes to it. Settings here are office.yaml's as written, not yet checked, so a mirror is
+// read only when its name and url are strings; `push: true` asks for read-write.
+import { Result, Schema } from "effect";
+import { type AccessSource, Package } from "@office/sdk";
 
-export default Package.access((settings) => {
-  const mirrors = Array.isArray(settings.mirrors) ? settings.mirrors : [];
+const Remote = Schema.Struct({ name: Schema.String, url: Schema.String, push: Schema.optionalKey(Schema.Unknown) });
 
-  return mirrors.flatMap((mirror) => {
-    if (typeof mirror !== "object" || mirror === null || Array.isArray(mirror)) return [];
-    const { name, url, push } = mirror;
+const decodeList = Schema.decodeUnknownResult(Schema.Array(Schema.Unknown));
+const decodeRemote = Schema.decodeUnknownResult(Remote);
 
-    if (typeof name !== "string" || typeof url !== "string") return [];
+export default Package.access(settings => {
+  const mirrors = Result.getOrElse(decodeList(settings.mirrors), () => []);
 
-    return [{ name, url, access: push === true ? "read-write" : "read" }];
-  });
+  return mirrors.flatMap(mirror => Result.match(decodeRemote(mirror), {
+    onFailure: () => [],
+    onSuccess: ({ name, url, push }): AccessSource[] => [{ name, url, access: push === true ? "read-write" : "read" }],
+  }));
 });

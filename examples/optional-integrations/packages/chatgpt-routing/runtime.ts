@@ -1,16 +1,21 @@
 // A stand-in for the package's runtime, such as a bridge: it reads the settings the last sync
-// applied, never office.yaml, and prints what it would serve. Run it with `bun --no-install`.
+// applied, never office.yaml, and prints what it would serve. Run it with `bun --no-install`; it
+// imports `effect` from the office's own install.
 import { dirname } from "node:path";
-import { officeRootOf, readAppliedSettings } from "@office/sdk/applied-settings-legacy";
+import { Console, Effect, Schema } from "effect";
+import { officeRootOf, readAppliedSettingsAs } from "@office/sdk/applied-settings";
 import { directConnectors } from "./routes.ts";
 
-const settings = readAppliedSettings(officeRootOf(dirname(import.meta.path)), "chatgpt-routing");
-const { routes, executor } = settings;
+const Settings = Schema.Struct({
+  routes: Schema.Struct({ gmail: Schema.String, calendar: Schema.String }),
+  executor: Schema.Struct({ app: Schema.Boolean, name: Schema.String }),
+});
 
-if (typeof routes !== "object" || routes === null || Array.isArray(routes) || typeof executor !== "object" || executor === null || Array.isArray(executor)) throw new Error("chatgpt-routing: applied settings without routes or executor");
+const main = Effect.gen(function* () {
+  const office = yield* officeRootOf(dirname(import.meta.path));
+  const { routes, executor } = yield* readAppliedSettingsAs(office, "chatgpt-routing", Settings);
 
-const { gmail, calendar } = routes;
+  yield* Console.log(JSON.stringify({ direct: directConnectors(routes), app: executor.app ? executor.name : null }));
+});
 
-if (typeof gmail !== "string" || typeof calendar !== "string") throw new Error("chatgpt-routing: applied routes without gmail or calendar");
-
-console.log(JSON.stringify({ direct: directConnectors({ gmail, calendar }), app: executor.app === true ? executor.name : null }));
+await Effect.runPromise(main);

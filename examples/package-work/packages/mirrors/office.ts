@@ -1,16 +1,20 @@
 // An example of a package's full-sync work and session text. At each full `office sync` it checks
 // that every mirror with a URL answers, one item per mirror: an unreachable one fails that item,
 // and sync, without stopping the others. Every session gets the list of mirrors and descriptions.
-import { Package } from "@office/sdk";
+import { Effect, Stream } from "effect";
+import { ChildProcess } from "effect/process";
+import { Package, type SyncItem } from "@office/sdk";
 import { settingsSchema } from "./settings.ts";
 
-export default Package.legacy({
+const text = <E>(stream: Stream.Stream<Uint8Array, E>) => Stream.mkString(Stream.decodeText(stream));
+
+export default Package.define({
   settings: settingsSchema,
-  fullSync: ({ settings }) => settings.mirrors.flatMap(({ name, url }) => url === undefined ? [] : [{
+  fullSync: ({ settings }) => Effect.succeed(settings.mirrors.flatMap(({ name, url }): SyncItem[] => url === undefined ? [] : [{
     item: name,
-    async run(output) {
-      const git = Bun.spawn(["git", "ls-remote", url, "HEAD"], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
-      const [head, errors, status] = await Promise.all([new Response(git.stdout).text(), new Response(git.stderr).text(), git.exited]);
+    run: output => Effect.scoped(Effect.gen(function* () {
+      const git = yield* ChildProcess.make("git", ["ls-remote", url, "HEAD"], { env: { GIT_TERMINAL_PROMPT: "0" }, extendEnv: true, stdin: "ignore" });
+      const [head, errors, status] = yield* Effect.all([text(git.stdout), text(git.stderr), git.exitCode], { concurrency: "unbounded" });
 
       const lines = errors.trim().split("\n");
 
@@ -18,11 +22,11 @@ export default Package.legacy({
       output(head.trim());
 
       return { ok: true, summary: "reachable" };
-    },
-  }]),
-  session: ({ settings }) => settings.mirrors.length === 0 ? "" : [
+    })),
+  }])),
+  session: ({ settings }) => Effect.succeed(settings.mirrors.length === 0 ? "" : [
     "# Mirrors",
     "",
     ...settings.mirrors.map(({ name, description, url }) => `- ${name}: ${description}${url === undefined ? " (local only)" : ` (${url})`}`),
-  ].join("\n"),
+  ].join("\n")),
 });

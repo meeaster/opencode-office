@@ -1,29 +1,14 @@
+import { Schema } from "effect";
 import { Registry } from "@office/sdk";
 
-export type Tool = { name: string; readOnly: boolean };
+const Tool = Schema.Struct({ name: Schema.String, readOnly: Schema.Boolean });
 
-export type App = { app: string; tools: Tool[] };
+export type Tool = typeof Tool.Type;
+
+const App = Schema.Struct({ app: Schema.String, tools: Schema.Array(Tool) });
+
+export type App = typeof App.Type;
 
 export const mockExecutor = {
-  apps: Registry.legacy<App>({
-    id: "mock-executor.apps",
-    schema: {
-      type: "object",
-      additionalProperties: false,
-      required: ["app", "tools"],
-      properties: {
-        app: { type: "string" },
-        tools: {
-          type: "array",
-          items: {
-            type: "object",
-            additionalProperties: false,
-            required: ["name", "readOnly"],
-            properties: { name: { type: "string" }, readOnly: { type: "boolean" } },
-          },
-        },
-      },
-    },
-    key: entry => entry.app,
-  }),
+  apps: Registry.define({ id: "mock-executor.apps", schema: App, key: entry => entry.app }),
 };
