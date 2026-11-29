@@ -12,7 +12,7 @@ import { globalConfD } from "../../mise-integration/machine-files.ts";
 import { projectionPath } from "../../tools/applied.ts";
 import { hostWrappers } from "../../tools/sfw.ts";
 import { hostEnvironment, sourcedBy, sourceLine } from "../host-env.ts";
-import { envFilePath } from "../paths.ts";
+import { hostFolders } from "../paths.ts";
 import { grantConsent } from "../record.ts";
 import { configureStartup } from "../shell-startup.ts";
 import { run } from "../../../../test/support/effect.ts";
@@ -23,7 +23,7 @@ test("setup adds bash activation before an existing office source and doesn't pr
   const { dir } = fixture;
 
   const file = join(dir, "home/.bashrc");
-  const original = `# eval "$(mise activate bash)"\nsource '${envFilePath()}'\n`;
+  const original = `# eval "$(mise activate bash)"\nsource '${hostFolders().envFile}'\n`;
   write(file, original);
   expect(await run(configureStartup("bash", "mise", async () => "no"))).toBe(true);
   expect(readFileSync(file, "utf8")).toBe(original);
@@ -53,12 +53,12 @@ test("the environment file carries the office's minimum release age, and sync re
   await run(grantConsent(loadOffice(office), ""));
   await sync(loadOffice(office));
 
-  const variables = () => Bun.spawnSync(["sh", "-c", `. '${envFilePath()}'; printf '%s|%s|%s|%s|%s' "$NPM_CONFIG_MIN_RELEASE_AGE" "$pnpm_config_minimum_release_age" "\${UV_EXCLUDE_NEWER-unset}" "\${PIP_UPLOADED_PRIOR_TO-unset}" "$MISE_MINIMUM_RELEASE_AGE"`], { env: { PATH: "/usr/bin:/bin" } }).stdout.toString();
+  const variables = () => Bun.spawnSync(["sh", "-c", `. '${hostFolders().envFile}'; printf '%s|%s|%s|%s|%s' "$NPM_CONFIG_MIN_RELEASE_AGE" "$pnpm_config_minimum_release_age" "\${UV_EXCLUDE_NEWER-unset}" "\${PIP_UPLOADED_PRIOR_TO-unset}" "$MISE_MINIMUM_RELEASE_AGE"`], { env: { PATH: "/usr/bin:/bin" } }).stdout.toString();
 
   expect(variables()).toBe("2|2160|36 hours|P2D|36h");
 
   makeOffice(office, { tools: "minimum_release_age: 0d\n" });
-  expect(await sync(loadOffice(office))).toContain(`rewrote ${envFilePath()}, the office's environment file`);
+  expect(await sync(loadOffice(office))).toContain(`rewrote ${hostFolders().envFile}, the office's environment file`);
   expect(variables()).toBe("0|0|unset|unset|0d");
 
   // With the firewall off the ages still apply.
@@ -74,20 +74,20 @@ test("a package's host PATH entries add package-relative, home-relative and abso
   await run(grantConsent(loadOffice(office), ""));
   await sync(loadOffice(office));
 
-  const env = readFileSync(envFilePath(), "utf8");
+  const env = readFileSync(hostFolders().envFile, "utf8");
 
   expect(env).toContain(`__office_path '${join(office, "packages/demo/bin")}'`);
   expect(env).toContain(`__office_path '${join(dir, "home/.local/bin")}'`);
 
-  const sourced = Bun.spawnSync(["sh", "-c", `. '${envFilePath()}'; printf '%s' "$PATH"`], { env: { PATH: "/usr/bin:/bin" } }).stdout.toString();
+  const sourced = Bun.spawnSync(["sh", "-c", `. '${hostFolders().envFile}'; printf '%s' "$PATH"`], { env: { PATH: "/usr/bin:/bin" } }).stdout.toString();
 
-  expect(sourced).toBe(`${hostWrappers()}:${projectionPath(loadOffice(office))}:${join(process.env.MISE_DATA_DIR || join(dir, "home/.local/share/mise"), "shims")}:${join(dir, "home/.opencode/bin")}:${join(office, "packages/demo/bin")}:${join(dir, "home/.local/bin")}:/opt/demo/bin:/usr/bin:/bin`);
+  expect(sourced).toBe(`${hostWrappers(hostFolders())}:${projectionPath(loadOffice(office))}:${join(process.env.MISE_DATA_DIR || join(dir, "home/.local/share/mise"), "shims")}:${join(dir, "home/.opencode/bin")}:${join(office, "packages/demo/bin")}:${join(dir, "home/.local/bin")}:/opt/demo/bin:/usr/bin:/bin`);
 
   const manifest = join(office, "packages/demo/package.json");
   const json = readFileSync(manifest, "utf8");
   write(manifest, "{");
   expect((await sync(loadOffice(office))).join("\n")).toContain("FAILED package demo: package.json: JSON Parse error");
-  expect(readFileSync(envFilePath(), "utf8")).toBe(env);
+  expect(readFileSync(hostFolders().envFile, "utf8")).toBe(env);
   write(manifest, json);
 });
 
@@ -134,21 +134,21 @@ test("a package that fails to read stops sync: a deselected package's machine in
   const link = (name: string) => join(confD, `office-t-1-${name}.toml`);
   const before = readFileSync(link("demo"), "utf8");
   expect(readFileSync(link("other"), "utf8")).toContain("other:install");
-  expect(readFileSync(envFilePath(), "utf8")).toContain("/other/other-bin");
+  expect(readFileSync(hostFolders().envFile, "utf8")).toContain("/other/other-bin");
   write(config, initial);
   writePackage(join(office, "packages/demo/office.ts"), "[bad");
-  const env = readFileSync(envFilePath(), "utf8");
+  const env = readFileSync(hostFolders().envFile, "utf8");
   expect((await syncPackages()).join("\n")).toContain("FAILED package demo");
   expect(readFileSync(link("demo"), "utf8")).toBe(before);
   expect(readFileSync(link("other"), "utf8")).toContain("other:install");
   expect(existsSync(join(office, ".office/mise/other.toml"))).toBe(true);
-  expect(readFileSync(envFilePath(), "utf8")).toBe(env);
+  expect(readFileSync(hostFolders().envFile, "utf8")).toBe(env);
   // Fixed, the next sync withdraws the deselected package's inputs.
   writePackage(join(office, "packages/demo/office.ts"), host("demo"));
   expect((await syncPackages()).join("\n")).not.toContain("FAILED");
   expect(lstatSync(link("other"), { throwIfNoEntry: false })).toBeUndefined();
-  expect(readFileSync(envFilePath(), "utf8")).not.toContain("/other/other-bin");
-  expect(readFileSync(envFilePath(), "utf8")).toContain("/demo/demo-bin");
+  expect(readFileSync(hostFolders().envFile, "utf8")).not.toContain("/other/other-bin");
+  expect(readFileSync(hostFolders().envFile, "utf8")).toContain("/demo/demo-bin");
 });
 
 test("host PATH entries cannot contain shell code, PATH separators or parent traversal", () => {
@@ -170,11 +170,11 @@ test("check finds the line that sources the environment file through a linked st
   const home = join(dir, "home");
   const dotfiles = join(dir, "dotfiles");
 
-  expect(await run(sourceLine())).toBe(`[ -r '${envFilePath()}' ] && . '${envFilePath()}'`);
+  expect(await run(sourceLine())).toBe(`[ -r '${hostFolders().envFile}' ] && . '${hostFolders().envFile}'`);
   expect(await run(sourcedBy())).toBeUndefined();
 
   // ~/.zshrc is a link into a dotfiles repository, which sources another file that names it.
-  write(join(dotfiles, "zshrc"), `# . ${envFilePath()} is commented here\nsource ~/.config/zsh/office.zsh\n`);
+  write(join(dotfiles, "zshrc"), `# . ${hostFolders().envFile} is commented here\nsource ~/.config/zsh/office.zsh\n`);
   mkdirSync(home, { recursive: true });
   symlinkSync(join(dotfiles, "zshrc"), join(home, ".zshrc"));
 
@@ -187,6 +187,6 @@ test("check finds the line that sources the environment file through a linked st
   expect(await run(sourcedBy())).toBe(join(home, ".zshrc"));
 
   rmSync(join(home, ".zshrc"));
-  process.env.OFFICE_ENV_FILE = envFilePath();
+  process.env.OFFICE_ENV_FILE = hostFolders().envFile;
   expect(await run(sourcedBy())).toBe("this shell's environment (OFFICE_ENV_FILE)");
 });

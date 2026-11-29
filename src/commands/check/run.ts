@@ -68,7 +68,7 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
 
   if (office.opencode.managed !== undefined) {
     yield* anyFailure(Effect.gen(function* () {
-      yield* plain(() => requireServerConsent(office));
+      yield* requireServerConsent(office);
 
       const plan = yield* planServer(office);
       const matches = yield* matchesServerUnit(office, plan);

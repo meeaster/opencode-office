@@ -19,9 +19,8 @@ import { Effect, FileSystem, type PlatformError, Result, Schema } from "effect";
 import { Toml } from "effect/encoding";
 
 import { packageDeliveryDir } from "../../bound-paths.ts";
-import { plain } from "../../lib/plain.ts";
 import { type Office, OfficeError } from "../../office.ts";
-import { home } from "../machine/paths.ts";
+import { machineFolders } from "../machine/paths.ts";
 import { shellQuote } from "../tools/sfw.ts";
 import { projectionPath } from "../tools/applied.ts";
 import { fragmentOfficeRoot, systemApplyCommand, systemMarker, systemNotes, systemSection, systemState } from "./system.ts";
@@ -398,7 +397,7 @@ const hostNotes = Effect.fnUntraced(function* (item: ProjectedPackage) {
   const what = install.description;
 
   // $HOME first, as the hook's test reads it.
-  const path = install.ready.replace(/^~\//, `${yield* plain(() => home())}/`);
+  const path = install.ready.replace(/^~\//, `${(yield* machineFolders).home}/`);
 
   if (yield* installed(path, install.executable)) return { ok: true, notes: [`${what} installed in ${install.ready}; ${afterInstall(item)}`] } satisfies FragmentReport;
 

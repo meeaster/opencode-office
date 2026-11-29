@@ -24,8 +24,8 @@ function example(f: DefinitionFixture) {
   return { config, script: join(source, "scripts/spec-review.ts") };
 }
 
-function stageTools(f: DefinitionFixture) {
-  rig(f, write);
+async function stageTools(f: DefinitionFixture) {
+  await rig(f, write);
   mode(f, write, hostMode);
   const config = join(f.dir, "office.yaml");
 
@@ -77,7 +77,7 @@ esac
 `, 0o755);
 }
 
-test("up installs the tool and copies the example's enabled skill, with retries keyed by the applied release, script and settings", () => {
+test("up installs the tool and copies the example's enabled skill, with retries keyed by the applied release, script and settings", async () => {
   const f = fixture("postinstall");
   const { config, script } = example(f);
   const original = read(script);
@@ -87,7 +87,7 @@ test("up installs the tool and copies the example's enabled skill, with retries 
   const ran = "postinstall ran scripts/spec-review.ts";
 
   git(["init", "-q", f.dir]);
-  stageTools(f);
+  await stageTools(f);
 
   write(config, read(config).replace(/^state: .*$/m, "  - name: shell-kit\n$&"));
   writePackage(join(f.dir, "packages/shell-kit/office.ts"), definitionText('{setup(ctx){tools.require(ctx,{name:"jq",minimum:"1.8.1",bin:["jq","helper"],postinstall:"verify.sh"})}}', 'import { tools } from "@office/tools";'), { dependencies: ["tools"] });
@@ -164,11 +164,11 @@ printf '%s\\n' "$HOME" > "$OFFICE_PACKAGE_DATA/home"
   expect(f.cli(1, "sync", "--packages")).toContain("skill typo is enabled, but no source offers it");
 });
 
-test("copied folder offers refuse symlinks, and package data must be a real folder in the office", () => {
+test("copied folder offers refuse symlinks, and package data must be a real folder in the office", async () => {
   const f = fixture("postinstall-folders");
 
   example(f);
-  stageTools(f);
+  await stageTools(f);
   git(["init", "-q", f.dir]);
   f.cli(0, "sync", "--packages");
 

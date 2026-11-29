@@ -1,6 +1,4 @@
 // The opt-in local OpenCode background service. OpenCode still owns service.json and its password.
-import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { isAbsolute, join, resolve } from "node:path";
 
@@ -12,9 +10,10 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { hasSystemd, unitDir } from "../systemd/systemd.ts";
+import { hasSystemd } from "../systemd/systemd.ts";
 import { profileEnvironment, systemBinDirs } from "../systemd/host-profile.ts";
-import { envFilePath, home, miseShims, opencodeBin, xdgHome } from "../machine/paths.ts";
+import { machineFolders, type MachineFolders } from "../machine/paths.ts";
+import { runCommand } from "../tools/process.ts";
 import { claim } from "../machine/record.ts";
 import { officeTool, requireOfficeTool } from "../tools/host-tools.ts";
 import { type Office, OfficeError, readEnvFile } from "../../office.ts";
@@ -34,8 +33,8 @@ export function serverUnit(office: Office): string {
   return `office-${office.name}-opencode.service`;
 }
 
-export function serverUnitPath(office: Office): string {
-  return resolve(unitDir(), serverUnit(office));
+export function serverUnitPath(folders: Pick<MachineFolders, "systemdUser">, office: Office): string {
+  return resolve(folders.systemdUser, serverUnit(office));
 }
 
 function serverWantedFile(office: Office): string {
@@ -87,11 +86,12 @@ const absoluteProgram = Effect.fnUntraced(function* (path: string) {
 });
 
 const opencodePath = Effect.fnUntraced(function* (office: Office, servicePath: string) {
-  const standard = yield* which("opencode", { PATH: `${yield* plain(() => opencodeBin())}:${servicePath}` });
+  const folders = yield* machineFolders;
+  const standard = yield* which("opencode", { PATH: `${folders.opencodeBin}:${servicePath}` });
 
   if (standard !== null) return yield* absoluteProgram(standard);
   const current = yield* plain(() => claim(office));
-  const unitPath = yield* plain(() => serverUnitPath(office));
+  const unitPath = serverUnitPath(folders, office);
   const recorded = current.kind === "ours" ? current.record.files.find(file => file.path === unitPath) : undefined;
   const program = recorded?.kind === "file" && recorded.service === "opencode" ? recorded.program : undefined;
   const path = (program === undefined ? null : yield* which(program)) ?? (yield* which("opencode"));
@@ -140,7 +140,7 @@ function matchesServiceHost(url: URL, host: string, listenHost?: "0.0.0.0"): boo
 }
 
 const checkAddress = Effect.fnUntraced(function* (url: URL, listenHost?: "0.0.0.0") {
-  const path = join(yield* plain(() => xdgHome("CONFIG")), "opencode/service.json");
+  const path = join((yield* machineFolders).xdg.CONFIG, "opencode/service.json");
   const result = yield* readServiceFile(path, ServiceConfig);
 
   if (!result.ok) return yield* new OfficeError({ message: `${path}: invalid OpenCode service configuration (contents withheld)` });
@@ -168,18 +168,19 @@ export type ServerPlan = { unit: string; path: string; program: string; text: st
 export const planServer = Effect.fn("opencode.planServer")(function* (office: Office) {
   const fs = yield* FileSystem.FileSystem;
 
-  if (process.platform !== "linux" || !(yield* plain(() => hasSystemd()))) return yield* new OfficeError({ message: "opencode.managed requires Linux with a running systemd user manager" });
+  if (process.platform !== "linux" || !(yield* hasSystemd())) return yield* new OfficeError({ message: "opencode.managed requires Linux with a running systemd user manager" });
 
   if (office.opencode.managed === undefined) return yield* new OfficeError({ message: "office.yaml does not select a managed OpenCode server" });
 
   const url = serverAddress(office);
-  const servicePath = [yield* plain(() => miseShims()), join(yield* plain(() => home()), ".local/bin"), yield* plain(() => opencodeBin()), ...systemBinDirs].join(":");
+  const folders = yield* machineFolders;
+  const servicePath = [folders.miseShims, join(folders.home, ".local/bin"), folders.opencodeBin, ...systemBinDirs].join(":");
   const program = yield* opencodePath(office, servicePath);
   const file = office.secrets?.server;
-  const sops = file === undefined ? undefined : yield* absoluteProgram(yield* plain(() => requireOfficeTool(office, "sops")));
-  const identity = file === undefined ? undefined : yield* plain(() => requireHostIdentity(office));
-  const encrypted = file === undefined ? undefined : yield* plain(() => source(office, file));
-  const env = yield* plain(() => envFilePath());
+  const sops = file === undefined ? undefined : yield* absoluteProgram(yield* requireOfficeTool(office, "sops"));
+  const identity = file === undefined ? undefined : yield* requireHostIdentity(office);
+  const encrypted = file === undefined ? undefined : yield* source(office, file);
+  const env = folders.envFile;
 
   const listenHost = office.opencode.managed.listenHost;
 
@@ -188,11 +189,11 @@ export const planServer = Effect.fn("opencode.planServer")(function* (office: Of
   if (file !== undefined && sops !== undefined && identity !== undefined) {
     if (!(yield* exists(identity))) return yield* new OfficeError({ message: "managed OpenCode server secrets require an authorized age identity file (SOPS_AGE_KEY_FILE or the standard SOPS age keys.txt)" });
 
-    yield* plain(() => validateServerSecrets(office, file, sops, identity));
+    yield* validateServerSecrets(office, file, sops, identity);
   }
 
   const commands = Object.entries(office.opencode.managed.envCommands);
-  const gh = commands.length === 0 ? undefined : (yield* plain(() => officeTool(office, "gh")))?.path;
+  const gh = commands.length === 0 ? undefined : (yield* officeTool(office, "gh"))?.path;
   const ghProgram = gh === undefined ? undefined : yield* absoluteProgram(gh);
   const launch = `exec ${shellQuote(program)} serve --service --hostname ${shellQuote(listenHost ?? hostKey(url.hostname))} --port ${url.port || "80"}`;
 
@@ -217,12 +218,12 @@ export const planServer = Effect.fn("opencode.planServer")(function* (office: Of
       : `exec ${shellQuote(sops)} exec-env --same-process ${shellQuote(encrypted)} ${shellQuote(launch)}`,
   ].join("\n");
 
-  const variables = [...yield* plain(() => profileEnvironment()), `PATH=${servicePath}`];
+  const variables = [...profileEnvironment(folders), `PATH=${servicePath}`];
 
   if (identity !== undefined) variables.push(`SOPS_AGE_KEY_FILE=${identity}`);
 
   const set = yield* serviceVariables.pipe(Effect.orDie);
-  const ghConfig = join(yield* plain(() => xdgHome("CONFIG")), "gh");
+  const ghConfig = join(folders.xdg.CONFIG, "gh");
 
   for (const [key, value, fallback] of [["TMPDIR", set.TMPDIR, "/tmp"], ["GH_CONFIG_DIR", set.GH_CONFIG_DIR, ghConfig]] as const) {
     variables.push(`${key}=${resolve(value || fallback)}`);
@@ -266,7 +267,7 @@ export const planServer = Effect.fn("opencode.planServer")(function* (office: Of
   const revision = yield* Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, concatenated(hashed))).pipe(Effect.provide(Digest.layerWebCrypto));
 
   return {
-    unit, path: yield* plain(() => serverUnitPath(office)), program, revision, hasSecrets: file !== undefined,
+    unit, path: serverUnitPath(folders, office), program, revision, hasSecrets: file !== undefined,
     text: text.replace("\nExecStart=", `\nEnvironment=${revisionVariable}=${revision}\nExecStart=`),
   } satisfies ServerPlan;
 }, officeFailure);
@@ -319,7 +320,7 @@ const serverPid = (office: Office) => Effect.map(serverInfo(office), (info) => i
 const mainPid = (unit: string) => Effect.map(property(unit, "MainPID"), (pid) => Number(pid) || 0);
 
 const registeredHere = Effect.fnUntraced(function* (office: Office, pid: number) {
-  const file = join(yield* plain(() => xdgHome("STATE")), "opencode/service.json");
+  const file = join((yield* machineFolders).xdg.STATE, "opencode/service.json");
   const result = yield* readServiceFile(file, Registration);
 
   if (!result.ok || result.value.pid !== pid) return false;
@@ -356,12 +357,13 @@ function occupied(office: Office) {
 /** The old Mindframe-Z unit uses the manager's HOME/XDG roots. Do not consider it in a scratch profile. */
 const legacyActive = Effect.fnUntraced(function* () {
   const values = yield* readManagerEnvironment();
-  const ownHome = yield* plain(() => home());
+  const folders = yield* machineFolders;
+  const ownHome = folders.home;
   const managerHome = values.HOME ?? ownHome;
 
   return ownHome === managerHome &&
-    (yield* plain(() => xdgHome("STATE"))) === (values.XDG_STATE_HOME || join(managerHome, ".local/state")) &&
-    (yield* plain(() => xdgHome("CONFIG"))) === (values.XDG_CONFIG_HOME || join(managerHome, ".config")) &&
+    folders.xdg.STATE === (values.XDG_STATE_HOME || join(managerHome, ".local/state")) &&
+    folders.xdg.CONFIG === (values.XDG_CONFIG_HOME || join(managerHome, ".config")) &&
     (yield* activeUnit(legacyUnit));
 });
 
@@ -379,7 +381,7 @@ export const serverIncumbent = Effect.fn("opencode.serverIncumbent")(function* (
   const unit = serverUnit(office);
   const fragment = yield* property(unit, "FragmentPath");
 
-  if ((fragment !== "" && fragment !== (yield* plain(() => serverUnitPath(office)))) || (yield* property(unit, "DropInPaths")) !== "") {
+  if ((fragment !== "" && fragment !== serverUnitPath(yield* machineFolders, office)) || (yield* property(unit, "DropInPaths")) !== "") {
     return yield* new OfficeError({ message: `${unit} has a different unit file or a drop-in; remove the override before running office up` });
   }
 
@@ -399,28 +401,22 @@ export const serverIncumbent = Effect.fn("opencode.serverIncumbent")(function* (
   return { stray, legacy } satisfies Incumbent;
 }, officeFailure);
 
-function processIdentity(pid: number): string {
-  // /proc/PID/stat field 22 (start time); the parenthesized comm field can itself contain spaces.
-  const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+/** A process's start time, /proc/PID/stat field 22; the parenthesized comm field can itself contain spaces. */
+const processIdentity = Effect.fnUntraced(function* (pid: number) {
+  const stat = yield* FileSystem.FileSystem.use(fs => fs.readFileString(`/proc/${pid}/stat`));
 
   return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
-}
+});
 
-function queueRestart(office: Office, plan: ServerPlan, { stray, legacy }: Incumbent): void {
+const queueRestart = Effect.fnUntraced(function* (office: Office, plan: ServerPlan, { stray, legacy }: Incumbent) {
   const lines = ["set -eu", `test -f ${shellQuote(serverWantedFile(office))} || exit 0`];
 
   if (legacy) lines.push(`systemctl --user stop ${legacyUnit}`);
 
   if (stray !== undefined) {
-    let identity;
+    const identity = yield* processIdentity(stray).pipe(Effect.mapError(() => new OfficeError({ message: "the registered OpenCode process changed during takeover; run office up --upgrade again" })));
 
-    try {
-      identity = processIdentity(stray);
-    } catch {
-      throw new OfficeError("the registered OpenCode process changed during takeover; run office up --upgrade again");
-    }
-
-    if (!/^\d+$/.test(identity)) throw new OfficeError("could not identify the registered OpenCode process");
+    if (identity === undefined || !/^\d+$/.test(identity)) return yield* new OfficeError({ message: "could not identify the registered OpenCode process" });
 
     lines.push(
       `same_process() { [ "$(sed -n 's/^.*) \\([^ZX]\\)/\\1/p' /proc/${stray}/stat 2>/dev/null | cut -d ' ' -f20)" = ${identity} ]; }`,
@@ -433,10 +429,10 @@ function queueRestart(office: Office, plan: ServerPlan, { stray, legacy }: Incum
   lines.push(`exec systemctl --user restart ${plan.unit}`);
 
   const job = plan.unit.replace(/\.service$/, "-restart.service");
-  const result = spawnSync("systemd-run", ["--user", "--collect", "--no-block", "--quiet", "--unit", job, "/bin/sh", "-c", lines.join("\n")], { stdio: "ignore" });
+  const result = yield* runCommand(["systemd-run", "--user", "--collect", "--no-block", "--quiet", "--unit", job, "/bin/sh", "-c", lines.join("\n")]);
 
-  if (result.status !== 0) throw new OfficeError(`could not queue the OpenCode restart; check the systemd user manager (${job})`);
-}
+  if (result.status !== 0) return yield* new OfficeError({ message: `could not queue the OpenCode restart; check the systemd user manager (${job})` });
+});
 
 /** The schedule a readiness wait polls on: every half second, up to `attempts` tries in all. */
 function polls<A>(attempts: number, again: (outcome: A) => boolean) {
@@ -479,7 +475,7 @@ export const startServer = Effect.fn("opencode.startServer")(function* (office: 
     if (incumbent.legacy) yield* plain(() => say(`taking over ${legacyUnit}; disable it and any restart timer for it yourself`, "office: "));
 
     yield* plain(() => say(`queueing OpenCode restart independently of this terminal; verify with office check or journalctl --user -u ${unit.replace(/\.service$/, "-restart.service")} -u ${unit}`, "office: "));
-    yield* plain(() => queueRestart(office, plan, incumbent));
+    yield* queueRestart(office, plan, incumbent);
 
     return;
   }
@@ -537,7 +533,7 @@ export const staleServer = Effect.fn("opencode.staleServer")(function* (office: 
 export const restartStaleServer = Effect.fn("opencode.restartStaleServer")(function* (office: Office, plan: ServerPlan, stale: StaleServer) {
   if (stale.inside) return yield* new OfficeError({ message: "this terminal runs inside the managed OpenCode server; queue the restart instead" });
 
-  const identity = yield* plain(() => processIdentity(stale.pid));
+  const identity = yield* processIdentity(stale.pid);
 
   if ((yield* mainPid(plan.unit)) !== stale.pid || !(yield* processIdentityIs(stale.pid, identity))) return yield* new OfficeError({ message: "the managed OpenCode PID changed before restart; leaving it alone" });
 
@@ -561,9 +557,9 @@ export const restartStaleServer = Effect.fn("opencode.restartStaleServer")(funct
 }, officeFailure);
 
 /** Queues the office unit's restart in a job of its own, for a terminal the restart would close. */
-export function queueStaleRestart(office: Office, plan: ServerPlan): void {
-  queueRestart(office, plan, { stray: undefined, legacy: false });
-}
+export const queueStaleRestart = Effect.fn("opencode.queueStaleRestart")(function* (office: Office, plan: ServerPlan) {
+  yield* queueRestart(office, plan, { stray: undefined, legacy: false });
+}, officeFailure);
 
 /** Don't run a synchronous restart from a terminal that would die with the server. */
 export const inManagedServer = Effect.fn("opencode.inManagedServer")(function* (office: Office) {
@@ -579,7 +575,7 @@ const updateUnit = Effect.fnUntraced(function* (office: Office) {
   const result = (yield* userSystemd(["show", `--property=${updateUnitProperties}`, unit])).split("\n");
   const read = (key: string) => result.find((line) => line.startsWith(`${key}=`))?.slice(key.length + 1);
 
-  if (read("FragmentPath") !== (yield* plain(() => serverUnitPath(office))) || read("DropInPaths") !== "" || read("NeedDaemonReload") !== "no") {
+  if (read("FragmentPath") !== serverUnitPath(yield* machineFolders, office) || read("DropInPaths") !== "" || read("NeedDaemonReload") !== "no") {
     return yield* new OfficeError({ message: `${unit} has a different loaded file, a drop-in, or a pending reload; run office up before updating` });
   }
 
@@ -621,7 +617,7 @@ export const updatePeer = Effect.fn("opencode.updatePeer")(function* (office: Of
 
 const takeOverAgentPeer = Effect.fnUntraced(function* (office: Office, program: string, peer: UpdatePeer) {
   const fs = yield* FileSystem.FileSystem;
-  const identity = yield* plain(() => processIdentity(peer.pid));
+  const identity = yield* processIdentity(peer.pid);
   const confirmed = yield* updatePeer(office);
 
   if (confirmed === undefined) return false;

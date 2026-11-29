@@ -35,12 +35,12 @@ import { compareToolVersions } from "./versions.ts";
 import { admitTools, consumersThat, type Demand } from "./admission.ts";
 import { driftMessage, driftOf } from "../../../packages/tools/applied-legacy.ts";
 import { activate, type Applied, type AppliedTool, readApplied, toolsState } from "./applied.ts";
-import { officeRegistry, type ToolRegistry } from "./registry.ts";
+import { officeRegistry, type RegistryRead } from "./registry.ts";
 import { effectiveAge, packageAges } from "./selection.ts";
 import { providedDestination, type Staged, stageManaged, stageProvided, type StagingInputs } from "./staging.ts";
 
 /** What checking the shared tools needs: whether the run upgrades, the providers' release lists, mise's registry and the time now. */
-export type CheckInputs = { upgrade: boolean; releases: ReleaseReader; registry?: () => ToolRegistry; now?: number };
+export type CheckInputs = { upgrade: boolean; releases: ReleaseReader; registry?: RegistryRead; now?: number };
 
 /** A provider's release list as office checks it: publication time is checked for the version installed. */
 export type ReleaseReader = (provision: Provision) => Effect.Effect<readonly ListedRelease[], OfficeError>;
@@ -116,14 +116,14 @@ function namesOf(demand: Demand | undefined, own: readonly string[] = []): strin
  * whose office.lock release no longer serves it is left to the selection up runs first.
  */
 const planTools = Effect.fnUntraced(function* (office: Office, packages: readonly GatheredPackage[], inputs: CheckInputs, selecting: boolean) {
-  const admission = yield* plain(() => admitTools(office, packages, inputs.registry ?? (() => officeRegistry(office))));
+  const admission = yield* admitTools(office, packages, inputs.registry ?? officeRegistry(office));
 
   if (admission.problems.length) return { ok: false, lines: [...admission.problems.map(problem => `FAILED ${problem.message}`), "FAILED the packages' tools don't pass admission; no tool was installed or switched"] } satisfies Application;
 
   const locked = (yield* plain(() => lockSections(readLockText(office.dir)))).tools;
 
   if (!locked.ok) return { ok: false, lines: [`FAILED ${locked.error.message}`] } satisfies Application;
-  const applied = yield* plain(() => readApplied(office));
+  const applied = yield* readApplied(office);
   const ages = packageAges(office);
   const plan: Plan = { lines: [], refused: [], targets: [], kept: new Map(), applied };
 
@@ -281,7 +281,7 @@ export const applyTools = Effect.fn("apply.applyTools")(function* (office: Offic
     if (!next.tools.has(tool)) lines.push(`tool ${tool} left PATH: no package requires it here any more`);
   }
 
-  if (recordText(next) !== recordText(applied)) yield* plain(() => activate(office, next));
+  if (recordText(next) !== recordText(applied)) yield* activate(office, next);
 
   return { ok: true, lines } satisfies Application;
 });

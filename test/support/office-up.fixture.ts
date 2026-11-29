@@ -14,7 +14,7 @@ type Write = (path: string, text: string, mode?: number) => void;
  * unless $HOME/inactive/<unit> exists. Socket Firewall is off, the state folder is ./state, and the
  * built-ins' shared tools are applied there.
  */
-export function rig(f: DefinitionFixture, write: Write): void {
+export async function rig(f: DefinitionFixture, write: Write): Promise<void> {
   write(join(f.home, "bin/docker"), '#!/bin/sh\necho "docker $*" >> "$HOME/calls"\ncase "$*" in *" up -d"*) echo "revision $OFFICE_CRON_REVISION" >> "$HOME/calls"; [ -f "$HOME/compose-fails" ] && exit 1;; esac\nexit 0\n', 0o755);
   write(join(f.home, "bin/systemctl"), `#!/bin/sh
 echo "systemctl $*" >> "$HOME/calls"
@@ -28,7 +28,7 @@ exit 0
   write(join(f.home, "bin/mise"), `#!/bin/sh\n${fakeRegistry}[ "$1" != --version ] || echo 2026.11.7\n`, 0o755);
   write(join(f.dir, "state/secrets.env"), "OPENCODE_PASSWORD=fixture-only\n");
   // The built-ins' shared tools are applied already, at the fixture's office.lock, so up has none to install with the stand-in mise.
-  applyOfficeTools(join(f.dir, "state"), builtinTools);
+  await applyOfficeTools(join(f.dir, "state"), builtinTools);
   const config = join(f.dir, "office.yaml");
 
   write(config, `${readFileSync(config, "utf8").replace(/^ {2}sfw: (\S+)$/m, "  sfw: { version: $1, enabled: false }")}state: ./state\n`);
@@ -73,12 +73,12 @@ export function units(f: DefinitionFixture): string[] {
  * giving the office's own job `mine`, both joining the template's packages list. `check` reaches
  * no service this machine runs: Executor and OpenCode are at `ports`, closed unless a test serves them.
  */
-export function cronOffice(f: DefinitionFixture, write: Write, { overrides = "package.office.upgrade-tools: {enabled: false}", ports = "1" } = {}): void {
+export async function cronOffice(f: DefinitionFixture, write: Write, { overrides = "package.office.upgrade-tools: {enabled: false}", ports = "1" } = {}): Promise<void> {
   const config = join(f.dir, "office.yaml");
 
   Object.assign(f.env, { EXECUTOR_PORT: ports });
   write(config, `${readFileSync(config, "utf8").replace(/^ {2}- name: cron\n {4}settings: .*\n/m, "")}  - name: report\n  - name: cron\n    settings: {jobs: {mine: {schedule: '15 6 * * *', script: mine.sh}}, overrides: {${overrides}}}\n`);
-  rig(f, write);
+  await rig(f, write);
   write(join(f.dir, "mine.sh"), "true");
   writePackage(join(f.dir, "packages/report/office.ts"), definitionText('{setup(c){jobs.add(c, {name:"digest",schedule:"0 7 * * MON",script:"digest.sh"})}}', 'const jobs = Registry.legacy({id:"cron.jobs",schema:{type:"object"}});'));
   write(join(f.dir, "packages/report/digest.sh"), "true");

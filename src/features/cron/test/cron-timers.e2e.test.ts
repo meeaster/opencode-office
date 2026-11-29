@@ -71,9 +71,9 @@ function released(f: DefinitionFixture, name: string, id: string) {
   };
 }
 
-test("existing cron units are adopted in place, refreshing the service environment; down clears them", () => {
+test("existing cron units are adopted in place, refreshing the service environment; down clears them", async () => {
   const f = fixture("adopt");
-  cronOffice(f, write);
+  await cronOffice(f, write);
   mode(f, write, hostMode);
   f.cli(0, "sync", "--packages");
 
@@ -110,9 +110,9 @@ test("existing cron units are adopted in place, refreshing the service environme
   expect(at(down, /^systemctl --user disable --now .*office-adopt-cron-/)).toBeLessThan(at(down, /^docker compose -p office-adopt .* down/));
 }, 60_000);
 
-test("up installs one persistent timer per job and touches no other unit; check compares; sync changes none; a removed job's timer goes", () => {
+test("up installs one persistent timer per job and touches no other unit; check compares; sync changes none; a removed job's timer goes", async () => {
   const f = fixture("cronhost");
-  cronOffice(f, write);
+  await cronOffice(f, write);
   mode(f, write, hostMode);
   const config = join(f.dir, "office.yaml");
 
@@ -191,9 +191,9 @@ function rmInactive(f: DefinitionFixture) {
   Bun.spawnSync(["rm", "-r", join(f.home, "inactive")]);
 }
 
-test("down with a broken package, and no temporary folder, removes cron's timers and exits 1 naming it; with cron itself unloadable its timers stay, and down says so", () => {
+test("down with a broken package, and no temporary folder, removes cron's timers and exits 1 naming it; with cron itself unloadable its timers stay, and down says so", async () => {
   const f = fixture("crondown");
-  cronOffice(f, write);
+  await cronOffice(f, write);
   mode(f, write, hostMode);
   f.cli(0, "sync");
   f.cli(0, "up");

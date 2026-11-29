@@ -22,7 +22,7 @@ import { decode } from "../../parse.ts";
 import { argument, quoted, requireLocalUnit, systemctl, unitDir, unitDirVariable } from "./systemd.ts";
 import { officeCommand } from "../../tool.ts";
 import { ports } from "../../lib/ports.ts";
-import { envFilePath, home, machineDir, machineRecordPath, miseHome, xdgHome } from "../machine/paths.ts";
+import { hostFolders } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";
 import { projectionPath } from "../tools/applied.ts";
 import { hostWrappers } from "../tools/sfw.ts";
@@ -93,22 +93,23 @@ export function ownedUnits(office: Pick<Office, "name">, owner: TimerOwner): str
 }
 
 function hostTimerEnvironment(office: Office): string[] {
+  const folders = hostFolders();
   const current = claim(office);
-  const recorded = current.kind === "ours" ? current.record.files.find(file => file.path === envFilePath()) : undefined;
+  const recorded = current.kind === "ours" ? current.record.files.find(file => file.path === folders.envFile) : undefined;
   const packageDirs = recorded?.kind === "file" ? recorded.contributions?.flatMap(item => item.path) ?? [] : [];
-  const [local, shims, opencode, bun] = hostBinDirs();
+  const [local, shims, opencode, bun] = hostBinDirs(folders);
   const dirs = [projectionPath(office), shims, opencode, ...packageDirs, dirname(officeCommand()), local, bun, ...systemBinDirs];
 
-  if (office.socketFirewall) dirs.unshift(hostWrappers());
+  if (office.socketFirewall) dirs.unshift(hostWrappers(folders));
   const port = ports();
 
   const environment = [
     `PATH=${[...new Set(dirs)].join(":")}`,
-    ...profileEnvironment(),
+    ...profileEnvironment(folders),
     `TMPDIR=${resolve(process.env.TMPDIR || "/tmp")}`,
-    `OFFICE_MACHINE_DIR=${resolve(machineDir())}`,
-    `OFFICE_MACHINE_RECORD=${resolve(machineRecordPath())}`,
-    `OFFICE_MISE_CONFIG_DIR=${resolve(process.env.OFFICE_MISE_CONFIG_DIR || miseHome("CONFIG"))}`,
+    `OFFICE_MACHINE_DIR=${resolve(folders.machineDir)}`,
+    `OFFICE_MACHINE_RECORD=${resolve(folders.machineRecord)}`,
+    `OFFICE_MISE_CONFIG_DIR=${resolve(process.env.OFFICE_MISE_CONFIG_DIR || folders.mise.CONFIG)}`,
     `${unitDirVariable}=${resolve(unitDir())}`,
     `EXECUTOR_PORT=${port.executor}`,
   ];
@@ -132,8 +133,9 @@ function serviceGitConfig(office: Office): string | undefined {
   if (office.git?.name === undefined || office.git.email === undefined) return undefined;
 
   const path = join(office.state, "cron-gitconfig");
-  const homeDir = home();
-  const xdgConfig = xdgHome("CONFIG");
+  const folders = hostFolders();
+  const homeDir = folders.home;
+  const xdgConfig = folders.xdg.CONFIG;
   const own = process.env.GIT_CONFIG_GLOBAL === undefined ? [join(xdgConfig, "git/config"), join(homeDir, ".gitconfig")] : [process.env.GIT_CONFIG_GLOBAL];
   const set = (...args: string[]) => execFileSync("git", ["config", "--file", path, ...args], { stdio: "ignore" });
 

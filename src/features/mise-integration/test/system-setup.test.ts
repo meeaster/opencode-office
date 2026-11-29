@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { sync } from "../../../commands/sync.ts";
-import { envFilePath } from "../../machine/paths.ts";
+import { hostFolders } from "../../machine/paths.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { loadOffice } from "../../../office.ts";
@@ -211,7 +211,7 @@ describe("in a synced office whose demo system recipe is on", () => {
 
     expect(command.slice(0, 2)).toEqual(["env", "-i"]);
     expect(command).toContain("PATH=/usr/bin:/bin");
-    expect(command.slice(-5)).toEqual(["-c", '. "$1" && exec bash "$2"', "sh", envFilePath(), join(office, "packages/demo/scripts/verify.sh")]);
+    expect(command.slice(-5)).toEqual(["-c", '. "$1" && exec bash "$2"', "sh", hostFolders().envFile, join(office, "packages/demo/scripts/verify.sh")]);
 
     const failing: Run = () => Effect.succeed({ status: 1, stdout: "", stderr: "launched something else\n" });
 

@@ -3,11 +3,12 @@ import { Effect, Exit } from "effect";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { hostFolders } from "../../machine/paths.ts";
 
 import { host, machineFixture, makeOffice, write } from "../../../../test/support/machine.fixture.ts";
 import { fakeManager } from "../../../../test/support/user-units.fixture.ts";
 import { down } from "../../../commands/compose.ts";
-import { runExit, run } from "../../../../test/support/effect.ts";
+import { failureOf, runExit, run } from "../../../../test/support/effect.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { changeText } from "../../../lib/change.ts";
 import { httpClient } from "../../../lib/http.ts";
@@ -18,6 +19,7 @@ import { grantConsent, readMachine } from "../../machine/record.ts";
 import { unitDir } from "../../systemd/systemd.ts";
 import { serverUnit, serverUnitPath, updatePeer } from "../host-server.ts";
 import { matchesServerUnit, writeServerUnit } from "../server-units.ts";
+import type { UnitManager } from "../../systemd/user-units.ts";
 
 const fixture = machineFixture();
 
@@ -30,9 +32,9 @@ test("the managed server unit goes through the unit writer: consent and a record
   const fake = fakeManager();
   const receipt = () => readMachine()?.files.find(file => file.path === plan.path);
 
-  const manager = {
+  const manager: UnitManager = {
     state: fake.manager.state,
-    run(args: readonly string[]) {
+    run: args => Effect.suspend(() => {
       if (args[0] === "daemon-reload") {
         const bytes = readFileSync(plan.path);
 
@@ -40,34 +42,35 @@ test("the managed server unit goes through the unit writer: consent and a record
       }
 
       return fake.manager.run(args);
-    },
+    }),
   };
 
-  const place = (unit: typeof plan, upgrade = false) => writeServerUnit(config, unit, { upgrade, manager });
+  const place = (unit: typeof plan, upgrade = false) => run(writeServerUnit(config, unit, { upgrade, manager }));
+  const refused = async (unit: typeof plan, upgrade = false) => (await failureOf(writeServerUnit(config, unit, { upgrade, manager }))).message;
 
   const plan = {
-    unit: serverUnit(config), path: serverUnitPath(config),
+    unit: serverUnit(config), path: serverUnitPath(hostFolders(), config),
     program: "/path/to/opencode", revision: "test", text: "# managed unit fixture\n", hasSecrets: false,
   };
 
-  expect(() => place(plan)).toThrow("requires consent");
+  expect(await refused(plan)).toContain("requires consent");
   await run(grantConsent(config, ""));
-  expect(() => place(plan)).toThrow("recorded environment file");
+  expect(await refused(plan)).toContain("recorded environment file");
   await run(syncMachine(config, machineReconciliation, await run(gatherPackages(config, { machine: true }))));
   write(plan.path, "# somebody else's unit\n");
-  expect(() => place(plan)).toThrow(`${plan.path} exists and office didn't write it`);
+  expect(await refused(plan)).toContain(`${plan.path} exists and office didn't write it`);
   unlinkSync(plan.path);
 
-  expect(place(plan)).toBe("written");
+  expect(await place(plan)).toBe("written");
   expect(fake.calls).toEqual(["daemon-reload"]);
   fake.reset();
-  expect(place(plan, true)).toBe("unchanged");
+  expect(await place(plan, true)).toBe("unchanged");
   expect(fake.calls).toEqual([]);
   expect(await run(matchesServerUnit(config, plan))).toBe("current");
 
   const programOnly = { ...plan, program: "/different/opencode" };
 
-  expect(place(programOnly)).toBe("unchanged");
+  expect(await place(programOnly)).toBe("unchanged");
   expect(receipt()).toMatchObject({ program: programOnly.program });
   expect(fake.calls).toEqual([]);
   expect(readFileSync(plan.path, "utf8")).toBe(plan.text);
@@ -78,25 +81,25 @@ test("the managed server unit goes through the unit writer: consent and a record
   // A changed definition waits while the unit runs, and --upgrade writes and reloads it; restarting is startServer's.
   const next = { ...plan, revision: "next", text: "# managed unit fixture, next revision\n" };
 
-  fake.manager.run(["start", plan.unit]);
+  await run(fake.manager.run(["start", plan.unit]));
   fake.reset();
-  expect(place(next)).toBe("held");
+  expect(await place(next)).toBe("held");
   expect(fake.calls).toEqual([]);
   expect(readFileSync(plan.path, "utf8")).toBe(plan.text);
   expect(await run(matchesServerUnit(config, next))).toBe("pending");
-  expect(place(next, true)).toBe("written");
+  expect(await place(next, true)).toBe("written");
   expect(fake.calls).toEqual(["daemon-reload"]);
   expect(await run(matchesServerUnit(config, next))).toBe("current");
 
   fake.overrides.set(plan.unit, { dropIns: `${plan.path}.d/override.conf` });
-  expect(() => place(plan, true)).toThrow("has drop-ins");
+  expect(await refused(plan, true)).toContain("has drop-ins");
   fake.overrides.set(plan.unit, { fragment: "/etc/systemd/user/shadow.service" });
-  expect(() => place(plan, true)).toThrow("is loaded from /etc/systemd/user/shadow.service");
+  expect(await refused(plan, true)).toContain("is loaded from /etc/systemd/user/shadow.service");
   fake.overrides.clear();
 
   writeFileSync(plan.path, "# edited\n");
   expect(await run(matchesServerUnit(config, next))).toBe("different");
-  expect(() => place(next, true)).toThrow("changed since office wrote it");
+  expect(await refused(next, true)).toContain("changed since office wrote it");
   expect((await run(releaseMachine(config, machineReconciliation))).map(changeText).join("\n")).toContain(`FAILED to remove ${plan.path}`);
   expect(readFileSync(plan.path, "utf8")).toBe("# edited\n");
   unlinkSync(plan.path);
@@ -107,7 +110,7 @@ test("down stops managed OpenCode and removes its wanted marker even when it ref
 
   makeOffice(office, { opencode: `${host}  managed: true\n` });
   const config = loadOffice(office);
-  const plan = { unit: serverUnit(config), path: serverUnitPath(config), program: "/path/to/opencode", revision: "test", text: "# managed unit fixture\n", hasSecrets: false };
+  const plan = { unit: serverUnit(config), path: serverUnitPath(hostFolders(), config), program: "/path/to/opencode", revision: "test", text: "# managed unit fixture\n", hasSecrets: false };
   const native = "office-t-pkg-demo.greeter.service";
   const edited = "[Service]\nExecStart=/bin/true\n# edited\n";
   const marker = join(config.state, "managed-opencode.wanted");
@@ -115,7 +118,7 @@ test("down stops managed OpenCode and removes its wanted marker even when it ref
 
   await run(grantConsent(config, ""));
   await run(syncMachine(config, machineReconciliation, await run(gatherPackages(config, { machine: true }))));
-  writeServerUnit(config, plan, { upgrade: false, manager: fakeManager().manager });
+  await run(writeServerUnit(config, plan, { upgrade: false, manager: fakeManager().manager }));
   write(marker, "");
   write(join(config.state, "systemd", `${native}.json`), JSON.stringify({ owner: "demo", sha256: createHash("sha256").update("[Service]\nExecStart=/bin/true\n").digest("hex") }));
   write(join(unitDir(), native), edited);

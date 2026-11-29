@@ -73,7 +73,7 @@ export const keyOrganization = Effect.fn("executor.keyOrganization")(function* (
 
   if (!answer.ok) return yield* new OfficeError({ message: `Executor token check: HTTP ${answer.status}; not creating a replacement token` });
 
-  return (yield* plain(() => parsed(Context, answer.body, "Executor context", openDecodeOptions))).organization;
+  return (yield* parsed(Context, answer.body, "Executor context", openDecodeOptions)).organization;
 });
 
 function saveKey(office: Office, token: Redacted.Redacted<string>, organization: string) {
@@ -96,7 +96,7 @@ type OwnerLogin = { email: string; password: Redacted.Redacted<string>; name: st
  */
 const ownerLogin = Effect.fnUntraced(function* (office: Office, file: string, fresh: boolean, email: string | undefined) {
   const fs = yield* FileSystem.FileSystem;
-  const stored = yield* plain(() => source(office, file));
+  const stored = yield* source(office, file);
 
   if (yield* fs.exists(stored).pipe(Effect.orElseSucceed(() => false))) {
     return yield* ownerRecord(office);
@@ -139,7 +139,7 @@ export const bootstrapExecutor = Effect.fn("executor.bootstrap")(function* (offi
   }
 
   const configured = yield* successful("/api/auth/self-host/config");
-  const configuration = yield* plain(() => parsed(Configuration, configured.body, "Executor configuration", openDecodeOptions));
+  const configuration = yield* parsed(Configuration, configured.body, "Executor configuration", openDecodeOptions);
   const file = office.secrets?.executor_owner;
 
   if (file === undefined) return yield* new OfficeError({ message: "Executor needs authentication. Set secrets.executor_owner: secrets/executor-owner.enc.json in office.yaml and configure .sops.yaml; use sops to store the existing owner's email, password, name and organization in that record, then rerun office setup. Alternatively save an existing organization-bound EXECUTOR_TOKEN in the local office-executor.env. Existing accounts were not reset" });
@@ -156,13 +156,13 @@ export const bootstrapExecutor = Effect.fn("executor.bootstrap")(function* (offi
 
   const login = yield* successful(path, "POST", body);
   const listed = yield* successful("/api/auth/organization/list", "GET", undefined, login.cookie);
-  const organizations = yield* plain(() => parsed(Organizations, listed.body, "Executor organizations", openDecodeOptions));
+  const organizations = yield* parsed(Organizations, listed.body, "Executor organizations", openDecodeOptions);
   const organization = organizations.find((item) => item.name === owner.organization);
 
   if (organization === undefined) return yield* new OfficeError({ message: "stored owner's organization was not found; correct the encrypted owner record before retrying" });
 
   const created = yield* successful("/api/auth/api-key/create", "POST", Redacted.make(JSON.stringify({ name: "office", metadata: { organization: organization.id } })), login.cookie);
-  const { key } = yield* plain(() => parsed(Token, created.body, "Executor token", openDecodeOptions));
+  const { key } = yield* parsed(Token, created.body, "Executor token", openDecodeOptions);
 
   yield* saveKey(office, Redacted.make(key), organization.id);
   yield* plain(() => say("saved the instance-local office key", "Executor: "));

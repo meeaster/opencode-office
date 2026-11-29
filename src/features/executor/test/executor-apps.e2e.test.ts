@@ -126,7 +126,7 @@ test("up reconciles without a write or a type-check when nothing changed; withou
   rmSync(join(f.dir, "executor-apps/opencode"), { recursive: true });
   widgets(f);
   cache(f);
-  rig(f, write);
+  await rig(f, write);
   select(f, "  - name: executor\n  - name: widgets\n    settings: { app: true }\n");
   await cli(f, 0, "sync", "--packages");
   await cli(f, 0, "apps", "deploy");

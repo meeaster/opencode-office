@@ -177,7 +177,7 @@ test("down tears down from the applied Compose inputs and recorded unit when the
   expect(calls).toMatch(/state\/packages\/notes\/include.yaml .*down/);
 }, 60_000);
 
-test("a Doop upgrade requires the exact old volume names; a partial backup cannot advance applied state", () => {
+test("a Doop upgrade requires the exact old volume names; a partial backup cannot advance applied state", async () => {
   const { dir, home, cli, select } = fixture("backup");
   const pg = "office-backup_doop-pg";
   const assets = "office-backup_doop-assets";
@@ -191,7 +191,7 @@ test("a Doop upgrade requires the exact old volume names; a partial backup canno
   cli(0, "sync", "--packages");
   // What up needs before it starts anything: the server's password and the built-ins' shared tools applied.
   write(join(dir, "state/secrets.env"), "OPENCODE_PASSWORD=fixture-only\n");
-  applyOfficeTools(join(dir, "state"), builtinTools);
+  await applyOfficeTools(join(dir, "state"), builtinTools);
   write(join(home, "bin/docker"), `#!/bin/sh
 echo "$*" >> "$HOME/docker.calls"
 case "$1 $2" in

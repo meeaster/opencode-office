@@ -16,10 +16,9 @@ import { effectiveAge, type PlanningEnvironment, planningToml, type Run } from "
 import { reservedWord } from "../../../command-table.ts";
 import { bump } from "../../../commands/bump.ts";
 import { gatherPackages } from "../../../gather.ts";
-import { miseShims } from "../../machine/paths.ts";
+import { hostFolders } from "../../machine/paths.ts";
 import { globalConfD } from "../../mise-integration/machine-files.ts";
 import { grantConsent } from "../../machine/record.ts";
-import { machineRecordPath } from "../../machine/paths.ts";
 import { loadOffice } from "../../../office.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { registryProblem } from "../../../../test/support/registries.fixture.ts";
@@ -72,7 +71,7 @@ async function published(): Promise<void> {
   mkdirSync(join(office, "packages"), { recursive: true });
   select();
   write(join(office, "office.lock"), sharedToolsLock());
-  applyOfficeTools(loadOffice(office).state);
+  await applyOfficeTools(loadOffice(office).state);
   await runEffect(grantConsent(loadOffice(office), ""));
   await run();
 }
@@ -97,7 +96,7 @@ async function snapshot({ lock = true } = {}) {
     settings: readIf(join(office, appliedSettingsPath)),
     lock: lock ? readIf(join(office, "office.lock")) : undefined,
     machine: readIf(join(office, "machine.toml")),
-    record: readIf(machineRecordPath()),
+    record: readIf(hostFolders().machineRecord),
     links: existsSync(conf) ? readdirSync(conf).map(name => [name, readlinkSync(join(conf, name))]) : [],
   };
 }
@@ -208,7 +207,7 @@ test("two packages requiring one npm tool share one demand at the higher minimum
   expect((await run()).join("\n")).not.toContain("FAILED");
   const { config, gathered } = await loaded();
   expect(gathered.complete).toBe(true);
-  expect([...admitTools(config, gathered.packages).demands.values()].filter(demand => !isOfficeTool(demand.name))).toEqual([{ name: openspec, floor: "2.1.0", consumers: [{ package: "alpha", name: openspec, minimum: "2.0.0" }, { package: "beta", name: openspec, minimum: "2.1.0" }], bin: ["openspec"] }]);
+  expect([...(await runEffect(admitTools(config, gathered.packages))).demands.values()].filter(demand => !isOfficeTool(demand.name))).toEqual([{ name: openspec, floor: "2.1.0", consumers: [{ package: "alpha", name: openspec, minimum: "2.0.0" }, { package: "beta", name: openspec, minimum: "2.1.0" }], bin: ["openspec"] }]);
   expect(gathered.entries(tools.providers)).toEqual([]);
 });
 
@@ -223,7 +222,7 @@ test("a short name, its aliases and its backend are one tool: one floor, every e
   expect((await run()).join("\n")).not.toContain("FAILED");
 
   const { config, gathered } = await loaded();
-  const admission = admitTools(config, gathered.packages);
+  const admission = await runEffect(admitTools(config, gathered.packages));
 
   expect(admission.problems).toEqual([]);
   expect([...admission.demands.values()].filter(demand => !isOfficeTool(demand.name))).toEqual([
@@ -359,7 +358,7 @@ test("office bump runs one isolated dry run with office.yaml's ages, ignoring am
   process.env.MISE_MINIMUM_RELEASE_AGE = "0d";
   process.env.MISE_GLOBAL_CONFIG_FILE = join(dir, "ambient.toml");
   // mise's shims, as the environment file puts them on PATH: each resolves its tool through the caller's config.
-  process.env.PATH = `${miseShims()}:${process.env.PATH}`;
+  process.env.PATH = `${hostFolders().miseShims}:${process.env.PATH}`;
   let result;
 
   try {
@@ -391,7 +390,7 @@ test("office bump runs one isolated dry run with office.yaml's ages, ignoring am
   expect(cwd.startsWith(office)).toBe(false);
   expect(env).toMatchObject({ MISE_CONFIG_DIR: join(root, "config"), MISE_GLOBAL_CONFIG_FILE: join(root, "config/config.toml"), MISE_DATA_DIR: join(root, "data"), MISE_CEILING_PATHS: root, MISE_TRUSTED_CONFIG_PATHS: cwd });
   expect(env.MISE_MINIMUM_RELEASE_AGE).toBeUndefined();
-  expect(env.PATH?.split(":")).not.toContain(miseShims());
+  expect(env.PATH?.split(":")).not.toContain(hostFolders().miseShims);
   expect(existsSync(root)).toBe(false);
   expect(await snapshot({ lock: false })).toEqual(before);
 });

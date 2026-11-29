@@ -29,7 +29,7 @@ import { Config, Effect, FileSystem, Option, type PlatformError, Schema, Stream 
 import { ChildProcess, type ChildProcessSpawner } from "effect/process";
 
 import type { StaleServer } from "../opencode/host-server.ts";
-import { envFilePath, home } from "../machine/paths.ts";
+import { machineFolders } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { systemApplies } from "./system.ts";
@@ -269,8 +269,7 @@ export const verifySystems = Effect.fn("mise.verifySystems")(function* (office: 
 
   const lines: string[] = [];
   let ok = true;
-  const folder = yield* plain(() => home());
-  const envFile = yield* plain(() => envFilePath());
+  const { home: folder, envFile } = yield* machineFolders;
   const keep: string[] = [];
 
   for (const name of ["USER", "LOGNAME", "LANG"]) {

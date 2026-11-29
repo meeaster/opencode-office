@@ -22,7 +22,7 @@ import { Effect } from "effect";
 import type { Gathered, GatheredPackage } from "../../gather.ts";
 import { plain } from "../../lib/plain.ts";
 import { hostLayout, hostWrappers } from "./sfw.ts";
-import { miseShims } from "../machine/paths.ts";
+import { machineFolders } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";
 import { fileState } from "../machine/owned-files.ts";
 import { type Office, OfficeError } from "../../office.ts";
@@ -61,16 +61,12 @@ function onPath(env: Readonly<Record<string, string | undefined>>, skip: readonl
  * A runtime the host has neither way is left out; an install that needs it then fails, naming it.
  */
 export const runtimeFolders = Effect.fn("host.runtimeFolders")(function* (office: Pick<Office, "dir">, mise: string, env: Readonly<Record<string, string | undefined>>) {
-  const skip = [miseShims(), hostWrappers()];
+  const folders = yield* machineFolders;
+  const skip = [folders.miseShims, hostWrappers(folders)];
   const found = yield* Effect.forEach(runtimeCommands, command => miseWhich(office, mise, env, command).pipe(Effect.map(resolved => resolved ?? onPath(env, skip, command))));
 
   return [...new Set(found.flatMap(file => file ?? []).map(file => dirname(file)))];
 });
-
-/** The operation's one mise (`officeMise`), failing with why there is none at the office's pin. */
-function attestedMise(find: () => AttestedMise) {
-  return Effect.try({ try: find, catch: error => new OfficeError({ message: error instanceof Error ? error.message : String(error) }) });
-}
 
 /** What an operation on the shared tools runs: its one mise, attested, and the command and inputs it gives selection and staging. */
 export type ToolsRun = { mise: AttestedMise; inputs: Pick<SelectionInputs, "mise" | "registry" | "runtimes">; runtimes: string[] };
@@ -84,17 +80,17 @@ export type Firewalled = { ok: true; tools: ToolsRun } | { ok: false; reason: st
  * the office's machine record doesn't list). Planning and staging never run mise without it.
  */
 export const firewalledMise = Effect.fn("host.firewalledMise")(function* (office: Office, env: Readonly<Record<string, string | undefined>> = process.env, attested?: AttestedMise) {
-  const mise = attested ?? (yield* attestedMise(() => officeMise(office)));
-  const { sfw } = hostLayout(mise.path);
+  const mise = attested ?? (yield* officeMise(office));
+  const { sfw } = hostLayout(yield* machineFolders, mise.path);
 
   if (!office.tools.socketFirewall) return { ok: false, reason: `Socket Firewall is off for this office (sfw enabled: false in office.yaml), and office selects and installs shared tools only behind it; turn it on, then run office up` } satisfies Firewalled;
   const current = yield* plain(() => claim(office));
   const installed = current.kind === "ours" ? current.record.files.find(file => file.path === sfw) : undefined;
 
-  if (installed === undefined || (yield* plain(() => fileState(installed))) !== "present") return { ok: false, reason: `Socket Firewall at ${sfw} isn't the copy office installed (missing, changed or not in the machine record), and office selects and installs shared tools only behind it; run office up, which installs it` } satisfies Firewalled;
+  if (installed === undefined || (yield* fileState(installed)) !== "present") return { ok: false, reason: `Socket Firewall at ${sfw} isn't the copy office installed (missing, changed or not in the machine record), and office selects and installs shared tools only behind it; run office up, which installs it` } satisfies Firewalled;
   const runtimes = yield* runtimeFolders(office, mise.path, env);
 
-  return { ok: true, tools: { mise, runtimes, inputs: { registry: () => miseRegistry(mise.path), runtimes, mise: [sfw, mise.path] } } } satisfies Firewalled;
+  return { ok: true, tools: { mise, runtimes, inputs: { registry: miseRegistry(mise.path), runtimes, mise: [sfw, mise.path] } } } satisfies Firewalled;
 });
 
 /** The line naming what an operation ran mise with, for its output. */
@@ -114,12 +110,11 @@ function counted(run: Run): Counted {
 
 /** Plans a desired release for each tool whose recorded one no longer serves it. */
 export const planUnmet = Effect.fn("host.planUnmet")(function* (office: Office, packages: readonly GatheredPackage[], { run = spawnRun(), env = process.env }: { run?: Run; env?: Readonly<Record<string, string | undefined>> } = {}) {
-  let attested: AttestedMise | undefined;
-  const mise = () => (attested ??= officeMise(office));
-  const unmet = yield* unmetTools(office, packages, () => miseRegistry(mise().path));
+  const mise = yield* Effect.cached(officeMise(office));
+  const unmet = yield* unmetTools(office, packages, Effect.flatMap(mise, found => miseRegistry(found.path)));
 
   if (unmet.length === 0) return { ok: true, lines: [] } satisfies ToolSelection;
-  const firewalled = yield* firewalledMise(office, env, yield* attestedMise(mise));
+  const firewalled = yield* firewalledMise(office, env, yield* mise);
 
   if (!firewalled.ok) {
     const recorded = unmet.filter(tool => tool.recorded !== undefined);

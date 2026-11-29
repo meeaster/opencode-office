@@ -3,19 +3,19 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFi
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { miseShims } from "../../src/features/machine/paths.ts";
+import { hostFolders } from "../../src/features/machine/paths.ts";
 import { hostToolsRoot } from "../../src/features/tools/mise-bootstrap.ts";
 import { applyOfficeTools } from "../support/test-package.ts";
 import { toolPath } from "../../src/tool.ts";
 
-test("fixture tools refuse a redirected state directory or executable before changing its target", () => {
+test("fixture tools refuse a redirected state directory or executable before changing its target", async () => {
   const root = mkdtempSync(join(tmpdir(), "redirect-"));
   const state = join(root, "state");
   const sentinel = join(root, "owner");
 
   mkdirSync(sentinel);
   symlinkSync(sentinel, state);
-  expect(() => applyOfficeTools(state)).toThrow("not a test directory");
+  await expect(applyOfficeTools(state)).rejects.toThrow("not a test directory");
   expect(readdirSync(sentinel)).toEqual([]);
 
   const other = join(root, "other");
@@ -24,17 +24,17 @@ test("fixture tools refuse a redirected state directory or executable before cha
   mkdirSync(join(other, "tools/fixture"), { recursive: true });
   writeFileSync(target, "owner bytes");
   symlinkSync(target, join(other, "tools/fixture/sops"));
-  expect(() => applyOfficeTools(other)).toThrow("EEXIST");
+  await expect(applyOfficeTools(other)).rejects.toThrow("EEXIST");
   expect(readFileSync(target, "utf8")).toBe("owner bytes");
 });
 
 test("isolated paths", () => {
   const owned = process.env.OFFICE_TEST_ROOT + "/";
 
-  for (const path of [homedir(), miseShims(), hostToolsRoot(), Bun.which("mise")]) expect(path?.startsWith(owned)).toBe(true);
+  for (const path of [homedir(), hostFolders().miseShims, hostToolsRoot(hostFolders()), Bun.which("mise")]) expect(path?.startsWith(owned)).toBe(true);
   expect(process.env.SOPS_AGE_KEY_FILE).toBeUndefined();
-  mkdirSync(miseShims(), { recursive: true });
-  writeFileSync(join(miseShims(), "node"), "fixture shim", { flag: "wx" });
+  mkdirSync(hostFolders().miseShims, { recursive: true });
+  writeFileSync(join(hostFolders().miseShims, "node"), "fixture shim", { flag: "wx" });
   expect(Bun.spawnSync(["mise", "install"]).exitCode).toBe(1);
 });
 

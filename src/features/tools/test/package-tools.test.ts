@@ -10,7 +10,7 @@ import { gatherPackages } from "../../../gather.ts";
 import { hostLayout } from "../sfw.ts";
 import { globalConfD } from "../../mise-integration/machine-files.ts";
 import { grantConsent } from "../../machine/record.ts";
-import { machineRecordPath } from "../../machine/paths.ts";
+import { hostFolders } from "../../machine/paths.ts";
 import { toolPins } from "../../mise-integration/mise-toml.ts";
 import { loadOffice } from "../../../office.ts";
 import { fragmentNotes, machineFiles, orphanFragments, strayFragments } from "../../mise-integration/delivery.ts";
@@ -235,10 +235,10 @@ test("check reports a fragment sync would rewrite", async () => {
 
 test("the built-ins require their shared tools, age with both executables, and Bun only for Browse", async () => {
   write(join(office, "office.yaml"), "name: t\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\npackages: [{name: browser}, {name: aws-emulator, settings: {source_reference: false}}]\n");
-  expect((await sync(loadOffice(office), { scope: "packages" })).join("\n")).toContain(`not selecting releases of tool aqua:aws/aws-cli, npm:agent-browser, core:bun yet: Socket Firewall at ${hostLayout("").sfw} isn't the copy office installed`);
+  expect((await sync(loadOffice(office), { scope: "packages" })).join("\n")).toContain(`not selecting releases of tool aqua:aws/aws-cli, npm:agent-browser, core:bun yet: Socket Firewall at ${hostLayout(hostFolders(), "").sfw} isn't the copy office installed`);
 
   const config = loadOffice(office);
-  const demands = admitTools(config, (await run(gatherPackages(config, { machine: true }))).packages).demands;
+  const demands = (await run(admitTools(config, (await run(gatherPackages(config, { machine: true }))).packages))).demands;
 
   expect([...demands.values()].map(demand => [demand.name, demand.floor, demand.bin, demand.consumers.map(consumer => consumer.package)])).toEqual([
     ["aqua:aws/aws-cli", "2.40.4", ["aws"], ["aws-emulator"]],
@@ -253,7 +253,7 @@ test("the built-ins require their shared tools, age with both executables, and B
   // Browse off: browser's Bun was its only reason, so no consumer raises a Bun floor.
   write(join(office, "office.yaml"), "name: t\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\npackages: [{name: browser, settings: {browse: false}}]\n");
   await sync(loadOffice(office), { scope: "packages" });
-  expect(admitTools(loadOffice(office), (await run(gatherPackages(loadOffice(office), { machine: true }))).packages).demands.has("core:bun")).toBe(false);
+  expect((await run(admitTools(loadOffice(office), (await run(gatherPackages(loadOffice(office), { machine: true }))).packages))).demands.has("core:bun")).toBe(false);
 });
 
 test("exclusive install roots are independent of task and readiness names", async () => {
@@ -312,12 +312,12 @@ test("a rejected candidate applies nothing: it keeps the machine record, the glo
   expect(existsSync(plugin)).toBe(true);
   const installed = () => lstatSync(join(office, ".office/packages/office")).ino;
   const previousCopy = installed();
-  const record = readFileSync(machineRecordPath());
+  const record = readFileSync(hostFolders().machineRecord);
   writeConfig("second");
   expect((await run()).join("\n")).toContain("claimed by both");
   expect(installed()).toBe(previousCopy);
   expect(readFileSync(generation)).toEqual(before);
-  expect(readFileSync(machineRecordPath())).toEqual(record);
+  expect(readFileSync(hostFolders().machineRecord)).toEqual(record);
   expect(readFileSync(link, "utf8")).toContain("postinstall =");
   expect(readlinkSync(plugin)).toBe("../../packages/editor/plugin");
   // A partial fetch publishes, but while a selected package is unread the machine stays as it is.
@@ -330,12 +330,12 @@ test("a rejected candidate applies nothing: it keeps the machine record, the glo
   // OpenCode delivery of the packages that read goes on: the deselected plugin is withdrawn.
   expect(partial).toContain("unlinked .opencode/plugins/editor");
   expect(existsSync(plugin)).toBe(false);
-  expect(readFileSync(machineRecordPath())).toEqual(record);
+  expect(readFileSync(hostFolders().machineRecord)).toEqual(record);
   expect(readFileSync(link, "utf8")).toContain("postinstall =");
   // Accepted with every package loaded, the deselected plugin stays withdrawn and the machine keeps the office's link.
   writeConfig("second");
   expect((await run()).join("\n")).not.toContain("FAILED");
-  expect(existsSync(machineRecordPath())).toBe(true);
+  expect(existsSync(hostFolders().machineRecord)).toBe(true);
   expect(readFileSync(link, "utf8")).toContain("postinstall =");
   expect(existsSync(plugin)).toBe(false);
 });

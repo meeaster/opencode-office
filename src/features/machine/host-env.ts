@@ -3,7 +3,6 @@ import { Config, Effect, FileSystem } from "effect";
 
 import type { GatheredPackage } from "../../gather.ts";
 import { sha256 } from "../../lib/hash.ts";
-import { plain } from "../../lib/plain.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { managedAgentEnvironment } from "../../schema.ts";
@@ -11,7 +10,7 @@ import { projectionPath } from "../tools/applied.ts";
 import { systemVariables } from "../mise-integration/system.ts";
 import { dropFromPath, type Environment, hostWrappers, marker, releaseAgeVariables, shellQuote } from "../tools/sfw.ts";
 import type { PlanContext, WantedFile } from "./owned-files.ts";
-import { envFilePath, home, machineDirVariable, miseShims, opencodeBin } from "./paths.ts";
+import { machineDirVariable, machineFolders } from "./paths.ts";
 
 /** What a package adds to the environment file, with absolute folders. */
 export type PackageEnvironment = { name: string; path: string[]; variables: [string, string][] };
@@ -40,8 +39,9 @@ export type HostEnvironment = { environment: Environment; problems: string[]; co
  * variable two packages set is left out, named in `problems`.
  */
 export const hostEnvironment = Effect.fn("machine.hostEnvironment")(function* (office: Office, installed: GatheredPackage[], retained: PackageEnvironment[] = []) {
-  const homeFolder = yield* plain(() => home());
-  const envFile = yield* plain(() => envFilePath());
+  const folders = yield* machineFolders;
+  const homeFolder = folders.home;
+  const envFile = folders.envFile;
   const current = new Map<string, PackageEnvironment>();
 
   for (const item of installed) current.set(item.entry.name, yield* packageEnvironment(office, item, homeFolder));
@@ -58,7 +58,7 @@ export const hostEnvironment = Effect.fn("machine.hostEnvironment")(function* (o
   const problems = [...setters].flatMap(([name, names]) => (names.length > 1 ? [`packages ${names.join(" and ")} both set ${name} in their system recipes, so ${envFile} sets neither; remove it from one`] : []));
   const variables: [string, string][] = releaseAgeVariables(office.tools.minimumReleaseAge);
   // The shared tools applied on this machine come before mise's shims, so a desired pin is never what runs.
-  const path = [...(office.socketFirewall ? [yield* plain(() => hostWrappers())] : []), projectionPath(office), yield* plain(() => miseShims()), yield* plain(() => opencodeBin())];
+  const path = [...(office.socketFirewall ? [hostWrappers(folders)] : []), projectionPath(office), folders.miseShims, folders.opencodeBin];
 
   if (office.opencode.managed !== undefined) variables.push(...Object.entries(managedAgentEnvironment));
 
@@ -79,8 +79,7 @@ export const hostEnvironment = Effect.fn("machine.hostEnvironment")(function* (o
 
 /** The line that sources the environment file, for the user's shell startup file, guarded by its existence. */
 export const sourceLine = Effect.fn("machine.sourceLine")(function* () {
-  const file = yield* plain(() => envFilePath());
-  const folder = yield* plain(() => home());
+  const { envFile: file, home: folder } = yield* machineFolders;
   const shown = file.startsWith(`${folder}/`) ? `"$HOME/${file.slice(folder.length + 1)}"` : shellQuote(file);
 
   return `[ -r ${shown} ] && . ${shown}`;
@@ -115,8 +114,7 @@ function namesEnvFile(line: string, forms: readonly string[]): boolean {
  */
 export const sourcedBy = Effect.fn("machine.sourcedBy")(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const file = yield* plain(() => envFilePath());
-  const folder = yield* plain(() => home());
+  const { envFile: file, home: folder } = yield* machineFolders;
   const forms = [file, ...(file.startsWith(`${folder}/`) ? [`/${file.slice(folder.length + 1)}`] : []), ...((yield* variable(machineDirVariable)) ? [] : ["/office/env.sh"])];
   const names = (line: string) => namesEnvFile(line, forms);
   const isFile = (path: string) => fs.stat(path).pipe(Effect.map(info => info.type === "File"), Effect.orElseSucceed(() => false));
@@ -168,7 +166,7 @@ export function envScript(what: string, file: string, environment: Environment):
 }
 
 export const wantedEnvironment = Effect.fn("machine.wantedEnvironment")(function* ({ office, record, packages, unread }: PlanContext) {
-  const path = yield* plain(() => envFilePath());
+  const path = (yield* machineFolders).envFile;
   const previous = record.files.find(file => file.path === path);
   const retained = previous?.kind === "file" ? previous.contributions?.filter(item => unread.has(item.name)) : [];
   const { environment, problems, contributions } = yield* hostEnvironment(office, packages, retained);

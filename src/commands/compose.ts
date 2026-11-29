@@ -57,11 +57,11 @@ const platformFailure = (error: PlatformError.PlatformError) => new OfficeError(
 
 /** The pins the containers run: the last applied, else what office.yaml asks for, else the tool's defaults. */
 export const runningPins = Effect.fn("compose.runningPins")(function* (office: Office) {
-  const applied = yield* plain(() => readApplied(office));
+  const applied = yield* readApplied(office);
 
   if (applied !== undefined) return applied.pins;
 
-  return yield* anyFailure(plain(() => wantedPins(office))).pipe(Effect.orElseSucceed(() => defaultPins));
+  return yield* anyFailure(wantedPins(office)).pipe(Effect.orElseSucceed(() => defaultPins));
 });
 
 /** What office adds to the environment of `docker compose`, over this process's own. */
@@ -297,7 +297,7 @@ const backUp = Effect.fnUntraced(function* (office: Office, tools: Set<string>, 
 
 /** Refuses an older Executor than the office has run: its data migrates forward only. */
 const guardDowngrade = Effect.fnUntraced(function* (office: Office, pins: Lock) {
-  const highest = (yield* plain(() => readApplied(office)))?.highest.executor;
+  const highest = (yield* readApplied(office))?.highest.executor;
 
   if (highest !== undefined && compareVersions(pins.executor.version, highest) < 0) {
     return yield* new OfficeError({ message: `refusing executor ${pins.executor.version}: this office has run ${highest}, and its data can't go back to an older version. Set ${highest} or newer in office.yaml and run office pin` });
@@ -321,13 +321,13 @@ const waitForExecutor = Effect.gen(function* () {
  * it, or on an office's first run: what office.yaml asks for.
  */
 const choosePins = Effect.fnUntraced(function* (office: Office, upgrade: boolean) {
-  const applied = yield* plain(() => readApplied(office));
+  const applied = yield* readApplied(office);
 
-  if (applied === undefined) return { pins: yield* plain(() => wantedPins(office)), moved: [] };
+  if (applied === undefined) return { pins: yield* wantedPins(office), moved: [] };
 
   if (!upgrade) {
     yield* anyFailure(Effect.gen(function* () {
-      const wanted = yield* plain(() => wantedPins(office));
+      const wanted = yield* wantedPins(office);
       const pending = yield* plain(() => changes(office, applied.pins, wanted));
 
       if (pending.length > 0) {
@@ -340,7 +340,7 @@ const choosePins = Effect.fnUntraced(function* (office: Office, upgrade: boolean
     return { pins: applied.pins, moved: [] };
   }
 
-  const pins = yield* plain(() => wantedPins(office));
+  const pins = yield* wantedPins(office);
 
   return { pins, moved: yield* plain(() => changes(office, applied.pins, pins)) };
 });
@@ -366,7 +366,7 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
   const inventory = packages.inventory;
   const managed = office.opencode.managed !== undefined;
 
-  if (managed) yield* plain(() => requireServerConsent(office));
+  if (managed) yield* requireServerConsent(office);
 
   yield* plain(() => progress("checking secrets, state and versions"));
   yield* prepareSecrets(office);
@@ -384,7 +384,7 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
   yield* removeUnwantedServer(office);
 
   const { pins, moved } = yield* choosePins(office, upgrade);
-  const applied = yield* plain(() => readApplied(office));
+  const applied = yield* readApplied(office);
   const from = applied?.pins;
 
   yield* guardDowngrade(office, pins);
@@ -446,7 +446,7 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
 
     // Tools installed above can change the resolved path of the office's gh or SOPS.
     const plan = yield* planServer(office);
-    const written = yield* plain(() => writeServerUnit(office, plan, { upgrade }));
+    const written = yield* writeServerUnit(office, plan, { upgrade });
 
     yield* startServer(office, plan, upgrade, written);
   }

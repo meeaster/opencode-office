@@ -50,7 +50,7 @@ export const init = Effect.fn("init.init")(function* (target: string, name: stri
 
   if (failures.length) {
     // The first sync's tools install through mise, which setup installs on a host that has none.
-    const setup = (yield* plain(() => installedTool("mise"))) === undefined ? ` This host has no mise yet: office setup in ${dir} installs it with the office's tools (unattended: office setup --install-deps) and syncs.` : "";
+    const setup = (yield* installedTool("mise")) === undefined ? ` This host has no mise yet: office setup in ${dir} installs it with the office's tools (unattended: office setup --install-deps) and syncs.` : "";
 
     return yield* new OfficeError({ message: `${failures.join("\n")}\nInitial sync failed in ${dir}; fix the failures and run office sync.${setup}` });
   }

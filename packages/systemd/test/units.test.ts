@@ -8,7 +8,7 @@ import { Effect } from "effect";
 import type { AddContext as EffectAddContext } from "@office/sdk";
 import type { AddContext, Entries } from "@office/sdk/legacy";
 
-import { type Office, loadOffice } from "../../../src/office.ts";
+import { type Office, loadOffice, OfficeError } from "../../../src/office.ts";
 import { parseEntries, problemLines, readEntries, type SetUp } from "../../../src/gather.ts";
 import { registryProblem, registryProviders } from "../../../test/support/registries.fixture.ts";
 import { unitDir } from "../../../src/features/systemd/systemd.ts";
@@ -110,7 +110,7 @@ test("a shipped unit is installed byte for byte, held while running, and an unch
     expect((await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }))).lines).toEqual([`${name}: started with its new definition, ready as PID 101`]);
     expect(readFileSync(join(unitDir(), name), "utf8")).toBe(shipped);
     expect(fake.calls).toEqual([`enable --no-reload ${name}`, "daemon-reload", `start ${name}`]);
-    expect(fake.manager.state(name).stale).toBe(false);
+    expect(fake.state(name).stale).toBe(false);
     expect(fake.units.get(name)?.ran).toBe(shipped);
     expect((await run(readReceipts(office))).get(name)?.owner).toBe("demo");
 
@@ -455,8 +455,8 @@ test("enabling is followed by one reload, so no unit is left needing one, and a 
       state: unit => fake.manager.state(unit),
       run(args) {
         if (args.join(" ") !== refuse) return fake.manager.run(args);
-        fake.calls.push(`failed ${refuse}`);
-        throw new Error(`systemctl --user ${refuse} failed`);
+
+        return Effect.sync(() => fake.calls.push(`failed ${refuse}`)).pipe(Effect.andThen(Effect.fail(new OfficeError({ message: `systemctl --user ${refuse} failed` }))));
       },
     };
 
@@ -469,14 +469,14 @@ test("enabling is followed by one reload, so no unit is left needing one, and a 
     fake.reset();
     expect((await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }))).lines).toEqual([`${name}: started, ready as PID 101`]);
     expect(fake.calls).toEqual([`enable --no-reload ${name}`, "daemon-reload", `start ${name}`]);
-    expect(fake.manager.state(name).stale).toBe(false);
+    expect(fake.state(name).stale).toBe(false);
 
     // Disabled behind office's back while running: re-enabled and reloaded once, not restarted.
     fake.units.set(name, { active: "active", enabled: "disabled", pid: 101, invocation: "run-101" });
     fake.reset();
     expect((await run(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick }))).lines).toEqual([`${name}: unchanged, ready as PID 101`]);
     expect(fake.calls).toEqual([`enable --no-reload ${name}`, "daemon-reload"]);
-    expect(fake.manager.state(name).stale).toBe(false);
+    expect(fake.state(name).stale).toBe(false);
 
     // Stopped and disabled with an unchanged definition: enabled, reloaded once, started.
     fake.units.set(name, { active: "inactive", enabled: "disabled", pid: 0, invocation: "" });
@@ -495,7 +495,7 @@ test("enabling is followed by one reload, so no unit is left needing one, and a 
     write(join(root, "packages/demo/units/greeter.service"), shipped.replace("RestartSec=3", "RestartSec=7"));
     refuse = "daemon-reload";
     expect((await run(reconcileUnits(office, declared, { upgrade: true, manager: failing, patience: quick }))).failed).toEqual(["systemctl --user daemon-reload failed"]);
-    expect(fake.manager.state(name).stale).toBe(true);
+    expect(fake.state(name).stale).toBe(true);
     refuse = "";
     fake.reset();
     expect((await run(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick }))).lines).toEqual([`${name}: restarted, ready as PID 103`]);
@@ -544,13 +544,9 @@ test("a drop-in or shadowing file that only the reload brings in stops the activ
 
   const manager: UnitManager = {
     state: unit => fake.manager.state(unit),
-    run(args) {
-      const out = fake.manager.run(args);
-
+    run: args => fake.manager.run(args).pipe(Effect.tap(() => Effect.sync(() => {
       if (args[0] === "daemon-reload" && latent !== undefined) fake.overrides.set(name, latent);
-
-      return out;
-    },
+    }))),
   };
 
   try {
@@ -568,7 +564,7 @@ test("a drop-in or shadowing file that only the reload brings in stops the activ
       expect(fake.units.get(name)?.pid).toBe(101);
       latent = undefined;
       fake.overrides.clear();
-      fake.manager.run(["daemon-reload"]);
+      await run(fake.manager.run(["daemon-reload"]));
     }
   } finally {
     done();
@@ -592,8 +588,8 @@ test("a unit whose file is gone while systemd still runs it keeps its receipt, o
     expect((await run(readReceipts(office))).has(name)).toBe(true);
 
     // Stopped and unloaded, its enablement link is all that's left: a link systemctl didn't make for it stops the removal.
-    fake.manager.run(["stop", name]);
-    fake.manager.run(["daemon-reload"]);
+    await run(fake.manager.run(["stop", name]));
+    await run(fake.manager.run(["daemon-reload"]));
     const link = join(unitDir(), "default.target.wants", name);
 
     mkdirSync(dirname(link), { recursive: true });
@@ -624,17 +620,13 @@ test("a verified unit whose only change is systemd's stale view is pending on pl
   // The view the next reload gives systemd; until then, `fake.overrides` is what it still has loaded.
   const manager: UnitManager = {
     state: unit => fake.manager.state(unit),
-    run(args) {
-      const out = fake.manager.run(args);
-
+    run: args => fake.manager.run(args).pipe(Effect.tap(() => Effect.sync(() => {
       if (args[0] === "daemon-reload") {
         fake.overrides.clear();
 
         if (onReload !== undefined) fake.overrides.set(name, onReload);
       }
-
-      return out;
-    },
+    }))),
   };
 
   try {

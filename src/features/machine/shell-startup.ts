@@ -1,9 +1,9 @@
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { Config, Effect, FileSystem, type PlatformError } from "effect";
 
-import { plain, plainPromise } from "../../lib/plain.ts";
+import { plainPromise } from "../../lib/plain.ts";
 import { OfficeError } from "../../office.ts";
-import { envFilePath, home as homeFolder } from "./paths.ts";
+import { machineFolders } from "./paths.ts";
 import { sourceLine } from "./host-env.ts";
 import { shellQuote } from "../tools/sfw.ts";
 
@@ -57,7 +57,7 @@ const inspect = (lines: string[], shell: Shell, home: string, envFile: string, s
 /** Returns whether setup still needs to show manual instructions. */
 export const configureStartup = Effect.fn("machine.configureStartup")(function* (shell: Shell, mise: string, ask?: (question: string) => Promise<string>) {
   const fs = yield* FileSystem.FileSystem;
-  const home = yield* plain(() => homeFolder());
+  const { home, envFile } = yield* machineFolders;
   const zdotdir = yield* Config.String("ZDOTDIR").pipe(Config.withDefault(""), Effect.orDie);
   const file = shell === "bash" ? join(home, ".bashrc") : join(zdotdir || home, ".zshrc");
 
@@ -73,7 +73,7 @@ export const configureStartup = Effect.fn("machine.configureStartup")(function* 
   if (lines.at(-1) === "") lines.pop();
 
   const seen = new Set((yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false))) ? [yield* fs.realPath(file)] : []);
-  const hits = yield* inspect(lines, shell, home, yield* plain(() => envFilePath()), seen);
+  const hits = yield* inspect(lines, shell, home, envFile, seen);
   const office = hits.find((hit) => hit.kind === "office");
   const activation = hits.findLast((hit) => hit.kind === "mise");
   const activate = `eval "$(${mise === "mise" ? mise : shellQuote(mise)} activate ${shell})"`;

@@ -17,14 +17,14 @@ import { anyFailure, type Context, messageOf, type Report, type RootAnswer } fro
 export const versionChecks = Effect.fn("check.versionChecks")(function* (office: Office, report: Report) {
   const tools = toolsFor(office);
   const list = (pins: typeof defaultPins) => tools.map((tool) => `${tool} ${pins[tool].version}`).join(", ");
-  const read = yield* Effect.result(anyFailure(plain(() => wantedPins(office))));
+  const read = yield* Effect.result(anyFailure(wantedPins(office)));
 
   if (Result.isFailure(read)) return report(false, "versions", messageOf(read.failure));
   const wanted = read.success;
 
   report(true, "versions", office.tools.pinsVersions ? `${list(wanted)}, matching office.lock` : `office.yaml pins no versions, so the tool's defaults apply: ${list(wanted)}`);
 
-  const applied = yield* plain(() => readApplied(office));
+  const applied = yield* readApplied(office);
   const pending = applied === undefined ? [] : yield* plain(() => changes(office, applied.pins, wanted));
 
   if (pending.length > 0) {
@@ -73,7 +73,7 @@ export const gitChecks = Effect.fn("check.gitChecks")(function* (office: Office,
     return;
   }
 
-  const found = yield* Effect.result(plain(() => officeTool(office, "gh")));
+  const found = yield* Effect.result(officeTool(office, "gh"));
 
   if (Result.isFailure(found)) return report(false, "GitHub", found.failure.message);
   const gh = found.success;

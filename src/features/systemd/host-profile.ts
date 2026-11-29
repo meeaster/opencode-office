@@ -1,29 +1,26 @@
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
-import { home, miseHome, miseShims, opencodeBin, xdgHome } from "../machine/paths.ts";
+import { type FolderKind, type MachineFolders, miseDefault, xdgDefault } from "../machine/paths.ts";
 
-export function profileEnvironment({ omitDefaults = false } = {}): string[] {
-  const kinds = ["CONFIG", "DATA", "STATE", "CACHE"] as const;
-  const profile = [`HOME=${home()}`];
+const kinds: readonly FolderKind[] = ["CONFIG", "DATA", "STATE", "CACHE"];
 
-  for (const [key, folder] of [["XDG", xdgHome], ["MISE", miseHome]] as const) {
-    for (const kind of kinds) {
-      const value = folder(kind);
-      const suffix = key === "XDG" ? "HOME" : "DIR";
+/** HOME and the XDG and mise folders as variables, leaving out those at their defaults with `omitDefaults`. */
+export function profileEnvironment(folders: MachineFolders, { omitDefaults = false } = {}): string[] {
+  const profile = [`HOME=${folders.home}`];
 
-      if (!omitDefaults || value !== folder(kind, true)) profile.push(`${key}_${kind}_${suffix}=${value}`);
-    }
+  for (const kind of kinds) {
+    if (!omitDefaults || folders.xdg[kind] !== xdgDefault(folders, kind)) profile.push(`XDG_${kind}_HOME=${folders.xdg[kind]}`);
+  }
+
+  for (const kind of kinds) {
+    if (!omitDefaults || folders.mise[kind] !== miseDefault(folders, kind)) profile.push(`MISE_${kind}_DIR=${folders.mise[kind]}`);
   }
 
   return profile;
 }
 
-export function bunBin(): string {
-  return resolve(process.env.BUN_INSTALL || join(home(), ".bun"), "bin");
-}
-
-export function hostBinDirs(): string[] {
-  return [join(home(), ".local/bin"), miseShims(), opencodeBin(), bunBin()];
+export function hostBinDirs(folders: MachineFolders): string[] {
+  return [join(folders.home, ".local/bin"), folders.miseShims, folders.opencodeBin, folders.bunBin];
 }
 
 export const systemBinDirs = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];

@@ -6,6 +6,7 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { floors } from "../../packages/office/floors.ts";
 import { activate, type AppliedExecutable, type AppliedTool } from "../../src/features/tools/applied.ts";
 import { defaultPins } from "../../src/versions.ts";
+import { run } from "./effect.ts";
 
 export type PackageOptions = {
   /** The name the office selects it under; defaults to the folder's name. */
@@ -140,7 +141,7 @@ export const builtinTools = [
 ];
 
 /** The applied record of `state` with the office package's tools, and `more`, active at their floors, as stand-in executables in `state` with their SHA-256. */
-export function applyOfficeTools(state: string, more: readonly (typeof officeTools)[number][] = []): void {
+export async function applyOfficeTools(state: string, more: readonly (typeof officeTools)[number][] = []): Promise<void> {
   const folder = join(state, "tools/fixture");
   const tools = new Map<string, AppliedTool>();
 
@@ -170,7 +171,7 @@ export function applyOfficeTools(state: string, more: readonly (typeof officeToo
     tools.set(tool, { version, identity: executables.map(([name, { sha256 }]) => `${name} ${sha256}`).join(", "), names: [short], bin: Object.fromEntries(executables) });
   }
 
-  activate({ state }, { tools, highest: new Map([...officeTools, ...more].map(({ tool, version }) => [tool, version])) });
+  await run(activate({ state }, { tools, highest: new Map([...officeTools, ...more].map(({ tool, version }) => [tool, version])) }));
 }
 
 /** Offline registry for fixture offices. An unexpected mise operation fails rather than reaching the host. */
