@@ -9,9 +9,9 @@
 // (src/features/opencode/ownership.ts) and kept out of commits through the repository's info/exclude,
 // with the paths packages' sync functions exclude. It never rewrites AGENTS.md, other hand-written
 // content or an existing app; what packages write in the office is their own `sync` functions' work.
-import { Console, Effect } from "effect";
+import { Console, Effect, FileSystem } from "effect";
 import { CliError, Command, Flag } from "effect/cli";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { join, relative } from "node:path";
 import { prepareReferenceRefresh } from "../../packages/references/tasks/refresh.ts";
 import { redactUrl } from "../../sdk/redact-url.ts";
@@ -43,31 +43,58 @@ function fill(text: string, values: Record<string, string>): string {
   return result;
 }
 
+/** Whether `path` exists, as existsSync answers: an error reading it reads as no. */
+const exists = (path: string) => Effect.gen(function* () {
+  return yield* (yield* FileSystem.FileSystem).exists(path);
+}).pipe(Effect.orElseSucceed(() => false));
+
+/** What lstat says about `path`, or undefined when nothing is there. */
+const lstatIfAny = (path: string) => Effect.gen(function* () {
+  return yield* (yield* FileSystem.FileSystem).lstat(path);
+}).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message.trim() : String(error);
+}
+
+// Plain Git code throws PluginCheckoutProblem and Node's errors, which plain() keeps as defects: a
+// clone's failure, whatever it is, is that clone's FAILED line, as it was.
+const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
+
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
+
 /**
  * Copies a tool template folder (such as "template/office"), filling placeholders in file names and
  * contents. Existing files are kept, and so are template paths (after filling) that `include`
  * rejects.
  */
-export function copyTemplate(from: string, to: string, values: Record<string, string>, include: (path: string) => boolean = () => true): string[] {
+export const copyTemplate = Effect.fn("sync.copyTemplate")(function* (from: string, to: string, values: Record<string, string>, include: (path: string) => boolean = () => true) {
+  const fs = yield* FileSystem.FileSystem;
   const written: string[] = [];
 
-  for (const file of toolFiles(from)) {
+  for (const file of yield* plain(() => toolFiles(from))) {
     const path = fill(file, values);
     const target = join(to, path);
 
-    if (existsSync(target) || !include(path)) continue;
+    if ((yield* exists(target)) || !include(path)) continue;
 
-    writeToolFile(target, fill(readFileSync(toolPath(`${from}/${file}`), "utf8"), values));
+    // Decoded keeping a byte-order mark, as readFileSync's "utf8" did: the copy is the template's text.
+    const text = utf8.decode(yield* fs.readFile(toolPath(`${from}/${file}`)).pipe(Effect.mapError(error => new OfficeError({ message: error.message }))));
+
+    yield* plain(() => writeToolFile(target, fill(text, values)));
     written.push(target);
   }
 
   return written;
-}
+});
 
 const fetchSlots = 8;
 const cloneSlots = 4;
 
-/** Check both the working tree being updated and the effective fetch URL. */
+/**
+ * Check both the working tree being updated and the effective fetch URL. Plain, since the plain Git
+ * functions that clone and fetch call it back between their steps.
+ */
 function requirePluginCheckout(office: Office, dir: string, url: string) {
   requirePluginDestination(office);
   const metadata = join(dir, ".git");
@@ -93,114 +120,108 @@ type LinkClaim = {
 
 /**
  * Readies `.opencode/plugins/<name>` for a clone: free, or already Office's link to it. Anything
- * else there is the office's own and is refused. Returns whether the link was there, and what it linked.
+ * else there is the office's own and is refused. Succeeds with whether the link was there, and what it linked.
  */
-function claimPluginLink(office: Office, clone: Clone): LinkClaim {
+const claimPluginLink = Effect.fnUntraced(function* (office: Office, clone: Clone) {
   const at = `${pluginFolder}/${clone.name}`;
-  const existing = entryAt(office, clone.name);
+  const existing = yield* plain(() => entryAt(office, clone.name));
 
   if (!existing) {
     // A present, verified checkout is linked before fetching: a fetch that fails (offline, auth)
     // must not leave it unlinked, and OpenCode then keeps loading it. A first clone is linked after
     // publication instead (linkClone).
-    if (!isClone(clone.dir) || !verifiedCheckout(office, clone.dir, clone.url)) return { linked: false, notes: [] };
+    if (!(yield* plain(() => isClone(clone.dir))) || !(yield* verifiedCheckout(office, clone.dir, clone.url))) return { linked: false, notes: [] } satisfies LinkClaim;
 
-    return { linked: true, notes: linkPresent(office, clone) };
+    return { linked: true, notes: yield* linkPresent(office, clone) } satisfies LinkClaim;
   }
 
-  if (existing.office && !existing.copied && existing.target === cloneTarget(clone.name)) return { linked: true, notes: [] };
+  if (existing.office && !existing.copied && existing.target === cloneTarget(clone.name)) return { linked: true, notes: [] } satisfies LinkClaim;
 
-  if (existing.office) throw new PluginCheckoutProblem(`${at} holds a package's plugin; a package and a plugins: entry can't share a name, so rename one of them`);
+  if (existing.office) return yield* Effect.fail(new PluginCheckoutProblem(`${at} holds a package's plugin; a package and a plugins: entry can't share a name, so rename one of them`));
 
-  throw new PluginCheckoutProblem(`${at} is the office's own, kept; move it aside or rename the plugins: entry`);
-}
+  return yield* Effect.fail(new PluginCheckoutProblem(`${at} is the office's own, kept; move it aside or rename the plugins: entry`));
+});
 
 /** Whether `dir` is provably this plugin's checkout, with a commit. */
-function verifiedCheckout(office: Office, dir: string, url: string): boolean {
-  try {
-    requirePluginCheckout(office, dir, url);
-
-    return verifiedHead(dir) !== undefined;
-  } catch {
-    return false;
-  }
+function verifiedCheckout(office: Office, dir: string, url: string) {
+  return anyFailure(plain(() => requirePluginCheckout(office, dir, url)).pipe(
+    Effect.andThen(plain(() => verifiedHead(dir))),
+    Effect.map(head => head !== undefined),
+  )).pipe(Effect.orElseSucceed(() => false));
 }
 
 /** Links an existing checkout where nothing is at `.opencode/plugins/<name>`. */
-function linkPresent(office: Office, clone: Clone): string[] {
+const linkPresent = Effect.fnUntraced(function* (office: Office, clone: Clone) {
   const at = `${pluginFolder}/${clone.name}`;
 
-  placeLink(office, join(office.dir, at), cloneTarget(clone.name));
+  yield* plain(() => placeLink(office, join(office.dir, at), cloneTarget(clone.name)));
 
   return [`linked ${at}`];
-}
+});
 
 /**
  * Links `.opencode/plugins/<name>` to the clone, after it is published: OpenCode doesn't notice a
  * checkout that appears behind an existing link, so a link that was there first is made again.
  */
-function linkClone(office: Office, clone: Clone, remake: boolean): string[] {
+const linkClone = Effect.fnUntraced(function* (office: Office, clone: Clone, remake: boolean) {
   const at = `${pluginFolder}/${clone.name}`;
   const target = cloneTarget(clone.name);
-  const existing = entryAt(office, clone.name);
+  const existing = yield* plain(() => entryAt(office, clone.name));
 
-  if (existing && !(existing.office && !existing.copied && existing.target === target)) throw new PluginCheckoutProblem(`${at} changed during delivery; kept, and the clone is not linked`);
+  if (existing && !(existing.office && !existing.copied && existing.target === target)) return yield* Effect.fail(new PluginCheckoutProblem(`${at} changed during delivery; kept, and the clone is not linked`));
 
   if (existing && !remake) return [];
-  placeLink(office, join(office.dir, at), target, existing ? target : undefined);
+  yield* plain(() => placeLink(office, join(office.dir, at), target, existing ? target : undefined));
 
   return [`${existing ? "relinked" : "linked"} ${at}`];
-}
+});
 
-async function syncPlugin(office: Office, clone: Clone, present: boolean, linked: boolean) {
-  requirePluginDestination(office);
+const syncPlugin = Effect.fnUntraced(function* (office: Office, clone: Clone, present: boolean, linked: boolean) {
+  const fs = yield* FileSystem.FileSystem;
 
-  if (isClone(clone.dir) !== present) throw new Error("plugin checkout changed; retry sync");
+  yield* plain(() => requirePluginDestination(office));
+
+  if ((yield* plain(() => isClone(clone.dir))) !== present) return yield* new OfficeError({ message: "plugin checkout changed; retry sync" });
   const verify = () => requirePluginCheckout(office, clone.dir, clone.url);
-  let result: "cloned" | "updated" | "current";
 
-  try {
+  const result = yield* Effect.gen(function* () {
     if (!present) {
       // Even an empty folder is the owner's: publication would replace it and its metadata.
-      if (lstatSync(clone.dir, { throwIfNoEntry: false })) throw new PluginCheckoutProblem(existingPluginDestination);
+      if (yield* lstatIfAny(clone.dir)) return yield* Effect.fail(new PluginCheckoutProblem(existingPluginDestination));
 
       // Staging shares the filesystem of .office/plugins/, so publication is one rename.
       const staging = join(office.dir, stagingFolder);
-      mkdirSync(staging, { recursive: true });
-      result = await clonePluginStreamed(clone.url, clone.ref, clone.dir, staging, verify);
-    } else {
-      try {
-        verify();
-      } catch (error) {
-        if (!(error instanceof PluginCheckoutProblem)) throw error;
+      yield* fs.makeDirectory(staging, { recursive: true });
 
-        // Such as a withdrawn clone whose name is selected again with another repository.
-        throw new PluginCheckoutProblem(`${error.message}. If ${cloneFolder}/${clone.name} is an earlier checkout of another repository, move it aside (or remove it) and sync again`);
-      }
-
-      // A checkout with no commit (such as one a failed clone left) would be filled in place, where
-      // OpenCode already looks. Refuse it before fetching rather than adopt it.
-      if (!verifiedHead(clone.dir)) throw new PluginCheckoutProblem(`existing plugin checkout has no commit; left unchanged. Move it aside so office sync can clone a fresh copy, then sync again. If an interrupted first sync left it, see "Recovering an interrupted first clone" in docs/opencode-sources.md`);
-
-      result = await refreshCloneStreamed(clone.ref, clone.dir, {}, verify);
+      return yield* plainPromise(() => clonePluginStreamed(clone.url, clone.ref, clone.dir, staging, verify));
     }
-  } catch (error) {
+
+    yield* anyFailure(plain(verify)).pipe(Effect.catch(error => Effect.fail(error instanceof PluginCheckoutProblem
+      // Such as a withdrawn clone whose name is selected again with another repository.
+      ? new PluginCheckoutProblem(`${error.message}. If ${cloneFolder}/${clone.name} is an earlier checkout of another repository, move it aside (or remove it) and sync again`)
+      : error)));
+
+    // A checkout with no commit (such as one a failed clone left) would be filled in place, where
+    // OpenCode already looks. Refuse it before fetching rather than adopt it.
+    if (!(yield* plain(() => verifiedHead(clone.dir)))) return yield* Effect.fail(new PluginCheckoutProblem(`existing plugin checkout has no commit; left unchanged. Move it aside so office sync can clone a fresh copy, then sync again. If an interrupted first sync left it, see "Recovering an interrupted first clone" in docs/opencode-sources.md`));
+
+    return yield* plainPromise(() => refreshCloneStreamed(clone.ref, clone.dir, {}, verify));
+  }).pipe(
+    anyFailure,
     // Raw Git output (including verbose progress) can contain credentialed URLs.
-    if (error instanceof PluginCheckoutProblem) throw error;
+    Effect.catch(error => Effect.fail(error instanceof PluginCheckoutProblem ? error : new OfficeError({ message: "plugin Git operation failed; check the checkout, configured repository and ref" }))),
+  );
 
-    throw new Error("plugin Git operation failed; check the checkout, configured repository and ref");
-  }
-
-  return { result, notes: linkClone(office, clone, linked && result === "cloned") };
-}
+  return { result, notes: yield* linkClone(office, clone, linked && result === "cloned") };
+});
 
 /**
  * Clones and updates the office's references and plugin clones, each reported
  * as a part of `stage` as it runs. Returns one line per change, in office.yaml's
  * order, with a FAILED line for each that failed.
  */
-async function syncClones(office: Office, scope: "references" | "others" | "all", stage: Stage, verbose: boolean): Promise<{ changes: Change[]; parts: number }> {
-  const references = scope === "others" ? undefined : appliedReferences(office.dir, office);
+const syncClones = Effect.fnUntraced(function* (office: Office, scope: "references" | "others" | "all", stage: Stage, verbose: boolean) {
+  const references = scope === "others" ? undefined : yield* plain(() => appliedReferences(office.dir, office));
 
   if (references && !references.ok) {
     const errors = references.errors.map(error => failure(`FAILED ${error}`));
@@ -210,7 +231,7 @@ async function syncClones(office: Office, scope: "references" | "others" | "all"
     return { changes: errors, parts: 0 };
   }
 
-  const work = clones(office, references?.value ?? []).filter((clone) => scope !== "references" || clone.kind === "reference");
+  const work = (yield* plain(() => clones(office, references?.value ?? []))).filter((clone) => scope !== "references" || clone.kind === "reference");
   const lines: Change[][] = work.map(() => []);
 
   // A clone's result shows as its part; other changes it makes show as notes.
@@ -224,8 +245,10 @@ async function syncClones(office: Office, scope: "references" | "others" | "all"
   stage.detail(`cloning and updating ${work.length} ${work.length === 1 ? "source" : "sources"}, up to ${fetchSlots} at a time (${cloneSlots} new clones)`);
   stage.expect(work.length);
 
-  const updates: (() => Promise<void>)[] = [];
-  const missing: (() => Promise<void>)[] = [];
+  type Job = Effect.Effect<void, never, FileSystem.FileSystem>;
+
+  const updates: Job[] = [];
+  const missing: Job[] = [];
 
   for (const [index, clone] of work.entries()) {
     const where = relative(office.dir, clone.dir);
@@ -238,58 +261,59 @@ async function syncClones(office: Office, scope: "references" | "others" | "all"
       return safe;
     };
 
-    try {
+    yield* Effect.gen(function* () {
       let claim: LinkClaim = { linked: false, notes: [] };
 
       if (clone.kind === "plugin") {
-        requirePluginDestination(office);
+        yield* plain(() => requirePluginDestination(office));
 
-        if (lstatSync(clone.dir, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("existing symlink kept; move it aside yourself before cloning here");
-        claim = claimPluginLink(office, clone);
+        if ((yield* lstatIfAny(clone.dir))?.type === "SymbolicLink") return yield* new OfficeError({ message: "existing symlink kept; move it aside yourself before cloning here" });
+        claim = yield* claimPluginLink(office, clone);
         noted(index, claim.notes);
       }
 
-      const present = isClone(clone.dir);
+      const present = yield* plain(() => isClone(clone.dir));
 
-      (present ? updates : missing).push(async () => {
+      (present ? updates : missing).push(Effect.gen(function* () {
         const part = stage.part(where, present ? "updating" : "cloning");
         const options = { line: (text: string) => part.output(redactUrl(text)), verbose };
 
-        try {
+        yield* Effect.gen(function* () {
           let result;
           let notes: string[] = [];
 
           if (clone.kind === "reference") {
             // One lease for the whole checkout, fetch included: a second refresh runs no Git on it.
-            using lease = openCheckoutLease(office.dir, clone.name);
-            lease.acquire();
-            result = await prepareReferenceRefresh(present, referenceGit(clone, lease.fd))(options);
-          } else ({ result, notes } = await syncPlugin(office, clone, present, claim.linked));
+            result = yield* Effect.scoped(Effect.gen(function* () {
+              const lease = yield* Effect.acquireRelease(plain(() => openCheckoutLease(office.dir, clone.name)), lease => Effect.sync(() => lease[Symbol.dispose]()));
+
+              yield* plain(() => lease.acquire());
+              const checkout = yield* plain(() => referenceGit(clone, lease.fd));
+
+              return yield* plainPromise(() => prepareReferenceRefresh(present, checkout)(options));
+            }));
+          } else ({ result, notes } = yield* syncPlugin(office, clone, present, claim.linked));
           part.done(result);
 
           if (result !== "current") lines[index].push(`${result} ${clone.kind} ${where}`);
           noted(index, notes);
-        } catch (error) {
-          part.fail(failed(error instanceof Error ? error.message.trim() : String(error)));
-        }
-      });
-    } catch (error) {
-      stage.part(where, "checking").fail(failed(error instanceof Error ? error.message.trim() : String(error)));
-    }
+        }).pipe(anyFailure, Effect.catch(error => Effect.sync(() => part.fail(failed(messageOf(error))))));
+      }));
+    }).pipe(anyFailure, Effect.catch(error => Effect.sync(() => stage.part(where, "checking").fail(failed(messageOf(error))))));
   }
 
   // Half the workers may start new clones. All eight can drain existing-repo fetches.
-  await Promise.all(Array.from({ length: fetchSlots }, async (_, slot) => {
+  yield* Effect.forEach(Array.from({ length: fetchSlots }, (_, slot) => slot), slot => Effect.gen(function* () {
     for (;;) {
       const job = (slot < cloneSlots ? missing.shift() : undefined) ?? updates.shift();
 
       if (!job) return;
-      await job();
+      yield* job;
     }
-  }));
+  }), { concurrency: fetchSlots, discard: true });
 
   return { changes: lines.flat(), parts: work.length };
-}
+});
 
 /** One line for a stage's result from sync's lines: what it cloned and updated, and how many other changes. */
 export function summarize(changes: Change[]): string {
@@ -319,11 +343,11 @@ type SyncOptions = {
 };
 
 /**
- * Runs the sync and returns one line per change, each also reported to `stage` as it happens
+ * Runs the sync and succeeds with one line per change, each also reported to `stage` as it happens
  * (clones as parts, a failure as an error, the rest as notes).
  */
-export async function sync(loaded: Office, { scope = "all", stage = silentStage, verbose = false }: SyncOptions = {}): Promise<Change[]> {
-  let office = loaded;
+export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = "all", stage = silentStage, verbose = false }: SyncOptions = {}) {
+  const office = loaded;
   const reported: Change[] = [];
 
   // Every line reported except the clones', which their parts already showed.
@@ -339,64 +363,71 @@ export async function sync(loaded: Office, { scope = "all", stage = silentStage,
   };
 
   // Before anything is written: a key office.lock holds that office doesn't know stops the sync.
-  if (scope !== "references") requireKnownLockKeys(office.dir);
+  if (scope !== "references") yield* plain(() => requireKnownLockKeys(office.dir));
 
-  if (scope !== "references") requirePackageOwnership(office);
+  if (scope !== "references") yield* plain(() => requirePackageOwnership(office));
 
   if (scope === "packages") {
-    await syncPackages(office, changes);
+    yield* syncPackages(office, changes);
 
     return reported;
   }
 
-  if (scope === "references") return (await syncClones(office, "references", stage, verbose)).changes;
+  if (scope === "references") return (yield* syncClones(office, "references", stage, verbose)).changes;
 
-  requirePluginDestination(office);
+  yield* plain(() => requirePluginDestination(office));
   stage.detail("installing packages");
 
   // info/exclude is written once, after the clones, and only from a package set that was applied
   // whole. References are cloned only once this sync recorded the ones it resolved. A package's
   // sync function that threw stops the sync here.
-  const applied = await syncPackages(office, changes, false);
+  const applied = yield* syncPackages(office, changes, false);
 
   if (applied.stopped) {
-    if (applied.stopped === "plugins" && applied.recorded) reported.push(...(await syncClones(office, "references", stage, verbose)).changes);
+    if (applied.stopped === "plugins" && applied.recorded) reported.push(...(yield* syncClones(office, "references", stage, verbose)).changes);
 
     return reported;
   }
 
-  const cloned = await syncClones(office, applied.recorded ? "all" : "others", stage, verbose);
+  const cloned = yield* syncClones(office, applied.recorded ? "all" : "others", stage, verbose);
 
   reported.push(...cloned.changes);
 
   // Only after this sync's own admission and application succeeded, every package loaded and no step failed.
-  if (applied.selection !== undefined) reported.push(...await fullSyncStep(office, applied.selection, stage, cloned.parts, verbose));
-  else stage.note("no package's full-sync work ran: this sync didn't apply the package set whole without a failure");
-  changes.push(...claudeFiles(office.dir, true));
+  if (applied.selection !== undefined) {
+    const selection = applied.selection;
 
-  if (applied.committed) changes.push(...excludePlumbing(office, applied.committed, applied.excluded));
+    reported.push(...yield* plainPromise(() => fullSyncStep(office, selection, stage, cloned.parts, verbose)));
+  } else stage.note("no package's full-sync work ran: this sync didn't apply the package set whole without a failure");
+  changes.push(...yield* plain(() => claudeFiles(office.dir, true)));
+
+  if (applied.committed) {
+    const committed = applied.committed;
+
+    changes.push(...yield* plain(() => excludePlumbing(office, committed, applied.excluded)));
+  }
 
   return reported;
-}
+});
 
 /**
  * Installs, updates, restores and removes the office's packages at the refs office.yaml pins, then
  * applies them: settings, packages' sync functions, their mise tools (linked machine-wide where the
  * office manages the machine), plugins and desktop panels. `office sync` and `office packages
  * update` both apply packages this way. A rejected candidate applies nothing. Each change goes to
- * `changes`. Returns whether sync recorded the references it resolved, whether a package's
+ * `changes`. Succeeds with whether sync recorded the references it resolved, whether a package's
  * sync function stopped the sync, and, when the set was applied whole, the committed folders.
  */
-async function syncPackages(office: Office, changes: { push: (...lines: Change[]) => void }, exclude = true) {
-  requirePluginDestination(office);
-  const result = await publishPackages(office, exclude);
+const syncPackages = Effect.fnUntraced(function* (office: Office, changes: { push: (...lines: Change[]) => void }, exclude = true) {
+  yield* plain(() => requirePluginDestination(office));
+  const result = yield* plainPromise(() => publishPackages(office, exclude));
 
   changes.push(...result.lines);
 
   const selection = result.lines.some(isFailure) ? undefined : result.applied;
 
   return { recorded: result.recorded === true, stopped: result.stopped, committed: result.committed, excluded: result.excluded ?? [], selection };
-}
+});
 
 /** A sync stage's end: its summary, or a failure when any change failed. */
 export const finishSync = Effect.fnUntraced(function* (stage: Stage, changes: Change[]) {
@@ -405,7 +436,7 @@ export const finishSync = Effect.fnUntraced(function* (stage: Stage, changes: Ch
   if (changes.some(isFailure)) {
     stage.fail(summary);
 
-    return yield* new OfficeError("Fix the sync failures above and run the command again");
+    return yield* new OfficeError({ message: "Fix the sync failures above and run the command again" });
   }
 
   stage.done(summary);
@@ -424,7 +455,7 @@ export const syncCommand = Command.make(
     const office = yield* commandOffice;
 
     if (release) {
-      const changes = yield* plain(() => releaseMachine(office));
+      const changes = yield* releaseMachine(office);
 
       for (const line of changes) yield* Console.log(changeText(line));
 
@@ -439,7 +470,7 @@ export const syncCommand = Command.make(
 
     yield* withReporter("sync", office, reporter => Effect.gen(function* () {
       const stage = packages ? reporter.stage("Packages", { key: "packages" }) : reporter.stage("Repositories and packages", { key: "repos" });
-      const changes = yield* plainPromise(() => sync(office, { scope: packages ? "packages" : references ? "references" : "all", stage, verbose }));
+      const changes = yield* sync(office, { scope: packages ? "packages" : references ? "references" : "all", stage, verbose });
       yield* finishSync(stage, changes);
       reporter.finish([]);
     }), { verbose });

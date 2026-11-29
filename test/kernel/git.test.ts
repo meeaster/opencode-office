@@ -77,7 +77,7 @@ test("sync reports each clone as a part while it runs, keeps git's error for one
   const capture = (line: string) => lines.push(line.replace(/ \((\d+m )?\d+s\)$/, ""));
   const reporter = new PlainReporter("office sync", false, capture, capture);
   const stage = reporter.stage("Repositories and packages", { key: "repos" });
-  const results = await syncChanges(loadOffice(office), { scope: "references", stage });
+  const results = await run(syncChanges(loadOffice(office), { scope: "references", stage }));
   const changes = results.map(changeText);
 
   expect(changes.slice(0, 5)).toEqual(["a", "b", "c", "d", "e"].map((name) => `cloned reference references/${name}`));

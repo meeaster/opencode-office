@@ -11,6 +11,7 @@ import { effectPluginContext, importPlugin, skillEditor, startPlugin } from "../
 import { sync } from "../../../src/commands/sync.ts";
 import { loadOffice } from "../../../src/office.ts";
 import { builtinFiles } from "../../../src/tool.ts";
+import { run as runEffect } from "../../../test/support/effect.ts";
 import { recordSharedTools, unmanaged } from "../../../test/support/sync.fixture.ts";
 
 const scratch: string[] = [];
@@ -59,11 +60,11 @@ test("distributed plugin registers its installed skill and discovers only articl
   recordSharedTools(office);
   write(join(office, "knowledge/old/export.md"), legacy);
   write(join(office, "knowledge/AGENTS.md"), "# Existing local rules\n");
-  await sync(loadOffice(office));
+  await runEffect(sync(loadOffice(office)));
 
   expect(readFileSync(join(office, "knowledge/old/export.md"), "utf8")).toBe(legacy);
   expect(readFileSync(join(office, "knowledge/AGENTS.md"), "utf8")).toBe("# Existing local rules\n");
-  expect((await sync(loadOffice(office))).map(String)).toEqual([unmanaged]);
+  expect((await runEffect(sync(loadOffice(office)))).map(String)).toEqual([unmanaged]);
 
   const files = await builtinFiles("knowledge");
 

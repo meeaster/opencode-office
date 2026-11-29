@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { Effect, Exit } from "effect";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,6 +7,7 @@ import { join } from "node:path";
 import { host, machineFixture, makeOffice, write } from "../../../../test/support/machine.fixture.ts";
 import { fakeManager } from "../../../../test/support/user-units.fixture.ts";
 import { down } from "../../../commands/compose.ts";
+import { runExit } from "../../../../test/support/effect.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { changeText } from "../../../lib/change.ts";
 import { loadOffice } from "../../../office.ts";
@@ -127,7 +129,9 @@ esac
   process.env.PATH = `${join(dir, "bin")}:${path}`;
 
   try {
-    expect(() => down(config)).toThrow(`${join(unitDir(), native)} changed since office wrote it`);
+    const exit = await runExit(Effect.flip(down(config)));
+
+    expect(Exit.isSuccess(exit) && exit.value._tag === "OfficeError" ? exit.value.message : exit).toContain(`${join(unitDir(), native)} changed since office wrote it`);
     expect(readFileSync(join(unitDir(), native), "utf8")).toBe(edited);
     expect(existsSync(join(config.state, "systemd", `${native}.json`))).toBe(true);
     expect(existsSync(marker)).toBe(false);

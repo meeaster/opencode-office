@@ -9,6 +9,7 @@ import { gatherPackages } from "../../../gather.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { loadOffice } from "../../../office.ts";
 import { releaseMachine } from "../../../commands/compose.ts";
+import { run as runEffect } from "../../../../test/support/effect.ts";
 import { systemPlatformVariable } from "../system.ts";
 import { offerRestart, type Run, type RunResult, systemStep, verifySystems } from "../system-setup.ts";
 import { definitionText, settingsSchema, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
@@ -69,7 +70,7 @@ function makeOffice({ demo = true, machine = "" } = {}): void {
 async function prepare(consent = true) {
   if (consent) grantConsent(loadOffice(office), "");
 
-  await sync(loadOffice(office));
+  await runEffect(sync(loadOffice(office)));
 
   const loaded = loadOffice(office);
 
@@ -260,7 +261,7 @@ test("setup leaves the machine alone without consent, or with nothing declared",
 
   makeOffice();
   // The machine stays the office's from the tests before: release it first.
-  releaseMachine(loadOffice(office));
+  await runEffect(releaseMachine(loadOffice(office)));
   let state = await prepare(false);
 
   expect(await systemStep(state.loaded, state.installed, { mise: "mise", ask: undefined, run })).toBe("skipped");

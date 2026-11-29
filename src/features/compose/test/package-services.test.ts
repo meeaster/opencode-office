@@ -10,6 +10,7 @@ import { loadOffice } from "../../../office.ts";
 import { composeProblems, planServices, settingsEnv as composeVariables } from "../services.ts";
 import { ensureSecrets, packageSecret, preparePackageServices, secretsPath } from "../package-services.ts";
 import { parseManifest } from "../../../loader/sources/manifest-schema.ts";
+import { run } from "../../../../test/support/effect.ts";
 import { recordRequiredBuiltins } from "../../../../test/support/test-builtin-record.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
 
@@ -165,7 +166,7 @@ test.skipIf(Bun.which("docker") === null)("Compose uses applied package settings
   process.env.CANVAS_PORT = "22222";
 
   try {
-    const config = JSON.parse(compose(loaded, ["config", "--format", "json"], { capture: true }));
+    const config = JSON.parse(await run(compose(loaded, ["config", "--format", "json"], { capture: true })));
 
     expect(config.services.canvas.ports).toEqual([{ mode: "ingress", host_ip: "127.0.0.1", target: 43219, published: "43219", protocol: "tcp" }]);
     expect(config.services.canvas.environment.TITLE).toBe("Cost = lunch");
@@ -230,7 +231,7 @@ test("office up runs the applied copy through an include in the package's folder
   expect(readFileSync(join(state, "demo/settings.env"), "utf8")).toBe("DEMO_URL='https://example.com'\n");
   expect(statSync(state).mode & 0o777).toBe(0o700);
 
-  const files = composeArguments(loaded, []).filter((_, index, args) => args[index - 1] === "-f");
+  const files = (await run(composeArguments(loaded, []))).filter((_, index, args) => args[index - 1] === "-f");
 
   expect(files.slice(-3)).toEqual([join(state, "demo/include.yaml"), join(state, "zeta/include.yaml"), join(office, "compose.yaml")]);
 
@@ -260,7 +261,7 @@ test("office up runs the applied copy through an include in the package's folder
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: zeta\n");
   write(join(office, "packages/zeta/compose.yaml"), services.replaceAll("demo", "zeta"));
   (await preparePackageServices(loadOffice(office), false)).apply();
-  expect(composeArguments(loadOffice(office), []).filter((arg) => arg.includes("include.yaml"))).toEqual([join(state, "zeta/include.yaml")]);
+  expect((await run(composeArguments(loadOffice(office), []))).filter((arg) => arg.includes("include.yaml"))).toEqual([join(state, "zeta/include.yaml")]);
   expect(readFileSync(secretsPath(loaded, "demo"), "utf8")).toMatch(/^DEMO_KEY=[0-9a-f]{32}\n$/);
 });
 

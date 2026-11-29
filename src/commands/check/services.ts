@@ -1,43 +1,39 @@
+import { Effect } from "effect";
+
 import { listSpawned, planSweep, sweepIsEmpty } from "../../features/compose/package-spawns.ts";
 import { appliedServices, appliedSpawns, parseCompose } from "../../features/compose/services.ts";
+import { plain } from "../../lib/plain.ts";
 import type { Office } from "../../office.ts";
 import { compose } from "../compose.ts";
-import type { Report } from "./context.ts";
+import { anyFailure, type Report } from "./context.ts";
 
 /** The office's services that are running. */
-export function servicesRunning(office: Office): string[] {
-  return compose(office, ["ps", "--status", "running", "--format", "{{.Service}}"], { capture: true }).split("\n").filter(Boolean);
-}
+export const servicesRunning = Effect.fn("check.servicesRunning")(function* (office: Office) {
+  return (yield* compose(office, ["ps", "--status", "running", "--format", "{{.Service}}"], { capture: true })).split("\n").filter(Boolean);
+});
 
 /**
  * One warning per package whose services are stopped while containers or networks carrying its
  * spawns label remain, which office down removes. Its volumes are expected to stay.
  */
-export function spawnChecks(office: Office, report: Report): void {
-  const labels = appliedSpawns(office);
+export const spawnChecks = Effect.fn("check.spawnChecks")(function* (office: Office, report: Report) {
+  const labels = yield* plain(() => appliedSpawns(office));
 
   if (labels.size === 0) return;
 
-  let running: string[];
-
-  try {
-    running = servicesRunning(office);
-  } catch {
-    running = [];
-  }
-
-  const applied = appliedServices(office);
+  const running = yield* anyFailure(servicesRunning(office)).pipe(Effect.orElseSucceed((): string[] => []));
+  const applied = yield* plain(() => appliedServices(office));
 
   for (const [name, label] of labels) {
     const read = parseCompose(applied.get(name) ?? "");
 
     if (read.ok && Object.keys(read.value.services).some((service) => running.includes(service))) continue;
 
-    const { found, errors } = listSpawned([label]);
+    const { found, errors } = yield* plain(() => listSpawned([label]));
     const sweep = planSweep([label], found);
     const left = [...(sweep.containers.length > 0 ? [`containers ${sweep.containers.join(", ")}`] : []), ...(sweep.networks.length > 0 ? [`networks ${sweep.networks.join(", ")}`] : [])];
 
     if (errors.length > 0) report("warn", `package ${name}: spawned resources`, errors.join("; "));
     else if (!sweepIsEmpty(sweep)) report("warn", `package ${name}: spawned resources`, `its services are stopped, but ${left.join(" and ")} labelled ${label} remain; office down removes them`);
   }
-}
+});
