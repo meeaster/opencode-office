@@ -1,11 +1,12 @@
-import { readFileSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve, relative } from "node:path";
-import { Schema, Struct } from "effect";
+import { Effect, FileSystem, Result, Schema, Struct } from "effect";
+import { Toml } from "effect/encoding";
 import { mise, type Install, type Recipe, type Task } from "../../../packages/mise-integration/handles.ts";
 import type { RegistryRef } from "../../../sdk/index.ts";
 import { tools, type Provision, type Requirement as ToolRequirement } from "../../../packages/tools/handles.ts";
-import type { Office } from "../../office.ts";
+import { plain } from "../../lib/plain.ts";
+import { type Office, OfficeError } from "../../office.ts";
+import { home } from "../machine/paths.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
 import { gateDefaultProblem, systemApplies, systemSection } from "./system.ts";
 import { defaultOffSetting, SystemBlock } from "../../loader/sources/manifest-schema.ts";
@@ -28,11 +29,18 @@ export type Projection = { claims: MachineClaims; system: SystemBlock | undefine
 /** An installed package with the machine claims from its parsed entries. */
 export type ProjectedPackage = InstalledPackage & Projection;
 
-function asset(item: InstalledPackage, file: string) {
+const asset = Effect.fnUntraced(function* (item: InstalledPackage, file: string) {
+  const fs = yield* FileSystem.FileSystem;
   const path = join(item.dir, file);
 
-  if (!statSync(path, { throwIfNoEntry: false })?.isFile() || relative(realpathSync(item.dir), realpathSync(path)).startsWith("..")) throw new Error(`${file} must be a file inside package ${item.entry.name}`);
-}
+  const inside = yield* Effect.gen(function* () {
+    if ((yield* fs.stat(path)).type !== "File") return false;
+
+    return !relative(yield* fs.realPath(item.dir), yield* fs.realPath(path)).startsWith("..");
+  }).pipe(Effect.orElseSucceed(() => false));
+
+  if (!inside) return yield* new OfficeError(`${file} must be a file inside package ${item.entry.name}`);
+});
 
 /** A recipe without its ready paths, which its bootstrap file adds to; decoded with `openDecodeOptions`, which drop the recipe's name and ready paths. */
 const RecipeBlock = SystemBlock.mapFields(Struct.omit(["ready"]));
@@ -96,37 +104,38 @@ export function project(item: InstalledPackage, rows: readonly ClaimRow[]): Proj
  * A recipe's effective setup, for what applies or checks the machine: its ready
  * paths and each file its bootstrap file makes present. Reads that file; throws naming what is wrong.
  */
-export function recipeSystem(item: InstalledPackage, { name, ...block }: Recipe): SystemBlock {
-  asset(item, block.bootstrap);
+export const recipeSystem = Effect.fn("mise.recipeSystem")(function* (item: InstalledPackage, { name, ...block }: Recipe) {
+  yield* asset(item, block.bootstrap);
 
-  const files = readBootstrap(item, block.bootstrap).files ?? {};
+  const files = (yield* readBootstrap(item, block.bootstrap)).files ?? {};
+  const folder = yield* plain(() => home());
 
   const present = Object.entries(files).flatMap(([path, spec]) =>
-    spec.state === "absent" || spec.remove_empty || spec.os !== undefined ? [] : [effectivePath(path)]);
+    spec.state === "absent" || spec.remove_empty || spec.os !== undefined ? [] : [effectivePath(path, folder)]);
 
-  try {
-    return decoded(decode(SystemBlock, { ...block, ready: [...new Set([...block.ready, ...present])] }));
-  } catch (error) {
-    throw new Error(`system recipe ${name}: ${error instanceof Error ? error.message : String(error)}`);
-  }
-}
+  const system = decode(SystemBlock, { ...block, ready: [...new Set([...block.ready, ...present])] });
+
+  if (!system.ok) return yield* new OfficeError(`system recipe ${name}: ${system.errors.join("; ")}`);
+
+  return system.value;
+});
 
 /** Sync's check of the files a package's claims name: each task's script and its recipe's scripts are files inside it. */
-export function claimAssetProblems(item: ProjectedPackage): string[] {
+export const claimAssetProblems = Effect.fn("mise.claimAssetProblems")(function* (item: ProjectedPackage) {
   const files = [...item.claims.tasks, ...(item.claims.install ? [item.claims.install] : [])].map(task => task.script);
 
   if (item.claims.recipe) files.push(...[item.claims.recipe.prepare, item.claims.recipe.verify].filter(file => file !== undefined));
 
-  return files.flatMap(file => {
-    try {
-      asset(item, file);
+  const problems: string[] = [];
 
-      return [];
-    } catch (error) {
-      return [error instanceof Error ? error.message : String(error)];
-    }
-  });
-}
+  for (const file of files) {
+    const checked = yield* Effect.result(asset(item, file));
+
+    if (Result.isFailure(checked)) problems.push(checked.failure.message);
+  }
+
+  return problems;
+});
 
 // Inspect the resource fields that affect ownership and positive presence. The
 // original TOML, including the rest of the resource's native options, is delivered.
@@ -144,17 +153,22 @@ const Native = Schema.Struct({ bootstrap: Schema.Struct({
   directories: Resources,
 }) });
 
-function effectivePath(path: string) {
-  return resolve(path.startsWith("~/") ? join(process.env.HOME ?? homedir(), path.slice(2)) : path);
+function effectivePath(path: string, home: string) {
+  return resolve(path.startsWith("~/") ? join(home, path.slice(2)) : path);
 }
 
-function readBootstrap(item: InstalledPackage, file: string) {
-  const read = decode(Native, Bun.TOML.parse(readFileSync(join(item.dir, file), "utf8")));
+const readBootstrap = Effect.fnUntraced(function* (item: InstalledPackage, file: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const text = yield* fs.readFileString(join(item.dir, file)).pipe(Effect.mapError(error => new OfficeError(error.message)));
+  const toml = Toml.parse(text);
 
-  if (!read.ok) throw new Error(read.errors.join("; "));
+  if (Result.isFailure(toml)) return yield* new OfficeError(toml.failure.message);
+  const read = decode(Native, toml.success);
+
+  if (!read.ok) return yield* new OfficeError(read.errors.join("; "));
 
   return read.value.bootstrap;
-}
+});
 
 type PathClaim = { owner: string; directory: boolean; absent: boolean };
 
@@ -163,13 +177,14 @@ function allowsChild(parent: PathClaim, child: PathClaim) {
 }
 
 /** Install roots own their subtree; native directories manage the directory itself. */
-export function destinationProblems(office: Office, items: ProjectedPackage[], conflict?: (...owners: string[]) => void): string[] {
+export const destinationProblems = Effect.fn("mise.destinationProblems")(function* (office: Office, items: ProjectedPackage[], conflict?: (...owners: string[]) => void) {
   const owners = new Map<string, PathClaim>();
   const packages = new Map<string, { owner: string; spec: SettingValue }>();
   const problems: string[] = [];
+  const folder = yield* plain(() => home());
 
   function claim(path: string, owner: string, directory = false, absent = false) {
-    const key = effectivePath(path);
+    const key = effectivePath(path, folder);
     const next = { owner, directory, absent };
 
     if (key === "/") problems.push(`package ${owner} cannot manage the filesystem root`);
@@ -189,32 +204,39 @@ export function destinationProblems(office: Office, items: ProjectedPackage[], c
 
     if (item.claims.install) claim(item.claims.install.destination, owner);
 
-    if (item.system && systemApplies(office, item)) {
-      try {
-        const section = systemSection(office, item);
+    if (item.system && (yield* systemApplies(office, item))) {
+      const system = item.system;
 
-        if (!section.ok) {
-          problems.push(`package ${owner}: ${section.errors.join("; ")}; .office/mise/${owner}.toml is left as it was`);
-          continue;
-        }
+      const read = yield* Effect.result(Effect.gen(function* () {
+        const section = yield* systemSection(office, item);
 
-        const recipe = readBootstrap(item, item.system.bootstrap);
+        return section.ok ? { ok: true as const, value: yield* readBootstrap(item, system.bootstrap) } : section;
+      }));
 
-        for (const [path, spec] of Object.entries(recipe.files ?? {})) claim(path, owner, false, spec.state === "absent");
+      if (Result.isFailure(read)) {
+        problems.push(`package ${owner}: invalid native bootstrap ${system.bootstrap}: ${String(read.failure)}`);
+        continue;
+      }
 
-        for (const [path, spec] of Object.entries(recipe.directories ?? {})) claim(path, owner, true, spec.state === "absent");
+      if (!read.success.ok) {
+        problems.push(`package ${owner}: ${read.success.errors.join("; ")}; .office/mise/${owner}.toml is left as it was`);
+        continue;
+      }
 
-        for (const [name, spec] of Object.entries(recipe.packages ?? {})) {
-          const previous = packages.get(name);
+      const recipe = read.success.value;
 
-          if (previous && !Bun.deepEquals(previous.spec, spec)) problems.push(`${name} requested differently by package ${previous.owner} and package ${owner}`);
-          packages.set(name, { owner, spec });
-        }
-      } catch (error) {
-        problems.push(`package ${owner}: invalid native bootstrap ${item.system.bootstrap}: ${String(error)}`);
+      for (const [path, spec] of Object.entries(recipe.files ?? {})) claim(path, owner, false, spec.state === "absent");
+
+      for (const [path, spec] of Object.entries(recipe.directories ?? {})) claim(path, owner, true, spec.state === "absent");
+
+      for (const [name, spec] of Object.entries(recipe.packages ?? {})) {
+        const previous = packages.get(name);
+
+        if (previous && !Bun.deepEquals(previous.spec, spec)) problems.push(`${name} requested differently by package ${previous.owner} and package ${owner}`);
+        packages.set(name, { owner, spec });
       }
     }
   }
 
   return problems;
-}
+});

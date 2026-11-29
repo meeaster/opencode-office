@@ -50,9 +50,9 @@ test("the managed server unit goes through the unit writer: consent and a record
   };
 
   expect(() => place(plan)).toThrow("requires consent");
-  grantConsent(config, "");
+  await run(grantConsent(config, ""));
   expect(() => place(plan)).toThrow("recorded environment file");
-  syncMachine(config, machineReconciliation, await run(gatherPackages(config, { machine: true })));
+  await run(syncMachine(config, machineReconciliation, await run(gatherPackages(config, { machine: true }))));
   write(plan.path, "# somebody else's unit\n");
   expect(() => place(plan)).toThrow(`${plan.path} exists and office didn't write it`);
   unlinkSync(plan.path);
@@ -71,7 +71,7 @@ test("the managed server unit goes through the unit writer: consent and a record
   expect(fake.calls).toEqual([]);
   expect(readFileSync(plan.path, "utf8")).toBe(plan.text);
 
-  expect(syncMachine(config, machineReconciliation, await run(gatherPackages(config, { machine: true })))).toEqual([]);
+  expect(await run(syncMachine(config, machineReconciliation, await run(gatherPackages(config, { machine: true }))))).toEqual([]);
   expect(matchesServerUnit(config, plan)).toBe("current");
 
   // A changed definition waits while the unit runs, and --upgrade writes and reloads it; restarting is startServer's.
@@ -96,7 +96,7 @@ test("the managed server unit goes through the unit writer: consent and a record
   writeFileSync(plan.path, "# edited\n");
   expect(matchesServerUnit(config, next)).toBe("different");
   expect(() => place(next, true)).toThrow("changed since office wrote it");
-  expect(releaseMachine(config, machineReconciliation).map(changeText).join("\n")).toContain(`FAILED to remove ${plan.path}`);
+  expect((await run(releaseMachine(config, machineReconciliation))).map(changeText).join("\n")).toContain(`FAILED to remove ${plan.path}`);
   expect(readFileSync(plan.path, "utf8")).toBe("# edited\n");
   unlinkSync(plan.path);
 });
@@ -112,8 +112,8 @@ test("down stops managed OpenCode and removes its wanted marker even when it ref
   const marker = join(config.state, "managed-opencode.wanted");
   const path = process.env.PATH;
 
-  grantConsent(config, "");
-  syncMachine(config, machineReconciliation, await run(gatherPackages(config, { machine: true })));
+  await run(grantConsent(config, ""));
+  await run(syncMachine(config, machineReconciliation, await run(gatherPackages(config, { machine: true }))));
   writeServerUnit(config, plan, { upgrade: false, manager: fakeManager().manager });
   write(marker, "");
   write(join(config.state, "systemd", `${native}.json`), JSON.stringify({ owner: "demo", sha256: createHash("sha256").update("[Service]\nExecStart=/bin/true\n").digest("hex") }));

@@ -138,11 +138,11 @@ export const firewallChecks = Effect.fn("check.firewallChecks")(function* (offic
  * office never edits those files and can't see every way a shell could source it.
  */
 export const shellCheck = Effect.fn("check.shellCheck")(function* (report: Report) {
-  const where = yield* plain(() => sourcedBy());
+  const where = yield* sourcedBy();
 
   if (where !== undefined) return report(true, "shell environment", `sourced from ${where}`);
   const envFile = yield* plain(() => envFilePath());
-  const line = yield* plain(() => sourceLine());
+  const line = yield* sourceLine();
 
   report("warn", "shell environment", `no shell startup file sources ${envFile} that office can see, so your terminal's package managers bypass Socket Firewall; add after mise activate in ~/.zshrc: ${line}`);
 });

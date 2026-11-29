@@ -26,7 +26,7 @@ test.skipIf(hostPlatform() === undefined)("with the firewall on, sync writes the
   const { office } = fixture;
 
   makeOffice(office);
-  grantConsent(loadOffice(office), "");
+  await run(grantConsent(loadOffice(office), ""));
 
   const changes = await sync(loadOffice(office));
 
@@ -63,7 +63,7 @@ test("office up installs sfw checked against the lock, records it, and leaves it
   const { office } = fixture;
 
   makeOffice(office);
-  grantConsent(loadOffice(office), "");
+  await run(grantConsent(loadOffice(office), ""));
   await sync(loadOffice(office));
 
   const { bytes, pin } = fakeSfw(defaultPins.sfw.version);
@@ -90,7 +90,7 @@ test.skipIf(hostPlatform() === undefined)("while a package doesn't load, check s
   const { office } = fixture;
 
   makeOffice(office);
-  grantConsent(loadOffice(office), "");
+  await run(grantConsent(loadOffice(office), ""));
   await sync(loadOffice(office));
   const { bytes, pin } = fakeSfw(defaultPins.sfw.version);
   await installSfw(loadOffice(office), pin, async () => bytes);
@@ -104,7 +104,7 @@ test.skipIf(hostPlatform() === undefined)("while a package doesn't load, check s
   const gathered = await run(gatherPackages(config, { machine: true }));
   expect(gathered.complete).toBe(false);
   // As office check passes it: no claims while the gathering is incomplete.
-  const lines = machineReport(config, machineReconciliation, gathered.complete ? gathered : undefined);
+  const lines = await run(machineReport(config, machineReconciliation, gathered.complete ? gathered : undefined));
   const line = (path: string) => lines.find((entry) => entry.name === `machine ${path}`);
 
   expect(line(envFilePath())).toEqual({ ok: false, name: `machine ${envFilePath()}`, detail: "missing since office wrote it; office sync settles it once every package loads" });
@@ -117,7 +117,7 @@ test("turning the firewall off removes sfw and its wrappers and rewrites the env
   const { office } = fixture;
 
   makeOffice(office);
-  grantConsent(loadOffice(office), "");
+  await run(grantConsent(loadOffice(office), ""));
   await sync(loadOffice(office));
 
   const { bytes, pin } = fakeSfw("1.16.0");
@@ -139,7 +139,7 @@ test("turning the firewall off removes sfw and its wrappers and rewrites the env
   await sync(loadOffice(office));
   await installSfw(loadOffice(office), pin, async () => bytes);
 
-  expect(releaseMachine(loadOffice(office), machineReconciliation)).toEqual(expect.arrayContaining([`removed ${sfwPath()}, as office sync --release-machine asked`, expect.stringMatching(/^office t no longer manages this machine/)]));
+  expect(await run(releaseMachine(loadOffice(office), machineReconciliation))).toEqual(expect.arrayContaining([`removed ${sfwPath()}, as office sync --release-machine asked`, expect.stringMatching(/^office t no longer manages this machine/)]));
   expect(existsSync(join(data(), "sfw"))).toBe(false);
   expect(existsSync(envFilePath())).toBe(false);
   expect(readMachine()).toBeUndefined();

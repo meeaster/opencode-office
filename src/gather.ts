@@ -128,15 +128,12 @@ export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (offi
 
     if (!rows) continue;
 
-    const projected = yield* Effect.result(Effect.try({
-      try: () => {
-        const projection = project(item, rows.filter(row => machineCollection(row.id)));
+    const projected = yield* Effect.result(Effect.gen(function* () {
+      const projection = yield* Effect.try({ try: () => project(item, rows.filter(row => machineCollection(row.id))), catch: message });
 
-        if (machine && projection.claims.recipe) projection.system = recipeSystem(item, projection.claims.recipe);
+      if (machine && projection.claims.recipe) projection.system = yield* recipeSystem(item, projection.claims.recipe).pipe(Effect.mapError(message));
 
-        return projection;
-      },
-      catch: message,
+      return projection;
     }));
 
     if (Result.isSuccess(projected)) packages.push({ ...item, ...projected.success });

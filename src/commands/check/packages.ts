@@ -80,7 +80,7 @@ export const drift = Effect.fn("check.drift")(function* (office: Office, { loade
 
   const listed = [...loaded.selected];
 
-  problems.push(...yield* plain(() => orphanFragments(office, listed)), ...yield* plain(() => strayFragments(office)));
+  problems.push(...yield* orphanFragments(office, listed), ...yield* strayFragments(office));
 
   problems.push(...yield* packageLockProblems(office), ...staleApplied(appliedSettings, loaded.selected));
 
@@ -171,7 +171,7 @@ export const packageChecks = Effect.fn("check.packageChecks")(function* (office:
     const claimed = claims?.packages.find((candidate) => candidate.entry.name === entry.name);
 
     if (claimed) {
-      const tools = yield* plain(() => fragmentNotes(office, claimed));
+      const tools = yield* fragmentNotes(office, claimed);
 
       notes.push(...tools.notes);
 
@@ -205,7 +205,7 @@ export const packageChecks = Effect.fn("check.packageChecks")(function* (office:
     return;
   }
 
-  for (const error of yield* plain(() => destinationProblems(office, claims.packages))) report(false, "machine destinations", error);
+  for (const error of yield* destinationProblems(office, claims.packages)) report(false, "machine destinations", error);
 
   yield* packageCheckFunctions(office, report, claims);
 });

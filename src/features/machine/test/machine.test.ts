@@ -10,6 +10,7 @@ import { releaseMachine, syncMachine } from "../owned-files.ts";
 import { machineReconciliation } from "../plan.ts";
 import { envFilePath, machineRecordPath } from "../paths.ts";
 import { claim, grantConsent, readMachine, serviceEnvironment } from "../record.ts";
+import { failureOf, run } from "../../../../test/support/effect.ts";
 
 const fixture = machineFixture();
 const links = () => (existsSync(fixture.confD) ? readdirSync(fixture.confD).sort() : []);
@@ -32,12 +33,12 @@ test("office sync --release-machine removes everything and the consent, keeping 
   const { office, confD } = fixture;
 
   makeOffice(office);
-  grantConsent(loadOffice(office), "");
+  await run(grantConsent(loadOffice(office), ""));
   await sync(loadOffice(office));
   unlinkSync(join(confD, "office-t-1-demo.toml"));
   writeFileSync(join(confD, "office-t-1-demo.toml"), "# mine now\n");
 
-  const first = releaseMachine(loadOffice(office), machineReconciliation).map(changeText);
+  const first = (await run(releaseMachine(loadOffice(office), machineReconciliation))).map(changeText);
 
   expect(first).toContain(`FAILED to remove ${confD}/office-t-1-demo.toml: it changed since office wrote it, so it stays; delete it yourself`);
   expect(links()).toEqual(["office-t-1-demo.toml"]);
@@ -45,7 +46,7 @@ test("office sync --release-machine removes everything and the consent, keeping 
 
   rmSync(join(confD, "office-t-1-demo.toml"));
 
-  expect(releaseMachine(loadOffice(office), machineReconciliation)).toEqual([expect.stringMatching(/^office t no longer manages this machine/)]);
+  expect(await run(releaseMachine(loadOffice(office), machineReconciliation))).toEqual([expect.stringMatching(/^office t no longer manages this machine/)]);
   expect(readMachine()).toBeUndefined();
   expect(await sync(loadOffice(office))).toEqual(expect.arrayContaining([expect.stringMatching(/^not linking/)]));
   expect(links()).toEqual([]);
@@ -55,14 +56,14 @@ test("a second office is refused, naming the one that manages the machine", asyn
   const { office, dir } = fixture;
 
   makeOffice(office);
-  grantConsent(loadOffice(office), "");
+  await run(grantConsent(loadOffice(office), ""));
   await sync(loadOffice(office));
 
   const other = join(dir, "other");
 
   makeOffice(other, { name: "u" });
 
-  expect(() => grantConsent(loadOffice(other), "")).toThrow(OfficeError);
+  expect(await failureOf(grantConsent(loadOffice(other), ""))).toBeInstanceOf(OfficeError);
   expect(await sync(loadOffice(other))).toEqual(expect.arrayContaining([expect.stringContaining(`FAILED to link this office's tools on the machine: this machine is managed by office t in ${office}`)]));
   expect(await report(other)).toEqual([{ ok: false, name: "machine", detail: expect.stringContaining("managed by office t") }]);
   expect(links()).toEqual(["office-t-1-demo.toml", "office-t-2-machine.toml"]);
@@ -79,7 +80,7 @@ test("an office that moved takes its record along and relinks its tools", async 
   const { office, dir, confD } = fixture;
 
   makeOffice(office);
-  grantConsent(loadOffice(office), "");
+  await run(grantConsent(loadOffice(office), ""));
   await sync(loadOffice(office));
 
   const moved = join(dir, "moved");
@@ -102,7 +103,7 @@ test("an office that moved takes its record along and relinks its tools", async 
   expect((await report(moved)).every((line) => line.ok === true)).toBe(true);
 });
 
-test("a service can load only the verified environment of the office that installed it", () => {
+test("a service can load only the verified environment of the office that installed it", async () => {
   const { office: dir } = fixture;
 
   makeOffice(dir);
@@ -111,32 +112,32 @@ test("a service can load only the verified environment of the office that instal
   const file = envFilePath();
 
   write(file, "echo foreign");
-  expect(serviceEnvironment(office)).toBe("");
-  grantConsent(office, "");
+  expect(await run(serviceEnvironment(office))).toBe("");
+  await run(grantConsent(office, ""));
   expect(statSync(record).mode & 0o777).toBe(0o600);
-  expect(() => serviceEnvironment(office)).toThrow("unrecorded");
+  expect((await failureOf(serviceEnvironment(office))).message).toContain("unrecorded");
   rmSync(file);
-  syncMachine(office, machineReconciliation, { unread: new Set(), packages: [] });
-  expect(serviceEnvironment(office)).toContain("export MISE_MINIMUM_RELEASE_AGE=");
-  expect(serviceEnvironment({ ...office, dir: join(dir, "other") })).toBe("");
+  await run(syncMachine(office, machineReconciliation, { unread: new Set(), packages: [] }));
+  expect(await run(serviceEnvironment(office))).toContain("export MISE_MINIMUM_RELEASE_AGE=");
+  expect(await run(serviceEnvironment({ ...office, dir: join(dir, "other") }))).toBe("");
 
   for (const path of [record, file]) {
     chmodSync(path, 0o660);
-    expect(() => serviceEnvironment(office)).toThrow("permission");
+    expect((await failureOf(serviceEnvironment(office))).message).toContain("permission");
     chmodSync(path, 0o600);
     renameSync(path, `${path}.saved`);
     symlinkSync(`${path}.saved`, path);
-    expect(() => serviceEnvironment(office)).toThrow("symlinks");
+    expect((await failureOf(serviceEnvironment(office))).message).toContain("symlinks");
     renameSync(`${path}.saved`, path);
   }
 
   const original = readFileSync(record, "utf8");
 
   writeFileSync(record, "broken record");
-  expect(() => serviceEnvironment(office)).toThrow("not JSON");
+  expect((await failureOf(serviceEnvironment(office))).message).toContain("not JSON");
   writeFileSync(record, original.replace(/"sha256": "[a-f0-9]{64}"/g, `"sha256": "${"0".repeat(64)}"`));
-  expect(() => serviceEnvironment(office)).toThrow("changed");
+  expect((await failureOf(serviceEnvironment(office))).message).toContain("changed");
   writeFileSync(record, original);
   writeFileSync(file, "echo replaced");
-  expect(() => serviceEnvironment(office)).toThrow("changed");
+  expect((await failureOf(serviceEnvironment(office))).message).toContain("changed");
 });

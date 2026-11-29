@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { loadOffice } from "../../../office.ts";
 import { machinePlatform, systemApplies, systemPlatformVariable } from "../system.ts";
+import { run as runEffect } from "../../../../test/support/effect.ts";
 import { installedPackages } from "../../../loader/definitions/inventory.ts";
 import { requiredPackages } from "../../../loader/sources/selection.ts";
 import { project } from "../projection.ts";
@@ -46,20 +47,20 @@ test("a recipe refuses bootstrap files with hooks or tables outside bootstrap", 
   }
 });
 
-test("the machine's platform comes from os-release and the kernel, unless the variable names one", () => {
+test("the machine's platform comes from os-release and the kernel, unless the variable names one", async () => {
   process.env[systemPlatformVariable] = "debian-13-arm64";
 
-  expect(machinePlatform()).toBe("debian-13-arm64");
+  expect(await runEffect(machinePlatform())).toBe("debian-13-arm64");
 
   delete process.env[systemPlatformVariable];
 
-  const detected = machinePlatform();
+  const detected = await runEffect(machinePlatform());
 
   if (process.platform === "linux") expect(detected).toMatch(/^[a-z0-9]+-[0-9.]+-(?:amd64|arm64)(?:-wsl)?$/);
   else expect(detected).toBeUndefined();
 });
 
-test("a recipe applies only when office.yaml explicitly enables its setting and rejects an implicit true default", () => {
+test("a recipe applies only when office.yaml explicitly enables its setting and rejects an implicit true default", async () => {
   const read = () => {
     const loaded = loadOffice(office);
     const inventory = installedPackages(loaded, new Set(requiredPackages));
@@ -80,9 +81,9 @@ test("a recipe applies only when office.yaml explicitly enables its setting and 
   mode(on);
   const { loaded, item } = read();
   const projected = { ...item, ...project(item, rows) };
-  expect(systemApplies(loaded, projected)).toBe(true);
+  expect(await runEffect(systemApplies(loaded, projected))).toBe(true);
   projected.entry = { ...projected.entry, settings: { system: "true" } };
-  expect(systemApplies(loaded, projected)).toBe(false);
+  expect(await runEffect(systemApplies(loaded, projected))).toBe(false);
 });
 
 test("recipes validate bootstrap paths, prepare scripts, platforms, readiness paths and environment", async () => {

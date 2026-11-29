@@ -204,10 +204,10 @@ const installTools = Effect.fnUntraced(function* (office: Office) {
 
   if (yield* fs.exists(config).pipe(Effect.orElseSucceed(() => false))) yield* miseInstall(office, office.dir, [config]);
 
-  if ((yield* plain(() => machineFiles(office))).length === 0) return;
+  if ((yield* machineFiles(office)).length === 0) return;
 
   if ((yield* plain(() => claim(office))).kind !== "ours") {
-    const confD = yield* plain(() => globalConfD());
+    const confD = yield* globalConfD();
 
     return yield* plain(() => say(`machine.toml and the packages' setup in .office/mise/ aren't linked into ${confD}, so they apply nowhere and nothing installs them; run office setup (unattended: office setup --manage-machine), then office sync and office up`, "office: "));
   }
@@ -486,7 +486,7 @@ export const startExecutor = Effect.fn("compose.startExecutor")(function* (offic
 
 /** Removes every file the office wrote on this machine, and its consent; succeeds with what changed. */
 export const releaseMachine = Effect.fn("compose.releaseMachine")(function* (office: Office) {
-  return yield* plain(() => releaseOwnedMachine(office, machineReconciliation));
+  return yield* releaseOwnedMachine(office, machineReconciliation);
 });
 
 /**

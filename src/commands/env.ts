@@ -20,7 +20,7 @@ const hostServiceCommand = Command.make("host-service", { name: Argument.String(
     }));
   }
 
-  yield* write(yield* plain(() => serviceEnvironment({ name, dir: office.value })));
+  yield* write(yield* serviceEnvironment({ name, dir: office.value }));
 })).pipe(
   Command.withDescription("unit startup: print the recorded installer's verified environment, or nothing if it does not own the machine; --office must be absolute"),
 );

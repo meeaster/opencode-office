@@ -87,5 +87,5 @@ export async function notes() {
 
   if (item === undefined) throw new Error("demo isn't installed");
 
-  return fragmentNotes(loaded, item);
+  return run(fragmentNotes(loaded, item));
 }

@@ -20,23 +20,23 @@ import { applicationLease } from "./lease.ts";
 import type { Admission, Outcome } from "./protocol.ts";
 
 /** The problems admission finds beyond the gathering's: the files claims name, destinations across packages and every command name. */
-function admissionProblems(office: Office, packages: GatheredPackage[], names: { owners: string[]; message: string }[]): GatherProblem[] {
+const admissionProblems = Effect.fnUntraced(function* (office: Office, packages: GatheredPackage[], names: { owners: string[]; message: string }[]) {
   const problems: GatherProblem[] = [];
 
   for (const item of packages) {
     const owner = [item.entry.name];
 
-    problems.push(...claimAssetProblems(item).map(message => ({ packages: owner, message })));
+    problems.push(...(yield* claimAssetProblems(item)).map(message => ({ packages: owner, message })));
   }
 
   const owners = new Set<string>();
-  const destinations = destinationProblems(office, packages, (...names) => { for (const name of names) owners.add(name); });
+  const destinations = yield* destinationProblems(office, packages, (...names) => { for (const name of names) owners.add(name); });
 
   if (destinations.length) problems.push(...destinations.map(message => ({ packages: [...owners], named: true as const, message })));
   problems.push(...names.map(problem => ({ packages: problem.owners, named: true as const, message: problem.message })));
 
   return problems;
-}
+});
 
 /** Plain code throws Node's errors, which plain() keeps as defects: any failure is a FAILED line in the outcome, as it was. */
 const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
@@ -107,7 +107,7 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
       );
     }
 
-    const problems = [...gathered.problems, ...yield* plain(() => admissionProblems(office, gathered.packages, gathered.names))];
+    const problems = [...gathered.problems, ...yield* admissionProblems(office, gathered.packages, gathered.names)];
 
     if (problems.length) return yield* refuse(problems, "no package set was published; fix or deselect the packages above and sync again");
 

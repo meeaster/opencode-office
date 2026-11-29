@@ -6,6 +6,7 @@ import { machineFixture, makeOffice, reportMachine as report } from "../../../..
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { loadOffice, readConfig } from "../../../office.ts";
 import { grantConsent, readMachine } from "../../machine/record.ts";
+import { run } from "../../../../test/support/effect.ts";
 
 const fixture = machineFixture();
 const links = () => (existsSync(fixture.confD) ? readdirSync(fixture.confD).sort() : []);
@@ -14,7 +15,7 @@ test("with consent, sync links the package fragment before the owner's machine.t
   const { office, dir, confD } = fixture;
 
   makeOffice(office);
-  grantConsent(loadOffice(office), "");
+  await run(grantConsent(loadOffice(office), ""));
 
   const changes = await sync(loadOffice(office));
 
@@ -41,7 +42,7 @@ test("removing a package removes its link", async () => {
   const { office, confD } = fixture;
 
   makeOffice(office);
-  grantConsent(loadOffice(office), "");
+  await run(grantConsent(loadOffice(office), ""));
   await sync(loadOffice(office));
   makeOffice(office, { packages: "" });
 
@@ -54,7 +55,7 @@ test("sync never replaces a path the record doesn't list, and check reports dang
   const { office, dir, confD } = fixture;
 
   makeOffice(office);
-  grantConsent(loadOffice(office), "");
+  await run(grantConsent(loadOffice(office), ""));
   mkdirSync(confD, { recursive: true });
   writeFileSync(join(confD, "office-t-1-demo.toml"), "# someone else's\n");
 

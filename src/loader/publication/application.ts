@@ -90,7 +90,7 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
       changes.push(...result.lines);
     }
 
-    changes.push(...yield* plain(() => [...syncTools(office, gathered.packages, [...gathered.selected]), ...syncMachine(office, machineReconciliation, gathered)]));
+    changes.push(...yield* syncTools(office, gathered.packages, [...gathered.selected]), ...yield* syncMachine(office, machineReconciliation, gathered));
   }
 
   // Any failure while planning or delivering plugins stops the application there.

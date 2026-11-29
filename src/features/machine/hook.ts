@@ -3,13 +3,14 @@
 // repository, so `office init` and `office setup` install it with the office package's pre-commit
 // (`pre-commit install`), once: a hook pre-commit wrote is left as it is, and one the user wrote is
 // never replaced. With core.hooksPath set, pre-commit refuses to install, so office only says so.
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { Effect, FileSystem } from "effect";
+import { ChildProcess } from "effect/process";
 
 import { git } from "../../git.ts";
+import { plain } from "../../lib/plain.ts";
 import { officeTool } from "../tools/host-tools.ts";
-import type { Office } from "../../office.ts";
+import { type Office, OfficeError } from "../../office.ts";
 
 const config = ".pre-commit-config.yaml";
 
@@ -25,39 +26,39 @@ export type HookState =
   | { kind: "own"; path: string }
   | { kind: "missing"; path: string };
 
+const exists = (path: string) => FileSystem.FileSystem.pipe(Effect.flatMap(fs => fs.exists(path)), Effect.orElseSucceed(() => false));
+
 /** Whether the office's folder is the top of a git work tree of its own. */
-function isRepository(office: Office): boolean {
-  try {
-    return realpathSync(git(["rev-parse", "--show-toplevel"], office.dir)) === realpathSync(office.dir);
-  } catch {
-    return false;
-  }
-}
+const isRepository = (office: Office) => Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  // git throws more than OfficeError when the folder is no repository, which plain() would keep as a defect.
+  const top = yield* Effect.try(() => git(["rev-parse", "--show-toplevel"], office.dir));
 
-function setting(office: Office, key: string): string | undefined {
-  try {
-    return git(["config", "--get", key], office.dir) || undefined;
-  } catch {
-    return undefined;
-  }
-}
+  return (yield* fs.realPath(top)) === (yield* fs.realPath(office.dir));
+}).pipe(Effect.orElseSucceed(() => false));
 
-export function hookState(office: Office): HookState {
-  if (!isRepository(office)) return { kind: "no-repository" };
+const setting = (office: Office, key: string) => Effect.try(() => git(["config", "--get", key], office.dir) || undefined).pipe(Effect.orElseSucceed(() => undefined));
 
-  if (!existsSync(join(office.dir, config))) return { kind: "no-config" };
+export const hookState = Effect.fn("machine.hookState")(function* (office: Office) {
+  const fs = yield* FileSystem.FileSystem;
 
-  const hooksPath = setting(office, "core.hooksPath");
+  if (!(yield* isRepository(office))) return { kind: "no-repository" as const };
 
-  if (hooksPath !== undefined) return { kind: "hooks-path", path: hooksPath };
+  if (!(yield* exists(join(office.dir, config)))) return { kind: "no-config" as const };
 
-  const relative = git(["rev-parse", "--git-path", "hooks/pre-commit"], office.dir);
+  const hooksPath = yield* setting(office, "core.hooksPath");
+
+  if (hooksPath !== undefined) return { kind: "hooks-path" as const, path: hooksPath };
+
+  const relative = yield* plain(() => git(["rev-parse", "--git-path", "hooks/pre-commit"], office.dir));
   const path = isAbsolute(relative) ? relative : join(office.dir, relative);
 
-  if (!existsSync(path)) return { kind: "missing", path };
+  if (!(yield* exists(path))) return { kind: "missing" as const, path };
 
-  return readFileSync(path, "utf8").split("\n").slice(0, 3).some((line) => line.startsWith(generated)) ? { kind: "installed", path } : { kind: "own", path };
-}
+  const text = yield* fs.readFileString(path).pipe(Effect.mapError(error => new OfficeError(error.message)));
+
+  return text.split("\n").slice(0, 3).some((line) => line.startsWith(generated)) ? { kind: "installed" as const, path } : { kind: "own" as const, path };
+});
 
 /** What `office check` says of the hook, and whether it is a warning. */
 export type HookNote = { warn: boolean; detail: string };
@@ -80,20 +81,23 @@ export function hookNote(state: HookState): HookNote {
 }
 
 /** Installs the hook when it is missing, with the office package's pre-commit. Returns what happened, for messages. */
-export function installHook(office: Office): string | undefined {
-  const state = hookState(office);
+export const installHook = Effect.fn("machine.installHook")(function* (office: Office) {
+  const state = yield* hookState(office);
 
   if (state.kind !== "missing") return state.kind === "hooks-path" || state.kind === "own" ? `pre-commit hook: ${hookNote(state).detail}` : undefined;
 
-  const preCommit = officeTool(office, "pre-commit");
+  const preCommit = yield* plain(() => officeTool(office, "pre-commit"));
 
   if (preCommit === undefined) return `pre-commit hook: not installed, as pre-commit isn't installed yet; office setup installs both`;
 
-  try {
-    execFileSync(preCommit.path, ["install"], { cwd: office.dir, stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
-  } catch {
-    return `pre-commit hook: pre-commit install failed in ${office.dir}; run it there yourself`;
-  }
+  // Not detached, so a Ctrl+C in the terminal reaches it too; its output is not shown.
+  const status = yield* Effect.scoped(Effect.gen(function* () {
+    const child = yield* ChildProcess.make(preCommit.path, ["install"], { cwd: office.dir, detached: false, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+
+    return Number(yield* child.exitCode);
+  })).pipe(Effect.timeout(120_000), Effect.orElseSucceed(() => 1));
+
+  if (status !== 0) return `pre-commit hook: pre-commit install failed in ${office.dir}; run it there yourself`;
 
   return `pre-commit hook: installed in ${state.path} with pre-commit ${preCommit.version}, so commits run the hooks in ${config}`;
-}
+});
