@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { extname, isAbsolute, join, relative, sep } from "node:path";
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import { driftMessage, driftOf, readRecord, resolveIn, type AppliedRecord } from "../../../packages/tools/applied.ts";
 import type { Requirement } from "../../../packages/tools/handles.ts";
@@ -9,10 +9,11 @@ import { canonicalJson, readAppliedSettings } from "../../../sdk/applied-setting
 import type { GatheredPackage } from "../../gather.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { type Office, OfficeError } from "../../office.ts";
+import { decode } from "../../parse.ts";
 import { progress, say, stream, warn } from "../../report/index.ts";
 import { projectionPath, toolsState } from "./applied.ts";
 
-const receiptSchema = v.record(v.string(), v.string());
+const Receipt = Schema.Record(Schema.String, Schema.String);
 
 function receiptAt(office: string, owner: string) {
   const data = join(office, ".office/data", owner);
@@ -32,9 +33,11 @@ function receiptAt(office: string, owner: string) {
 
   if (info !== undefined) {
     try {
-      const saved = v.parse(receiptSchema, JSON.parse(readFileSync(path, "utf8")));
+      const saved = decode(Receipt, JSON.parse(readFileSync(path, "utf8")));
 
-      for (const [tool, key] of Object.entries(saved)) keys.set(tool, key);
+      if (!saved.ok) throw new Error(saved.errors.join("; "));
+
+      for (const [tool, key] of Object.entries(saved.value)) keys.set(tool, key);
     } catch (error) {
       throw new Error(`${path} can't be read as a postinstall receipt; move it aside and retry`, { cause: error });
     }

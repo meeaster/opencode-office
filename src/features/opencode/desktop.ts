@@ -16,10 +16,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import * as v from "valibot";
+import { Effect, Schema, SchemaGetter } from "effect";
 
-import { check } from "../../parse.ts";
-import { pluginSource as nativePluginSource } from "./native.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
+import { looseStruct } from "../../schema.ts";
+import { PluginSource as NativePluginSource } from "./native.ts";
 
 /** The app machine's folders, overridable so tests and scratch runs never touch the real config. */
 export const configDirVariable = "OFFICE_APP_CONFIG_DIR";
@@ -202,16 +203,13 @@ function separator(text: string, from: number, first: Token): string {
 
 // Only the field the edit reads, each plugins entry as its source; OpenCode checks the rest. An
 // entry is its source, or a [source, options] pair.
-const pluginSource = v.union([
-  v.string(),
-  v.pipe(
-    v.looseTuple([v.string()]),
-    v.transform(([source]) => source),
-  ),
+const PluginSource = Schema.Union([
+  Schema.String,
+  Schema.TupleWithRest(Schema.Tuple([Schema.String]), [Schema.Unknown]).pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform(([source]) => source), encode: SchemaGetter.transform(source => [source] as const) })),
 ]);
 
-const configSchema = v.looseObject({ plugins: v.optional(v.array(pluginSource)) });
-const registrationSchema = v.object({ plugins: v.optional(v.array(nativePluginSource), []) });
+const Config = looseStruct({ plugins: Schema.optionalKey(Schema.Array(PluginSource)) });
+const Registration = Schema.Struct({ plugins: Schema.Array(NativePluginSource).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))) });
 
 function parseConfig(text: string) {
   let document;
@@ -222,7 +220,7 @@ function parseConfig(text: string) {
     return { ok: false as const, errors: [error instanceof Error ? error.message : String(error)] };
   }
 
-  return check(v.safeParse(configSchema, document));
+  return decode(Config, document);
 }
 
 /** What adding a plugin to a config's text came to. */
@@ -313,7 +311,7 @@ export function isRegistered(machine: AppMachine, url: string): boolean | undefi
   try {
     if (!statSync(path).isFile()) return undefined;
 
-    const read = check(v.safeParse(registrationSchema, Bun.JSONC.parse(readFileSync(path, "utf8"))));
+    const read = decode(Registration, Bun.JSONC.parse(readFileSync(path, "utf8")), openDecodeOptions);
 
     return read.ok ? read.value.plugins.includes(url) : undefined;
   } catch {
@@ -348,9 +346,9 @@ export function register(machine: AppMachine, url: string): Change[] {
 }
 
 /** The record beside an installed bundle: which office installed it, from which folder, and the bundle's hash. */
-const recordSchema = v.object({ office: v.string(), dir: v.string(), package: v.string(), sha256: v.string(), installed: v.string() });
+const PanelRecord = Schema.Struct({ office: Schema.String, dir: Schema.String, package: Schema.String, sha256: Schema.String, installed: Schema.String });
 
-export type PanelRecord = v.InferOutput<typeof recordSchema>;
+export type PanelRecord = typeof PanelRecord.Type;
 
 /** The record's name in a panel's folder. */
 const panelRecordFile = "office-panel.json";
@@ -389,7 +387,7 @@ export function readPanelRecord(machine: AppMachine, name: string): PanelRecord 
   try {
     if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return undefined;
 
-    const read = check(v.safeParse(recordSchema, JSON.parse(readFileSync(path, "utf8"))));
+    const read = decode(PanelRecord, JSON.parse(readFileSync(path, "utf8")), openDecodeOptions);
 
     return read.ok ? read.value : undefined;
   } catch {

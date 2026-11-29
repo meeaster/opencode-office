@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 
+import { Schema } from "effect";
 import * as v from "valibot";
 
 import { executorEnvFile, type Office, OfficeError, readEnvFile } from "../office.ts";
+import { openDecodeOptions } from "../parse.ts";
 import { ownerRecord, parsed, saveOwner, source } from "../features/secrets/secrets.ts";
 import { atomicWrite } from "../lib/atomic-write.ts";
 import { ports } from "../lib/ports.ts";
@@ -13,11 +15,11 @@ export function executorUrl(): string {
   return `http://localhost:${ports().executor}`;
 }
 
-const id = v.pipe(v.string(), v.nonEmpty());
-const contextSchema = v.object({ organization: id });
-const configurationSchema = v.object({ setup: v.boolean() });
-const organizationsSchema = v.array(v.object({ id, name: v.string() }));
-const tokenSchema = v.object({ key: id });
+const Id = Schema.String.check(Schema.isMinLength(1));
+const Context = Schema.Struct({ organization: Id });
+const Configuration = Schema.Struct({ setup: Schema.Boolean });
+const Organizations = Schema.Array(Schema.Struct({ id: Id, name: Schema.String }));
+const Token = Schema.Struct({ key: Id });
 
 /** Auth responses and errors are never logged: they can contain passwords, keys and cookies. */
 async function request(path: string, method = "GET", body?: string, cookie = ""): Promise<Response> {
@@ -58,7 +60,7 @@ export async function keyOrganization(office: Office): Promise<string | undefine
 
   if (!response.ok) throw new OfficeError(`Executor token check: HTTP ${response.status}; not creating a replacement token`);
 
-  return parsed(contextSchema, await response.text(), "Executor context").organization;
+  return parsed(Context, await response.text(), "Executor context", openDecodeOptions).organization;
 }
 
 function saveKey(office: Office, token: string, organization: string): void {
@@ -80,7 +82,7 @@ export async function bootstrapExecutor(office: Office, email?: string): Promise
     return;
   }
 
-  const configuration = parsed(configurationSchema, await (await successful("/api/auth/self-host/config")).text(), "Executor configuration");
+  const configuration = parsed(Configuration, await (await successful("/api/auth/self-host/config")).text(), "Executor configuration", openDecodeOptions);
   const file = office.secrets?.executor_owner;
 
   if (file === undefined) throw new OfficeError("Executor needs authentication. Set secrets.executor_owner: secrets/executor-owner.enc.json in office.yaml and configure .sops.yaml; use sops to store the existing owner's email, password, name and organization in that record, then rerun office setup. Alternatively save an existing organization-bound EXECUTOR_TOKEN in the local office-executor.env. Existing accounts were not reset");
@@ -124,13 +126,13 @@ export async function bootstrapExecutor(office: Office, email?: string): Promise
 
   const login = await successful(path, "POST", JSON.stringify(body));
   const cookie = login.headers.getSetCookie().map((part) => part.split(";")[0]).join("; ");
-  const organizations = parsed(organizationsSchema, await (await successful("/api/auth/organization/list", "GET", undefined, cookie)).text(), "Executor organizations");
+  const organizations = parsed(Organizations, await (await successful("/api/auth/organization/list", "GET", undefined, cookie)).text(), "Executor organizations", openDecodeOptions);
   const organization = organizations.find((item) => item.name === owner.organization);
 
   if (organization === undefined) throw new OfficeError("stored owner's organization was not found; correct the encrypted owner record before retrying");
 
   const response = await successful("/api/auth/api-key/create", "POST", JSON.stringify({ name: "office", metadata: { organization: organization.id } }), cookie);
-  const { key } = parsed(tokenSchema, await response.text(), "Executor token");
+  const { key } = parsed(Token, await response.text(), "Executor token", openDecodeOptions);
 
   saveKey(office, key, organization.id);
   say("saved the instance-local office key", "Executor: ");

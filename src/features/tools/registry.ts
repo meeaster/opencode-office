@@ -4,21 +4,21 @@
 // config file, whose aliases and settings would make the answer depend on the machine.
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import { managedMisePath, miseExecutable } from "./mise-bootstrap.ts";
 import type { Office } from "../../office.ts";
-import { check } from "../../parse.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
 import { defaultPins } from "../../versions.ts";
 
 /** Each registry short name and alias, with the backend it stands for. */
 export type ToolRegistry = ReadonlyMap<string, string>;
 
-const registrySchema = v.array(v.object({ short: v.string(), backends: v.array(v.string()), aliases: v.optional(v.array(v.string())) }));
+const Registry = Schema.Array(Schema.Struct({ short: Schema.String, backends: Schema.Array(Schema.String), aliases: Schema.optionalKey(Schema.Array(Schema.String)) }));
 
 /** The registry from `mise registry --json`'s output: short names first, then aliases no short name has. */
 export function parseRegistry(json: string): ToolRegistry {
-  const read = check(v.safeParse(registrySchema, JSON.parse(json)));
+  const read = decode(Registry, JSON.parse(json), openDecodeOptions);
 
   if (!read.ok) throw new Error(`mise registry --json: ${read.errors.join("; ")}`);
   const registry = new Map<string, string>();

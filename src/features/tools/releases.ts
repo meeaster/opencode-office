@@ -4,10 +4,10 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import { OfficeError } from "../../office.ts";
-import { check } from "../../parse.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
 import type { HostPlatform } from "../../lock-schema.ts";
 import type { PinnedTool } from "../../schema.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
@@ -43,17 +43,17 @@ const sources: Record<PinnedTool, Source> = {
 
 const executorImage = "usefulsoftwareco/executor-selfhost";
 
-const releaseSchema = v.object({
-  tag_name: v.string(),
+const Release = Schema.Struct({
+  tag_name: Schema.String,
   /** The commit the release was made from (the release workflow passes the full SHA), or a branch. */
-  target_commitish: v.string(),
-  prerelease: v.boolean(),
-  draft: v.boolean(),
-  published_at: v.nullable(v.string()),
-  assets: v.array(v.object({ name: v.string(), state: v.string(), digest: v.nullish(v.string()), browser_download_url: v.string() })),
+  target_commitish: Schema.String,
+  prerelease: Schema.Boolean,
+  draft: Schema.Boolean,
+  published_at: Schema.NullOr(Schema.String),
+  assets: Schema.mutable(Schema.Array(Schema.Struct({ name: Schema.String, state: Schema.String, digest: Schema.optional(Schema.NullOr(Schema.String)), browser_download_url: Schema.String }))),
 });
 
-export type Release = v.InferOutput<typeof releaseSchema>;
+export type Release = typeof Release.Type;
 
 async function getJson(url: string, headers: Record<string, string>) {
   let response;
@@ -73,14 +73,14 @@ const githubHeaders = { accept: "application/vnd.github+json", "x-github-api-ver
 type Answer<Value> = { value: Value; next: string | undefined };
 
 /** A GET on GitHub's API without a login; undefined for a 404. */
-function githubAnswer<Schema extends v.GenericSchema>({ status, body, link }: Awaited<ReturnType<typeof getJson>>, schema: Schema, what: string): Answer<v.InferOutput<Schema>> | undefined {
+function githubAnswer<S extends Schema.ConstraintDecoder<unknown>>({ status, body, link }: Awaited<ReturnType<typeof getJson>>, schema: S, what: string): Answer<S["Type"]> | undefined {
   if (status === 404) return undefined;
 
   if (status === 403 || status === 429) throw new OfficeError(`GitHub refused the request for ${what} (HTTP ${status}, probably its rate limit for requests without a login)`);
 
   if (status !== 200) throw new OfficeError(`GitHub answered HTTP ${status} for ${what}`);
 
-  const result = check(v.safeParse(schema, JSON.parse(body)));
+  const result = decode(schema, JSON.parse(body), openDecodeOptions);
 
   if (!result.ok) throw new OfficeError(`GitHub's answer for ${what} has an unexpected shape: ${result.errors[0]}`);
 
@@ -97,14 +97,14 @@ export async function releases(repo: string, pages = 1, cacheDir?: string): Prom
   return releasePages(`https://api.github.com/repos/${repo}/releases?per_page=${perPage}`, pages * (100 / perPage), repo, cacheDir);
 }
 
-const pageSchema = v.array(releaseSchema);
-const cachedPage = v.object({ etag: v.string(), value: pageSchema, next: v.optional(v.string()) });
+const Page = Schema.mutable(Schema.Array(Release));
+const CachedPage = Schema.Struct({ etag: Schema.String, value: Page, next: Schema.optionalKey(Schema.String) });
 
 function readPage(path: string) {
   try {
-    const result = v.safeParse(cachedPage, JSON.parse(readFileSync(path, "utf8")));
+    const result = decode(CachedPage, JSON.parse(readFileSync(path, "utf8")), openDecodeOptions);
 
-    if (result.success) return result.output;
+    if (result.ok) return result.value;
   } catch {
     // Missing or incomplete cache: request the whole page.
   }
@@ -117,7 +117,7 @@ async function releasePage(url: string, repo: string, cacheDir?: string): Promis
 
   if (response.status === 304 && cached) return { value: cached.value, next: cached.next };
 
-  const answer = githubAnswer(response, pageSchema, `${repo}'s releases`);
+  const answer = githubAnswer(response, Page, `${repo}'s releases`);
 
   if (answer === undefined) throw new OfficeError(`GitHub has no repository ${repo}`);
 
@@ -151,7 +151,7 @@ export async function releasePages(url: string, pages: number, repo: string, cac
 export async function releaseByTag(repo: string, tag: string): Promise<Release | undefined> {
   const response = await getJson(`https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`, githubHeaders);
 
-  return githubAnswer(response, releaseSchema, `${repo}'s release ${tag}`)?.value;
+  return githubAnswer(response, Release, `${repo}'s release ${tag}`)?.value;
 }
 
 /** A duration such as 36h, 1d or 2w in milliseconds. */
@@ -209,7 +209,7 @@ async function imageDigest(version: string): Promise<string | undefined> {
 
   if (token.status !== 200) throw new OfficeError(`ghcr.io refused an anonymous token (HTTP ${token.status})`);
 
-  const parsed = check(v.safeParse(v.object({ token: v.string() }), JSON.parse(token.body)));
+  const parsed = decode(Schema.Struct({ token: Schema.String }), JSON.parse(token.body), openDecodeOptions);
 
   if (!parsed.ok) throw new OfficeError("ghcr.io's token answer has an unexpected shape");
 

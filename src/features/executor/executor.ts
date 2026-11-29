@@ -2,13 +2,13 @@
 // password are read here and never handed out. Core notifications use the connection directly;
 // packages get `ExecutorAccess`, which keeps both secrets inside this module.
 import { join } from "node:path";
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import type { JsonValue, OpenCodeLink } from "../../../sdk/index.ts";
 import type { ExecutorAccess } from "../../../sdk/legacy.ts";
 import { ports } from "../../lib/ports.ts";
 import { executorEnvFile, type Office, OfficeError, readEnvFile } from "../../office.ts";
-import { check } from "../../parse.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
 
 export type Connection = { url: string; token: string };
 
@@ -101,16 +101,16 @@ function accountHost(label: string): string {
   return / at (\S+)\)$/.exec(label)?.[1] ?? "opencode:4096";
 }
 
-const appList = v.array(v.object({
-  id: v.string(),
-  slug: v.string(),
-  requirements: v.nullish(v.object({ accounts: v.nullish(v.record(v.string(), v.object({ scope: v.nullish(v.string()) }))) })),
+const AppList = Schema.Array(Schema.Struct({
+  id: Schema.String,
+  slug: Schema.String,
+  requirements: Schema.optionalKey(Schema.NullOr(Schema.Struct({ accounts: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Struct({ scope: Schema.optionalKey(Schema.NullOr(Schema.String)) })))) }))),
 }));
 
-const accountLinks = v.array(v.object({ requirement: v.string(), account: v.object({ id: v.string(), label: v.string() }) }));
+const AccountLinks = Schema.Array(Schema.Struct({ requirement: Schema.String, account: Schema.Struct({ id: Schema.String, label: Schema.String }) }));
 
-function parsed<S extends v.GenericSchema>(schema: S, value: v.InferInput<S>): v.InferOutput<S> {
-  const result = check(v.safeParse(schema, value));
+function parsed<S extends Schema.ConstraintDecoder<unknown>>(schema: S, value: unknown): S["Type"] {
+  const result = decode(schema, value, openDecodeOptions);
 
   if (!result.ok) throw new OfficeError(`Executor: ${result.errors.join("; ")}`);
 
@@ -126,14 +126,14 @@ function parsed<S extends v.GenericSchema>(schema: S, value: v.InferInput<S>): v
 async function linkOpenCode(office: Office, call: Call, slug: string): Promise<OpenCodeLink> {
   const { organization } = await call<{ organization: string }>("GET", "/api/context");
   const base = `/api/organizations/${organization}`;
-  const apps = parsed(appList, await call<v.InferInput<typeof appList>>("GET", `${base}/apps`));
+  const apps = parsed(AppList, await call<unknown>("GET", `${base}/apps`));
   const app = apps.find((entry) => entry.slug === slug);
 
   if (app === undefined) throw new OfficeError(`no Executor app ${slug} to link to OpenCode`);
 
   if (app.requirements?.accounts?.opencode?.scope !== "app") return { outcome: "not-required" };
   const host = opencodeHost(office);
-  const linked = async (id: string) => parsed(accountLinks, await call<v.InferInput<typeof accountLinks>>("GET", `${base}/apps/${id}/accounts/app`)).find((link) => link.requirement === "opencode" && accountHost(link.account.label) === host);
+  const linked = async (id: string) => parsed(AccountLinks, await call<unknown>("GET", `${base}/apps/${id}/accounts/app`)).find((link) => link.requirement === "opencode" && accountHost(link.account.label) === host);
   const own = await linked(app.id);
 
   if (own !== undefined) return { outcome: "unchanged", account: own.account.id };

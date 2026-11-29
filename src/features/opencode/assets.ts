@@ -1,16 +1,16 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import * as v from "valibot";
+import { Schema } from "effect";
 import type { Entries } from "../../../sdk/index.ts";
 import { opencode } from "../../../packages/opencode/handles.ts";
 import { assetPath } from "../../../packages/opencode/paths.ts";
 
 // Portable package-relative names, so a registered path never leads outside its package.
-export const asset = v.pipe(v.string(), v.regex(assetPath));
-const bundle = v.pipe(asset, v.endsWith(".cjs"));
-export const assetPaths = v.strictObject({ server: v.optional(asset), panel: v.optional(bundle) });
+export const Asset = Schema.String.check(Schema.isPattern(assetPath));
+const Bundle = Asset.check(Schema.makeFilter((path) => path.endsWith(".cjs")));
+export const AssetPaths = Schema.Struct({ server: Schema.optionalKey(Asset), panel: Schema.optionalKey(Bundle) });
 
-export type AssetPaths = v.InferOutput<typeof assetPaths>;
+export type AssetPaths = typeof AssetPaths.Type;
 
 export function validateAssets(root: string, dir: string, paths: AssetPaths) {
   for (const [part, path] of Object.entries(paths)) {

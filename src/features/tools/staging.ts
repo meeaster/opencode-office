@@ -23,9 +23,10 @@ import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import type { Release } from "../../../packages/tools/handles.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
 import { releaseAgeVariables } from "./sfw.ts";
 import { type AppliedExecutable, ownedFolder, projectionPath, toolsState } from "./applied.ts";
 import { isolatedEnvironment, type Run, type SelectionInputs } from "./selection.ts";
@@ -138,7 +139,7 @@ export function stageManaged(office: { state: string }, release: ManagedRelease,
   }
 }
 
-const taskInfo = v.object({ source: v.string() });
+const TaskInfo = Schema.Struct({ source: Schema.String });
 
 /** The real path of the file mise read a task from, as `mise tasks info --json` says; undefined when it doesn't say. */
 function taskSource(json: string): string | undefined {
@@ -150,9 +151,9 @@ function taskSource(json: string): string | undefined {
     return undefined;
   }
 
-  const read = v.safeParse(taskInfo, parsed);
+  const read = decode(TaskInfo, parsed, openDecodeOptions);
 
-  return read.success && existsSync(read.output.source) ? realpathSync(read.output.source) : undefined;
+  return read.ok && existsSync(read.value.source) ? realpathSync(read.value.source) : undefined;
 }
 
 /** A provided tool to stage: its name, exact version, executables, the package folder whose task stages it, the task, and the provider's releases. */

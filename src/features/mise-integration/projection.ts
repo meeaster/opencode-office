@@ -1,6 +1,7 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve, relative } from "node:path";
+import { Schema } from "effect";
 import * as v from "valibot";
 import { mise, type Install, type Recipe, type Task } from "../../../packages/mise-integration/handles.ts";
 import type { RegistryRef } from "../../../sdk/index.ts";
@@ -9,7 +10,8 @@ import type { Office } from "../../office.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
 import { gateDefaultProblem, systemApplies, systemSection } from "./system.ts";
 import { defaultOffSetting, systemBlock, type SystemBlock } from "../../loader/sources/manifest-schema.ts";
-import { settingValue, type SettingValue } from "../../schema.ts";
+import { decode } from "../../parse.ts";
+import { keysAre, looseStruct, SettingValue } from "../../schema.ts";
 
 /** Whether a registry holds machine claims: tools, tasks, host installs or system recipes. */
 export function machineCollection(id: string) {
@@ -122,16 +124,18 @@ export function claimAssetProblems(item: ProjectedPackage): string[] {
 
 // Inspect the resource fields that affect ownership and positive presence. The
 // original TOML, including the rest of the resource's native options, is delivered.
-const resources = v.optional(v.record(v.pipe(v.string(), v.regex(/^(?:\/|~\/).+/)), v.object({
-  state: v.optional(v.picklist(["absent", "present"])),
-  remove_empty: v.optional(v.boolean()),
-  os: v.optional(v.union([v.string(), v.array(v.string())])),
-})));
+const Resource = looseStruct({
+  state: Schema.optionalKey(Schema.Literals(["absent", "present"])),
+  remove_empty: Schema.optionalKey(Schema.Boolean),
+  os: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+});
 
-const native = v.strictObject({ bootstrap: v.strictObject({
-  packages: v.optional(v.record(v.string(), settingValue)),
-  files: resources,
-  directories: resources,
+const Resources = Schema.optionalKey(Schema.Record(Schema.String, Resource).check(keysAre(Schema.String.check(Schema.isPattern(/^(?:\/|~\/).+/)))));
+
+const Native = Schema.Struct({ bootstrap: Schema.Struct({
+  packages: Schema.optionalKey(Schema.Record(Schema.String, SettingValue)),
+  files: Resources,
+  directories: Resources,
 }) });
 
 function effectivePath(path: string) {
@@ -139,7 +143,11 @@ function effectivePath(path: string) {
 }
 
 function readBootstrap(item: InstalledPackage, file: string) {
-  return v.parse(native, Bun.TOML.parse(readFileSync(join(item.dir, file), "utf8"))).bootstrap;
+  const read = decode(Native, Bun.TOML.parse(readFileSync(join(item.dir, file), "utf8")));
+
+  if (!read.ok) throw new Error(read.errors.join("; "));
+
+  return read.value.bootstrap;
 }
 
 type PathClaim = { owner: string; directory: boolean; absent: boolean };

@@ -1,10 +1,10 @@
 import { lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
-import * as v from "valibot";
+import { Schema } from "effect";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { OfficeError, type Office } from "../../office.ts";
-import { check } from "../../parse.ts";
-import { asset } from "./assets.ts";
+import { decode } from "../../parse.ts";
+import { Asset } from "./assets.ts";
 
 export const pluginFolder = ".opencode/plugins";
 export const copyFolder = ".office/opencode";
@@ -12,9 +12,11 @@ export const copyFolder = ".office/opencode";
 const name = /^[a-z0-9][a-z0-9-]*$/;
 const receiptFile = `${copyFolder}/copies.json`;
 
-const receipt = v.strictObject({
-  copies: v.array(v.pipe(v.string(), v.startsWith(`${pluginFolder}/`), v.check(path => name.test(path.slice(pluginFolder.length + 1))))),
+const Receipt = Schema.Struct({
+  copies: Schema.Array(Schema.String.check(Schema.makeFilter(path => path.startsWith(`${pluginFolder}/`) && name.test(path.slice(pluginFolder.length + 1))))),
 });
+
+const isAsset = Schema.is(Asset);
 
 /** Office's plugin clones, linked from the root's `.opencode/plugins/<name>`. */
 export const cloneFolder = ".office/plugins";
@@ -28,7 +30,7 @@ export function officeTarget(entry: string, target: string): boolean {
 
   const prefix = `packages/${entry}/`;
 
-  return rest.startsWith(prefix) && v.is(asset, rest.slice(prefix.length));
+  return rest.startsWith(prefix) && isAsset(rest.slice(prefix.length));
 }
 
 function copyReceipt(office: Office) {
@@ -58,7 +60,7 @@ export function readCopies(office: Office): Set<string> {
     throw new OfficeError(`cannot read ${receiptFile}: ${error instanceof Error ? error.message : String(error)}`);
   }
 
-  const read = check(v.safeParse(receipt, parsed));
+  const read = decode(Receipt, parsed);
 
   if (!read.ok) throw new OfficeError(`${receiptFile} is not a record of folders in ${pluginFolder}/`);
 

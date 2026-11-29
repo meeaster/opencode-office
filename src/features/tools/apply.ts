@@ -20,12 +20,12 @@
 //   identity activation recorded; office neither replaces it nor lets another copy stand in.
 // - Every change is staged and checked first; when any staging fails, nothing is activated. Then
 //   every change is activated at once, in one switch of the applied generation.
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import type { Provision } from "../../../packages/tools/handles.ts";
 import type { GatheredPackage } from "../../gather.ts";
 import type { Office } from "../../office.ts";
-import { check } from "../../parse.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
 import { ageHours } from "./sfw.ts";
 import { lockFile, lockSections, readLockText } from "../../versions.ts";
 import { machineFile } from "../mise-integration/delivery.ts";
@@ -49,14 +49,14 @@ export type ApplyInputs = StagingInputs & CheckInputs;
 /** What applying said, one line each; with `ok` false, nothing was activated. */
 export type Application = { ok: boolean; lines: string[] };
 
-const releaseList = v.array(v.object({ version: v.string(), published: v.optional(v.string()), digests: v.record(v.string(), v.pipe(v.string(), v.regex(/^sha256:[0-9a-f]{64}$/, "must be sha256:<hex>"))) }));
+const ReleaseList = Schema.Array(Schema.Struct({ version: Schema.String, published: Schema.optionalKey(Schema.String), digests: Schema.Record(Schema.String, Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/, { message: "must be sha256:<hex>" }))) }));
 
 /** A release as a provider's list gives it, before its publication time is checked. */
-type ListedRelease = v.InferOutput<typeof releaseList>[number];
+type ListedRelease = (typeof ReleaseList.Type)[number];
 
 export async function liveReleases(provision: Provision): Promise<readonly ListedRelease[]> {
   const { releases } = provision;
-  const read = check(v.safeParse(releaseList, await releases()));
+  const read = decode(ReleaseList, await releases(), openDecodeOptions);
 
   if (!read.ok) throw new Error(`tool ${provision.name}: its provider's release list isn't valid: ${read.errors.join("; ")}`);
 

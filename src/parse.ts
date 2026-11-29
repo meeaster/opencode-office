@@ -36,9 +36,12 @@ export function issueLines(issue: SchemaIssue.Issue, at: readonly PropertyKey[] 
   return standard(issue).issues.map((item) => `${location([...at, ...(item.path ?? []).map((part) => (typeof part === "object" ? part.key : part))])}: ${item.message}`);
 }
 
+/** How a boundary decodes another program's output, which may grow fields: every issue, and a key the schema doesn't declare is dropped. */
+export const openDecodeOptions = { errors: "all" } as const satisfies SchemaAST.ParseOptions;
+
 /** `input` decoded by an Effect Schema at a boundary (a parsed YAML or JSON document), with each error reading `<field>: <message>`. */
-export function decode<S extends Schema.ConstraintDecoder<unknown>>(schema: S, input: unknown): Parsed<S["Type"]> {
-  const result = Schema.decodeUnknownResult(schema, decodeOptions)(input);
+export function decode<S extends Schema.ConstraintDecoder<unknown>>(schema: S, input: unknown, options: SchemaAST.ParseOptions = decodeOptions): Parsed<S["Type"]> {
+  const result = Schema.decodeUnknownResult(schema, options)(input);
 
   return Result.isSuccess(result) ? { ok: true, value: result.success } : { ok: false, errors: issueLines(result.failure.issue) };
 }
