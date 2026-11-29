@@ -66,7 +66,7 @@ export const packageSessionText = Effect.fn("session.packageSessionText")(functi
   if (!selected.ok) return yield* new OfficeError(selected.errors[0]);
   const selection = selected.value;
   const view = { ...office, packages: selection };
-  let installed = yield* plain(() => installedPackages(view));
+  let installed = yield* installedPackages(view);
 
   if (installed.blocked?.length) {
     const blocked = installed.blocked;
@@ -76,7 +76,7 @@ export const packageSessionText = Effect.fn("session.packageSessionText")(functi
     for (const problem of blocked) yield* Console.error(`office: no session text from ${problemLine(problem)}`);
 
     for (const name of left) if (!named.has(name)) yield* Console.error(`office: no session text from package ${name}: it imports a package that doesn't load`);
-    installed = yield* plain(() => installedPackages(view, left));
+    installed = yield* installedPackages(view, left);
 
     if (installed.blocked?.length) {
       yield* Console.error(`office: no package's session text: ${installed.blocked.map(problemLine).join("; ")}`);
@@ -105,7 +105,7 @@ export const packageSessionText = Effect.fn("session.packageSessionText")(functi
 
     if (settings === undefined || !session) continue;
 
-    const returned = yield* Effect.result(Effect.tryPromise({ try: async () => Schema.decodeUnknownSync(Schema.String)(await session({ office: officeInfo(office), settings })), catch: messageOf }));
+    const returned = yield* Effect.result(session({ office: officeInfo(office), settings }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.String)), Effect.mapError(messageOf)));
 
     if (Result.isFailure(returned)) yield* Console.error(`office: package ${name}: its session text failed: ${returned.failure}`);
     else if (returned.success.trim()) texts.push(returned.success.trim());

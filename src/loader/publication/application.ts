@@ -46,7 +46,7 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
 
     if (bundle !== undefined && (yield* fs.exists(join(withdrawals, name, bundle)))) removedPanels.push(name);
 
-    changes.push(...yield* plain(() => removePackage(office, name, join(withdrawals, name))));
+    changes.push(...yield* removePackage(office, name, join(withdrawals, name)));
     yield* fs.remove(join(withdrawals, name), { recursive: true });
   }
 
@@ -93,7 +93,7 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
   })).pipe(Effect.mapError(error => new SyncStopped({ message: error instanceof Error ? error.message : String(error), step: "plugins" })));
 
   changes.push(...yield* installPanels(office, plan.panels, removedPanels));
-  changes.push(...yield* plain(() => linkForEditors(office.dir)));
+  changes.push(...yield* linkForEditors(office.dir));
 
   const excluded = [...paths].sort();
 

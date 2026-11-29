@@ -6,11 +6,14 @@
 import { join } from "node:path";
 import { scope } from "../sources/manifest.ts";
 import { markedIntegration as integrationWithSdk } from "../../../sdk/mark.ts";
-import { type PlainSetupContext, plainIntegrationSetup } from "./effect-definition.ts";
+import { Effect } from "effect";
+import type { PackageServices } from "../../../sdk/index.ts";
+import type { PlainSetupContext } from "../sources/manifest-schema.ts";
+import { integrationSetup } from "./effect-definition.ts";
 import { registerSdk } from "./sdk.ts";
 
 /** An integration as the loader runs it: its setup, adding as its package. */
-export type Integration = { setup(ctx: Pick<PlainSetupContext, "settings" | "add">): Promise<void> };
+export type Integration = { setup(ctx: Pick<PlainSetupContext, "settings" | "add">): Effect.Effect<void, Error, PackageServices> };
 
 /** One optional provider of a package, by name without the scope, and its module inside the package. */
 export type OptionalIntegration = { provider: string; module: string };
@@ -50,48 +53,30 @@ export function selectedIntegrations(integrations: readonly OptionalIntegration[
 }
 
 /**
- * Imports each of `active` from `folder`, where its package loads from in this run, and returns its
- * setup, which names the integration when it throws. Throws for a module that doesn't load or isn't
- * made with `Package.integration`.
+ * Imports each of `active` from `folder`, where package `name` loads from in this run, and returns
+ * its setup, which names the integration when it fails. Fails for a module that doesn't load or
+ * isn't made with `Package.integration`.
  */
-export function loadIntegrations(folder: string, active: readonly OptionalIntegration[]): Integration[] {
-  if (active.length) registerSdk();
+export const loadIntegrations = Effect.fn("integrations.loadIntegrations")(function* (name: string, folder: string, active: readonly OptionalIntegration[]) {
+  if (active.length) yield* registerSdk;
 
-  return active.map(integration => {
-    let exported: unknown;
-
-    try {
-      // Bun loads external TypeScript synchronously, as a definition is.
-      exported = require(join(folder, integration.module)).default;
-    } catch (error) {
-      throw failure(integration, "its module failed to load", error);
-    }
-
+  return yield* Effect.forEach(active, integration => Effect.try({
+    // Bun loads external TypeScript synchronously, as a definition is.
+    try: (): unknown => require(join(folder, integration.module)).default,
+    catch: error => failure(integration, "its module failed to load", error),
+  }).pipe(Effect.flatMap(exported => {
     const malformed = "its default export must be the result of Package.integration from @office/sdk, with a setup function";
     const kind = integrationWithSdk(exported);
 
-    if (kind === undefined || !(exported instanceof Object)) throw problem(integration, malformed);
+    if (kind === undefined || !(exported instanceof Object)) return Effect.fail(problem(integration, malformed));
     const loaded = exported;
-    let setup: unknown;
 
     // Read once: a getter could give a different function, or throw, on a second read.
-    try {
-      setup = "setup" in loaded ? loaded.setup : undefined;
-    } catch (error) {
-      throw failure(integration, "its setup failed", error);
-    }
+    return Effect.try({ try: (): unknown => "setup" in loaded ? loaded.setup : undefined, catch: error => failure(integration, "its setup failed", error) }).pipe(Effect.flatMap(setup => {
+      if (!isFunction(setup)) return Effect.fail(problem(integration, malformed));
+      const run = integrationSetup(name, integration.provider, loaded, setup, kind);
 
-    if (!isFunction(setup)) throw problem(integration, malformed);
-    const run = kind === "effect" ? plainIntegrationSetup(loaded, setup) : setup;
-
-    return {
-      async setup(ctx) {
-        try {
-          await run.call(loaded, ctx);
-        } catch (error) {
-          throw failure(integration, "its setup failed", error);
-        }
-      },
-    };
-  });
-}
+      return Effect.succeed<Integration>({ setup: ctx => run(ctx).pipe(Effect.mapError(error => failure(integration, "its setup failed", error))) });
+    }));
+  })));
+});

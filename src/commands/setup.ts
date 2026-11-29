@@ -189,7 +189,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
 
   stage.done(summarize(changes));
 
-  const status = yield* plainPromise(() => runReader(configured.dir, ["--finish-setup", configured.dir, shell ? "shell" : "", options.ownerEmail ?? "", options.verbose ? "verbose" : ""]));
+  const status = yield* runReader(configured.dir, ["--finish-setup", configured.dir, shell ? "shell" : "", options.ownerEmail ?? "", options.verbose ? "verbose" : ""]);
 
   if (status !== 0) return yield* new OfficeError({ message: "setup did not complete with the installed package set" });
 });

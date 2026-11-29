@@ -9,9 +9,14 @@ import { loadOffice } from "../../../office.ts";
 import { appliedSpawns, spawnsLabel } from "../services.ts";
 import { preparePackageServices } from "../package-services.ts";
 import { planSweep, type Spawned } from "../package-spawns.ts";
+import { Effect } from "effect";
+import { run } from "../../../../test/support/effect.ts";
 import { parseManifest } from "../../../loader/sources/manifest-schema.ts";
 import { recordRequiredBuiltins } from "../../../../test/support/test-builtin-record.ts";
 import { definitionText, writePackage } from "../../../../test/support/test-package.ts";
+
+/** Prepares the office's package services and applies them, as `office up` does; the spawns labels it dropped. */
+const applyServices = (office: ReturnType<typeof loadOffice>, upgrade: boolean) => run(preparePackageServices(office, upgrade).pipe(Effect.flatMap(services => services.apply)));
 
 let dir: string;
 
@@ -92,21 +97,21 @@ test("office up keeps a package's spawns label beside its applied copy and hands
   writePackage(join(office, "packages/plain/office.ts"), definitionText("{}"));
   write(join(office, "packages/plain/compose.yaml"), "services:\n  plain:\n    image: busybox\n");
 
-  expect((await preparePackageServices(loadOffice(office), false)).apply()).toEqual([]);
+  expect(await applyServices(loadOffice(office), false)).toEqual([]);
   expect(readFileSync(label, "utf8")).toBe("tool_ns=office-t-tool\n");
-  expect(appliedSpawns(loadOffice(office))).toEqual(new Map([["tool", "tool_ns=office-t-tool"]]));
+  expect(await run(appliedSpawns(loadOffice(office)))).toEqual(new Map([["tool", "tool_ns=office-t-tool"]]));
 
   // A changed label waits with its compose file for --upgrade: it describes what the applied copy runs.
   writePackage(join(office, "packages/tool/revised.ts"), definitionText('{ spawns: { label: "tool_ns=${OFFICE_NAME}.tool" } }'));
   write(join(office, "packages/tool/compose.yaml"), "services:\n  tool:\n    image: busybox:1\n");
-  (await preparePackageServices(loadOffice(office), false)).apply();
+  await applyServices(loadOffice(office), false);
   expect(readFileSync(label, "utf8")).toBe("tool_ns=office-t-tool\n");
-  (await preparePackageServices(loadOffice(office), true)).apply();
+  await applyServices(loadOffice(office), true);
   expect(readFileSync(label, "utf8")).toBe("tool_ns=t.tool\n");
 
   // Once the package leaves office.yaml, its label comes back for the sweep and its state goes.
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: plain\n");
-  expect((await preparePackageServices(loadOffice(office), false)).apply()).toEqual(["tool_ns=t.tool"]);
+  expect(await applyServices(loadOffice(office), false)).toEqual(["tool_ns=t.tool"]);
   expect(existsSync(label)).toBe(false);
-  expect(appliedSpawns(loadOffice(office))).toEqual(new Map());
+  expect(await run(appliedSpawns(loadOffice(office)))).toEqual(new Map());
 });

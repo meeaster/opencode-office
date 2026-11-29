@@ -2,7 +2,7 @@ import { basename, join } from "node:path";
 import { Effect, FileSystem, Result } from "effect";
 import { parse } from "yaml";
 import { failure, isFailure, type Change } from "../../lib/change.ts";
-import { plain, plainPromise } from "../../lib/plain.ts";
+import { plain } from "../../lib/plain.ts";
 import { loadOffice, type Office, OfficeError } from "../../office.ts";
 import { OfficeConfig } from "../../schema.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
@@ -44,7 +44,7 @@ export const publishPackages = Effect.fn("publication.publishPackages")(function
     if (!reserved.ok) return yield* reserved.error;
     yield* fs.makeDirectory(join(previous, "tmp"), { recursive: true });
     const folder = yield* fs.makeTempDirectoryScoped({ directory: join(previous, "tmp"), prefix: "package-stage-" });
-    const transaction = { dir: office.dir, folder, original, lock, installed: yield* plain(() => installedSelection(office.dir)) };
+    const transaction = { dir: office.dir, folder, original, lock, installed: yield* installedSelection(office.dir) };
     const yaml = update ? update.yaml(transaction.original) : transaction.original;
     const config = decode(OfficeConfig, parse(yaml, { stringKeys: true }));
 
@@ -69,23 +69,19 @@ export const publishPackages = Effect.fn("publication.publishPackages")(function
       return { ...item, dir };
     }));
 
-    yield* plain(() => {
-      writePackageLinks(folder, evaluation, rejected);
-      writeSdk(folder);
-      blockInstalledFallback(folder, previous, rejected);
-    });
+    yield* writePackageLinks(folder, evaluation, rejected);
+    yield* writeSdk(folder);
+    yield* blockInstalledFallback(folder, previous, rejected);
     const delivery = join(folder, "installed-links");
     const installed = selection.packages.map(item => ({ ...item, dir: packageDeliveryDir(office.dir, item) }));
 
-    yield* plain(() => {
-      writePackageLinks(delivery, installed, rejected, previous);
-      writeSdk(delivery);
-    });
+    yield* writePackageLinks(delivery, installed, rejected, previous);
+    yield* writeSdk(delivery);
     yield* fs.writeFileString(join(folder, "unavailable.json"), JSON.stringify(rejected));
-    yield* fs.writeFileString(join(folder, "selection.json"), yield* plain(() => selectionText(office)));
+    yield* fs.writeFileString(join(folder, "selection.json"), selectionText(office));
     const request: Admission = { office, transaction, yaml, packages: Object.fromEntries(packages), validate, rejected, exclude, tracked: !!update, apply: update?.apply ?? true };
     yield* fs.writeFileString(join(folder, "input"), JSON.stringify(request));
-    const code = yield* plainPromise(() => runEvaluator(["--package-admission", folder]));
+    const code = yield* runEvaluator(["--package-admission", folder]);
 
     if (code !== 0) return yield* new OfficeError(`package evaluator exited ${code}`);
     const outcome = decode(Outcome, JSON.parse(yield* fs.readFileString(join(folder, "output"))), openDecodeOptions);

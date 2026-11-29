@@ -7,9 +7,11 @@
 // running one attached to the office's network keeps Compose from removing that network, then the
 // labelled networks once Compose is done. Labelled volumes stay, as the package's own named
 // volumes do: nothing in office removes a package's data.
-import { spawnSync } from "node:child_process";
+import { Effect } from "effect";
 
+import { plain } from "../../lib/plain.ts";
 import { say, warn } from "../../report/index.ts";
+import { runCommand } from "../tools/process.ts";
 
 type SpawnedKind = "container" | "network" | "volume";
 
@@ -42,20 +44,16 @@ const listing: Record<SpawnedKind, (label: string) => string[]> = {
   volume: (label) => ["volume", "ls", "--filter", `label=${label}`, "--format", "{{.Name}}"],
 };
 
-function docker(args: string[]) {
-  const result = spawnSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-
-  return { ok: result.status === 0, output: result.error === undefined ? `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() : result.error.message };
-}
+const docker = (args: string[]) => runCommand(["docker", ...args]).pipe(Effect.map(({ status, stdout, stderr }) => ({ ok: status === 0, output: `${stdout}${stderr}`.trim() })));
 
 /** The resources Docker holds with each of `labels`; `errors` says what couldn't be listed. */
-export function listSpawned(labels: string[]) {
+export const listSpawned = Effect.fn("packageSpawns.listSpawned")(function* (labels: string[]) {
   const found: Spawned[] = [];
   const errors: string[] = [];
 
   for (const label of labels) {
     for (const kind of ["container", "network", "volume"] as const) {
-      const result = docker(listing[kind](label));
+      const result = yield* docker(listing[kind](label));
 
       if (!result.ok) {
         errors.push(`couldn't list ${kind}s labelled ${label}: ${result.output}`);
@@ -68,44 +66,44 @@ export function listSpawned(labels: string[]) {
   }
 
   return { found, errors };
-}
+});
 
-/** Removes each of `names` with `docker <args> <name>`; returns one line per failure. */
-function remove(kind: SpawnedKind, args: string[], names: string[]): string[] {
+/** Removes each of `names` with `docker <args> <name>`; succeeds with one line per failure. */
+const remove = Effect.fnUntraced(function* (kind: SpawnedKind, args: string[], names: string[]) {
   const failures: string[] = [];
 
   for (const name of names) {
-    const result = docker([...args, name]);
+    const result = yield* docker([...args, name]);
 
-    if (result.ok) say(`removed the ${kind} ${name}`, "office: ");
+    if (result.ok) yield* plain(() => say(`removed the ${kind} ${name}`, "office: "));
     else failures.push(`couldn't remove the ${kind} ${name}: ${result.output}`);
   }
 
   return failures;
-}
+});
 
 /**
  * Starts a sweep of `labels` around a Compose command: lists what carries them and removes the
- * containers now. Returns what removes the networks once Compose is done. Docker failures are
- * warnings, so Compose still runs.
+ * containers now. Succeeds with what removes the networks once Compose is done. Docker failures
+ * are warnings, so Compose still runs.
  */
-export function sweepSpawned(labels: string[], why: string): () => void {
-  if (labels.length === 0) return () => {};
+export const sweepSpawned = Effect.fn("packageSpawns.sweepSpawned")(function* (labels: string[], why: string) {
+  if (labels.length === 0) return Effect.void;
 
-  const { found, errors } = listSpawned(labels);
+  const { found, errors } = yield* listSpawned(labels);
   const sweep = planSweep(labels, found);
 
-  const report = (failures: string[]) => {
+  const report = (failures: string[]) => plain(() => {
     const text = `${why}: ${failures.join("; ")}`;
 
     if (failures.length > 0) warn(text, `office: ${text}`);
-  };
+  });
 
-  report([...errors, ...remove("container", ["rm", "--force"], sweep.containers)]);
+  yield* report([...errors, ...yield* remove("container", ["rm", "--force"], sweep.containers)]);
 
-  return () => {
-    report(remove("network", ["network", "rm"], sweep.networks));
+  return Effect.gen(function* () {
+    yield* report(yield* remove("network", ["network", "rm"], sweep.networks));
 
-    if (sweep.kept.length > 0) say(`kept the volumes ${sweep.kept.join(", ")}, as package volumes are`, "office: ");
-  };
-}
+    if (sweep.kept.length > 0) yield* plain(() => say(`kept the volumes ${sweep.kept.join(", ")}, as package volumes are`, "office: "));
+  });
+});

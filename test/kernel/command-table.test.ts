@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { Effect } from "effect";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,7 +12,8 @@ import { loadOffice } from "../../src/office.ts";
 import { parseManifest } from "../../src/loader/sources/manifest-schema.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 
-const run = () => {};
+// What the loader reads a handler as; the parser only checks that it is a function.
+const run = () => Effect.void;
 const owned = (owner: string, name: string, aliases: string[] = []) => ({ owner, command: { name, aliases } });
 const messages = (...commands: ReturnType<typeof owned>[]) => nameProblems(commands).map(problem => problem.message);
 
@@ -35,7 +37,7 @@ test("a definition declares commands by name: a name or alias is lowercase words
 });
 
 test("a command declares exactly one handler, result or run; sync names the package and the command", async () => {
-  const result = () => "";
+  const result = () => Effect.succeed("");
 
   expect(parseManifest("draft", { commands: { "draft text": { summary: "Text", result } } })).toMatchObject({ ok: true, value: { commands: { "draft text": { result } } } });
   expect(parseManifest("draft", { commands: { "draft both": { summary: "Both", result, run }, "draft none": { summary: "None" }, "draft word": { summary: "Word", result: "text" } } })).toEqual({

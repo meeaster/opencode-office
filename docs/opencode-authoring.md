@@ -29,7 +29,7 @@ export default Package.define({
 });
 ```
 
-Each `add` is an Effect to `yield*`: one that isn't yielded registers nothing, and TypeScript doesn't say so. A registration can depend on settings like any other entry `setup` adds:
+Each `add` is an Effect to `yield*`: one that isn't yielded registers nothing, and TypeScript doesn't say so; office fails the package's setup, naming it. A registration can depend on settings like any other entry `setup` adds:
 
 ```ts
 setup: ctx => Effect.gen(function* () {

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Effect, FileSystem } from "effect";
 import { failure, isFailure, type Change } from "../../lib/change.ts";
 import { renameNoReplace } from "../../lib/no-replace.ts";
-import { plain, plainPromise } from "../../lib/plain.ts";
+import { plain } from "../../lib/plain.ts";
 import { type Office, OfficeError, type PackageEntry } from "../../office.ts";
 import type { PackageLock } from "../../lock-schema.ts";
 import { materializePackage, readRecord, sourceDifferences, verifiedCommit } from "../sources/copies.ts";
@@ -71,7 +71,7 @@ export const prepareSources = Effect.fn("publication.prepareSources")(function* 
           copiedPrevious = true;
         }
 
-        const materialized = yield* plainPromise(() => materializePackage(office, item, packages, bound));
+        const materialized = yield* materializePackage(office, item, packages, bound);
 
         lines.push(...materialized.changes);
 

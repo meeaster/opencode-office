@@ -1,29 +1,15 @@
-// A definition or integration made with `Package.define` or `Package.integration`, run through the
-// call sites the loader shares with legacy ones: each of its functions becomes one that returns a
-// Promise, running its Effect with the platform services, and each capability on its inputs an
-// Effect around the plain one office implements. Every such wrapper is here, so converting the
-// loader to Effect changes only this module's inside.
-import * as BunServices from "@effect/platform-bun/BunServices";
-import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
-import { type Command, type Definition, type EntrySchema, ExecutorRequestError, type ExecutorAccess, type FullSyncInputs, type Host, type IntegrationContext, type PackageInputs, PackageError, type RegistryDefinition, type Run, type SettingsSchema, type SetupContext } from "../../../sdk/index.ts";
+// Every definition and integration the loader reads, made with `Package.define` or the legacy API,
+// in the one shape the call sites run: each function, a command's handler and a full-sync item's
+// `run` included, returns an Effect that runs in a span named for the package and the function,
+// gets only the platform services (`PackageServices`, which the CLI provides once), and fails with
+// an Error whose message is the package's. An Effect definition's inputs get Effects around the
+// plain capabilities office implements; its setup fails when it built one and never ran it.
+import { Context, Effect, FileSystem, Path, Schema, Tracer } from "effect";
+import { ChildProcessSpawner } from "effect/process";
+import { type Definition, ExecutorRequestError, type ExecutorAccess, type Host, type IntegrationContext, PackageError, type PackageServices, type Run, type SettingsSchema, type SetupContext } from "../../../sdk/index.ts";
 import type * as Legacy from "../../../sdk/legacy.ts";
-import { EffectSettings, MalformedSettings } from "../sources/manifest-schema.ts";
-import type { SettingValue } from "../../schema.ts";
-
-/** A registry handle of either API, as `ctx.registry` takes it. */
-export type RegistryHandle = RegistryDefinition<EntrySchema> | Legacy.RegistryDefinition<Legacy.RegistryEntry>;
-
-/** The setup context office implements: plain functions, taking a handle of either API. */
-export type PlainSetupContext = {
-  readonly settings: Record<string, SettingValue>;
-  registry(handle: RegistryHandle): void;
-  add(handle: { readonly id: string }, value: unknown): void;
-  readonly providers: {
-    selected(name: string): boolean;
-    require(name: string, what: string): void;
-  };
-};
+import { type Called, EffectSettings, MalformedSettings, type PlainSetupContext } from "../sources/manifest-schema.ts";
+import { Unrun } from "./unrun.ts";
 
 type Settings = SettingsSchema["Type"];
 
@@ -33,25 +19,34 @@ function messageOf(error: unknown): string {
   return String(error);
 }
 
+/** A package's failure as the call sites read it: an Error with the package's message. */
+function asError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(messageOf(error), { cause: error });
+}
+
+// Only the platform services reach a package's code, and the span it runs in, whatever else its caller has.
+const packageContext = Context.pick(FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, Tracer.ParentSpan);
+
 // What a package's code returned can't show its requirements at run time: one that needs a service
 // it isn't given dies naming the service, which its caller reports as the function's failure.
 function isEffect(value: unknown): value is Run<unknown> {
   return Effect.isEffect(value);
 }
 
-/**
- * Runs what a package's function returned as an Effect with the platform services; each caller
- * checks the value it succeeds with. A failure rejects with an Error whose message is the
- * failure's: `Effect.runPromise` rejects with the failure itself, which need only have a message.
- */
-export async function runEffect(effect: unknown): Promise<unknown> {
-  if (!isEffect(effect)) throw new Error("it returned something other than an Effect");
+/** What `call`, a function of an Effect definition, returns, run as the package's: a throw, a defect or anything but an Effect is its failure. */
+function ran(call: () => unknown): Called {
+  return Effect.suspend(() => {
+    const returned = call();
 
-  try {
-    return await Effect.runPromise(effect.pipe(Effect.provide(BunServices.layer)));
-  } catch (error) {
-    throw error instanceof Error ? error : new Error(messageOf(error), { cause: error });
-  }
+    if (!isEffect(returned)) return Effect.fail(new Error("it returned something other than an Effect"));
+
+    return returned.pipe(Effect.updateContext((context: Context.Context<FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner>) => packageContext(context)));
+  }).pipe(Effect.catchDefect(defect => Effect.fail(defect)), Effect.mapError(asError));
+}
+
+/** A legacy function's call, its Promise and any throw included, as an Effect. */
+function promised(call: () => unknown): Called {
+  return Effect.tryPromise({ try: async () => await call(), catch: asError });
 }
 
 const failure = (error: unknown) => new PackageError({ message: messageOf(error) });
@@ -85,20 +80,29 @@ function updateExcluded(inputs: Legacy.ExclusionUpdate) {
   return (change: { add?: readonly string[]; remove?: readonly string[] }) => attempt(() => inputs.updateExcluded(change));
 }
 
-function setupContext(ctx: PlainSetupContext): SetupContext<Settings> {
+function setupContext(ctx: PlainSetupContext, unrun: Unrun): SetupContext<Settings> {
   return {
     settings: ctx.settings,
-    registry: handle => attempt(() => ctx.registry(handle)),
-    add: (handle, value) => Effect.sync(() => ctx.add(handle, value)),
+    registry: handle => unrun.track(`registry ${handle.id}`, attempt(() => ctx.registry(handle))),
+    add: (handle, value) => unrun.track(Unrun.addition(handle, value), Effect.sync(() => ctx.add(handle, value))),
     providers: {
       selected: name => ctx.providers.selected(name),
-      require: (name, what) => attempt(() => ctx.providers.require(name, what)),
+      require: (name, what) => unrun.track(`providers.require ${name}`, attempt(() => ctx.providers.require(name, what))),
     },
   };
 }
 
-function integrationContext(ctx: Pick<PlainSetupContext, "settings" | "add">): IntegrationContext<Settings> {
-  return { settings: ctx.settings, add: (handle, value) => Effect.sync(() => ctx.add(handle, value)) };
+/** `setup` of an Effect definition or integration run with the context `context` builds; one that leaves an Effect of it unrun fails, `subject` naming the setup. */
+function trackedSetup(subject: string, run: (unrun: Unrun) => unknown): Called<void> {
+  return Effect.suspend(() => {
+    const unrun = new Unrun();
+
+    return ran(() => run(unrun)).pipe(Effect.andThen(() => {
+      const left = unrun.left();
+
+      return left.length ? Effect.fail(new Error(`${subject} built Effects it never ran: ${left.join(", ")}; each needs yield* to take effect`)) : Effect.void;
+    }));
+  });
 }
 
 /** What a definition declares as its settings: its struct, or what stands for a value that isn't one. */
@@ -108,72 +112,121 @@ function declaredSettings(settings: SettingsSchema | undefined) {
   return Schema.isSchema(settings) && settings.fields instanceof Object ? new EffectSettings(settings) : new MalformedSettings("must be a Schema.Struct from effect");
 }
 
-/** The items a `fullSync` returned, each `run` returning a Promise; anything else is left for full sync to reject. */
-function plainItems(items: unknown): unknown {
+/** How one API runs a function of package `name`, `fn(inputs)`, as the call sites call it. */
+type Caller = (call: () => unknown) => Called;
+
+/** The items a `fullSync` succeeded with, each `run` returning a Called; anything else is left for full sync to reject. */
+function calledItems(items: unknown, name: string, caller: Caller): unknown {
   if (!Array.isArray(items)) return items;
 
   return items.map((each: unknown) => {
     if (!(each instanceof Object) || !("run" in each)) return each;
     const { run } = each;
+    const item = "item" in each ? String(each.item) : "";
 
-    return typeof run === "function" ? { ...each, run: (output: (line: string) => void) => runEffect(Reflect.apply(run, each, [output])) } : each;
+    return typeof run === "function" ? { ...each, run: (output: (line: string) => void) => caller(() => Reflect.apply(run, each, [output])).pipe(Effect.withSpan(`package.${name}.fullSync.item`, { attributes: { item } })) } : each;
   });
 }
 
-function plainCommand(command: Command<Settings>): unknown {
-  if (!(command instanceof Object)) return command;
-  const { result, run, ...rest } = command;
+/** A field's value when it is a function: its declared type, or any function for a value read without one. */
+type Callable<F> = unknown extends F ? (...args: never[]) => unknown : Extract<F, (...args: never[]) => unknown>;
 
-  const inputs = (plain: Legacy.CommandInputs) => ({
+function isCallable<F>(value: F): value is F & Callable<F> {
+  return typeof value === "function";
+}
+
+/** A field of a definition: when it is a function, `wrap` of it; anything else passes on for the parser to reject. */
+function fn<F>(value: F, wrap: (run: Callable<F>) => unknown): unknown {
+  return isCallable(value) ? wrap(value) : value;
+}
+
+function commandsOf(commands: unknown, wrap: (route: string, command: object) => unknown): unknown {
+  if (!(commands instanceof Object) || Array.isArray(commands)) return commands;
+
+  return Object.fromEntries(Object.entries(commands).map(([route, command]: [string, unknown]) => [route, command instanceof Object ? wrap(route, command) : command]));
+}
+
+/** A command of package `name` under `route`, each of its handlers, `result` and `run`, given to `wrap` with its span. */
+function wrapCommand(name: string, route: string, command: object, wrap: (handler: (...args: never[]) => unknown) => (plain: Legacy.CommandInputs) => Called): object {
+  const handlers = Object.fromEntries((["result", "run"] as const).flatMap(handler => {
+    if (!(handler in command)) return [];
+    const span = Effect.withSpan(`package.${name}.command`, { attributes: { command: route, handler } });
+
+    return [[handler, fn(Reflect.get(command, handler), run => (plain: Legacy.CommandInputs) => wrap(run)(plain).pipe(span))]];
+  }));
+
+  return { ...command, ...handlers };
+}
+
+/** The inputs an Effect definition's command gets: Effects around office's plain capabilities. */
+function commandInputs(plain: Legacy.CommandInputs) {
+  return {
     office: plain.office, entries: plain.entries, settings: plain.settings, args: plain.args, executor: executor(plain.executor),
     replaceSetting: (path: readonly (string | number)[], value: string | number | boolean) => attempt(() => plain.replaceSetting(path, value)),
     updateExcluded: updateExcluded(plain),
-  });
-
-  return {
-    ...rest,
-    result: typeof result === "function" ? (plain: Legacy.CommandInputs) => runEffect(result.call(command, inputs(plain))) : result,
-    run: typeof run === "function" ? (plain: Legacy.CommandInputs) => runEffect(run.call(command, inputs(plain))) : run,
   };
 }
 
-function plainCommands(commands: Definition<SettingsSchema>["commands"]): unknown {
-  if (!(commands instanceof Object) || Array.isArray(commands)) return commands;
-
-  return Object.fromEntries(Object.entries(commands).map(([name, command]) => [name, plainCommand(command)]));
-}
-
 /**
- * `definition` with the shape of a legacy one, for the definition parser and the call sites: its
- * settings as `EffectSettings`, and each function, a command's handler included, returning a
- * Promise. A field that isn't a function is passed on as it is, for the parser to reject.
+ * `definition`, an Effect one, in the shape the parser and the call sites read: its settings as
+ * `EffectSettings`, and each function, a command's handler included, returning a Called in a span
+ * named for package `name`. A field that isn't a function is passed on as it is, for the parser to reject.
  */
-export function plainDefinition(definition: Definition<SettingsSchema>): object {
+export function effectDefinition(name: string, definition: Definition<SettingsSchema>): object {
   const { settings, commands, setup, sync, fullSync, session, check, up, down, ...rest } = definition;
-  const fn = <F>(value: F | undefined, wrap: (run: F) => unknown) => typeof value === "function" ? wrap(value) : value;
+  const span = (what: string) => Effect.withSpan(`package.${name}.${what}`);
 
   return {
     ...rest,
     settings: declaredSettings(settings),
-    commands: plainCommands(commands),
-    setup: fn(setup, run => (ctx: PlainSetupContext) => runEffect(run.call(definition, setupContext(ctx)))),
-    sync: fn(sync, run => (inputs: Legacy.SyncInputs) => runEffect(run.call(definition, {
+    commands: commandsOf(commands, (route, command) => wrapCommand(name, route, command, run => plain => ran(() => Reflect.apply(run, command, [commandInputs(plain)])))),
+    setup: fn(setup, run => (ctx: PlainSetupContext) => trackedSetup("its setup", unrun => run.call(definition, setupContext(ctx, unrun))).pipe(span("setup"))),
+    sync: fn(sync, run => (inputs: Legacy.SyncInputs) => ran(() => run.call(definition, {
       office: inputs.office, entries: inputs.entries, settings: inputs.settings,
-      exclude: paths => attempt(() => inputs.exclude(paths)),
+      exclude: (paths: readonly string[]) => attempt(() => inputs.exclude(paths)),
       updateExcluded: updateExcluded(inputs),
-    }))),
-    fullSync: fn(fullSync, run => async (inputs: FullSyncInputs) => plainItems(await runEffect(run.call(definition, inputs)))),
-    session: fn(session, run => (inputs: PackageInputs) => runEffect(run.call(definition, inputs))),
-    check: fn(check, run => (inputs: Legacy.CheckInputs) => runEffect(run.call(definition, { office: inputs.office, entries: inputs.entries, settings: inputs.settings, host: host(inputs.host), executor: executor(inputs.executor) }))),
-    up: fn(up, run => (inputs: Legacy.UpInputs) => runEffect(run.call(definition, {
+    })).pipe(span("sync"))),
+    fullSync: fn(fullSync, run => (inputs: Legacy.FullSyncInputs) => ran(() => run.call(definition, inputs)).pipe(Effect.map(items => calledItems(items, name, ran)), span("fullSync"))),
+    session: fn(session, run => (inputs: Legacy.PackageInputs) => ran(() => run.call(definition, inputs)).pipe(span("session"))),
+    check: fn(check, run => (inputs: Legacy.CheckInputs) => ran(() => run.call(definition, { office: inputs.office, entries: inputs.entries, settings: inputs.settings, host: host(inputs.host), executor: executor(inputs.executor) })).pipe(span("check"))),
+    up: fn(up, run => (inputs: Legacy.UpInputs) => ran(() => run.call(definition, {
       office: inputs.office, entries: inputs.entries, settings: inputs.settings, host: host(inputs.host), executor: executor(inputs.executor),
       toolPostinstallFailed: inputs.toolPostinstallFailed, updateExcluded: updateExcluded(inputs),
-    }))),
-    down: fn(down, run => (inputs: Legacy.DownInputs) => runEffect(run.call(definition, { office: inputs.office, settings: inputs.settings, host: host(inputs.host) }))),
+    })).pipe(span("up"))),
+    down: fn(down, run => (inputs: Legacy.DownInputs) => ran(() => run.call(definition, { office: inputs.office, settings: inputs.settings, host: host(inputs.host) })).pipe(span("down"))),
   };
 }
 
-/** An integration's `setup`, read once, as one returning a Promise. */
-export function plainIntegrationSetup(integration: object, setup: (ctx: IntegrationContext<Settings>) => unknown) {
-  return (ctx: Pick<PlainSetupContext, "settings" | "add">) => runEffect(Reflect.apply(setup, integration, [integrationContext(ctx)]));
+const lifecycle = ["setup", "sync", "fullSync", "session", "check", "up", "down"] as const;
+
+/** `definition`, a legacy one, in the shape the call sites read: each function returning a Called in a span named for package `name`, which runs it as it was written. */
+export function legacyDefinition(name: string, definition: object): object {
+  const functions = Object.fromEntries(lifecycle.flatMap(what => {
+    if (!(what in definition)) return [];
+    const value: unknown = Reflect.get(definition, what);
+    const span = Effect.withSpan(`package.${name}.${what}`);
+    const call = (run: (...args: never[]) => unknown) => (inputs: unknown) => promised(() => Reflect.apply(run, definition, [inputs]));
+
+    return [[what, fn(value, run => what === "fullSync" ? (inputs: unknown) => call(run)(inputs).pipe(Effect.map(items => calledItems(items, name, promised)), span) : (inputs: unknown) => call(run)(inputs).pipe(span))]];
+  }));
+
+  const commands = "commands" in definition ? { commands: commandsOf(definition.commands, (route, command) => wrapCommand(name, route, command, run => plain => promised(() => Reflect.apply(run, command, [plain])))) } : {};
+
+  return { ...definition, ...functions, ...commands };
+}
+
+/** An integration's `setup`, read once, as the loader runs it for package `name`: an Effect one's context tracks what it builds, as a package's setup's does. */
+export function integrationSetup(name: string, provider: string, integration: object, setup: (...args: never[]) => unknown, kind: "effect" | "legacy") {
+  const span = Effect.withSpan(`package.${name}.integration.setup`, { attributes: { provider } });
+
+  return (ctx: Pick<PlainSetupContext, "settings" | "add">): Effect.Effect<void, unknown, PackageServices> => {
+    // What a legacy setup threw is kept whole, `undefined` included, as the integration's failure's cause.
+    if (kind === "legacy") return Effect.tryPromise({ try: async () => await Reflect.apply(setup, integration, [ctx]), catch: error => error }).pipe(Effect.asVoid, span);
+
+    return trackedSetup("it", unrun => {
+      const context: IntegrationContext<Settings> = { settings: ctx.settings, add: (handle, value) => unrun.track(Unrun.addition(handle, value), Effect.sync(() => ctx.add(handle, value))) };
+
+      return Reflect.apply(setup, integration, [context]);
+    }).pipe(span);
+  };
 }

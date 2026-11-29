@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { writeSdk } from "../../src/loader/installed/links.ts";
 import { toolPath } from "../../src/tool.ts";
+import { run } from "../support/effect.ts";
 
 let office: string;
 
@@ -249,8 +250,8 @@ export const legacy = Package.legacy({
 });
 `;
 
-test("sync writes the SDK's own source beside the package links: types for editors, a runtime entry that throws", () => {
-  writeSdk(office);
+test("sync writes the SDK's own source beside the package links: types for editors, a runtime entry that throws", async () => {
+  await run(writeSdk(office));
   const written = join(office, "node_modules/@office/sdk");
   const files = readdirSync(written).sort();
 
@@ -266,8 +267,8 @@ test("sync writes the SDK's own source beside the package links: types for edito
   expect(loaded.stderr.toString()).toContain("@office/sdk was loaded from disk; the executable's SDK was not registered");
 });
 
-test("ctx.settings has each setting's type, with no annotation and no as const, in either API", () => {
-  writeSdk(office);
+test("ctx.settings has each setting's type, with no annotation and no as const, in either API", async () => {
+  await run(writeSdk(office));
   // An office installs effect for its editor and tsc, as the executable supplies it at run time.
   symlinkSync(toolPath("node_modules/effect"), join(office, "node_modules/effect"));
   copyFileSync(toolPath("template/office/tsconfig.json"), join(office, "tsconfig.json"));

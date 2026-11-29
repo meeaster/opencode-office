@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { failureOf, run } from "../../../support/effect.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -23,7 +24,7 @@ function write(path: string, content: string): void {
   writeFileSync(path, content);
 }
 
-test("a replacement is checked with each selected optional provider it can import, active or not, and not with one office.yaml leaves out", () => {
+test("a replacement is checked with each selected optional provider it can import, active or not, and not with one office.yaml leaves out", async () => {
   const office = join(dir, "office");
   const consumer = join(office, "packages/consumer");
   const shared = "  - name: shared\n    repo: https://example.com/shared.git\n    path: packages/shared\n    ref: main\n";
@@ -39,9 +40,9 @@ test("a replacement is checked with each selected optional provider it can impor
 
     if (item === undefined) throw new Error("no consumer");
 
-    return () => validateReplacement(loaded, item);
+    return validateReplacement(loaded, item);
   };
 
-  expect(candidate(shared)).toThrow("package shared: not synced yet; run office sync");
-  expect(candidate("")().entry.name).toBe("consumer");
+  expect((await failureOf(candidate(shared))).message).toBe("package shared: not synced yet; run office sync");
+  expect((await run(candidate(""))).entry.name).toBe("consumer");
 });

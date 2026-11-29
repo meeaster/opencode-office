@@ -1,6 +1,6 @@
 // A definition made with the Effect API, run by the loader through the call sites legacy ones use:
 // settings decoded with its Schema.Struct, registries of either API, and lifecycle functions,
-// commands and capabilities as Effects.
+// commands and capabilities as Effects, and a setup that builds one of its Effects and never runs it fails.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,6 +16,8 @@ import { loadOffice, OfficeError } from "../../../../src/office.ts";
 import { recordRequiredBuiltins } from "../../../support/test-builtin-record.ts";
 import { definitionText, effectDefinitionText } from "../../../support/test-package.ts";
 import { run, failureOf } from "../../../support/effect.ts";
+import { Effect, Schema } from "effect";
+import type { Called } from "../../../../src/loader/sources/manifest-schema.ts";
 
 let dir: string;
 
@@ -46,21 +48,21 @@ function select(packages: Record<string, string | undefined>) {
 
 /** The selection's definitions and settings, the required built-ins left out. */
 function inventory() {
-  return installedPackages(loadOffice(dir), new Set(requiredPackages));
+  return run(installedPackages(loadOffice(dir), new Set(requiredPackages)));
 }
 
 /** Every package set up, then every entry parsed against its registry. */
 async function gather() {
   const office = loadOffice(dir);
   const failures: string[] = [];
-  const setUp = await registerPackages(office, inventory(), (name, cause) => failures.push(`${name}: ${cause instanceof Error ? cause.message : String(cause)}`));
+  const setUp = await run(registerPackages(office, await inventory(), (name, cause) => failures.push(`${name}: ${cause instanceof Error ? cause.message : String(cause)}`)));
 
   return { failures, setUp, parsed: parseEntries(office, setUp) };
 }
 
 /** The one installed package's definition, read as the call sites see it. */
-function manifest() {
-  const [item] = inventory().installed;
+async function manifest() {
+  const [item] = (await inventory()).installed;
 
   if (!item) throw new Error("no package read");
 
@@ -75,13 +77,13 @@ const settings = `Schema.Struct({
   sources: Schema.Array(Schema.Struct({ repo: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 })`;
 
-test("settings decode with the definition's Schema.Struct: defaults applied, and an unknown key, a missing key and a nested issue each named in office.yaml", () => {
+test("settings decode with the definition's Schema.Struct: defaults applied, and an unknown key, a missing key and a nested issue each named in office.yaml", async () => {
   pkg("notes", effectDefinitionText(`{ settings: ${settings} }`));
   pkg("bare", effectDefinitionText("{}"));
   pkg("json", effectDefinitionText('{ settings: { type: "object" } }'));
   select({ notes: "{account: me}", bare: undefined });
 
-  const read = inventory();
+  const read = await inventory();
 
   expect(read.problems).toEqual([]);
   expect(read.installed.map(item => item.settings)).toEqual([{ port: 4566, account: "me", system: false, enabled: true, sources: [] }, {}]);
@@ -92,7 +94,7 @@ test("settings decode with the definition's Schema.Struct: defaults applied, and
   expect(["system", "enabled", "port", "absent"].map(name => defaultOffSetting(declared, name))).toEqual([true, false, false, false]);
 
   select({ notes: "{extra: 1, sources: [{repo: 1}]}", bare: "{x: 1}", json: undefined });
-  expect(inventory().invalidSettings.map(({ packages, message }) => `${packages}: ${message}`)).toEqual([
+  expect((await inventory()).invalidSettings.map(({ packages, message }) => `${packages}: ${message}`)).toEqual([
     "notes: packages.notes.settings.extra: the package declares no such setting; remove it from office.yaml",
     "notes: packages.notes.settings.account: is required; add it to office.yaml",
     "notes: packages.notes.settings.sources.0.repo: Expected string",
@@ -164,6 +166,69 @@ test("a setup's capabilities are Effects: registering a registry another package
   ]);
 });
 
+const hint = "each needs yield* to take effect";
+
+test("a setup that builds an add and never yields it fails its package, naming the registry and the entry; so does an integration's", async () => {
+  pkg("provider", effectDefinitionText("{ setup: ctx => ctx.registry(items) }", items));
+  pkg("forgot", effectDefinitionText('{ setup: Effect.fn("forgot.setup")(function* (ctx) { items.add(ctx, { name: "lost" }); yield* items.add(ctx, { name: "kept" }); }) }', items));
+  pkg("adapted", effectDefinitionText("{}"), { "@office/provider": "./adapter.ts" });
+  write("packages/adapted/adapter.ts", `import { Effect, Schema } from "effect";\nimport { Package, Registry } from "@office/sdk";\n${items}\nexport default Package.integration()({ setup: ctx => Effect.sync(() => { items.add(ctx, { name: "dropped" }); }) });\n`);
+  select({ provider: undefined, forgot: undefined, adapted: undefined });
+
+  const { failures, parsed } = await gather();
+
+  expect(failures).toEqual([
+    `forgot: its setup built Effects it never ran: add to provider.items (lost); ${hint}`,
+    `adapted: integration @office/provider (adapter.ts): its setup failed: it built Effects it never ran: add to provider.items (dropped); ${hint}`,
+  ]);
+  // A package whose setup failed adds nothing, even what it did yield.
+  expect(readEntries(parsed.entries, { id: "provider.items" })).toEqual([]);
+});
+
+test("every Effect a setup leaves unrun is named, in the order it was built", async () => {
+  pkg("provider", effectDefinitionText("{ setup: ctx => ctx.registry(items) }", items));
+  pkg("several", effectDefinitionText(`{ setup: ctx => Effect.sync(() => {
+    items.add(ctx, { name: "first" });
+    ctx.registry(Registry.define({ id: "several.own", schema: Schema.Struct({ name: Schema.String }) }));
+    ctx.providers.require("executor", "several's apps");
+    items.add(ctx, { step: 1 });
+  }) }`, items));
+  select({ provider: undefined, several: undefined });
+
+  expect((await gather()).failures).toEqual([`several: its setup built Effects it never ran: add to provider.items (first), registry several.own, providers.require executor, add to provider.items; ${hint}`]);
+});
+
+test("a setup that yields everything it builds, one built in a branch it didn't take, and a legacy setup's plain calls, all pass", async () => {
+  pkg("provider", effectDefinitionText("{ setup: ctx => ctx.registry(items) }", items));
+  pkg("careful", effectDefinitionText(`{
+    settings: Schema.Struct({ extra: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) }),
+    setup: Effect.fn("careful.setup")(function* (ctx) {
+      yield* ctx.registry(Registry.define({ id: "careful.own", schema: Schema.Struct({ name: Schema.String }) }));
+      if (ctx.providers.selected("executor")) yield* ctx.providers.require("executor", "careful's apps");
+      if (ctx.settings.extra) items.add(ctx, { name: "extra" });
+      yield* items.add(ctx, { name: "careful" });
+    }),
+  }`, items));
+  pkg("old", definitionText('{ setup(ctx) { items.add(ctx, { name: "old" }); } }', `import { Effect, Schema } from "effect";\n${items}`));
+  select({ provider: undefined, careful: undefined, old: undefined });
+
+  const { failures, parsed } = await gather();
+
+  expect(failures).toEqual([]);
+  expect(readEntries(parsed.entries, { id: "provider.items" }).map(({ value, owner }) => [owner, value])).toEqual([["careful", { name: "careful", step: 2 }], ["old", { name: "old", step: 2 }]]);
+});
+
+test("an add yielded twice ran, so it isn't reported; it adds its entry twice", async () => {
+  pkg("provider", effectDefinitionText("{ setup: ctx => ctx.registry(items) }", items));
+  pkg("twice", effectDefinitionText('{ setup: Effect.fn("twice.setup")(function* (ctx) { const add = items.add(ctx, { name: "again" }); yield* add; yield* add; }) }', items));
+  select({ provider: undefined, twice: undefined });
+
+  const { failures, setUp } = await gather();
+
+  expect(failures).toEqual([]);
+  expect(setUp.find(item => item.name === "twice")?.registered.additions).toEqual([{ id: "provider.items", value: { name: "again" } }, { id: "provider.items", value: { name: "again" } }]);
+});
+
 const lifecycle = `{
   settings: Schema.Struct({ label: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("plain"))) }),
   sync: Effect.fn("notes.sync")(function* ({ office, settings, exclude }) {
@@ -198,12 +263,15 @@ const lifecycle = `{
 }`;
 
 const office = { dir: "", name: "t", mode: "host" as const, launcher: "office" };
+
+/** A full sync's items as the loader gives them: each `run` a Called. */
+const Items = Schema.Array(Schema.Struct({ item: Schema.String, run: Schema.declare((value: unknown): value is (output: (line: string) => void) => Called => typeof value === "function") }));
 const entries = () => [];
 
 test("lifecycle functions run as Effects with the platform services, and each capability is an Effect around office's own", async () => {
   pkg("notes", effectDefinitionText(lifecycle));
   select({ notes: "{label: edited}" });
-  const { manifest: definition, settings: decoded } = manifest();
+  const { manifest: definition, settings: decoded } = await manifest();
   const inputs = { office: { ...office, dir }, entries, settings: decoded };
   const excluded: string[] = [];
   const timers = { set: () => ["set tick"], clear: () => ["cleared"], status: () => [] };
@@ -223,27 +291,27 @@ test("lifecycle functions run as Effects with the platform services, and each ca
   expect(await run(packageLines("notes", "down", () => definition.down?.({ office: inputs.office, settings: decoded, host: { timers } })))).toEqual({ ok: true, lines: ["package notes: cleared"] });
 
   // Executor's error status reaches the package on its typed error.
-  expect(await definition.check?.({ ...inputs, host: { timers }, executor })).toEqual([{ level: "warning", message: "0 timers; Executor answered 404" }]);
-  expect(await definition.session?.({ office: inputs.office, settings: decoded })).toBe("notes labelled edited");
+  expect(await run(definition.check?.({ ...inputs, host: { timers }, executor }) ?? Effect.void)).toEqual([{ level: "warning", message: "0 timers; Executor answered 404" }]);
+  expect(await run(definition.session?.({ office: inputs.office, settings: decoded }) ?? Effect.void)).toBe("notes labelled edited");
 
   const output: string[] = [];
-  const items = await definition.fullSync?.({ office: inputs.office, settings: decoded, verbose: true }) ?? [];
+  const items = Schema.decodeUnknownSync(Items)(await run(definition.fullSync?.({ office: inputs.office, settings: decoded, verbose: true }) ?? Effect.succeed([])));
 
   expect(items.map(item => item.item)).toEqual(["notes/one", "notes/two"]);
-  expect(await items[0].run(line => output.push(line))).toEqual({ ok: true, summary: "done" });
+  expect(await run(items[0].run(line => output.push(line)))).toEqual({ ok: true, summary: "done" });
   expect(output).toEqual(["verbose true"]);
-  await expect(items[1].run(() => {})).rejects.toThrow("item failed");
+  expect((await failureOf(items[1].run(() => {}))).message).toBe("item failed");
 });
 
 test("a function that returns something other than an Effect fails naming that, and an Effect needing a service office doesn't provide fails naming the service", async () => {
-  pkg("notes", effectDefinitionText('{ sync: () => ["not an Effect"], up: () => Effect.flatMap(Terminal.Terminal.asEffect(), () => Effect.succeed([])) }', 'import { Terminal } from "effect";'));
+  pkg("notes", effectDefinitionText('{ sync: () => ["not an Effect"], up: () => Effect.gen(function* () { yield* Terminal.Terminal; return []; }) }', 'import { Terminal } from "effect";'));
   select({ notes: undefined });
-  const { manifest: definition } = manifest();
+  const { manifest: definition } = await manifest();
   const inputs = { office: { ...office, dir }, entries, settings: {}, updateExcluded: () => [] };
   const timers = { set: () => [], clear: () => [], status: () => [] };
 
   expect(await run(packageLines("notes", "sync", () => definition.sync?.({ ...inputs, exclude: () => {} })))).toEqual({ ok: false, problem: "package notes: its sync failed: it returned something other than an Effect" });
-  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers } })))).toEqual({ ok: false, problem: expect.stringContaining("Terminal") });
+  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers } })))).toEqual({ ok: false, problem: "package notes: its up failed: Service not found: effect/Terminal" });
 });
 
 test("a command's result and run are Effects: a typed failure, or any failure with a message, fails the command with that message; replaceSetting gives the settings as they now read", async () => {
@@ -280,7 +348,7 @@ test("a command's result and run are Effects: a typed failure, or any failure wi
   expect(readFileSync(join(dir, "office.yaml"), "utf8")).toContain("settings: {label: second}");
 
   select({ notes: "{sources: [a, b]}" });
-  const { manifest: definition, settings: decoded } = manifest();
+  const { manifest: definition, settings: decoded } = await manifest();
 
-  expect(await definition.commands["notes list"].result?.({ office: { ...office, dir }, entries, settings: decoded, args: [], replaceSetting: () => decoded, updateExcluded: () => [] })).toBe("a\nb");
+  expect(await run(definition.commands["notes list"].result?.({ office: { ...office, dir }, entries, settings: decoded, args: [], replaceSetting: () => decoded, updateExcluded: () => [] }) ?? Effect.void)).toBe("a\nb");
 });

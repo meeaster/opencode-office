@@ -2,7 +2,6 @@ import { Effect } from "effect";
 
 import { listSpawned, planSweep, sweepIsEmpty } from "../../features/compose/package-spawns.ts";
 import { appliedServices, appliedSpawns, parseCompose } from "../../features/compose/services.ts";
-import { plain } from "../../lib/plain.ts";
 import type { Office } from "../../office.ts";
 import { compose } from "../compose.ts";
 import { anyFailure, type Report } from "./context.ts";
@@ -17,19 +16,19 @@ export const servicesRunning = Effect.fn("check.servicesRunning")(function* (off
  * spawns label remain, which office down removes. Its volumes are expected to stay.
  */
 export const spawnChecks = Effect.fn("check.spawnChecks")(function* (office: Office, report: Report) {
-  const labels = yield* plain(() => appliedSpawns(office));
+  const labels = yield* appliedSpawns(office);
 
   if (labels.size === 0) return;
 
   const running = yield* anyFailure(servicesRunning(office)).pipe(Effect.orElseSucceed((): string[] => []));
-  const applied = yield* plain(() => appliedServices(office));
+  const applied = yield* appliedServices(office);
 
   for (const [name, label] of labels) {
     const read = parseCompose(applied.get(name) ?? "");
 
     if (read.ok && Object.keys(read.value.services).some((service) => running.includes(service))) continue;
 
-    const { found, errors } = yield* plain(() => listSpawned([label]));
+    const { found, errors } = yield* listSpawned([label]);
     const sweep = planSweep([label], found);
     const left = [...(sweep.containers.length > 0 ? [`containers ${sweep.containers.join(", ")}`] : []), ...(sweep.networks.length > 0 ? [`networks ${sweep.networks.join(", ")}`] : [])];
 

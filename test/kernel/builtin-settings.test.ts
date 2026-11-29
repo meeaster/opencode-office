@@ -12,16 +12,17 @@ import { schemaSettings } from "../../src/loader/definitions/settings.ts";
 import { defaultOffSetting } from "../../src/loader/sources/manifest-schema.ts";
 import type { SettingValue } from "../../src/schema.ts";
 import { toolPath } from "../../src/tool.ts";
+import { run } from "../support/effect.ts";
 
 const office = mkdtempSync(join(tmpdir(), "office-builtin-settings-"));
 
 afterAll(() => rmSync(office, { recursive: true, force: true }));
 
 /** The checkout's copy of built-in `name`, read with `settings` from office.yaml. */
-function read(name: string, settings: Record<string, SettingValue>): InstalledPackage {
+async function read(name: string, settings: Record<string, SettingValue>): Promise<InstalledPackage> {
   writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   const item = { entry: { name, settings, source: undefined }, kind: "local" as const, dir: toolPath(`packages/${name}`) };
-  const result = installedDefinition(loadOffice(office), item);
+  const result = await run(installedDefinition(loadOffice(office), item));
 
   if (!result.ok) throw new Error(result.errors.join("\n"));
   const { manifest, integrations, file } = result.value;
@@ -34,29 +35,29 @@ function read(name: string, settings: Record<string, SettingValue>): InstalledPa
 
 async function additions(item: InstalledPackage) {
   const inventory: InstalledPackages = { installed: [item], selected: new Set([item.entry.name]), unread: new Set(), problems: [], invalidSettings: [], definitions: new Map() };
-  const [setUp] = await registerPackages({ dir: office }, inventory, (_name, cause) => { throw cause; });
+  const [setUp] = await run(registerPackages({ dir: office }, inventory, (_name, cause) => { throw cause; }));
 
   return setUp.registered.additions;
 }
 
 test("aws-emulator: ports, a storage mode and no source reference", async () => {
-  const item = read("aws-emulator", { port: 4600, ui_port: 4501, storage: "persistent", source_reference: false });
+  const item = await read("aws-emulator", { port: 4600, ui_port: 4501, storage: "persistent", source_reference: false });
 
   expect(item.settings).toEqual({ port: 4600, ui_port: 4501, storage: "persistent", source_reference: false });
-  expect(read("aws-emulator", {}).settings).toEqual({ port: 4566, ui_port: 4500, storage: "memory", source_reference: true });
+  expect((await read("aws-emulator", {})).settings).toEqual({ port: 4566, ui_port: 4500, storage: "memory", source_reference: true });
   // Turned off, it adds no reference; on by default, it adds Floci's.
   const added = async (pkg: InstalledPackage) => (await additions(pkg)).flatMap(row => row.id === "opencode.plugins" ? [] : [row.value]);
   const named = (name: string) => expect.objectContaining({ name });
 
   expect(await added(item)).toEqual([named("aws-cli")]);
-  expect(await added(read("aws-emulator", {}))).toEqual([named("aws-cli"), named("floci")]);
+  expect(await added(await read("aws-emulator", {}))).toEqual([named("aws-cli"), named("floci")]);
 });
 
 test("browser: tool profiles, Browse off and system Chrome on; its recipe's setting defaults to off", async () => {
-  const item = read("browser", { agent_browser_tools: "core,network,debug", browse: false, system_chrome: true, deadbolt: true });
+  const item = await read("browser", { agent_browser_tools: "core,network,debug", browse: false, system_chrome: true, deadbolt: true });
 
   expect(item.settings).toEqual({ agent_browser_tools: "core,network,debug", browse: false, system_chrome: true, deadbolt: true });
-  expect(read("browser", {}).settings).toEqual({ agent_browser_tools: "core", browse: true, system_chrome: false, deadbolt: false });
+  expect((await read("browser", {})).settings).toEqual({ agent_browser_tools: "core", browse: true, system_chrome: false, deadbolt: false });
   expect(defaultOffSetting(item.manifest.settings, "system_chrome")).toBe(true);
   const added = await additions(item);
 
@@ -65,37 +66,37 @@ test("browser: tool profiles, Browse off and system Chrome on; its recipe's sett
   // Projection reads claims without changing the definition.
 });
 
-test("office: more ignored skill folders, and the Claude app's synced skills loaded", () => {
-  expect(read("office", { ignore_skill_folders: ["~/.agents/skills/unwanted"], ignore_claude_synced_skills: false }).settings).toEqual({ ignore_skill_folders: ["~/.agents/skills/unwanted"], ignore_claude_synced_skills: false });
-  expect(read("office", {}).settings).toEqual({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
+test("office: more ignored skill folders, and the Claude app's synced skills loaded", async () => {
+  expect((await read("office", { ignore_skill_folders: ["~/.agents/skills/unwanted"], ignore_claude_synced_skills: false })).settings).toEqual({ ignore_skill_folders: ["~/.agents/skills/unwanted"], ignore_claude_synced_skills: false });
+  expect((await read("office", {})).settings).toEqual({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
 });
 
-test("design: a port, an address and the Executor app with OAuth off", () => {
-  expect(read("design", { port: 41462, url: "https://doop.example.ts.net", executor_app: true, oauth: false }).settings).toEqual({ port: 41462, url: "https://doop.example.ts.net", executor_app: true, oauth: false });
-  expect(read("design", {}).settings).toEqual({ port: 41441, url: "", executor_app: false, oauth: true });
+test("design: a port, an address and the Executor app with OAuth off", async () => {
+  expect((await read("design", { port: 41462, url: "https://doop.example.ts.net", executor_app: true, oauth: false })).settings).toEqual({ port: 41462, url: "https://doop.example.ts.net", executor_app: true, oauth: false });
+  expect((await read("design", {})).settings).toEqual({ port: 41441, url: "", executor_app: false, oauth: true });
 });
 
-test("artifact-share: the site's address is required; a title and theme replace the defaults", () => {
-  expect(read("artifact-share", { url: "https://owner.github.io/site", title: "Notes", theme: "dracula" }).settings).toEqual({ url: "https://owner.github.io/site", title: "Notes", theme: "dracula" });
-  expect(read("artifact-share", { url: "https://owner.github.io/site" }).settings).toEqual({ url: "https://owner.github.io/site", title: "Artifacts", theme: "paper" });
-  expect(() => read("artifact-share", {})).toThrow("packages.artifact-share.settings.url: is required");
+test("artifact-share: the site's address is required; a title and theme replace the defaults", async () => {
+  expect((await read("artifact-share", { url: "https://owner.github.io/site", title: "Notes", theme: "dracula" })).settings).toEqual({ url: "https://owner.github.io/site", title: "Notes", theme: "dracula" });
+  expect((await read("artifact-share", { url: "https://owner.github.io/site" })).settings).toEqual({ url: "https://owner.github.io/site", title: "Artifacts", theme: "paper" });
+  await expect(read("artifact-share", {})).rejects.toThrow("packages.artifact-share.settings.url: is required");
 });
 
-test("knowledge, references, tools and mise-integration accept no settings", () => {
+test("knowledge, references, tools and mise-integration accept no settings", async () => {
   for (const name of ["knowledge", "references", "tools", "mise-integration"]) {
-    expect(read(name, {}).settings).toEqual({});
-    expect(() => read(name, { extra: true })).toThrow(`packages.${name}.settings.extra: the package declares no such setting`);
+    expect((await read(name, {})).settings).toEqual({});
+    await expect(read(name, { extra: true })).rejects.toThrow(`packages.${name}.settings.extra: the package declares no such setting`);
   }
 });
 
-test("cron: the office's own jobs and overrides of packages' jobs; a wrong shape is refused by the schema", () => {
+test("cron: the office's own jobs and overrides of packages' jobs; a wrong shape is refused by the schema", async () => {
   const settings = {
     jobs: { heartbeat: { schedule: "@hourly", script: "scripts/heartbeat.sh" } },
     overrides: { "package.office.upgrade-tools": { enabled: false }, "package.office.update-references": { schedule: "0 5 * * *" } },
   };
 
-  expect(read("cron", settings).settings).toEqual(settings);
-  expect(read("cron", {}).settings).toEqual({});
+  expect((await read("cron", settings)).settings).toEqual(settings);
+  expect((await read("cron", {})).settings).toEqual({});
 
   for (const [wrong, message] of [
     [{ jobs: { heartbeat: { schedule: "@hourly" } } }, "packages.cron.settings.jobs.heartbeat.script: is required"],
@@ -107,6 +108,6 @@ test("cron: the office's own jobs and overrides of packages' jobs; a wrong shape
     [{ overrides: { "package.office.upgrade-tools": { enabled: "no" } } }, "packages.cron.settings.overrides.package.office.upgrade-tools.enabled: Expected boolean"],
     [{ heartbeat: {} }, "packages.cron.settings.heartbeat: the package declares no such setting"],
   ] as const) {
-    expect(() => read("cron", wrong)).toThrow(message);
+    await expect(read("cron", wrong)).rejects.toThrow(message);
   }
 });

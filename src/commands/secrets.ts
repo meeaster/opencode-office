@@ -13,7 +13,7 @@ const get = Command.make(
   ({ name, key }) => inReader(Effect.gen(function* () {
     const office = yield* commandOffice;
 
-    yield* write(yield* plain(() => packageSecret(office, name, key)));
+    yield* write(yield* packageSecret(office, name, key));
   })),
 ).pipe(Command.withDescription("write one declared, generated package secret to stdout"));
 

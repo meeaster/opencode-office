@@ -3,7 +3,8 @@
 // how it reads what `sync`, `up` and `down` return.
 import { Effect, Result, Schema, Stream } from "effect";
 
-import type { OfficeInfo } from "../sdk/index.ts";
+import type { OfficeInfo, PackageServices } from "../sdk/index.ts";
+import type { Called } from "./loader/sources/manifest-schema.ts";
 import type { Host, SyncInputs, UpInputs } from "../sdk/legacy.ts";
 import { executorAccess } from "./features/executor/executor.ts";
 import { updateExcludedOrThrow } from "./exclude-plumbing.ts";
@@ -48,8 +49,9 @@ function failed(name: string, phase: Phase, error: unknown): PackageLines {
  * Calls package `name`'s `phase` function: its lines, each under the package's name, or the
  * problem naming the package when it threw or returned something other than lines.
  */
-export const packageLines = Effect.fn("lifecycleInputs.packageLines")(function* (name: string, phase: Phase, call: () => readonly string[] | void | Promise<readonly string[] | void>) {
-  const returned = yield* Effect.result(Effect.tryPromise({ try: async () => await call(), catch: error => error }));
+export const packageLines = Effect.fn("lifecycleInputs.packageLines")(function* (name: string, phase: Phase, call: () => Called | undefined) {
+  // Building the function's inputs is part of calling it, so a throw there is its failure too.
+  const returned = yield* Effect.result(Effect.suspend(() => call() ?? Effect.void).pipe(Effect.catchDefect(defect => Effect.fail(defect))));
 
   if (Result.isFailure(returned)) return failed(name, phase, returned.failure);
 
@@ -77,6 +79,6 @@ const runHook = Effect.fnUntraced(function* (office: Office, gathered: Pick<Gath
 });
 
 /** Each package's `sync` or `up`, in load order, one at a time as the stream is pulled: a consumer that fails on a problem stops the rest. */
-export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: HookRun): Stream.Stream<PackageLines> {
+export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: HookRun): Stream.Stream<PackageLines, never, PackageServices> {
   return Stream.fromIterable(gathered.packages.filter(({ manifest }) => manifest[run.phase] !== undefined)).pipe(Stream.mapEffect(item => runHook(office, gathered, run, item)));
 }

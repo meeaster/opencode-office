@@ -61,9 +61,9 @@ test("the machine's platform comes from os-release and the kernel, unless the va
 });
 
 test("a recipe applies only when office.yaml explicitly enables its setting and rejects an implicit true default", async () => {
-  const read = () => {
+  const read = async () => {
     const loaded = loadOffice(office);
-    const inventory = installedPackages(loaded, new Set(requiredPackages));
+    const inventory = await runEffect(installedPackages(loaded, new Set(requiredPackages)));
     const item = inventory.installed.find(candidate => candidate.entry.name === "demo");
 
     if (!item) throw new Error(inventory.problems.map(problem => problem.message).join("\n"));
@@ -76,10 +76,12 @@ test("a recipe applies only when office.yaml explicitly enables its setting and 
   const rows = [{ id: mise.recipes.id, value: recipe() }];
   const problem = "packages.demo.settings.system: resolves to true though office.yaml doesn't set it; the setting of a system setup must default to off, so an office opts in";
 
-  expect(() => project(read().item, rows)).toThrow(`system recipe demo: ${problem}`);
+  const { item: first } = await read();
+
+  expect(() => project(first, rows)).toThrow(`system recipe demo: ${problem}`);
 
   mode(on);
-  const { loaded, item } = read();
+  const { loaded, item } = await read();
   const projected = { ...item, ...project(item, rows) };
   expect(await runEffect(systemApplies(loaded, projected))).toBe(true);
   projected.entry = { ...projected.entry, settings: { system: "true" } };

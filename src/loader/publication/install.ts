@@ -28,19 +28,17 @@ export const checkDestinations = Effect.fn("publication.checkDestinations")(func
   const fs = yield* FileSystem.FileSystem;
   const root = installedRoot(dir);
 
-  yield* plain(() => {
-    checkInstalled(dir);
-    checkPath(join(root, "tmp"), "folder");
-    checkPath(join(root, "resolved/checkout-leases"), "folder");
-    checkPath(join(dir, "office.yaml"), "file");
-    checkPath(join(dir, lockFile), "file");
-  });
+  yield* checkInstalled(dir);
+  yield* checkPath(join(root, "tmp"), "folder");
+  yield* checkPath(join(root, "resolved/checkout-leases"), "folder");
+  yield* checkPath(join(dir, "office.yaml"), "file");
+  yield* checkPath(join(dir, lockFile), "file");
 
   for (const child of ["packages", "withdrawals"]) {
     const parent = join(root, child);
 
-    if (yield* plain(() => checkPath(parent, "folder"))) {
-      for (const name of yield* fs.readDirectory(parent)) yield* plain(() => checkPath(join(parent, name), "folder"));
+    if (yield* checkPath(parent, "folder")) {
+      for (const name of yield* fs.readDirectory(parent)) yield* checkPath(join(parent, name), "folder");
     }
   }
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
@@ -110,7 +108,7 @@ export const installPackages = Effect.fn("publication.installPackages")(function
     if (!before.ok) return yield* before.error;
     const key = packageSectionKey(before.value);
 
-    if (utf8.decode(yield* fs.readFile(yaml)) !== original || !now.packages.ok || packageSectionKey(now.packages.value) !== key || (yield* plain(() => installedSelection(dir))) !== prior) {
+    if (utf8.decode(yield* fs.readFile(yaml)) !== original || !now.packages.ok || packageSectionKey(now.packages.value) !== key || (yield* installedSelection(dir)) !== prior) {
       return yield* new OfficeError(`package publication superseded; retry with the current office.yaml and ${lockFile}`);
     }
 
@@ -150,7 +148,7 @@ export const installPackages = Effect.fn("publication.installPackages")(function
     for (const [source, target, type] of layout) {
       const destination = join(root, target);
 
-      if (type === "folder" && (yield* plain(() => checkPath(destination, type)))) {
+      if (type === "folder" && (yield* checkPath(destination, type))) {
         const aside = join(retired, "layout", target);
 
         yield* fs.makeDirectory(dirname(aside), { recursive: true });
@@ -160,7 +158,11 @@ export const installPackages = Effect.fn("publication.installPackages")(function
       yield* fs.rename(join(folder, source), destination);
     }
 
-    if (updated !== original) yield* plain(() => atomicWrite(yaml, updated, checkPath(yaml, "file")?.mode));
+    if (updated !== original) {
+      const mode = (yield* checkPath(yaml, "file"))?.mode;
+
+      yield* plain(() => atomicWrite(yaml, updated, mode));
+    }
 
     if (pinsChanged || editTools) yield* plain(() => editLock(dir, sections => {
       sections.packages = packages;

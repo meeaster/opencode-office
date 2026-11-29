@@ -33,11 +33,11 @@ function write(path: string, content: string): void {
 }
 
 /** The office's package named `name`, read with its settings. */
-function read(office: string, name: string) {
+async function read(office: string, name: string) {
   const loaded = loadOffice(office);
   // The fixtures exercise one package; the required packages aren't part of this inventory.
   const skip = new Set(requiredPackages.filter(required => required !== name));
-  const inventory = installedPackages(loaded, skip);
+  const inventory = await run(installedPackages(loaded, skip));
   const item = inventory.installed.find(candidate => candidate.entry.name === name);
 
   if (item) return { loaded, result: { ok: true as const, value: item } };
@@ -82,12 +82,12 @@ test("an install ignores the source office's records, an update by full commit S
     const current = loadOffice(office);
     const [item] = resolvePackages(current, "demo").packages;
 
-    return (await materializePackage(current, item, join(office, ".office/packages"))).changes;
+    return (await run(materializePackage(current, item, join(office, ".office/packages")))).changes;
   };
 
   expect(await materialize()).toEqual([`installed .office/packages/demo from ${repo} at ${first}`]);
 
-  const installed = read(office, "demo").result;
+  const installed = (await read(office, "demo")).result;
 
   if (!installed.ok) throw new Error(installed.errors.join("\n"));
 
@@ -102,7 +102,7 @@ test("an install ignores the source office's records, an update by full commit S
   expect(await materialize()).toEqual([`updated .office/packages/demo from ${repo} pkgs/demo at ${first.slice(0, 12)} (ref ${first}) to ${second} (${second})`]);
   expect(readFileSync(script, "utf8")).toBe("echo two\n");
 
-  const updated = read(office, "demo");
+  const updated = await read(office, "demo");
 
   if (!updated.result.ok) throw new Error(updated.result.errors.join("\n"));
 });
@@ -332,10 +332,10 @@ test("the required office package ignores the Claude app's synced skills unless 
   expect(readAppliedSettings(office, "office")).toEqual({ ignore_claude_synced_skills: false, ignore_skill_folders: ["~/other/skills"] });
 
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    settings:\n      ignore_skill_folders: ~/.claude/skills/synced\n");
-  expect(read(office, "office").result).toMatchObject({ ok: false, errors: ["packages.office.settings.ignore_skill_folders: Expected array"] });
+  expect((await read(office, "office")).result).toMatchObject({ ok: false, errors: ["packages.office.settings.ignore_skill_folders: Expected array"] });
 
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    settings:\n      ignored: []\n");
-  expect(read(office, "office").result).toMatchObject({ ok: false, errors: ["packages.office.settings.ignored: the package declares no such setting; remove it from office.yaml"] });
+  expect((await read(office, "office")).result).toMatchObject({ ok: false, errors: ["packages.office.settings.ignored: the package declares no such setting; remove it from office.yaml"] });
 
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    repo: https://example.com/fork.git\n    path: packages/office\n    ref: main\n");
   expect(() => loadOffice(office)).toThrow("the required office package is built in: its entry can only configure settings");
