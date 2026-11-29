@@ -1,10 +1,12 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parse } from "yaml";
+import { Schema } from "effect";
 import * as v from "valibot";
 import { failure, isFailure, type Change } from "../../lib/change.ts";
 import { loadOffice, type Office, OfficeError } from "../../office.ts";
-import { officeSchema } from "../../schema.ts";
+import { OfficeConfig } from "../../schema.ts";
+import { decodeOptions } from "../../parse.ts";
 import type { PackageLock } from "../../lock-schema.ts";
 import { packageDeliveryDir } from "../../bound-paths.ts";
 import { lockFile, lockSections, packageLockChanges, readLockSection, readLockText } from "../../versions.ts";
@@ -46,7 +48,7 @@ export async function publishPackages(office: Office, exclude: boolean, update?:
     folder = mkdtempSync(join(previous, "tmp/package-stage-"));
     const transaction = { dir: office.dir, folder, original, lock, installed: installedSelection(office.dir) };
     const yaml = update ? update.yaml(transaction.original) : transaction.original;
-    const desired = loadOffice(office.dir, v.parse(officeSchema, parse(yaml, { stringKeys: true })));
+    const desired = loadOffice(office.dir, Schema.decodeUnknownSync(OfficeConfig, decodeOptions)(parse(yaml, { stringKeys: true })));
 
     if (!Bun.deepEquals(desired, office)) throw new OfficeError("office.yaml changed while resolving packages; retry");
     const locked = reserved.value;

@@ -316,7 +316,7 @@ test("a recipe applies only when office.yaml explicitly enables its setting and 
   const { loaded, item } = read();
   const projected = { ...item, ...project(item, rows) };
   expect(systemApplies(loaded, projected)).toBe(true);
-  projected.entry.settings = { system: "true" };
+  projected.entry = { ...projected.entry, settings: { system: "true" } };
   expect(systemApplies(loaded, projected)).toBe(false);
 });
 

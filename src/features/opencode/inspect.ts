@@ -4,7 +4,7 @@ import { configFile, installedPanelNames, isRegistered, locate, panelDir, readPa
 import { findOffice, loadOffice, OfficeError, readOfficeFields, type Office } from "../../office.ts";
 import { requiredPackages, resolvePackages } from "../../loader/sources/selection.ts";
 import { separateFolders } from "../../layout.ts";
-import { officeSchema } from "../../schema.ts";
+import { OfficeConfig } from "../../schema.ts";
 import { cloneTarget, declarationBinding, pluginClones, pluginProblem } from "./delivery.ts";
 import { configSources, conventionSources, projectDirectories, type Source } from "./native.ts";
 import { readDeclarations } from "./declarations.ts";
@@ -194,7 +194,7 @@ export function inspect(folder: string, officeDir: string | undefined) {
   try {
     // YAML warnings can quote an entire source line to stderr even when parsing succeeds.
     if (!statSync(join(root, "office.yaml")).isFile()) throw new Error();
-    office = loadOffice(root, readOfficeFields(root, officeSchema, "error"));
+    office = loadOffice(root, readOfficeFields(root, OfficeConfig, "error"));
   } catch {
     throw new OfficeError("cannot inspect: office.yaml is unreadable or invalid");
   }

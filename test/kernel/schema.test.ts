@@ -1,14 +1,13 @@
 import { expect, test } from "bun:test";
 
-import * as v from "valibot";
 import { parse } from "yaml";
 
-import { check } from "../../src/parse.ts";
-import { officeSchema, pinnedTools, type ResolvedTools, resolveTools } from "../../src/schema.ts";
+import { decode } from "../../src/parse.ts";
+import { OfficeConfig, pinnedTools, type ResolvedTools, resolveTools } from "../../src/schema.ts";
 
 /** The schema's errors for an office.yaml named t with `rest` after its name. */
 function errors(rest: string): string[] {
-  const result = check(v.safeParse(officeSchema, parse(`name: t\n${rest}`)));
+  const result = decode(OfficeConfig, parse(`name: t\n${rest}`));
 
   return result.ok ? [] : result.errors;
 }
@@ -39,7 +38,7 @@ test("server commands and encrypted secrets need managed host mode", () => {
 
 /** The resolved tools of an office.yaml named t with `rest` after its name. */
 function tools(rest: string) {
-  const result = check(v.safeParse(officeSchema, parse(`name: t\n${rest}`)));
+  const result = decode(OfficeConfig, parse(`name: t\n${rest}`));
 
   if (!result.ok) throw new Error(result.errors.join("\n"));
 
@@ -66,6 +65,28 @@ test("unknown keys in office.yaml are refused", () => {
   expect(errors("cron:\n  heartbeat: { schedule: '@hourly', script: heartbeat.sh }\n")).toEqual(["cron: must be a mapping of name, state, opencode, executor, git, secrets, minimum_release_age, tools, references, plugins and packages"]);
 
   expect(errors("packages:\n  - name: office\n    cron: { upgrade-tools: { enabled: false } }\n")).toEqual(["packages[0].cron: must be a mapping of the fields this schema knows"]);
+});
+
+test("empty lists and settings read as empty, a package from a repository carries its source, and each entry's problems are named", () => {
+  const result = decode(OfficeConfig, parse("name: t\nreferences:\nplugins: ~\npackages:\n  - name: demo\n    settings:\n  - name: notes\n    repo: https://example.com/acme/packages.git\n    path: notes\n    ref: v1\n    track: v1.*\n    minimum_release_age: 1d\n"));
+
+  expect(result.ok && result.value).toEqual({
+    name: "t",
+    opencode: "container",
+    references: [],
+    plugins: [],
+    packages: [
+      { name: "demo", settings: {}, source: undefined },
+      { name: "notes", settings: {}, source: { repo: "https://example.com/acme/packages.git", path: "notes", ref: "v1", track: "v1.*" }, minimumReleaseAge: "1d" },
+    ],
+  });
+
+  // One entry's wrong type doesn't hide another entry's failed rule.
+  expect(errors("packages:\n  - name: demo\n    repo: https://example.com/acme/packages.git\n  - name: other\n    settings: 3\n")).toEqual([
+    "packages[0]: needs repo, path and ref together, or none of them for a built-in package or one in packages/<name>/",
+    "packages[1].settings: must map setting names to values",
+  ]);
+  expect(errors("packages:\n  - name: demo\n  - name: demo\n")).toEqual(["packages: lists a name twice"]);
 });
 
 test("tools defaults to a three-day age for everything, and a runtime without its own inherits the office's", () => {

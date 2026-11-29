@@ -3,18 +3,17 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import * as v from "valibot";
 import { parse } from "yaml";
 
-import { check } from "../../../src/parse.ts";
-import { officeSchema, resolveTools } from "../../../src/schema.ts";
+import { decode } from "../../../src/parse.ts";
+import { OfficeConfig, resolveTools } from "../../../src/schema.ts";
 import { ageFor, setVersions } from "../../../src/commands/upgrade.ts";
 import { loadOffice } from "../../../src/office.ts";
 import { toolPath } from "../../../src/tool.ts";
 
 /** The runtimes' versions an office.yaml asks for, read back through the schema. */
 function versionsOf(text: string) {
-  const result = check(v.safeParse(officeSchema, parse(text)));
+  const result = decode(OfficeConfig, parse(text));
 
   if (!result.ok) throw new Error(result.errors.join("\n"));
 
