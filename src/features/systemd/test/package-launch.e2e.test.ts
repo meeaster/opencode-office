@@ -162,12 +162,12 @@ esac
     expect(readFileSync(join(env.OFFICE_MACHINE_DIR, "env.sh"), "utf8")).toContain("export FROM_CLAIM='ancestor'");
     expect(observe()).toBe("none:0/0:manager-profile");
 
-    // Without its name and office, the form is refused with its usage.
+    // Without its name, the form is refused with the parser's message.
     const bare = run("env", "host-service");
 
     expect(bare.exitCode).toBe(1);
     expect(bare.stdout.toString()).toBe("");
-    expect(bare.stderr.toString()).toContain("usage: office env host-service <name> --office <absolute-dir>");
+    expect(bare.stderr.toString()).toContain("office: Missing required argument: name");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

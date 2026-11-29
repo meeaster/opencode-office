@@ -2,11 +2,16 @@
 // knowledge and browser packages, as a git repository on branch main. Its office.yaml starts at the tool's
 // versions, which office.lock pins.
 import { changeText, isFailure } from "../lib/change.ts";
+import { Console, Effect, Option } from "effect";
+import { Argument, Command, Flag } from "effect/cli";
 import { existsSync, readdirSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 
 import { git } from "../git.ts";
 import { installHook } from "../features/machine/hook.ts";
+import { installedTool } from "../features/tools/host-tools.ts";
+import { plainPromise } from "../lib/plain.ts";
+import { OfficeFlag } from "./invocation.ts";
 import { loadOffice, OfficeError } from "../office.ts";
 import { defaultPins, writeLock } from "../versions.ts";
 import { copyTemplate, sync } from "./sync.ts";
@@ -42,7 +47,12 @@ export async function init(target: string, name: string | undefined) {
   // main whatever git's default branch is on this machine.
   if (!existsSync(resolve(dir, ".git"))) git(["init", "--quiet", "--initial-branch=main", dir]);
 
-  if (failures.length) throw new OfficeError(`${failures.join("\n")}\nInitial sync failed in ${dir}; fix the failures and run office sync.`);
+  if (failures.length) {
+    // The first sync's tools install through mise, which setup installs on a host that has none.
+    const setup = installedTool("mise") === undefined ? ` This host has no mise yet: office setup in ${dir} installs it with the office's tools (unattended: office setup --install-deps) and syncs.` : "";
+
+    throw new OfficeError(`${failures.join("\n")}\nInitial sync failed in ${dir}; fix the failures and run office sync.${setup}`);
+  }
 
   // The gitleaks hook guards the first commit too, when this machine already has the office's
   // pre-commit; otherwise office setup installs both.
@@ -50,3 +60,23 @@ export async function init(target: string, name: string | undefined) {
 
   return { dir, changes: hook === undefined ? changes.map(changeText) : [...changes.map(changeText), hook] };
 }
+
+export const initCommand = Command.make(
+  "init",
+  {
+    dir: Argument.Directory("dir").pipe(Argument.withDescription("the new office's folder: missing or empty")),
+    name: Flag.String("name").pipe(Flag.withMetavar("name"), Flag.withDescription("the office's name; the folder's name by default"), Flag.optional),
+  },
+  ({ dir, name }) => Effect.gen(function* () {
+    const { dir: created, changes } = yield* plainPromise(() => init(dir, Option.getOrUndefined(name)));
+
+    for (const line of changes) yield* Console.log(line);
+
+    yield* Console.log(`created the office in ${created}`);
+    yield* Console.log(nextSteps(created));
+  }),
+).pipe(
+  Command.withDescription("create an office from the template"),
+  // Accepted, as every command but update accepts it, though init acts on no existing office.
+  Command.withGlobalFlags([OfficeFlag]),
+);

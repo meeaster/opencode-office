@@ -1,9 +1,16 @@
 import { OfficeError } from "./office.ts";
 import type { PackageManifest } from "./loader/sources/manifest-schema.ts";
 
-// The core CLI owns these command families, including its non-public entrypoints. It matches its
-// own commands by exact shape, so a package name under one of these words would otherwise run.
-const reserved = new Set("help version init setup executor secrets settings sync packages check refresh instructions context up down pin pair gui bump upgrade-tools update env host-agent-cli-update".split(" "));
+/**
+ * The first words of the CLI's own commands (src/cli.ts declares them; a test keeps the two equal),
+ * with help and version: no package command starts with one.
+ */
+export const reservedWords: readonly string[] = ["help", "version", "init", "setup", "executor", "secrets", "settings", "sync", "packages", "check", "refresh", "instructions", "context", "up", "down", "pin", "pair", "gui", "bump", "upgrade-tools", "update", "env", "host-agent-cli-update"];
+
+/** The CLI's commands under a first word packages may use too: packages can name others under it. */
+export const reservedSubcommands: readonly (readonly [string, string])[] = [["opencode", "inspect"], ["tools", "postinstall"]];
+
+const reserved = new Set(reservedWords);
 
 /** A command a package declares, with its name; the definition's schema checked it. */
 export type RegisteredCommand = PackageManifest["commands"][string] & { name: string };
@@ -19,7 +26,7 @@ export function reservedWord(word: string) {
 }
 
 function coreSubcommand(first: string, second: string | undefined) {
-  return (first === "opencode" && second === "inspect") || (first === "tools" && second === "postinstall");
+  return reservedSubcommands.some(([family, name]) => family === first && name === second);
 }
 
 /** A command's name followed by its aliases. */
@@ -56,16 +63,16 @@ export function nameProblems(commands: OwnedCommand[]): NameProblem[] {
   return problems;
 }
 
+/** A command line's `--office` folder, and its other words in order. */
+export type CommandLine = { office?: string; words: string[] };
+
 /**
- * A package command's words, when the first word isn't one of the CLI's own commands: the tokens as
- * given, with `--office <dir>` taken out, before any parsing. Only tokens before `--` are the CLI's:
- * `--` and every token after it reach the package as they are. Undefined for the CLI's own
- * commands and subcommands, and when `--help`, `-h` or `--version` is given before `--`,
- * which stay the CLI's. Throws for `--office` before `--` without a value or with one that starts
- * with a dash, which the CLI's option parser refuses too, whatever the command (`--office=<dir>`
- * takes any).
+ * The words of a command line, as given, with `--office <dir>` taken out, before any parsing. Only
+ * tokens before `--` are the CLI's: `--` and every token after it are words as they are. Throws for
+ * `--office` before `--` without a value or with one that starts with a dash, whatever the command
+ * (`--office=<dir>` takes any).
  */
-export function packageRoute(args: readonly string[]): { office?: string; words: string[] } | undefined {
+export function commandWords(args: readonly string[]): CommandLine {
   const words: string[] = [];
   let office: string | undefined;
   let problem: string | undefined;
@@ -83,11 +90,20 @@ export function packageRoute(args: readonly string[]): { office?: string; words:
   }
 
   if (problem !== undefined) throw new OfficeError(problem);
-  const [first, second] = words;
+
+  return { office, words: [...words, ...args.slice(index)] };
+}
+
+/**
+ * A package command's words, when the first word isn't one of the CLI's own commands: every word
+ * but `--office <dir>` before `--` is the package's, flags such as `--help` and `--verbose` too.
+ * Undefined for the CLI's own commands and subcommands, and for a line that starts with a flag.
+ */
+export function packageRoute(args: readonly string[]): CommandLine | undefined {
+  const route = commandWords(args);
+  const [first, second] = route.words;
 
   if (first === undefined || first.startsWith("-") || reservedWord(first) || coreSubcommand(first, second)) return;
 
-  if (words.some(word => word === "--help" || word === "-h" || word === "--version")) return;
-
-  return { office, words: [...words, ...args.slice(index)] };
+  return route;
 }

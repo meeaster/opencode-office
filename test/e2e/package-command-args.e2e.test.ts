@@ -25,7 +25,8 @@ test("a package command gets the words after its name as typed: paths with space
   // From outside the office, with --office after the words.
   expect(run(exe, 0, "notes", "show", "x", "--office", dir)).toBe('show ["x"]\n');
   expect(cli(0, "--help")).toContain("  notes show <path> | notes cat <path>    Show a note");
-  expect(cli(0, "notes", "show", "-h")).toContain("usage: office <command>");
+  // Words that look like the CLI's flags are the package's after its command's name.
+  expect(cli(0, "notes", "show", "-h", "--help", "--version", "--verbose")).toBe('show ["-h","--help","--version","--verbose"]\n');
 
   // After --, every word is the package's, --office and --help too, and --office before it still picks the office.
   expect(run(exe, 0, "--office", dir, "notes", "show", "--", "--office", "/elsewhere", "--help")).toBe('show ["--","--office","/elsewhere","--help"]\n');
@@ -33,8 +34,8 @@ test("a package command gets the words after its name as typed: paths with space
   expect(cli(1, "notes", "show", "--office")).toContain("office: option --office needs a folder: --office <dir>");
   expect(cli(1, "notes", "show", "--office", "--help")).toContain("office: option --office is ambiguous: --help starts with a dash");
 
-  // The CLI's own commands still refuse an option they don't know; a command that takes no words says so.
-  expect(cli(1, "check", "--force")).toContain("Unknown option '--force'");
+  // The CLI's own commands still refuse an option they don't know.
+  expect(cli(1, "check", "--force")).toContain("office: Unrecognized flag: --force in command office check");
 }, 60_000);
 
 test("package handler errors print one line on stderr and exit 1", () => {

@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { syncLines as sync } from "../support/sync.fixture.ts";
-import { declaredCommands, nameProblems, packageRoute } from "../../src/command-table.ts";
+import { declaredCommands, nameProblems, packageRoute, reservedSubcommands, reservedWords } from "../../src/command-table.ts";
+import { office } from "../../src/commands/office.ts";
 import { OfficeError } from "../../src/office.ts";
 import { git } from "../../src/git.ts";
 import { loadOffice } from "../../src/office.ts";
@@ -86,12 +87,13 @@ test("a package can't take a first word of the CLI's own commands, nor opencode 
   expect(messages(owned("ink", "references list"), owned("press", "opencode tidy"), owned("quill", "seeds list"), owned("pages", "apps deploy"))).toEqual([]);
 });
 
-test("a package command's words are the tokens as given, without --office; the CLI's own commands, opencode inspect, --help and --version stay the CLI's", () => {
+test("a package command's words are the tokens as given, without --office, flags such as --help too; the CLI's own commands and opencode inspect stay the CLI's", () => {
   expect(packageRoute(["notes", "show", "my notes/a b.md", "--force", "-x"])).toEqual({ office: undefined, words: ["notes", "show", "my notes/a b.md", "--force", "-x"] });
   expect(packageRoute(["--office", "/o", "notes", "show", "x"])).toEqual({ office: "/o", words: ["notes", "show", "x"] });
   expect(packageRoute(["notes", "show", "x", "--office=/o"])).toEqual({ office: "/o", words: ["notes", "show", "x"] });
+  expect(packageRoute(["notes", "--help", "-h", "--version"])).toEqual({ office: undefined, words: ["notes", "--help", "-h", "--version"] });
 
-  for (const args of [[], ["sync", "--force"], ["gui", "extra"], ["opencode", "inspect"], ["--verbose", "notes"], ["notes", "--help"], ["notes", "-h"], ["notes", "--version"]]) expect(packageRoute(args)).toBeUndefined();
+  for (const args of [[], ["sync", "--force"], ["gui", "extra"], ["opencode", "inspect"], ["--verbose", "notes"], ["--help", "notes"]]) expect(packageRoute(args)).toBeUndefined();
 
   expect(packageRoute(["opencode", "tidy"])).toEqual({ office: undefined, words: ["opencode", "tidy"] });
   expect(packageRoute(["apps", "deploy", "--verbose"])).toEqual({ office: undefined, words: ["apps", "deploy", "--verbose"] });
@@ -110,6 +112,17 @@ test("only tokens before -- are the CLI's: the package gets -- and what follows 
 
   expect(() => packageRoute(["sync", "--office"])).toThrow("option --office needs a folder");
   expect(packageRoute(["env", "--", "ls", "--office"])).toBeUndefined();
+});
+
+test("the reserved words are the first words of the commands the CLI declares, and opencode and tools only their declared subcommands", () => {
+  const declared = office.subcommands.flatMap(group => group.commands);
+  const shared = new Map(reservedSubcommands.map(([family]) => [family, declared.find(command => command.name === family)]));
+
+  expect(declared.map(command => command.name).filter(name => !shared.has(name)).sort()).toEqual(reservedWords.filter(word => word !== "help" && word !== "version").toSorted());
+
+  for (const [family, command] of shared) {
+    expect(command?.subcommands.flatMap(group => group.commands.map(sub => [family, sub.name]))).toEqual(reservedSubcommands.filter(([name]) => name === family).map(pair => [...pair]));
+  }
 });
 
 test("sync reports a reserved name, or one claimed twice, by command-only packages and by ones that failed, and a registry key two packages add, and publishes nothing", async () => {

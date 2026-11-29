@@ -6,7 +6,7 @@
 export type Question =
   | { kind: "confirm"; message: string; initial?: boolean }
   | { kind: "select"; message: string; options: { value: string; label: string; hint?: string }[] }
-  | { kind: "text"; message: string; placeholder?: string; validate?: (value: string) => string | undefined };
+  | { kind: "text"; message: string; validate?: (value: string) => string | undefined };
 
 export type Answer<Q extends Question> = Q extends { kind: "confirm" } ? boolean : string;
 

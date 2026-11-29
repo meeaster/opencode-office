@@ -9,6 +9,8 @@
 // (src/features/opencode/ownership.ts) and kept out of commits through the repository's info/exclude,
 // with the paths packages' sync functions exclude. It never rewrites AGENTS.md, other hand-written
 // content or an existing app; what packages write in the office is their own `sync` functions' work.
+import { Console, Effect } from "effect";
+import { CliError, Command, Flag } from "effect/cli";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, relative } from "node:path";
 import { prepareReferenceRefresh } from "../../packages/references/tasks/refresh.ts";
@@ -22,13 +24,16 @@ import { clonePluginStreamed, existingPluginDestination, git, isClone, PluginChe
 import { type Clone, clones } from "../layout.ts";
 import { cloneTarget, placeLink, requirePluginDestination, stagingFolder } from "../features/opencode/delivery.ts";
 import { cloneFolder, entry as entryAt, pluginFolder } from "../features/opencode/ownership.ts";
-import { type Office } from "../office.ts";
+import { type Office, OfficeError } from "../office.ts";
 import { silentStage, type Stage } from "../report/index.ts";
 import { requirePackageOwnership } from "../loader/sources/selection.ts";
 import { toolFiles, toolPath, writeToolFile } from "../tool.ts";
 import { requireKnownLockKeys } from "../versions.ts";
 import { changeText, failure, isFailure, type Change } from "../lib/change.ts";
 import { excludePlumbing } from "../exclude-plumbing.ts";
+import { plain, plainPromise } from "../lib/plain.ts";
+import { releaseMachine } from "./compose.ts";
+import { commandOffice, exitStatus, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
 function fill(text: string, values: Record<string, string>): string {
   let result = text;
@@ -392,3 +397,57 @@ async function syncPackages(office: Office, changes: { push: (...lines: Change[]
 
   return { recorded: result.recorded === true, stopped: result.stopped, committed: result.committed, excluded: result.excluded ?? [], selection };
 }
+
+/** A sync stage's end: its summary, or a failure when any change failed. */
+export const finishSync = Effect.fnUntraced(function* (stage: Stage, changes: Change[]) {
+  const summary = summarize(changes);
+
+  if (changes.some(isFailure)) {
+    stage.fail(summary);
+
+    return yield* new OfficeError("Fix the sync failures above and run the command again");
+  }
+
+  stage.done(summary);
+});
+
+const scopeFlag = (name: string, description: string) => Flag.Boolean(name).pipe(Flag.withoutNegation, Flag.withDescription(description), Flag.withDefault(false));
+
+export const syncCommand = Command.make(
+  "sync",
+  {
+    packages: scopeFlag("packages", "apply packages at their declared pins without refreshing references or separately declared plugin clones, or running packages' full-sync work. Each package's package.json names its definition (office.definition)"),
+    references: scopeFlag("references", "only clone and update references"),
+    releaseMachine: scopeFlag("release-machine", "only remove every file the office wrote on this machine, and its consent"),
+  },
+  ({ packages, references, releaseMachine: release }) => Effect.gen(function* () {
+    const office = yield* commandOffice;
+
+    if (release) {
+      const changes = yield* plain(() => releaseMachine(office));
+
+      for (const line of changes) yield* Console.log(changeText(line));
+
+      if (changes.length === 0) yield* Console.log("already in sync");
+
+      if (changes.some(isFailure)) yield* exitStatus(1);
+
+      return;
+    }
+
+    const verbose = yield* VerboseFlag;
+
+    yield* withReporter("sync", office, reporter => Effect.gen(function* () {
+      const stage = packages ? reporter.stage("Packages", { key: "packages" }) : reporter.stage("Repositories and packages", { key: "repos" });
+      const changes = yield* plainPromise(() => sync(office, { scope: packages ? "packages" : references ? "references" : "all", stage, verbose }));
+      yield* finishSync(stage, changes);
+      reporter.finish([]);
+    }), { verbose });
+  }),
+).pipe(
+  Command.validate(({ packages, references, releaseMachine: release }) =>
+    [packages, references, release].filter(Boolean).length > 1 ? Effect.fail(new CliError.ValidationError({ message: "--packages, --references and --release-machine each choose what sync does: give one at most" })) : Effect.void),
+  Command.withDescription("clone and update references, install, restore and apply packages (their sync functions, such as the skills package's deliveries, and full-sync work, such as the repos package's checkouts), link the office's tools into mise's global conf.d, deliver package plugins and install panels on the desktop app's machine"),
+  Command.withShortDescription("clone and update references, install, restore and apply packages, and deliver their plugins and panels"),
+  Command.withGlobalFlags([OfficeFlag, VerboseFlag]),
+);

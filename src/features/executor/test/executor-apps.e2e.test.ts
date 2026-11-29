@@ -153,7 +153,7 @@ test("up reconciles without a write or a type-check when nothing changed; withou
   await cli(f, 0, "sync", "--packages");
   const requests = executor.requests.length;
 
-  expect((await cli(f, 2, "apps", "deploy")).both).toContain("Unknown command or options: apps deploy");
+  expect((await cli(f, 2, "apps", "deploy")).both).toContain('Unknown subcommand "apps deploy"');
   expect((await cli(f, 0, "up")).both).not.toContain("package executor");
   expect((await cli(f, 0, "instructions", "--packages")).stdout).not.toContain("Executor apps");
   expect(executor.requests.length).toBe(requests);

@@ -188,9 +188,9 @@ test("a package command runs from the packages as they are now: edits, settings,
   expect(cli(0, "references", "list")).toContain("ink-new\tadded\tpackage ink");
   expect(cli(0, "folio", "print")).toContain("edited:new");
   expect(cli(0, "folio", "out")).toContain("edited:new");
-  expect(cli(2, "folio", "show")).toContain("Unknown command or options: folio show; see office --help\n");
+  expect(cli(2, "folio", "show")).toContain('office: Unknown subcommand "folio show" for "office"\nsee office --help\n');
   // A word with whitespace is never dispatched.
-  expect(cli(2, "folio print")).toContain("Unknown command or options: folio print");
+  expect(cli(2, "folio print")).toContain('Unknown subcommand "folio print"');
 
   // The saved file holds no command input: text that isn't JSON changes neither help nor a command.
   const listing = cli(0, "references", "list");
@@ -214,7 +214,7 @@ test("a package command runs from the packages as they are now: edits, settings,
   // A package that isn't always selected: deselected, its command is unknown at once.
   writePackage(join(ink, "office.ts"), module(route("folio print", [])));
   select("  - name: ink\n");
-  expect(cli(2, "issue", "read")).toContain("Unknown command or options: issue read");
+  expect(cli(2, "issue", "read")).toContain('Unknown subcommand "issue read"');
 }, 60_000);
 
 test("an edited pulled-in copy, or a file it imports, is refused before any of its code runs", () => {
@@ -252,9 +252,9 @@ test("a name is the CLI's own or has one owner, on every run: such a command nev
   cli(0, "sync", "--packages");
   const saved = join(dir, ".office/resolved/references.json");
 
-  // Edited after the last sync to take a built-in's first word, which the CLI would otherwise pass on.
+  // Edited after the last sync to take a built-in's first word: the CLI's own parser refuses it.
   pkg("beta", "gui extra");
-  expect(cli(1, "gui", "extra")).toContain("package beta: command gui extra is reserved");
+  expect(cli(2, "gui", "extra")).toContain('office: Unknown subcommand "extra" for "office gui"');
   // Help lists the command as the package provides it, then its problem.
   expect(cli(0, "--help")).toMatch(/ {2}gui extra +Run\n[\s\S]* {2}package beta: command gui extra is reserved/);
   pkg("beta", "demo run");
@@ -290,7 +290,7 @@ test("nothing loads without a published package set: a fresh clone, or a first s
     expect(builtins).not.toContain("references list");
     expect(cli(2, "references", "list")).toContain("Package commands load once office sync publishes a package set: run office sync");
     // A reserved first word can never be a package command, so syncing wouldn't help.
-    expect(cli(2, "packages", "bogus"), stage).toBe("Unknown command or options: packages bogus; see office --help\n");
+    expect(cli(2, "packages", "bogus"), stage).toBe('office: Unknown subcommand "bogus" for "office packages"\nsee office packages --help\n');
     expect(existsSync(probe), stage).toBe(false);
 
     // A first sync that refuses its candidate leaves no installed set.
@@ -302,5 +302,5 @@ test("nothing loads without a published package set: a fresh clone, or a first s
 
   // Outside any office: the built-in commands, and the plain unknown-command message.
   expect(run(exe, 0, "--help")).toBe(builtins);
-  expect(run(exe, 2, "folio", "show")).toBe("Unknown command or options: folio show; see office --help\n");
+  expect(run(exe, 2, "folio", "show")).toBe('office: Unknown subcommand "folio show" for "office"\nsee office --help\n');
 }, 60_000);

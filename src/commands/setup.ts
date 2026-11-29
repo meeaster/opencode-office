@@ -1,4 +1,6 @@
 import { isFailure } from "../lib/change.ts";
+import { Effect, Option } from "effect";
+import { Command, Flag } from "effect/cli";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -28,6 +30,8 @@ import { bootstrapExecutor } from "./executor.ts";
 import { summarize, sync } from "./sync.ts";
 import { runReader } from "../loader/installed/reader.ts";
 import { declaredAccess } from "../loader/access.ts";
+import { plainPromise } from "../lib/plain.ts";
+import { commandOffice, inReader, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
 type SetupOptions = {
   ownerEmail?: string;
@@ -210,7 +214,7 @@ export async function finishSetup(office: Office, shell: boolean, ownerEmail: st
   if (!hasToken && ownerFile !== undefined && !existsSync(join(office.dir, ownerFile)) && email === undefined) {
     if (!reporter.interactive) throw new OfficeError("Executor owner email: Rerun interactively or supply the documented setup options; no prompt was opened");
 
-    email = await reporter.ask({ kind: "text", message: "Executor owner email (it signs you in to the dashboard)", placeholder: "you@example.com", validate: (value) => (value.includes("@") ? undefined : "An email address, like you@example.com") });
+    email = await reporter.ask({ kind: "text", message: "Executor owner email (it signs you in to the dashboard)", validate: (value) => (value.includes("@") ? undefined : "An email address, like you@example.com") });
   }
 
   await startExecutor(office);
@@ -256,6 +260,11 @@ export async function finishSetup(office: Office, shell: boolean, ownerEmail: st
 
   stage.done("office check passed");
   reporter.finish(nextSteps(office, shell));
+}
+
+/** The reader setup's first process starts to finish it, with its own reporter. */
+export function finishSetupReader(office: Office, shell: boolean, ownerEmail: string | undefined, verbose: boolean) {
+  return withReporter("setup", office, reporter => plainPromise(() => finishSetup(office, shell, ownerEmail, reporter)), { verbose });
 }
 
 /** What setup says when everything checked out: what only the user can do next. */
@@ -373,3 +382,32 @@ async function commitIdentity(office: Office, ask: Ask | undefined): Promise<Off
 
   return updated;
 }
+
+export const setupCommand = Command.make(
+  "setup",
+  {
+    ownerEmail: Flag.String("owner-email").pipe(Flag.withMetavar("email"), Flag.withDescription("the Executor owner's email, which signs you in to the dashboard"), Flag.optional),
+    generateAgeKey: Flag.Boolean("generate-age-key").pipe(Flag.withoutNegation, Flag.withDescription("consent to creating a host age identity and a public .sops.yaml"), Flag.withDefault(false)),
+    installDeps: Flag.Boolean("install-deps").pipe(
+      Flag.withoutNegation,
+      Flag.withDescription("authorize host mise/SOPS/age (and gh) installs and updates, using exact stable releases at least 3d old"),
+      Flag.withDefault(false),
+    ),
+    manageMachine: Flag.Boolean("manage-machine").pipe(
+      Flag.withoutNegation,
+      Flag.withDescription("let the office link machine.toml and its packages' tools into mise's global conf.d, as interactive setup asks; it never covers the system packages the office declares, which setup installs through mise only on a yes in a terminal"),
+      Flag.withDefault(false),
+    ),
+  },
+  ({ ownerEmail, generateAgeKey, installDeps, manageMachine }) => inReader(Effect.gen(function* () {
+    const office = yield* commandOffice;
+    const verbose = yield* VerboseFlag;
+    const options = { ownerEmail: Option.getOrUndefined(ownerEmail), generateAgeKey, installDeps, manageMachine, verbose };
+
+    yield* withReporter("setup", office, reporter => plainPromise(() => setup(office, options, reporter)), { verbose });
+  })),
+).pipe(
+  Command.withDescription("guide resumable onboarding (explicit consent to create a host identity). office.yaml's git block declares the commit identity and GitHub (credentials: gh)"),
+  Command.withShortDescription("guide resumable onboarding (explicit consent to create a host identity)"),
+  Command.withGlobalFlags([OfficeFlag, VerboseFlag]),
+);

@@ -1,7 +1,12 @@
 // `office pin`: rewrites office.lock for the versions office.yaml asks for. A version the lock
 // already holds, or the tool's own default, needs no network; any other is looked up on GitHub or
 // the registry, which also confirms it exists.
+import { Console, Effect } from "effect";
+import { Command } from "effect/cli";
+
+import { plainPromise } from "../lib/plain.ts";
 import type { Office } from "../office.ts";
+import { commandOffice, inReader, OfficeFlag } from "./invocation.ts";
 import { pinFor } from "../features/tools/releases.ts";
 import { wantedVersion } from "../features/tools/runtime-pins.ts";
 import type { Lock } from "../lock-schema.ts";
@@ -28,3 +33,12 @@ export async function pin(office: Office): Promise<string[]> {
 
   return lines.length === 0 ? [`${lockFile} already matches office.yaml`] : lines.map((line) => `pinned ${line}`);
 }
+
+export const pinCommand = Command.make("pin", {}, () => inReader(Effect.gen(function* () {
+  const office = yield* commandOffice;
+
+  for (const line of yield* plainPromise(() => pin(office))) yield* Console.log(line);
+}))).pipe(
+  Command.withDescription("write office.lock's runtime pins for the versions office.yaml pins"),
+  Command.withGlobalFlags([OfficeFlag]),
+);
