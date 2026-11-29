@@ -22,12 +22,13 @@ test("a built-in's bytes and a Git contributor's resolved commit survive separat
   // transport. The only HTTPS source is contributed, so it must be reported as requiring access, never push access.
   const planning = Bun.spawnSync([process.execPath, "--no-install", "-e", `
     import {planGithub} from ${JSON.stringify(toolPath("src/github.ts"))};
+    import {run} from ${JSON.stringify(toolPath("test/support/effect.ts"))};
     import {appliedReferences} from ${JSON.stringify(toolPath("src/features/references/applied-references.ts"))};
     import {loadOffice} from ${JSON.stringify(toolPath("src/office.ts"))};
     const office = loadOffice(process.cwd());
     const applied = appliedReferences(office.dir, office);
     if (!applied.ok) throw new Error(applied.errors.join("; "));
-    console.log(JSON.stringify(await planGithub(office, applied.value)));
+    console.log(JSON.stringify(await run(planGithub(office, applied.value))));
   `], { cwd: dir, env });
 
   expect(planning.exitCode, planning.stderr.toString()).toBe(0);
