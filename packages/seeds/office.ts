@@ -3,7 +3,7 @@ import { diffCommand, settleCommand } from "./commands.ts";
 import { seeds } from "./handles.ts";
 import { applySeeds, seedProblems } from "./seeds.ts";
 
-export default Package.legacy({
+export default Package.define({
   committed: [".office/seeds/"],
   commands: {
     "seeds diff": {
@@ -17,13 +17,7 @@ export default Package.legacy({
       run: settleCommand,
     },
   },
-  setup(ctx) {
-    ctx.registry(seeds);
-  },
-  sync({ office, entries }) {
-    return applySeeds(office.dir, entries(seeds));
-  },
-  check({ office, entries }) {
-    return seedProblems(office.dir, entries(seeds));
-  },
+  setup: ctx => ctx.registry(seeds),
+  sync: ({ office, entries }) => applySeeds(office.dir, entries(seeds)),
+  check: ({ office, entries }) => seedProblems(office.dir, entries(seeds)),
 });

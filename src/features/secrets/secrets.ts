@@ -4,13 +4,13 @@ import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
-import * as v from "valibot";
+import { Schema, type SchemaAST } from "effect";
 
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { requireOfficeTool } from "../tools/host-tools.ts";
 import { type Office, OfficeError } from "../../office.ts";
-import { check } from "../../parse.ts";
-import { serverVariable } from "../../schema.ts";
+import { decode } from "../../parse.ts";
+import { emailPattern, keysAre, ServerVariable } from "../../schema.ts";
 import { say } from "../../report/index.ts";
 
 function identityFile(): string {
@@ -34,20 +34,20 @@ export function requireHostIdentity(office: Office): string {
   return key;
 }
 
-const nonempty = v.pipe(v.string(), v.trim(), v.nonEmpty());
+const Nonempty = Schema.Trim.check(Schema.isMinLength(1));
 
-const serverSchema = v.record(serverVariable, v.pipe(v.string(), v.regex(/^[^\0]*$/)));
+const Server = Schema.Record(Schema.String, Schema.String.check(Schema.isPattern(/^[^\0]*$/))).check(keysAre(ServerVariable));
 
-const ownerSchema = v.strictObject({
-  email: v.pipe(nonempty, v.email()),
-  password: v.pipe(v.string(), v.nonEmpty()),
-  name: nonempty,
-  organization: nonempty,
+const Owner = Schema.Struct({
+  email: Nonempty.check(Schema.isPattern(emailPattern)),
+  password: Schema.String.check(Schema.isMinLength(1)),
+  name: Nonempty,
+  organization: Nonempty,
 });
 
-export type Owner = v.InferOutput<typeof ownerSchema>;
+export type Owner = typeof Owner.Type;
 
-export function parsed<Schema extends v.GenericSchema>(schema: Schema, text: string, label: string): v.InferOutput<Schema> {
+export function parsed<S extends Schema.ConstraintDecoder<unknown>>(schema: S, text: string, label: string, options?: SchemaAST.ParseOptions): S["Type"] {
   let document;
 
   try {
@@ -56,7 +56,7 @@ export function parsed<Schema extends v.GenericSchema>(schema: Schema, text: str
     throw new OfficeError(`${label}: expected valid JSON (contents withheld)`);
   }
 
-  const result = check(v.safeParse(schema, document));
+  const result = decode(schema, document, options);
 
   if (!result.ok) throw new OfficeError(`${label}: invalid fields (contents withheld)`);
 
@@ -94,7 +94,7 @@ export function decrypt(office: Office, file: string, sops = requireOfficeTool(o
 
 /** Validate without returning any secret values to the caller. */
 export function validateServerSecrets(office: Office, file: string, sops: string, identity: string): void {
-  const values = parsed(serverSchema, decrypt(office, file, sops, identity), file);
+  const values = parsed(Server, decrypt(office, file, sops, identity), file);
 
   if (Object.keys(values).some((key) => Object.hasOwn(office.opencode.managed?.envCommands ?? {}, key))) {
     throw new OfficeError(`${file}: a variable is also defined by opencode.env_commands (contents withheld)`);
@@ -120,7 +120,7 @@ export function saveOwner(office: Office, file: string, owner: Owner): void {
 
   atomicWrite(target, encrypted);
 
-  const recovered = parsed(ownerSchema, decrypt(office, file), file);
+  const recovered = parsed(Owner, decrypt(office, file), file);
 
   if (recovered.password !== owner.password) throw new OfficeError("encrypted owner recovery verification failed");
 }
@@ -130,7 +130,7 @@ export function ownerRecord(office: Office): Owner {
 
   if (file === undefined) throw new OfficeError("no secrets.executor_owner source configured; run office setup");
 
-  return parsed(ownerSchema, decrypt(office, file), file);
+  return parsed(Owner, decrypt(office, file), file);
 }
 
 /** Explicit consent only; never replace an identity or amend existing recipients. */

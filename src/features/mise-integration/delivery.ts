@@ -25,7 +25,7 @@ import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import { packageDeliveryDir } from "../../bound-paths.ts";
 import { adoptVersion, declaredTools, wantedTools } from "./package-tools.ts";
@@ -36,7 +36,8 @@ import { projectionPath } from "../tools/applied.ts";
 import { compareToolVersions } from "../tools/versions.ts";
 import { fragmentOfficeRoot, systemApplyCommand, systemMarker, systemNotes, systemSection, systemState } from "./system.ts";
 import type { ProjectedPackage } from "./projection.ts";
-import type { Parsed } from "../../parse.ts";
+import { decode, type Parsed } from "../../parse.ts";
+import { looseStruct } from "../../schema.ts";
 
 /** Where sync writes packages' fragments: in the tool's `.office/`, where mise loads nothing by itself. */
 const fragmentsFolder = ".office/mise";
@@ -76,14 +77,14 @@ function keyPath(text: string): { path: string[]; rest: string } | undefined {
 }
 
 // A mise file as far as its [tools] go.
-const toolsDocument = v.looseObject({ tools: v.optional(v.record(v.string(), v.unknown())) });
+const ToolsDocument = looseStruct({ tools: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) });
 
 /** `text` as mise reads it, without the [tools] entries `keys` names, and without [tools] once it is empty; undefined when it isn't such a file. */
 function parsedWithout(text: string, keys: ReadonlySet<string>) {
-  const read = v.safeParse(toolsDocument, Bun.TOML.parse(text));
+  const read = decode(ToolsDocument, Bun.TOML.parse(text));
 
-  if (!read.success) return undefined;
-  const { tools, ...rest } = read.output;
+  if (!read.ok) return undefined;
+  const { tools, ...rest } = read.value;
   const kept = Object.entries(tools ?? {}).filter(([key]) => !keys.has(key));
 
   return kept.length ? { ...rest, tools: Object.fromEntries(kept) } : rest;

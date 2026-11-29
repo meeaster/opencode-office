@@ -11,6 +11,7 @@ import { syncLines as sync } from "../support/sync.fixture.ts";
 import { cloneShallow, git } from "../../src/git.ts";
 import { loadOffice } from "../../src/office.ts";
 import { readReceipts, sha256 } from "../../packages/seeds/store.ts";
+import { run } from "../support/effect.ts";
 import { PlainReporter } from "../../src/report/plain.ts";
 import { silentStage } from "../../src/report/reporter.ts";
 import { pluginDefinition, seedingDefinition, writePackage } from "../support/test-package.ts";
@@ -207,7 +208,7 @@ test("a fresh clone of a commit holds the receipts and every seed they name, byt
   const changes = await sync(loadOffice(office), { scope: "packages" });
 
   expect(changes.filter(line => line.startsWith("FAILED"))).toEqual([]);
-  const receipts = [...readReceipts(office).values()].flatMap(receipt => ("sha256" in receipt ? [receipt.sha256] : []));
+  const receipts = [...(await run(readReceipts(office))).values()].flatMap(receipt => ("sha256" in receipt ? [receipt.sha256] : []));
 
   expect(receipts).toHaveLength(2);
 
@@ -227,7 +228,7 @@ test("a fresh clone of a commit holds the receipts and every seed they name, byt
   git(["-c", "core.autocrlf=true", "clone", "--quiet", "--config", "core.autocrlf=true", office, clone]);
 
   // The committed bytes hash to their names too, so a conversion at add would show even where checkout undoes it.
-  expect(readReceipts(clone)).toEqual(readReceipts(office));
+  expect(await run(readReceipts(clone))).toEqual(await run(readReceipts(office)));
 
   for (const hash of receipts) {
     expect(sha256(execFileSync("git", ["show", `HEAD:.office/seeds/${hash}`], { cwd: clone }))).toBe(hash);
