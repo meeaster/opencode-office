@@ -9,11 +9,12 @@
 // so sync refuses the candidate and up refuses to start, both naming who is involved.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import * as v from "valibot";
+import { Effect, Schema, SchemaGetter } from "effect";
 
 import type { SettingValue } from "../../../sdk/index.ts";
 import type { PackageProblem } from "../../loader/sources/selection.ts";
 import type { Office } from "../../office.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
 import { machineFile, withoutTools } from "../mise-integration/delivery.ts";
 import type { ProjectedPackage } from "../mise-integration/projection.ts";
 import { compareToolVersions } from "./versions.ts";
@@ -70,10 +71,15 @@ function lowConsumers(consumers: readonly Consumer[]): string {
 }
 
 // The owner's machine.toml as far as holds go: its [tools] entries, each read on its own.
-const machineTools = v.object({ tools: v.optional(v.record(v.string(), v.unknown()), {}) });
+const MachineTools = Schema.Struct({ tools: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
 
 // One exact version, alone or as a mapping's `version` beside the owner's other options.
-const heldEntry = v.union([v.pipe(v.string(), v.regex(exactVersion)), v.pipe(v.object({ version: v.pipe(v.string(), v.regex(exactVersion)) }), v.transform(entry => entry.version))]);
+const ExactVersion = Schema.String.check(Schema.isPattern(exactVersion));
+
+const HeldEntry = Schema.Union([
+  ExactVersion,
+  Schema.Struct({ version: ExactVersion }).pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform(entry => entry.version), encode: SchemaGetter.transform(version => ({ version })) })),
+]);
 
 /** The office's machine.toml: its text and [tools] entries; undefined when there is none. Throws when it can't be read. */
 function ownerTools(office: Office) {
@@ -81,11 +87,11 @@ function ownerTools(office: Office) {
 
   if (!existsSync(path)) return undefined;
   const text = readFileSync(path, "utf8");
-  const read = v.safeParse(machineTools, Bun.TOML.parse(text));
+  const read = decode(MachineTools, Bun.TOML.parse(text), openDecodeOptions);
 
-  if (!read.success) throw new Error("its [tools] isn't a table");
+  if (!read.ok) throw new Error("its [tools] isn't a table");
 
-  return { text, tools: read.output.tools };
+  return { text, tools: read.value.tools };
 }
 
 /** How many dotted parts a version's release number has: 2 for 1.4, 3 for v1.4.4-rc.1. */
@@ -187,7 +193,7 @@ export function admitTools(office: Office, packages: readonly ProjectedPackage[]
     if (demand === undefined || providedNames.has(demand.name)) continue;
 
     const consumers = demand.consumers.map(consumer => consumer.package);
-    const held = v.safeParse(heldEntry, value);
+    const held = decode(HeldEntry, value, openDecodeOptions);
     const other = keys.get(demand.name);
 
     keys.set(demand.name, key);
@@ -199,24 +205,24 @@ export function admitTools(office: Office, packages: readonly ProjectedPackage[]
       continue;
     }
 
-    if (!held.success) {
+    if (!held.ok) {
       problems.push({ packages: consumers, named: true, message: `${machineFile} gives tool ${key} ${JSON.stringify(value)}, which isn't one exact version, and ${consumersThat(demand, "requires", "require")} it as ${demand.name}: pin one exact version there, or remove the entry` });
 
       continue;
     }
 
-    const prefix = demand.consumers.find(consumer => parts(held.output) < parts(consumer.minimum));
+    const prefix = demand.consumers.find(consumer => parts(held.value) < parts(consumer.minimum));
 
     if (prefix !== undefined) {
-      problems.push({ packages: consumers, named: true, message: `${machineFile} gives tool ${key} ${held.output}, a prefix mise matches against several releases, and ${consumersThat(demand, "requires", "require")} it as ${demand.name}: pin one exact release there, such as ${prefix.minimum}, or remove the entry` });
+      problems.push({ packages: consumers, named: true, message: `${machineFile} gives tool ${key} ${held.value}, a prefix mise matches against several releases, and ${consumersThat(demand, "requires", "require")} it as ${demand.name}: pin one exact release there, such as ${prefix.minimum}, or remove the entry` });
 
       continue;
     }
 
-    holds.set(demand.name, { key, version: held.output });
-    const low = below(demand, held.output);
+    holds.set(demand.name, { key, version: held.value });
+    const low = below(demand, held.value);
 
-    if (low.length) problems.push({ packages: low.map(consumer => consumer.package), named: true, message: `${machineFile} pins tool ${key} ${held.output}, below the ${lowConsumers(low)}; raise or remove the pin there` });
+    if (low.length) problems.push({ packages: low.map(consumer => consumer.package), named: true, message: `${machineFile} pins tool ${key} ${held.value}, below the ${lowConsumers(low)}; raise or remove the pin there` });
   }
 
   if (owner !== undefined && holds.size && withoutTools(owner.text, new Set([...holds.values()].map(hold => hold.key))) === undefined) {
