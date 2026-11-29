@@ -42,7 +42,7 @@ export const drift = Effect.fn("check.drift")(function* (office: Office, { loade
   for (const clone of yield* plain(() => clones(office, references))) {
     if (!(yield* exists(join(clone.dir, ".git")))) problems.push(`${clone.kind} ${relative(office.dir, clone.dir)} is not cloned`);
     else if (clone.kind === "reference") {
-      const problem = (yield* plain(() => referenceOriginProblem(clone.dir, clone.url))) ?? (yield* plain(() => appliedReferenceProblem(clone.dir, clone.url, clone.ref)));
+      const problem = (yield* plain(() => referenceOriginProblem(clone.dir, clone.url))) ?? (yield* appliedReferenceProblem(clone.dir, clone.url, clone.ref));
 
       if (problem) problems.push(`reference ${clone.name}: ${problem}`);
     }

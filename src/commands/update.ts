@@ -269,7 +269,7 @@ export const update = Effect.fn("update.run")(function* ({ check, age, version: 
   const executable = yield* fs.realPath(process.execPath).pipe(Effect.mapError((error) => new OfficeError({ message: error.message })));
   const current = yield* plain(() => build());
 
-  yield* Console.log(`this office: ${yield* plain(() => version())}, at ${executable}`);
+  yield* Console.log(`this office: ${yield* version()}, at ${executable}`);
 
   const download = wanted === undefined ? yield* newest(current, age) : yield* exact(current, wanted);
 

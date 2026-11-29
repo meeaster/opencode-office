@@ -25,7 +25,7 @@ test("plain apply installs what is missing, verified against office.lock, and a 
   requires("beta", openspec, "2.1.0", "openspec");
   select("alpha", "beta");
   await sync(loadOffice(office), { scope: "packages" });
-  lock({ "core:bun": { version: "1.4.4" }, [openspec]: { version: "2.1.1" } });
+  await lock({ "core:bun": { version: "1.4.4" }, [openspec]: { version: "2.1.1" } });
   const config = loadOffice(office);
 
   expect(resolved("core:bun", "bun", "1.4.4")).toEqual({ status: "missing" });
@@ -84,7 +84,7 @@ test("a handle resolves through the office's tools as sync located them: an alia
   requires("alpha", "bun", "1.4.4", "bun");
   select("alpha");
   await sync(loadOffice(office), { scope: "packages" });
-  lock({ "core:bun": { version: "1.4.4" } });
+  await lock({ "core:bun": { version: "1.4.4" } });
   const config = loadOffice(office);
 
   expect(resolveBun()).toEqual({ status: "missing" });
@@ -115,7 +115,7 @@ test("an applied executable that changed, went missing or resolves outside the t
   requires("alpha", "bun", "1.4.4", "bun");
   select("alpha");
   await sync(loadOffice(office), { scope: "packages" });
-  lock({ "core:bun": { version: "1.4.4" } });
+  await lock({ "core:bun": { version: "1.4.4" } });
   expect((await apply(fakeMise())).ok).toBe(true);
   const ready = resolveBun();
 
@@ -200,7 +200,7 @@ test("a managed install is fresh and contained: mise naming a file outside its n
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
   await sync(loadOffice(office), { scope: "packages" });
-  lock({ "core:bun": { version: "1.4.4" } });
+  await lock({ "core:bun": { version: "1.4.4" } });
   const before = active();
   const outside = join(dir, "outside/bun");
 
@@ -223,7 +223,7 @@ test("activation switches one link: the record and PATH name the same generation
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
   await sync(loadOffice(office), { scope: "packages" });
-  lock({ "core:bun": { version: "1.4.4" } });
+  await lock({ "core:bun": { version: "1.4.4" } });
   const tools = toolsState(loadOffice(office));
   const fixture = active();
 
@@ -242,7 +242,7 @@ test("activation switches one link: the record and PATH name the same generation
   requires("beta", "aqua:sharkdp/bat", "0.26.1", "bat");
   select("alpha", "beta");
   await sync(loadOffice(office), { scope: "packages" });
-  lock({ "core:bun": { version: "1.4.4" }, "aqua:sharkdp/bat": { version: "0.26.1" } });
+  await lock({ "core:bun": { version: "1.4.4" }, "aqua:sharkdp/bat": { version: "0.26.1" } });
   const generations = readdirSync(join(tools, "generations"));
   const refused = fakeMise();
 

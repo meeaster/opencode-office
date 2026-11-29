@@ -63,7 +63,7 @@ export const office = Command.make("office").pipe(
 // From a checkout the version comes from git, so it is read only when asked for.
 const Version = GlobalFlag.Action({
   flag: Flag.Boolean("version").pipe(Flag.withoutNegation, Flag.withDescription("print the version and the commit this office was built from"), Flag.withDefault(false)),
-  run: () => Console.log(version()),
+  run: () => version().pipe(Effect.flatMap(Console.log), Effect.orDie),
 });
 
 const output = Layer.mergeAll(CliConfig.layer({ builtIns: [GlobalFlag.Help, Version, GlobalFlag.Completions] }), CliOutput.layerPresenter(presenter(office)));

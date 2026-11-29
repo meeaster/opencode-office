@@ -89,7 +89,7 @@ export const prepareSources = Effect.fn("publication.prepareSources")(function* 
               const repair = join(folder, `repair-${item.entry.name}`);
               yield* copyVerbatim(dir, repair);
               yield* fs.makeDirectory(join(previous, "packages"), { recursive: true });
-              yield* plain(() => renameNoReplace(repair, old));
+              yield* renameNoReplace(repair, old).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
             }
           }
         }

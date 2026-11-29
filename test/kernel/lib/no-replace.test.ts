@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { renameNoReplace } from "../../../src/lib/no-replace.ts";
+import { failureOf, run } from "../../support/effect.ts";
 
 let dir: string;
 
@@ -13,7 +14,7 @@ beforeEach(() => {
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-test("a no-replace rename keeps an empty folder or a file already at the target, and moves into a free path", () => {
+test("a no-replace rename keeps an empty folder or a file already at the target, and moves into a free path", async () => {
   const from = join(dir, "from");
   mkdirSync(from);
   writeFileSync(join(from, "index.js"), "");
@@ -24,11 +25,11 @@ test("a no-replace rename keeps an empty folder or a file already at the target,
   const file = join(dir, "file");
   writeFileSync(file, "owner");
 
-  for (const target of [folder, file]) expect(() => renameNoReplace(from, target)).toThrow(expect.objectContaining({ code: "EEXIST" }));
+  for (const target of [folder, file]) expect(await failureOf(renameNoReplace(from, target))).toMatchObject({ _tag: "RenameError", code: "EEXIST" });
   expect(statSync(folder)).toMatchObject({ ino, mode });
   expect(readdirSync(folder)).toEqual([]);
-  expect(() => renameNoReplace(join(dir, "missing"), join(dir, "free"))).toThrow(expect.objectContaining({ code: "ENOENT" }));
-  renameNoReplace(from, join(dir, "free"));
+  expect(await failureOf(renameNoReplace(join(dir, "missing"), join(dir, "free")))).toMatchObject({ _tag: "RenameError", code: "ENOENT" });
+  await run(renameNoReplace(from, join(dir, "free")));
   expect(existsSync(from)).toBe(false);
   expect(readdirSync(join(dir, "free"))).toEqual(["index.js"]);
 });

@@ -1,7 +1,7 @@
 import { dirname, join, relative } from "node:path";
 import { Effect, FileSystem, Stream } from "effect";
 import { ChildProcess } from "effect/process";
-import { openCheckoutLease, publicationLease } from "../../checkout-lease.ts";
+import { checkoutLease, publicationLease } from "../../checkout-lease.ts";
 import { gitMarkerAbove } from "../../exclude-plumbing.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { plain } from "../../lib/plain.ts";
@@ -67,22 +67,7 @@ const refuseTrackedCopies = Effect.fnUntraced(function* (dir: string) {
 });
 
 /** The publication lease, held until the scope closes. */
-const publicationLeased = (dir: string) => Effect.acquireRelease(
-  plain(() => {
-    const lease = openCheckoutLease(dir, publicationLease);
-
-    try {
-      lease.acquire(publicationBusy);
-
-      return lease;
-    } catch (error) {
-      lease[Symbol.dispose]();
-
-      throw error;
-    }
-  }),
-  lease => Effect.sync(() => lease[Symbol.dispose]()),
-);
+const publicationLeased = (dir: string) => checkoutLease(dir, publicationLease, publicationBusy);
 
 /**
  * Moves a staged candidate into place under the publication lease: the package folders, the
@@ -103,7 +88,7 @@ export const installPackages = Effect.fn("publication.installPackages")(function
     yield* refuseTrackedCopies(dir);
 
     const before = lockSections(lock).packages;
-    const now = lockSections(yield* plain(() => readLockText(dir)));
+    const now = lockSections(yield* readLockText(dir));
 
     if (now.unknown) return yield* now.unknown;
 
@@ -162,10 +147,10 @@ export const installPackages = Effect.fn("publication.installPackages")(function
 
     if (updated !== original) yield* plain(() => atomicWrite(yaml, updated, checkPath(yaml, "file")?.mode));
 
-    if (pinsChanged || editTools) yield* plain(() => editLock(dir, sections => {
+    if (pinsChanged || editTools) yield* editLock(dir, sections => {
       sections.packages = packages;
 
       if (editTools) sections.tools = editTools(sections.tools);
-    }, { leased: true }));
+    }, { leased: true });
   }));
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));

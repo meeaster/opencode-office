@@ -38,7 +38,7 @@ export const init = Effect.fn("init.init")(function* (target: string, name: stri
     MISE_VERSION: defaultPins.mise.version,
     SFW_VERSION: defaultPins.sfw.version,
   });
-  yield* plain(() => writeLock(dir, defaultPins));
+  yield* writeLock(dir, defaultPins);
 
   // Installs the built-in office, knowledge and browser packages from this executable, writes the
   // browser package's mise tools and links the plugins they register.

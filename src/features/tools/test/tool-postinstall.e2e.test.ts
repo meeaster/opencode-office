@@ -8,6 +8,7 @@ import { sha256 } from "../../../lib/hash.ts";
 import { toolPath } from "../../../tool.ts";
 import { defaultPins, editLock } from "../../../versions.ts";
 import { hostMode, mode, rig } from "../../../../test/support/office-up.fixture.ts";
+import { run } from "../../../../test/support/effect.ts";
 import { type DefinitionFixture, definitionFixture } from "../../../../test/support/package-definition.fixture.ts";
 import { definitionText, officeRegistry, writePackage } from "../../../../test/support/test-package.ts";
 
@@ -42,13 +43,13 @@ async function stageTools(f: DefinitionFixture) {
 
   write(firewall, sfw, 0o755);
   write(join(f.home, "record.json"), JSON.stringify(record));
-  editLock(f.dir, sections => {
+  await run(editLock(f.dir, sections => {
     const pin = sections.runtime ?? defaultPins;
     const checksum = `sha256:${digest}`;
 
     sections.runtime = { ...pin, sfw: { ...pin.sfw, platforms: { "linux-x64": checksum, "linux-arm64": checksum, "darwin-x64": checksum, "darwin-arm64": checksum } } };
     sections.tools.set(jq, { version: "1.8.1" });
-  });
+  }));
 
   write(join(f.home, "jq-fixture"), `#!/bin/sh
 exec '${process.execPath}' -e 'console.log(JSON.stringify(JSON.parse(require("node:fs").readFileSync(process.argv.at(-1), "utf8")).packages["spec-kit"].profile))' -- "$@"
@@ -132,7 +133,7 @@ printf '%s\\n' "$HOME" > "$OFFICE_PACKAGE_DATA/home"
   expect(f.cli(0, "up")).toContain(ran);
   expect(read(join(delivery, "SKILL.md"))).toContain('profile: "revised"');
 
-  editLock(f.dir, sections => sections.tools.set(jq, { version: "1.8.2" }));
+  await run(editLock(f.dir, sections => void sections.tools.set(jq, { version: "1.8.2" })));
   expect(f.cli(0, "up")).not.toContain(ran);
   expect(f.cli(0, "up", "--upgrade")).toContain(`tool jq 1.8.2 ${ran}`);
   expect(read(join(f.home, "staging"))).toBe("installed jq\ninstalled jq\n");

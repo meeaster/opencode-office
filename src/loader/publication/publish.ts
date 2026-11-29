@@ -38,7 +38,7 @@ export const publishPackages = Effect.fn("publication.publishPackages")(function
   return yield* anyFailure(Effect.scoped(Effect.gen(function* () {
     yield* checkDestinations(office.dir);
     const original = utf8.decode(yield* fs.readFile(join(office.dir, "office.yaml")));
-    const lock = yield* plain(() => readLockText(office.dir));
+    const lock = yield* readLockText(office.dir);
     const reserved = lockSections(lock).packages;
 
     if (!reserved.ok) return yield* reserved.error;
@@ -115,7 +115,7 @@ const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
  * names, which check reports on its own; no definition is read.
  */
 export const packageLockProblems = Effect.fn("publication.packageLockProblems")(function* (office: Office) {
-  const read = yield* Effect.result(Effect.try({ try: () => readLockSection(office.dir, "packages"), catch: error => error instanceof Error ? error.message : String(error) }));
+  const read = yield* Effect.result(anyFailure(readLockSection(office.dir, "packages")).pipe(Effect.mapError(error => error instanceof Error ? error.message : String(error))));
 
   if (Result.isFailure(read)) return [read.failure];
   const lock = read.success;

@@ -120,7 +120,7 @@ const planTools = Effect.fnUntraced(function* (office: Office, packages: readonl
 
   if (admission.problems.length) return { ok: false, lines: [...admission.problems.map(problem => `FAILED ${problem.message}`), "FAILED the packages' tools don't pass admission; no tool was installed or switched"] } satisfies Application;
 
-  const locked = (yield* plain(() => lockSections(readLockText(office.dir)))).tools;
+  const locked = lockSections(yield* readLockText(office.dir)).tools;
 
   if (!locked.ok) return { ok: false, lines: [`FAILED ${locked.error.message}`] } satisfies Application;
   const applied = yield* readApplied(office);

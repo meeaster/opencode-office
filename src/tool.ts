@@ -3,12 +3,16 @@
 // executable the files are embedded assets under import.meta.dir (/$bunfs/root); run from a
 // checkout, they are the repository's.
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 
+import { Config, Effect, FileSystem } from "effect";
+
 import manifest from "../package.json";
+import { sha256 } from "./lib/hash.ts";
+import { plain } from "./lib/plain.ts";
+import { OfficeError } from "./office.ts";
 
 /** The full commit `src/build.ts` compiled from, with "+uncommitted" for a tree with changes. Defined only in the executable. */
 declare const OFFICE_COMMIT: string;
@@ -141,11 +145,11 @@ export function build(): Build {
 }
 
 /** `office --version`: the version and the commit it was built from. */
-export function version(): string {
-  const { version: built, commit, dirty } = build();
+export const version = Effect.fn("tool.version")(function* () {
+  const { version: built, commit, dirty } = yield* plain(() => build());
 
   return `office ${built} (commit ${commit}${dirty ? ", built with uncommitted changes" : ""})`;
-}
+});
 
 /** How a systemd unit runs this office command: the executable itself, or the checkout's launcher. */
 export function officeCommand(): string {
@@ -157,23 +161,27 @@ export function officeCommand(): string {
  * executable. It is unpacked once per content under ~/.cache/office/, so a build with a different
  * file never reuses a stale one; older folders are removed.
  */
-export function unpackedCompose(): string {
-  const text = readFileSync(toolPath("compose.yaml"), "utf8");
-  const cache = join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "office");
-  const dir = join(cache, `compose-${createHash("sha256").update(text).digest("hex").slice(0, 16)}`);
+export const unpackedCompose = Effect.fn("tool.unpackedCompose")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const exists = (path: string) => fs.exists(path).pipe(Effect.orElseSucceed(() => false));
+  // Decoded keeping a byte-order mark, as readFileSync's "utf8" did: it is the file Docker reads.
+  const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(yield* fs.readFile(toolPath("compose.yaml")));
+  const home = yield* Config.String("HOME").pipe(Config.withDefault(homedir()), Effect.orDie);
+  const cache = join(yield* Config.String("XDG_CACHE_HOME").pipe(Config.withDefault(join(home, ".cache")), Effect.orDie), "office");
+  const dir = join(cache, `compose-${sha256(text).slice(0, 16)}`);
   const file = join(dir, "compose.yaml");
 
-  if (existsSync(dir)) return file;
+  if (yield* exists(dir)) return file;
 
-  for (const entry of existsSync(cache) ? readdirSync(cache) : []) {
-    if (entry.startsWith("compose-")) rmSync(join(cache, entry), { recursive: true, force: true });
+  for (const entry of (yield* exists(cache)) ? yield* fs.readDirectory(cache) : []) {
+    if (entry.startsWith("compose-")) yield* fs.remove(join(cache, entry), { recursive: true, force: true });
   }
 
   // Written beside the final folder and renamed, so an interrupted unpack is never used.
   const staging = `${dir}.${process.pid}`;
 
-  writeToolFile(join(staging, "compose.yaml"), text);
-  renameSync(staging, dir);
+  yield* plain(() => writeToolFile(join(staging, "compose.yaml"), text));
+  yield* fs.rename(staging, dir);
 
   return file;
-}
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

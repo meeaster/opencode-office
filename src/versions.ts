@@ -1,11 +1,12 @@
 // Starting pins and the whole-file editor for office.lock.
-import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { Effect, FileSystem } from "effect";
 import { parse, stringify } from "yaml";
 
-import { openCheckoutLease, publicationLease } from "./checkout-lease.ts";
+import { checkoutLease, publicationLease } from "./checkout-lease.ts";
 import { atomicWrite } from "./lib/atomic-write.ts";
+import { plain } from "./lib/plain.ts";
 import { Lock, type LockedPackage, type PackageLock, parsePackageLock, parseToolLock, type ToolLock } from "./lock-schema.ts";
 import { OfficeError } from "./office.ts";
 import { decode } from "./parse.ts";
@@ -92,12 +93,16 @@ const fixes: Record<keyof Sections, string> = {
   tools: "restore it from Git, or remove its tools: section and run office bump",
 };
 
-/** office.lock's text, or null when the office has none. */
-export function readLockText(dir: string): string | null {
-  const path = join(dir, lockFile);
+// Decoded keeping a byte-order mark, as readFileSync's "utf8" did.
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
-  return existsSync(path) ? readFileSync(path, "utf8") : null;
-}
+/** office.lock's text, or null when the office has none. */
+export const readLockText = Effect.fn("versions.readLockText")(function* (dir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const bytes = yield* fs.readFile(join(dir, lockFile)).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+
+  return bytes === null ? null : utf8.decode(bytes);
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** office.lock's text (null: no office.lock) read into its sections, parsing the YAML once. */
 export function lockSections(text: string | null): ReadSections {
@@ -131,20 +136,22 @@ export function lockSections(text: string | null): ReadSections {
   };
 }
 
-/** Throws when the office's office.lock has a top-level key office doesn't know; a missing or otherwise unreadable lock passes. */
-export function requireKnownLockKeys(dir: string): void {
-  const { unknown } = lockSections(readLockText(dir));
+/** Fails when the office's office.lock has a top-level key office doesn't know; a missing or otherwise unreadable lock passes. */
+export const requireKnownLockKeys = Effect.fn("versions.requireKnownLockKeys")(function* (dir: string) {
+  const { unknown } = lockSections(yield* readLockText(dir));
 
-  if (unknown) throw unknown;
-}
+  if (unknown) return yield* unknown;
+});
 
-/** One section of office.lock in the office at `dir`; throws, naming its remedy, when it can't be read. */
-export function readLockSection<Key extends keyof Sections>(dir: string, key: Key): Sections[Key] {
-  const read: SectionReads[Key] = lockSections(readLockText(dir))[key];
+/** One section of office.lock in the office at `dir`; fails, naming its remedy, when it can't be read. */
+export function readLockSection<Key extends keyof Sections>(dir: string, key: Key): Effect.Effect<Sections[Key], OfficeError, FileSystem.FileSystem> {
+  return Effect.gen(function* () {
+    const read: SectionReads[Key] = lockSections(yield* readLockText(dir))[key];
 
-  if (!read.ok) throw read.error;
+    if (!read.ok) return yield* read.error;
 
-  return read.value;
+    return read.value;
+  });
 }
 
 const runtimeHeader = [
@@ -206,48 +213,57 @@ function renderLock({ runtime: pins, packages, tools }: Sections): string | null
 export const publicationBusy = "another office command is changing packages or office.lock; retry when it finishes";
 
 /**
- * Edits office.lock: reads its sections, lets `edit` change them in place, and replaces the file
- * whole when they changed (removing it when all are empty), keeping each unedited section's
- * entries. Every section must be readable, so it throws, naming the remedy, before calling `edit`;
- * `replacing` names a section `edit` sets whole, which may be unreadable. The edit runs under the
- * lease package publication holds, so a runtime pin writer and a publication never
- * put back each other's stale section; `leased` says the caller holds it already (it is exclusive
- * and not reentrant).
+ * Edits office.lock: reads its sections, lets `edit` change them in place (an `edit` that returns an
+ * Effect runs it), and replaces the file whole when they changed (removing it when all are empty),
+ * keeping each unedited section's entries. Every section must be readable, so it fails, naming the
+ * remedy, before running `edit`; `replacing` names a section `edit` sets whole, which may be
+ * unreadable. The edit runs under the lease package publication holds, so a runtime pin writer and
+ * a publication never put back each other's stale section; `leased` says the caller holds it
+ * already (it is exclusive and not reentrant).
  */
-export function editLock<T>(dir: string, edit: (sections: Sections) => T, { leased = false, replacing }: { leased?: boolean; replacing?: keyof Sections } = {}): T {
-  using lease = leased ? undefined : openCheckoutLease(dir, publicationLease);
-  lease?.acquire(publicationBusy);
+export function editLock<T, E = never, R = never>(
+  dir: string, edit: (sections: Sections) => T | Effect.Effect<T, E, R>, { leased = false, replacing }: { leased?: boolean; replacing?: keyof Sections } = {},
+): Effect.Effect<T, E | OfficeError, R | FileSystem.FileSystem> {
+  const edited = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const read = lockSections(yield* readLockText(dir));
 
-  const read = lockSections(readLockText(dir));
+    // A key office doesn't know would be lost by any rewrite, so no edit replaces the file around it.
+    if (read.unknown) return yield* read.unknown;
 
-  // A key office doesn't know would be lost by any rewrite, so no edit replaces the file around it.
-  if (read.unknown) throw read.unknown;
+    // An unreadable section is refused, or starts empty when `edit` replaces it.
+    for (const key of ["runtime", "packages", "tools"] as const) {
+      const section = read[key];
 
-  // An unreadable section is refused, or starts empty when `edit` replaces it.
-  const unreadable = <Value>(key: keyof Sections, empty: Value): Value => {
-    const section = read[key];
+      if (key !== replacing && !section.ok) return yield* section.error;
+    }
 
-    if (key !== replacing && !section.ok) throw section.error;
+    const sections: Sections = {
+      runtime: read.runtime.ok ? read.runtime.value : undefined,
+      packages: read.packages.ok ? read.packages.value : new Map(),
+      tools: read.tools.ok ? read.tools.value : new Map(),
+    };
 
-    return empty;
-  };
+    const before = renderLock(sections);
+    const outcome = edit(sections);
+    const result = Effect.isEffect(outcome) ? yield* outcome : outcome;
+    const after = renderLock(sections);
 
-  const sections: Sections = {
-    runtime: read.runtime.ok ? read.runtime.value : unreadable("runtime", undefined),
-    packages: read.packages.ok ? read.packages.value : unreadable("packages", new Map()),
-    tools: read.tools.ok ? read.tools.value : unreadable("tools", new Map()),
-  };
+    if (after !== before || (replacing !== undefined && !read[replacing].ok)) {
+      const path = join(dir, lockFile);
 
-  const before = renderLock(sections);
-  const result = edit(sections);
-  const after = renderLock(sections);
+      if (after === null) yield* fs.remove(path, { force: true }).pipe(Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
+      else {
+        const mode = yield* fs.stat(path).pipe(Effect.map(info => info.mode), Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(0o644)), Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
-  if (after !== before || (replacing !== undefined && !read[replacing].ok)) {
-    if (after === null) rmSync(join(dir, lockFile), { force: true });
-    else atomicWrite(join(dir, lockFile), after, (statSync(join(dir, lockFile), { throwIfNoEntry: false })?.mode ?? 0o644) & 0o777);
-  }
+        yield* plain(() => atomicWrite(path, after, mode & 0o777));
+      }
+    }
 
-  return result;
+    return result;
+  });
+
+  return leased ? edited : Effect.scoped(checkoutLease(dir, publicationLease, publicationBusy).pipe(Effect.andThen(edited)));
 }
 
 /** One line per package whose office.lock entry a publication adds, moves or removes. */
@@ -266,13 +282,9 @@ export function packageLockChanges(before: PackageLock, after: PackageLock): str
 }
 
 /** office.lock's runtime pins, or undefined when the office has none. */
-export function readLock(dir: string): Lock | undefined {
-  return readLockSection(dir, "runtime");
-}
+export const readLock = (dir: string) => readLockSection(dir, "runtime");
 
 /** Writes office.lock's runtime pins, keeping its other sections; refuses, with that section's message, when one can't be read. */
-export function writeLock(dir: string, lock: Lock): void {
-  editLock(dir, (sections) => {
-    sections.runtime = lock;
-  }, { replacing: "runtime" });
-}
+export const writeLock = (dir: string, lock: Lock) => editLock(dir, (sections) => {
+  sections.runtime = lock;
+}, { replacing: "runtime" });
