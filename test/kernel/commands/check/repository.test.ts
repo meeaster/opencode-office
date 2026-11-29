@@ -8,6 +8,7 @@ import { versionChecks } from "../../../../src/commands/check/repository.ts";
 import { loadOffice } from "../../../../src/office.ts";
 import { defaultPins, writeLock } from "../../../../src/versions.ts";
 import { writeApplied } from "../../../../src/features/tools/runtime-pins.ts";
+import { run } from "../../../support/effect.ts";
 
 let dir: string;
 
@@ -19,33 +20,33 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function versionReports(office: ReturnType<typeof loadOffice>) {
+async function versionReports(office: ReturnType<typeof loadOffice>) {
   const reports: Parameters<Report>[] = [];
 
-  versionChecks(office, (...result) => { reports.push(result); });
+  await run(versionChecks(office, (...result) => { reports.push(result); }));
 
   return reports;
 }
 
-test.each(["2.0.0-beta.64", "2.0.0-beta.48"])("a locked and applied Executor %s passes the pin checks", (version) => {
+test.each(["2.0.0-beta.64", "2.0.0-beta.48"])("a locked and applied Executor %s passes the pin checks", async (version) => {
   writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: ./state\ntools:\n  executor: ${version}\n`);
 
   const office = loadOffice(dir);
   const pins = { ...defaultPins, executor: { ...defaultPins.executor, version } };
   writeLock(dir, pins);
   writeApplied(office, pins);
-  const reports = versionReports(office);
+  const reports = await versionReports(office);
 
   expect(reports).toEqual([[true, "versions", expect.stringContaining(`executor ${version}`)]]);
 });
 
-test("an Executor downgrade is reported as pending and refused", () => {
+test("an Executor downgrade is reported as pending and refused", async () => {
   writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: ./state\ntools:\n  executor: 2.0.0-beta.48\n  sfw: 1.0.0\n");
 
   const office = loadOffice(dir);
   writeLock(dir, { ...defaultPins, executor: { ...defaultPins.executor, version: "2.0.0-beta.48" }, sfw: { ...defaultPins.sfw, version: "1.0.0" } });
   writeApplied(office, { ...defaultPins, executor: { ...defaultPins.executor, version: "2.0.0-beta.64" } });
-  const reports = versionReports(office);
+  const reports = await versionReports(office);
 
   expect(reports).toEqual([
     [true, "versions", expect.stringContaining("sfw 1.0.0")],

@@ -6,6 +6,7 @@
 // where that ref points now, leaving office.yaml as it is.
 import { Effect } from "effect";
 import { Command } from "effect/cli";
+import type { ChildProcessSpawner } from "effect/process";
 import { type Office, OfficeError, withScalar } from "../office.ts";
 import { failure, isFailure, type Change } from "../lib/change.ts";
 import { fullCommit, sourceDifferences } from "../loader/sources/copies.ts";
@@ -14,17 +15,16 @@ import type { Stage } from "../report/index.ts";
 import { resolveRef, resolveTrack, type Resolved, short } from "../track.ts";
 import { publishPackages } from "../loader/publication/publish.ts";
 import { readLockSection } from "../versions.ts";
-import { plainPromise } from "../lib/plain.ts";
+import { plain, plainPromise } from "../lib/plain.ts";
 import { commandOffice, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
 type Resolution = ({ ok: true } & Resolved) | { ok: false; reason: string };
 
-async function resolve(repo: string, track: string, find = resolveTrack): Promise<Resolution> {
-  try {
-    return { ok: true, ...await find(repo, track) };
-  } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message.trim() : String(error) };
-  }
+function resolve(repo: string, track: string, find: (repo: string, track: string) => Effect.Effect<Resolved, OfficeError, ChildProcessSpawner.ChildProcessSpawner> = resolveTrack) {
+  return find(repo, track).pipe(
+    Effect.map((found): Resolution => ({ ok: true, ...found })),
+    Effect.catch(error => Effect.succeed<Resolution>({ ok: false, reason: error.message.trim() })),
+  );
 }
 
 /** Report each result as it arrives, including failures that don't stop the remaining updates. */
@@ -43,14 +43,16 @@ class UpdateProgress {
     }
   }
 
-  finish(): void {
+  finish(): Effect.Effect<void, OfficeError> {
     if (this.failed > 0) {
       this.stage.fail(`${this.updated} updated, ${this.failed} failed`);
 
-      throw new OfficeError("Fix the failures above and run the update again");
+      return Effect.fail(new OfficeError({ message: "Fix the failures above and run the update again" }));
     }
 
     this.stage.done(this.updated === 0 ? "nothing to update" : `${this.updated} updated`);
+
+    return Effect.void;
   }
 }
 
@@ -65,15 +67,15 @@ type PackageMove = { commit: string; via: string; name: string; previous: string
  * that commit as its ref, and each untracked tag or branch ref at the commit it names now, recorded
  * in office.lock only; then applies the packages as sync does, when any commit moved.
  */
-export async function updatePackages(loaded: Office, stage: Stage, { apply = true } = {}): Promise<void> {
-  requirePackageOwnership(loaded);
+export const updatePackages = Effect.fn("pins.updatePackages")(function* (loaded: Office, stage: Stage, { apply = true }: { apply?: boolean } = {}) {
+  yield* plain(() => requirePackageOwnership(loaded));
   const office = loaded;
 
   const pending: PackageMove[] = [];
   const lines = new UpdateProgress(stage);
   const tracked = office.packages.flatMap((entry, index) => (entry.source === undefined ? [] : [{ entry, index, source: entry.source }]));
-  const remote = new Map(resolvePackages(office).packages.flatMap(item => item.kind === "remote" ? [[item.entry.name, item.dir]] : []));
-  const lock = readLockSection(office.dir, "packages");
+  const remote = new Map((yield* plain(() => resolvePackages(office))).packages.flatMap(item => item.kind === "remote" ? [[item.entry.name, item.dir]] : []));
+  const lock = yield* plain(() => readLockSection(office.dir, "packages"));
 
   for (const { entry, index, source } of tracked) {
     if (source.track === undefined) {
@@ -92,7 +94,7 @@ export async function updatePackages(loaded: Office, stage: Stage, { apply = tru
 
       stage.detail(`checking ${entry.name} (${source.ref})`);
 
-      const found = await resolve(source.repo, source.ref, resolveRef);
+      const found = yield* resolve(source.repo, source.ref, resolveRef);
 
       if (!found.ok) {
         lines.push(failure(`FAILED package ${entry.name}: ${found.reason}; lock left at ${current === undefined ? "(none)" : short(current)}`));
@@ -113,7 +115,7 @@ export async function updatePackages(loaded: Office, stage: Stage, { apply = tru
 
     stage.detail(`checking ${entry.name} (${source.track})`);
 
-    const found = await resolve(source.repo, source.track);
+    const found = yield* resolve(source.repo, source.track);
 
     if (!found.ok) {
       lines.push(failure(`FAILED package ${entry.name}: ${found.reason}; pin left at ${short(source.ref)}`));
@@ -144,10 +146,12 @@ export async function updatePackages(loaded: Office, stage: Stage, { apply = tru
 
     stage.detail("applying packages");
 
-    const result = await publishPackages({ ...office, packages }, true, {
-      apply, names: batch.map(pin => pin.name), commits,
-      yaml: text => batch.reduce((yaml, pin) => pin.kind === "tracked" ? withScalar(yaml, ["packages", pin.index, "ref"], pin.commit) : yaml, text),
-    });
+    const current = batch;
+
+    const result = yield* plainPromise(() => publishPackages({ ...office, packages }, true, {
+      apply, names: current.map(pin => pin.name), commits,
+      yaml: text => current.reduce((yaml, pin) => pin.kind === "tracked" ? withScalar(yaml, ["packages", pin.index, "ref"], pin.commit) : yaml, text),
+    }));
 
     const moved = (pin: (typeof batch)[number]) => pin.kind === "locked"
       ? `package ${pin.name}: locked ${short(pin.previous)} → ${pin.commit} (${pin.via}; office.yaml unchanged)`
@@ -167,14 +171,14 @@ export async function updatePackages(loaded: Office, stage: Stage, { apply = tru
   }
 
   if (tracked.length === 0) lines.push("office.yaml lists no packages from other repositories to update");
-  lines.finish();
-}
+  yield* lines.finish();
+});
 
 const updateCommand = Command.make("update", {}, () => Effect.gen(function* () {
   const office = yield* commandOffice;
 
   yield* withReporter("packages update", office, reporter => Effect.gen(function* () {
-    yield* plainPromise(() => updatePackages(office, reporter.stage("Remote packages", { key: "packages" })));
+    yield* updatePackages(office, reporter.stage("Remote packages", { key: "packages" }));
     reporter.finish([]);
   }), { verbose: yield* VerboseFlag });
 })).pipe(

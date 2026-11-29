@@ -2,6 +2,7 @@
 // the CLI, for its output): it moves only package pins, along branches and stable SemVer tags, and a
 // failure leaves a package as it was.
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Cause, Exit, Option } from "effect";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,6 +12,7 @@ import { loadOffice } from "../../../src/office.ts";
 import { silentStage, type Stage } from "../../../src/report/index.ts";
 import { editLock, readLockSection } from "../../../src/versions.ts";
 import { updatePackages } from "../../../src/commands/pins.ts";
+import { run, runExit } from "../../support/effect.ts";
 import { syncLines as sync } from "../../support/sync.fixture.ts";
 import { definitionText, markingDefinition, packageJsonText, settingsSchema } from "../../support/test-package.ts";
 import { readAppliedSettings } from "../../../sdk/applied-settings-legacy.ts";
@@ -71,16 +73,16 @@ async function update() {
   const lines: string[] = [];
   const stage: Stage = { ...silentStage, detail: (text) => lines.push(text), note: (text) => lines.push(text), warn: (text) => lines.push(text), error: (text) => lines.push(text), done: (summary) => lines.push(`done: ${summary}`), fail: (reason) => lines.push(`FAILED: ${reason}`) };
 
-  try {
-    await updatePackages(loadOffice(join(dir, "office")), stage);
+  const exit = await runExit(updatePackages(loadOffice(join(dir, "office")), stage));
 
-    return { ok: true, out: lines.join("\n") };
-  } catch (error) {
-    // What the CLI reports as "stopped:" before exiting 1; anything else is a bug the test should show.
-    if (!(error instanceof Error && error.message === "Fix the failures above and run the update again")) throw error;
+  if (Exit.isSuccess(exit)) return { ok: true, out: lines.join("\n") };
 
-    return { ok: false, out: lines.join("\n") };
-  }
+  // What the CLI reports as "stopped:" before exiting 1; anything else is a bug the test should show.
+  const failure = Cause.findErrorOption(exit.cause);
+
+  if (!(Option.isSome(failure) && failure.value._tag === "OfficeError" && failure.value.message === "Fix the failures above and run the update again")) throw Cause.squash(exit.cause);
+
+  return { ok: false, out: lines.join("\n") };
 }
 
 /** `office sync` in-process (or `office sync --packages`), as the CLI would succeed: no FAILED line. */
@@ -367,7 +369,7 @@ test("an update that doesn't apply still records the references its switch resol
   expect(read(applied)).toContain("old-docs");
   commit(repo, { "docs/office.ts": docs("new-docs") });
 
-  await updatePackages(loadOffice(join(dir, "office")), silentStage, { apply: false });
+  await run(updatePackages(loadOffice(join(dir, "office")), silentStage, { apply: false }));
   expect(read(applied)).toContain("new-docs");
   expect(read(applied)).not.toContain("old-docs");
   expect(readAppliedSettings(join(dir, "office"), "docs")).toEqual({ edition: "old-docs" });

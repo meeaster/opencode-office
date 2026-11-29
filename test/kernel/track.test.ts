@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import type { BunServices } from "@effect/platform-bun/BunServices";
+import { Effect, Exit } from "effect";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +8,7 @@ import { join } from "node:path";
 import { git } from "../../src/git.ts";
 import { highestTag } from "../../sdk/git-tags.ts";
 import { resolveRef, resolveTrack } from "../../src/track.ts";
+import { run, runExit } from "../support/effect.ts";
 
 let dir: string;
 
@@ -18,6 +21,16 @@ afterEach(() => {
 });
 
 const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
+
+/** The OfficeError message a lookup fails with. */
+async function failure(lookup: Effect.Effect<unknown, { readonly _tag: string; readonly message: string }, BunServices>) {
+  const exit = await runExit(Effect.flip(lookup));
+
+  if (!Exit.isSuccess(exit)) throw new Error("the lookup didn't fail with a typed error");
+  expect(exit.value._tag).toBe("OfficeError");
+
+  return exit.value.message;
+}
 
 test("a tag pattern picks the highest stable version, not the newest push, and ignores prereleases and other majors", () => {
   const tags = ["v2.10.0", "v2.9.0", "v2.11.0-rc.1", "v20.0.0", "v3.0.0", "v2.1", "v2.1.0.1", "v2.01.0", "x2.99.0"].map((name, index) => ({ name, commit: String(index) }));
@@ -34,7 +47,7 @@ test("a failed package track lookup redacts credentials before shortening the Gi
   const credential = `fixture-user:${"p".repeat(200)}`;
   const source = `https://${credential}@example.invalid/package.git`;
 
-  await expect(resolveTrack(source, "main")).rejects.toThrow(/^Command failed: git ls-remote --heads https:\/\/\*\*\*@example\.invalid\/package\.git/);
+  expect(await failure(resolveTrack(source, "main"))).toMatch(/^Command failed: git ls-remote --heads https:\/\/\*\*\*@example\.invalid\/package\.git/);
 });
 
 test("a branch resolves to its commit and a pattern or untracked ref to the commit an annotated tag points at, through git ls-remote", async () => {
@@ -53,22 +66,22 @@ test("a branch resolves to its commit and a pattern or untracked ref to the comm
   git([...identity, "commit", "--quiet", "-am", "two"], repo);
   git(["tag", "v1.10.0-beta.1"], repo);
 
-  expect(await resolveTrack(repo, "main")).toEqual({ commit: git(["rev-parse", "HEAD"], repo), via: "branch main" });
-  expect(await resolveTrack(repo, "v1.*")).toEqual({ commit: first, via: "tag v1.2.0, the highest of 1 stable tag matching v1.*" });
-  await expect(resolveTrack(repo, "v2.*")).rejects.toThrow("no stable SemVer tag");
-  await expect(resolveTrack(repo, "develop")).rejects.toThrow("has no branch develop");
+  expect(await run(resolveTrack(repo, "main"))).toEqual({ commit: git(["rev-parse", "HEAD"], repo), via: "branch main" });
+  expect(await run(resolveTrack(repo, "v1.*"))).toEqual({ commit: first, via: "tag v1.2.0, the highest of 1 stable tag matching v1.*" });
+  expect(await failure(resolveTrack(repo, "v2.*"))).toContain("no stable SemVer tag");
+  expect(await failure(resolveTrack(repo, "develop"))).toContain("has no branch develop");
 
   // An untracked ref: a tag before a branch of the same name, as git fetch prefers.
   git(["branch", "v1.2.0"], repo);
-  expect(await resolveRef(repo, "v1.2.0")).toEqual({ commit: first, via: "tag v1.2.0" });
-  expect(await resolveRef(repo, "main")).toEqual({ commit: git(["rev-parse", "HEAD"], repo), via: "branch main" });
-  await expect(resolveRef(repo, "develop")).rejects.toThrow("has no tag or branch develop");
+  expect(await run(resolveRef(repo, "v1.2.0"))).toEqual({ commit: first, via: "tag v1.2.0" });
+  expect(await run(resolveRef(repo, "main"))).toEqual({ commit: git(["rev-parse", "HEAD"], repo), via: "branch main" });
+  expect(await failure(resolveRef(repo, "develop"))).toContain("has no tag or branch develop");
 
   // A qualified ref names one kind, and an annotated tag is peeled to its commit however it's named.
   const head = git(["rev-parse", "HEAD"], repo);
 
-  for (const ref of ["refs/tags/v1.2.0", "tags/v1.2.0"]) expect(await resolveRef(repo, ref)).toEqual({ commit: first, via: "tag v1.2.0" });
+  for (const ref of ["refs/tags/v1.2.0", "tags/v1.2.0"]) expect(await run(resolveRef(repo, ref))).toEqual({ commit: first, via: "tag v1.2.0" });
 
-  for (const ref of ["refs/heads/v1.2.0", "heads/v1.2.0"]) expect(await resolveRef(repo, ref)).toEqual({ commit: head, via: "branch v1.2.0" });
-  await expect(resolveRef(repo, "tags/main")).rejects.toThrow("has no tag main");
+  for (const ref of ["refs/heads/v1.2.0", "heads/v1.2.0"]) expect(await run(resolveRef(repo, ref))).toEqual({ commit: head, via: "branch v1.2.0" });
+  expect(await failure(resolveRef(repo, "tags/main"))).toContain("has no tag main");
 });

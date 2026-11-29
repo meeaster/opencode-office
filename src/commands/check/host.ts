@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { Effect, FileSystem, Result, Schema } from "effect";
+import * as Toml from "effect/encoding/Toml";
 import { join } from "node:path";
-import { Schema } from "effect";
 
 import { envFilePath } from "../../features/machine/paths.ts";
 import { sourceLine, sourcedBy } from "../../features/machine/host-env.ts";
@@ -10,28 +10,35 @@ import { hostWrappers, wrappedCommands } from "../../features/tools/sfw.ts";
 import { machineFile } from "../../features/mise-integration/delivery.ts";
 import { toolPins } from "../../features/mise-integration/mise-toml.ts";
 import { type Office, OfficeError } from "../../office.ts";
+import { plain } from "../../lib/plain.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 import type { Report } from "./context.ts";
+
+/** The text of `path`, or undefined when it can't be read, such as when it is missing. */
+const readIfAny = (path: string) => Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+
+  return (yield* fs.exists(path)) ? yield* fs.readFileString(path) : undefined;
+}).pipe(Effect.orElseSucceed(() => undefined));
 
 /**
  * The tools the office CLI runs, the office package's: whether this host has the shared tools
  * office up applied, and which of them the office's own mise files pin too.
  */
-export function officeToolChecks(office: Office, report: Report): void {
+export const officeToolChecks = Effect.fn("check.officeToolChecks")(function* (office: Office, report: Report) {
   const install = "office up installs it (office setup --install-deps, until then)";
   const found: string[] = [];
 
   for (const command of officeCommands) {
-    let tool: OfficeTool | undefined;
+    const read = yield* Effect.result(plain(() => officeTool(office, command)));
 
-    try {
-      tool = officeTool(office, command);
-    } catch (error) {
-      if (!(error instanceof OfficeError)) throw error;
-      report(false, `office tool ${command}`, error.message);
+    if (Result.isFailure(read)) {
+      report(false, `office tool ${command}`, read.failure.message);
 
       continue;
     }
+
+    const tool: OfficeTool | undefined = read.success;
 
     if (tool?.managed === true) {
       found.push(`${command} ${tool.version}`);
@@ -47,19 +54,22 @@ export function officeToolChecks(office: Office, report: Report): void {
 
   if (found.length > 0) report(true, "office tools", `${found.join(", ")}: the versions office up applied`);
 
+  const fs = yield* FileSystem.FileSystem;
   const files = ["mise.toml", machineFile];
+  const duplicates: string[] = [];
 
-  const duplicates = files.flatMap((file) => {
+  for (const file of files) {
     const path = join(office.dir, file);
-    const pins = existsSync(path) ? toolPins(readFileSync(path, "utf8")).filter((pin) => officeToolNamed(pin.tool) !== undefined) : [];
+    const text = (yield* fs.exists(path).pipe(Effect.orElseSucceed(() => false))) ? yield* fs.readFileString(path).pipe(Effect.mapError(error => new OfficeError({ message: error.message }))) : undefined;
+    const pins = text === undefined ? [] : toolPins(text).filter((pin) => officeToolNamed(pin.tool) !== undefined);
 
-    return pins.length === 0 ? [] : [`${file} pins ${pins.map((pin) => `${pin.tool} ${pin.version}`).join(" and ")}`];
-  });
+    if (pins.length > 0) duplicates.push(`${file} pins ${pins.map((pin) => `${pin.tool} ${pin.version}`).join(" and ")}`);
+  }
 
   if (duplicates.length > 0) {
     report("warn", "office tools", `${duplicates.join("; ")}, which the office package now requires as shared tools: machine.toml's exact pin holds office bump's selection, and mise.toml's applies only in the office folder, where agents can run another version than the office CLI does; you can remove these pins unless one holds a tool back on purpose`);
   }
-}
+});
 
 /** An age as hours when it is one office.yaml can hold (36h, 3d, 2w), else undefined. */
 function hours(age: string): number | undefined {
@@ -74,22 +84,19 @@ const MiseSettings = Schema.Struct({ settings: Schema.Struct({ minimum_release_a
  * Notes on office.yaml's `tools`, none a failure: a `[settings] minimum_release_age` in the office's machine.toml or mise.toml
  * other than the office's, which MISE_MINIMUM_RELEASE_AGE in the office's environment overrides.
  */
-export function toolsNotes(office: Office): string[] {
+export const toolsNotes = Effect.fn("check.toolsNotes")(function* (office: Office) {
   const { tools } = office;
   const notes: string[] = [];
 
   for (const name of ["machine.toml", "mise.toml"]) {
-    const path = join(office.dir, name);
-    let setting: string | undefined;
+    const text = yield* readIfAny(join(office.dir, name));
 
-    try {
-      if (!existsSync(path)) continue;
-      const read = decode(MiseSettings, Bun.TOML.parse(readFileSync(path, "utf8")), openDecodeOptions);
+    if (text === undefined) continue;
+    const parsed = Toml.parse(text);
 
-      if (read.ok) setting = read.value.settings.minimum_release_age;
-    } catch {
-      continue;
-    }
+    if (Result.isFailure(parsed)) continue;
+    const read = decode(MiseSettings, parsed.success, openDecodeOptions);
+    const setting = read.ok ? read.value.settings.minimum_release_age : undefined;
 
     if (setting === undefined || setting === tools.minimumReleaseAge) continue;
 
@@ -101,10 +108,10 @@ export function toolsNotes(office: Office): string[] {
   }
 
   return notes;
-}
+});
 
 /** Whether Socket Firewall is on, and where it applies. */
-export function firewallChecks(office: Office, report: Report): void {
+export const firewallChecks = Effect.fn("check.firewallChecks")(function* (office: Office, report: Report) {
   const age = office.tools.minimumReleaseAge;
   const ages = hours(age) === 0 ? "package managers and mise take releases as soon as they're published (minimum_release_age: 0)" : `package managers and mise take only releases at least ${age} old`;
 
@@ -114,25 +121,28 @@ export function firewallChecks(office: Office, report: Report): void {
     return;
   }
 
-  if (claim(office).kind !== "ours") {
+  if ((yield* plain(() => claim(office))).kind !== "ours") {
     report("warn", "Socket Firewall", "on in office.yaml, but nothing is installed on this machine until the office may manage it (see the machine line), so package downloads here aren't checked");
 
     return;
   }
 
-  report(true, "Socket Firewall", `on: ${wrappedCommands.join(", ")} and mise installs go through sfw, from ${hostWrappers()} first on PATH in ${envFilePath()} (each file is on its machine line below); ${ages}`);
-}
+  const wrappers = yield* plain(() => hostWrappers());
+  const envFile = yield* plain(() => envFilePath());
+
+  report(true, "Socket Firewall", `on: ${wrappedCommands.join(", ")} and mise installs go through sfw, from ${wrappers} first on PATH in ${envFile} (each file is on its machine line below); ${ages}`);
+});
 
 /**
  * Whether the user's shell startup sources the environment file: a note, never a failure, since
  * office never edits those files and can't see every way a shell could source it.
  */
-export function shellCheck(report: Report): void {
-  const where = sourcedBy();
+export const shellCheck = Effect.fn("check.shellCheck")(function* (report: Report) {
+  const where = yield* plain(() => sourcedBy());
 
-  report(
-    where === undefined ? "warn" : true,
-    "shell environment",
-    where === undefined ? `no shell startup file sources ${envFilePath()} that office can see, so your terminal's package managers bypass Socket Firewall; add after mise activate in ~/.zshrc: ${sourceLine()}` : `sourced from ${where}`,
-  );
-}
+  if (where !== undefined) return report(true, "shell environment", `sourced from ${where}`);
+  const envFile = yield* plain(() => envFilePath());
+  const line = yield* plain(() => sourceLine());
+
+  report("warn", "shell environment", `no shell startup file sources ${envFile} that office can see, so your terminal's package managers bypass Socket Firewall; add after mise activate in ~/.zshrc: ${line}`);
+});

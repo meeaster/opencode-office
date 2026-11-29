@@ -5,8 +5,9 @@ import { join } from "node:path";
 
 import { toolsNotes } from "../../../../src/commands/check/host.ts";
 import { loadOffice } from "../../../../src/office.ts";
+import { run } from "../../../support/effect.ts";
 
-test("a mise minimum_release_age setting in machine.toml or mise.toml other than the office's is noted, since the environment wins", () => {
+test("a mise minimum_release_age setting in machine.toml or mise.toml other than the office's is noted, since the environment wins", async () => {
   const dir = mkdtempSync(join(tmpdir(), "office-check-"));
 
   try {
@@ -15,10 +16,10 @@ test("a mise minimum_release_age setting in machine.toml or mise.toml other than
     writeFileSync(join(dir, "mise.toml"), '[tools]\nnode = "26.13.1"\n');
     const office = loadOffice(dir);
 
-    expect(toolsNotes(office)).toEqual([]);
+    expect(await run(toolsNotes(office))).toEqual([]);
 
     writeFileSync(join(dir, "mise.toml"), '[settings]\nminimum_release_age = "7d"\n');
-    expect(toolsNotes(office)).toEqual([
+    expect(await run(toolsNotes(office))).toEqual([
       `mise.toml sets minimum_release_age = "7d" under [settings], but the office's environment sets MISE_MINIMUM_RELEASE_AGE=1d (minimum_release_age in office.yaml), which wins wherever it is loaded; remove the setting or change the office's age`,
     ]);
   } finally {
