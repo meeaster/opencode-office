@@ -7,34 +7,39 @@ import { gatherPackages, problemLines } from "../gather.ts";
 import { type Office, OfficeError } from "../office.ts";
 import { Console, Effect } from "effect";
 import { Command } from "effect/cli";
-import { plainPromise } from "../lib/plain.ts";
+import { plain, plainPromise } from "../lib/plain.ts";
 import { commandOffice, exitStatus, inReader, OfficeFlag } from "./invocation.ts";
 
-/** The office's pinned mise behind its Socket Firewall; throws, asking mise nothing, when that can't run. */
-function protectedMise(office: Office): ToolsRun {
-  const firewalled = firewalledMise(office);
+/** The office's pinned mise behind its Socket Firewall; fails, asking mise nothing, when that can't run. */
+const protectedMise = Effect.fnUntraced(function* (office: Office) {
+  const firewalled = yield* plain(() => firewalledMise(office));
 
-  if (!firewalled.ok) throw new OfficeError(`office bump asked mise nothing: ${firewalled.reason}`);
+  if (!firewalled.ok) return yield* new OfficeError({ message: `office bump asked mise nothing: ${firewalled.reason}` });
 
-  return firewalled.tools;
-}
+  return firewalled.tools satisfies ToolsRun;
+});
 
 /** Runs the selection for the office's packages, with `mise` as the whole mise command when given; returns its lines, and whether office.lock was written. */
-export async function bump(office: Office, { mise, run = spawnRun() }: { mise?: readonly string[]; run?: Run } = {}): Promise<{ ok: boolean; lines: string[] }> {
-  const gathered = await gatherPackages(office, { machine: true });
+export const bump = Effect.fn("bump.select")(function* (office: Office, { mise, run = spawnRun() }: { mise?: readonly string[]; run?: Run } = {}) {
+  const gathered = yield* plainPromise(() => gatherPackages(office, { machine: true }));
 
-  if (!gathered.complete) throw new OfficeError(`packages didn't load, so no release was selected: ${problemLines(gathered.problems).join("; ") || `not loaded: ${[...gathered.unread].join(", ")}`}; fix them and run office sync, then office bump`);
+  if (!gathered.complete) return yield* new OfficeError({ message: `packages didn't load, so no release was selected: ${problemLines(gathered.problems).join("; ") || `not loaded: ${[...gathered.unread].join(", ")}`}; fix them and run office sync, then office bump` });
 
-  if (mise !== undefined) return selectTools(office, gathered.packages, { mise, run, env: process.env });
-  const tools = protectedMise(office);
-  const selection = selectTools(office, gathered.packages, { ...tools.inputs, run, env: process.env });
+  if (mise !== undefined) {
+    const selection = yield* plain(() => selectTools(office, gathered.packages, { mise, run, env: process.env }));
+
+    return { ok: selection.ok, lines: selection.lines };
+  }
+
+  const tools = yield* protectedMise(office);
+  const selection = yield* plain(() => selectTools(office, gathered.packages, { ...tools.inputs, run, env: process.env }));
 
   return { ok: selection.ok, lines: [attestation(tools), ...selection.lines] };
-}
+});
 
 export const bumpCommand = Command.make("bump", {}, () => inReader(Effect.gen(function* () {
   const office = yield* commandOffice;
-  const result = yield* plainPromise(() => bump(office));
+  const result = yield* bump(office);
 
   for (const line of result.lines) yield* Console.log(line);
 

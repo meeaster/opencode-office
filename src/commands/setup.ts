@@ -1,4 +1,6 @@
+import * as BunServices from "@effect/platform-bun/BunServices";
 import { isFailure } from "../lib/change.ts";
+import { httpClient } from "../lib/http.ts";
 import { Effect, Option } from "effect";
 import { Command, Flag } from "effect/cli";
 import { execFileSync } from "node:child_process";
@@ -218,7 +220,7 @@ export async function finishSetup(office: Office, shell: boolean, ownerEmail: st
   }
 
   await startExecutor(office);
-  await bootstrapExecutor(office, email);
+  await Effect.runPromise(bootstrapExecutor(office, email).pipe(Effect.provide([BunServices.layer, httpClient])));
   stage.done(await up(office, { gathered }));
 
   // Checks: package system checks, the OpenCode restart offer, then office check.

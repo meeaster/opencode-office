@@ -5,29 +5,29 @@
 import { Console, Effect, Option, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 
-import { plainPromise } from "../lib/plain.ts";
 import { commandOffice, inReader, OfficeFlag } from "./invocation.ts";
 
 import { type Office, OfficeError } from "../office.ts";
 import { requestOpenCode } from "../features/opencode/opencode-request.ts";
-import { decode, openDecodeOptions } from "../parse.ts";
+import { httpClient } from "../lib/http.ts";
+import { openDecodeOptions } from "../parse.ts";
 
-const Pairing = Schema.Struct({ code: Schema.String, expires_in: Schema.Number });
+const Pairing = Schema.fromJsonString(Schema.Struct({ code: Schema.String, expires_in: Schema.Number }));
 
-export async function pair(office: Office, origin: string | undefined): Promise<string> {
-  const { response, server } = await requestOpenCode(office, "POST", "/api/pair");
+export const pair = Effect.fn("pair.link")(function* (office: Office, origin: string | undefined) {
+  const answer = yield* requestOpenCode(office, "POST", "/api/pair");
 
-  if (!response.ok) throw new OfficeError(`OpenCode at ${server} answered HTTP ${response.status} to a pairing request`);
+  if (!answer.ok) return yield* new OfficeError({ message: `OpenCode at ${answer.server} answered HTTP ${answer.status} to a pairing request` });
 
-  const pairing = decode(Pairing, await response.json(), openDecodeOptions);
+  const pairing = yield* Schema.decodeUnknownEffect(Pairing)(answer.body, openDecodeOptions).pipe(
+    Effect.mapError(() => new OfficeError({ message: `OpenCode at ${answer.server} answered a pairing request in an unexpected shape` })),
+  );
 
-  if (!pairing.ok) throw new OfficeError(`OpenCode at ${server} answered a pairing request in an unexpected shape`);
-
-  const link = new URL(`/auth/connect/${pairing.value.code}`, origin ?? server).href;
-  const minutes = Math.round(pairing.value.expires_in / 60);
+  const link = new URL(`/auth/connect/${pairing.code}`, origin ?? answer.server).href;
+  const minutes = Math.round(pairing.expires_in / 60);
 
   return `Open this link in a browser, or paste it into the OpenCode app's server address. It works once and expires in ${minutes} minutes; the app keeps its sign-in until the office's OpenCode password changes.\n\n  ${link}`;
-}
+});
 
 export const pairCommand = Command.make(
   "pair",
@@ -35,8 +35,8 @@ export const pairCommand = Command.make(
   ({ origin }) => inReader(Effect.gen(function* () {
     const office = yield* commandOffice;
 
-    yield* Console.log(yield* plainPromise(() => pair(office, Option.getOrUndefined(origin))));
-  })),
+    yield* Console.log(yield* pair(office, Option.getOrUndefined(origin)));
+  }).pipe(Effect.provide(httpClient))),
 ).pipe(
   Command.withDescription("print a one-time link that connects the OpenCode app or a browser"),
   Command.withGlobalFlags([OfficeFlag]),

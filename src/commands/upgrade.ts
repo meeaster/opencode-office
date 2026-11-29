@@ -11,10 +11,11 @@
 // The packages' shared tools (`@office/tools`) are the office's own: their
 // entries in machine.toml are the owner's holds, which this job leaves as they are, and their
 // desired releases in office.lock are bumped as `office bump` bumps them, installing nothing.
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { Effect, Schema } from "effect";
+import { Effect, FileSystem, Result, Schema, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { git } from "../git.ts";
 import { entryPattern, toolPins } from "../features/mise-integration/mise-toml.ts";
@@ -26,7 +27,7 @@ import { type Document, isMap, isNode, isScalar, parseDocument } from "yaml";
 import { type Office, OfficeError } from "../office.ts";
 import { newestRelease, pinFor } from "../features/tools/releases.ts";
 import { atomicWrite } from "../lib/atomic-write.ts";
-import { type Stage, stream } from "../report/index.ts";
+import type { Stage } from "../report/index.ts";
 import { decode, openDecodeOptions } from "../parse.ts";
 import type { LockedTool } from "../lock-schema.ts";
 import { type PinnedTool, pinnedTools } from "../schema.ts";
@@ -36,7 +37,7 @@ import { type GatheredPackage, gatherPackages, problemLines } from "../gather.ts
 import { admitTools, heldKeys } from "../features/tools/admission.ts";
 import { attestation, firewalledMise, spawnRun } from "../features/tools/host.ts";
 import { selectTools } from "../features/tools/selection.ts";
-import { plainPromise } from "../lib/plain.ts";
+import { plain, plainPromise } from "../lib/plain.ts";
 import { up } from "./compose.ts";
 import { commandOffice, inReader, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
@@ -60,14 +61,26 @@ function committer(office: Office) {
 /** A pin the job moved. */
 type Move = { tool: string; from: string; to: string };
 
-async function mise(executable: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = {}) {
-  const result = await stream(executable, args, { cwd, env: { ...process.env, ...env, MISE_YES: "1" }, line: () => {} });
+/** What a mise run said: whether it succeeded, its trimmed output, its standard error, and its first error line. */
+type MiseRun = { ok: boolean; out: string; stderr: string; error: string };
 
-  const errors = (result.stderr ?? "").split("\n").filter((line) => line.includes("ERROR") && !line.includes("MISE_VERBOSE"));
+/** Runs mise (or the command that runs it) in `cwd`, never asking: mise's own output is kept, not shown. */
+const mise = Effect.fnUntraced(function* (executable: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv = {}) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  // Not detached, as mise stops with a Ctrl+C in the terminal.
+  const command = ChildProcess.make(executable, args, { cwd, env: { ...env, MISE_YES: "1" }, extendEnv: true, detached: false, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+
+  const [stdout, stderr, status] = yield* Effect.scoped(Effect.gen(function* () {
+    const child = yield* spawner.spawn(command);
+
+    return yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr)), child.exitCode], { concurrency: "unbounded" });
+  })).pipe(Effect.catch((error) => Effect.succeed(["", error.message, 1] as const)));
+
+  const errors = stderr.split("\n").filter((line) => line.includes("ERROR") && !line.includes("MISE_VERBOSE"));
 
   // mise ends every failure with a hint to rerun verbosely; the first error line says what failed.
-  return { ok: result.status === 0, out: result.stdout.trim(), stderr: result.stderr, error: errors[0]?.replace(/^.*?ERROR\s*/, "") ?? (result.stderr.trim() || `exit ${result.status}`) };
-}
+  return { ok: status === 0, out: stdout.trim(), stderr, error: errors[0]?.replace(/^.*?ERROR\s*/, "") ?? (stderr.trim() || `exit ${status}`) } satisfies MiseRun;
+});
 
 /** Compares dotted versions part by part, numerically where both parts are numbers. */
 function compareVersions(left: string, right: string): number {
@@ -91,10 +104,18 @@ export function withVersion(line: string, version: string): string {
 
 const Outdated = Schema.Record(Schema.String, Schema.Struct({ requested: Schema.String, current: Schema.NullOr(Schema.String), latest: Schema.String }));
 
+/** A file's text as it is, a byte order mark included, so a rewrite changes only what it edits. */
+const readText = Effect.fnUntraced(function* (path: string) {
+  const fs = yield* FileSystem.FileSystem;
+
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(yield* fs.readFile(path));
+});
+
 /** Ask about the requests in this file, including machine pins shadowed in the active config. */
-async function upgradeFile(office: Office, path: string, stage: Stage, executable: string | undefined, held: ReadonlySet<string> = new Set()) {
+const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, stage: Stage, executable: string | undefined, held: ReadonlySet<string> = new Set()) {
+  const fs = yield* FileSystem.FileSystem;
   const dir = dirname(path);
-  const text = readFileSync(path, "utf8");
+  const text = yield* readText(path);
   const lines = text.split("\n");
   const pins = toolPins(text).filter(pin => !held.has(pin.tool));
   const moves: Move[] = [];
@@ -106,7 +127,7 @@ async function upgradeFile(office: Office, path: string, stage: Stage, executabl
 
   stage.detail(`${relative(office.dir, path)}: checking ${pins.length} tool pins`);
   const age = ageFor(office);
-  const batch = await mise(executable, ["outdated", "--bump", "--json", "--", ...pins.map(pin => `${pin.tool}@${pin.version}`)], dir, { MISE_MINIMUM_RELEASE_AGE: age });
+  const batch = yield* mise(executable, ["outdated", "--bump", "--json", "--", ...pins.map(pin => `${pin.tool}@${pin.version}`)], dir, { MISE_MINIMUM_RELEASE_AGE: age });
 
   if (!batch.ok) return { moves, failures: [`mise outdated: ${batch.error}`] };
 
@@ -135,7 +156,7 @@ async function upgradeFile(office: Office, path: string, stage: Stage, executabl
     // mise keys aliases like "nodejs" by canonical name ("node"). Resolve ambiguous rows
     // through the original name rather than applying another tool's version.
     if (!row && renamed.has(pin.version)) {
-      const resolved = await mise(executable, ["latest", pin.tool, "--minimum-release-age", age], dir);
+      const resolved = yield* mise(executable, ["latest", pin.tool, "--minimum-release-age", age], dir);
 
       if (!resolved.ok) {
         failures.push(`${pin.tool}: ${resolved.error}`);
@@ -152,14 +173,14 @@ async function upgradeFile(office: Office, path: string, stage: Stage, executabl
     if (row?.current !== pin.version) {
       if (row?.current != null) continue;
 
-      const exact = await mise(executable, ["latest", `${pin.tool}@${pin.version}`], dir);
+      const exact = yield* mise(executable, ["latest", `${pin.tool}@${pin.version}`], dir);
 
       if (!exact.ok || exact.out !== pin.version) continue;
     }
 
     stage.detail(`Installing ${pin.tool} ${latest}`);
-    const { command, prefix, env } = miseInstallCommand(office, executable);
-    const installed = await mise(command, [...prefix, "install", `${pin.tool}@${latest}`], dir, env);
+    const { command, prefix, env } = yield* plain(() => miseInstallCommand(office, executable));
+    const installed = yield* mise(command, [...prefix, "install", `${pin.tool}@${latest}`], dir, env);
 
     if (!installed.ok) {
       failures.push(`${pin.tool} ${pin.version} → ${latest}: install failed: ${installed.error}`);
@@ -170,10 +191,10 @@ async function upgradeFile(office: Office, path: string, stage: Stage, executabl
     moves.push({ tool: pin.tool, from: pin.version, to: latest });
   }
 
-  if (moves.length > 0) writeFileSync(path, lines.join("\n"));
+  if (moves.length > 0) yield* fs.writeFileString(path, lines.join("\n"));
 
   return { moves, failures };
-}
+});
 
 /** A text edit: `value` in place of `start`–`end`. */
 type Edit = { start: number; end: number; value: string };
@@ -249,13 +270,21 @@ export function setVersions(text: string, moves: { tool: PinnedTool; to: string 
   return edits.sort((left, right) => right.start - left.start).reduce((result, edit) => `${result.slice(0, edit.start)}${edit.value}${result.slice(edit.end)}`, text);
 }
 
+/** A failure the job reports as a line and goes on past: its message. */
+function failureText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /**
  * Bumps the runtimes' versions office.yaml pins to the highest release of each line at least its age
  * old, rewriting office.yaml (keeping its comments and layout) and office.lock. A lookup that
  * fails (GitHub's rate limit, no network) skips that tool and is reported.
  */
-async function upgradeVersions(office: Office, stage: Stage): Promise<{ moves: Move[]; failures: string[]; changed: string[] }> {
-  const none = { moves: [], failures: [], changed: [] };
+/** What bumping the runtimes' versions moved and couldn't, and the files it changed. */
+type VersionBump = { moves: Move[]; failures: string[]; changed: string[] };
+
+const upgradeVersions = Effect.fnUntraced(function* (office: Office, stage: Stage) {
+  const none: VersionBump = { moves: [], failures: [], changed: [] };
 
   if (!office.tools.pinsVersions) {
     stage.note("office.yaml pins no runtime versions; using the defaults");
@@ -263,38 +292,29 @@ async function upgradeVersions(office: Office, stage: Stage): Promise<{ moves: M
     return none;
   }
 
-  let lock;
+  const wanted = yield* Effect.try({ try: () => wantedPins(office), catch: failureText }).pipe(Effect.result);
 
-  try {
-    lock = wantedPins(office);
-  } catch (error) {
-    return { ...none, failures: [`office.yaml's versions: ${error instanceof Error ? error.message : String(error)}`] };
-  }
+  if (Result.isFailure(wanted)) return { ...none, failures: [`office.yaml's versions: ${wanted.failure}`] };
 
+  const lock = wanted.success;
   const moves: (Move & { tool: PinnedTool })[] = [];
   const failures: string[] = [];
   const next = { ...lock };
 
   const cache = join(office.state, "release-pages");
   const now = new Date();
-
-  const queue = pinnedTools.values();
   const errors = new Map<PinnedTool, string>();
 
   stage.detail("Checking runtime releases in office.yaml");
-  await Promise.all(Array.from({ length: 3 }, async () => {
-    for (const tool of queue) {
-      try {
-        const { chosen } = await newestRelease(tool, ageFor(office, tool), now, cache);
+  yield* Effect.forEach(pinnedTools, (tool) => Effect.gen(function* () {
+    const { chosen } = yield* Effect.tryPromise({ try: () => newestRelease(tool, ageFor(office, tool), now, cache), catch: failureText });
 
-        if (chosen && compareSemver(chosen.version, next[tool].version) > 0) {
-          next[tool] = await pinFor(tool, chosen.version, chosen.release);
-        }
-      } catch (error) {
-        errors.set(tool, `${tool}: skipped, its release lookup failed (${error instanceof Error ? error.message : String(error)})`);
-      }
+    if (chosen && compareSemver(chosen.version, next[tool].version) > 0) {
+      next[tool] = yield* Effect.tryPromise({ try: () => pinFor(tool, chosen.version, chosen.release), catch: failureText });
     }
-  }));
+  }).pipe(Effect.catch((error) => Effect.sync(() => {
+    errors.set(tool, `${tool}: skipped, its release lookup failed (${error})`);
+  }))), { concurrency: 3, discard: true });
 
   for (const tool of pinnedTools) {
     const error = errors.get(tool);
@@ -307,77 +327,80 @@ async function upgradeVersions(office: Office, stage: Stage): Promise<{ moves: M
 
   const path = join(office.dir, "office.yaml");
 
-  try {
-    // office.yaml is read and written under the lease office.lock's writers hold, so a package
-    // publication meanwhile isn't put back.
-    editLock(office.dir, (sections) => {
+  // office.yaml is read and written under the lease office.lock's writers hold, so a package
+  // publication meanwhile isn't put back. The lease's edit is plain and synchronous, so it reads
+  // and writes office.yaml itself.
+  const edited = yield* Effect.try({
+    try: () => editLock(office.dir, (sections) => {
       atomicWrite(path, setVersions(readFileSync(path, "utf8"), moves), statSync(path).mode & 0o777);
       sections.runtime = next;
-    }, { replacing: "runtime" });
-  } catch (error) {
-    return { ...none, failures: [`office.yaml's versions: ${error instanceof Error ? error.message : String(error)}`] };
-  }
+    }, { replacing: "runtime" }),
+    catch: failureText,
+  }).pipe(Effect.result);
+
+  if (Result.isFailure(edited)) return { ...none, failures: [`office.yaml's versions: ${edited.failure}`] };
 
   return { moves, failures, changed: ["office.yaml", lockFile] };
-}
+});
 
 /**
  * Bumps the desired releases of the packages' shared tools in office.lock, as office bump does;
  * installs nothing. `notes` are what the selection said besides its failures, mise's warnings
  * included, whether or not it succeeded.
  */
-function bumpShared(office: Office, packages: readonly GatheredPackage[]) {
-  const read = () => {
+const bumpShared = Effect.fnUntraced(function* (office: Office, packages: readonly GatheredPackage[]) {
+  const read = plain(() => {
     const tools = lockSections(readLockText(office.dir)).tools;
 
     return tools.ok ? tools.value : new Map<string, LockedTool>();
-  };
+  });
 
-  if (admitTools(office, packages).managed.length === 0) return { moves: [], failures: [], notes: [] };
-  const before = read();
-  const firewalled = firewalledMise(office);
+  if ((yield* plain(() => admitTools(office, packages))).managed.length === 0) return { moves: [], failures: [], notes: [] };
+  const before = yield* read;
+  const firewalled = yield* plain(() => firewalledMise(office));
 
   if (!firewalled.ok) return { moves: [], failures: [`the packages' shared tools aren't bumped: ${firewalled.reason}`], notes: [] };
   const { tools } = firewalled;
-  const selection = selectTools(office, packages, { ...tools.inputs, run: spawnRun(), env: process.env });
+  const selection = yield* plain(() => selectTools(office, packages, { ...tools.inputs, run: spawnRun(), env: process.env }));
   const notes = [attestation(tools), ...selection.lines.filter(line => !line.startsWith("FAILED"))];
 
   if (!selection.ok) return { moves: [], failures: selection.lines.filter(line => line.startsWith("FAILED")).map(line => line.slice("FAILED ".length)), notes };
 
-  const moves = [...read()].flatMap(([tool, { version }]) => {
+  const moves = [...(yield* read)].flatMap(([tool, { version }]) => {
     const from = before.get(tool)?.version;
 
     return from !== version ? [{ tool, from: from ?? "none", to: version }] : [];
   });
 
   return { moves, failures: [], notes };
-}
+});
 
-export async function upgradeTools(office: Office, stage: Stage, { commit }: { commit: boolean }): Promise<void> {
+export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office: Office, stage: Stage, { commit }: { commit: boolean }) {
+  const fs = yield* FileSystem.FileSystem;
   // The office's own files only: never one inside a working repository or under references/. The
   // versions of the packages' tools are the office's too, with the same ages.
   const officeToml = join(office.dir, "mise.toml");
-  const files = [...(existsSync(officeToml) ? [officeToml] : []), ...pinnedMachineFiles(office)];
-  const executable = miseExecutable();
+  const files = [...((yield* fs.exists(officeToml)) ? [officeToml] : []), ...(yield* plain(() => pinnedMachineFiles(office)))];
+  const executable = yield* plain(() => miseExecutable());
 
   const changed: string[] = [];
   const report: (Move & { file: string })[] = [];
   const failures: string[] = [];
   let skipped = false;
-  const shared = await gatherPackages(office, { machine: true });
+  const shared = yield* plainPromise(() => gatherPackages(office, { machine: true }));
   // The owner's holds of shared tools in machine.toml, which only the owner moves.
-  const held = shared.complete ? heldKeys(office, shared.packages) : new Set<string>();
+  const held = shared.complete ? yield* plain(() => heldKeys(office, shared.packages)) : new Set<string>();
 
   if (!shared.complete) failures.push(`the packages didn't load (${problemLines(shared.problems).join("; ") || [...shared.unread].join(", ")}), so their shared tools aren't bumped and ${machineFile} is left as it is`);
 
-  function skipDirty(paths: string[]): boolean {
-    if (!commit || git(["status", "--porcelain", "--", ...paths], office.dir) === "") return false;
+  const skipDirty = Effect.fnUntraced(function* (paths: string[]) {
+    if (!commit || (yield* plain(() => git(["status", "--porcelain", "--", ...paths], office.dir))) === "") return false;
 
     stage.warn(`Skipped ${paths.join(" and ")}: uncommitted changes`);
     skipped = true;
 
     return true;
-  }
+  });
 
   for (const path of files) {
     const name = relative(office.dir, path);
@@ -386,12 +409,12 @@ export async function upgradeTools(office: Office, stage: Stage, { commit }: { c
     const lock = join(project, "mise.lock");
     const paths = path === officeToml ? [name, relative(office.dir, lock)] : [name];
 
-    if (skipDirty(paths)) continue;
+    if (yield* skipDirty(paths)) continue;
 
     if (!shared.complete && name === machineFile) continue;
 
-    const before = path === officeToml && existsSync(lock) ? { pins: readFileSync(path), lock: readFileSync(lock) } : undefined;
-    const result = await upgradeFile(office, path, stage, executable, name === machineFile ? held : undefined);
+    const before = path === officeToml && (yield* fs.exists(lock)) ? { pins: yield* fs.readFile(path), lock: yield* fs.readFile(lock) } : undefined;
+    const result = yield* upgradeFile(office, path, stage, executable, name === machineFile ? held : undefined);
 
     for (const failure of result.failures) failures.push(`${name}: ${failure}`);
 
@@ -400,11 +423,11 @@ export async function upgradeTools(office: Office, stage: Stage, { commit }: { c
     // The lock file, when the office uses one, follows the pins of the mise.toml beside it. The
     // machine-wide files apply through the global conf.d, which no lock in the office covers.
     if (before) {
-      const locked = await mise(executable, ["lock"], project);
+      const locked = yield* mise(executable, ["lock"], project);
 
       if (!locked.ok) {
-        writeFileSync(path, before.pins);
-        writeFileSync(lock, before.lock);
+        yield* fs.writeFile(path, before.pins);
+        yield* fs.writeFile(lock, before.lock);
         failures.push(`${name}: mise lock failed: ${locked.error}`);
         continue;
       }
@@ -416,9 +439,9 @@ export async function upgradeTools(office: Office, stage: Stage, { commit }: { c
     report.push(...result.moves.map((move) => ({ ...move, file: name })));
   }
 
-  const versions = office.tools.pinsVersions && skipDirty(["office.yaml", lockFile])
+  const versions = office.tools.pinsVersions && (yield* skipDirty(["office.yaml", lockFile]))
     ? { changed: [], moves: [], failures: [] }
-    : await upgradeVersions(office, stage);
+    : yield* upgradeVersions(office, stage);
 
   for (const failure of versions.failures) failures.push(failure);
 
@@ -426,8 +449,8 @@ export async function upgradeTools(office: Office, stage: Stage, { commit }: { c
   report.push(...versions.moves.map((move) => ({ ...move, file: "office.yaml" })));
 
   // office.lock the runtime pins just changed was clean before them: this job's own change, not the user's.
-  if (shared.complete && (changed.includes(lockFile) || !skipDirty([lockFile]))) {
-    const desired = bumpShared(office, shared.packages);
+  if (shared.complete && (changed.includes(lockFile) || !(yield* skipDirty([lockFile])))) {
+    const desired = yield* bumpShared(office, shared.packages);
 
     // mise's warnings, such as a release its age left out or a backend without dates, reach the job's output.
     for (const note of desired.notes) {
@@ -448,7 +471,7 @@ export async function upgradeTools(office: Office, stage: Stage, { commit }: { c
 
     const { name, email } = committer(office);
 
-    git(["-c", `user.name=${name}`, "-c", `user.email=${email}`, "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", subject, "-m", body, "--", ...changed], office.dir);
+    yield* plain(() => git(["-c", `user.name=${name}`, "-c", `user.email=${email}`, "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", subject, "-m", body, "--", ...changed], office.dir));
     stage.note(subject);
   } else {
     for (const move of report) stage.note(`${move.file}: ${move.tool} ${move.from} → ${move.to}`);
@@ -464,11 +487,12 @@ export async function upgradeTools(office: Office, stage: Stage, { commit }: { c
 
   if (failures.length > 0) {
     stage.fail(`${failures.length} ${failures.length === 1 ? "upgrade failed" : "upgrades failed"}`);
-    throw new OfficeError("Some tool pins could not be upgraded");
+
+    return yield* new OfficeError({ message: "Some tool pins could not be upgraded" });
   }
 
   stage.done(`${report.length} ${report.length === 1 ? "pin" : "pins"} updated${commit ? " and committed" : "; changes left uncommitted"}`);
-}
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 export const upgradeToolsCommand = Command.make(
   "upgrade-tools",
@@ -480,7 +504,7 @@ export const upgradeToolsCommand = Command.make(
     const office = yield* commandOffice;
 
     yield* withReporter("upgrade-tools", office, reporter => Effect.gen(function* () {
-      yield* plainPromise(() => upgradeTools(office, reporter.stage("Tool pins", { key: "tools" }), { commit }));
+      yield* upgradeTools(office, reporter.stage("Tool pins", { key: "tools" }), { commit });
 
       if (apply) {
         const stage = reporter.stage("Services", { key: "services" });

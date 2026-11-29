@@ -3,11 +3,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 
 import { loadOffice } from "../../../src/office.ts";
 import { contextReport, parseModel, probeTitle, removeStrayProbes } from "../../../src/commands/context.ts";
+import { httpClient } from "../../../src/lib/http.ts";
 import { toolPath } from "../../../src/tool.ts";
+import { run } from "../../support/effect.ts";
 
 const auth = `Basic ${Buffer.from("opencode:fixture").toString("base64")}`;
 
@@ -103,16 +105,22 @@ function officeAt(server: { url: URL }, extra = "") {
   return loadOffice(dir);
 }
 
+const measure = (...args: Parameters<typeof contextReport>) => run(contextReport(...args).pipe(Effect.provide(httpClient)));
+
 function tokens(input: number, read: number, write: number) {
   return { finish: "stop", tokens: { input, output: 1, reasoning: 0, cache: { read, write } } };
 }
 
 test("parses OpenCode's provider/model#variant notation", () => {
-  expect(parseModel("openai/gpt-6-luna#low")).toEqual({ providerID: "openai", id: "gpt-6-luna", variant: "low" });
-  expect(parseModel("claude-agent/haiku")).toEqual({ providerID: "claude-agent", id: "haiku" });
-  expect(parseModel("openrouter/vendor/model#high")).toEqual({ providerID: "openrouter", id: "vendor/model", variant: "high" });
+  expect(parseModel("openai/gpt-6-luna#low")).toEqual(Result.succeed({ providerID: "openai", id: "gpt-6-luna", variant: "low" }));
+  expect(parseModel("claude-agent/haiku")).toEqual(Result.succeed({ providerID: "claude-agent", id: "haiku" }));
+  expect(parseModel("openrouter/vendor/model#high")).toEqual(Result.succeed({ providerID: "openrouter", id: "vendor/model", variant: "high" }));
 
-  for (const bad of ["haiku", "openai/", "/haiku", "openai/gpt#", "openai/gpt#a#b", "openai/gpt 6"]) expect(() => parseModel(bad)).toThrow("provider/model");
+  for (const bad of ["haiku", "openai/", "/haiku", "openai/gpt#", "openai/gpt#a#b", "openai/gpt 6"]) {
+    const parsed = parseModel(bad);
+
+    expect(Result.isFailure(parsed) && parsed.failure).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("provider/model") });
+  }
 });
 
 test("office.yaml does not accept context models", () => {
@@ -131,7 +139,7 @@ test("counts input and cache tokens, reports the folder's entries and deletes ev
   cleanups.push(() => server.stop(true));
 
   const office = officeAt(server);
-  const report = await contextReport(office, join(office.dir, "repos/notes"), ["openai/gpt-6-luna#low", "claude-agent/haiku#low"]);
+  const report = await measure(office, join(office.dir, "repos/notes"), ["openai/gpt-6-luna#low", "claude-agent/haiku#low"]);
 
   expect(report.failed).toBe(false);
   expect(report.text).toContain("openai/gpt-6-luna#low   baseline   7,175  folder  10,158  office adds  +2,983");
@@ -152,7 +160,7 @@ test("a failed request reports the provider's message, still deletes the session
   cleanups.push(() => server.stop(true));
 
   const office = officeAt(server);
-  const report = await contextReport(office, office.dir, ["broke/model", "fine/model"]);
+  const report = await measure(office, office.dir, ["broke/model", "fine/model"]);
 
   expect(report.failed).toBe(true);
   expect(report.text).toContain("broke/model  failed: Insufficient balance (HTTP 402)");
@@ -166,7 +174,7 @@ test("a prompt the server refuses still deletes the session", async () => {
   cleanups.push(() => server.stop(true));
 
   const office = officeAt(server);
-  const report = await contextReport(office, office.dir, ["down/model"]);
+  const report = await measure(office, office.dir, ["down/model"]);
 
   expect(report.failed).toBe(true);
   expect(report.text).toContain("down/model  failed: the prompt answered HTTP 503: provider unavailable");
@@ -183,7 +191,7 @@ test("removes only leftover sessions titled exactly as probes", async () => {
 
   cleanups.push(() => server.stop(true));
 
-  expect(await removeStrayProbes(officeAt(server))).toBe(2);
+  expect(await run(removeStrayProbes(officeAt(server)).pipe(Effect.provide(httpClient)))).toBe(2);
   expect([...sessions.keys()].sort()).toEqual(["ses_mine", "ses_other"]);
 });
 

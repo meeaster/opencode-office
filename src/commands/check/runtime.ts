@@ -1,6 +1,8 @@
 import { join } from "node:path";
+import { Effect } from "effect";
 
 import { executorImage, toolsFor } from "../../features/tools/runtime-pins.ts";
+import { httpClient } from "../../lib/http.ts";
 import { ports } from "../../lib/ports.ts";
 import { executorEnvFile, type Office, readEnvFile } from "../../office.ts";
 import type { Stage } from "../../report/index.ts";
@@ -75,7 +77,7 @@ function runningImages(office: Office, report: Report): void {
 /** Whether Executor accepts the office's key, which OpenCode and the office's services use. */
 async function executorKey(office: Office, report: Report): Promise<void> {
   try {
-    const organization = await keyOrganization(office);
+    const organization = await Effect.runPromise(keyOrganization(office).pipe(Effect.provide(httpClient)));
 
     report(organization !== undefined, "Executor key", organization === undefined ? `Executor accepts no key in ${executorEnvFile(office)}; office setup creates one` : `works, saved in ${executorEnvFile(office)}`);
   } catch (error) {

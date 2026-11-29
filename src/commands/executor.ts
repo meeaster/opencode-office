@@ -1,8 +1,10 @@
-import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
-
-import { Effect, Schema } from "effect";
+import { Effect, FileSystem, Redacted, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Cookies from "effect/http/Cookies";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { executorEnvFile, type Office, OfficeError, readEnvFile } from "../office.ts";
 import { openDecodeOptions } from "../parse.ts";
@@ -12,11 +14,9 @@ import { atomicWrite } from "../lib/atomic-write.ts";
 import { ports } from "../lib/ports.ts";
 import { currentReporter, progress, say } from "../report/index.ts";
 import { plain } from "../lib/plain.ts";
-import { commandOffice, inReader, OfficeFlag } from "./invocation.ts";
+import { commandOffice, inReader, OfficeFlag, write } from "./invocation.ts";
 
-export function executorUrl(): string {
-  return `http://localhost:${ports().executor}`;
-}
+const executorUrl = plain(() => `http://localhost:${ports().executor}`);
 
 const Id = Schema.String.check(Schema.isMinLength(1));
 const Context = Schema.Struct({ organization: Id });
@@ -25,127 +25,159 @@ const Organizations = Schema.Array(Schema.Struct({ id: Id, name: Schema.String }
 const Token = Schema.Struct({ key: Id });
 const isEmail = Schema.is(Schema.String.check(Schema.isPattern(emailPattern)));
 
+/** An answer from Executor: its status, its body and the cookies it set, read within the request's time. */
+type Answer = { status: number; ok: boolean; body: string; cookie: string };
+
+/** Sends `request` and reads the answer within `timeout` milliseconds; a request that fails or times out is `failed`. */
+const send = Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientRequest, timeout: number, failed: () => OfficeError) {
+  const client = yield* HttpClient.HttpClient;
+
+  return yield* client.execute(request).pipe(
+    Effect.flatMap((response) => Effect.map(response.text, (body): Answer => ({ status: response.status, ok: response.status >= 200 && response.status < 300, body, cookie: Cookies.toCookieHeader(response.cookies) }))),
+    Effect.catchTag("HttpClientError", () => Effect.fail(failed())),
+    Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.fail(failed()) }),
+  );
+});
+
 /** Auth responses and errors are never logged: they can contain passwords, keys and cookies. */
-async function request(path: string, method = "GET", body?: string, cookie = ""): Promise<Response> {
-  try {
-    return await fetch(`${executorUrl()}${path}`, {
-      method,
-      headers: { origin: executorUrl(), "content-type": "application/json", cookie },
-      body,
-      signal: AbortSignal.timeout(30_000),
-    });
-  } catch {
-    throw new OfficeError(`Executor request failed at ${path}; rerun office setup when reachable`);
-  }
-}
+const request = Effect.fnUntraced(function* (path: string, method: "GET" | "POST" = "GET", body?: Redacted.Redacted<string>, cookie = "") {
+  const url = yield* executorUrl;
+  const headers = HttpClientRequest.make(method)(`${url}${path}`, { headers: { origin: url, "content-type": "application/json", cookie } });
 
-async function successful(path: string, method = "GET", body?: string, cookie = ""): Promise<Response> {
-  const response = await request(path, method, body, cookie);
+  return yield* send(body === undefined ? headers : HttpClientRequest.bodyText(headers, Redacted.value(body), "application/json"), 30_000, () => new OfficeError({ message: `Executor request failed at ${path}; rerun office setup when reachable` }));
+});
 
-  if (!response.ok) throw new OfficeError(`Executor ${path}: HTTP ${response.status} (response withheld). Existing accounts were not reset; check the stored owner's login or authenticate in Executor, save an organization-bound token locally and rerun office setup`);
+const successful = Effect.fnUntraced(function* (path: string, method: "GET" | "POST" = "GET", body?: Redacted.Redacted<string>, cookie = "") {
+  const answer = yield* request(path, method, body, cookie);
 
-  return response;
-}
+  if (!answer.ok) return yield* new OfficeError({ message: `Executor ${path}: HTTP ${answer.status} (response withheld). Existing accounts were not reset; check the stored owner's login or authenticate in Executor, save an organization-bound token locally and rerun office setup` });
+
+  return answer;
+});
 
 /**
  * The organization the office's saved key works for, or undefined when there is none or Executor
- * refuses it. Any other answer throws: a failing Executor must never lead to a new key.
+ * refuses it. Any other answer fails: a failing Executor must never lead to a new key.
  */
-export async function keyOrganization(office: Office): Promise<string | undefined> {
-  const token = readEnvFile(executorEnvFile(office)).EXECUTOR_TOKEN;
+export const keyOrganization = Effect.fn("executor.keyOrganization")(function* (office: Office) {
+  const saved = yield* plain(() => readEnvFile(executorEnvFile(office)).EXECUTOR_TOKEN);
 
-  if (token === undefined || token === "") return undefined;
+  if (saved === undefined || saved === "") return undefined;
 
-  const response = await fetch(`${executorUrl()}/api/context`, {
-    headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000),
-  });
+  const token = Redacted.make(saved);
+  const url = yield* executorUrl;
+  const check = HttpClientRequest.get(`${url}/api/context`, { headers: { authorization: `Bearer ${Redacted.value(token)}` } });
+  const answer = yield* send(check, 10_000, () => new OfficeError({ message: "Executor request failed at /api/context; rerun office setup when reachable" }));
 
-  if (response.status === 401 || response.status === 403) return undefined;
+  if (answer.status === 401 || answer.status === 403) return undefined;
 
-  if (!response.ok) throw new OfficeError(`Executor token check: HTTP ${response.status}; not creating a replacement token`);
+  if (!answer.ok) return yield* new OfficeError({ message: `Executor token check: HTTP ${answer.status}; not creating a replacement token` });
 
-  return parsed(Context, await response.text(), "Executor context", openDecodeOptions).organization;
+  return (yield* plain(() => parsed(Context, answer.body, "Executor context", openDecodeOptions))).organization;
+});
+
+function saveKey(office: Office, token: Redacted.Redacted<string>, organization: string) {
+  return plain(() => atomicWrite(executorEnvFile(office), `EXECUTOR_TOKEN=${Redacted.value(token)}\nEXECUTOR_ORGANIZATION=${organization}\n`));
 }
 
-function saveKey(office: Office, token: string, organization: string): void {
-  atomicWrite(executorEnvFile(office), `EXECUTOR_TOKEN=${token}\nEXECUTOR_ORGANIZATION=${organization}\n`);
-}
+/** A new owner password: 32 random bytes, base64url. */
+const newPassword = Effect.gen(function* () {
+  const random = yield* SecureRandom.SecureRandom;
+
+  return Redacted.make(Base64Url.encode(yield* random.randomBytes(32)));
+}).pipe(Effect.provide(SecureRandom.layerWebCrypto));
+
+/** The Executor owner's login, its password kept out of anything printed. */
+type OwnerLogin = { email: string; password: Redacted.Redacted<string>; name: string; organization: string };
+
+/**
+ * The owner's login: the encrypted record `file` when it exists, else a new owner for a fresh
+ * Executor, saved to `file` and round-trip decrypted before anything is sent.
+ */
+const ownerLogin = Effect.fnUntraced(function* (office: Office, file: string, fresh: boolean, email: string | undefined) {
+  const fs = yield* FileSystem.FileSystem;
+  const stored = yield* plain(() => source(office, file));
+
+  if (yield* fs.exists(stored).pipe(Effect.orElseSucceed(() => false))) {
+    const record = yield* plain(() => ownerRecord(office));
+
+    return { ...record, password: Redacted.make(record.password) } satisfies OwnerLogin;
+  }
+
+  if (!fresh) return yield* new OfficeError({ message: `Executor already has accounts. Preserve them: use sops to create ${file} with the existing owner's email, password, name and organization, or save an existing organization-bound EXECUTOR_TOKEN in the local office-executor.env. No account was reset` });
+
+  if (!isEmail(email)) return yield* new OfficeError({ message: "a fresh Executor needs --owner-email <email> (or answer the interactive prompt)" });
+
+  const created = { email, password: yield* newPassword, name: `${office.name} owner`, organization: office.name } satisfies OwnerLogin;
+
+  yield* plain(() => saveOwner(office, file, { ...created, password: Redacted.value(created.password) }));
+  yield* plain(() => say(`Encrypted owner credentials saved to ${file}; review and commit this file with .sops.yaml and office.yaml`));
+
+  // Deliberate terminal-only reveal; never send it to redirected logs or an agent transcript.
+  // A reporter on a terminal shows it among the stage's notes.
+  if (process.stdout.isTTY && process.stdin.isTTY) {
+    const revealed = `Generated Executor owner password (copy now): ${Redacted.value(created.password)}`;
+
+    if (yield* plain(() => currentReporter()?.interactive)) yield* plain(() => say(revealed));
+    else yield* write(`${revealed}\n`);
+  } else yield* plain(() => say("Owner password withheld from noninteractive output; retrieve deliberately with office executor credentials"));
+
+  return created;
+});
 
 /** Stored owner is written and round-trip decrypted BEFORE the setup POST, making retries safe. */
-export async function bootstrapExecutor(office: Office, email?: string): Promise<void> {
-  const working = await keyOrganization(office);
+export const bootstrapExecutor = Effect.fn("executor.bootstrap")(function* (office: Office, email?: string) {
+  const working = yield* keyOrganization(office);
 
   if (working !== undefined) {
-    const saved = readEnvFile(executorEnvFile(office));
+    const saved = yield* plain(() => readEnvFile(executorEnvFile(office)));
 
     // A key saved before the file held its organization; the key itself tells which one it is.
-    if (saved.EXECUTOR_ORGANIZATION !== working) saveKey(office, saved.EXECUTOR_TOKEN, working);
+    if (saved.EXECUTOR_ORGANIZATION !== working) yield* saveKey(office, Redacted.make(saved.EXECUTOR_TOKEN), working);
 
-    say("reusing the working local office key", "Executor: ");
+    yield* plain(() => say("reusing the working local office key", "Executor: "));
 
     return;
   }
 
-  const configuration = parsed(Configuration, await (await successful("/api/auth/self-host/config")).text(), "Executor configuration", openDecodeOptions);
+  const configured = yield* successful("/api/auth/self-host/config");
+  const configuration = yield* plain(() => parsed(Configuration, configured.body, "Executor configuration", openDecodeOptions));
   const file = office.secrets?.executor_owner;
 
-  if (file === undefined) throw new OfficeError("Executor needs authentication. Set secrets.executor_owner: secrets/executor-owner.enc.json in office.yaml and configure .sops.yaml; use sops to store the existing owner's email, password, name and organization in that record, then rerun office setup. Alternatively save an existing organization-bound EXECUTOR_TOKEN in the local office-executor.env. Existing accounts were not reset");
+  if (file === undefined) return yield* new OfficeError({ message: "Executor needs authentication. Set secrets.executor_owner: secrets/executor-owner.enc.json in office.yaml and configure .sops.yaml; use sops to store the existing owner's email, password, name and organization in that record, then rerun office setup. Alternatively save an existing organization-bound EXECUTOR_TOKEN in the local office-executor.env. Existing accounts were not reset" });
 
-  let owner;
+  const owner = yield* ownerLogin(office, file, configuration.setup, email);
 
-  if (existsSync(source(office, file))) {
-    owner = ownerRecord(office);
-  } else {
-    if (!configuration.setup) throw new OfficeError(`Executor already has accounts. Preserve them: use sops to create ${file} with the existing owner's email, password, name and organization, or save an existing organization-bound EXECUTOR_TOKEN in the local office-executor.env. No account was reset`);
-
-    if (!isEmail(email)) throw new OfficeError("a fresh Executor needs --owner-email <email> (or answer the interactive prompt)");
-
-    owner = {
-      email,
-      password: randomBytes(32).toString("base64url"),
-      name: `${office.name} owner`,
-      organization: office.name,
-    };
-
-    saveOwner(office, file, owner);
-    say(`Encrypted owner credentials saved to ${file}; review and commit this file with .sops.yaml and office.yaml`);
-
-    // Deliberate terminal-only reveal; never send it to redirected logs or an agent transcript.
-    // A reporter on a terminal shows it among the stage's notes.
-    if (process.stdout.isTTY && process.stdin.isTTY) {
-      if (currentReporter()?.interactive) say(`Generated Executor owner password (copy now): ${owner.password}`);
-      else process.stdout.write(`Generated Executor owner password (copy now): ${owner.password}\n`);
-    } else say("Owner password withheld from noninteractive output; retrieve deliberately with office executor credentials");
-  }
-
-  progress(configuration.setup ? `creating the Executor owner (${owner.email}) and its key` : "signing in to Executor for a new key");
+  yield* plain(() => progress(configuration.setup ? `creating the Executor owner (${owner.email}) and its key` : "signing in to Executor for a new key"));
 
   const path = configuration.setup ? "/api/auth/self-host/setup" : "/api/auth/sign-in/email";
 
-  const body = configuration.setup
-    ? { name: owner.name, email: owner.email, password: owner.password, organizationName: owner.organization }
-    : { email: owner.email, password: owner.password };
+  const body = Redacted.make(JSON.stringify(configuration.setup
+    ? { name: owner.name, email: owner.email, password: Redacted.value(owner.password), organizationName: owner.organization }
+    : { email: owner.email, password: Redacted.value(owner.password) }));
 
-  const login = await successful(path, "POST", JSON.stringify(body));
-  const cookie = login.headers.getSetCookie().map((part) => part.split(";")[0]).join("; ");
-  const organizations = parsed(Organizations, await (await successful("/api/auth/organization/list", "GET", undefined, cookie)).text(), "Executor organizations", openDecodeOptions);
+  const login = yield* successful(path, "POST", body);
+  const listed = yield* successful("/api/auth/organization/list", "GET", undefined, login.cookie);
+  const organizations = yield* plain(() => parsed(Organizations, listed.body, "Executor organizations", openDecodeOptions));
   const organization = organizations.find((item) => item.name === owner.organization);
 
-  if (organization === undefined) throw new OfficeError("stored owner's organization was not found; correct the encrypted owner record before retrying");
+  if (organization === undefined) return yield* new OfficeError({ message: "stored owner's organization was not found; correct the encrypted owner record before retrying" });
 
-  const response = await successful("/api/auth/api-key/create", "POST", JSON.stringify({ name: "office", metadata: { organization: organization.id } }), cookie);
-  const { key } = parsed(Token, await response.text(), "Executor token", openDecodeOptions);
+  const created = yield* successful("/api/auth/api-key/create", "POST", Redacted.make(JSON.stringify({ name: "office", metadata: { organization: organization.id } })), login.cookie);
+  const { key } = yield* plain(() => parsed(Token, created.body, "Executor token", openDecodeOptions));
 
-  saveKey(office, key, organization.id);
-  say("saved the instance-local office key", "Executor: ");
-}
+  yield* saveKey(office, Redacted.make(key), organization.id);
+  yield* plain(() => say("saved the instance-local office key", "Executor: "));
+});
 
-export function credentials(office: Office, passwordOnly: boolean): void {
-  const owner = ownerRecord(office);
+export const credentials = Effect.fn("executor.credentials")(function* (office: Office, passwordOnly: boolean) {
+  const owner = yield* plain(() => ownerRecord(office));
+  const password = Redacted.make(owner.password);
 
-  if (passwordOnly) process.stdout.write(owner.password);
-  else console.log(`Executor URL: ${executorUrl()}\nEmail: ${owner.email}\nPassword: ${owner.password}\nStored credentials; not a live password verification.`);
-}
+  if (passwordOnly) return yield* write(Redacted.value(password));
+
+  yield* write(`Executor URL: ${yield* executorUrl}\nEmail: ${owner.email}\nPassword: ${Redacted.value(password)}\nStored credentials; not a live password verification.\n`);
+});
 
 const credentialsCommand = Command.make(
   "credentials",
@@ -153,7 +185,7 @@ const credentialsCommand = Command.make(
   ({ passwordOnly }) => inReader(Effect.gen(function* () {
     const office = yield* commandOffice;
 
-    yield* plain(() => credentials(office, passwordOnly));
+    yield* credentials(office, passwordOnly);
   })),
 ).pipe(Command.withDescription("deliberately reveal the stored encrypted owner login, even offline"));
 

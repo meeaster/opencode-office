@@ -3,8 +3,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { Effect } from "effect";
+
 import { loadOffice } from "../../../src/office.ts";
 import { sessionInstructions } from "../../../src/commands/session-instructions.ts";
+import { httpClient } from "../../../src/lib/http.ts";
+import { failureOf, run } from "../../support/effect.ts";
 
 test("reads only the requested session's stored entries, preserving custom keys and multiline text", async () => {
   const dir = mkdtempSync(join(tmpdir(), "office-session-instructions-"));
@@ -12,6 +16,9 @@ test("reads only the requested session's stored entries, preserving custom keys 
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     fetch(request) {
+      // Office sends its own headers alone, no trace context.
+      if (request.headers.has("traceparent") || request.headers.has("b3")) return new Response(null, { status: 400 });
+
       if (request.method !== "GET" || request.headers.get("authorization") !== `Basic ${Buffer.from("opencode:fixture").toString("base64")}`) return new Response(null, { status: 403 });
 
       switch (new URL(request.url).pathname) {
@@ -31,11 +38,12 @@ test("reads only the requested session's stored entries, preserving custom keys 
     writeFileSync(join(dir, "office.yaml"), `name: proof\nstate: .\nopencode: { mode: host, url: "${server.url.origin}" }\n`);
     writeFileSync(join(dir, "secrets.env"), "OPENCODE_PASSWORD=fixture\n");
     const office = loadOffice(dir);
+    const read = (id: string) => sessionInstructions(office, id).pipe(Effect.provide(httpClient));
 
-    expect(await sessionInstructions(office, "ses_full")).toBe("## custom\n\nFirst line\n\n  indented\n\n\n## extra\n\nLast");
-    expect(await sessionInstructions(office, "ses_empty")).toBe("No stored instruction entries for ses_empty.");
-    await expect(sessionInstructions(office, "ses_missing")).rejects.toThrow("ses_missing");
-    await expect(sessionInstructions(office, "ses_invalid")).rejects.toThrow("did not return session instruction entries");
+    expect(await run(read("ses_full"))).toBe("## custom\n\nFirst line\n\n  indented\n\n\n## extra\n\nLast");
+    expect(await run(read("ses_empty"))).toBe("No stored instruction entries for ses_empty.");
+    expect(await failureOf(read("ses_missing"))).toMatchObject({ _tag: "OfficeError", message: `no instruction-entry endpoint or session ses_missing at ${server.url.origin}; check the session ID and server version` });
+    expect(await failureOf(read("ses_invalid"))).toMatchObject({ _tag: "OfficeError", message: `OpenCode at ${server.url.origin} did not return session instruction entries` });
   } finally {
     await server.stop(true);
     rmSync(dir, { recursive: true, force: true });

@@ -2,14 +2,14 @@
 // the desktop app's machine each time the build writes it, so the app reloads the panel within
 // seconds. Building is the package's own script (such as a `vite build --watch` in its gui/).
 import { changeText } from "../lib/change.ts";
-import { Effect } from "effect";
+import { Clock, Console, Deferred, Effect, Exit, FileSystem, Stream } from "effect";
 import { Argument, Command } from "effect/cli";
-import { plainPromise } from "../lib/plain.ts";
+import * as Digest from "effect/crypto/Digest";
+import { plain } from "../lib/plain.ts";
 import { commandOffice, inReader, OfficeFlag } from "./invocation.ts";
-import { lstatSync, mkdirSync, readFileSync, realpathSync, watch } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 
-import { installPanel, locate, sha256 } from "../features/opencode/desktop.ts";
+import { installPanel, locate } from "../features/opencode/desktop.ts";
 import { resolvePackages } from "../loader/sources/selection.ts";
 import { loadOffice, type Office, OfficeError } from "../office.ts";
 import { validateAssets } from "../features/opencode/assets.ts";
@@ -17,107 +17,125 @@ import { declarationBinding } from "../features/opencode/delivery.ts";
 import { readDeclarations } from "../features/opencode/declarations.ts";
 
 /** The bundle the last sync applied for the package's panel, read from that record: no package code runs. */
-function panelSource(office: Office, name: string) {
-  const resolved = resolvePackages(office, name).packages[0];
+const panelSource = Effect.fnUntraced(function* (office: Office, name: string) {
+  const resolved = (yield* plain(() => resolvePackages(office, name))).packages[0];
 
-  if (resolved === undefined) throw new OfficeError(`office.yaml lists no package ${name}`);
+  if (resolved === undefined) return yield* new OfficeError({ message: `office.yaml lists no package ${name}` });
 
-  if (resolved.kind !== "local") throw new OfficeError(`${name} is a ${resolved.kind} package; office gui dev works on the office's own packages, in packages/<name>/`);
-  const declared = readDeclarations(office).get(name);
+  if (resolved.kind !== "local") return yield* new OfficeError({ message: `${name} is a ${resolved.kind} package; office gui dev works on the office's own packages, in packages/<name>/` });
+  const declared = (yield* plain(() => readDeclarations(office))).get(name);
 
-  if (declared?.state !== "declared" || !declared.paths.panel) throw new OfficeError(`${name} has no desktop panel registered with opencode.panels.add at the last sync; register one and run office sync --packages`);
+  if (declared?.state !== "declared" || !declared.paths.panel) return yield* new OfficeError({ message: `${name} has no desktop panel registered with opencode.panels.add at the last sync; register one and run office sync --packages` });
 
-  if (declared.binding !== declarationBinding(resolved)) throw new OfficeError(`${name}'s settings or source changed since the last sync; run office sync --packages`);
+  if (declared.binding !== (yield* plain(() => declarationBinding(resolved)))) return yield* new OfficeError({ message: `${name}'s settings or source changed since the last sync; run office sync --packages` });
 
   return { dir: resolved.dir, file: declared.paths.panel };
-}
+});
 
 /** Whether `path`, inside the package folder `dir`, is where it says: no folder on the way is a link elsewhere. */
-function direct(dir: string, path: string): boolean {
-  try {
-    return realpathSync(path) === join(realpathSync(dir), relative(dir, path));
-  } catch {
-    return false;
-  }
-}
+const direct = Effect.fnUntraced(function* (dir: string, path: string) {
+  const fs = yield* FileSystem.FileSystem;
+
+  return yield* Effect.all([fs.realPath(path), fs.realPath(dir)]).pipe(
+    Effect.map(([real, root]) => real === join(root, relative(dir, path))),
+    Effect.orElseSucceed(() => false),
+  );
+});
 
 /**
  * The folder the bundle is built into, made when missing and refused when it, or a folder on the
  * way, leads elsewhere: then the watched writes wouldn't be the package's.
  */
-function watchedFolder(dir: string, file: string): string {
+const watchedFolder = Effect.fnUntraced(function* (dir: string, file: string) {
+  const fs = yield* FileSystem.FileSystem;
   const folder = dirname(join(dir, file));
   let existing = folder;
 
-  while (!lstatSync(existing, { throwIfNoEntry: false })) existing = dirname(existing);
+  while (!(yield* present(existing))) existing = dirname(existing);
 
-  if (!direct(dir, existing)) throw new OfficeError(`${relative(dir, folder) || "."}: the panel's folder leads outside the package through a link; build it inside the package`);
-  mkdirSync(folder, { recursive: true });
+  if (!(yield* direct(dir, existing))) return yield* new OfficeError({ message: `${relative(dir, folder) || "."}: the panel's folder leads outside the package through a link; build it inside the package` });
+  yield* fs.makeDirectory(folder, { recursive: true });
 
-  if (!direct(dir, folder)) throw new OfficeError(`${relative(dir, folder)}: the panel's folder leads outside the package through a link; build it inside the package`);
+  if (!(yield* direct(dir, folder))) return yield* new OfficeError({ message: `${relative(dir, folder)}: the panel's folder leads outside the package through a link; build it inside the package` });
 
   return folder;
-}
+});
 
-export async function guiDev(office: Office, name: string): Promise<void> {
-  const source = panelSource(office, name);
+/** Whether anything is at `path`, a link that leads nowhere included. */
+const present = (path: string) => Effect.flatMap(FileSystem.FileSystem, (fs) => fs.lstat(path).pipe(Effect.as(true), Effect.orElseSucceed(() => false)));
+
+/** Completes when Ctrl+C reaches this process, while the scope lasts; the process keeps running. */
+const interrupted = Effect.gen(function* () {
+  const signal = yield* Deferred.make<void>();
+
+  const stop = () => {
+    Deferred.doneUnsafe(signal, Exit.void);
+  };
+
+  yield* Effect.acquireRelease(Effect.sync(() => process.once("SIGINT", stop)), () => Effect.sync(() => process.off("SIGINT", stop)));
+
+  return Deferred.await(signal);
+});
+
+export const guiDev = Effect.fn("gui.dev")(function* (office: Office, name: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const source = yield* panelSource(office, name);
   const bundle = join(source.dir, source.file);
 
-  const where = locate();
+  const where = yield* plain(() => locate());
 
-  if (where.kind === "unreachable") throw new OfficeError(`can't install panels: ${where.reason}`);
+  if (where.kind === "unreachable") return yield* new OfficeError({ message: `can't install panels: ${where.reason}` });
 
   const panel = { name, bundle };
   let installed: string | undefined;
 
   // A build removes its output as well as writing it: nothing there is no new bundle. What is
   // there must still be the registered, regular file inside the package before it is copied.
-  const install = () => {
-    const current = panelSource(loadOffice(office.dir), name);
+  const install = Effect.gen(function* () {
+    const current = yield* panelSource(yield* plain(() => loadOffice(office.dir)), name);
 
-    if (current.dir !== source.dir || current.file !== source.file) throw new OfficeError("panel registration changed; restart office gui dev for the new source");
-    watchedFolder(source.dir, source.file);
+    if (current.dir !== source.dir || current.file !== source.file) return yield* new OfficeError({ message: "panel registration changed; restart office gui dev for the new source" });
+    yield* watchedFolder(source.dir, source.file);
 
-    if (!lstatSync(bundle, { throwIfNoEntry: false })) return;
-    validateAssets(office.dir, source.dir, { panel: source.file });
-    const content = readFileSync(bundle);
+    if (!(yield* present(bundle))) return;
+    yield* plain(() => validateAssets(office.dir, source.dir, { panel: source.file }));
+    const content = yield* fs.readFile(bundle);
+    const hash = yield* Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, content)).pipe(Effect.provide(Digest.layerWebCrypto));
 
     // A build writes the file more than once; an empty or unchanged file isn't a new bundle.
-    if (content.length === 0 || sha256(content) === installed) return;
+    if (content.length === 0 || hash === installed) return;
 
-    installed = sha256(content);
+    installed = hash;
 
-    for (const line of installPanel(where.machine, office, panel)) console.log(`${new Date().toLocaleTimeString()} ${changeText(line)}`);
-  };
+    for (const line of yield* plain(() => installPanel(where.machine, office, panel))) yield* Console.log(`${new Date(yield* Clock.currentTimeMillis).toLocaleTimeString()} ${changeText(line)}`);
+  });
 
   // The build may replace the file rather than write it, so its folder is watched. Builds empty
   // that folder but keep it.
-  const folder = watchedFolder(source.dir, source.file);
+  const folder = yield* watchedFolder(source.dir, source.file);
 
-  install();
+  yield* install;
 
-  await new Promise<void>((done, fail) => {
-    const stop = () => { watcher.close(); done(); };
+  // Ctrl+C stops watching, and the command ends as it does when it is done.
+  yield* Effect.scoped(Effect.gen(function* () {
+    const stop = yield* interrupted;
+    const ready = yield* Deferred.make<void>();
 
-    const watcher = watch(folder, (_event, file) => {
-      if (file !== basename(bundle)) return;
+    const watch = fs.watch(folder, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) }).pipe(
+      Stream.filter((event) => event.path === basename(bundle)),
+      Stream.runForEach(() => install),
+    );
 
-      try { install(); } catch (error) {
-        watcher.close();
-        process.off("SIGINT", stop);
-        fail(error);
-      }
-    });
+    const announce = Deferred.await(ready).pipe(Effect.andThen(Console.log(`watching ${relative(office.dir, bundle)}; build the panel with the package's own script. Ctrl-C stops.`)));
 
-    process.once("SIGINT", stop);
-    console.log(`watching ${relative(office.dir, bundle)}; build the panel with the package's own script. Ctrl-C stops.`);
-  });
-}
+    yield* Effect.all([watch, announce], { concurrency: "unbounded", discard: true }).pipe(Effect.raceFirst(stop));
+  }));
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 const devCommand = Command.make("dev", { name: Argument.String("package") }, ({ name }) => inReader(Effect.gen(function* () {
   const office = yield* commandOffice;
 
-  yield* plainPromise(() => guiDev(office, name));
+  yield* guiDev(office, name);
 }))).pipe(Command.withDescription("install a local package's panel on the desktop app's machine each time its build writes the bundle"));
 
 export const guiCommand = Command.make("gui").pipe(

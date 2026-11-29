@@ -363,7 +363,7 @@ test("office bump runs one isolated dry run with office.yaml's ages, ignoring am
   let result;
 
   try {
-    result = await bump(loadOffice(office), { mise: ["sfw", "mise"], run: mise.runner });
+    result = await runEffect(bump(loadOffice(office), { mise: ["sfw", "mise"], run: mise.runner }));
   } finally {
     for (const [key, value] of Object.entries(ambient)) {
       if (value === undefined) delete process.env[key];
@@ -404,7 +404,7 @@ test("machine.toml's exact pin is held outside the batch once mise lists it; a s
   write(join(office, "machine.toml"), `[tools]\n"${openspec}" = { version = "2.1.0", postinstall = "true" }\n`);
   expect((await run()).join("\n")).not.toContain("FAILED");
   const config = loadOffice(office);
-  const select2 = (mise: ReturnType<typeof fakeMise>) => bump(config, { mise: ["mise"], run: mise.runner });
+  const select2 = (mise: ReturnType<typeof fakeMise>) => runEffect(bump(config, { mise: ["mise"], run: mise.runner }));
   const releases = { [openspec]: "2.1.0\n" };
 
   const held = fakeMise("Would install bun@1.4.5\n", { releases });

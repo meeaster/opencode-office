@@ -6,8 +6,12 @@ import { chmodSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { Effect, Result } from "effect";
+
 import { type Release, releasePages } from "../../../src/features/tools/releases.ts";
 import { type Download, replaceExecutable, selectRelease } from "../../../src/commands/update.ts";
+import { httpClient } from "../../../src/lib/http.ts";
+import { failureOf, run } from "../../support/effect.ts";
 
 const tag = "0.1.0-20261116T163238Z";
 const commit = "7bdbfe502109";
@@ -54,6 +58,16 @@ function download(binary: string, sums: string): Download {
   return { tag, commit, name: "office-test", binary: `${server.url}${binary.slice(1)}`, sums: `${server.url}${sums.slice(1)}` };
 }
 
+const replace = (download: Download) => replaceExecutable(executable, download).pipe(Effect.provide(httpClient));
+
+/** The failure replacing with `download` ends with: an OfficeError whose message matches `message`. */
+async function refused(download: Download, message: RegExp): Promise<void> {
+  const failure = await failureOf(replace(download));
+
+  expect(failure._tag).toBe("OfficeError");
+  expect(failure.message).toMatch(message);
+}
+
 /** The original is still in place, byte for byte, and no download was left beside it. */
 function expectUntouched(): void {
   expect(readFileSync(executable, "utf8")).toBe(original);
@@ -61,34 +75,34 @@ function expectUntouched(): void {
 }
 
 test("replaces the executable with a verified release that reports its version and commit", async () => {
-  await replaceExecutable(executable, download("/good", "/sums/good"));
+  await run(replace(download("/good", "/sums/good")));
 
   expect(readFileSync(executable, "utf8")).toBe(good);
   expect(readdirSync(dir)).toEqual(["office"]);
 });
 
 test("keeps the executable when the download doesn't match SHA256SUMS", async () => {
-  await expect(replaceExecutable(executable, download("/good", "/sums/wrong"))).rejects.toThrow(/SHA256SUMS lists/);
+  await refused(download("/good", "/sums/wrong"), /^the downloaded office-test has SHA-256 [0-9a-f]{64}, but 0\.1\.0-20261116T163238Z's SHA256SUMS lists [0-9a-f]{64}; .* is unchanged$/);
   expectUntouched();
 });
 
 test("keeps the executable when SHA256SUMS doesn't list the file", async () => {
-  await expect(replaceExecutable(executable, download("/good", "/sums/other"))).rejects.toThrow(/lists no office-test/);
+  await refused(download("/good", "/sums/other"), /lists no office-test/);
   expectUntouched();
 });
 
 test("keeps the executable when the download doesn't run", async () => {
-  await expect(replaceExecutable(executable, download("/failing", "/sums/failing"))).rejects.toThrow(/didn't run/);
+  await refused(download("/failing", "/sums/failing"), /^the downloaded office didn't run \(exited 1: broken\); .* is unchanged$/);
   expectUntouched();
 });
 
 test("keeps the executable when the download reports another commit", async () => {
-  await expect(replaceExecutable(executable, download("/impostor", "/sums/impostor"))).rejects.toThrow(/reports "office .* \(commit ffffffffffff\)"/);
+  await refused(download("/impostor", "/sums/impostor"), /reports "office .* \(commit ffffffffffff\)"/);
   expectUntouched();
 });
 
 test("keeps the executable when the download is missing", async () => {
-  await expect(replaceExecutable(executable, download("/missing", "/sums/good"))).rejects.toThrow(/HTTP 404/);
+  await refused(download("/missing", "/sums/good"), /^downloading 0\.1\.0-20261116T163238Z's office-test answered HTTP 404$/);
   expectUntouched();
 });
 
@@ -96,7 +110,7 @@ test("refuses a folder it can't write to before downloading", async () => {
   chmodSync(dir, 0o555);
 
   try {
-    await expect(replaceExecutable(executable, download("/good", "/sums/good"))).rejects.toThrow(/can't write to/);
+    await refused(download("/good", "/sums/good"), /can't write to/);
     expect(readFileSync(executable, "utf8")).toBe(original);
   } finally {
     chmodSync(dir, 0o755);
@@ -119,12 +133,24 @@ function release(tag: string, hoursAgo: number, { assets = [machineAsset, "SHA25
   };
 }
 
+/** The selection, which these lists all allow. */
+function select(...args: Parameters<typeof selectRelease>) {
+  return Result.getOrThrow(selectRelease(...args));
+}
+
+/** Why the selection fails. */
+function refusal(...args: Parameters<typeof selectRelease>): string {
+  const result = selectRelease(...args);
+
+  return Result.isFailure(result) ? result.failure.message : "selected";
+}
+
 const t1 = "0.1.0-20261117T000000Z";
 const t2 = "0.1.0-20261118T000000Z";
 const t3 = "0.1.0-20261119T220000Z";
 
 test("skips a newer release without SHA256SUMS and takes the older complete one", () => {
-  const selection = selectRelease([release(t3, 30, { assets: [machineAsset] }), release(t2, 48)], releaseBuild, "1d", now);
+  const selection = select([release(t3, 30, { assets: [machineAsset] }), release(t2, 48)], releaseBuild, "1d", now);
 
   expect(selection.chosen?.tag_name).toBe(t2);
   expect(selection.incomplete).toEqual([t3]);
@@ -133,31 +159,31 @@ test("skips a newer release without SHA256SUMS and takes the older complete one"
 test("takes the highest version old enough for the age, whatever the list order", () => {
   const listed = [release(t1, 72), release(t3, 2), release(t2, 48)];
 
-  expect(selectRelease(listed, releaseBuild, "1d", now).chosen?.tag_name).toBe(t2);
-  expect(selectRelease(listed, releaseBuild, "1d", now).tooNew).toEqual([t3]);
-  expect(selectRelease(listed, releaseBuild, "1h", now).chosen?.tag_name).toBe(t3);
-  expect(selectRelease(listed, releaseBuild, "1w", now)).toMatchObject({ chosen: undefined, tooNew: [t3, t2, t1] });
+  expect(select(listed, releaseBuild, "1d", now).chosen?.tag_name).toBe(t2);
+  expect(select(listed, releaseBuild, "1d", now).tooNew).toEqual([t3]);
+  expect(select(listed, releaseBuild, "1h", now).chosen?.tag_name).toBe(t3);
+  expect(select(listed, releaseBuild, "1w", now)).toMatchObject({ chosen: undefined, tooNew: [t3, t2, t1] });
 });
 
 test("ignores drafts and tags that aren't office releases", () => {
   const listed = [release("v9.9.9", 100), release("0.1.0-20261119T000000Z", 100, { draft: true }), release(t1, 100)];
 
-  expect(selectRelease(listed, releaseBuild, "1d", now).chosen?.tag_name).toBe(t1);
+  expect(select(listed, releaseBuild, "1d", now).chosen?.tag_name).toBe(t1);
 });
 
 test("tells an unsupported machine apart from releases that can't be verified", () => {
-  expect(() => selectRelease([release(t1, 48, { assets: ["office-plan9-mips", "SHA256SUMS"] })], releaseBuild, "1d", now)).toThrow(`no release of office publishes ${machineAsset}`);
-  expect(() => selectRelease([release(t1, 48, { assets: [machineAsset] })], releaseBuild, "1d", now)).toThrow(/also publishes SHA256SUMS, so none can be verified/);
+  expect(refusal([release(t1, 48, { assets: ["office-plan9-mips", "SHA256SUMS"] })], releaseBuild, "1d", now)).toBe(`no release of office publishes ${machineAsset} for this machine; build office from a checkout instead (see README.md)`);
+  expect(refusal([release(t1, 48, { assets: [machineAsset] })], releaseBuild, "1d", now)).toBe(`no release of office that publishes ${machineAsset} also publishes SHA256SUMS, so none can be verified (${t1})`);
 });
 
 test("places a local build by the newest release of its commit, and leaves other local builds unplaced", () => {
   const shared = "b".repeat(40);
   const listed = [release(t1, 72, { commit: shared }), release(t2, 48, { commit: shared }), release(t3, 30)];
 
-  expect(selectRelease(listed, { version: "0.1.0", commit: shared.slice(0, 12), dirty: false }, "1d", now).baseline).toBe(t2);
-  expect(selectRelease(listed, { version: "0.1.0", commit: shared.slice(0, 12), dirty: true }, "1d", now).baseline).toBeUndefined();
-  expect(selectRelease(listed, { version: "0.1.0", commit: "cccccccccccc", dirty: false }, "1d", now).baseline).toBeUndefined();
-  expect(selectRelease(listed, releaseBuild, "1d", now).baseline).toBe(releaseBuild.version);
+  expect(select(listed, { version: "0.1.0", commit: shared.slice(0, 12), dirty: false }, "1d", now).baseline).toBe(t2);
+  expect(select(listed, { version: "0.1.0", commit: shared.slice(0, 12), dirty: true }, "1d", now).baseline).toBeUndefined();
+  expect(select(listed, { version: "0.1.0", commit: "cccccccccccc", dirty: false }, "1d", now).baseline).toBeUndefined();
+  expect(select(listed, releaseBuild, "1d", now).baseline).toBe(releaseBuild.version);
 });
 
 test("follows GitHub's next links, so an old enough release on a later page is found", async () => {
@@ -175,8 +201,8 @@ test("follows GitHub's next links, so an old enough release on a later page is f
   try {
     const first = `${pages.url}releases?page=1`;
 
-    expect(selectRelease(await releasePages(first, 10, "test/office"), releaseBuild, "1d", now).chosen?.tag_name).toBe(t2);
-    expect(selectRelease(await releasePages(first, 1, "test/office"), releaseBuild, "1d", now).chosen).toBeUndefined();
+    expect(select(await releasePages(first, 10, "test/office"), releaseBuild, "1d", now).chosen?.tag_name).toBe(t2);
+    expect(select(await releasePages(first, 1, "test/office"), releaseBuild, "1d", now).chosen).toBeUndefined();
   } finally {
     pages.stop(true);
   }

@@ -3,8 +3,12 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { Effect } from "effect";
+
 import { loadOffice } from "../../../src/office.ts";
 import { bootstrapExecutor, keyOrganization } from "../../../src/commands/executor.ts";
+import { httpClient } from "../../../src/lib/http.ts";
+import { failureOf, run } from "../../support/effect.ts";
 
 const state = mkdtempSync(join(tmpdir(), "office-executor-"));
 const tokenFile = join(state, "office-executor.env");
@@ -42,17 +46,17 @@ test("healthy setup rerun reuses its local key, saving its organization, without
   writeFileSync(tokenFile, "EXECUTOR_TOKEN=fake-instance-token\n", { mode: 0o600 });
   requests.length = 0;
   status = 200;
-  await bootstrapExecutor(office);
+  await run(bootstrapExecutor(office).pipe(Effect.provide(httpClient)));
   expect(requests).toEqual(["GET /api/context"]);
   expect(readFileSync(tokenFile, "utf8")).toBe("EXECUTOR_TOKEN=fake-instance-token\nEXECUTOR_ORGANIZATION=fake-organization\n");
 });
 
 test("an auth denial allows recovery but a service failure must not trigger replacement", async () => {
   status = 403;
-  expect(await keyOrganization(office)).toBeUndefined();
+  expect(await run(keyOrganization(office).pipe(Effect.provide(httpClient)))).toBeUndefined();
 
   status = 503;
   requests.length = 0;
-  await expect(bootstrapExecutor(office)).rejects.toThrow("not creating a replacement token");
+  expect(await failureOf(bootstrapExecutor(office).pipe(Effect.provide(httpClient)))).toMatchObject({ _tag: "OfficeError", message: "Executor token check: HTTP 503; not creating a replacement token" });
   expect(requests).toEqual(["GET /api/context"]);
 });
