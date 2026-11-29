@@ -111,7 +111,7 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
 
     if (problems.length) return yield* refuse(problems, "no package set was published; fix or deselect the packages above and sync again");
 
-    const tools = yield* plain(() => planUnmet(office, gathered.packages));
+    const tools = yield* planUnmet(office, gathered.packages);
 
     if (!tools.ok) {
       lines.push(...tools.lines.map(line => line.startsWith("FAILED") ? failure(line) : line));
@@ -126,7 +126,7 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
     lines.push(...tools.lines);
     published = true;
 
-    yield* anyFailure(plain(() => writeAppliedReferences(office.dir, gathered.references))).pipe(Effect.match({
+    yield* writeAppliedReferences(office.dir, gathered.references).pipe(Effect.match({
       onSuccess: () => {
         recorded = true;
       },

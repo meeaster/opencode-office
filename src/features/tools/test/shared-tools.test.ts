@@ -113,7 +113,7 @@ type FakeMise = { stderr?: string; status?: number; releases?: Readonly<Record<s
 function fakeMise(stdout: string, { stderr = "", status = 0, releases = {} }: FakeMise = {}) {
   const calls: Call[] = [];
 
-  const runner: Run = (argv, { cwd, env }) => {
+  const runner: Run = (argv, { cwd, env }) => Effect.sync(() => {
     const at = argv.indexOf("ls-remote");
 
     if (at >= 0) {
@@ -128,7 +128,7 @@ function fakeMise(stdout: string, { stderr = "", status = 0, releases = {} }: Fa
 
     // The office package's tools are always planned, at the floors office.lock records.
     return { status, stdout: `${officePlan}${stdout}`, stderr };
-  };
+  });
 
   return { runner, calls };
 }

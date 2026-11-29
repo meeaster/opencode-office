@@ -3,7 +3,7 @@
 import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import { type ExecutorAccess, ExecutorRequestError, type OpenCodeLink } from "@office/sdk";
 import { type Call, client } from "../../../src/features/executor/executor.ts";
 import { toolPath } from "../../../src/tool.ts";
@@ -116,7 +116,7 @@ export function fakeExecutor() {
   });
 
   const access: ExecutorAccess = {
-    request: effectRequest(client({ url: server.url.origin, token: "fixture" })),
+    request: effectRequest(client({ url: server.url.origin, token: Redacted.make("fixture") })),
     opencode,
     linkOpenCode: slug => Effect.sync((): OpenCodeLink => {
       linked.push(slug);

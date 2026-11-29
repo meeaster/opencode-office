@@ -1,7 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { Schema } from "effect";
+import { Effect, FileSystem, Schema } from "effect";
+
+import { plain } from "../../lib/plain.ts";
 
 import { type HostPlatform, Lock } from "../../lock-schema.ts";
 import { type Office, OfficeError } from "../../office.ts";
@@ -72,8 +74,10 @@ export function readApplied(office: Office): Applied | undefined {
   return result.value;
 }
 
-export function writeApplied(office: Office, pins: Lock): void {
-  const before = readApplied(office);
+/** Records `pins` as what `office up` applied, keeping the highest OpenCode and Executor ever applied. */
+export const writeApplied = Effect.fn("runtimePins.writeApplied")(function* (office: Office, pins: Lock) {
+  const fs = yield* FileSystem.FileSystem;
+  const before = yield* plain(() => readApplied(office));
 
   const higher = (tool: "opencode" | "executor") => {
     const previous = before?.highest[tool];
@@ -81,9 +85,9 @@ export function writeApplied(office: Office, pins: Lock): void {
     return previous !== undefined && compareVersions(previous, pins[tool].version) > 0 ? previous : pins[tool].version;
   };
 
-  mkdirSync(office.state, { recursive: true });
-  writeFileSync(appliedPath(office), `${JSON.stringify({ pins, highest: { opencode: higher("opencode"), executor: higher("executor") } }, null, 2)}\n`);
-}
+  yield* fs.makeDirectory(office.state, { recursive: true });
+  yield* fs.writeFileString(appliedPath(office), `${JSON.stringify({ pins, highest: { opencode: higher("opencode"), executor: higher("executor") } }, null, 2)}\n`);
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** The tools whose applied pin differs from the wanted one, among those `office up` applies. */
 export function changes(office: Office, from: Lock, to: Lock): { tool: PinnedTool; from: string; to: string }[] {
@@ -95,10 +99,10 @@ export function executorImage(pin: Pin): string {
 }
 
 /** A move as `office up` and `office check` show it, naming a downgrade `office up --upgrade` refuses. */
-export function describeMove(office: Office, move: { tool: PinnedTool; from: string; to: string }): string {
-  const highest = readApplied(office)?.highest;
+export const describeMove = Effect.fn("runtimePins.describeMove")(function* (office: Office, move: { tool: PinnedTool; from: string; to: string }) {
+  const highest = (yield* plain(() => readApplied(office)))?.highest;
   const ceiling = move.tool === "opencode" || move.tool === "executor" ? highest?.[move.tool] : undefined;
   const refused = ceiling !== undefined && compareVersions(move.to, ceiling) < 0;
 
   return `${move.tool} ${move.from} → ${move.to}${refused ? ` (refused: older than the ${ceiling} this office has run)` : ""}`;
-}
+});

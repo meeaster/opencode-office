@@ -6,12 +6,15 @@
 // applied record and a link per exposed executable) and switches the one `current` link to it.
 // The record and PATH (`current/bin`) are the same activation, before and after the switch.
 // Desired pins in office.lock never reach either.
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
+
+import { Effect, FileSystem } from "effect";
 
 import { activeBin, type AppliedRecord, type AppliedTool, currentLink, driftMessage, driftOf, readRecord, toolsLocationPath, type ToolsLocation } from "../../../packages/tools/applied-legacy.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
+import { plain } from "../../lib/plain.ts";
 
 export type { AppliedExecutable, AppliedTool } from "../../../packages/tools/applied-legacy.ts";
 
@@ -113,13 +116,15 @@ export function appliedExecutable(office: Pick<Office, "state" | "opencode">, bi
 }
 
 /** Tells the office's scripts where its tools are (`@office/tools/applied`); writes only when that changes. */
-export function publishToolsLocation(office: Pick<Office, "dir" | "state" | "opencode">): string[] {
+export const publishToolsLocation = Effect.fn("applied.publishToolsLocation")(function* (office: Pick<Office, "dir" | "state" | "opencode">) {
+  const fs = yield* FileSystem.FileSystem;
   const location: ToolsLocation = { mode: "host", tools: toolsState(office) };
   const text = `${JSON.stringify(location)}\n`;
   const path = join(office.dir, toolsLocationPath);
+  const info = yield* fs.lstat(path).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
 
-  if (lstatSync(path, { throwIfNoEntry: false })?.isFile() && readFileSync(path, "utf8") === text) return [];
-  atomicWrite(path, text, 0o644);
+  if (info?.type === "File" && new TextDecoder("utf-8", { ignoreBOM: true }).decode(yield* fs.readFile(path)) === text) return [];
+  yield* plain(() => atomicWrite(path, text, 0o644));
 
   return [`wrote ${toolsLocationPath}`];
-}
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));

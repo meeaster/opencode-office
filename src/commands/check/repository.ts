@@ -28,7 +28,7 @@ export const versionChecks = Effect.fn("check.versionChecks")(function* (office:
   const pending = applied === undefined ? [] : yield* plain(() => changes(office, applied.pins, wanted));
 
   if (pending.length > 0) {
-    const described = yield* plain(() => pending.map((move) => describeMove(office, move)).join(", "));
+    const described = (yield* Effect.forEach(pending, (move) => describeMove(office, move))).join(", ");
 
     report("warn", "pending upgrade", `${described}; office up --upgrade applies it`);
   }

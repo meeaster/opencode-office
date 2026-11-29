@@ -1,12 +1,13 @@
 // SOPS runs only on the host. Plaintext travels over stdin/stdout, never command arguments.
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
-import { Schema, type SchemaAST } from "effect";
+import { Effect, FileSystem, Redacted, Schema, type SchemaAST, Stream } from "effect";
+import { ChildProcess } from "effect/process";
 
 import { atomicWrite } from "../../lib/atomic-write.ts";
+import { plain } from "../../lib/plain.ts";
 import { requireOfficeTool } from "../tools/host-tools.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { decode } from "../../parse.ts";
@@ -40,7 +41,7 @@ const Server = Schema.Record(Schema.String, Schema.String.check(Schema.isPattern
 
 const Owner = Schema.Struct({
   email: Nonempty.check(Schema.isPattern(emailPattern)),
-  password: Schema.String.check(Schema.isMinLength(1)),
+  password: Schema.RedactedFromValue(Schema.String.check(Schema.isMinLength(1))),
   name: Nonempty,
   organization: Nonempty,
 });
@@ -73,13 +74,22 @@ export function source(office: Office, file: string): string {
   return path;
 }
 
-export function requireTool(tool: string, args = ["--version"]): void {
-  try {
-    execFileSync(tool, args, { stdio: "ignore" });
-  } catch {
-    throw new OfficeError(`install/enable ${tool} on the host first; see README.md prerequisites. No Node/npm runtime is needed`);
-  }
-}
+/** What a host tool did: its status and standard output; a tool that couldn't start reads as status 1. */
+type ToolRun = { status: number; stdout: string };
+
+const runTool = Effect.fnUntraced(function* (command: string, args: readonly string[], { cwd, input }: { cwd?: string; input?: Redacted.Redacted<string> } = {}) {
+  return yield* Effect.scoped(Effect.gen(function* () {
+    const stdin = input === undefined ? "ignore" : Stream.make(new TextEncoder().encode(Redacted.value(input)));
+    const child = yield* ChildProcess.make(command, args, { cwd, stdin, stderr: "ignore", detached: false });
+    const [stdout, status] = yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode], { concurrency: "unbounded" });
+
+    return { status: Number(status), stdout } satisfies ToolRun;
+  })).pipe(Effect.catchTag("PlatformError", () => Effect.succeed({ status: 1, stdout: "" } satisfies ToolRun)));
+});
+
+export const requireTool = Effect.fn("secrets.requireTool")(function* (tool: string, args: readonly string[] = ["--version"]) {
+  if ((yield* runTool(tool, args)).status !== 0) return yield* new OfficeError({ message: `install/enable ${tool} on the host first; see README.md prerequisites. No Node/npm runtime is needed` });
+});
 
 export function decrypt(office: Office, file: string, sops = requireOfficeTool(office, "sops"), identity = requireHostIdentity(office)): string {
   try {
@@ -101,77 +111,77 @@ export function validateServerSecrets(office: Office, file: string, sops: string
   }
 }
 
-export function encrypt(office: Office, file: string, plaintext: string): string {
-  const sops = requireOfficeTool(office, "sops");
+/** SOPS reads the plaintext on its stdin: with no file named, not /dev/stdin, which can't open the socket Bun gives a child (ENXIO). */
+export const encrypt = Effect.fn("secrets.encrypt")(function* (office: Office, file: string, plaintext: Redacted.Redacted<string>) {
+  const sops = yield* plain(() => requireOfficeTool(office, "sops"));
+  const refused = new OfficeError({ message: `cannot encrypt ${file}; configure public age recipients in .sops.yaml first (contents withheld)` });
+  const target = yield* plain(() => source(office, file)).pipe(Effect.mapError(() => refused));
+  const encrypted = yield* runTool(sops, ["encrypt", "--filename-override", target, "--input-type", "json", "--output-type", "json"], { cwd: office.dir, input: plaintext });
 
-  try {
-    return execFileSync(sops, ["encrypt", "--filename-override", source(office, file), "--input-type", "json", "--output-type", "json", "/dev/stdin"], {
-      cwd: office.dir, input: plaintext, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"],
-    });
-  } catch {
-    throw new OfficeError(`cannot encrypt ${file}; configure public age recipients in .sops.yaml first (contents withheld)`);
-  }
-}
+  if (encrypted.status !== 0) return yield* refused;
+
+  return encrypted.stdout;
+});
 
 /** Prove encryption AND local recovery before any owner account can be created. */
-export function saveOwner(office: Office, file: string, owner: Owner): void {
-  const encrypted = encrypt(office, file, JSON.stringify(owner));
-  const target = source(office, file);
+export const saveOwner = Effect.fn("secrets.saveOwner")(function* (office: Office, file: string, owner: Owner) {
+  const encrypted = yield* encrypt(office, file, Redacted.make(JSON.stringify({ ...owner, password: Redacted.value(owner.password) })));
+  const target = yield* plain(() => source(office, file));
 
-  atomicWrite(target, encrypted);
+  yield* plain(() => atomicWrite(target, encrypted));
 
-  const recovered = parsed(Owner, decrypt(office, file), file);
+  const recovered = yield* plain(() => parsed(Owner, decrypt(office, file), file));
 
-  if (recovered.password !== owner.password) throw new OfficeError("encrypted owner recovery verification failed");
-}
+  if (Redacted.value(recovered.password) !== Redacted.value(owner.password)) return yield* new OfficeError({ message: "encrypted owner recovery verification failed" });
+});
 
-export function ownerRecord(office: Office): Owner {
+export const ownerRecord = Effect.fn("secrets.ownerRecord")(function* (office: Office) {
   const file = office.secrets?.executor_owner;
 
-  if (file === undefined) throw new OfficeError("no secrets.executor_owner source configured; run office setup");
+  if (file === undefined) return yield* new OfficeError({ message: "no secrets.executor_owner source configured; run office setup" });
 
-  return parsed(Owner, decrypt(office, file), file);
-}
+  return yield* plain(() => parsed(Owner, decrypt(office, file), file));
+});
+
+/** Whether `path` exists, as existsSync answers: an error reading it reads as no. */
+const exists = (path: string) => Effect.gen(function* () {
+  return yield* (yield* FileSystem.FileSystem).exists(path);
+}).pipe(Effect.orElseSucceed(() => false));
 
 /** Explicit consent only; never replace an identity or amend existing recipients. */
-export function initializeIdentity(office: Office): void {
-  const keygen = requireOfficeTool(office, "age-keygen");
+export const initializeIdentity = Effect.fn("secrets.initializeIdentity")(function* (office: Office) {
+  const fs = yield* FileSystem.FileSystem;
+  const keygen = yield* plain(() => requireOfficeTool(office, "age-keygen"));
+  const key = yield* plain(() => requireHostIdentity(office));
 
-  const key = requireHostIdentity(office);
+  if (!(yield* exists(key))) {
+    yield* fs.makeDirectory(dirname(key), { recursive: true, mode: 0o700 }).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
+    const generated = yield* runTool(keygen, ["-o", key]);
 
-  if (!existsSync(key)) {
-    mkdirSync(dirname(key), { recursive: true, mode: 0o700 });
-
-    try {
-      execFileSync(keygen, ["-o", key], { stdio: "ignore" });
-      chmodSync(key, 0o600);
-    } catch {
-      throw new OfficeError("age identity generation failed; existing files were not replaced");
-    }
+    if (generated.status !== 0 || !(yield* fs.chmod(key, 0o600).pipe(Effect.as(true), Effect.orElseSucceed(() => false)))) return yield* new OfficeError({ message: "age identity generation failed; existing files were not replaced" });
   }
 
-  let recipient;
+  const derived = yield* runTool(keygen, ["-y", key]);
 
-  try {
-    recipient = execFileSync(keygen, ["-y", key], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  } catch {
-    throw new OfficeError("cannot derive a public recipient from the selected age identity (contents withheld)");
-  }
+  if (derived.status !== 0) return yield* new OfficeError({ message: "cannot derive a public recipient from the selected age identity (contents withheld)" });
+  const recipient = derived.stdout.trim();
 
-  say(`Public age recipient: ${recipient}`);
+  yield* plain(() => say(`Public age recipient: ${recipient}`));
 
   const config = join(office.dir, ".sops.yaml");
 
-  if (!existsSync(config)) {
-    atomicWrite(config, `creation_rules:\n  - path_regex: secrets/.*\\.enc\\.(json|yaml)$\n    age: ${recipient}\n`, 0o644);
+  if (!(yield* exists(config))) {
+    yield* plain(() => atomicWrite(config, `creation_rules:\n  - path_regex: secrets/.*\\.enc\\.(json|yaml)$\n    age: ${recipient}\n`, 0o644));
   } else {
-    say("Existing .sops.yaml preserved. An authorized host must enroll this public recipient and run sops updatekeys on every selected encrypted file.");
+    yield* plain(() => say("Existing .sops.yaml preserved. An authorized host must enroll this public recipient and run sops updatekeys on every selected encrypted file."));
   }
-}
+});
 
 /** Decrypts the configured sources before any service changes, so a failure changes nothing. */
-export function prepareSecrets(office: Office, { allowMissingOwner = false } = {}): void {
+export const prepareSecrets = Effect.fn("secrets.prepareSecrets")(function* (office: Office, { allowMissingOwner = false }: { allowMissingOwner?: boolean } = {}) {
   const owner = office.secrets?.executor_owner;
 
-  if (owner !== undefined && (!allowMissingOwner || existsSync(source(office, owner)))) ownerRecord(office);
-}
+  if (owner === undefined) return;
+
+  if (!allowMissingOwner || (yield* exists(yield* plain(() => source(office, owner))))) yield* ownerRecord(office);
+});

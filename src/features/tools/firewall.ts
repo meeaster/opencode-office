@@ -1,10 +1,11 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { existsSync, readdirSync, rmdirSync } from "node:fs";
+import { basename, dirname } from "node:path";
+
+import { Effect, FileSystem } from "effect";
 
 import { type Change, isFailure } from "../../lib/change.ts";
-import { fetchBytes } from "../../lib/download.ts";
 import { sha256 } from "../../lib/hash.ts";
+import { plain } from "../../lib/plain.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import type { Lock } from "../../lock-schema.ts";
 import { defaultPins } from "../../versions.ts";
@@ -15,6 +16,8 @@ import { claim, consentCommand, type MachineFile, replaceReceipt } from "../mach
 import { miseExecutable } from "./mise-bootstrap.ts";
 import { platformAsset } from "./releases.ts";
 import { behindSfwVariable, hostLayout, hostWrappers, wrapperFiles } from "./sfw.ts";
+import { downloadTo, fileSha256 } from "./download.ts";
+import { runCommand } from "./process.ts";
 
 /** The sfw pin `office up` runs: the one it last applied, else office.yaml's, else the tool's default. */
 function appliedSfw(office: Office): Lock["sfw"] {
@@ -60,21 +63,26 @@ export function wantedFirewall(office: Office): WantedFiles {
 
 type InstallCommand = { command: string; prefix: string[]; env: NodeJS.ProcessEnv };
 
-export function miseInstallCommand(office: Office, mise: string, env = process.env): InstallCommand {
-  if (!office.socketFirewall) return { command: mise, prefix: [], env };
-  const current = claim(office);
+/** How to run a mise install: behind the office's Socket Firewall when office installed it, else mise itself. */
+export const miseInstallCommand = Effect.fn("firewall.miseInstallCommand")(function* (office: Office, mise: string, env: NodeJS.ProcessEnv = process.env) {
+  const direct: InstallCommand = { command: mise, prefix: [], env };
+
+  if (!office.socketFirewall) return direct;
+  const current = yield* plain(() => claim(office));
   const sfw = hostLayout("").sfw;
   const installed = current.kind === "ours" ? current.record.files.find(file => file.path === sfw) : undefined;
-  const state = installed === undefined ? "missing" : fileState(installed);
+  const state = installed === undefined ? "missing" : yield* plain(() => fileState(installed));
 
-  if (state === "missing") return { command: mise, prefix: [], env };
+  if (state === "missing") return direct;
 
-  if (state !== "present") throw new OfficeError(`Socket Firewall at ${sfw} changed since office installed it; restore it before running mise installs`);
+  if (state !== "present") return yield* new OfficeError({ message: `Socket Firewall at ${sfw} changed since office installed it; restore it before running mise installs` });
   const path = env.PATH?.split(":").filter(dir => dir !== hostWrappers()).join(":");
   const screened = { ...env, PATH: path, [behindSfwVariable]: "1" };
 
-  return env[behindSfwVariable] === "1" ? { command: mise, prefix: [], env: screened } : { command: sfw, prefix: [mise], env: screened };
-}
+  const screenedCommand: InstallCommand = env[behindSfwVariable] === "1" ? { command: mise, prefix: [], env: screened } : { command: sfw, prefix: [mise], env: screened };
+
+  return screenedCommand;
+});
 
 /** Whether a wanted file is sfw, which `office up` installs rather than sync. */
 function isSfw(file: MachineFile): boolean {
@@ -135,55 +143,49 @@ export function sfwLine(office: Office, file: MachineFile, mode: "record-only" |
  * SHA-256 for this machine and its own `--version`, and records it. Nothing without consent, or with
  * Socket Firewall off; an installed copy at the same digest stays. Returns one line per change.
  */
-export async function installSfw(office: Office, pin: Lock["sfw"], download: (url: string, what: string) => Promise<Uint8Array> = fetchBytes): Promise<string[]> {
+export const installSfw = Effect.fn("firewall.installSfw")(function* (office: Office, pin: Lock["sfw"]) {
   if (!office.socketFirewall) return [];
 
-  const current = claim(office);
+  const current = yield* plain(() => claim(office));
 
   if (current.kind !== "ours") return [`office: Socket Firewall isn't installed: office writes outside its folder only once you agree; run ${consentCommand}, then office sync and office up`];
 
   const platform = hostPlatform();
   const digest = sfwDigest(pin);
+  const url = platform === undefined ? undefined : platformAsset("sfw", pin.version, platform);
 
-  if (platform === undefined || digest === undefined) throw new OfficeError(`office installs Socket Firewall on Linux and macOS, x64 and arm64, not ${process.platform}-${process.arch}; give sfw enabled: false under tools in office.yaml`);
+  if (platform === undefined || digest === undefined || url === undefined) return yield* new OfficeError({ message: `office installs Socket Firewall on Linux and macOS, x64 and arm64, not ${process.platform}-${process.arch}; give sfw enabled: false under tools in office.yaml` });
 
   const path = hostLayout("").sfw;
   const record = current.record;
   const recorded = record.files.find((file) => file.path === path);
+  const state = recorded === undefined ? undefined : yield* plain(() => fileState(recorded));
 
-  if (recorded !== undefined && fileState(recorded) === "present" && recorded.kind === "file" && recorded.sha256 === digest) return [];
+  if (recorded !== undefined && state === "present" && recorded.kind === "file" && recorded.sha256 === digest) return [];
 
-  if (recorded === undefined ? occupied(path) : fileState(recorded) === "changed") throw new OfficeError(`${path} ${recorded === undefined ? `exists and ${machineRecordPath()} doesn't list it` : "changed since office installed it"}, so office leaves it; move it away and run office up`);
+  if (recorded === undefined ? yield* plain(() => occupied(path)) : state === "changed") return yield* new OfficeError({ message: `${path} ${recorded === undefined ? `exists and ${machineRecordPath()} doesn't list it` : "changed since office installed it"}, so office leaves it; move it away and run office up` });
 
-  const bytes = await download(platformAsset("sfw", pin.version, platform), `sfw ${pin.version}`);
-
-  if (sha256(bytes) !== digest) throw new OfficeError(`sfw ${pin.version} for ${platform} doesn't match office.lock's SHA-256; nothing was installed`);
-
+  const fs = yield* FileSystem.FileSystem;
   // Written beside the final file and renamed, so the wrappers never run half a download.
   const staging = `${path}.new`;
 
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(staging, bytes, { mode: 0o755 });
+  yield* fs.makeDirectory(dirname(path), { recursive: true });
 
-  let reported = "";
+  yield* Effect.gen(function* () {
+    yield* downloadTo(url, `sfw ${pin.version}`, staging, { flag: "w", mode: 0o755 });
 
-  try {
-    reported = execFileSync(staging, ["--version"], { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "pipe"] });
-  } catch {
-    reported = "";
-  }
+    if ((yield* fileSha256(staging)) !== digest) return yield* new OfficeError({ message: `sfw ${pin.version} for ${platform} doesn't match office.lock's SHA-256; nothing was installed` });
 
-  if (!reported.includes(`version ${pin.version}`)) {
-    rmSync(staging, { force: true });
+    const reported = yield* runCommand([staging, "--version"], { timeout: 30_000 });
 
-    throw new OfficeError(`the downloaded sfw doesn't report version ${pin.version}; nothing was installed`);
-  }
+    if (reported.status !== 0 || !reported.stdout.includes(`version ${pin.version}`)) return yield* new OfficeError({ message: `the downloaded sfw doesn't report version ${pin.version}; nothing was installed` });
 
-  renameSync(staging, path);
+    yield* fs.rename(staging, path);
+  }).pipe(Effect.ensuring(fs.remove(staging, { force: true }).pipe(Effect.ignore)));
 
   const file: MachineFile = { kind: "file", path, package: null, sha256: digest };
 
-  replaceReceipt(record, file);
+  yield* plain(() => replaceReceipt(record, file));
 
   return [`office: installed Socket Firewall ${pin.version} in ${path}, checked against office.lock`];
-}
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));

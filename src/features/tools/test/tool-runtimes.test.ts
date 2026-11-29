@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { runtimeFolders } from "../host.ts";
 import { miseShims } from "../../machine/paths.ts";
+import { run } from "../../../../test/support/effect.ts";
 
 let dir: string;
 const dataDir = process.env.MISE_DATA_DIR;
@@ -27,7 +28,7 @@ function executable(path: string, text: string) {
   chmodSync(path, 0o755);
 }
 
-test("on a host whose node only mise resolves, with nothing but mise's shims on PATH, the runtimes are the folders the office's mise names", () => {
+test("on a host whose node only mise resolves, with nothing but mise's shims on PATH, the runtimes are the folders the office's mise names", async () => {
   const office = join(dir, "office");
   const installs = join(dir, "installs/node/26/bin");
   const mise = join(dir, "pinned/mise");
@@ -37,5 +38,5 @@ test("on a host whose node only mise resolves, with nothing but mise's shims on 
   executable(join(miseShims(), "node"), "#!/bin/sh\nexit 1\n");
   executable(mise, `#!/bin/sh\n[ "$1" = which ] && [ "$2" = node ] && [ "$PWD" = "${office}" ] && echo "${installs}/node" && exit 0\nexit 1\n`);
 
-  expect(runtimeFolders({ dir: office }, mise, { PATH: miseShims(), HOME: dir })).toEqual([installs]);
+  expect(await run(runtimeFolders({ dir: office }, mise, { PATH: miseShims(), HOME: dir }))).toEqual([installs]);
 });

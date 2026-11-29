@@ -215,7 +215,7 @@ test("with Socket Firewall turned off in office.yaml, sync leaves a new tool uns
   expect(job.exitCode).not.toBe(0);
   expect(`${job.stdout}${job.stderr}`).toContain(`the packages' shared tools aren't bumped: ${off}`);
   const gathered = await runEffect(gatherPackages(loadOffice(office), { machine: true }));
-  const up = await reconcileTools(loadOffice(office), gathered, { upgrade: false });
+  const up = await runEffect(reconcileTools(loadOffice(office), gathered, { upgrade: false }));
 
   expect(up).toEqual({ ok: false, lines: [`FAILED ${off}; no shared tool was selected, installed or switched`] });
   expect(work()).toEqual([]);
@@ -300,7 +300,7 @@ test("the shared tools run only the mise the office pins, by its real path; anot
 
   try {
     expect(() => officeMise(config)).toThrow(`the shared tools run only mise ${defaultPins.mise.version}, the version this office pins (office.yaml tools.mise), but ${join(fake, "mise")} reports 2026.11.99; office doesn't install, replace or repin your mise for them`);
-    expect(() => firewalledMise(config)).toThrow(`mise ${defaultPins.mise.version}`);
+    expect(await failureOf(firewalledMise(config))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining(`mise ${defaultPins.mise.version}`) });
     requires("alpha", "core:bun", "1.4.4", "bun");
     select("alpha");
     answers({ "core:bun": "1.4.4" });
@@ -437,7 +437,7 @@ test("one mise, by its real absolute path, runs every step of an operation, with
 
   try {
     expect(miseShims()).toBe(shims);
-    const firewalled = firewalledMise(loadOffice(office));
+    const firewalled = await runEffect(firewalledMise(loadOffice(office)));
     const tools = firewalled.ok ? firewalled.tools : undefined;
 
     expect(tools?.mise).toEqual({ path: join(fake, "mise"), version: defaultPins.mise.version });

@@ -20,11 +20,13 @@
 //   identity activation recorded; office neither replaces it nor lets another copy stand in.
 // - Every change is staged and checked first; when any staging fails, nothing is activated. Then
 //   every change is activated at once, in one switch of the applied generation.
-import { Schema } from "effect";
+import { Effect, type FileSystem, Result, Schema } from "effect";
+import type { ChildProcessSpawner } from "effect/process";
 
 import type { Provision } from "../../../packages/tools/handles.ts";
 import type { GatheredPackage } from "../../gather.ts";
-import type { Office } from "../../office.ts";
+import { type Office, OfficeError } from "../../office.ts";
+import { plain } from "../../lib/plain.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 import { ageHours } from "./sfw.ts";
 import { lockFile, lockSections, readLockText } from "../../versions.ts";
@@ -41,7 +43,7 @@ import { providedDestination, type Staged, stageManaged, stageProvided, type Sta
 export type CheckInputs = { upgrade: boolean; releases: ReleaseReader; registry?: () => ToolRegistry; now?: number };
 
 /** A provider's release list as office checks it: publication time is checked for the version installed. */
-export type ReleaseReader = (provision: Provision) => Promise<readonly ListedRelease[]>;
+export type ReleaseReader = (provision: Provision) => Effect.Effect<readonly ListedRelease[], OfficeError>;
 
 /** What applying needs: staging's inputs and checking's. */
 export type ApplyInputs = StagingInputs & CheckInputs;
@@ -54,17 +56,22 @@ const ReleaseList = Schema.Array(Schema.Struct({ version: Schema.String, publish
 /** A release as a provider's list gives it, before its publication time is checked. */
 type ListedRelease = (typeof ReleaseList.Type)[number];
 
-export async function liveReleases(provision: Provision): Promise<readonly ListedRelease[]> {
+/** The release list `provision`'s provider gives, checked; fails with what went wrong, its provider's own failure included. */
+export const liveReleases = Effect.fn("apply.liveReleases")(function* (provision: Provision) {
   const { releases } = provision;
-  const read = decode(ReleaseList, await releases(), openDecodeOptions);
+  const listed = yield* Effect.tryPromise({ try: async () => releases(), catch: error => new OfficeError({ message: error instanceof Error ? error.message : String(error) }) });
+  const read = decode(ReleaseList, listed, openDecodeOptions);
 
-  if (!read.ok) throw new Error(`tool ${provision.name}: its provider's release list isn't valid: ${read.errors.join("; ")}`);
+  if (!read.ok) return yield* new OfficeError({ message: `tool ${provision.name}: its provider's release list isn't valid: ${read.errors.join("; ")}` });
 
   return read.value;
-}
+});
+
+/** What checking and staging a target need from the platform. */
+type Needs = FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner;
 
 /** A tool this run brings to its desired release: the names its consumers require it by, its executables, what refuses it before anything stages, and how it stages. */
-type Target = { tool: string; version: string; names: string[]; bin: readonly string[]; check: () => Promise<string | undefined>; stage: (staging: StagingInputs) => Promise<Staged> };
+type Target = { tool: string; version: string; names: string[]; bin: readonly string[]; check: Effect.Effect<string | undefined, OfficeError, Needs>; stage: (staging: StagingInputs) => Effect.Effect<Staged, OfficeError, Needs> };
 
 /** What a run would do before staging: lines to say, refusals, what it stages, and the applied tools it keeps, as consumers now name them. */
 type Plan = { lines: string[]; refused: string[]; targets: Target[]; kept: Map<string, AppliedTool>; applied: Applied };
@@ -108,42 +115,42 @@ function namesOf(demand: Demand | undefined, own: readonly string[] = []): strin
  * What applying would do, checked without staging anything. With `selecting`, a mise-managed tool
  * whose office.lock release no longer serves it is left to the selection up runs first.
  */
-async function planTools(office: Office, packages: readonly GatheredPackage[], inputs: CheckInputs, selecting: boolean): Promise<Plan | Application> {
-  const admission = admitTools(office, packages, inputs.registry ?? (() => officeRegistry(office)));
+const planTools = Effect.fnUntraced(function* (office: Office, packages: readonly GatheredPackage[], inputs: CheckInputs, selecting: boolean) {
+  const admission = yield* plain(() => admitTools(office, packages, inputs.registry ?? (() => officeRegistry(office))));
 
-  if (admission.problems.length) return { ok: false, lines: [...admission.problems.map(problem => `FAILED ${problem.message}`), "FAILED the packages' tools don't pass admission; no tool was installed or switched"] };
+  if (admission.problems.length) return { ok: false, lines: [...admission.problems.map(problem => `FAILED ${problem.message}`), "FAILED the packages' tools don't pass admission; no tool was installed or switched"] } satisfies Application;
 
-  const locked = lockSections(readLockText(office.dir)).tools;
+  const locked = (yield* plain(() => lockSections(readLockText(office.dir)))).tools;
 
-  if (!locked.ok) return { ok: false, lines: [`FAILED ${locked.error.message}`] };
-  const applied = readApplied(office);
+  if (!locked.ok) return { ok: false, lines: [`FAILED ${locked.error.message}`] } satisfies Application;
+  const applied = yield* plain(() => readApplied(office));
   const ages = packageAges(office);
   const plan: Plan = { lines: [], refused: [], targets: [], kept: new Map(), applied };
 
-  const consider = (target: Target) => {
+  const consider = Effect.fnUntraced(function* (target: Target) {
     const { tool, version, names, bin } = target;
     const active = applied.tools.get(tool);
     const highest = applied.highest.get(tool);
 
-    const keep = (kept: AppliedTool) => {
+    const keep = Effect.fnUntraced(function* (kept: AppliedTool) {
       for (const [name, executable] of Object.entries(kept.bin)) {
-        const drift = driftOf(toolsState(office), name, executable);
+        const drift = yield* plain(() => driftOf(toolsState(office), name, executable));
 
         if (drift !== undefined) plan.refused.push(driftMessage(tool, kept.version, drift, toolsState(office)));
       }
 
       plan.kept.set(tool, kept);
-    };
+    });
 
     if (active?.version === version && bin.every(name => name in active.bin)) {
-      keep(exposing(active, names, bin));
+      yield* keep(exposing(active, names, bin));
 
       return;
     }
 
     if (active !== undefined && active.version !== version && !inputs.upgrade) {
       plan.lines.push(`tool ${tool} ${active.version} stays active; ${version} is desired: office up --upgrade switches to it`);
-      keep(exposing(active, names, bin));
+      yield* keep(exposing(active, names, bin));
 
       return;
     }
@@ -155,7 +162,7 @@ async function planTools(office: Office, packages: readonly GatheredPackage[], i
     }
 
     plan.targets.push(target);
-  };
+  });
 
   for (const item of packages) {
     for (const provision of item.claims.provided) {
@@ -170,18 +177,17 @@ async function planTools(office: Office, packages: readonly GatheredPackage[], i
       let releases: readonly ListedRelease[] = [];
       const release = () => ({ tool: provision.name, version, bin: provision.bin, folder: item.dir, task: provision.install.task, releases });
 
-      consider({
+      yield* consider({
         tool: provision.name, version, names: namesOf(demand, [provision.name]), bin: provision.bin,
-        stage: async staging => stageProvided(office, release(), staging),
-        check: async () => {
-          try {
-            releases = await inputs.releases(provision);
-          } catch (error) {
-            return error instanceof Error ? error.message : String(error);
-          }
+        stage: staging => stageProvided(office, release(), staging),
+        check: Effect.gen(function* () {
+          const listed = yield* Effect.result(inputs.releases(provision));
 
-          return releaseRefusal(provision.name, version, releases, age, inputs.now ?? Date.now()) ?? providedDestination(office, release());
-        },
+          if (Result.isFailure(listed)) return listed.failure.message;
+          releases = listed.success;
+
+          return releaseRefusal(provision.name, version, releases, age, inputs.now ?? Date.now()) ?? (yield* providedDestination(office, release()));
+        }),
       });
     }
   }
@@ -200,40 +206,40 @@ async function planTools(office: Office, packages: readonly GatheredPackage[], i
       continue;
     }
 
-    consider({
+    yield* consider({
       tool: demand.name, version: entry.version, names: namesOf(demand), bin: demand.bin,
-      check: async () => undefined,
-      stage: async staging => stageManaged(office, { tool: demand.name, version: entry.version, bin: demand.bin, age: effectiveAge(office.tools.minimumReleaseAge, demand.consumers, ages) }, staging),
+      check: Effect.succeed(undefined),
+      stage: staging => stageManaged(office, { tool: demand.name, version: entry.version, bin: demand.bin, age: effectiveAge(office.tools.minimumReleaseAge, demand.consumers, ages) }, staging),
     });
   }
 
   for (const target of plan.targets) {
-    const refusal = await target.check();
+    const refusal = yield* target.check;
 
     if (refusal !== undefined) plan.refused.push(refusal);
   }
 
   return plan;
-}
+});
 
 /**
  * Up's checks of the shared tools before it starts any service: everything applying refuses that
  * this machine's files and the providers' lists already show. Installs, switches and asks mise nothing.
  */
-export async function checkTools(office: Office, packages: readonly GatheredPackage[], inputs: CheckInputs): Promise<Application> {
-  const plan = await planTools(office, packages, inputs, true);
+export const checkTools = Effect.fn("apply.checkTools")(function* (office: Office, packages: readonly GatheredPackage[], inputs: CheckInputs) {
+  const plan = yield* planTools(office, packages, inputs, true);
 
   if ("ok" in plan) return plan;
 
-  return plan.refused.length ? { ok: false, lines: [...plan.refused.map(line => `FAILED ${line}`), "FAILED no tool was installed or switched"] } : { ok: true, lines: [] };
-}
+  return (plan.refused.length ? { ok: false, lines: [...plan.refused.map(line => `FAILED ${line}`), "FAILED no tool was installed or switched"] } : { ok: true, lines: [] }) satisfies Application;
+});
 
 /** Whether up would stage anything for `packages`, by the same checks; a refusal counts, since up would report it. Asks mise nothing. */
-export async function stagingNeeded(office: Office, packages: readonly GatheredPackage[], inputs: CheckInputs): Promise<boolean> {
-  const plan = await planTools(office, packages, inputs, true);
+export const stagingNeeded = Effect.fn("apply.stagingNeeded")(function* (office: Office, packages: readonly GatheredPackage[], inputs: CheckInputs) {
+  const plan = yield* planTools(office, packages, inputs, true);
 
   return "ok" in plan || plan.refused.length > 0 || plan.targets.length > 0;
-}
+});
 
 function recordText(applied: Applied): string {
   const sorted = <T>(map: ReadonlyMap<string, T>) => Object.fromEntries([...map].toSorted(([a], [b]) => a.localeCompare(b)));
@@ -242,24 +248,21 @@ function recordText(applied: Applied): string {
 }
 
 /** Applies the desired shared tools of `packages`; see the module comment. */
-export async function applyTools(office: Office, packages: readonly GatheredPackage[], inputs: ApplyInputs): Promise<Application> {
-  const plan = await planTools(office, packages, inputs, false);
+export const applyTools = Effect.fn("apply.applyTools")(function* (office: Office, packages: readonly GatheredPackage[], inputs: ApplyInputs) {
+  const plan = yield* planTools(office, packages, inputs, false);
 
   if ("ok" in plan) return plan;
   const { lines, refused, targets, kept, applied } = plan;
 
-  if (refused.length) return { ok: false, lines: [...lines, ...refused.map(line => `FAILED ${line}`), "FAILED no tool was installed or switched"] };
+  if (refused.length) return { ok: false, lines: [...lines, ...refused.map(line => `FAILED ${line}`), "FAILED no tool was installed or switched"] } satisfies Application;
 
   const staged = new Map<string, Staged & { names: string[] }>();
 
   for (const target of targets) {
-    try {
-      staged.set(target.tool, { ...await target.stage(inputs), names: target.names });
-    } catch (error) {
-      if (!(error instanceof Error)) throw error;
+    const result = yield* Effect.result(target.stage(inputs));
 
-      return { ok: false, lines: [...lines, `FAILED ${error.message}`, staged.size === 0 ? "FAILED nothing was staged or switched" : `FAILED staged ${[...staged.keys()].join(", ")}, but no tool was switched`] };
-    }
+    if (Result.isFailure(result)) return { ok: false, lines: [...lines, `FAILED ${result.failure.message}`, staged.size === 0 ? "FAILED nothing was staged or switched" : `FAILED staged ${[...staged.keys()].join(", ")}, but no tool was switched`] } satisfies Application;
+    staged.set(target.tool, { ...result.success, names: target.names });
   }
 
   const next: Applied = { tools: new Map(kept), highest: new Map(applied.highest) };
@@ -278,7 +281,7 @@ export async function applyTools(office: Office, packages: readonly GatheredPack
     if (!next.tools.has(tool)) lines.push(`tool ${tool} left PATH: no package requires it here any more`);
   }
 
-  if (recordText(next) !== recordText(applied)) activate(office, next);
+  if (recordText(next) !== recordText(applied)) yield* plain(() => activate(office, next));
 
-  return { ok: true, lines };
-}
+  return { ok: true, lines } satisfies Application;
+});

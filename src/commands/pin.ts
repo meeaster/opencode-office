@@ -4,7 +4,8 @@
 import { Console, Effect } from "effect";
 import { Command } from "effect/cli";
 
-import { plain, plainPromise } from "../lib/plain.ts";
+import { httpClient } from "../lib/http.ts";
+import { plain } from "../lib/plain.ts";
 import type { Office } from "../office.ts";
 import { commandOffice, inReader, OfficeFlag } from "./invocation.ts";
 import { pinFor } from "../features/tools/releases.ts";
@@ -24,7 +25,7 @@ export const pin = Effect.fn("pin.write")(function* (office: Office) {
 
     if (held?.version === version) lock[tool] = held;
     else if (defaultPins[tool].version === version) lock[tool] = defaultPins[tool];
-    else lock[tool] = yield* plainPromise(() => pinFor(tool, version));
+    else lock[tool] = yield* pinFor(tool, version);
 
     if (held?.version !== lock[tool].version || held.digest !== lock[tool].digest) lines.push(`${tool} ${held?.version ?? "(none)"} → ${version} ${lock[tool].digest}`);
   }
@@ -38,7 +39,7 @@ export const pinCommand = Command.make("pin", {}, () => inReader(Effect.gen(func
   const office = yield* commandOffice;
 
   for (const line of yield* pin(office)) yield* Console.log(line);
-}))).pipe(
+}).pipe(Effect.provide(httpClient)))).pipe(
   Command.withDescription("write office.lock's runtime pins for the versions office.yaml pins"),
   Command.withGlobalFlags([OfficeFlag]),
 );

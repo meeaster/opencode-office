@@ -1,6 +1,6 @@
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { isFailure } from "../lib/change.ts";
-import { Effect, FileSystem, Option } from "effect";
+import { Effect, FileSystem, Option, Redacted } from "effect";
 import { Command, Flag } from "effect/cli";
 import { httpClient } from "../lib/http.ts";
 import { execFileSync } from "node:child_process";
@@ -82,20 +82,20 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
   let stage = reporter.stage("Tools", { key: "tools" });
 
   stage.detail("checking docker, docker compose, docker buildx and git");
-  yield* plain(() => requireTool("docker", ["info"]));
-  yield* plain(() => requireTool("docker", ["compose", "version"]));
-  yield* plain(() => requireTool("docker", ["buildx", "version"]));
-  yield* plain(() => requireTool("git"));
+  yield* requireTool("docker", ["info"]);
+  yield* requireTool("docker", ["compose", "version"]);
+  yield* requireTool("docker", ["buildx", "version"]);
+  yield* requireTool("git");
 
   stage.detail("checking the office's tools");
   const tooled = office;
-  yield* plainPromise(() => onboardHostTools(tooled, options.installDeps === true, ask));
+  yield* onboardHostTools(tooled, options.installDeps === true, ask);
   stage.done("docker, git and the office's tools");
 
   // Secrets: the age identity and the Executor owner secret.
   stage = reporter.stage("Secrets", { key: "secrets" });
 
-  if (options.generateAgeKey) yield* plain(() => initializeIdentity(tooled));
+  if (options.generateAgeKey) yield* initializeIdentity(tooled);
 
   // An office with a token needs no new secrets configuration. Bootstrap does need portable
   // owner persistence; opt in without replacing unrelated YAML or any existing source.
@@ -108,7 +108,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
       if (answer !== "yes") return yield* new OfficeError({ message: "setup paused; configure .sops.yaml with authorized age recipients, then rerun (or use --generate-age-key to consent)" });
 
       stage.detail("generating the age identity");
-      yield* plain(() => initializeIdentity(tooled));
+      yield* initializeIdentity(tooled);
     }
 
     office = yield* plain(() => updateConfig(tooled, [[["secrets", "executor_owner"], "secrets/executor-owner.enc.json"]]));
@@ -121,7 +121,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
     stage.detail("checking this machine can encrypt and decrypt");
 
     // Prove both recipient encryption and this host's identity before starting any service.
-    const probe = yield* plain(() => encrypt(secured, ownerFile, '{"readiness":"office setup"}'));
+    const probe = yield* encrypt(secured, ownerFile, Redacted.make('{"readiness":"office setup"}'));
 
     if (!(yield* sopsDecrypts(secured, probe))) return yield* new OfficeError({ message: `SOPS recovery is not ready for ${ownerFile}; enroll this host's public age recipient on an authorized host first` });
   } else if (ownerFile !== undefined) {
@@ -129,7 +129,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
     yield* plain(() => decrypt(secured, ownerFile));
   }
 
-  yield* plain(() => prepareSecrets(secured, { allowMissingOwner: true }));
+  yield* prepareSecrets(secured, { allowMissingOwner: true });
   stage.done(ownerFile === undefined ? "the office's Executor key" : `SOPS and age ready for ${ownerFile}`);
 
   // Git and GitHub: the commit identity, then a GitHub login only if sources need one.
@@ -154,7 +154,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
   const detected = yield* plain(() => interactiveShell());
 
   if (shell && detected) {
-    const mise = yield* plain(() => hostTool("mise"));
+    const mise = yield* hostTool("mise");
 
     shell = yield* plainPromise(() => configureStartup(detected, mise, ask));
   }
@@ -224,7 +224,7 @@ export const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Off
   // System packages: before office up installs tools, some of which build against them.
   let stage = reporter.stage("System packages", { key: "system" });
 
-  const mise = yield* plain(() => hostTool("mise"));
+  const mise = yield* hostTool("mise");
   const outcome = yield* plainPromise(() => systemStep(office, gathered.packages, { mise, ask }));
 
   stage.done(outcome === "applied" ? "applied" : outcome === "deferred" ? "not applied" : undefined);
@@ -446,7 +446,7 @@ export const setupCommand = Command.make(
     const verbose = yield* VerboseFlag;
     const options = { ownerEmail: Option.getOrUndefined(ownerEmail), generateAgeKey, installDeps, manageMachine, verbose };
 
-    yield* withReporter("setup", office, reporter => setup(office, options, reporter), { verbose });
+    yield* withReporter("setup", office, reporter => setup(office, options, reporter), { verbose }).pipe(Effect.provide(httpClient));
   })),
 ).pipe(
   Command.withDescription("guide resumable onboarding (explicit consent to create a host identity). office.yaml's git block declares the commit identity and GitHub (credentials: gh)"),

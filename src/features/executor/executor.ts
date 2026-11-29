@@ -2,34 +2,37 @@
 // password are read here and never handed out. Core notifications use the connection directly;
 // packages get `ExecutorAccess`, which keeps both secrets inside this module.
 import { join } from "node:path";
-import { Schema } from "effect";
+import { Effect, Redacted, Schema } from "effect";
 
 import type { JsonValue, OpenCodeLink } from "../../../sdk/index.ts";
 import type { ExecutorAccess } from "../../../sdk/legacy.ts";
+import { plain } from "../../lib/plain.ts";
 import { ports } from "../../lib/ports.ts";
 import { executorEnvFile, type Office, OfficeError, readEnvFile } from "../../office.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 
-export type Connection = { url: string; token: string };
+export type Connection = { url: string; token: Redacted.Redacted<string> };
 
 /**
- * The office's key from its state. Undefined when there is none, a blank one included, which is
- * what "no Executor configured" means.
+ * The office's Executor address and key from its state. Undefined when there is no key, a blank
+ * one included, which is what "no Executor configured" means.
  */
-function token(office: Office): string | undefined {
-  const found = readEnvFile(executorEnvFile(office)).EXECUTOR_TOKEN;
+const stored = Effect.fnUntraced(function* (office: Office) {
+  const found = (yield* plain(() => readEnvFile(executorEnvFile(office)))).EXECUTOR_TOKEN;
 
-  return found?.trim() ? found : undefined;
-}
+  if (!found?.trim()) return undefined;
+
+  return { url: `http://localhost:${(yield* plain(() => ports())).executor}`, token: Redacted.make(found) } satisfies Connection;
+});
 
 /** Executor's address, on its published port, and the office's key. */
-export function connection(office: Office): Connection {
-  const found = token(office);
+export const connection = Effect.fn("executor.connection")(function* (office: Office) {
+  const found = yield* stored(office);
 
-  if (found === undefined) throw new OfficeError(`no Executor token: office setup saves the office's key in ${executorEnvFile(office)}`);
+  if (found === undefined) return yield* new OfficeError({ message: `no Executor token: office setup saves the office's key in ${executorEnvFile(office)}` });
 
-  return { url: `http://localhost:${ports().executor}`, token: found };
-}
+  return found;
+});
 
 /** Calls Executor's HTTP API; the caller names the shape of the JSON it expects back. */
 export type Call = <Result = null>(method: string, path: string, body?: JsonValue, options?: { timeout?: number }) => Promise<Result>;
@@ -46,8 +49,9 @@ class ExecutorHttpError extends OfficeError {
  * origin, and a redirect is refused rather than followed, so the token never goes elsewhere. An
  * error names the method, path, status and response, with the token masked, and carries the status.
  */
-export function client({ url, token }: Connection): Call {
+export function client({ url, token: redacted }: Connection): Call {
   const origin = new URL(url).origin;
+  const token = Redacted.value(redacted);
 
   return async (method, path, body, { timeout = 300_000 } = {}) => {
     if (!path.startsWith("/") || path.startsWith("//")) throw new OfficeError(`${method} ${path}: an Executor request takes a path starting with /, not an address`);
@@ -161,14 +165,14 @@ async function linkOpenCode(office: Office, call: Call, slug: string): Promise<O
  * What a package's command, `up` or `check` gets to reach the office's Executor, or undefined when
  * the runtime has no Executor token. A check's access only reads: anything but GET throws.
  */
-export function executorAccess(office: Office, { readOnly = false } = {}): ExecutorAccess | undefined {
-  const found = token(office);
+export const executorAccess = Effect.fn("executor.executorAccess")(function* (office: Office, { readOnly = false }: { readOnly?: boolean } = {}) {
+  const found = yield* stored(office);
 
-  if (found === undefined) return;
-  const call = client({ url: `http://localhost:${ports().executor}`, token: found });
+  if (found === undefined) return undefined;
+  const call = client(found);
   const refuse = (what: string) => new OfficeError(`${what}: a package's check only reports; it can't change Executor`);
 
-  return {
+  const access: ExecutorAccess = {
     request: <Result>(method: string, path: string, body?: JsonValue, options?: { timeout?: number }) => {
       if (readOnly && method.toUpperCase() !== "GET") return Promise.reject(refuse(`${method} ${path}`));
 
@@ -177,4 +181,6 @@ export function executorAccess(office: Office, { readOnly = false } = {}): Execu
     opencode: { url: office.opencode.containerUrl, directory: office.opencode.directory },
     linkOpenCode: (slug: string) => readOnly ? Promise.reject(refuse(`linking ${slug} to OpenCode`)) : linkOpenCode(office, call, slug),
   };
-}
+
+  return access;
+});

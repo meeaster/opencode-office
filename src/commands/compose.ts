@@ -6,7 +6,7 @@
 // `office up` runs the versions it last applied (the state folder's applied.json) and says what
 // office.yaml has moved to since; `office up --upgrade` applies those, after backing up what the
 // upgrade migrates. Neither ever runs an older Executor than the office has run.
-import { Cause, Clock, Config, Console, Effect, Exit, FileSystem, Option, type PlatformError, Schedule, Stream } from "effect";
+import { Cause, Clock, Config, Console, Effect, Exit, FileSystem, Option, type PlatformError, Redacted, Schedule, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
 import * as HttpClient from "effect/http/HttpClient";
 import { ChildProcess } from "effect/process";
@@ -153,12 +153,12 @@ const executorFiles = { url: ".opencode/office-executor.url", token: ".opencode/
 
 const writeExecutorFiles = Effect.fnUntraced(function* (office: Office) {
   const fs = yield* FileSystem.FileSystem;
-  const executor = yield* anyFailure(plain(() => connection(office))).pipe(Effect.orElseSucceed(() => undefined));
+  const executor = yield* anyFailure(connection(office)).pipe(Effect.orElseSucceed(() => undefined));
 
   if (executor === undefined) return yield* plain(() => say("no Executor token yet, so sessions can't reach the office-executor MCP server; see README.md", "office: "));
 
   yield* fs.writeFileString(join(office.dir, executorFiles.url), `${executor.url}\n`).pipe(Effect.mapError(platformFailure));
-  yield* fs.writeFileString(join(office.dir, executorFiles.token), `${executor.token}\n`, { mode: 0o600 }).pipe(Effect.mapError(platformFailure));
+  yield* fs.writeFileString(join(office.dir, executorFiles.token), `${Redacted.value(executor.token)}\n`, { mode: 0o600 }).pipe(Effect.mapError(platformFailure));
 });
 
 const removeExecutorFiles = Effect.fnUntraced(function* (office: Office) {
@@ -176,13 +176,13 @@ const miseInstall = Effect.fnUntraced(function* (office: Office, dir: string, tr
 
   yield* anyFailure(Effect.gen(function* () {
     for (const config of trust) {
-      const mise = yield* plain(() => hostTool("mise"));
+      const mise = yield* hostTool("mise");
 
       yield* plainPromise(() => streamChecked(mise, ["trust", "--quiet", config]));
     }
 
-    const mise = yield* plain(() => hostTool("mise"));
-    const { command, prefix, env } = yield* plain(() => miseInstallCommand(office, mise));
+    const mise = yield* hostTool("mise");
+    const { command, prefix, env } = yield* miseInstallCommand(office, mise);
 
     yield* plainPromise(() => streamChecked(command, [...prefix, "install", "--quiet"], { cwd: dir, env }));
   })).pipe(Effect.catch(error => {
@@ -331,7 +331,7 @@ const choosePins = Effect.fnUntraced(function* (office: Office, upgrade: boolean
       const pending = yield* plain(() => changes(office, applied.pins, wanted));
 
       if (pending.length > 0) {
-        const described = yield* plain(() => pending.map((move) => describeMove(office, move)).join(", "));
+        const described = (yield* Effect.forEach(pending, (move) => describeMove(office, move))).join(", ");
 
         yield* plain(() => say(`running the applied versions; office up --upgrade applies ${described}`, "office: "));
       }
@@ -369,12 +369,12 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
   if (managed) yield* plain(() => requireServerConsent(office));
 
   yield* plain(() => progress("checking secrets, state and versions"));
-  yield* plain(() => prepareSecrets(office));
+  yield* prepareSecrets(office);
   yield* prepareState(office);
   // What the shared tools would refuse from this machine's files alone stops up before any service starts.
-  yield* sharedToolsOutcome(yield* plainPromise(() => precheckTools(office, packages, { upgrade })));
+  yield* sharedToolsOutcome(yield* precheckTools(office, packages, { upgrade }));
   // A destination office doesn't own, or a unit declaration it can't use, stops up the same way.
-  yield* plain(() => precheckUnits(office, packages));
+  yield* precheckUnits(office, packages);
 
   if (managed) {
     yield* planServer(office);
@@ -415,7 +415,7 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
   // Before the tools, so their installs go through it.
   yield* plain(() => progress("installing Socket Firewall"));
 
-  for (const line of yield* plainPromise(() => installSfw(office, pins.sfw))) yield* plain(() => say(line));
+  for (const line of yield* installSfw(office, pins.sfw)) yield* plain(() => say(line));
 
   // The packages' shared tools: plain up installs what is missing and holds the rest; --upgrade
   // stages every change first. A refusal or failed stage switches nothing and stops up here,
@@ -423,17 +423,17 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
   // hooks run the packages' installers with the applied bun first on PATH, the host's timers,
   // the managed server and the packages' up hooks would depend on the tools.
   yield* plain(() => progress("installing the packages' shared tools"));
-  const tools = yield* plainPromise(() => reconcileTools(office, packages, { upgrade }));
+  const tools = yield* reconcileTools(office, packages, { upgrade });
 
-  if (!tools.ok) yield* plain(() => writeApplied(office, pins));
+  if (!tools.ok) yield* writeApplied(office, pins);
   yield* sharedToolsOutcome(tools);
 
   yield* installTools(office);
-  const failedPostinstalls = yield* plainPromise(() => runToolPostinstalls(office, packages.packages));
+  const failedPostinstalls = yield* runToolPostinstalls(office, packages.packages);
 
   // The containers run these pins now, whatever the packages' units do next.
-  yield* plain(() => writeApplied(office, pins));
-  const units = yield* plainPromise(() => reconcileUnits(office, packages, { upgrade }));
+  yield* writeApplied(office, pins);
+  const units = yield* reconcileUnits(office, packages, { upgrade });
 
   for (const line of units.lines) yield* plain(() => say(line, "office: "));
 
@@ -451,18 +451,9 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
     yield* startServer(office, plan, upgrade, written);
   }
 
-  const hooks = yield* plain(() => runPackageHooks(office, packages, { phase: "up", toolPostinstallFailed: name => failedPostinstalls.has(name), starting: name => progress(`running package ${name}'s up`) }));
+  const hooks = runPackageHooks(office, packages, { phase: "up", toolPostinstallFailed: name => failedPostinstalls.has(name), starting: name => progress(`running package ${name}'s up`) });
 
-  for (;;) {
-    const next = yield* plainPromise(() => hooks.next());
-
-    if (next.done === true) break;
-    const result = next.value;
-
-    if (!result.ok) return yield* new OfficeError({ message: result.problem });
-
-    for (const line of result.lines) yield* plain(() => say(line));
-  }
+  yield* Stream.runForEach(hooks, result => result.ok ? Effect.forEach(result.lines, line => plain(() => say(line)), { discard: true }) : Effect.fail(new OfficeError({ message: result.problem })));
 
   const packaged = (yield* plain(() => serviceFiles(office))).length;
   const executor = `Executor${packaged > 0 ? ` and the services of ${packaged} ${packaged === 1 ? "package" : "packages"}` : ""}`;
@@ -472,7 +463,7 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
 
 /** Setup starts only Executor until its local token exists; OpenCode then starts once. */
 export const startExecutor = Effect.fn("compose.startExecutor")(function* (office: Office) {
-  yield* plain(() => prepareSecrets(office, { allowMissingOwner: true }));
+  yield* prepareSecrets(office, { allowMissingOwner: true });
   yield* prepareState(office);
 
   const { pins } = yield* choosePins(office, false);
@@ -499,7 +490,7 @@ export const releaseMachine = Effect.fn("compose.releaseMachine")(function* (off
 export const down = Effect.fn("compose.down")(function* (office: Office) {
   // Whatever stops removing the units, the managed server still stops.
   const removed = yield* Effect.exit(Effect.gen(function* () {
-    for (const line of yield* plain(() => removeUnits(office))) yield* plain(() => say(line, "office: "));
+    for (const line of yield* removeUnits(office)) yield* plain(() => say(line, "office: "));
   }));
 
   yield* markServerStopped(office);

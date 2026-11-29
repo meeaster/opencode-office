@@ -13,15 +13,16 @@
 // that gh, the stable path git's credential helper names, since the install's own path changes
 // with every version.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
-import { Schema } from "effect";
+import { Effect, FileSystem, Schema } from "effect";
+import type * as HttpClient from "effect/http/HttpClient";
 
+import { plain, plainPromise } from "../../lib/plain.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { floors } from "../../../packages/office/floors.ts";
 import { newestRelease, type Candidate } from "./releases.ts";
-import { hostToolsRoot, installMise, type InstalledTool, miseExecutable, reported, requireHostPlatform } from "./mise-bootstrap.ts";
+import { hostToolsRoot, installMise, type InstalledTool, miseExecutable, reported, unsupportedHost } from "./mise-bootstrap.ts";
 import { appliedExecutable } from "./applied.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 import { compareVersions } from "../../versions.ts";
@@ -71,13 +72,13 @@ export function installedTool(tool: "mise"): InstalledTool | undefined {
 }
 
 /** mise, on PATH or the private copy: the one program office installs for itself. */
-export function hostTool(tool: "mise"): string {
-  const installed = installedTool(tool);
+export const hostTool = Effect.fn("hostTools.hostTool")(function* (tool: "mise") {
+  const installed = yield* plain(() => installedTool(tool));
 
-  if (installed === undefined) throw new OfficeError(`${tool} is missing or cannot report its version; run office setup --install-deps, or install it on the host PATH`);
+  if (installed === undefined) return yield* new OfficeError({ message: `${tool} is missing or cannot report its version; run office setup --install-deps, or install it on the host PATH` });
 
   return installed.path;
-}
+});
 
 /**
  * Runs mise outside any office and without its config files: `which --tool` and `ls` read only its
@@ -168,46 +169,42 @@ export function needsInstall(installed: InstalledTool | undefined, candidate: st
 }
 
 /** Points `link` at `target`, replacing what was there in one rename. */
-function relink(link: string, target: string): void {
+const relink = Effect.fnUntraced(function* (link: string, target: string) {
+  const fs = yield* FileSystem.FileSystem;
   const temporary = `${link}.${process.pid}.new`;
 
-  mkdirSync(join(link, ".."), { recursive: true });
+  yield* fs.makeDirectory(dirname(link), { recursive: true });
 
-  try {
-    symlinkSync(target, temporary);
-    renameSync(temporary, link);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-}
+  yield* fs.symlink(target, temporary).pipe(
+    Effect.andThen(fs.rename(temporary, link)),
+    Effect.ensuring(fs.remove(temporary, { force: true }).pipe(Effect.ignore)),
+  );
+});
 
 /** Where `path` leads, or undefined for a dangling link or nothing. */
-function resolved(path: string): string | undefined {
-  try {
-    return realpathSync(path);
-  } catch {
-    return undefined;
-  }
-}
+const resolved = (path: string) => FileSystem.FileSystem.use(fs => fs.realPath(path)).pipe(Effect.orElseSucceed(() => undefined));
 
 /** Points `bin/gh` in host-tools at the office's gh, so git's credential helper keeps one path across versions. */
-function linkGh(installed: Map<OfficeCommand, InstalledTool>): string[] {
+const linkGh = Effect.fnUntraced(function* (installed: Map<OfficeCommand, InstalledTool>) {
   const gh = installed.get("gh");
+  const link = yield* plain(() => ghLink());
 
-  if (gh === undefined || resolved(ghLink()) === resolved(gh.path)) return [];
+  if (gh === undefined || (yield* resolved(link)) === (yield* resolved(gh.path))) return [];
 
-  relink(ghLink(), gh.path);
+  yield* relink(link, gh.path);
 
-  return [`gh: ${ghLink()} now links to gh ${gh.version}, the office's, so git's credential helper keeps one path across versions`];
+  return [`gh: ${link} now links to gh ${gh.version}, the office's, so git's credential helper keeps one path across versions`];
+});
+
+function describe(tool: string, installed: InstalledTool | undefined, version: string) {
+  return plain(() => say(`${tool}: ${installed?.version ?? "missing"} -> ${version}${installed === undefined ? "" : ` (current: ${installed.path})`}`));
 }
 
-function describe(tool: string, installed: InstalledTool | undefined, version: string): void {
-  say(`${tool}: ${installed?.version ?? "missing"} -> ${version}${installed === undefined ? "" : ` (current: ${installed.path})`}`);
-}
+type InstallCommand = Effect.Success<ReturnType<typeof miseInstallCommand>>;
 
 type OnboardOptions = {
-  installer?: (mise: string, env: NodeJS.ProcessEnv) => ReturnType<typeof miseInstallCommand>;
-  lookupMise?: () => Promise<Candidate | undefined>;
+  installer?: (mise: string, env: NodeJS.ProcessEnv) => Effect.Effect<InstallCommand, OfficeError>;
+  lookupMise?: () => Effect.Effect<Candidate | undefined, OfficeError, HttpClient.HttpClient | FileSystem.FileSystem>;
 };
 
 /** A tool of the office package that isn't installed at the office's version. */
@@ -219,87 +216,93 @@ type Proposal = { tool: string; version: string; current: InstalledTool | undefi
  * setup invocation, never a persistent auto-update preference: `--install-deps` or one yes covers
  * all of it. SOPS and age are required; gh and pre-commit serve only what uses them.
  */
-export async function onboardHostTools(
+export const onboardHostTools = Effect.fn("hostTools.onboard")(function* (
   office: Office,
   installDeps: boolean,
   confirm: ((text: string) => Promise<string>) | undefined,
-  { installer = (mise, env) => miseInstallCommand(office, mise, env), lookupMise = async () => (await newestRelease("mise", "3d")).chosen }: OnboardOptions = {},
-): Promise<void> {
+  { installer = (mise, env) => miseInstallCommand(office, mise, env), lookupMise = () => newestRelease("mise", "3d").pipe(Effect.map(found => found.chosen)) }: OnboardOptions = {},
+) {
   const wanted = startingVersions();
   const names = Object.entries(wanted).map(([tool, version]) => `${tool} ${version}`).join(", ");
-  const candidate = await lookupMise();
+  const candidate = yield* lookupMise();
+  const ask = (text: string) => confirm === undefined ? Effect.succeed(undefined) : plainPromise(() => confirm(text));
 
-  if (candidate === undefined) throw new OfficeError("no stable mise release at least three days old was found");
+  if (candidate === undefined) return yield* new OfficeError({ message: "no stable mise release at least three days old was found" });
 
-  let mise = installedTool("mise");
+  let mise = yield* plain(() => installedTool("mise"));
   const miseNeeded = needsInstall(mise, candidate.version);
   let authorized = installDeps;
 
   // Bootstrap/update mise first: the office's tools install through it. One consent covers both.
   if (miseNeeded) {
-    describe("mise", mise, candidate.version);
-    say(`Office can install verified mise ${candidate.version} (published ${candidate.published}) in ${hostToolsRoot()}, then the office package's tools (${names}) with it, into mise's own install folder. No mise config, global selection or shell profile changes.`);
+    yield* describe("mise", mise, candidate.version);
+    yield* plain(() => say(`Office can install verified mise ${candidate.version} (published ${candidate.published}) in ${hostToolsRoot()}, then the office package's tools (${names}) with it, into mise's own install folder. No mise config, global selection or shell profile changes.`));
 
-    if (!authorized && confirm !== undefined) authorized = (await confirm("Install these host dependencies? [yes/no]")) === "yes";
+    if (!authorized && confirm !== undefined) authorized = (yield* ask("Install these host dependencies? [yes/no]")) === "yes";
 
     if (authorized) {
-      progress(`installing mise ${candidate.version}`);
-      await installMise(candidate);
-      mise = installedTool("mise");
+      yield* plain(() => progress(`installing mise ${candidate.version}`));
+      yield* installMise(candidate);
+      mise = yield* plain(() => installedTool("mise"));
     }
   }
 
   const proposals: Proposal[] = [];
 
   // A tool the office's shared tools already apply is theirs: setup neither proposes nor checks it.
-  const applied = (tool: string) => commandsOf(tool).length > 0 && commandsOf(tool).every(command => appliedExecutable(office, command) !== undefined);
+  const applied = (tool: string) => plain(() => commandsOf(tool).length > 0 && commandsOf(tool).every(command => appliedExecutable(office, command) !== undefined));
 
   for (const [tool, version] of Object.entries(wanted)) {
     const commands = commandsOf(tool);
 
-    if (applied(tool)) continue;
-    const present = mise !== undefined && commands.every((command) => miseCopy(mise.path, command, version) !== undefined);
+    if (yield* applied(tool)) continue;
+    const found = mise;
+    const present = found !== undefined && (yield* plain(() => commands.every((command) => miseCopy(found.path, command, version) !== undefined)));
 
     if (present) continue;
 
-    const current = commands[0] === undefined ? undefined : officeTool(office, commands[0]);
+    const current = commands[0] === undefined ? undefined : yield* plain(() => officeTool(office, commands[0]));
 
     proposals.push({ tool, version, current });
   }
 
   if (proposals.length > 0 && !miseNeeded) {
-    for (const proposal of proposals) describe(proposal.tool, proposal.current, proposal.version);
+    for (const proposal of proposals) yield* describe(proposal.tool, proposal.current, proposal.version);
 
     if (!authorized) {
-      say(`mise (${mise?.path ?? "missing"}) installs them into its own install folder; no mise config, global selection or shell profile changes.`);
+      yield* plain(() => say(`mise (${mise?.path ?? "missing"}) installs them into its own install folder; no mise config, global selection or shell profile changes.`));
 
-      if (confirm !== undefined) authorized = (await confirm("Install the office's tools? [yes/no]")) === "yes";
+      if (confirm !== undefined) authorized = (yield* ask("Install the office's tools? [yes/no]")) === "yes";
     }
   }
 
   if (mise === undefined || (proposals.length > 0 && !authorized)) {
-    const missing = required.filter((command) => officeTool(office, command) === undefined);
+    const missing = yield* plain(() => required.filter((command) => officeTool(office, command) === undefined));
 
-    if (missing.length > 0) throw new OfficeError(`required host dependencies (${missing.join(", ")}) are missing; rerun office setup --install-deps, or install them manually on PATH`);
+    if (missing.length > 0) return yield* new OfficeError({ message: `required host dependencies (${missing.join(", ")}) are missing; rerun office setup --install-deps, or install them manually on PATH` });
 
-    say("Installation not authorized; continuing with the installed tools. Nothing was changed.");
+    yield* plain(() => say("Installation not authorized; continuing with the installed tools. Nothing was changed."));
 
     return;
   }
 
-  if (miseNeeded && !authorized) say(`Keeping mise ${mise.version}; its update wasn't authorized.`);
+  const installedMise = mise;
+
+  if (miseNeeded && !authorized) yield* plain(() => say(`Keeping mise ${installedMise.version}; its update wasn't authorized.`));
 
   // mise's last lines when it failed, for a reporter to show with the warning.
   let said: string[] = [];
 
   if (proposals.length > 0) {
-    requireHostPlatform(process.platform, process.arch);
+    const unsupported = unsupportedHost(process.platform, process.arch);
 
-    progress(`installing ${proposals.map((proposal) => `${proposal.tool} ${proposal.version}`).join(", ")} with mise`);
+    if (unsupported !== undefined) return yield* unsupported;
+
+    yield* plain(() => progress(`installing ${proposals.map((proposal) => `${proposal.tool} ${proposal.version}`).join(", ")} with mise`));
 
     // Checked command by command below; a required one missing fails setup.
-    const { command, prefix, env } = installer(mise.path, miseEnvironment());
-    const result = await stream(command, [...prefix, "install", ...proposals.map((proposal) => `${proposal.tool}@${proposal.version}`)], { cwd: "/", timeout: 600_000, env });
+    const { command, prefix, env } = yield* installer(installedMise.path, miseEnvironment());
+    const result = yield* plainPromise(() => stream(command, [...prefix, "install", ...proposals.map((proposal) => `${proposal.tool}@${proposal.version}`)], { cwd: "/", timeout: 600_000, env }));
 
     if (result.status !== 0) said = displayLines(`${result.stdout}\n${result.stderr}`).slice(-5);
   }
@@ -310,26 +313,26 @@ export async function onboardHostTools(
   const broken: string[] = [];
 
   for (const [tool, version] of Object.entries(wanted)) {
-    if (applied(tool)) continue;
+    if (yield* applied(tool)) continue;
 
     for (const command of commandsOf(tool)) {
-      const found = miseCopy(mise.path, command, version);
+      const found = yield* plain(() => miseCopy(installedMise.path, command, version));
 
       if (found !== undefined) installed.set(command, found);
-      else if (misePath(mise.path, command, version) !== undefined) broken.push(command === "pre-commit" ? `${command} ${version} (it needs Python 3)` : `${command} ${version}`);
+      else if ((yield* plain(() => misePath(installedMise.path, command, version))) !== undefined) broken.push(command === "pre-commit" ? `${command} ${version} (it needs Python 3)` : `${command} ${version}`);
       else failed.push(`${command} ${version}`);
     }
   }
 
-  for (const line of linkGh(installed)) say(line);
+  for (const line of yield* linkGh(installed)) yield* plain(() => say(line));
 
   if (failed.length === 0 && broken.length === 0) {
-    say(`The office's tools: ${names}, installed by mise`);
+    yield* plain(() => say(`The office's tools: ${names}, installed by mise`));
 
     return;
   }
 
-  const missing = required.filter((command) => !installed.has(command) && officeTool(office, command) === undefined);
+  const missing = yield* plain(() => required.filter((command) => !installed.has(command) && officeTool(office, command) === undefined));
 
   const message = [
     failed.length > 0 ? `mise didn't install ${failed.join(", ")}; check network access and rerun office setup --install-deps` : "",
@@ -339,7 +342,7 @@ export async function onboardHostTools(
   // A reporter keeps mise's output with the stage, shown if it fails; the console gets none of it.
   const withheld = failed.length > 0 ? `${message} (mise's output withheld)` : message;
 
-  if (missing.length > 0) throw new OfficeError(currentReporter() === undefined ? withheld : message);
+  if (missing.length > 0) return yield* new OfficeError({ message: currentReporter() === undefined ? withheld : message });
 
-  warn(said.length > 0 && currentReporter() !== undefined ? `${message}. mise said:\n${said.join("\n")}` : message, `Warning: ${withheld}`);
-}
+  yield* plain(() => warn(said.length > 0 && currentReporter() !== undefined ? `${message}. mise said:\n${said.join("\n")}` : message, `Warning: ${withheld}`));
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));

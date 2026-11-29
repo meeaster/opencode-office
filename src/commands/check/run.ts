@@ -80,7 +80,7 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
     }));
   }
 
-  if (run.gathered.complete) yield* plainPromise(() => unitStatus(office, run.gathered, report));
+  if (run.gathered.complete) yield* unitStatus(office, run.gathered, report);
 
   yield* shellCheck(report);
 

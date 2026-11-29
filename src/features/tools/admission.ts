@@ -14,6 +14,7 @@ import { Effect, Schema, SchemaGetter } from "effect";
 import type { SettingValue } from "../../../sdk/index.ts";
 import type { PackageProblem } from "../../loader/sources/selection.ts";
 import type { Office } from "../../office.ts";
+import { plain } from "../../lib/plain.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 import { machineFile, withoutTools } from "../mise-integration/delivery.ts";
 import type { ProjectedPackage } from "../mise-integration/projection.ts";
@@ -252,6 +253,6 @@ export function heldKeys(office: Office, packages: readonly ProjectedPackage[]):
 }
 
 /** Every problem across the packages' `@office/tools` claims, each naming everyone involved. */
-export function toolProblems(office: Office, packages: readonly ProjectedPackage[], registry: () => ToolRegistry = () => officeRegistry(office)): ToolProblem[] {
-  return admitTools(office, packages, registry).problems;
-}
+export const toolProblems = Effect.fn("admission.toolProblems")(function* (office: Office, packages: readonly ProjectedPackage[], registry: () => ToolRegistry = () => officeRegistry(office)) {
+  return (yield* plain(() => admitTools(office, packages, registry))).problems;
+});

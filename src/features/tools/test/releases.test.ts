@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
 
+import { Effect } from "effect";
+
+import { httpClient } from "../../../lib/http.ts";
+import { failureOf, run } from "../../../../test/support/effect.ts";
 import { pinFor, type Release, selectToolRelease } from "../releases.ts";
 
 function release(tag: string, published: string, names: string[]): Release {
@@ -23,7 +27,7 @@ test("sfw's release lookup takes the newest v-tag old enough, and its pin holds 
   expect(tooNew).toEqual(["1.17.0"]);
   expect(ignored).toEqual(["nightly"]);
 
-  const pin = await pinFor("sfw", "1.16.0", chosen?.release);
+  const pin = await run(pinFor("sfw", "1.16.0", chosen?.release).pipe(Effect.provide(httpClient)));
 
   expect(pin).toEqual({
     version: "1.16.0",
@@ -31,5 +35,5 @@ test("sfw's release lookup takes the newest v-tag old enough, and its pin holds 
     platforms: { "linux-x64": `sha256:${"0".repeat(64)}`, "linux-arm64": `sha256:${"1".repeat(64)}`, "darwin-x64": `sha256:${"2".repeat(64)}`, "darwin-arm64": `sha256:${"3".repeat(64)}` },
   });
 
-  expect(pinFor("sfw", "1.16.0", release("v1.16.0", "2026-11-01T00:00:00Z", sfwAssets.slice(0, 3)))).rejects.toThrow("SocketDev/sfw-free 1.16.0 has no uploaded sfw-free-macos-arm64 with a digest");
+  expect(await failureOf(pinFor("sfw", "1.16.0", release("v1.16.0", "2026-11-01T00:00:00Z", sfwAssets.slice(0, 3))).pipe(Effect.provide(httpClient)))).toMatchObject({ _tag: "OfficeError", message: "SocketDev/sfw-free 1.16.0 has no uploaded sfw-free-macos-arm64 with a digest" });
 });

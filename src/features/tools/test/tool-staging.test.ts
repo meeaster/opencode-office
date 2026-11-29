@@ -166,7 +166,7 @@ test("an applied executable that changed, went missing or resolves outside the t
     write(join(office, "office.yaml"), readFileSync(join(office, "office.yaml"), "utf8").replace("minimum_release_age: 3d\n", `minimum_release_age: 3d\ntools:\n  sfw: { version: ${defaultPins.sfw.version}, enabled: false }\n`));
     const config = loadOffice(office);
 
-    expect(await reconcileTools(config, await run(gatherPackages(config, { machine: true })), { upgrade: true, run: () => { throw new Error("mise ran"); } })).toEqual({ ok: true, lines: [] });
+    expect(await run(reconcileTools(config, await run(gatherPackages(config, { machine: true })), { upgrade: true, run: () => Effect.die(new Error("mise ran")) }))).toEqual({ ok: true, lines: [] });
   } finally {
     process.env.PATH = saved;
   }
@@ -207,10 +207,10 @@ test("a managed install is fresh and contained: mise naming a file outside its n
   write(outside, script("core:bun", "1.4.4"));
   chmodSync(outside, 0o755);
   const mise = fakeMise();
-  const redirected: Run = (argv, options) => argv[2] === "which" ? { status: 0, stdout: `${outside}\n`, stderr: "" } : mise.run(argv, options);
+  const redirected: Run = (argv, options) => argv[2] === "which" ? Effect.succeed({ status: 0, stdout: `${outside}\n`, stderr: "" }) : mise.run(argv, options);
   const config = loadOffice(office);
   const gathered = await run(gatherPackages(config, { machine: true }));
-  const result = await applyTools(config, gathered.packages, { mise: ["sfw", "mise"], run: redirected, env: process.env, upgrade: false, releases: liveReleases });
+  const result = await run(applyTools(config, gathered.packages, { mise: ["sfw", "mise"], run: redirected, env: process.env, upgrade: false, releases: liveReleases }));
 
   expect(result.lines[0]).toBe(`FAILED tool core:bun@1.4.4: mise names ${outside} for executable bun, which isn't inside its fresh install in ${mise.calls[0].env.MISE_DATA_DIR}`);
   expect(active()).toEqual(before);

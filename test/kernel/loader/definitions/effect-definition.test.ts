@@ -211,16 +211,16 @@ test("lifecycle functions run as Effects with the platform services, and each ca
   const request = () => Promise.reject(Object.assign(new OfficeError("GET /api/missing: HTTP 404"), { status: 404 }));
   const executor = { request, opencode: { url: "", directory: "", mode: "host" as const }, linkOpenCode: () => Promise.reject(new Error("unused")) };
 
-  expect(await packageLines("notes", "sync", () => definition.sync?.({ ...inputs, exclude: paths => excluded.push(...paths), updateExcluded }))).toEqual({ ok: true, lines: ["package notes: wrote notes/label.txt", "package notes: spawned"] });
+  expect(await run(packageLines("notes", "sync", () => definition.sync?.({ ...inputs, exclude: paths => excluded.push(...paths), updateExcluded })))).toEqual({ ok: true, lines: ["package notes: wrote notes/label.txt", "package notes: spawned"] });
   expect(readFileSync(join(dir, "notes/label.txt"), "utf8")).toBe("edited");
   expect(excluded).toEqual(["notes/label.txt"]);
 
-  expect(await packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers }, executor, toolPostinstallFailed: () => false, updateExcluded }))).toEqual({ ok: true, lines: ["package notes: set tick", "package notes: excluded notes/", "package notes: postinstall failed: false"] });
+  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers }, executor, toolPostinstallFailed: () => false, updateExcluded })))).toEqual({ ok: true, lines: ["package notes: set tick", "package notes: excluded notes/", "package notes: postinstall failed: false"] });
   // A plain capability that throws fails the Effect, and the function, with its message.
   const refused = { ...timers, set: () => { throw new OfficeError("host timers refused"); } };
 
-  expect(await packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers: refused }, updateExcluded }))).toEqual({ ok: false, problem: "package notes: its up failed: host timers refused" });
-  expect(await packageLines("notes", "down", () => definition.down?.({ office: inputs.office, settings: decoded, host: { timers } }))).toEqual({ ok: true, lines: ["package notes: cleared"] });
+  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers: refused }, updateExcluded })))).toEqual({ ok: false, problem: "package notes: its up failed: host timers refused" });
+  expect(await run(packageLines("notes", "down", () => definition.down?.({ office: inputs.office, settings: decoded, host: { timers } })))).toEqual({ ok: true, lines: ["package notes: cleared"] });
 
   // Executor's error status reaches the package on its typed error.
   expect(await definition.check?.({ ...inputs, host: { timers }, executor })).toEqual([{ level: "warning", message: "0 timers; Executor answered 404" }]);
@@ -242,8 +242,8 @@ test("a function that returns something other than an Effect fails naming that, 
   const inputs = { office: { ...office, dir }, entries, settings: {}, updateExcluded: () => [] };
   const timers = { set: () => [], clear: () => [], status: () => [] };
 
-  expect(await packageLines("notes", "sync", () => definition.sync?.({ ...inputs, exclude: () => {} }))).toEqual({ ok: false, problem: "package notes: its sync failed: it returned something other than an Effect" });
-  expect(await packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers } }))).toEqual({ ok: false, problem: expect.stringContaining("Terminal") });
+  expect(await run(packageLines("notes", "sync", () => definition.sync?.({ ...inputs, exclude: () => {} })))).toEqual({ ok: false, problem: "package notes: its sync failed: it returned something other than an Effect" });
+  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers } })))).toEqual({ ok: false, problem: expect.stringContaining("Terminal") });
 });
 
 test("a command's result and run are Effects: a typed failure, or any failure with a message, fails the command with that message; replaceSetting gives the settings as they now read", async () => {
