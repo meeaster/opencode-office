@@ -4,7 +4,8 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { claudeFiles } from "../claude.ts";
+import { claudeProblems, writeClaudeFiles } from "../claude.ts";
+import { run } from "../../../../test/support/effect.ts";
 import { recordSharedTools, syncLines as sync, unmanaged } from "../../../../test/support/sync.fixture.ts";
 import { loadOffice } from "../../../office.ts";
 
@@ -30,7 +31,7 @@ test("sync writes the launcher and instruction-only settings, not owner config, 
   recordSharedTools(root);
   writeFileSync(config, original);
   expect(await sync(loadOffice(root), { scope: "references" })).toEqual([]);
-  expect(claudeFiles(root)).toHaveLength(2);
+  expect(await run(claudeProblems(root))).toHaveLength(2);
 
   const first = await sync(loadOffice(root));
 
@@ -41,7 +42,7 @@ test("sync writes the launcher and instruction-only settings, not owner config, 
     pluginConfigs: { "cc-plugin-agents-md@builtin": { options: { instructionFiles: "claude-md-and-agents-md" } } },
   });
   expect(statSync(launcher).mode & 0o777).toBe(0o755);
-  expect(claudeFiles(root)).toEqual([]);
+  expect(await run(claudeProblems(root))).toEqual([]);
   expect(await sync(loadOffice(root))).toEqual([unmanaged]);
 });
 
@@ -55,9 +56,9 @@ test("sync restores the launcher's mode and the settings it writes, and refuses 
   await sync(loadOffice(root));
   chmodSync(launcher, 0o644);
   writeFileSync(settings, "{}");
-  expect(claudeFiles(root)).toHaveLength(2);
+  expect(await run(claudeProblems(root))).toHaveLength(2);
   expect(await sync(loadOffice(root))).toEqual([unmanaged, "wrote .office/claude/bin/claude", "wrote .office/claude/settings.json"]);
-  expect(claudeFiles(root)).toEqual([]);
+  expect(await run(claudeProblems(root))).toEqual([]);
 
   rmSync(settings);
   symlinkSync(config, settings);
@@ -85,8 +86,8 @@ function launch(path: string[], args: string[], env: Record<string, string> = {}
   });
 }
 
-test("launcher forwards cwd, environment, arguments and status, skipping copies on PATH", () => {
-  claudeFiles(root, true);
+test("launcher forwards cwd, environment, arguments and status, skipping copies on PATH", async () => {
+  await run(writeClaudeFiles(root));
 
   const alias = join(root, "alias bin");
   const native = join(root, "native bin");
@@ -114,8 +115,8 @@ test("launcher forwards cwd, environment, arguments and status, skipping copies 
   expect(outside.stdout.split("\0").slice(2)).toEqual([...args, ""]);
 });
 
-test("launcher resolves mise shims and falls back to native when the shim is stale", () => {
-  claudeFiles(root, true);
+test("launcher resolves mise shims and falls back to native when the shim is stale", async () => {
+  await run(writeClaudeFiles(root));
 
   const shims = join(root, "custom shims");
   const tools = join(root, "mise bin");

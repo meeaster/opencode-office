@@ -15,7 +15,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import { join, relative } from "node:path";
 import { prepareReferenceRefresh } from "../../packages/references/tasks/refresh.ts";
 import { redactUrl } from "../../sdk/redact-url.ts";
-import { claudeFiles } from "../features/claude/claude.ts";
+import { writeClaudeFiles } from "../features/claude/claude.ts";
 import { appliedReferences } from "../features/references/applied-references.ts";
 import { publishPackages } from "../loader/publication/publish.ts";
 import { fullSyncStep } from "../loader/lifecycle/full-sync.ts";
@@ -399,7 +399,7 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
 
     reported.push(...yield* fullSyncStep(office, selection, stage, cloned.parts, verbose));
   } else stage.note("no package's full-sync work ran: this sync didn't apply the package set whole without a failure");
-  changes.push(...yield* plain(() => claudeFiles(office.dir, true)));
+  changes.push(...yield* writeClaudeFiles(office.dir));
 
   if (applied.committed) {
     const committed = applied.committed;

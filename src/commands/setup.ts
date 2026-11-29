@@ -140,11 +140,11 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
   // Read once, from office.yaml's settings now: the access packages declare is known before any clone.
   const declared = yield* packageAccess(secured);
   const references = yield* applied(secured);
-  const github = yield* plainPromise(() => planGithub(secured, references, declared));
+  const github = yield* planGithub(secured, references, declared);
 
   const identified = yield* commitIdentity(secured, ask);
   stage.detail("checking the GitHub login");
-  office = yield* plainPromise(() => githubStep(identified, github, ask));
+  office = yield* githubStep(identified, github, ask);
   const configured = office;
   stage.done([configured.git?.name === undefined ? "no commit identity" : `commits as ${configured.git.name} <${configured.git.email}>`, configured.git?.credentials === "gh" ? "GitHub through gh" : "no GitHub login needed"].join(" · "));
 
@@ -167,7 +167,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
   stage.detail("reading every source with this machine's git credentials");
 
   const current = yield* applied(configured);
-  const unreachable = yield* plainPromise(() => unreachableSources(configured, current, declared));
+  const unreachable = yield* unreachableSources(configured, current, declared);
 
   if (unreachable.length > 0) {
     return yield* new OfficeError({ message: `these sources don't read on this host, so nothing was cloned:\n${unreachable.map((line) => `  - ${line}`).join("\n")}\nFix them or office.yaml, then rerun office setup` });

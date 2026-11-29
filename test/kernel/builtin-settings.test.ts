@@ -53,10 +53,10 @@ test("aws-emulator: ports, a storage mode and no source reference", async () => 
 });
 
 test("browser: tool profiles, Browse off and system Chrome on; its recipe's setting defaults to off", async () => {
-  const item = read("browser", { agent_browser_tools: "core,network,debug", browse: false, system_chrome: true });
+  const item = read("browser", { agent_browser_tools: "core,network,debug", browse: false, system_chrome: true, deadbolt: true });
 
-  expect(item.settings).toEqual({ agent_browser_tools: "core,network,debug", browse: false, system_chrome: true });
-  expect(read("browser", {}).settings).toEqual({ agent_browser_tools: "core", browse: true, system_chrome: false });
+  expect(item.settings).toEqual({ agent_browser_tools: "core,network,debug", browse: false, system_chrome: true, deadbolt: true });
+  expect(read("browser", {}).settings).toEqual({ agent_browser_tools: "core", browse: true, system_chrome: false, deadbolt: false });
   expect(defaultOffSetting(item.manifest.settings, "system_chrome")).toBe(true);
   const added = await additions(item);
 

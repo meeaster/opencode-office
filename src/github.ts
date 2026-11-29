@@ -1,24 +1,23 @@
 // GitHub for an office, over HTTPS through gh: which declared sources are on a GitHub host and
 // whether they read without a login, and the host's gh login and git wiring. gh is one of the
 // office package's tools. One login, made on the host, serves cloning, agents and cron jobs.
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { Schema } from "effect";
+import { Config, Effect, FileSystem, Schema, Stream } from "effect";
+import { ChildProcess, type ChildProcessSpawner } from "effect/process";
 import { parse } from "yaml";
 
 import { redactUrl } from "../sdk/redact-url.ts";
-import { git } from "./git.ts";
 import { ghLink, officeTool } from "./features/tools/host-tools.ts";
 import { type InstalledTool } from "./features/tools/mise-bootstrap.ts";
 import { clones } from "./layout.ts";
+import { plain, plainPromise } from "./lib/plain.ts";
 import type { DeclaredAccess } from "./loader/access.ts";
 import { type Office, OfficeError, type Repository, updateConfig } from "./office.ts";
 import { decode, openDecodeOptions } from "./parse.ts";
 import { looseStruct } from "./schema.ts";
-import { inherit, progress, say, stream } from "./report/index.ts";
+import { CommandFailed, inherit, progress, say } from "./report/index.ts";
 
 /** A declared clone source: a reference, plugin, package or a repository a package declares, such as a working repository. */
 export type Source = { what: string; url: string; pushes: boolean };
@@ -36,23 +35,25 @@ export function sources(office: Office, references: readonly Repository[], decla
   ];
 }
 
+const optional = (name: string) => Config.String(name).pipe(Config.withDefault(undefined));
+
+const ghVariables = Config.all({ explicit: optional("GH_CONFIG_DIR"), xdg: optional("XDG_CONFIG_HOME"), home: Config.String("HOME").pipe(Config.withDefault(homedir())) });
+
 /** gh's configuration folder on this host, chosen as gh chooses it. */
-export function ghConfigDir(): string {
-  return process.env.GH_CONFIG_DIR ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "gh");
-}
+export const ghConfigDir = Effect.fn("github.ghConfigDir")(function* () {
+  const { explicit, xdg, home } = yield* ghVariables.pipe(Effect.orDie);
+
+  return explicit ?? join(xdg ?? join(home, ".config"), "gh");
+});
 
 const Hosts = Schema.NullishOr(Schema.Record(Schema.String, Schema.NullishOr(looseStruct({}))));
 
-/** The hosts the host's gh has an account for, from the names in its hosts.yml. */
-export function ghHosts(): string[] {
-  const path = join(ghConfigDir(), "hosts.yml");
-
-  if (!existsSync(path)) return [];
-
+/** The host names in the text of a hosts.yml; none when it isn't one. */
+function hostNames(text: string): string[] {
   let document;
 
   try {
-    document = parse(readFileSync(path, "utf8"));
+    document = parse(text);
   } catch {
     return [];
   }
@@ -61,6 +62,14 @@ export function ghHosts(): string[] {
 
   return result.ok ? Object.keys(result.value ?? {}) : [];
 }
+
+/** The hosts the host's gh has an account for, from the names in its hosts.yml. */
+export const ghHosts = Effect.fn("github.ghHosts")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const text = yield* fs.readFileString(join(yield* ghConfigDir(), "hosts.yml")).pipe(Effect.orElseSucceed(() => undefined));
+
+  return text === undefined ? [] : hostNames(text);
+});
 
 /** The host of an HTTPS URL; undefined for SSH, local paths and other schemes. */
 function httpsHost(url: string): string | undefined {
@@ -73,21 +82,41 @@ function httpsHost(url: string): string | undefined {
   }
 }
 
+/** How a command run to its end went: the exit status (1 when it didn't start or timed out) and what it printed. */
+type Ran = { status: number; stdout: string; stderr: string };
+
+/**
+ * Runs a command to its end, stdin closed and its output kept; `env` adds to this process's
+ * environment. Not detached, so a Ctrl+C in the terminal reaches it too; past `timeout` it is stopped.
+ */
+const run = Effect.fnUntraced(function* (command: string, args: readonly string[], { env = {}, timeout }: { env?: Record<string, string>; timeout?: number } = {}) {
+  const ran = Effect.scoped(Effect.gen(function* () {
+    const child = yield* ChildProcess.make(command, args, { env, extendEnv: true, detached: false, stdin: "ignore" });
+    const [stdout, stderr, status] = yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr)), child.exitCode], { concurrency: "unbounded" });
+
+    return { status: Number(status), stdout, stderr } satisfies Ran;
+  }));
+
+  return yield* (timeout === undefined ? ran : ran.pipe(Effect.timeout(timeout))).pipe(
+    Effect.catchTag("TimeoutError", () => Effect.succeed({ status: 1, stdout: "", stderr: "" } satisfies Ran)),
+    Effect.catchTag("PlatformError", (error) => Effect.succeed({ status: 1, stdout: "", stderr: error.message } satisfies Ran)),
+  );
+});
+
 /** Whether git reads `url`; with `anonymous`, without any credential helper. Never prompts. */
-async function reach(url: string, { anonymous = false } = {}) {
-  const result = await stream("git", [...(anonymous ? ["-c", "credential.helper="] : []), "ls-remote", url, "HEAD"], {
+const reach = Effect.fnUntraced(function* (url: string, anonymous: boolean) {
+  const result = yield* run("git", [...(anonymous ? ["-c", "credential.helper="] : []), "ls-remote", url, "HEAD"], {
     timeout: 60_000,
-    line: () => {},
     // No terminal prompt, and no Git Credential Manager window either.
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
+    env: { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
   });
 
   return { ok: result.status === 0, error: result.stderr };
-}
+});
 
-/** Reads each source at once, without blocking; one result per source, in order. */
-function reachAll(urls: string[], options: { anonymous?: boolean } = {}) {
-  return Promise.all(urls.map((url) => reach(url, options)));
+/** Reads each source at once; one result per source, in order. */
+function reachAll(urls: readonly string[], { anonymous = false } = {}) {
+  return Effect.forEach(urls, (url) => reach(url, anonymous), { concurrency: "unbounded" });
 }
 
 /** What the office needs from GitHub: from office.yaml, and anonymous reads of its sources. */
@@ -101,10 +130,8 @@ export type GithubPlan = {
   needed: boolean;
 };
 
-/** The sources on a GitHub host: github.com, or a host the host's gh has an account for. */
-function githubSources(office: Office, references: readonly Repository[], declared: readonly DeclaredAccess[]): Source[] {
-  const known = ghHosts();
-
+/** The sources on a GitHub host: github.com, or one of `known`, the hosts the host's gh has an account for. */
+function githubSources(office: Office, references: readonly Repository[], declared: readonly DeclaredAccess[], known: readonly string[]): Source[] {
   return sources(office, references, declared).filter((source) => {
     const host = httpsHost(source.url);
 
@@ -112,75 +139,72 @@ function githubSources(office: Office, references: readonly Repository[], declar
   });
 }
 
+/** The GitHub hosts the office uses, given `known`, the hosts the host's gh has an account for. */
+function hostsOf(office: Office, references: readonly Repository[], declared: readonly DeclaredAccess[], known: readonly string[]): string[] {
+  const hosts = [...new Set(githubSources(office, references, declared, known).map((source) => httpsHost(source.url) ?? ""))];
+
+  if (office.git?.credentials !== "gh" || hosts.length > 0) return hosts;
+
+  return known.length > 0 ? [...known] : ["github.com"];
+}
+
 /**
  * The GitHub hosts the office uses: its sources' hosts. An office that shares the login without
  * such a source uses the hosts gh has accounts for, else github.com.
  */
-export function githubHosts(office: Office, references: readonly Repository[], declared: readonly DeclaredAccess[]): string[] {
-  const hosts = [...new Set(githubSources(office, references, declared).map((source) => httpsHost(source.url) ?? ""))];
+export const githubHosts = Effect.fn("github.githubHosts")(function* (office: Office, references: readonly Repository[], declared: readonly DeclaredAccess[]) {
+  return hostsOf(office, references, declared, yield* ghHosts());
+});
 
-  if (office.git?.credentials !== "gh" || hosts.length > 0) return hosts;
-
-  const known = ghHosts();
-
-  return known.length > 0 ? known : ["github.com"];
-}
-
-export async function planGithub(office: Office, references: readonly Repository[], declared: readonly DeclaredAccess[] = []): Promise<GithubPlan> {
-  const onGithub = githubSources(office, references, declared);
-  const reads = await reachAll(onGithub.map((source) => source.url), { anonymous: true });
+export const planGithub = Effect.fn("github.planGithub")(function* (office: Office, references: readonly Repository[], declared: readonly DeclaredAccess[] = []) {
+  const known = yield* ghHosts();
+  const onGithub = githubSources(office, references, declared, known);
+  const reads = yield* reachAll(onGithub.map((source) => source.url), { anonymous: true });
   const unreadable = onGithub.filter((_, index) => !reads[index].ok);
 
-  return { hosts: githubHosts(office, references, declared), private: unreadable, pushes: onGithub.filter((source) => source.pushes), needed: office.git?.credentials === "gh" || unreadable.length > 0 };
-}
+  return { hosts: hostsOf(office, references, declared, known), private: unreadable, pushes: onGithub.filter((source) => source.pushes), needed: office.git?.credentials === "gh" || unreadable.length > 0 } satisfies GithubPlan;
+});
 
-const Status = Schema.Struct({
+const Status = Schema.fromJsonString(Schema.Struct({
   hosts: Schema.Record(
     Schema.String,
     Schema.Array(Schema.Struct({ state: Schema.String, error: Schema.optionalKey(Schema.String), active: Schema.Boolean, login: Schema.optionalKey(Schema.String) })),
   ),
-});
+}));
 
 /** The active account gh has for a host: whether it works (and gh's error). */
 export type Login = { state: string; error?: string; account: string | undefined };
 
-/** gh's environment; prompts only for `gh auth login`, which the user answers. */
-function ghEnvironment(gh: InstalledTool, { prompts = false } = {}): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, GH_NO_UPDATE_NOTIFIER: "1" };
+type GhEnvironment = { GH_NO_UPDATE_NOTIFIER: string; GH_PROMPT_DISABLED?: string; GH_PATH?: string };
+
+/** What gh's environment adds to this process's; prompts only for `gh auth login`, which the user answers. */
+const ghEnvironment = Effect.fnUntraced(function* (gh: InstalledTool, { prompts = false } = {}) {
+  const fs = yield* FileSystem.FileSystem;
+  const link = yield* plain(() => ghLink());
+  // GH_PATH is the program `gh auth setup-git` names in git config: the stable link office keeps to
+  // the office's gh, not the versioned install behind it, which an upgrade replaces.
+  const linked = yield* fs.exists(link).pipe(Effect.orElseSucceed(() => false));
+  const env: GhEnvironment = { GH_NO_UPDATE_NOTIFIER: "1" };
 
   if (!prompts) env.GH_PROMPT_DISABLED = "1";
 
-  // GH_PATH is the program `gh auth setup-git` names in git config: the stable link office keeps to
-  // the office's gh, not the versioned install behind it, which an upgrade replaces.
-  if (existsSync(ghLink())) env.GH_PATH = ghLink();
+  if (linked) env.GH_PATH = link;
   else if (gh.path.includes("/")) env.GH_PATH = gh.path;
 
   return env;
-}
+});
 
 /** The host's login for `host`; `--json` never includes the token and always exits 0. */
-export function ghLogin(gh: InstalledTool, host: string): Login | undefined {
-  let output;
+export const ghLogin = Effect.fn("github.ghLogin")(function* (gh: InstalledTool, host: string) {
+  const result = yield* run(gh.path, ["auth", "status", "--json", "hosts", "--hostname", host], { timeout: 60_000, env: yield* ghEnvironment(gh) });
 
-  try {
-    output = execFileSync(gh.path, ["auth", "status", "--json", "hosts", "--hostname", host], { encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"], env: ghEnvironment(gh) });
-  } catch {
-    return undefined;
-  }
+  if (result.status !== 0) return undefined;
 
-  let document;
+  const status = yield* Schema.decodeUnknownEffect(Status)(result.stdout, openDecodeOptions).pipe(Effect.orElseSucceed(() => undefined));
+  const entry = status?.hosts[host]?.find((candidate) => candidate.active);
 
-  try {
-    document = JSON.parse(output);
-  } catch {
-    return undefined;
-  }
-
-  const result = decode(Status, document, openDecodeOptions);
-  const entry = result.ok ? result.value.hosts[host]?.find((candidate) => candidate.active) : undefined;
-
-  return entry === undefined ? undefined : { state: entry.state, error: entry.error, account: entry.login };
-}
+  return entry === undefined ? undefined : ({ state: entry.state, error: entry.error, account: entry.login } satisfies Login);
+});
 
 /** Why the host's login for a host doesn't work, or undefined when it does. */
 export function loginProblem(login: Login | undefined): string | undefined {
@@ -190,26 +214,42 @@ export function loginProblem(login: Login | undefined): string | undefined {
 }
 
 /** The credential helper git on this host uses for https://<host>, the last one configured. */
-export function gitHelper(host: string): string | undefined {
-  try {
-    return git(["config", "--get-urlmatch", "credential.helper", `https://${host}`]) || undefined;
-  } catch {
-    return undefined;
-  }
+export const gitHelper = Effect.fn("github.gitHelper")(function* (host: string) {
+  const result = yield* run("git", ["config", "--get-urlmatch", "credential.helper", `https://${host}`]);
+
+  return result.status === 0 ? result.stdout.trim() || undefined : undefined;
+});
+
+/** The executable a credential helper runs when it is gh's (`!<gh> auth git-credential`), else undefined. */
+function ghHelperExecutable(helper: string | undefined): string | undefined {
+  const match = /^!\s*(?:'([^']+)'|"([^"]+)"|(\S+))\s+auth\s+git-credential\s*$/.exec(helper ?? "");
+
+  return match?.[1] ?? match?.[2] ?? match?.[3];
 }
 
 /** Whether a credential helper is gh's, with an executable that runs. */
-export function isGhHelper(helper: string | undefined): boolean {
-  const match = /^!\s*(?:'([^']+)'|"([^"]+)"|(\S+))\s+auth\s+git-credential\s*$/.exec(helper ?? "");
-  const executable = match?.[1] ?? match?.[2] ?? match?.[3];
+export const isGhHelper = Effect.fn("github.isGhHelper")(function* (helper: string | undefined) {
+  const executable = ghHelperExecutable(helper);
 
-  return executable !== undefined && spawnSync(executable, ["--version"], { stdio: "ignore", timeout: 30_000 }).status === 0;
-}
+  return executable !== undefined && (yield* run(executable, ["--version"], { timeout: 30_000 })).status === 0;
+});
 
 function loginCommand(host: string): string[] {
   return ["auth", "login", "--hostname", host, "--git-protocol", "https", "--web"];
 }
 
+/** A browser login is the user's: gh gets the terminal, and ends with its exit status (1 when it didn't start). */
+const interactiveLogin = Effect.fnUntraced(function* (gh: InstalledTool, host: string) {
+  const env = yield* ghEnvironment(gh, { prompts: true });
+
+  return yield* Effect.scoped(Effect.gen(function* () {
+    const child = yield* ChildProcess.make(gh.path, loginCommand(host), { env, extendEnv: true, detached: false, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+
+    return Number(yield* child.exitCode);
+  })).pipe(Effect.catchTag("PlatformError", () => Effect.succeed(1)));
+});
+
+/** A question to the user on a terminal, as setup puts it; undefined without one. */
 type Ask = ((text: string) => Promise<string>) | undefined;
 
 /**
@@ -218,14 +258,14 @@ type Ask = ((text: string) => Promise<string>) | undefined;
  * it, interactively, when a source doesn't read without a login. Resumable: it inspects gh, the
  * login and git's helper each run, and returns the office re-read.
  */
-export async function githubStep(office: Office, plan: GithubPlan, ask: Ask): Promise<Office> {
+export const githubStep = Effect.fn("github.githubStep")(function* (office: Office, plan: GithubPlan, ask: Ask) {
   let current = office;
 
   if (office.git?.credentials !== "gh") {
     const readers = plan.pushes.filter((source) => !plan.private.includes(source));
 
     if (plan.private.length === 0) {
-      if (readers.length > 0) say(`${readers.map((source) => source.what).join(", ")} reads without a login, but agents can't push to it without one; to use your gh login, add \`credentials: gh\` under \`git:\` in office.yaml and rerun office setup`, "GitHub: ");
+      if (readers.length > 0) yield* plain(() => say(`${readers.map((source) => source.what).join(", ")} reads without a login, but agents can't push to it without one; to use your gh login, add \`credentials: gh\` under \`git:\` in office.yaml and rerun office setup`, "GitHub: "));
 
       return office;
     }
@@ -233,57 +273,67 @@ export async function githubStep(office: Office, plan: GithubPlan, ask: Ask): Pr
     const reasons = plan.private.map((source) => `${source.what} doesn't read without a login`).join("; ");
     const guidance = `${reasons}. To use your GitHub login through gh, add \`credentials: gh\` under \`git:\` in office.yaml and rerun office setup, or list only sources that read without a login`;
 
-    if (ask === undefined) throw new OfficeError(guidance);
+    if (ask === undefined) return yield* new OfficeError({ message: guidance });
 
-    say(`GitHub (${plan.hosts.join(", ")}): ${reasons}`);
-    say(`Setting up GitHub uses one gh login made on this host: gh as git's HTTPS credential helper (gh auth setup-git, which writes your global git config).`);
+    yield* plain(() => say(`GitHub (${plan.hosts.join(", ")}): ${reasons}`));
+    yield* plain(() => say(`Setting up GitHub uses one gh login made on this host: gh as git's HTTPS credential helper (gh auth setup-git, which writes your global git config).`));
 
-    if ((await ask("Set up GitHub and record git.credentials: gh in office.yaml? [yes/no]")) !== "yes") throw new OfficeError(guidance);
+    if ((yield* plainPromise(() => ask("Set up GitHub and record git.credentials: gh in office.yaml? [yes/no]"))) !== "yes") return yield* new OfficeError({ message: guidance });
 
-    current = updateConfig(office, [[["git", "credentials"], "gh"]]);
-    say("recorded git.credentials: gh in office.yaml (review and commit it)", "GitHub: ");
+    current = yield* plain(() => updateConfig(office, [[["git", "credentials"], "gh"]]));
+    yield* plain(() => say("recorded git.credentials: gh in office.yaml (review and commit it)", "GitHub: "));
   }
 
-  const gh = officeTool(current, "gh");
+  const recorded = current;
+  const gh = yield* plain(() => officeTool(recorded, "gh"));
 
-  if (gh === undefined) throw new OfficeError("office.yaml uses GitHub through gh (git.credentials: gh), but gh isn't installed on this host: rerun office setup --install-deps, which installs the office package's gh, or install gh on PATH");
+  if (gh === undefined) return yield* new OfficeError({ message: "office.yaml uses GitHub through gh (git.credentials: gh), but gh isn't installed on this host: rerun office setup --install-deps, which installs the office package's gh, or install gh on PATH" });
 
   for (const host of plan.hosts) {
-    const login = ghLogin(gh, host);
+    const login = yield* ghLogin(gh, host);
     const problem = login?.state !== "success" ? loginProblem(login) : undefined;
 
     if (problem === undefined) {
-      say(`logged in to ${host} as ${login?.account ?? "?"}`, "GitHub: ");
+      yield* plain(() => say(`logged in to ${host} as ${login?.account ?? "?"}`, "GitHub: "));
       continue;
     }
 
     const command = `gh ${loginCommand(host).join(" ")}`;
 
     // A browser login needs a person: setup runs it in their terminal, or stops with the command.
-    if (ask === undefined) throw new OfficeError(`GitHub: ${host}: ${problem}. Logging in needs you in a browser: run ${command} in a terminal, then rerun office setup`);
+    if (ask === undefined) return yield* new OfficeError({ message: `GitHub: ${host}: ${problem}. Logging in needs you in a browser: run ${command} in a terminal, then rerun office setup` });
 
     const what = `${host}: ${problem}; logging in with ${command}`;
-    // A browser login is the user's: gh gets the terminal, with any live display paused.
-    const result = await inherit(what, () => spawnSync(gh.path, loginCommand(host), { stdio: "inherit", env: ghEnvironment(gh, { prompts: true }) }));
-    const after = ghLogin(gh, host);
+    // The live display pauses while gh has the terminal.
+    const runLogin = Effect.runPromiseWith(yield* Effect.context<FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner>());
+    const status = yield* plainPromise(() => inherit(what, () => runLogin(interactiveLogin(gh, host))));
+    const after = yield* ghLogin(gh, host);
 
-    if (result.status !== 0 || after?.state !== "success") throw new OfficeError(`gh auth login didn't complete for ${host}; rerun office setup`);
+    if (status !== 0 || after?.state !== "success") return yield* new OfficeError({ message: `gh auth login didn't complete for ${host}; rerun office setup` });
   }
 
-  for (const host of plan.hosts.filter((candidate) => !isGhHelper(gitHelper(candidate)))) {
-    say(`making git on this host use gh for https://${host} (gh auth setup-git, which writes your global git config)`, "GitHub: ");
-    progress(`gh auth setup-git --hostname ${host}`);
-    execFileSync(gh.path, ["auth", "setup-git", "--hostname", host], { stdio: ["ignore", "pipe", "pipe"], env: ghEnvironment(gh) });
+  for (const host of plan.hosts) {
+    if (yield* isGhHelper(yield* gitHelper(host))) continue;
 
-    if (!isGhHelper(gitHelper(host))) throw new OfficeError(`gh auth setup-git ran, but git's helper for https://${host} is ${gitHelper(host) ?? "unset"}; fix your git config and rerun office setup`);
+    yield* plain(() => say(`making git on this host use gh for https://${host} (gh auth setup-git, which writes your global git config)`, "GitHub: "));
+    yield* plain(() => progress(`gh auth setup-git --hostname ${host}`));
 
-    say(`git uses ${gitHelper(host)} for https://${host}`, "GitHub: ");
+    const args = ["auth", "setup-git", "--hostname", host];
+    const result = yield* run(gh.path, args, { env: yield* ghEnvironment(gh) });
+
+    if (result.status !== 0) return yield* new CommandFailed([gh.path, ...args], result);
+
+    const helper = yield* gitHelper(host);
+
+    if (!(yield* isGhHelper(helper))) return yield* new OfficeError({ message: `gh auth setup-git ran, but git's helper for https://${host} is ${helper ?? "unset"}; fix your git config and rerun office setup` });
+
+    yield* plain(() => say(`git uses ${helper} for https://${host}`, "GitHub: "));
   }
 
-  say("ready", "GitHub: ");
+  yield* plain(() => say("ready", "GitHub: "));
 
   return current;
-}
+});
 
 /** Why git can't read a source, from its error and what is known of the host's login. */
 function cause(error: string, loggedIn: boolean | undefined): string {
@@ -305,19 +355,21 @@ function cause(error: string, loggedIn: boolean | undefined): string {
  * Reads every declared source with this host's git credentials, as sync will; returns one line
  * per source that doesn't read, with the likely cause.
  */
-export async function unreachableSources(office: Office, references: readonly Repository[], declared: readonly DeclaredAccess[]): Promise<string[]> {
-  const gh = officeTool(office, "gh");
+export const unreachableSources = Effect.fn("github.unreachableSources")(function* (office: Office, references: readonly Repository[], declared: readonly DeclaredAccess[]) {
+  const gh = yield* plain(() => officeTool(office, "gh"));
   const all = sources(office, references, declared);
-  const reads = await reachAll(all.map((source) => source.url));
+  const reads = yield* reachAll(all.map((source) => source.url));
 
-  return all.flatMap((source, index) => {
+  const lines = yield* Effect.forEach(all, (source, index) => Effect.gen(function* () {
     const result = reads[index];
 
     if (result.ok) return [];
 
     const host = httpsHost(source.url);
-    const loggedIn = host === undefined || gh === undefined ? undefined : ghLogin(gh, host)?.state === "success";
+    const loggedIn = host === undefined || gh === undefined ? undefined : (yield* ghLogin(gh, host))?.state === "success";
 
     return [redactUrl(`${source.what} (${source.url}): ${cause(result.error, loggedIn)}`)];
-  });
-}
+  }));
+
+  return lines.flat();
+});

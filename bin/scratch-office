@@ -167,13 +167,18 @@ PY
   (
     source "$dir/env.sh"
     cd -- "$repo"
-    # Tool sync requires the exact template pin even when the host runs a newer mise.
+    # Tool sync requires the exact template pin even when the host runs a newer mise. The pin holds
+    # the linux-x64 file's digest, so only another platform asks GitHub's API (60 requests an hour
+    # without a login) for the release.
     bun --no-env-file -e '
-      import { installMise } from "./src/features/tools/mise-bootstrap.ts";
+      import { installMise, miseAsset } from "./src/features/tools/mise-bootstrap.ts";
       import { releaseByTag } from "./src/features/tools/releases.ts";
       import { defaultPins } from "./src/versions.ts";
-      const { version } = defaultPins.mise;
-      const release = await releaseByTag("jdx/mise", `v${version}`);
+      const { version, digest } = defaultPins.mise;
+      const name = `mise-v${version}-linux-x64`;
+      const pinned = { tag_name: `v${version}`, target_commitish: "", prerelease: false, draft: false, published_at: null,
+        assets: [{ name, state: "uploaded", digest, browser_download_url: `https://github.com/jdx/mise/releases/download/v${version}/${name}` }] };
+      const release = miseAsset(version) === name ? pinned : await releaseByTag("jdx/mise", `v${version}`);
       if (!release) throw new Error(`mise ${version} release not found`);
       await installMise({ version, published: release.published_at ?? "", release });
     ' >&2

@@ -84,17 +84,18 @@ export const gitChecks = Effect.fn("check.gitChecks")(function* (office: Office,
     return;
   }
 
-  const hosts = githubHosts(office, references, declared);
+  const hosts = yield* githubHosts(office, references, declared);
 
   for (const host of hosts) {
-    const login = yield* plain(() => ghLogin(gh, host));
+    const login = yield* ghLogin(gh, host);
     const problem = login?.state !== "success" ? `${loginProblem(login)} (office setup guides the login; gh auth status --hostname ${host} shows more)` : undefined;
 
     report(problem === undefined, `GitHub ${host}`, problem ?? `logged in as ${login?.account ?? "?"} with gh ${gh.version}`);
 
-    const helper = yield* plain(() => gitHelper(host));
+    const helper = yield* gitHelper(host);
+    const usesGh = yield* isGhHelper(helper);
 
-    report(isGhHelper(helper), `GitHub ${host}: host git`, isGhHelper(helper) ? `uses ${helper}` : `doesn't use gh (${helper ?? "no helper"}): run gh auth setup-git --hostname ${host}`);
+    report(usesGh, `GitHub ${host}: host git`, usesGh ? `uses ${helper}` : `doesn't use gh (${helper ?? "no helper"}): run gh auth setup-git --hostname ${host}`);
   }
 });
 

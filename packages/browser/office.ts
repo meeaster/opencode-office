@@ -1,16 +1,36 @@
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Stream } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { join } from "node:path";
 import { opencode } from "@office/opencode";
-import { Package } from "@office/sdk";
+import { Package, PackageError } from "@office/sdk";
 import { mise } from "@office/mise-integration";
 import { tools } from "@office/tools";
 import { agentBrowser } from "./tool.ts";
 
 const chrome = "/usr/bin/google-chrome-stable";
 
+const text = <E>(stream: Stream.Stream<Uint8Array, E>) => Stream.mkString(Stream.decodeText(stream));
+
+/** Runs the Deadbolt script: what it printed, or a failure with what it said went wrong. */
+const deadbolt = Effect.fn("browser.deadbolt")(function* (dir: string, action: "install" | "check") {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const script = join(dir, ".office/packages/browser/scripts/deadbolt.py");
+
+  return yield* Effect.scoped(Effect.gen(function* () {
+    const child = yield* spawner.spawn(ChildProcess.make("/usr/bin/python3", [script, action], { detached: false, stdin: "ignore", stdout: "pipe", stderr: "pipe" }));
+    const [stdout, stderr, status] = yield* Effect.all([text(child.stdout), text(child.stderr), child.exitCode], { concurrency: "unbounded" });
+
+    if (status !== 0) return yield* new PackageError({ message: stderr.trim() || `deadbolt.py ${action} exited ${status}` });
+
+    return stdout.trim();
+  })).pipe(Effect.catchTag("PlatformError", error => Effect.fail(new PackageError({ message: error.message }))));
+});
+
 export default Package.define({
   settings: Schema.Struct({
     agent_browser_tools: Schema.String.annotate({ description: "The tool profiles the agent-browser MCP server starts with (`agent-browser mcp --tools`), comma-separated, such as core, core,network or all; empty for no agent-browser server" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed("core"))),
     browse: Schema.Boolean.annotate({ description: "Whether the office gets Browse, the user's own Chrome, installed and as the browse MCP server" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+    deadbolt: Schema.Boolean.annotate({ description: "Set up the Deadbolt CLI in WSL and its native extension for Windows Chrome" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
     system_chrome: Schema.Boolean.annotate({ description: "Whether an office on Ubuntu 24.04 or 26.04 amd64 under WSL has agent-browser launch Google Chrome Stable from Google's apt repository, /usr/bin/google-chrome-stable (the Chrome WSLg runs, with a temporary profile of its own each launch), which `office setup` offers to install once (mise asks for sudo) and unattended-upgrades keeps patched. Independent of browse" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   }),
   setup: ctx => Effect.gen(function* () {
@@ -41,4 +61,8 @@ export default Package.define({
       env: { AGENT_BROWSER_EXECUTABLE_PATH: chrome },
     });
   }),
+  up: ({ office, settings }) => settings.deadbolt ? deadbolt(office.dir, "install").pipe(Effect.map(line => [line])) : Effect.void,
+  check: ({ office, settings }) => settings.deadbolt
+    ? deadbolt(office.dir, "check").pipe(Effect.as([]), Effect.catchTag("PackageError", error => Effect.succeed([{ level: "failed" as const, message: error.message }])))
+    : Effect.succeed([]),
 });
