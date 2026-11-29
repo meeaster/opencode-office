@@ -1,8 +1,9 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
-import * as v from "valibot";
+import { Schema } from "effect";
+import { decode, partialOptions } from "../../parse.ts";
 
-const localManifest = v.object({ name: v.string(), exports: v.unknown() });
+const LocalManifest = Schema.Struct({ name: Schema.String, exports: Schema.Unknown });
 
 export function pluginEntrypoints(source: string): ReadonlySet<string> {
   const directory = realpathSync(source);
@@ -15,8 +16,8 @@ export function pluginEntrypoints(source: string): ReadonlySet<string> {
     if (!(error instanceof SyntaxError) && !(error instanceof Error && "code" in error && ["ENOENT", "EISDIR"].includes(String(error.code)))) throw error;
   }
 
-  const read = v.safeParse(localManifest, manifest);
-  const name = read.success && read.output.exports !== undefined ? read.output.name : undefined;
+  const read = decode(LocalManifest, manifest, partialOptions);
+  const name = read.ok && read.value.exports !== undefined ? read.value.name : undefined;
   const parts = [["server", ""], ["tui"], ["rpc"], name ? ["gui-experimental"] : ["gui-experimental.cjs", "gui-experimental.js"]];
 
   // Use the same resolver and entrypoint order as OpenCode's Host.resolve.

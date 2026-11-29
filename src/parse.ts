@@ -29,6 +29,9 @@ export function check<Schema extends v.GenericSchema>(result: v.SafeParseResult<
 /** How a boundary decodes: every issue, and a key the schema doesn't declare is one. */
 export const decodeOptions = { errors: "all", onExcessProperty: "error" } as const satisfies SchemaAST.ParseOptions;
 
+/** How a boundary decodes a document it reads only part of: every issue, and a key the schema doesn't declare is dropped. */
+export const partialOptions = { errors: "all" } as const satisfies SchemaAST.ParseOptions;
+
 const standard = SchemaIssue.makeFormatterStandardSchemaV1();
 
 /** A decode failure as `<field>: <message>` lines, one per issue; `at` is where the decoded value sits. */
@@ -36,9 +39,12 @@ export function issueLines(issue: SchemaIssue.Issue, at: readonly PropertyKey[] 
   return standard(issue).issues.map((item) => `${location([...at, ...(item.path ?? []).map((part) => (typeof part === "object" ? part.key : part))])}: ${item.message}`);
 }
 
-/** `input` decoded by an Effect Schema at a boundary (a parsed YAML or JSON document), with each error reading `<field>: <message>`. */
-export function decode<S extends Schema.ConstraintDecoder<unknown>>(schema: S, input: unknown): Parsed<S["Type"]> {
-  const result = Schema.decodeUnknownResult(schema, decodeOptions)(input);
+/**
+ * `input` decoded by an Effect Schema at a boundary (a parsed YAML or JSON document), with each
+ * error reading `<field>: <message>`; `partialOptions` in place of `decodeOptions` drops unknown keys.
+ */
+export function decode<S extends Schema.ConstraintDecoder<unknown>>(schema: S, input: unknown, options: SchemaAST.ParseOptions = decodeOptions): Parsed<S["Type"]> {
+  const result = Schema.decodeUnknownResult(schema, options)(input);
 
   return Result.isSuccess(result) ? { ok: true, value: result.success } : { ok: false, errors: issueLines(result.failure.issue) };
 }

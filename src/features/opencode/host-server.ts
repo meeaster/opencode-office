@@ -5,7 +5,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathS
 import { createConnection } from "node:net";
 import { isAbsolute, join, resolve } from "node:path";
 
-import * as v from "valibot";
+import { Effect, Schema } from "effect";
 
 import { hasSystemd, unitDir } from "../systemd/systemd.ts";
 import { profileEnvironment, systemBinDirs } from "../systemd/host-profile.ts";
@@ -13,8 +13,8 @@ import { envFilePath, home, miseShims, opencodeBin, xdgHome } from "../machine/p
 import { claim } from "../machine/record.ts";
 import { officeTool, requireOfficeTool } from "../tools/host-tools.ts";
 import { type Office, OfficeError, readEnvFile } from "../../office.ts";
-import { check, type Parsed } from "../../parse.ts";
-import { version as releaseVersion } from "../../schema.ts";
+import { decode, partialOptions, type Parsed } from "../../parse.ts";
+import { looseStruct, Version } from "../../schema.ts";
 import { requireHostIdentity, source, validateServerSecrets } from "../secrets/secrets.ts";
 import { shellQuote } from "../tools/sfw.ts";
 import { compareVersions } from "../../versions.ts";
@@ -82,16 +82,16 @@ function opencodePath(office: Office, servicePath: string): string {
   return absoluteProgram(path);
 }
 
-const serviceConfig = v.looseObject({
-  disabled: v.optional(v.boolean(), false),
-  port: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(65535)), 49374),
-  hostname: v.optional(v.string(), "127.0.0.1"),
-  env: v.optional(v.record(v.string(), v.string()), {}),
+const ServiceConfig = looseStruct({
+  disabled: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false))),
+  port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(49374))),
+  hostname: Schema.String.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed("127.0.0.1"))),
+  env: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({}))),
 });
 
-function readServiceFile<Schema extends v.GenericSchema>(path: string, schema: Schema): Parsed<v.InferOutput<Schema>> {
+function readServiceFile<S extends Schema.ConstraintDecoder<unknown>>(path: string, schema: S): Parsed<S["Type"]> {
   try {
-    return check(v.safeParse(schema, existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}));
+    return decode(schema, existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}, partialOptions);
   } catch {
     return { ok: false, errors: ["invalid OpenCode service JSON (contents withheld)"] };
   }
@@ -120,7 +120,7 @@ function matchesServiceHost(url: URL, host: string, listenHost?: "0.0.0.0"): boo
 
 function checkAddress(url: URL, listenHost?: "0.0.0.0"): void {
   const path = join(xdgHome("CONFIG"), "opencode/service.json");
-  const result = readServiceFile(path, serviceConfig);
+  const result = readServiceFile(path, ServiceConfig);
 
   if (!result.ok) throw new OfficeError(`${path}: invalid OpenCode service configuration (contents withheld)`);
 
@@ -242,11 +242,11 @@ export function planServer(office: Office): ServerPlan {
   };
 }
 
-const pidSchema = v.pipe(v.number(), v.safeInteger(), v.minValue(2));
-const infoSchema = v.object({ pid: pidSchema, version: releaseVersion });
-const registrationSchema = v.object({ pid: pidSchema, url: v.string() });
+const Pid = Schema.Int.check(Schema.isGreaterThanOrEqualTo(2));
+const ServerInfo = Schema.Struct({ pid: Pid, version: Version });
+const Registration = Schema.Struct({ pid: Pid, url: Schema.String });
 
-type ServerInfo = v.InferOutput<typeof infoSchema>;
+type ServerInfo = typeof ServerInfo.Type;
 
 async function serverInfo(office: Office): Promise<ServerInfo | undefined> {
   const { OPENCODE_PASSWORD: password } = readEnvFile(join(office.state, "secrets.env"));
@@ -261,7 +261,7 @@ async function serverInfo(office: Office): Promise<ServerInfo | undefined> {
 
     if (!response.ok) return;
 
-    const info = check(v.safeParse(infoSchema, await response.json()));
+    const info = decode(ServerInfo, await response.json(), partialOptions);
 
     return info.ok ? info.value : undefined;
   } catch {
@@ -280,7 +280,7 @@ function mainPid(unit: string): number {
 function registeredHere(office: Office, pid: number): boolean {
   try {
     const file = join(xdgHome("STATE"), "opencode/service.json");
-    const result = readServiceFile(file, registrationSchema);
+    const result = readServiceFile(file, Registration);
 
     if (!result.ok || result.value.pid !== pid) return false;
 

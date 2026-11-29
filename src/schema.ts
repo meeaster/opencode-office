@@ -107,6 +107,11 @@ export function keysAre<Value>(key: Schema.ConstraintDecoder<string>) {
   );
 }
 
+/** A mapping with `fields` that keeps the keys it doesn't declare, whatever the decode options. */
+export function looseStruct<const Fields extends Schema.Struct.Fields>(fields: Fields) {
+  return Schema.StructWithRest(Schema.Struct(fields), [Schema.Record(Schema.String, Schema.Unknown)]);
+}
+
 export const repository = v.strictObject(
   {
     name,

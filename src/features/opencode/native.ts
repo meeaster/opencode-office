@@ -2,18 +2,20 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as v from "valibot";
+import { Effect, Schema, SchemaGetter } from "effect";
 import { OfficeError } from "../../office.ts";
-import { check } from "../../parse.ts";
+import { decode, partialOptions } from "../../parse.ts";
+import { looseStruct } from "../../schema.ts";
 
-export const pluginSource = v.union([
-  v.string(),
-  v.pipe(v.object({ package: v.string() }), v.transform(entry => entry.package)),
-  v.pipe(v.looseTuple([v.string()]), v.transform(([source]) => source)),
+/** A plugin entry as its source: the source itself, `{ package, options }`, or V1's `[source, options]`. */
+export const PluginSource = Schema.Union([
+  Schema.String,
+  looseStruct({ package: Schema.String }).pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform(entry => entry.package), encode: SchemaGetter.transform(source => ({ package: source })) })),
+  Schema.TupleWithRest(Schema.Tuple([Schema.String]), [Schema.Unknown]).pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform(([source]) => source), encode: SchemaGetter.transform(source => [source] as const) })),
 ]);
 
-const plugins = v.optional(v.array(v.fallback(pluginSource, "")), []);
-const declaration = v.object({ plugin: plugins, plugins });
+const Plugins = Schema.Array(PluginSource.pipe(Schema.catchDecoding(() => Effect.succeedSome("")))).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([])));
+const Declaration = Schema.Struct({ plugin: Plugins, plugins: Plugins });
 
 function within(root: string, path: string) {
   const part = relative(root, path);
@@ -62,7 +64,7 @@ export function configSources(root: string, path: string, origin: string): Sourc
   try {
     if (!within(root, realpathSync(path)) || !statSync(path).isFile()) return [{ origin, description: "native config (not inspected)" }];
 
-    const read = check(v.safeParse(declaration, Bun.JSONC.parse(readFileSync(path, "utf8"))));
+    const read = decode(Declaration, Bun.JSONC.parse(readFileSync(path, "utf8")), partialOptions);
 
     if (read.ok) return [
       { origin, description: "native config" },
