@@ -1,119 +1,55 @@
-// The skills package's settings: its sources and the IDs it enables. office.yaml's entry is
-// checked against `settingsSchema` before any of this package's code runs; `readSettings` turns
-// the checked value into types.
+// The skills package's settings: its sources and the IDs it enables. Office decodes office.yaml's
+// entry with `settingsSchema` before any of this package's code runs.
+import { Effect, Schema, SchemaGetter, SchemaParser } from "effect";
 
 /** A skill ID: lowercase letters and digits, joined by single dashes, as agent runtimes name skills. */
 export const skillId = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-const relativePath = "^(?!/)(?!(?:.*/)?\\.\\.(?:/|$))[^\\\\]+$";
+const relativePath = /^(?!\/)(?!(?:.*\/)?\.\.(?:\/|$))[^\\]+$/;
 
 /** A branch, or a tag pattern such as `v2.*`, that `office skills update` follows. */
-const track = "^(?!/)(?!.*/$)(?!(?:.*/)?\\.\\.(?:/|$))[A-Za-z0-9._/*+-]+$";
+const track = /^(?!\/)(?!.*\/$)(?!(?:.*\/)?\.\.(?:\/|$))[A-Za-z0-9._/*+-]+$/;
 
-export const settingsSchema = {
-  type: "object",
-  additionalProperties: false,
-  properties: {
-    sources: {
-      description: "Where standalone skills come from, besides the folders packages offer: { folder } offers each skill folder directly inside an office folder; { repo, ref, track, skills } offers named folders of a Git repository at the full commit ref, which office skills update moves along track.",
-      type: "array",
-      default: [],
-      items: {
-        oneOf: [
-          {
-            type: "object",
-            additionalProperties: false,
-            required: ["folder"],
-            properties: { folder: { type: "string", minLength: 1, pattern: relativePath, description: "An office folder whose child folders holding a SKILL.md are skills, by folder name" } },
-          },
-          {
-            type: "object",
-            additionalProperties: false,
-            required: ["repo", "ref", "skills"],
-            properties: {
-              repo: { type: "string", minLength: 1, description: "The repository's URL, as git clones it" },
-              ref: { type: "string", pattern: "^[0-9a-f]{40}$", description: "The full commit SHA sync uses; office skills update and office refresh move it along track" },
-              track: { type: "string", pattern: track, description: "A branch, or a tag pattern such as v2.*, of which the highest stable version wins" },
-              skills: {
-                type: "array",
-                minItems: 1,
-                items: {
-                  type: "object",
-                  additionalProperties: false,
-                  required: ["name", "path"],
-                  properties: { name: { type: "string", pattern: skillId.source }, path: { type: "string", minLength: 1, pattern: relativePath } },
-                },
-              },
-            },
-          },
-        ],
-      },
-    },
-    enabled: {
-      description: "The IDs of the skills linked into the office root's .agents/skills/",
-      type: "array",
-      default: [],
-      uniqueItems: true,
-      items: { type: "string", pattern: skillId.source },
-    },
-  },
-} as const;
+const SkillId = Schema.String.check(Schema.isPattern(skillId));
 
-type FolderSource = { folder: string };
+const RelativePath = Schema.String.check(Schema.isPattern(relativePath));
 
-type GitSkill = { name: string; path: string };
+const FolderSource = Schema.Struct({
+  folder: RelativePath.annotate({ description: "An office folder whose child folders holding a SKILL.md are skills, by folder name" }),
+});
 
-export type GitSource = { repo: string; ref: string; track?: string; skills: GitSkill[] };
+const GitSkill = Schema.Struct({ name: SkillId, path: RelativePath });
 
-export type Source = FolderSource | GitSource;
+const GitSource = Schema.Struct({
+  repo: Schema.String.check(Schema.isMinLength(1)).annotate({ description: "The repository's URL, as git clones it" }),
+  ref: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/)).annotate({ description: "The full commit SHA sync uses; office skills update and office refresh move it along track" }),
+  track: Schema.optionalKey(Schema.String.check(Schema.isPattern(track)).annotate({ description: "A branch, or a tag pattern such as v2.*, of which the highest stable version wins" })),
+  skills: Schema.Array(GitSkill).check(Schema.isMinLength(1)),
+});
 
-export type SkillSettings = { sources: Source[]; enabled: string[] };
+export type GitSource = typeof GitSource.Type;
 
-type Value = null | boolean | number | string | readonly Value[] | { readonly [key: string]: Value | undefined };
+export type Source = GitSource | typeof FolderSource.Type;
 
-function isObject(value: Value | undefined): value is { readonly [key: string]: Value | undefined } {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+// A source with a repo is decoded as a Git source and any other as a folder, so a wrong one reads
+// only its own kind's problems, not every member's of a union.
+const Source = Schema.Unknown.pipe(Schema.decodeTo(Schema.Union([FolderSource, GitSource]), {
+  decode: SchemaGetter.transformEffect((input, options) => SchemaParser.decodeUnknownEffect(input instanceof Object && "repo" in input ? GitSource : FolderSource)(input, options)),
+  encode: SchemaGetter.transform(source => source),
+}));
 
-function text(value: Value | undefined, where: string): string {
-  if (typeof value !== "string") throw new Error(`${where} must be text`);
+const Sources = Schema.Array(Source).annotate({
+  description: "Where standalone skills come from, besides the folders packages offer: { folder } offers each skill folder directly inside an office folder; { repo, ref, track, skills } offers named folders of a Git repository at the full commit ref, which office skills update moves along track.",
+});
 
-  return value;
-}
+const Enabled = Schema.Array(SkillId).check(Schema.isUnique()).annotate({ description: "The IDs of the skills linked into the office root's .agents/skills/" });
 
-function list(value: Value | undefined, where: string): readonly Value[] {
-  if (!Array.isArray(value)) throw new Error(`${where} must be a list`);
+export const settingsSchema = Schema.Struct({
+  sources: Sources.pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  enabled: Enabled.pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+});
 
-  return value;
-}
-
-function source(value: Value, index: number): Source {
-  const where = `sources[${index}]`;
-
-  if (!isObject(value)) throw new Error(`${where} must be a mapping`);
-
-  if (value.folder !== undefined) return { folder: text(value.folder, `${where}.folder`) };
-
-  const skills = list(value.skills, `${where}.skills`).map((skill, at) => {
-    if (!isObject(skill)) throw new Error(`${where}.skills[${at}] must be a mapping`);
-
-    return { name: text(skill.name, `${where}.skills[${at}].name`), path: text(skill.path, `${where}.skills[${at}].path`) };
-  });
-
-  const git: GitSource = { repo: text(value.repo, `${where}.repo`), ref: text(value.ref, `${where}.ref`), skills };
-
-  if (value.track !== undefined) git.track = text(value.track, `${where}.track`);
-
-  return git;
-}
-
-/** The settings as types, from the value office.yaml's entry gave after its schema check. */
-export function readSettings(settings: { readonly [key: string]: Value | undefined }): SkillSettings {
-  return {
-    sources: list(settings.sources ?? [], "sources").map(source),
-    enabled: list(settings.enabled ?? [], "enabled").map((id, index) => text(id, `enabled[${index}]`)),
-  };
-}
+export type SkillSettings = typeof settingsSchema.Type;
 
 export function isGit(source: Source): source is GitSource {
   return "repo" in source;
