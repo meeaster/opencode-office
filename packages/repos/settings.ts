@@ -1,92 +1,76 @@
 // The repos package's settings: the office's working repositories, each a checkout at
-// `repos/<name>/`. office.yaml's entry is checked against `settingsSchema` before the definition
-// runs; `readEntries` repeats every rule, and adds the one a schema can't state (each name once),
-// because the access declaration gets office.yaml's settings unchecked, before any package set exists.
+// `repos/<name>/`. office decodes office.yaml's entry with `settingsSchema` before the definition
+// runs; `readEntries` decodes with the same schema, in the package's own words, and adds the one
+// rule the schema leaves out (each name once), because the access declaration gets office.yaml's
+// settings unchecked, before any package set exists.
+import { Effect, Result, Schema, SchemaIssue } from "effect";
 
-/** A checkout's folder name under `repos/`: one path component, never `.`, `..` or hidden. */
-const checkoutName = "^[A-Za-z0-9][A-Za-z0-9._-]*$";
+/** A text field: a string matching `pattern`; any other value, or none, reads `message`. */
+function text(pattern: RegExp, message: string, description: string) {
+  return Schema.String.annotate({ message, description }).check(Schema.isPattern(pattern, { message }));
+}
 
-export const settingsSchema = {
-  type: "object",
-  additionalProperties: false,
-  properties: {
-    entries: {
-      description: "The office's working repositories, in the order sessions list them. Each is a checkout at repos/<name>/; one with a url is cloned when missing and fetched otherwise, one without is listed only.",
-      type: "array",
-      default: [],
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["name", "description"],
-        dependentRequired: { ref: ["url"] },
-        properties: {
-          name: { type: "string", pattern: checkoutName, description: "Its folder under repos/: letters, digits, dots, dashes and underscores, starting with a letter or digit" },
-          description: { type: "string", pattern: "\\S", description: "What it holds, for every session" },
-          url: { type: "string", minLength: 1, description: "Its origin, as Git clones it; without one the checkout is the owner's to create" },
-          ref: { type: "string", minLength: 1, description: "The branch or tag the first clone checks out; sync never switches an existing checkout" },
-        },
-      },
-    },
-  },
-} as const;
+const required = <S extends Schema.Top>(field: S, message: string) => field.pipe(Schema.annotateKey({ messageMissingKey: message }));
+
+const nameMessage = "must be one folder name under repos/, starting with a letter or digit, such as notes";
+const descriptionMessage = "must not be blank";
+
+const Entry = Schema.Struct({
+  // One path component, never `.`, `..` or hidden.
+  name: required(text(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, nameMessage, "Its folder under repos/: letters, digits, dots, dashes and underscores, starting with a letter or digit"), nameMessage),
+  description: required(text(/\S/, descriptionMessage, "What it holds, for every session"), descriptionMessage),
+  url: Schema.optionalKey(text(/./, "must be a repository URL", "Its origin, as Git clones it; without one the checkout is the owner's to create")),
+  ref: Schema.optionalKey(text(/./, "must be a branch or tag", "The branch or tag the first clone checks out; sync never switches an existing checkout")),
+})
+  .annotate({ message: "must be a mapping of name, description, url and ref", messageUnexpectedKey: "is not a field; use name, description, url and ref" })
+  .check(Schema.makeFilter(entry => entry.ref === undefined || entry.url !== undefined || { path: ["ref"], issue: "needs a url; a local-only checkout has no branch to clone" }));
 
 /** A working repository: local-only without a URL. */
-export type Entry = { name: string; description: string; url?: string; ref?: string };
+export type Entry = typeof Entry.Type;
 
-type Field = string | number | boolean | null | Field[] | { [key: string]: Field };
+const Entries = Schema.Array(Entry).annotate({
+  message: "must be a list",
+  description: "The office's working repositories, in the order sessions list them. Each is a checkout at repos/<name>/; one with a url is cloned when missing and fetched otherwise, one without is listed only.",
+});
 
-const fields = new Set(["name", "description", "url", "ref"]);
+export const settingsSchema = Schema.Struct({ entries: Entries.pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
 
-/** `value` as a string when it is one, so the parser reads each field once. */
-function text(value: Field | undefined): string | undefined {
-  return typeof value === "string" ? value : undefined;
+/** How a message names an entry: its position, and its name when it has one. */
+function label(index: number, entry: unknown): string {
+  const name = entry instanceof Object && "name" in entry ? entry.name : undefined;
+
+  return typeof name === "string" ? `entries[${index}] (${name})` : `entries[${index}]`;
 }
 
-/** One entry, or the problem naming it. */
-function readEntry(value: Field, index: number): Entry {
-  const where = `entries[${index}]`;
-
-  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error(`${where} must be a mapping of name, description, url and ref`);
-  const name = text(value.name);
-  const label = name === undefined ? where : `${where} (${name})`;
-  const unknown = Object.keys(value).find(key => !fields.has(key));
-
-  if (unknown !== undefined) throw new Error(`${label}: ${unknown} is not a field; use name, description, url and ref`);
-
-  if (name === undefined || !new RegExp(checkoutName).test(name)) throw new Error(`${label}: name must be one folder name under repos/, starting with a letter or digit, such as notes`);
-  const description = text(value.description);
-
-  if (description === undefined || description.trim() === "") throw new Error(`${label}: description must not be blank`);
-  const url = text(value.url);
-  const ref = text(value.ref);
-
-  if (value.url !== undefined && !url) throw new Error(`${label}: url must be a repository URL`);
-
-  if (value.ref !== undefined && !ref) throw new Error(`${label}: ref must be a branch or tag`);
-
-  if (ref !== undefined && url === undefined) throw new Error(`${label}: ref needs a url; a local-only checkout has no branch to clone`);
-
-  const entry: Entry = { name, description: description.trim() };
-
-  if (url !== undefined) entry.url = url;
-
-  if (ref !== undefined) entry.ref = ref;
-
-  return entry;
-}
-
-/** The entries of the package's settings, checked or not, in office.yaml's order; throws on the first one that is wrong, naming it. */
-export function readEntries(settings: { readonly entries?: Field } | Readonly<Record<string, Field | undefined>>): Entry[] {
-  const list = settings.entries ?? [];
-
-  if (!Array.isArray(list)) throw new Error("entries must be a list");
-  const entries = list.map(readEntry);
+/** The entries, or the first one named twice, said. */
+export function uniqueEntries(entries: readonly Entry[]): Result.Result<readonly Entry[], string> {
   const seen = new Set<string>();
 
   for (const [index, entry] of entries.entries()) {
-    if (seen.has(entry.name)) throw new Error(`entries[${index}] (${entry.name}): name is listed twice; each checkout needs its own folder under repos/`);
+    if (seen.has(entry.name)) return Result.fail(`${label(index, entry)}: name is listed twice; each checkout needs its own folder under repos/`);
     seen.add(entry.name);
   }
 
-  return entries;
+  return Result.succeed(entries);
+}
+
+const formatter = SchemaIssue.makeFormatterStandardSchemaV1();
+
+/** The first issue of decoding `list`, naming the entry and its field. */
+function wording(issue: SchemaIssue.Issue, list: unknown): string {
+  const [{ path = [], message }] = formatter(issue).issues;
+  const [index, field] = path.map(part => (typeof part === "object" ? part.key : part));
+
+  if (typeof index !== "number") return `entries ${message}`;
+  const where = label(index, Array.isArray(list) ? list[index] : undefined);
+
+  return field === undefined ? `${where}: ${message}` : `${where}: ${String(field)} ${message}`;
+}
+
+/** The entries of office.yaml's unchecked settings, in its order, or the first problem, naming the entry. */
+export function readEntries(settings: { readonly entries?: unknown }): Result.Result<readonly Entry[], string> {
+  const list = settings.entries ?? [];
+  const decoded = Schema.decodeUnknownResult(Entries)(list, { onExcessProperty: "error" });
+
+  return Result.isFailure(decoded) ? Result.fail(wording(decoded.failure.issue, list)) : uniqueEntries(decoded.success);
 }
