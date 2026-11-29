@@ -1,7 +1,7 @@
 // What the kernel gives a package's lifecycle functions and commands besides its settings and
 // registries: the office as the SDK describes it, and the host helpers scoped to the package; and
 // how it reads what `sync`, `up` and `down` return.
-import { Schema } from "effect";
+import { Effect, Result, Schema, Stream } from "effect";
 
 import type { OfficeInfo } from "../sdk/index.ts";
 import type { Host, SyncInputs, UpInputs } from "../sdk/legacy.ts";
@@ -35,38 +35,48 @@ export function packageHost(office: Office, name: string, { readOnly = false } =
 /** What `sync`, `up` and `down` may return: lines, or nothing. */
 const isReturnedLines = Schema.is(Schema.UndefinedOr(Schema.Array(Schema.String)));
 
+/** A package function's lines, each under the package's name, or the problem naming the package. */
+export type PackageLines = { ok: true; lines: string[] } | { ok: false; problem: string };
+
+type Phase = "sync" | "up" | "down";
+
+function failed(name: string, phase: Phase, error: unknown): PackageLines {
+  return { ok: false, problem: `package ${name}: its ${phase} failed: ${error instanceof Error ? error.message : String(error)}` };
+}
+
 /**
  * Calls package `name`'s `phase` function: its lines, each under the package's name, or the
  * problem naming the package when it threw or returned something other than lines.
  */
-export async function packageLines(name: string, phase: "sync" | "up" | "down", call: () => readonly string[] | void | Promise<readonly string[] | void>): Promise<{ ok: true; lines: string[] } | { ok: false; problem: string }> {
-  let returned: unknown;
+export const packageLines = Effect.fn("lifecycleInputs.packageLines")(function* (name: string, phase: Phase, call: () => readonly string[] | void | Promise<readonly string[] | void>) {
+  const returned = yield* Effect.result(Effect.tryPromise({ try: async () => await call(), catch: error => error }));
 
-  try {
-    returned = await call();
-  } catch (error) {
-    return { ok: false, problem: `package ${name}: its ${phase} failed: ${error instanceof Error ? error.message : String(error)}` };
-  }
+  if (Result.isFailure(returned)) return failed(name, phase, returned.failure);
 
-  if (!isReturnedLines(returned)) return { ok: false, problem: `package ${name}: its ${phase} returned something other than a list of lines` };
+  if (!isReturnedLines(returned.success)) return { ok: false, problem: `package ${name}: its ${phase} returned something other than a list of lines` } satisfies PackageLines;
 
-  return { ok: true, lines: (returned ?? []).map(line => `package ${name}: ${line}`) };
-}
+  return { ok: true, lines: (returned.success ?? []).map(line => `package ${name}: ${line}`) } satisfies PackageLines;
+});
 
 type HookRun = ({ phase: "sync" } & Pick<SyncInputs, "exclude" | "updateExcluded">) | ({ phase: "up"; starting: (name: string) => void } & Pick<UpInputs, "toolPostinstallFailed">);
 
-export async function* runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: HookRun) {
-  for (const { entry: { name }, manifest, settings } of gathered.packages) {
-    if (!manifest[run.phase]) continue;
+type HookPackage = Pick<Gathered, "packages">["packages"][number];
 
-    if (run.phase === "up") run.starting(name);
+const runHook = Effect.fnUntraced(function* (office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: HookRun, { entry: { name }, manifest, settings }: HookPackage) {
+  const inputs = () => ({ office: officeInfo(office), entries: gathered.entries, settings: structuredClone(settings) });
 
-    yield await packageLines(name, run.phase, () => {
-      const inputs = { office: officeInfo(office), entries: gathered.entries, settings: structuredClone(settings) };
+  if (run.phase === "sync") return yield* packageLines(name, run.phase, () => manifest.sync?.({ ...inputs(), exclude: run.exclude, updateExcluded: run.updateExcluded }));
 
-      return run.phase === "sync"
-        ? manifest.sync?.({ ...inputs, exclude: run.exclude, updateExcluded: run.updateExcluded })
-        : manifest.up?.({ ...inputs, host: packageHost(office, name), executor: executorAccess(office), toolPostinstallFailed: run.toolPostinstallFailed, updateExcluded: change => updateExcludedOrThrow(office, change) });
-    });
-  }
+  yield* Effect.sync(() => run.starting(name));
+  // Reading the access was part of calling the package's up, so a failure is its problem too.
+  const executor = yield* Effect.result(executorAccess(office).pipe(Effect.catchDefect(defect => Effect.fail(defect))));
+
+  if (Result.isFailure(executor)) return failed(name, run.phase, executor.failure);
+
+  return yield* packageLines(name, run.phase, () => manifest.up?.({ ...inputs(), host: packageHost(office, name), executor: executor.success, toolPostinstallFailed: run.toolPostinstallFailed, updateExcluded: change => updateExcludedOrThrow(office, change) }));
+});
+
+/** Each package's `sync` or `up`, in load order, one at a time as the stream is pulled: a consumer that fails on a problem stops the rest. */
+export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: HookRun): Stream.Stream<PackageLines> {
+  return Stream.fromIterable(gathered.packages.filter(({ manifest }) => manifest[run.phase] !== undefined)).pipe(Stream.mapEffect(item => runHook(office, gathered, run, item)));
 }

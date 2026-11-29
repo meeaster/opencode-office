@@ -9,7 +9,7 @@
 import { Effect } from "effect";
 
 import { officeInfo, packageHost, packageLines } from "../../lifecycle-inputs.ts";
-import { plain, plainPromise } from "../../lib/plain.ts";
+import { plain } from "../../lib/plain.ts";
 import type { Office } from "../../office.ts";
 import { definitionGate, installedDefinition } from "../definitions/inventory.ts";
 import { schemaSettings } from "../definitions/settings.ts";
@@ -129,7 +129,7 @@ export const shutdownPackages = Effect.fn("shutdown.shutdownPackages")(function*
       continue;
     }
 
-    const result = yield* plainPromise(() => packageLines(name, "down", () => down({ office: officeInfo(office), settings: settings.value, host: packageHost(office, name) })));
+    const result = yield* packageLines(name, "down", () => down({ office: officeInfo(office), settings: settings.value, host: packageHost(office, name) }));
 
     if (!result.ok) {
       yield* plain(() => say(result.problem));

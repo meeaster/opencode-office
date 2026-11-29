@@ -231,7 +231,7 @@ const packageCheckFunctions = Effect.fnUntraced(function* (office: Office, repor
         entries: gathered.entries,
         settings: structuredClone(item.settings),
         host: yield* plain(() => packageHost(office, item.entry.name, { readOnly: true })),
-        executor: yield* plain(() => executorAccess(office, { readOnly: true })),
+        executor: yield* executorAccess(office, { readOnly: true }),
       };
 
       return yield* plainPromise(async () => check.call(item.manifest, inputs));
