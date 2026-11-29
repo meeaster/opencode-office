@@ -30,18 +30,21 @@ For example, in `repos/builder/.opencode/opencode.jsonc`:
 }
 ```
 
-`repos/builder/extensions/local/index.js` can use the ordinary [OpenCode plugin API](https://opencode.ai/docs/build/plugins/server):
+`repos/builder/extensions/local/index.js` can use the ordinary [OpenCode plugin API](https://opencode.ai/v2/docs/build/plugins):
 
 ```js
-export default {
+import { Effect } from "effect";
+import { Plugin } from "@opencode/plugin/effect";
+
+export default Plugin.define({
   id: "builder-command",
-  async setup(ctx) {
-    await ctx.command.transform(editor => editor.add({
+  effect: ctx => Effect.gen(function* () {
+    yield* ctx.command.transform(editor => editor.add({
       name: "builder-command", description: "A command for builder",
-      async execute() { /* your command here */ },
+      execute: () => Effect.log("builder-command ran"), // your command here
     }));
-  },
-};
+  }),
+});
 ```
 
 Output excerpt from `office opencode inspect repos/builder/sample`:

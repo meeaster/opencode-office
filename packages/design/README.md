@@ -61,7 +61,7 @@ Out of the box this offers two ways to connect, **Sign in with Doop** (OAuth) an
    - **Agent key**: they create one in Doop under **Settings → Agent keys** and enter it in Executor's form. The app's account check connects to Doop's MCP server with it and without it, so a refused key shows in Executor.
 4. Sessions anywhere in the office find the tools with `office-executor`'s `search` (namespace `doop`). An agent can also request a new connect link itself, as Executor's `code-mode` skill describes.
 
-Executor runs in the office's compose project in either mode. The app sends agent keys to Doop at `http://doop:<port>/mcp` and OAuth tokens to Doop's advertised address; those are the hosts an account's credential may go to. Changing `port` means connecting the account again: an account keeps the hosts it was connected with.
+Executor runs in the office's compose project. The app sends agent keys to Doop at `http://doop:<port>/mcp` and OAuth tokens to Doop's advertised address; those are the hosts an account's credential may go to. Changing `port` means connecting the account again: an account keeps the hosts it was connected with.
 
 ### One address for the browser and Executor
 

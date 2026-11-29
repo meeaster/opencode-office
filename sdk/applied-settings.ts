@@ -39,7 +39,7 @@ export class AppliedSettingsWatchError extends Schema.TaggedError<AppliedSetting
   message: Schema.String,
 }) {}
 
-/** A package folder that doesn't tell a plugin what it needs: no office above it, or no declared OpenCode mode. */
+/** A package folder with no office above it, or one that can't be resolved. */
 export class PackageFolderError extends Schema.TaggedError<PackageFolderError>()("PackageFolderError", {
   /** The path that was read. */
   path: Schema.String,

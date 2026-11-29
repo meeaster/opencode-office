@@ -1,14 +1,15 @@
 // @office/sdk: what a package imports to be an office package. A package's definition is
 // `export default Package.define({...})`; a registry handle is `Registry.define({...})`.
 //
-// Settings and registry entries are Effect Schemas, and every function a package gives office
-// returns an Effect, run with the platform services in `PackageServices`. A capability on its inputs
-// that does work returns an Effect too; a pure read is a plain value or function.
+// Settings and registry entries are Effect Schemas, and every function a package gives office but
+// its access declaration returns an Effect, run with the platform services in `PackageServices`. A
+// capability on its inputs that does work returns an Effect too, which does nothing unless yielded;
+// a pure read is a plain value or function.
 //
 // The office executable registers its own copy of this module under the name `@office/sdk`, and
-// its own `effect`, before it loads a definition, so a package always gets those copies, whatever is
-// on disk. The copy sync writes beside an office's packages gives editors and tsc these types;
-// loading it throws. Named exports only: there is no default export.
+// its own `effect` and `effect/process`, before it loads a definition, so a package always gets
+// those copies, whatever is on disk. The copy sync writes beside an office's packages gives editors
+// and tsc these types; loading it throws. Named exports only: there is no default export.
 import type * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
@@ -251,8 +252,9 @@ export type AccessSource = {
 /**
  * A package's access declaration: the module its package.json names in `office.access`, whose
  * default export is `Package.access(settings => [...])`. It runs before the package set exists,
- * on a fresh office included, so it imports only `@office/sdk` and the package's own files, and
- * parses the settings itself: they are office.yaml's, not yet decoded with the schema.
+ * on a fresh office included, so it imports only `effect`, `@office/sdk` and the package's own
+ * files, and decodes the settings it reads itself: they are office.yaml's, not yet decoded with
+ * the schema. It is pure: it returns the list, not an Effect.
  */
 export type Access = (settings: Readonly<Record<string, SettingValue>>) => readonly AccessSource[];
 
