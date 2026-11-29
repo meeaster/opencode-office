@@ -2,22 +2,23 @@
 // package code. Delivery ownership is tracked separately.
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import * as v from "valibot";
+import { Schema } from "effect";
 import { OfficeError, type Office } from "../../office.ts";
-import { check } from "../../parse.ts";
+import { decode } from "../../parse.ts";
+import { keysAre, Name } from "../../schema.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
-import { assetPaths } from "./assets.ts";
+import { AssetPaths } from "./assets.ts";
 
 const file = ".office/resolved/opencode-assets.json";
 
-const declaration = v.union([
-  v.strictObject({ state: v.literal("unavailable") }),
-  v.strictObject({ state: v.literal("declared"), binding: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)), paths: assetPaths }),
+const Declaration = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("unavailable") }),
+  Schema.Struct({ state: Schema.Literal("declared"), binding: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)), paths: AssetPaths }),
 ]);
 
-const declarations = v.record(v.pipe(v.string(), v.regex(/^[a-z0-9][a-z0-9-]*$/)), declaration);
+const Declarations = Schema.Record(Schema.String, Declaration).check(keysAre(Name));
 
-export type Declaration = v.InferOutput<typeof declaration>;
+export type Declaration = typeof Declaration.Type;
 
 function storePath(office: Office) {
   for (const parent of [".office", ".office/resolved"]) {
@@ -47,7 +48,7 @@ export function readDeclarations(office: Office): Map<string, Declaration> {
     parsed = undefined;
   }
 
-  const read = check(v.safeParse(declarations, parsed));
+  const read = decode(Declarations, parsed);
 
   if (!read.ok) throw new OfficeError("invalid recorded OpenCode registration; run office sync --packages");
 
