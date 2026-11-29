@@ -510,7 +510,7 @@ export const upgradeToolsCommand = Command.make(
         const stage = reporter.stage("Services", { key: "services" });
         const updated = yield* commandOffice;
 
-        stage.done(yield* plainPromise(() => up(updated, { upgrade: true })));
+        stage.done(yield* up(updated, { upgrade: true }));
       }
 
       reporter.finish([]);

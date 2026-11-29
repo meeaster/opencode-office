@@ -3,48 +3,57 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Plugin, Skill } from "@opencode/plugin";
-import { officeRootOf } from "@office/sdk/applied-settings-legacy";
+import { Effect, Option, Ref, Schema } from "effect";
+import { Plugin, Skill } from "@opencode/plugin/effect";
+import { officeRootOf } from "@office/sdk/applied-settings";
 
-const office = officeRootOf(dirname(fileURLToPath(import.meta.url)));
-const file = join(office, ".office/packages/artifact-share/skills/share-artifact/SKILL.md");
+class ArtifactShareFileError extends Schema.TaggedError<ArtifactShareFileError>()("ArtifactShareFileError", {
+  path: Schema.String,
+  message: Schema.String,
+}) {}
+
+const Header = Schema.Struct({ description: Schema.String.check(Schema.makeFilter(text => text.trim() !== "")) });
+
+const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** The skill as OpenCode registers it: the description from its front matter and the body after it. */
-function shareArtifact(): Skill.Info {
-  const text = readFileSync(file, "utf8");
-  const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+const readSkill = Effect.fn("artifact-share.readSkill")(function* (path: string) {
+  const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new ArtifactShareFileError({ path, message: errorMessage(error) }) });
+  const header = frontMatter.exec(text);
 
-  if (frontMatter === null) throw new Error(`${file} has no front matter`);
+  if (header === null) return yield* new ArtifactShareFileError({ path, message: `${path} has no front matter` });
+  // Bun's parser, not effect/encoding's Yaml, which drops a folded description's final newline.
+  const meta = yield* Effect.try({ try: () => Bun.YAML.parse(header[1]), catch: error => new ArtifactShareFileError({ path, message: `${path}: ${errorMessage(error)}` }) }).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(Header)),
+    Effect.mapError(() => new ArtifactShareFileError({ path, message: `${path} has no description` })),
+  );
 
-  const meta = Bun.YAML.parse(frontMatter[1]);
+  // Its references/ are read relative to this path.
+  return yield* Schema.decodeUnknownEffect(Skill.Info)({ id: "share-artifact", name: "share-artifact", description: meta.description, path, content: text.slice(header[0].length) }).pipe(
+    Effect.mapError(error => new ArtifactShareFileError({ path, message: error.message })),
+  );
+});
 
-  if (!meta || typeof meta !== "object" || !("description" in meta) || typeof meta.description !== "string" || !meta.description.trim()) throw new Error(`${file} has no description`);
-
-  // SAFETY: The fixed id and name and the absolute path satisfy OpenCode's string brands.
-  return {
-    id: "share-artifact",
-    name: "share-artifact",
-    description: meta.description,
-    // Its references/ are read relative to this path.
-    path: file,
-    content: text.slice(frontMatter[0].length),
-  } as Skill.Info;
-}
-
-export default {
+export default Plugin.define({
   id: "artifact-share",
-  async setup(ctx) {
+  effect: ctx => Effect.gen(function* () {
+    const office = yield* Effect.orDie(officeRootOf(dirname(fileURLToPath(import.meta.url))));
+    const path = join(office, ".office/packages/artifact-share/skills/share-artifact/SKILL.md");
+    const last = yield* Ref.make(Option.none<Skill.Info>());
+    // OpenCode calls a transform synchronously; its reads run there, logging through OpenCode's logger.
+    const run = Effect.runSyncWith(yield* Effect.context<never>());
+
     // Read on each load of the skills, so an updated package's text arrives without a restart.
-    let last: Skill.Info | undefined;
+    yield* ctx.skill.transform(editor => {
+      const skill = run(readSkill(path).pipe(
+        Effect.flatMap(skill => Ref.set(last, Option.some(skill))),
+        Effect.catch(error => Effect.logError(`artifact-share plugin: cannot read share-artifact: ${error.message}`)),
+        Effect.andThen(Ref.get(last)),
+      ));
 
-    await ctx.skill.transform((editor) => {
-      try {
-        last = shareArtifact();
-      } catch (error) {
-        console.error("artifact-share plugin: cannot read share-artifact:", error);
-      }
-
-      if (last) editor.add(last);
+      if (Option.isSome(skill)) editor.add(skill.value);
     });
-  },
-} satisfies Plugin.Plugin;
+  }),
+});

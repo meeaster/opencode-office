@@ -1,53 +1,63 @@
-import { existsSync } from "node:fs";
+import { Effect, FileSystem, Result, Schedule, Schema } from "effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { join } from "node:path";
 
 import { cloneTarget } from "../../features/opencode/delivery.ts";
 import { cloneFolder, entry as entryAt } from "../../features/opencode/ownership.ts";
-import { executorEnvFile, type Office } from "../../office.ts";
+import { plain } from "../../lib/plain.ts";
+import { executorEnvFile, type Office, OfficeError } from "../../office.ts";
+import { openDecodeOptions } from "../../parse.ts";
 import type { Stage } from "../../report/index.ts";
-import type { Context, LoadedPlugin, Report, RootAnswer } from "./context.ts";
+import { anyFailure, type Context, LoadedPlugin, LoadedSkill, type Report, type RootAnswer } from "./context.ts";
 
 // OpenCode's list responses, with only the fields the check reads.
-type Listing<Item> = { data: Item[] };
+const Listing = <S extends Schema.Top>(item: S) => Schema.Struct({ data: Schema.Array(item) });
 
-type McpServer = { name: string; status: { status: string; error?: string } };
+const Agents = Listing(Schema.Struct({ id: Schema.String }));
+const Skills = Listing(LoadedSkill);
+const Plugins = Listing(LoadedPlugin);
+const McpServers = Listing(Schema.Struct({ name: Schema.String, status: Schema.Struct({ status: Schema.String, error: Schema.optionalKey(Schema.String) }) }));
 
 /**
  * What the OpenCode server loads at the office root: agents, plugins and the office-executor MCP.
- * Returns the root's skills and plugins once the server listed them.
+ * Succeeds with the root's skills and plugins once the server listed them.
  */
-export async function rootSession(office: Office, report: Report, run: Context, { auth, opencode, hasToken }: { auth: { authorization: string }; opencode: string; hasToken: boolean }, stage?: Stage): Promise<RootAnswer | undefined> {
+export const rootSession = Effect.fn("check.rootSession")(function* (office: Office, report: Report, run: Context, { auth, opencode, hasToken }: { auth: { authorization: string }; opencode: string; hasToken: boolean }, stage?: Stage) {
+  const fs = yield* FileSystem.FileSystem;
   const base = office.opencode.directory;
   const headers = { ...auth, "x-opencode-directory": base };
   let root: RootAnswer | undefined;
 
   stage?.detail("root: agents, skills, plugins and MCP");
 
-  try {
-    const agents = await settle(() => getJson<Listing<{ id: string }>>(`${opencode}/api/agent`, headers), (answer) => answer.data.length > 0);
+  yield* Effect.gen(function* () {
+    const agents = yield* settle(getJson(`${opencode}/api/agent`, Agents, headers), (answer) => answer.data.length > 0);
 
     report(agents.data.length > 0, "root: agents", agents.data.map((agent) => agent.id).join(", "));
 
     // Which skills load is the runtime's and its plugins' business; the root's list feeds the outside section.
-    const skills = (await getJson<Listing<{ id: string; path: string }>>(`${opencode}/api/skill`, headers)).data;
+    const skills = (yield* getJson(`${opencode}/api/skill`, Skills, headers)).data;
 
     // The root's plugins, which every folder of the office loads: each package's, the office package's
     // included. A folder still loading lists none of them yet.
     // Declared clones count once they are linked; a running server only loads a link it saw appear.
-    const linkedClones = office.plugins.filter((plugin) => {
-      const link = entryAt(office, plugin.name);
+    const linkedClones: Office["plugins"] = [];
 
-      return link?.office === true && !link.copied && link.target === cloneTarget(plugin.name) && existsSync(join(office.dir, cloneFolder, plugin.name, ".git"));
-    });
+    for (const plugin of office.plugins) {
+      const link = yield* plain(() => entryAt(office, plugin.name));
+
+      if (link?.office === true && !link.copied && link.target === cloneTarget(plugin.name) && (yield* fs.exists(join(office.dir, cloneFolder, plugin.name, ".git")).pipe(Effect.orElseSucceed(() => false)))) linkedClones.push(plugin);
+    }
 
     const plugins = [...run.loaded.plugins.keys(), ...linkedClones.map((plugin) => plugin.name)];
     const folder = `${base}/.opencode/plugins/`;
 
     // Each plugin OpenCode loaded from the root's .opencode/plugins/, by folder name.
-    const byName = (answer: Listing<LoadedPlugin>) =>
+    const byName = (answer: typeof Plugins.Type) =>
       new Map(answer.data.flatMap(({ source, state }) => (source.type === "local" && source.path?.startsWith(folder) ? [[source.path.slice(folder.length), state] as const] : [])));
 
-    const pluginAnswer = await settle(() => getJson<Listing<LoadedPlugin>>(`${opencode}/api/plugin`, headers), (answer) => plugins.every((name) => byName(answer).has(name)));
+    const pluginAnswer = yield* settle(getJson(`${opencode}/api/plugin`, Plugins, headers), (answer) => plugins.every((name) => byName(answer).has(name)));
     const states = byName(pluginAnswer);
 
     // What loads from outside is the same in every folder, so the root's answer stands for all.
@@ -64,8 +74,8 @@ export async function rootSession(office: Office, report: Report, run: Context, 
 
     report(pluginProblems.length === 0, "root: plugins", pluginProblems.length === 0 ? `${plugins.join(", ")} active` : pluginProblems.join("; ") + hint);
 
-    const mcp = await settle(
-      () => getJson<Listing<McpServer>>(`${opencode}/api/mcp`, headers),
+    const mcp = yield* settle(
+      getJson(`${opencode}/api/mcp`, McpServers, headers),
       (answer) => !hasToken || answer.data.some((entry) => entry.name === "office-executor" && entry.status.status === "connected"),
     );
 
@@ -77,37 +87,28 @@ export async function rootSession(office: Office, report: Report, run: Context, 
       "root: office-executor MCP",
       hasToken ? `${status}${executor?.status.error === undefined ? "" : ` ${executor.status.error}`}` : `no token yet: office setup saves one in ${executorEnvFile(office)}`,
     );
-  } catch (error) {
-    report(false, "root: OpenCode", String(error));
-  }
+  }).pipe(anyFailure, Effect.catch(error => Effect.sync(() => report(false, "root: OpenCode", String(error)))));
 
   return root;
-}
+});
 
-export async function getJson<Result>(url: string, headers: Record<string, string> = {}): Promise<Result> {
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(10_000) });
+/** GETs `url` within 10 seconds and decodes its JSON with `schema`; any status but 2xx fails, naming it. */
+export function getJson<S extends Schema.Codec<unknown, unknown>>(url: string, schema: S, headers: Record<string, string> = {}) {
+  return Effect.gen(function* () {
+    const response = yield* HttpClient.get(url, { headers }).pipe(Effect.timeout("10 seconds"));
 
-  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+    if (response.status < 200 || response.status > 299) return yield* new OfficeError({ message: `${url}: HTTP ${response.status}` });
 
-  return JSON.parse(await response.text());
+    return yield* HttpClientResponse.schemaBodyJson(schema, openDecodeOptions)(response);
+  });
 }
 
 // Right after `office up`, OpenCode refuses connections, then lists no agents until the folder
-// has loaded. Poll until `ready` holds or a minute passes, and return the last answer.
-export async function settle<Result>(read: () => Promise<Result>, ready: (value: Result) => boolean): Promise<Result> {
-  let lastError: unknown;
-
-  for (let attempt = 0; attempt < 30; attempt++) {
-    if (attempt > 0) await Bun.sleep(2_000);
-
-    try {
-      const value = await read();
-
-      if (ready(value) || attempt === 29) return value;
-    } catch (error) {
-      lastError = error;
-    }
-  }
-
-  throw lastError;
+// has loaded. Ask every 2 seconds until `ready` holds or 30 answers came, and succeed with the last
+// answer, or fail with the last failure when the last try failed.
+export function settle<A, E, R>(read: Effect.Effect<A, E, R>, ready: (value: A) => boolean) {
+  return Effect.result(read).pipe(
+    Effect.repeat({ schedule: Schedule.spaced("2 seconds"), times: 29, until: (result) => Result.isSuccess(result) && ready(result.success) }),
+    Effect.flatMap((result) => Result.isSuccess(result) ? Effect.succeed(result.success) : Effect.fail(result.failure)),
+  );
 }

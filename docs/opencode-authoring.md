@@ -17,25 +17,26 @@ A package reaches OpenCode only through what its `setup` registers with the core
 
 ```ts
 // office.ts
+import { Effect } from "effect";
 import { opencode } from "@office/opencode";
 import { Package } from "@office/sdk";
 
 export default Package.define({
-  setup(ctx) {
-    opencode.plugins.add(ctx, { directory: "plugin" });
-    opencode.panels.add(ctx, { file: "gui/dist/gui-experimental.cjs" });
-  },
+  setup: ctx => Effect.gen(function* () {
+    yield* opencode.plugins.add(ctx, { directory: "plugin" });
+    yield* opencode.panels.add(ctx, { file: "gui/dist/gui-experimental.cjs" });
+  }),
 });
 ```
 
-A registration can depend on settings like any other entry `setup` adds:
+Each `add` is an Effect to `yield*`: one that isn't yielded registers nothing, and TypeScript doesn't say so. A registration can depend on settings like any other entry `setup` adds:
 
 ```ts
-setup(ctx) {
+setup: ctx => Effect.gen(function* () {
   if (ctx.settings.edition === "notes-only") return;
-  opencode.plugins.add(ctx, { directory: "extensions/server" });
-  if (ctx.settings.edition === "desktop") opencode.panels.add(ctx, { file: "dist/review.cjs" });
-}
+  yield* opencode.plugins.add(ctx, { directory: "extensions/server" });
+  if (ctx.settings.edition === "desktop") yield* opencode.panels.add(ctx, { file: "dist/review.cjs" });
+}),
 ```
 
 `edition` here is an ordinary setting of the example package. On the next `office sync --packages`, `notes-only` withdraws the package's server plugin. Not registering a desktop panel stops copying and registering it; it **does not uninstall** a shared bundle or edit the machine's existing registration. For a managed package, sync updates the same real folder even when the registered server directory changes.
@@ -45,5 +46,77 @@ setup(ctx) {
 **Contract.** Use relative paths from this package's directory: one existing directory for the server and one existing regular `.cjs` file for the panel. Absolute, traversal and redirected paths are refused, as are symlinks inside a copy source. Each registry's schema refuses a malformed path, and a second server directory or panel from the same package fails gathering before publication. A missing path fails delivery, naming the package. Sync owns plugin copies by [receipt](opencode-sources.md#who-owns-each-source) and recognizes local plugin links by their target. Sync never edits an OpenCode config for server plugins.
 
 **Applied record.** Sync records what it applied in `.office/resolved/opencode-assets.json`: each package's relative paths, or an unavailable status, bound to its selection, settings and, for a pulled package, its source identity. It holds no functions or settings values and confers no ownership of links. `office opencode inspect` and `office gui dev <local-package>` read only this record, so neither runs package code; sync reads it to name a withdrawn package's panel. `office check` gathers every package, so it reports what they register now. `gui dev` watches the recorded bundle and refuses a package whose settings or source changed since the last sync; restart it after changing the registration. Each time it starts or the build writes, it checks the files themselves before copying: a bundle folder that leads outside the package through a link, or a bundle that isn't a regular file there, stops it, while a build removing its output is only waited out.
+
+## Write the plugin
+
+A package's plugin is an ordinary OpenCode plugin on OpenCode's Effect API, [`@opencode/plugin/effect`](https://opencode.ai/v2/docs/build/plugins): its default export is `Plugin.define({ id, effect })`. It touches Office only through `@office/sdk/applied-settings`. Here is a local `notes` package's plugin, which offers the package's skill while its `enable_skill` setting is on:
+
+```ts
+// packages/notes/plugin/index.ts
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Effect, Option, Ref, Result, Schema, Stream } from "effect";
+import { Plugin, Skill } from "@opencode/plugin/effect";
+import { officeRootOf, watchAppliedSettingsAs } from "@office/sdk/applied-settings";
+
+const Settings = Schema.Struct({ enable_skill: Schema.Boolean });
+
+class SkillFileError extends Schema.TaggedError<SkillFileError>()("SkillFileError", { message: Schema.String }) {}
+
+const readSkill = Effect.fn("notes.readSkill")(function* (path: string) {
+  const content = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new SkillFileError({ message: `${path} can't be read: ${String(error)}` }) });
+
+  return yield* Schema.decodeUnknownEffect(Skill.Info)({ id: "notes", name: "notes", description: "File a note in this office", path, content }).pipe(
+    Effect.mapError(error => new SkillFileError({ message: error.message })),
+  );
+});
+
+export default Plugin.define({
+  id: "notes",
+  effect: ctx => Effect.gen(function* () {
+    const office = yield* Effect.orDie(officeRootOf(dirname(fileURLToPath(import.meta.url))));
+    const path = join(office, "packages/notes/skills/notes/SKILL.md");
+    const enabled = yield* Ref.make(false);
+    const last = yield* Ref.make(Option.none<Skill.Info>());
+    const run = Effect.runSyncWith(yield* Effect.context<never>());
+
+    yield* ctx.skill.transform(editor => {
+      const skill = run(Effect.gen(function* () {
+        if (!(yield* Ref.get(enabled))) return Option.none<Skill.Info>();
+        yield* readSkill(path).pipe(
+          Effect.flatMap(read => Ref.set(last, Option.some(read))),
+          Effect.catch(error => Effect.logError(`notes plugin: keeping the last good skill: ${error.message}`)),
+        );
+
+        return yield* Ref.get(last);
+      }));
+
+      if (Option.isSome(skill)) editor.add(skill.value);
+    });
+
+    yield* watchAppliedSettingsAs(office, "notes", Settings).pipe(
+      Stream.runForEach(Result.match({
+        onFailure: error => Effect.logError(`notes plugin: keeping the last good settings: ${error.message}`),
+        onSuccess: settings => Ref.set(enabled, settings.enable_skill).pipe(Effect.andThen(ctx.skill.reload())),
+      })),
+      Effect.catch(error => Effect.logError(`notes plugin: stopped following the settings: ${error.message}`)),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+  }),
+});
+```
+
+OpenCode sets the rules this follows:
+
+- **What it imports.** OpenCode supplies `effect` and `@opencode/plugin`, every subpath, at the versions it runs: import them, and leave them out of a bundle. Bundle anything else, `@office/sdk/applied-settings` included, which needs only `effect` and Node's built-ins.
+- **Its lifetime.** OpenCode runs the effect when it loads the plugin and gives it a `Scope`, which it closes when it unloads the plugin. Every registration belongs to that scope; fork long-lived work into it and acquire what must be released with `Effect.acquireRelease`, never returning a stop function. Fork a watch with `Effect.forkScoped({ startImmediately: true })`: a plain `forkScoped` hasn't started when the effect returns, so it misses a change made right after the load.
+- **No failures.** The effect's type allows no failure, and a hook or transform can't fail either: a transform that throws disables the plugin. Catch each failure, log it with `Effect.logError` and keep serving the last good value. Only a plugin that can't run at all, such as one with no office above its folder, dies (`Effect.orDie`), which OpenCode reports as a failed load.
+- **No platform services.** OpenCode provides no `FileSystem` or `ChildProcessSpawner`, so read files with `node:fs` (and run processes with `node:child_process`) inside small named Effects with a tagged error, and decode what they read with Schema.
+- **Synchronous transforms.** OpenCode calls a transform's callback synchronously, inside a read of its list. Run the callback's reads with `Effect.runSyncWith(yield* Effect.context<never>())`, taken in the plugin's effect, so their logs reach OpenCode's logger.
+- **Its log.** `Effect.log` and `Effect.logError` lines go to OpenCode's log file (`~/.local/share/opencode/log/opencode.log` for a host server), not to its standard error or the journal.
+- **Settings.** Decode the package's applied settings with the plugin's own `Schema.Struct`, which may name only the settings it reads: `readAppliedSettingsAs(office, name, Settings)` once, or `watchAppliedSettingsAs(office, name, Settings)` to follow syncs. The watch is a `Stream` whose first element is the read at its start and whose every element is a `Result`: a failure is a read or decode that went wrong, which doesn't end the watch.
+
+The office's `opencode-plugin` skill holds what OpenCode's docs don't say, and how to verify a plugin in a running server.
 
 From the CLI checkout, `./bin/test ./src/features/opencode/test/opencode-scope-registrations.e2e.test.ts` exercises conditional registration, failure retention, pinned repair, a dev watcher, machine registration and owner replacements through a compiled executable. The [native test](opencode-sources.md#reproduce-the-native-check) has its own opt-in launcher.

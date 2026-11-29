@@ -132,19 +132,21 @@ test("the office plugin's bundle loads in a fresh process and gives the guidance
   // OpenCode supplies effect and @opencode/plugin to a plugin by name; so does this process.
   const script = `
     (await import(${JSON.stringify(Bun.resolveSync("@opencode/plugin/runtime", import.meta.dir))})).ensurePluginRuntime();
+    const { Effect, Exit, Scope } = await import(${JSON.stringify(Bun.resolveSync("effect", import.meta.dir))});
     const plugin = (await import(${JSON.stringify(join(dir, ".opencode/plugins/office/index.js"))})).default;
     const hooks = [];
     let text = "";
-    const registration = { dispose: async () => {} };
-    const close = await plugin.setup({
+    const registered = { dispose: Effect.void };
+    const scope = Effect.runSync(Scope.make());
+    await Effect.runPromise(plugin.effect({
       location: { directory: ${JSON.stringify(dir)} },
-      session: { async hook(_, handler) { hooks.push(handler); return registration; }, instructions: { entry: { async put(entry) { text = entry.value; } } }, compact: async () => ({}) },
-      skill: { transform: async () => registration, list: async () => ({ data: [] }), reload: async () => {} },
-      mcp: { transform: async () => registration },
-      tool: { transform: async () => registration },
-    });
-    for (const hook of hooks) await hook({ sessionID: "fixture" });
-    close?.();
+      session: { hook: (_, handler) => Effect.sync(() => (hooks.push(handler), registered)), instructions: { entry: { put: entry => Effect.sync(() => { if (entry.key === "office") text = entry.value; }) } }, compact: () => Effect.succeed({}) },
+      skill: { transform: () => Effect.succeed(registered), list: () => Effect.succeed({ data: [] }), reload: () => Effect.void },
+      mcp: { transform: () => Effect.succeed(registered) },
+      tool: { transform: () => Effect.succeed(registered) },
+    }).pipe(Scope.provide(scope)));
+    for (const hook of hooks) await Effect.runPromise(hook({ sessionID: "fixture" }));
+    await Effect.runPromise(Scope.close(scope, Exit.void));
     process.stdout.write(text);
   `;
 

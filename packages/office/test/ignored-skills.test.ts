@@ -3,7 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { describeIgnoredSkills, expandFolder, ignoredFolders, ignoredSkills, inFolders, skillsIn } from "../plugin/ignored-skills.ts";
+import { Effect } from "effect";
+
+import { describeIgnoredSkills, expandFolder, ignoredFolders, ignoredSkills, inFolders as inFoldersEffect, skillsIn } from "../plugin/ignored-skills.ts";
+
+const inFolders = (folders: string[], path: string) => Effect.runSync(inFoldersEffect(folders, path));
 
 let dir: string;
 let home: string;

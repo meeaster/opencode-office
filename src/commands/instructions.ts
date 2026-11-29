@@ -42,7 +42,7 @@ export const instructionsCommand = Command.make(
 
     const text = Option.isSome(session)
       ? yield* commandOffice.pipe(Effect.flatMap(office => sessionInstructions(office, session.value)), Effect.provide(httpClient))
-      : yield* plain(() => officeInstructions(Option.getOrElse(folder, () => resolve(flag ?? process.cwd()))));
+      : yield* officeInstructions(Option.getOrElse(folder, () => resolve(flag ?? process.cwd())));
 
     if (text !== "") yield* Console.log(text);
   })),
