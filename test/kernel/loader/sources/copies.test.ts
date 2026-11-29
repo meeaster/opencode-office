@@ -12,6 +12,7 @@ import { materializePackage, writeOfficeDeclaration } from "../../../../src/load
 import { readAppliedSettings } from "../../../../sdk/applied-settings-legacy.ts";
 import { readLockSection } from "../../../../src/versions.ts";
 import { readReceipts } from "../../../../packages/seeds/store.ts";
+import { run } from "../../../support/effect.ts";
 import { definitionText, markingDefinition, pluginDefinition, settingsSchema, writePackage } from "../../../support/test-package.ts";
 
 let dir: string;
@@ -287,7 +288,7 @@ test("sync installs the built-in packages from the tool and restores an edited c
   expect(existsSync(join(office, ".office/packages/office/plugin/index.js"))).toBe(true);
 
   const original = readFileSync(skill, "utf8");
-  const received = readReceipts(office);
+  const received = await run(readReceipts(office));
 
   expect([...received.values()].some((receipt) => receipt.package === "knowledge" && "sha256" in receipt)).toBe(true);
 
@@ -300,7 +301,7 @@ test("sync installs the built-in packages from the tool and restores an edited c
   expect(restored[0]).toStartWith("restored .office/packages/office, undoing edits to skills/office/SKILL.md (edited);");
   expect(restored[1]).toStartWith("restored .office/packages/knowledge, undoing edits to README.md (removed);");
   expect(readFileSync(skill, "utf8")).toBe(original);
-  expect(readReceipts(office)).toEqual(received);
+  expect(await run(readReceipts(office))).toEqual(received);
   expect(await sync(loadOffice(office))).toEqual([]);
 });
 

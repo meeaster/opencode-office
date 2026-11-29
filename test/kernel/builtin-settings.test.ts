@@ -1,6 +1,6 @@
 // Each built-in's settings schema accepts the office.yaml settings its README shows, resolving them
 // as the earlier forms did, and its setup does what those settings ask.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,12 +9,16 @@ import { project } from "../../src/features/mise-integration/projection.ts";
 import { loadOffice } from "../../src/office.ts";
 import { installedDefinition, type InstalledPackage, type InstalledPackages } from "../../src/loader/definitions/inventory.ts";
 import { registerPackages } from "../../src/loader/definitions/registration.ts";
+import { loadEffect } from "../../src/loader/definitions/sdk.ts";
 import { schemaSettings } from "../../src/loader/definitions/settings.ts";
 import { defaultOffSetting } from "../../src/loader/sources/manifest-schema.ts";
 import type { SettingValue } from "../../src/schema.ts";
 import { toolPath } from "../../src/tool.ts";
 
 const office = mkdtempSync(join(tmpdir(), "office-builtin-settings-"));
+
+// Definitions that import effect, directly or through @office/seeds, read only once it is loaded, as gathering does.
+beforeAll(() => loadEffect());
 
 afterAll(() => rmSync(office, { recursive: true, force: true }));
 

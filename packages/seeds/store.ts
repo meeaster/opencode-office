@@ -3,8 +3,10 @@
 // and a `.gitattributes` that stops Git converting either. Office never deletes a stored seed: a
 // merge of two branches can reuse a seed one of them dropped.
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+
+import { Effect, FileSystem, type PlatformError, Predicate, Result, Schema } from "effect";
+import { PackageError } from "@office/sdk";
 
 /** The seed store, office-relative. */
 export const seedStore = ".office/seeds";
@@ -18,40 +20,51 @@ const seedAttributes = "* -text -filter -ident -working-tree-encoding\n";
 /** Where the store's files are staged before their rename: excluded from commits, unlike the store. */
 const staging = ".office";
 
+const PackageName = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]*$/));
+
+const Named = Schema.Struct({ package: PackageName });
+
+const Receipt = Schema.Union([
+  Schema.Struct({ package: PackageName, sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)) }),
+  Schema.Struct({ package: PackageName, existing: Schema.Literal(true) }),
+]);
+
 /**
  * A path's receipt: the package that handled it, and either the SHA-256 of the bytes office wrote
  * (office created it) or `existing: true` (a file was already there, so the office owns it).
  */
-export type Receipt = { package: string; sha256: string } | { package: string; existing: true };
+export type Receipt = typeof Receipt.Type;
+
+const ReceiptsDocument = Schema.Struct({ receipts: Schema.Record(Schema.String, Schema.Unknown) });
 
 /** The receipts, by office-relative path. A Map, so a path named like an Object property is kept as itself. */
 export type Receipts = Map<string, Receipt>;
 
-export function sha256(content: string | Buffer): string {
+const strict = { onExcessProperty: "error" } as const;
+
+export function sha256(content: string | Uint8Array): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
-export function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
+const utf8 = (text: string) => new TextEncoder().encode(text);
 
 /**
  * Writes `content` to `path` whole, through a uniquely named file in `staging` and a rename. The
  * staged file gets `mode` exactly, whatever the umask.
  */
-export function atomicWrite(path: string, content: string | Buffer, mode: number, stagingDir: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  mkdirSync(stagingDir, { recursive: true });
+export const atomicWrite = Effect.fn("seeds.atomicWrite")(function* (path: string, content: Uint8Array, mode: number, stagingDir: string) {
+  const fs = yield* FileSystem.FileSystem;
+
+  yield* fs.makeDirectory(dirname(path), { recursive: true });
+  yield* fs.makeDirectory(stagingDir, { recursive: true });
   const temporary = join(stagingDir, `${basename(path)}.${randomBytes(8).toString("hex")}.new`);
 
-  try {
-    writeFileSync(temporary, content, { mode, flag: "wx" });
-    chmodSync(temporary, mode);
-    renameSync(temporary, path);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-}
+  yield* Effect.gen(function* () {
+    yield* fs.writeFile(temporary, content, { mode, flag: "wx" });
+    yield* fs.chmod(temporary, mode);
+    yield* fs.rename(temporary, path);
+  }).pipe(Effect.ensuring(Effect.ignore(fs.remove(temporary, { force: true }))));
+});
 
 /** `path` as one shell word in a printed command: as it is when plain, single-quoted otherwise. */
 function shellWord(path: string): string {
@@ -72,72 +85,81 @@ export function plainPath(path: string): boolean {
   return path !== "" && !path.includes("\\") && !/[\n\r\0]/.test(path) && path.split("/").every(part => part !== "" && part !== "." && part !== "..");
 }
 
+/** Whether a failed lstat found nothing at the path: none there, or a folder on the way is a file. */
+function nothingThere(error: PlatformError.PlatformError): boolean {
+  const { reason } = error;
+
+  if (Predicate.isTagged(reason, "NotFound")) return true;
+
+  return Predicate.isTagged(reason, "BadResource") && reason.cause instanceof Error && "code" in reason.cause && reason.cause.code === "ENOTDIR";
+}
+
 /** What is at `path`, not following a link; undefined when nothing is, including when a folder on the way is a file. */
-function entryAt(path: string) {
-  try {
-    return lstatSync(path, { throwIfNoEntry: false });
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOTDIR") return undefined;
-    throw error;
-  }
-}
+export const entryAt = Effect.fnUntraced(function* (path: string) {
+  const fs = yield* FileSystem.FileSystem;
 
-const packageName = /^[a-z0-9][a-z0-9-]*$/;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+  return yield* fs.lstat(path).pipe(Effect.catchIf(nothingThere, () => Effect.succeed(undefined)));
+});
 
 /** One receipt read from the file, or why it isn't one. */
-function parseReceipt(path: string, value: unknown): Receipt | string {
-  if (!plainPath(path)) return `${path}: must be a path relative to the office`;
+function parseReceipt(path: string, value: unknown): Result.Result<Receipt, string> {
+  if (!plainPath(path)) return Result.fail(`${path}: must be a path relative to the office`);
 
-  if (!isRecord(value) || typeof value.package !== "string" || !packageName.test(value.package)) return `${path}: must be { package, sha256 } or { package, existing: true }, with a package name`;
-  const keys = Object.keys(value).sort().join(",");
+  if (Result.isFailure(Schema.decodeUnknownResult(Named)(value))) return Result.fail(`${path}: must be { package, sha256 } or { package, existing: true }, with a package name`);
 
-  if (keys === "package,sha256" && typeof value.sha256 === "string" && /^[0-9a-f]{64}$/.test(value.sha256)) return { package: value.package, sha256: value.sha256 };
-
-  if (keys === "existing,package" && value.existing === true) return { package: value.package, existing: true };
-
-  return `${path}: must be { package, sha256 } with 64 lowercase hex digits, or { package, existing: true }`;
+  return Schema.decodeUnknownResult(Receipt)(value, strict).pipe(Result.mapError(() => `${path}: must be { package, sha256 } with 64 lowercase hex digits, or { package, existing: true }`));
 }
 
-/**
- * The receipts in the office at `dir`; none when the file is missing. Throws naming the file when
- * it is anything but a file, a link too, or isn't valid JSON of the right shape: it is never read
- * as empty.
- */
-export function readReceipts(dir: string): Receipts {
-  const file = join(dir, receiptsFile);
-  const info = entryAt(file);
-
-  if (info === undefined) return new Map();
-
-  if (!info.isFile()) throw new Error(`${receiptsFile} is not a file (${info.isSymbolicLink() ? "a link" : "a folder or other entry"}); restore it from Git`);
-  let document: unknown;
+/** The receipts in the receipts file's `text`, or why it isn't valid JSON of the right shape, naming the file. */
+export function parseReceipts(text: string): Result.Result<Receipts, string> {
+  let json: unknown;
 
   try {
-    document = JSON.parse(readFileSync(file, "utf8"));
+    json = JSON.parse(text);
   } catch (error) {
-    throw new Error(`${receiptsFile} is not valid JSON: ${message(error)}; restore it from Git`);
+    return Result.fail(`${receiptsFile} is not valid JSON: ${error instanceof Error ? error.message : String(error)}; restore it from Git`);
   }
 
-  if (!isRecord(document) || Object.keys(document).join(",") !== "receipts" || !isRecord(document.receipts)) throw new Error(`${receiptsFile} is not valid: it must be { "receipts": { "<path>": … } }; restore it from Git`);
+  const document = Schema.decodeUnknownResult(ReceiptsDocument)(json, strict);
+
+  if (Result.isFailure(document)) return Result.fail(`${receiptsFile} is not valid: it must be { "receipts": { "<path>": … } }; restore it from Git`);
   const receipts: Receipts = new Map();
   const problems: string[] = [];
 
   // JSON.parse defines every key as an own property, so `__proto__` is read as a path too.
-  for (const [path, value] of Object.entries(document.receipts)) {
+  for (const [path, value] of Object.entries(document.success.receipts)) {
     const receipt = parseReceipt(path, value);
 
-    if (typeof receipt === "string") problems.push(receipt);
-    else receipts.set(path, receipt);
+    if (Result.isFailure(receipt)) problems.push(receipt.failure);
+    else receipts.set(path, receipt.success);
   }
 
-  if (problems.length) throw new Error(`${receiptsFile} is not valid: ${problems.join("; ")}; restore it from Git`);
+  if (problems.length) return Result.fail(`${receiptsFile} is not valid: ${problems.join("; ")}; restore it from Git`);
 
-  return receipts;
+  return Result.succeed(receipts);
 }
+
+/**
+ * The receipts in the office at `dir`; none when the file is missing. Fails naming the file when
+ * it is anything but a file, a link too, or isn't valid JSON of the right shape: it is never read
+ * as empty.
+ */
+export const readReceipts = Effect.fn("seeds.readReceipts")(function* (dir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const file = join(dir, receiptsFile);
+  const info = yield* entryAt(file).pipe(Effect.mapError(error => new PackageError({ message: error.message })));
+  const none: Receipts = new Map();
+
+  if (info === undefined) return none;
+
+  if (info.type !== "File") return yield* new PackageError({ message: `${receiptsFile} is not a file (${info.type === "SymbolicLink" ? "a link" : "a folder or other entry"}); restore it from Git` });
+  const text = yield* fs.readFileString(file, "utf8").pipe(Effect.mapError(error => new PackageError({ message: `${receiptsFile} is not valid JSON: ${error.message}; restore it from Git` })));
+  const receipts = parseReceipts(text);
+
+  if (Result.isFailure(receipts)) return yield* new PackageError({ message: receipts.failure });
+
+  return receipts.success;
+});
 
 /** A map's entries sorted by their path keys: the order of the receipts file and of every listing. */
 export function byPath<T>(map: ReadonlyMap<string, T>): [string, T][] {
@@ -156,9 +178,9 @@ export function renderReceipts(receipts: Receipts): string {
 }
 
 /** Writes the receipts of the office at `dir`, whole by rename. */
-export function writeReceipts(dir: string, receipts: Receipts): void {
-  atomicWrite(join(dir, receiptsFile), renderReceipts(receipts), 0o644, join(dir, staging));
-}
+export const writeReceipts = Effect.fn("seeds.writeReceipts")(function* (dir: string, receipts: Receipts) {
+  yield* atomicWrite(join(dir, receiptsFile), utf8(renderReceipts(receipts)), 0o644, join(dir, staging));
+});
 
 /** Whether two receipt maps hold the same receipts. */
 export function sameReceipts(left: Receipts, right: Receipts): boolean {
@@ -175,25 +197,27 @@ export function restoreAdvice(hash: string): string {
   return `restore it from Git (git checkout -- ${stored}) or, if it was never committed, copy the file as office laid it down (for an unchanged file, the office's file) to ${stored}`;
 }
 
+type StoredEntry = Uint8Array | "missing" | "not a file";
+
 /** Stored seed `hash` in the office at `dir`: its bytes, `missing`, or `not a file` for a folder, a link or anything else office won't read as one. */
-function storedEntry(dir: string, hash: string): Buffer | "missing" | "not a file" {
+const storedEntry = Effect.fnUntraced(function* (dir: string, hash: string) {
+  const fs = yield* FileSystem.FileSystem;
   const path = join(dir, seedStore, hash);
-  const info = entryAt(path);
+  const info = yield* entryAt(path);
+  const entry: StoredEntry = info === undefined ? "missing" : info.type === "File" ? yield* fs.readFile(path) : "not a file";
 
-  if (info === undefined) return "missing";
-
-  return info.isFile() ? readFileSync(path) : "not a file";
-}
+  return entry;
+});
 
 /** The stored seed `hash` in the office at `dir`, or undefined when it isn't stored as a file. */
-export function readStoredSeed(dir: string, hash: string): Buffer | undefined {
-  const entry = storedEntry(dir, hash);
+export const readStoredSeed = Effect.fn("seeds.readStoredSeed")(function* (dir: string, hash: string) {
+  const entry = yield* storedEntry(dir, hash);
 
   return entry === "missing" || entry === "not a file" ? undefined : entry;
-}
+});
 
 /** What is wrong with a stored seed's entry for `hash`, and how to repair it, or undefined when nothing is. */
-function entryFault(entry: Buffer | "missing" | "not a file", hash: string): { what: string; repair: string } | undefined {
+function entryFault(entry: StoredEntry, hash: string): { what: string; repair: string } | undefined {
   if (entry === "missing") return { what: "is missing", repair: restoreAdvice(hash) };
 
   if (entry === "not a file") return { what: "is not a file", repair: `remove it, then ${restoreAdvice(hash)}` };
@@ -205,50 +229,48 @@ function entryFault(entry: Buffer | "missing" | "not a file", hash: string): { w
  * What is wrong with stored seed `hash` in the office at `dir`, with how to repair it: missing, not
  * a file, bytes that don't hash to its name, or nothing.
  */
-export function storedSeedFault(dir: string, hash: string): string | undefined {
-  const fault = entryFault(storedEntry(dir, hash), hash);
+export const storedSeedFault = Effect.fn("seeds.storedSeedFault")(function* (dir: string, hash: string) {
+  const fault = entryFault(yield* storedEntry(dir, hash), hash);
 
   return fault && `${fault.what}; ${fault.repair}`;
-}
+});
 
 /**
  * Keeps `bytes`, whose SHA-256 is `hash`, in the seed store of the office at `dir`, written whole by
  * rename. Only a missing seed is written. One already stored is left as it is; when its bytes don't
- * hash to its name, or it isn't a file, it throws, as it does when the store can't be written,
+ * hash to its name, or it isn't a file, it fails, as it does when the store can't be written,
  * naming the seed's place in the store.
  */
-export function storeSeed(dir: string, hash: string, bytes: Buffer): void {
+export const storeSeed = Effect.fn("seeds.storeSeed")(function* (dir: string, hash: string, bytes: Uint8Array) {
   const stored = `${seedStore}/${hash}`;
-  let fault: ReturnType<typeof entryFault>;
 
-  try {
-    const entry = storedEntry(dir, hash);
+  const fault = yield* Effect.gen(function* () {
+    const entry = yield* storedEntry(dir, hash);
 
-    if (entry === "missing") atomicWrite(join(dir, stored), bytes, 0o644, join(dir, staging));
-    else fault = entryFault(entry, hash);
-  } catch (error) {
-    throw new Error(`could not store it as ${stored}, so it isn't copied: ${message(error)}`);
-  }
+    if (entry !== "missing") return entryFault(entry, hash);
+    yield* atomicWrite(join(dir, stored), bytes, 0o644, join(dir, staging));
+  }).pipe(Effect.mapError(error => new PackageError({ message: `could not store it as ${stored}, so it isn't copied: ${error.message}` })));
 
-  if (fault !== undefined) throw new Error(`${stored} ${fault.what}, so it isn't copied; ${fault.repair}`);
-}
+  if (fault !== undefined) return yield* new PackageError({ message: `${stored} ${fault.what}, so it isn't copied; ${fault.repair}` });
+});
 
 /**
  * Keeps the store's `.gitattributes`, rewriting it when it is missing or differs, once the store of
  * the office at `dir` holds anything else, or when `receipts` says the receipts file is about to be
- * written into it. Returns a line when it wrote it; throws naming it when it can't.
+ * written into it. Succeeds with a line when it wrote it; fails naming it when it can't.
  */
-export function keepSeedAttributes(dir: string, receipts = false): string[] {
+export const keepSeedAttributes = Effect.fn("seeds.keepSeedAttributes")(function* (dir: string, receipts = false) {
+  const fs = yield* FileSystem.FileSystem;
   const attributes = `${seedStore}/.gitattributes`;
 
-  try {
-    if (!receipts && (!existsSync(join(dir, seedStore)) || !readdirSync(join(dir, seedStore)).some(name => name !== ".gitattributes"))) return [];
+  const wrote = yield* Effect.gen(function* () {
+    if (!receipts && (!(yield* fs.exists(join(dir, seedStore))) || !(yield* fs.readDirectory(join(dir, seedStore))).some(name => name !== ".gitattributes"))) return false;
 
-    if (existsSync(join(dir, attributes)) && readFileSync(join(dir, attributes), "utf8") === seedAttributes) return [];
-    atomicWrite(join(dir, attributes), seedAttributes, 0o644, join(dir, staging));
-  } catch (error) {
-    throw new Error(`could not write ${attributes}, which stops Git converting stored seeds: ${message(error)}`);
-  }
+    if ((yield* fs.exists(join(dir, attributes))) && (yield* fs.readFileString(join(dir, attributes), "utf8")) === seedAttributes) return false;
+    yield* atomicWrite(join(dir, attributes), utf8(seedAttributes), 0o644, join(dir, staging));
 
-  return [`wrote ${attributes}`];
-}
+    return true;
+  }).pipe(Effect.mapError(error => new PackageError({ message: `could not write ${attributes}, which stops Git converting stored seeds: ${error.message}` })));
+
+  return wrote ? [`wrote ${attributes}`] : [];
+});
