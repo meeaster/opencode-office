@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Effect } from "effect";
 import { appliedReferences, writeAppliedReferences } from "../applied-references.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { gatherPackages } from "../../../gather.ts";
@@ -86,13 +87,13 @@ test("sync records office.yaml's references, then the packages' in the order the
   expect((await gatherPackages(loadOffice(office))).references.map(entry => entry.name)).toEqual(order);
 });
 
-test("before the first sync, the guidance and the GitHub planner's sources take office.yaml's own references", () => {
+test("before the first sync, the guidance and the GitHub planner's sources take office.yaml's own references", async () => {
   const office = join(dir, "office");
   mkdirSync(office);
   writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences: [{name: docs, url: https://github.com/example/docs.git}]\n");
   const read = appliedReferences(office, loadOffice(office));
 
   if (!read.ok) throw new Error(read.errors.join("; "));
-  expect(officeInstructions(office)).toContain("- `references/docs/`");
+  expect(await Effect.runPromise(officeInstructions(office))).toContain("- `references/docs/`");
   expect(sources(loadOffice(office), read.value)).toContainEqual({ what: "reference docs", url: "https://github.com/example/docs.git", pushes: false });
 });

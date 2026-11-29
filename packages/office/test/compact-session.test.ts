@@ -1,14 +1,25 @@
 import { expect, test } from "bun:test";
+import { Effect } from "effect";
+import type { Tool } from "@opencode/plugin/effect";
 
 import { compactSessionTool } from "../plugin/compact-session.ts";
 
+// SAFETY: The tool reads only the caller's session ID.
+const caller = { sessionID: "ses_caller" } as Tool.Context;
+
 test("compact_session queues a compaction of the session that calls it, as a direct tool", async () => {
   const requests: unknown[] = [];
-  const tool = compactSessionTool(async (input) => { requests.push(input); });
-  // SAFETY: The tool reads only the caller's session ID.
-  const caller = { sessionID: "ses_caller" } as Parameters<typeof tool.execute>[1];
+  const tool = compactSessionTool((input) => Effect.sync(() => { requests.push(input); }));
 
   expect(tool.options).toEqual({ codemode: false });
-  expect(await tool.execute({}, caller)).toEqual({ content: expect.stringContaining("queued") });
+  expect(tool.input).toEqual({ type: "object", properties: {}, additionalProperties: false });
+  expect(await Effect.runPromise(tool.execute({}, caller))).toEqual({ content: expect.stringContaining("queued") });
   expect(requests).toEqual([{ sessionID: "ses_caller", delivery: "queue" }]);
+});
+
+test("a compaction OpenCode refuses fails the call with its message", async () => {
+  const tool = compactSessionTool(() => Effect.fail(new Error("Session not found: ses_caller")));
+  const error = await Effect.runPromise(Effect.flip(tool.execute({}, caller)));
+
+  expect(error).toMatchObject({ _tag: "Tool.Error", message: "Session not found: ses_caller" });
 });

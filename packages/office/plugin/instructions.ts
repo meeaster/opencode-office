@@ -1,29 +1,40 @@
 // The office's guidance for a session, built from office.yaml and the folders. The office
 // package's plugin adds it to each session; `office instructions [folder]` runs this same code to print it, so the
 // text is never hidden. Every folder of the office gets the same text: a session started inside a
-// working repository also loads that repository's own instructions, natively.
+// working repository also loads that repository's own instructions, natively. Its reads are Node's,
+// inside named Effects that need no services: OpenCode gives the plugin none.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { Effect, Option, Schema } from "effect";
 
-import { officeRootAt } from "@office/sdk/applied-settings-legacy";
+import { officeRootAt } from "@office/sdk/applied-settings";
 
 import { decode, type Parsed } from "../../../src/parse.ts";
 import { OfficeConfig, resolveTools } from "../../../src/schema.ts";
 import { type AppliedReference, appliedReferences } from "../../../src/features/references/applied-references.ts";
 import sessionScope from "../claude/session-scope.txt" with { type: "text" };
 
+/** office.yaml or the applied references couldn't be read or parsed. */
+export class OfficeInstructionsError extends Schema.TaggedError<OfficeInstructionsError>()("OfficeInstructionsError", {
+  path: Schema.String,
+  message: Schema.String,
+}) {}
+
 // What the text uses from office.yaml, read through the schema the CLI uses.
 type OfficeInfo = { name: string; references: AppliedReference[]; referenceNotes: string[]; socketFirewall: boolean; minimumReleaseAge: string };
 
-function readOffice(office: string): Parsed<OfficeInfo> {
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+const readOffice = Effect.fn("office.readOffice")(function* (office: string) {
+  const path = join(office, "office.yaml");
   // The plugin and the compiled `office` both run on Bun, which parses YAML itself.
-  const result = decode(OfficeConfig, Bun.YAML.parse(readFileSync(join(office, "office.yaml"), "utf8")));
+  const result = decode(OfficeConfig, yield* Effect.try({ try: () => Bun.YAML.parse(readFileSync(path, "utf8")), catch: error => new OfficeInstructionsError({ path, message: `${path}: ${errorMessage(error)}` }) }));
 
   if (!result.ok) return result;
 
   const config = result.value;
   const tools = resolveTools(config);
-  const references = appliedReferences(office, config);
+  const references = yield* Effect.try({ try: () => appliedReferences(office, config), catch: error => new OfficeInstructionsError({ path: office, message: errorMessage(error) }) });
 
   return {
     ok: true,
@@ -34,8 +45,8 @@ function readOffice(office: string): Parsed<OfficeInfo> {
       socketFirewall: tools.socketFirewall,
       minimumReleaseAge: tools.minimumReleaseAge,
     },
-  };
-}
+  } satisfies Parsed<OfficeInfo>;
+});
 
 /** What a session is told when office.yaml doesn't match the schema. */
 function invalidText(errors: string[]): string {
@@ -100,16 +111,12 @@ function officeText(office: OfficeInfo): string {
 }
 
 /** What a session started in `folder` is told about its office, or "" outside an office. */
-export function officeInstructions(folder: string): string {
-  const dir = officeRootAt(folder);
+export const officeInstructions = Effect.fn("office.officeInstructions")(function* (folder: string) {
+  const dir = yield* officeRootAt(folder);
 
-  if (dir === undefined) return "";
+  if (Option.isNone(dir)) return "";
 
-  const read = readOffice(dir);
+  const read = yield* readOffice(dir.value);
 
-  if (!read.ok) return invalidText(read.errors);
-
-  const office = read.value;
-
-  return officeText(office);
-}
+  return read.ok ? officeText(read.value) : invalidText(read.errors);
+});
