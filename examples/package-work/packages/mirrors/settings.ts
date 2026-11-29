@@ -1,23 +1,16 @@
-// The mirrors package's settings, shared by its definition and its access declaration, which
-// imports nothing else so it can run before the office has a package set.
-export const settingsSchema = {
-  type: "object",
-  additionalProperties: false,
-  properties: {
-    mirrors: {
-      type: "array",
-      default: [],
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["name", "description"],
-        properties: {
-          name: { type: "string", minLength: 1, description: "What sessions and sync call it" },
-          description: { type: "string", minLength: 1, description: "What it holds, for sessions" },
-          url: { type: "string", minLength: 1, description: "Its repository; without one it is listed only" },
-          push: { type: "boolean", default: false, description: "Whether the office pushes to it" },
-        },
-      },
-    },
-  },
-} as const;
+// The mirrors package's settings. Its access declaration runs before office decodes them, on
+// office.yaml's settings as written, so it decodes only the fields it reads, leniently.
+import { Effect, Schema } from "effect";
+
+const Text = (description: string) => Schema.String.annotate({ description }).check(Schema.isMinLength(1));
+
+const Mirror = Schema.Struct({
+  name: Text("What sessions and sync call it"),
+  description: Text("What it holds, for sessions"),
+  url: Schema.optionalKey(Text("Its repository; without one it is listed only")),
+  push: Schema.Boolean.annotate({ description: "Whether the office pushes to it" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+});
+
+export const settingsSchema = Schema.Struct({
+  mirrors: Schema.Array(Mirror).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+});

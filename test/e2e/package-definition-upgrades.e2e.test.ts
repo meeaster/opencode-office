@@ -1,18 +1,14 @@
-import { beforeAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { existsSync, lstatSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/git.ts";
 import { loadOffice } from "../../src/office.ts";
 import { preparePackageServices } from "../../src/features/compose/package-services.ts";
-import { loadEffect } from "../../src/loader/definitions/sdk.ts";
 import { unitSha256 } from "../../src/features/systemd/user-units.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { applyOfficeTools, builtinTools, definitionText, writePackage } from "../support/test-package.ts";
 
 const { root, bin, marker, write, read, commit, fixture, collector } = definitionFixture();
-
-// preparePackageServices reads the definitions in this process, seeds' among them, which import effect.
-beforeAll(() => loadEffect());
 
 test("tracked updates validate the consuming settings and staged assets before publishing", async () => {
   const { dir, cli, select } = fixture("tracked");

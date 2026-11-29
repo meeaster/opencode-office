@@ -1,16 +1,15 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve, relative } from "node:path";
-import { Schema } from "effect";
-import * as v from "valibot";
+import { Schema, Struct } from "effect";
 import { mise, type Install, type Recipe, type Task } from "../../../packages/mise-integration/handles.ts";
 import type { RegistryRef } from "../../../sdk/index.ts";
 import { tools, type Provision, type Requirement as ToolRequirement } from "../../../packages/tools/handles.ts";
 import type { Office } from "../../office.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
 import { gateDefaultProblem, systemApplies, systemSection } from "./system.ts";
-import { defaultOffSetting, systemBlock, type SystemBlock } from "../../loader/sources/manifest-schema.ts";
-import { decode } from "../../parse.ts";
+import { defaultOffSetting, SystemBlock } from "../../loader/sources/manifest-schema.ts";
+import { decode, openDecodeOptions, type Parsed } from "../../parse.ts";
 import { keysAre, looseStruct, SettingValue } from "../../schema.ts";
 
 /** Whether a registry holds machine claims: tools, tasks, host installs or system recipes. */
@@ -35,8 +34,15 @@ function asset(item: InstalledPackage, file: string) {
   if (!statSync(path, { throwIfNoEntry: false })?.isFile() || relative(realpathSync(item.dir), realpathSync(path)).startsWith("..")) throw new Error(`${file} must be a file inside package ${item.entry.name}`);
 }
 
-/** A recipe without its ready paths, which its bootstrap file adds to. */
-const recipeBlock = v.object(v.omit(systemBlock, ["ready"]).entries);
+/** A recipe without its ready paths, which its bootstrap file adds to; decoded with `openDecodeOptions`, which drop the recipe's name and ready paths. */
+const RecipeBlock = SystemBlock.mapFields(Struct.omit(["ready"]));
+
+/** `result`'s value, or an error naming each problem. */
+function decoded<T>(result: Parsed<T>): T {
+  if (!result.ok) throw new Error(result.errors.join("; "));
+
+  return result.value;
+}
 
 type ClaimRow = { id: string; value: unknown };
 
@@ -73,7 +79,7 @@ export function project(item: InstalledPackage, rows: readonly ClaimRow[]): Proj
       if (system) throw new Error(`duplicate system setup of ${item.entry.name}`);
       const recipe = row.value;
 
-      system = { ...v.parse(recipeBlock, recipe), ready: recipe.ready };
+      system = { ...decoded(decode(RecipeBlock, recipe, openDecodeOptions)), ready: [...recipe.ready] };
 
       if (!defaultOffSetting(item.manifest.settings, system.setting)) throw new Error(`system recipe ${recipe.name}: its setting ${system.setting} must be declared type: boolean with default: false, so it defaults to off`);
       const problem = gateDefaultProblem(item.entry, item.settings, system.setting);
@@ -99,7 +105,7 @@ export function recipeSystem(item: InstalledPackage, { name, ...block }: Recipe)
     spec.state === "absent" || spec.remove_empty || spec.os !== undefined ? [] : [effectivePath(path)]);
 
   try {
-    return v.parse(systemBlock, { ...block, ready: [...new Set([...block.ready, ...present])] });
+    return decoded(decode(SystemBlock, { ...block, ready: [...new Set([...block.ready, ...present])] }));
   } catch (error) {
     throw new Error(`system recipe ${name}: ${error instanceof Error ? error.message : String(error)}`);
   }

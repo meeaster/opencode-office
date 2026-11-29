@@ -1,39 +1,29 @@
+import { Effect, Schema } from "effect";
 import { Package } from "@office/sdk";
 import { directConnectors } from "./routes.ts";
 
-export default Package.legacy({
-  settings: {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-      routes: {
-        type: "object",
-        default: {},
-        additionalProperties: false,
-        properties: {
-          gmail: { enum: ["off", "direct", "executor", "both"], default: "direct" },
-          calendar: { enum: ["off", "direct"], default: "direct" },
-        },
-      },
-      executor: {
-        type: "object",
-        default: {},
-        additionalProperties: false,
-        properties: {
-          app: { type: "boolean", default: false, description: "Register the chatgpt app with mock-executor, with or without tools" },
-          name: { type: "string", default: "chatgpt" },
-        },
-      },
-    },
+const Routes = Schema.Struct({
+  gmail: Schema.Literals(["off", "direct", "executor", "both"]).pipe(Schema.withDecodingDefaultKey(Effect.succeed("direct"))),
+  calendar: Schema.Literals(["off", "direct"]).pipe(Schema.withDecodingDefaultKey(Effect.succeed("direct"))),
+});
+
+const Executor = Schema.Struct({
+  app: Schema.Boolean.annotate({ description: "Register the chatgpt app with mock-executor, with or without tools" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  name: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("chatgpt"))),
+});
+
+export default Package.define({
+  settings: Schema.Struct({
+    routes: Routes.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    executor: Executor.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+  }).check(Schema.makeFilter(({ routes, executor }) =>
     // Gmail through Executor needs the app: there is no fallback to the direct route.
-    if: { properties: { routes: { properties: { gmail: { enum: ["executor", "both"] } }, required: ["gmail"] } }, required: ["routes"] },
-    then: { properties: { executor: { properties: { app: { const: true } }, required: ["app"] } }, required: ["executor"] },
-  },
+    executor.app || (routes.gmail !== "executor" && routes.gmail !== "both") || { path: ["executor", "app"], issue: "must be true while routes.gmail is executor or both" })),
   // The app is an explicit request: without its provider, fail rather than fall back to the direct route.
-  setup(ctx) {
-    if (ctx.settings.executor.app) ctx.providers.require("mock-executor", "executor.app");
-  },
+  setup: ctx => Effect.gen(function* () {
+    if (ctx.settings.executor.app) yield* ctx.providers.require("mock-executor", "executor.app");
+  }),
   commands: {
-    "chatgpt-routing direct": { summary: "List the connectors routed directly to the agent, as JSON", result: ({ settings }) => JSON.stringify(directConnectors(settings.routes)) },
+    "chatgpt-routing direct": { summary: "List the connectors routed directly to the agent, as JSON", result: ({ settings }) => Effect.succeed(JSON.stringify(directConnectors(settings.routes))) },
   },
 });

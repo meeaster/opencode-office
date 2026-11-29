@@ -1,7 +1,7 @@
 // What the kernel gives a package's lifecycle functions and commands besides its settings and
 // registries: the office as the SDK describes it, and the host helpers scoped to the package; and
 // how it reads what `sync`, `up` and `down` return.
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import type { OfficeInfo } from "../sdk/index.ts";
 import type { Host, SyncInputs, UpInputs } from "../sdk/legacy.ts";
@@ -33,7 +33,7 @@ export function packageHost(office: Office, name: string, { readOnly = false } =
 }
 
 /** What `sync`, `up` and `down` may return: lines, or nothing. */
-const returnedLines = v.optional(v.array(v.string()));
+const isReturnedLines = Schema.is(Schema.UndefinedOr(Schema.Array(Schema.String)));
 
 /**
  * Calls package `name`'s `phase` function: its lines, each under the package's name, or the
@@ -48,11 +48,9 @@ export async function packageLines(name: string, phase: "sync" | "up" | "down", 
     return { ok: false, problem: `package ${name}: its ${phase} failed: ${error instanceof Error ? error.message : String(error)}` };
   }
 
-  const lines = v.safeParse(returnedLines, returned);
+  if (!isReturnedLines(returned)) return { ok: false, problem: `package ${name}: its ${phase} returned something other than a list of lines` };
 
-  if (!lines.success) return { ok: false, problem: `package ${name}: its ${phase} returned something other than a list of lines` };
-
-  return { ok: true, lines: (lines.output ?? []).map(line => `package ${name}: ${line}`) };
+  return { ok: true, lines: (returned ?? []).map(line => `package ${name}: ${line}`) };
 }
 
 type HookRun = ({ phase: "sync" } & Pick<SyncInputs, "exclude" | "updateExcluded">) | ({ phase: "up"; starting: (name: string) => void } & Pick<UpInputs, "toolPostinstallFailed">);

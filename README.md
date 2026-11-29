@@ -97,7 +97,7 @@ Before your first commit, install the gitleaks hook once per clone; it blocks co
 pre-commit install
 ```
 
-`pnpm run build` only builds `target/office`. `bin/office` runs the CLI from the checkout with Bun, without building. `pnpm run typecheck` checks the CLI and the plugins; `pnpm test` runs the unit tests, `pnpm test:e2e` the end-to-end tests (`*.e2e.test.ts`, which run a compiled executable), and `pnpm test:all` both (launcher behavior tests also use host `jq`). For individual files use `./bin/test ./src/features/machine/test/machine.test.ts` from the checkout root. The runner starts Bun with a temporary home, an offline fixture mise and isolated service addresses.
+`pnpm run build` only builds `target/office`. `bin/office` runs the CLI from the checkout with Bun, without building. `pnpm run typecheck` checks the CLI and the plugins; `pnpm test` runs the unit tests, `pnpm test:e2e` the end-to-end tests (`*.e2e.test.ts`, which run a compiled executable), and `pnpm test:all` both (launcher behavior tests also use host `jq`). For individual files use `./bin/test ./src/features/machine/test/machine.test.ts` from the checkout root. The runner starts Bun with a temporary home, an offline fixture mise and isolated service addresses, and gives each test file a module registry and machine state of its own.
 
 ## Commands
 
@@ -177,7 +177,7 @@ A failure stops the command with exit code 1; Ctrl+C stops it with 130 and stops
 
 | Path | What it is |
 |---|---|
-| `src/` | The CLI in TypeScript on Bun: `cli.ts` dispatches commands, `office.ts` reads office configuration, `schema.ts` defines its shape, and `layout.ts` checks the folders. `versions.ts` holds starting pins and edits `office.lock`; `lock-schema.ts` validates the lock. `loader/sources/` selects and copies packages and defines the manifest schema, `loader/definitions/` loads definitions and runs setup, and `loader/lifecycle/shutdown.ts` runs packages' part of `office down`. `commands/` runs office workflows; `report/` renders them with Clack on terminals and plain lines elsewhere; `lib/` holds shared utilities. `tool.ts` locates the tool's own assets and `build.ts` compiles the executable. Runtime dependencies: `effect`, `ajv`, `yaml`, `valibot` and `@clack/prompts`. |
+| `src/` | The CLI in TypeScript on Bun: `cli.ts` dispatches commands, `office.ts` reads office configuration, `schema.ts` defines its shape, and `layout.ts` checks the folders. `versions.ts` holds starting pins and edits `office.lock`; `lock-schema.ts` validates the lock. `loader/sources/` selects and copies packages and defines the manifest schema, `loader/definitions/` loads definitions and runs setup, and `loader/lifecycle/shutdown.ts` runs packages' part of `office down`. `commands/` runs office workflows; `report/` renders them with Clack on terminals and plain lines elsewhere; `lib/` holds shared utilities. `tool.ts` locates the tool's own assets and `build.ts` compiles the executable. Runtime dependencies: `effect`, `@effect/platform-bun`, `ajv`, `yaml` and `@clack/prompts`. |
 | `src/features/` | Features still compiled into the CLI; each keeps the tests it owns in its own `test/` folder. `machine/` owns machine consent, owned files, the host environment and the Git hook. `tools/` owns host tools, Socket Firewall, release lookup, and the runtime pins and `applied.json` used by `office up` and `office check`. `mise-integration/` owns one-time system setup. `opencode/desktop.ts` installs desktop panels. `systemd/timers.ts` handles the packages' timers; `systemd/user-units.ts` and `systemd/units.ts` write and reconcile native user units. `compose/package-services.ts` discovers services and generates secrets for the [Compose planner](src/features/compose/README.md). |
 | `test/` | Kernel tests, cross-feature end-to-end tests, shared fixtures and repository checks. |
 | `bin/office` | Runs the CLI from the checkout with Bun |
@@ -574,7 +574,7 @@ Sync stages and checks the candidate and installs managed packages as real folde
 **Full-sync work, access and session text.** A package that keeps something outside the office up to date, such as checkouts it fetches, uses three parts of the package API, each shown by [examples/package-work](examples/package-work/) (`mirrors`, which checks repositories at each full sync and lists them in every session; copy it into an office's `packages/` to try it):
 
 - **`fullSync(inputs)`** gets `{ office, settings, verbose }`, `verbose` true when the sync runs with `--verbose` (show progress such as Git's meter then, and only what went wrong otherwise), and returns a list of items, each `{ item, run(output) }` with `item` unique in the list. Only a full `office sync` runs them (and the syncs `office setup` and `office refresh` run), after the references are cloned and updated, and only when that same sync admitted and applied the package set with every selected package loaded and no step of it failed (an owner's folder where a package's plugin belongs, say): never at `office sync --packages` or `office packages update`, not after a rejected candidate, not while a package is unread, and not after a `sync` function throws, which still stops the sync there. The reader loads the installed packages and refuses to run if their recorded selection differs from `office.yaml`. Items run alongside each other, each a part of sync's progress; `output(line)` shows a line of progress under it as it comes. An item the work stopped before it settled, or anything else that leaves the work incomplete, is a FAILED line too. `run` returns `{ ok: true, summary? }` or `{ ok: false, reason }`; a failed or throwing item is named with its package and reason, makes sync exit 1, and every other item, of this package or another, still runs. A `fullSync` that throws is named the same way and runs none of its items.
-- **`office.access`** in package.json names a module whose default export is `Package.access(settings => [{ name, url, access: "read" | "read-write" }])`. `office setup` reads every declared repository anonymously to plan the GitHub login (a `read-write` one is planned for pushing), then with this machine's credentials, before it clones anything; `office check` checks the login for their hosts. It runs before any package set exists, on a fresh clone of an office included, with office.yaml's settings as written: it imports only `@office/sdk` and the package's own files and reads each setting only when it has the expected type, since the schema check comes later, in sync. Built-in and local packages' declarations are read; a Git package's code isn't fetched before the first sync, so its declaration isn't. A declaration that throws or returns anything else stops setup, naming the package, before any clone, and so does a local package whose package.json names `office.access` but doesn't read. The `skills` package declares its Git sources this way.
+- **`office.access`** in package.json names a module whose default export is `Package.access(settings => [{ name, url, access: "read" | "read-write" }])`. `office setup` reads every declared repository anonymously to plan the GitHub login (a `read-write` one is planned for pushing), then with this machine's credentials, before it clones anything; `office check` checks the login for their hosts. It runs before any package set exists, on a fresh clone of an office included, with office.yaml's settings as written: it imports only `effect`, `@office/sdk` and the package's own files and reads each setting only when it has the expected type (the example decodes the fields it reads with `Schema.decodeUnknownResult`), since the schema check comes later, in sync. Built-in and local packages' declarations are read; a Git package's code isn't fetched before the first sync, so its declaration isn't. A declaration that throws or returns anything else stops setup, naming the package, before any clone, and so does a local package whose package.json names `office.access` but doesn't read. The `skills` package declares its Git sources this way.
 - **`session(inputs)`** gets `{ office, settings }`, with the settings the last sync applied, and returns text every new session gets: the packages' texts, in load order, separated by blank lines, are what `office instructions --packages` prints from the published package set. The `office` package's OpenCode plugin attaches it to each session as the `packages` instruction entry (`office instructions --session <id>` shows it), and its Claude Code plugin's SessionStart hook prints it, so both read the files the text describes as the session starts. Each runs the `office` on its own PATH: the plugin the one on the OpenCode server's PATH (its service unit's, or that of the shell that started it), the hook the one on the PATH Claude Code was launched with; where two executables are installed side by side, check that both resolve to the one meant for that office. A package selected but not yet synced adds nothing, and blocks no other's text; nor does one that doesn't load (a rejected or missing copy, say), which adds nothing with the packages that import it; after the sync that deselects a package, new sessions no longer get its text. A `session` that throws adds nothing and is named on standard error.
 
 **Up, down and host timers.** A definition's `up` runs at the end of `office up`, `office setup` and `office refresh`'s finishing step and `office upgrade-tools --apply`, once every selected package has loaded: `office up` gathers every package before it starts anything, and with one that doesn't load it starts nothing and names it. `down` runs at the start of `office down`, in a process of its own that checks the selection without running anything, leaves out each package that fails a check and every package that depends on one, imports the rest, and calls each `down` with its settings checked against its own schema; no `setup` runs, so a `setup` that would throw isn't seen. Each package left out, and each `down` that throws, is named, and `office down` exits 1; what a package left out installed, such as its timers, stays installed. The office's own shutdown runs whatever happens there, even when that process can't start. With no published package set, no package takes part. An `up` that throws stops `office up` with a failing status, naming the package; the `up` functions of packages after it don't run. An `up` gets `updateExcluded`, as a command does, to exclude a path it places, such as a link, before it appears, and to release one it gives up; unlike a command's, it throws when the exclude block can't be edited (an office outside Git has nothing to edit), so the `up` stops before placing the path.
@@ -623,36 +623,41 @@ The package keeps one settings schema for everything, the integration's options 
 
 ```ts
 // packages/chatgpt-routing/office.ts (abridged)
+const Routes = Schema.Struct({
+  gmail: Schema.Literals(["off", "direct", "executor", "both"]).pipe(Schema.withDecodingDefaultKey(Effect.succeed("direct"))),
+});
+
+const Executor = Schema.Struct({
+  app: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  name: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("chatgpt"))),
+});
+
 export default Package.define({
-  settings: {
-    type: "object",
-    properties: {
-      routes: { type: "object", default: {}, properties: { gmail: { enum: ["off", "direct", "executor", "both"], default: "direct" } } },
-      executor: { type: "object", default: {}, properties: { app: { type: "boolean", default: false }, name: { type: "string", default: "chatgpt" } } },
-    },
+  settings: Schema.Struct({
+    routes: Routes.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    executor: Executor.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+  }).check(Schema.makeFilter(({ routes, executor }) =>
     // Gmail through Executor needs the app: there is no fallback to the direct route.
-    if: { properties: { routes: { properties: { gmail: { enum: ["executor", "both"] } }, required: ["gmail"] } }, required: ["routes"] },
-    then: { properties: { executor: { properties: { app: { const: true } }, required: ["app"] } }, required: ["executor"] },
-  },
+    executor.app || (routes.gmail !== "executor" && routes.gmail !== "both") || { path: ["executor", "app"], issue: "must be true while routes.gmail is executor or both" })),
   // The app is an explicit request: without its provider, fail rather than fall back to the direct route.
-  setup(ctx) {
-    if (ctx.settings.executor.app) ctx.providers.require("mock-executor", "executor.app");
-  },
+  setup: ctx => Effect.gen(function* () {
+    if (ctx.settings.executor.app) yield* ctx.providers.require("mock-executor", "executor.app");
+  }),
 });
 ```
 
 ```ts
 // packages/chatgpt-routing/executor.ts
+import { Effect } from "effect";
 import { mockExecutor } from "@office/mock-executor";
 import { Package } from "@office/sdk";
 import type definition from "./office.ts";
 
 export default Package.integration<typeof definition>()({
-  setup(ctx) {
+  setup: ctx => {
     const { routes, executor } = ctx.settings;
 
-    if (!executor.app) return;
-    mockExecutor.apps.add(ctx, { app: executor.name, tools: routes.gmail === "executor" || routes.gmail === "both" ? [{ name: "gmail.search", readOnly: true }] : [] });
+    return executor.app ? mockExecutor.apps.add(ctx, { app: executor.name, tools: routes.gmail === "executor" || routes.gmail === "both" ? [{ name: "gmail.search", readOnly: true }] : [] }) : Effect.void;
   },
 });
 ```
@@ -764,7 +769,7 @@ Sync publishes every selected package's resolved settings, defaults included and
   port=$(office settings get aws-emulator --office "$office" | jq -r .port)
   ```
 
-- **Code.** `@office/sdk/applied-settings` is TypeScript on `effect` and Node's built-ins, and needs no Effect services: OpenCode supplies `effect` to a plugin, which leaves it out of its bundle, and a Bun script resolves the office's own installed `effect`. Node doesn't strip types under `node_modules`, so a plain Node reader bundles it or runs `office settings get`. `readAppliedSettings(officeRoot, name)` is an `Effect` of the entry, failing with an `AppliedSettingsError` whose `problem` is `missing-snapshot`, `malformed-snapshot`, `missing-package`, `redirected-snapshot` or `unreadable-snapshot`; `readAppliedSettingsAs(officeRoot, name, schema)` decodes it with the package's own Effect Schema, failing with a `SchemaError` that names every mismatch. `watchAppliedSettings(officeRoot, name)` is a `Stream` whose watcher of `.office/runtime/` (so a replacement by rename is seen) opens when the stream starts and closes with its scope. Its first element is the entry read once the watch is on, then one each time the entry differs from the last one read, by value, whatever the order of its keys: the first sync that applies it, then each change; another package's change emits nothing. Each element is a `Result`: a failed read is a failure element that keeps the last value and the watch, so a plugin keeps serving its last good settings. The stream fails only when `.office/runtime/` can't be watched or is reached through a link. It never writes. `canonicalJson(value)` is the text it compares: keys sorted, arrays in order. `officeRootOf`, `readPackageMode` and `watchPackageFolder` (a stream of the package folder's replacements) are Effects and streams the same way. A package's Bun script imports it from the package set sync installed (run it with `bun --no-install`, so a missing module fails rather than being fetched). Until the built-in packages move to it, they read through `@office/sdk/applied-settings-legacy`, the earlier plain functions that throw and take callbacks, as `artifact-share`'s renderer and the built-in plugins do.
+- **Code.** `@office/sdk/applied-settings` is TypeScript on `effect` and Node's built-ins, and needs no Effect services: OpenCode supplies `effect` to a plugin, which leaves it out of its bundle, and a Bun script resolves the office's own installed `effect`. Node doesn't strip types under `node_modules`, so a plain Node reader bundles it or runs `office settings get`. `readAppliedSettings(officeRoot, name)` is an `Effect` of the entry, failing with an `AppliedSettingsError` whose `problem` is `missing-snapshot`, `malformed-snapshot`, `missing-package`, `redirected-snapshot` or `unreadable-snapshot`; `readAppliedSettingsAs(officeRoot, name, schema)` decodes it with the package's own Effect Schema, failing with a `SchemaError` that names every mismatch. `watchAppliedSettings(officeRoot, name)` is a `Stream` whose watcher of `.office/runtime/` (so a replacement by rename is seen) opens when the stream starts and closes with its scope. Its first element is the entry read once the watch is on, then one each time the entry differs from the last one read, by value, whatever the order of its keys: the first sync that applies it, then each change; another package's change emits nothing. Each element is a `Result`: a failed read is a failure element that keeps the last value and the watch, so a plugin keeps serving its last good settings. The stream fails only when `.office/runtime/` can't be watched or is reached through a link. It never writes. `canonicalJson(value)` is the text it compares: keys sorted, arrays in order. `officeRootOf`, `readPackageMode` and `watchPackageFolder` (a stream of the package folder's replacements) are Effects and streams the same way. A package's Bun script imports it from the package set sync installed (run it with `bun --no-install`, so a missing module fails rather than being fetched). Until the built-in packages move to it, they read through `@office/sdk/applied-settings-legacy`, the earlier plain functions that throw and take callbacks, as `artifact-share`'s renderer and the built-in plugins other than `knowledge`'s do.
 
   A script in a local package, `packages/notes/scripts/settings.ts`, run from anywhere with `bun --no-install packages/notes/scripts/settings.ts`:
 
@@ -912,7 +917,7 @@ run = "bun scripts/stage-widget.ts"
 
 #### Tool postinstall scripts
 
-A `tools.require` declaration can include `postinstall: "scripts/collect-skills.sh"`. `office up` runs it after applying and installing tools, before package `up` hooks. It runs from the office root with `bash` for `.sh`, or the applied `bun` for `.ts` (the package also requires `bun`).
+A `tools.require` declaration can include `postinstall: "scripts/collect-skills.sh"`. `office up` runs it after applying and installing tools, before package `up` hooks. It runs from the office root with `bash` for `.sh`, or the applied `bun` for `.ts` (the package also requires `bun`). A `.ts` script that imports `effect`, as [the example's](examples/generated-skills/packages/spec-kit/scripts/spec-review.ts) does, gets the office's own install of it, at the version office pins.
 
 The applied tools go first on `PATH`; `OFFICE_TOOL` is the applied path of the first executable named in `bin`, and `OFFICE_ROOT` is the office root. `HOME` is unchanged. The script chooses where to write; the recommended `OFFICE_PACKAGE_DATA` is `.office/data/<package>/`, reserved from Git and left alone by sync.
 

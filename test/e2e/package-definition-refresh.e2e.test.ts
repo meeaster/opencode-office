@@ -197,7 +197,7 @@ test("a broken new pin of a Git package publishes nothing; the recorded referenc
   expect(cli(1, "references", "list")).toContain("package docs: ");
   expect(existsSync(join(dir, "node_modules"))).toBe(false);
   publish('references.add(ctx, {name:"../outside",url:"../../local"});');
-  expect(cli(1, "sync", "--packages")).toContain("references ../outside: name must match pattern");
+  expect(cli(1, "sync", "--packages")).toContain("references ../outside: name: Expected a string matching the RegExp");
   expect(published(dir)).not.toContain("../outside");
   expect(cli(0, "instructions", dir)).not.toContain("../outside");
 }, 60_000);

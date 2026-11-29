@@ -7,26 +7,24 @@ import { officeEntries } from "./features/opencode/ownership.ts";
 import { atomicWrite } from "./lib/atomic-write.ts";
 import { type Office, OfficeError } from "./office.ts";
 import { changeText, failure, isFailure, type Change } from "./lib/change.ts";
-import * as v from "valibot";
+import { Schema } from "effect";
 import { appliedSettingsPath } from "../sdk/applied-settings-legacy.ts";
 
 // A package's code gives the path: its type is checked here, not trusted.
-const excludable = v.pipe(v.string(), v.check(path => {
+const isExcludable = Schema.is(Schema.String.check(Schema.makeFilter(path => {
   const normal = normalize(path);
 
   return path !== "" && !isAbsolute(path) && normal === path && normal !== ".." && !normal.startsWith(`..${sep}`) && !/[\n\r]/.test(path) && normal !== ".office" && !normal.startsWith(`.office${sep}`);
-}));
+})));
 
 /**
  * An office-relative path a package's sync function excludes from commits, checked: inside the
  * office, outside `.office/` (excluded whole already) and on one line.
  */
 export function excludedPath(path: string): string {
-  const read = v.safeParse(excludable, path);
+  if (!isExcludable(path)) throw new OfficeError(`can't exclude ${JSON.stringify(path)}: it must be a normalized path inside the office and outside .office/`);
 
-  if (!read.success) throw new OfficeError(`can't exclude ${JSON.stringify(path)}: it must be a normalized path inside the office and outside .office/`);
-
-  return read.output;
+  return path;
 }
 
 export const excludeStart = "# office sync: its plumbing, rewritten on each sync. Add your own lines outside this block.";

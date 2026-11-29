@@ -22,7 +22,7 @@ beforeEach(() => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-test("sync reconciles the launcher, mode and instruction-only settings, not owner config", async () => {
+test("sync writes the launcher and instruction-only settings, not owner config, and a repeat changes nothing", async () => {
   const config = join(root, "mise.toml");
   const original = '[env]\nCLAUDE_CODE_PLUGIN_DIRS = "/owner/plugin"\n';
 
@@ -43,7 +43,16 @@ test("sync reconciles the launcher, mode and instruction-only settings, not owne
   expect(statSync(launcher).mode & 0o777).toBe(0o755);
   expect(claudeFiles(root)).toEqual([]);
   expect(await sync(loadOffice(root))).toEqual([unmanaged]);
+});
 
+test("sync restores the launcher's mode and the settings it writes, and refuses a settings path that isn't a regular file", async () => {
+  const config = join(root, "mise.toml");
+  const original = '[env]\nCLAUDE_CODE_PLUGIN_DIRS = "/owner/plugin"\n';
+
+  writeFileSync(join(root, "office.yaml"), "name: claude-test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  recordSharedTools(root);
+  writeFileSync(config, original);
+  await sync(loadOffice(root));
   chmodSync(launcher, 0o644);
   writeFileSync(settings, "{}");
   expect(claudeFiles(root)).toHaveLength(2);

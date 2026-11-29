@@ -82,9 +82,9 @@ test("a wrong declaration is named and stops the checkouts before any Git runs",
 
   // What the settings schema states fails the sync's admission, naming the entry; no set is published.
   for (const [wrong, message] of [
-    [entry("{name: ../escape, description: Outside}"), "packages.repos.settings.entries.1.name: must match pattern"],
-    [entry("{name: blank, description: '   '}"), "packages.repos.settings.entries.1.description: must match pattern"],
-    [entry("{name: pinned, description: A ref without a remote, ref: main}"), "packages.repos.settings.entries.1: must have property url when property ref is present"],
+    [entry("{name: ../escape, description: Outside}"), "packages.repos.settings.entries.1.name: must be one folder name under repos/, starting with a letter or digit, such as notes"],
+    [entry("{name: blank, description: '   '}"), "packages.repos.settings.entries.1.description: must not be blank"],
+    [entry("{name: pinned, description: A ref without a remote, ref: main}"), "packages.repos.settings.entries.1.ref: needs a url; a local-only checkout has no branch to clone"],
   ]) {
     o.yaml(valid + wrong);
     const output = o.cli(1, "sync");

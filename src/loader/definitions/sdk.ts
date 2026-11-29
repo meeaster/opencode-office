@@ -9,32 +9,6 @@ import { redactUrl } from "../../../sdk/redact-url.ts";
 
 export { markedAccess as accessWithSdk } from "../../../sdk/mark.ts";
 
-type EffectModules = { effect: typeof Effect; childProcesses: typeof EffectProcess };
-
-let modules: EffectModules | undefined;
-let loading: Promise<void> | undefined;
-
-/**
- * Loads the `effect` modules a definition gets from the executable: `effect` (its core modules,
- * platform services included) and `effect/process` (`ChildProcess`, `ChildProcessSpawner`), the
- * two a definition imports from. A process that reads definitions awaits it first. Imported, not
- * required, so the executable keeps them in a chunk of their own that a process reading no
- * definition never parses. Idempotent.
- */
-export function loadEffect(): Promise<void> {
-  loading ??= Promise.all([import("effect"), import("effect/process")]).then(([effect, childProcesses]) => {
-    modules = { effect, childProcesses };
-  });
-
-  return loading;
-}
-
-function loadedEffect(): EffectModules {
-  if (modules === undefined) throw new Error("it imports effect, which this office process hasn't loaded");
-
-  return modules;
-}
-
 let registered = false;
 
 /**
@@ -44,6 +18,10 @@ let registered = false;
  */
 export function registerSdk() {
   if (registered) return;
+  // Required before the redirects exist, which would otherwise answer this require too. The
+  // executable keeps both in a chunk of its own, parsed only by a process that reads a definition.
+  const effect: typeof Effect = require("effect");
+  const childProcesses: typeof EffectProcess = require("effect/process");
 
   Bun.plugin({
     name: "@office/sdk",
@@ -51,8 +29,8 @@ export function registerSdk() {
       build.module("@office/sdk", () => ({ exports: { Package, Registry, PackageError, ExecutorRequestError }, loader: "object" }));
       build.module("@office/sdk/git-tags", () => ({ exports: { highestTag }, loader: "object" }));
       build.module("@office/sdk/redact-url", () => ({ exports: { redactUrl }, loader: "object" }));
-      build.module("effect", () => ({ exports: loadedEffect().effect, loader: "object" }));
-      build.module("effect/process", () => ({ exports: loadedEffect().childProcesses, loader: "object" }));
+      build.module("effect", () => ({ exports: effect, loader: "object" }));
+      build.module("effect/process", () => ({ exports: childProcesses, loader: "object" }));
     },
   });
   registered = true;

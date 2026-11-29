@@ -1,10 +1,11 @@
+import { Effect } from "effect";
 import { Package } from "@office/sdk";
 import { mise } from "./handles.ts";
 
-export default Package.legacy({
-  setup(ctx) {
-    ctx.registry(mise.tasks);
-    ctx.registry(mise.installs);
-    ctx.registry(mise.recipes);
-  },
+export default Package.define({
+  setup: ctx => Effect.gen(function* () {
+    yield* ctx.registry(mise.tasks);
+    yield* ctx.registry(mise.installs);
+    yield* ctx.registry(mise.recipes);
+  }),
 });

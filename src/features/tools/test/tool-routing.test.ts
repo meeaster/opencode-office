@@ -174,11 +174,14 @@ test("sync records a release for a new or raised requirement before it publishes
   expect({ installed: installed(), lock: readLockText(office) }).toEqual(before);
 });
 
-test("while Socket Firewall can't run, sync leaves a new tool unselected and refuses to publish against a recorded release that no longer serves; bump and upgrade-tools ask mise nothing", async () => {
+/** Why sync selects no release while Socket Firewall at its place isn't the copy office installed. */
+const sfwNotInstalled = () => `Socket Firewall at ${hostLayout("").sfw} isn't the copy office installed (missing, changed or not in the machine record), and office selects and installs shared tools only behind it; run office up, which installs it`;
+
+test("while Socket Firewall is missing, unrecorded or changed, sync leaves a new tool unselected and bump asks mise nothing", async () => {
   await published();
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
-  const notInstalled = `Socket Firewall at ${hostLayout("").sfw} isn't the copy office installed (missing, changed or not in the machine record), and office selects and installs shared tools only behind it; run office up, which installs it`;
+  const notInstalled = sfwNotInstalled();
 
   // Missing.
   expect(await run()).toContain(`not selecting releases of tool core:bun yet: ${notInstalled}`);
@@ -192,8 +195,14 @@ test("while Socket Firewall can't run, sync leaves a new tool unselected and ref
   expect(await run()).toContain(`not selecting releases of tool core:bun yet: ${notInstalled}`);
   await expect(bump(loadOffice(office))).rejects.toThrow(`office bump asked mise nothing: ${notInstalled}`);
   expect(readFileSync(join(fake, "calls"), "utf8")).not.toContain("upgrade");
+});
 
-  // Turned off in office.yaml: the owner's setting stands, and nothing runs mise bare in its place.
+test("with Socket Firewall turned off in office.yaml, sync leaves a new tool unselected, and bump, upgrade-tools and up ask mise nothing", async () => {
+  await published();
+  requires("alpha", "core:bun", "1.4.4", "bun");
+  select("alpha");
+
+  // The owner's setting stands, and nothing runs mise bare in its place.
   installSfw();
   write(join(office, "office.yaml"), readFileSync(join(office, "office.yaml"), "utf8").replace("minimum_release_age: 3d\n", `minimum_release_age: 3d\ntools:\n  sfw: { version: ${defaultPins.sfw.version}, enabled: false }\n`));
   const off = "Socket Firewall is off for this office (sfw enabled: false in office.yaml), and office selects and installs shared tools only behind it; turn it on, then run office up";
@@ -209,8 +218,12 @@ test("while Socket Firewall can't run, sync leaves a new tool unselected and ref
 
   expect(up).toEqual({ ok: false, lines: [`FAILED ${off}; no shared tool was selected, installed or switched`] });
   expect(work()).toEqual([]);
-  select("alpha");
+});
 
+test("while Socket Firewall can't run, sync refuses to publish against a recorded release that no longer serves", async () => {
+  await published();
+  requires("alpha", "core:bun", "1.4.4", "bun");
+  select("alpha");
   installSfw();
   answers({ "core:bun": "1.4.4" });
   await run();
@@ -220,7 +233,7 @@ test("while Socket Firewall can't run, sync leaves a new tool unselected and ref
   requires("beta", "core:bun", "1.4.5", "bun");
   select("alpha", "beta");
 
-  expect(await run()).toContain(`FAILED office.lock records tool core:bun 1.4.4, which no longer serves its packages, and no other is selected: ${notInstalled}, then office sync`);
+  expect(await run()).toContain(`FAILED office.lock records tool core:bun 1.4.4, which no longer serves its packages, and no other is selected: ${sfwNotInstalled()}, then office sync`);
   expect({ installed: installed(), lock: readLockText(office) }).toEqual(before);
 });
 
@@ -325,58 +338,68 @@ test("the shared tools run only the mise the office pins, by its real path; anot
   expect(readFileSync(join(fake, "mise"), "utf8")).toBe(fakeMise);
 });
 
-test("upgrade-tools leaves the owner's holds of shared tools, bumps their desired releases as bump does, and commits office.lock only with --commit and when it was clean", async () => {
+/** A committed host-mode office whose package alpha's bun office.lock records at `bun`, with the owner's jq in machine.toml. */
+async function upgradeOffice(bun: string): Promise<void> {
   await published();
   installSfw();
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
-  answers({ "core:bun": "1.4.4" });
+  answers({ "core:bun": bun });
   await run();
-  const owner = '[tools]\njq = "1.7.1"\n';
-
-  write(join(office, "machine.toml"), owner);
+  write(join(office, "machine.toml"), '[tools]\njq = "1.7.1"\n');
   git(["init", "-q"], office);
   git(["add", "-A"], office);
   git(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "start"], office);
+}
 
+const upgradeTools = (...args: string[]) => Bun.spawnSync([process.execPath, toolPath("src/cli.ts"), "upgrade-tools", ...args], { cwd: office, env: { ...process.env, XDG_DATA_HOME: dir } });
+
+const miseWarning = "mise WARN  aws-cli: no release dates; minimum_release_age not applied\n";
+
+test("upgrade-tools bumps the shared tools' desired releases as bump does, shows mise's warnings, and commits office.lock with --commit", async () => {
+  await upgradeOffice("1.4.4");
   writeFileSync(join(fake, "outdated"), '{"jq":{"requested":"1.7.1","current":"1.7.1","latest":"1.8.0"}}');
   answers({ "core:bun": "1.4.5" });
   writeFileSync(join(fake, "calls"), "");
-  const job = (...args: string[]) => Bun.spawnSync([process.execPath, toolPath("src/cli.ts"), "upgrade-tools", ...args], { cwd: office, env: { ...process.env, XDG_DATA_HOME: dir } });
 
   // mise's warnings about the selection reach the job's output.
-  writeFileSync(join(fake, "warn"), "mise WARN  aws-cli: no release dates; minimum_release_age not applied\n");
-  const result = job("--commit");
+  writeFileSync(join(fake, "warn"), miseWarning);
+  const result = upgradeTools("--commit");
 
   expect(result.exitCode).toBe(0);
-  expect(`${result.stdout}${result.stderr}`).toContain("mise WARN  aws-cli: no release dates; minimum_release_age not applied");
+  expect(`${result.stdout}${result.stderr}`).toContain(miseWarning.trim());
   expect(`${result.stdout}${result.stderr}`).toContain(`shared tools: mise ${defaultPins.mise.version} at ${join(fake, "mise")}`);
   expect(locked()).toEqual({ "core:bun": "1.4.5" });
-  expect(readFileSync(join(office, "machine.toml"), "utf8")).toBe(owner.replace("1.7.1", "1.8.0"));
+  expect(readFileSync(join(office, "machine.toml"), "utf8")).toBe('[tools]\njq = "1.8.0"\n');
   expect(git(["show", "--stat", "--format=%s", "HEAD"], office)).toContain("core:bun 1.4.4 → 1.4.5");
   expect(git(["show", "--name-only", "--format=", "HEAD"], office).split("\n").toSorted()).toEqual(["machine.toml", "office.lock"]);
   // Nothing was installed for the shared tool: only mise's own outdated, plan and lock ran for it.
   expect(work().filter(line => line.startsWith("install"))).toEqual(["install jq@1.8.0 | " + office]);
+});
+
+test("upgrade-tools leaves the owner's holds of shared tools, shows mise's warnings beside a refused selection, and commits no office.lock with uncommitted changes", async () => {
+  await upgradeOffice("1.4.5");
 
   // A held shared tool in machine.toml is the owner's: the job leaves its line alone.
   write(join(office, "machine.toml"), '[tools]\nbun = "1.4.5"\njq = "1.8.0"\n');
   writeFileSync(join(fake, "outdated"), '{"bun":{"requested":"1.4.5","current":"1.4.5","latest":"1.4.9"},"jq":{"requested":"1.8.0","current":"1.8.0","latest":"1.8.0"}}');
   writeFileSync(join(fake, "releases"), "1.4.5\n");
   writeFileSync(join(fake, "calls"), "");
-  expect(job().exitCode).toBe(0);
+  expect(upgradeTools().exitCode).toBe(0);
   expect(readFileSync(join(office, "machine.toml"), "utf8")).toBe('[tools]\nbun = "1.4.5"\njq = "1.8.0"\n');
   expect(work().some(line => line.includes("bun@"))).toBe(false);
 
   // A selection refused after mise's plan still shows mise's warnings beside the failure.
+  writeFileSync(join(fake, "warn"), miseWarning);
   requires("alpha", "core:bun", "1.4.6", "bun");
   writeFileSync(join(fake, "releases"), "");
   rmSync(join(office, "machine.toml"));
   answers({ "core:bun": "1.4.5" });
-  const below = job();
+  const below = upgradeTools();
 
   expect(below.exitCode).not.toBe(0);
   expect(`${below.stdout}${below.stderr}`).toContain("mise selected tool core:bun 1.4.5, below the 1.4.6 package alpha needs");
-  expect(`${below.stdout}${below.stderr}`).toContain("mise WARN  aws-cli: no release dates; minimum_release_age not applied");
+  expect(`${below.stdout}${below.stderr}`).toContain(miseWarning.trim());
   requires("alpha", "core:bun", "1.4.4", "bun");
   rmSync(join(fake, "warn"));
 
@@ -384,7 +407,7 @@ test("upgrade-tools leaves the owner's holds of shared tools, bumps their desire
   const head = git(["rev-parse", "HEAD"], office);
 
   writeFileSync(join(office, "office.lock"), `${readFileSync(join(office, "office.lock"), "utf8")}# local edit\n`);
-  job("--commit");
+  upgradeTools("--commit");
   expect(git(["rev-parse", "HEAD"], office)).toBe(head);
   expect(readFileSync(join(office, "office.lock"), "utf8")).toEndWith("# local edit\n");
 });

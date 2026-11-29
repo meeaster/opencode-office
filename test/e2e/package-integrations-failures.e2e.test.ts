@@ -58,8 +58,8 @@ test("a dormant integration's invalid setting and a conflicting route fail the c
   evaluated(f);
 
   for (const [settings, problem] of [
-    ['{ executor: { app: "yes" } }', "packages.chatgpt-routing.settings.executor.app: must be boolean"],
-    ["{ routes: { gmail: executor }, executor: { app: false } }", "packages.chatgpt-routing.settings.executor.app: must be equal to constant"],
+    ['{ executor: { app: "yes" } }', "packages.chatgpt-routing.settings.executor.app: Expected boolean"],
+    ["{ routes: { gmail: executor }, executor: { app: false } }", "packages.chatgpt-routing.settings.executor.app: must be true while routes.gmail is executor or both"],
   ]) {
     for (const selected of [provider, ""]) {
       f.select(routing(`    settings: ${settings}\n`) + selected);

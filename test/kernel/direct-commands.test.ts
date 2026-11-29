@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Registry } from "../../sdk/index.ts";
-import type { RegistryDefinition, RegistryEntry } from "../../sdk/legacy.ts";
+import type { RegistryEntry } from "../../sdk/legacy.ts";
 import { references } from "../../packages/references/repositories.ts";
 import { opencode } from "../../packages/opencode/handles.ts";
 import { contributedAssets } from "../../src/features/opencode/assets.ts";
@@ -370,7 +370,7 @@ test("the selection is checked without importing: rejected, uncopied and edited 
 });
 
 const registered = (part: Partial<Registered>): Registered => ({ registries: new Map(), additions: [], ...part });
-const provider = (...handles: RegistryDefinition<RegistryEntry>[]) => registered({ registries: registryProviders(...handles) });
+const provider = (...handles: Parameters<typeof registryProviders>) => registered({ registries: registryProviders(...handles) });
 const schema = { type: "object" } as const;
 const setUp = (name: string, part: Registered, contributor: Pick<SetUp, "namespace" | "settings"> = { namespace: name, settings: {} }): SetUp => ({ name, ...contributor, folder: `/set/${name}`, root: `/packages/${name}`, registered: part });
 const own = (references: { name: string; url: string }[]) => ({ dir: "/office", references });
@@ -468,7 +468,7 @@ test("package references must have a name and can be read back from the applied 
   for (const field of ["ref", "description"]) {
     const row = { name: "docs", url: "https://example.com/x.git", [field]: "" };
 
-    expect(messages(parseEntries(own([]), [setUp("references", provider(references)), setUp("beta", add(references.id, row))]))).toEqual([[["beta"], `references docs: ${field} must NOT have fewer than 1 characters`]]);
+    expect(messages(parseEntries(own([]), [setUp("references", provider(references)), setUp("beta", add(references.id, row))]))).toEqual([[["beta"], `references docs: ${field}: Expected a value with a length of at least 1`]]);
   }
 });
 
@@ -550,6 +550,6 @@ test("a package registers at most one OpenCode server directory and one panel; t
 
   expect(messages(load)).toEqual([[["beta"], "opencode.plugins server directory added twice by package beta"]]);
   expect(contributedAssets(entries => readEntries(load.entries, entries))).toEqual(new Map([["alpha", { server: "plugin" }], ["beta", { server: "other", panel: "gui/panel.cjs" }]]));
-  expect(messages(parseEntries(own([]), [setUp("opencode", owned), setUp("gamma", add(opencode.plugins.id, { directory: "../outside" }))]))).toEqual([[["gamma"], expect.stringContaining("opencode.plugins server directory: directory must match pattern")]]);
-  expect(messages(parseEntries(own([]), [setUp("opencode", owned), setUp("gamma", add(opencode.panels.id, { file: "gui/panel.js" }))]))).toEqual([[["gamma"], 'opencode.panels desktop panel: file must match pattern "\\.cjs$"']]);
+  expect(messages(parseEntries(own([]), [setUp("opencode", owned), setUp("gamma", add(opencode.plugins.id, { directory: "../outside" }))]))).toEqual([[["gamma"], expect.stringContaining("opencode.plugins server directory: directory: Expected a string matching the RegExp")]]);
+  expect(messages(parseEntries(own([]), [setUp("opencode", owned), setUp("gamma", add(opencode.panels.id, { file: "gui/panel.js" }))]))).toEqual([[["gamma"], 'opencode.panels desktop panel: file: Expected a string matching the RegExp \\.cjs$']]);
 });

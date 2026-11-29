@@ -17,6 +17,8 @@ import { definitionText, markingDefinition, pluginDefinition, settingsSchema, wr
 
 let dir: string;
 
+// The office package's definition imports effect through @office/opencode; it reads only once effect is loaded, as gathering does.
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "office-packages-"));
 });
@@ -105,7 +107,7 @@ test("an install ignores the source office's records, an update by full commit S
   if (!updated.result.ok) throw new Error(updated.result.errors.join("\n"));
 });
 
-test("a package plugin is linked while declared, gives way to a plugins: entry of its name without git running through the link, and is unlinked when the entry goes", async () => {
+test("a package plugin is linked while declared, and gives way to a plugins: entry of its name without git running through the link", async () => {
   const office = join(dir, "office");
   const cloned = join(dir, "cloned");
   const link = join(office, ".opencode/plugins/demo");
@@ -136,10 +138,20 @@ test("a package plugin is linked while declared, gives way to a plugins: entry o
   expect(changes).toContain("unlinked .opencode/plugins/demo for the plugins: entry of that name; restart OpenCode to pick up demo: it keeps the previous target of a moved plugin link");
   expect(readlinkSync(link)).toBe("../../.office/plugins/demo");
   expect(git(["rev-parse", "--show-toplevel"], link)).toBe(realpathSync(join(office, ".office/plugins/demo")));
+});
 
-  rmSync(link, { recursive: true });
-  write(join(office, "office.yaml"), declared);
+test("a package plugin is unlinked when its entry goes", async () => {
+  const office = join(dir, "office");
+  const link = join(office, ".opencode/plugins/demo");
+  const declared = "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n";
+
+  writePackage(join(office, "packages/demo/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
+  write(join(office, "packages/demo/plugin/index.ts"), "export default { id: \"demo\", async setup() {} };\n");
+  // From source, a local package resolves its @office imports through the published set.
+  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   await sync(loadOffice(office));
+  write(join(office, "office.yaml"), declared);
+  expect(await sync(loadOffice(office))).toContain("linked .opencode/plugins/demo");
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
 
   expect(await sync(loadOffice(office))).toContain("unlinked .opencode/plugins/demo");

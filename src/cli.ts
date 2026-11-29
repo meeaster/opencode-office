@@ -39,7 +39,6 @@ import { packageSecret } from "./features/compose/package-services.ts";
 import { shutdownPackages } from "./loader/lifecycle/shutdown.ts";
 import { emitEvent, runFullSync } from "./loader/lifecycle/full-sync.ts";
 import { evaluateAccess } from "./loader/access.ts";
-import { loadEffect } from "./loader/definitions/sdk.ts";
 import { packageSessionText } from "./loader/lifecycle/session.ts";
 import { divertStdout, writeResult } from "./command-stdout.ts";
 import { decrypt } from "./features/secrets/secrets.ts";
@@ -629,7 +628,6 @@ const officeCommand = Effect.fnUntraced(function* (command: string, rest: string
     const [action, target, key] = rest;
 
     if (action === "get" && rest.length === 3) {
-      yield* plainPromise(loadEffect);
       const office = yield* officeAt(flags);
 
       yield* write(yield* plain(() => packageSecret(office, target, key)));

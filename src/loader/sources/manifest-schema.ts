@@ -1,10 +1,9 @@
 import { Option, Result, Schema, SchemaGetter } from "effect";
-import * as v from "valibot";
 
 import type { FullSyncInputs, JsonValue, PackageInputs, Problem, SettingsSchema } from "../../../sdk/index.ts";
 import type { CheckInputs, CommandInputs, DownInputs, SetupContext, SyncInputs, SyncItem, UpInputs } from "../../../sdk/legacy.ts";
 import { decode } from "../../parse.ts";
-import { jsonValue, managedAgentEnvironment, mappingOf, mapping, Name, recordOf, type SettingValue, Text, text } from "../../schema.ts";
+import { jsonValue, managedAgentEnvironment, mappingOf, mapping, Name, recordOf, type SettingValue, Text } from "../../schema.ts";
 
 // A definition is a JavaScript object, whose optional fields may be present and undefined: such a
 // field reads as absent, or as its default.
@@ -71,61 +70,36 @@ const HostPathEntry = Schema.String.annotate({ message: "must be a folder" }).ch
 /** Variables office's environment file sets itself, or that would change how a shell runs. */
 const reservedVariables = ["PATH", "HOME", "SHELL", "ENV", "BASH_ENV", "ZDOTDIR", "IFS", "NPM_CONFIG_MIN_RELEASE_AGE", "pnpm_config_minimum_release_age", "UV_EXCLUDE_NEWER", "PIP_UPLOADED_PRIOR_TO", "MISE_MINIMUM_RELEASE_AGE", ...Object.keys(managedAgentEnvironment)];
 
-const hostVariableRule = {
-  pattern: /^[A-Za-z_][A-Za-z0-9_]*$/,
-  message: "must be an environment variable name",
-  free: (name: string) => !reservedVariables.includes(name) && !name.startsWith("OFFICE_"),
-  reserved: "is set by office itself, or changes how a shell runs",
-};
+export const HostVariable = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/, { message: "must be an environment variable name" }),
+  Schema.makeFilter((name) => !reservedVariables.includes(name) && !name.startsWith("OFFICE_"), { message: "is set by office itself, or changes how a shell runs" }),
+);
 
-export const hostVariable = v.pipe(v.string(), v.regex(hostVariableRule.pattern, hostVariableRule.message), v.check(hostVariableRule.free, hostVariableRule.reserved));
-
-export const HostVariable = Schema.String.check(Schema.isPattern(hostVariableRule.pattern, { message: hostVariableRule.message }), Schema.makeFilter(hostVariableRule.free, { message: hostVariableRule.reserved }));
-
-const hostValueRule = { type: "must be text, a number or true/false", pattern: /^[^\u0000-\u001f\u007f]*$/, message: "must be one line of plain text" };
+const hostValueType = "must be text, a number or true/false";
 
 /** A variable's value: one line of plain text, written single-quoted, so nothing in it is expanded. */
-const hostValue = v.pipe(v.union([v.string(), v.number(), v.boolean()], hostValueRule.type), v.transform(String), v.regex(hostValueRule.pattern, hostValueRule.message));
-
-/** A variable's value: one line of plain text, written single-quoted, so nothing in it is expanded. */
-const HostValue = Schema.Union([Schema.String, number(hostValueRule.type), Schema.Boolean]).annotate({ message: hostValueRule.type }).pipe(
-  Schema.decodeTo(Schema.String.check(Schema.isPattern(hostValueRule.pattern, { message: hostValueRule.message })), {
+const HostValue = Schema.Union([Schema.String, number(hostValueType), Schema.Boolean]).annotate({ message: hostValueType }).pipe(
+  Schema.decodeTo(Schema.String.check(Schema.isPattern(/^[^\u0000-\u001f\u007f]*$/, { message: "must be one line of plain text" })), {
     decode: SchemaGetter.transform(String),
     encode: SchemaGetter.transform((value) => value),
   }),
 );
 
 /** A file in the package, by a relative path without `..`. */
-function packageFileRule(extension: string, example: string) {
-  return { pattern: new RegExp(`^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\\.${extension}$`), message: `must be a .${extension} file in the package, such as ${example}`, contained: (path: string) => !path.split("/").includes(".."), climbs: "must not climb out with .." };
-}
-
-function packageFile(extension: string, example: string) {
-  const rule = packageFileRule(extension, example);
-
-  return v.pipe(v.string(), v.regex(rule.pattern, rule.message), v.check(rule.contained, rule.climbs));
-}
-
 function PackageFile(extension: string, example: string) {
-  const rule = packageFileRule(extension, example);
-
-  return Schema.String.check(Schema.isPattern(rule.pattern, { message: rule.message }), Schema.makeFilter(rule.contained, { message: rule.climbs }));
+  return Schema.String.check(
+    Schema.isPattern(new RegExp(`^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\\.${extension}$`), { message: `must be a .${extension} file in the package, such as ${example}` }),
+    Schema.makeFilter((path) => !path.split("/").includes(".."), { message: "must not climb out with .." }),
+  );
 }
 
 /**
  * A machine a system recipe supports, as `<os-release ID>-<VERSION_ID>-<dpkg architecture>`, with
  * `-wsl` when it must be WSL: `ubuntu-24.04-amd64-wsl`.
  */
-const systemPlatformRule = { pattern: /^[a-z0-9]+-[0-9.]+-[a-z0-9]+(?:-wsl)?$/, message: "must be a platform such as ubuntu-24.04-amd64-wsl" };
+const SystemPlatform = Schema.String.check(Schema.isPattern(/^[a-z0-9]+-[0-9.]+-[a-z0-9]+(?:-wsl)?$/, { message: "must be a platform such as ubuntu-24.04-amd64-wsl" }));
 
-const systemRule = {
-  platforms: "must be a list of platforms",
-  onePlatform: "must name at least one platform",
-  absolute: { pattern: /^\/[A-Za-z0-9._@+/-]+$/, message: "must be an absolute path" },
-  ready: "must be a list of absolute paths",
-  onePath: "must name at least one path",
-  env: "must map variable names to values",
-};
+const envMessage = "must map variable names to values";
 
 /**
  * What a package sets up on the office's machine with its operating system's package
@@ -138,30 +112,15 @@ const systemRule = {
  * absolute paths whose presence shows it was applied, for `office check`, and `verify`, a bash
  * script setup runs once the tools are installed, proves it works from the environment file.
  */
-export const systemBlock = v.strictObject(
-  {
-    setting: v.string(),
-    description: text,
-    platforms: v.pipe(v.array(v.pipe(v.string(), v.regex(systemPlatformRule.pattern, systemPlatformRule.message)), systemRule.platforms), v.minLength(1, systemRule.onePlatform)),
-    prepare: v.optional(packageFile("sh", "scripts/prepare.sh")),
-    verify: v.optional(packageFile("sh", "scripts/verify.sh")),
-    bootstrap: packageFile("toml", "system/bootstrap.toml"),
-    ready: v.pipe(v.array(v.pipe(v.string(), v.regex(systemRule.absolute.pattern, systemRule.absolute.message)), systemRule.ready), v.minLength(1, systemRule.onePath)),
-    env: v.nullish(v.record(hostVariable, hostValue, systemRule.env), {}),
-  },
-  mapping,
-);
-
-/** What a package sets up on the office's machine; see `systemBlock`. */
 export const SystemBlock = mappingOf({
   setting: Schema.String,
   description: Text,
-  platforms: Schema.mutable(Schema.Array(Schema.String.check(Schema.isPattern(systemPlatformRule.pattern, { message: systemPlatformRule.message })))).annotate({ message: systemRule.platforms }).check(Schema.isMinLength(1, { message: systemRule.onePlatform })),
+  platforms: Schema.mutable(Schema.Array(SystemPlatform)).annotate({ message: "must be a list of platforms" }).check(Schema.isMinLength(1, { message: "must name at least one platform" })),
   prepare: optionalField(PackageFile("sh", "scripts/prepare.sh")),
   verify: optionalField(PackageFile("sh", "scripts/verify.sh")),
   bootstrap: PackageFile("toml", "system/bootstrap.toml"),
-  ready: Schema.mutable(Schema.Array(Schema.String.check(Schema.isPattern(systemRule.absolute.pattern, { message: systemRule.absolute.message })))).annotate({ message: systemRule.ready }).check(Schema.isMinLength(1, { message: systemRule.onePath })),
-  env: withDefault(recordOf(HostVariable, HostValue, systemRule.env), () => ({}), systemRule.env, true),
+  ready: Schema.mutable(Schema.Array(Schema.String.check(Schema.isPattern(/^\/[A-Za-z0-9._@+/-]+$/, { message: "must be an absolute path" })))).annotate({ message: "must be a list of absolute paths" }).check(Schema.isMinLength(1, { message: "must name at least one path" })),
+  env: withDefault(recordOf(HostVariable, HostValue, envMessage), () => ({}), envMessage, true),
 });
 
 export type SystemBlock = typeof SystemBlock.Type;

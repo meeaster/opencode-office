@@ -3,7 +3,11 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import type { Plugin, Skill } from "@opencode/plugin/effect";
+import type { SessionPrompt } from "@opencode/plugin/effect/session";
+import { Effect } from "effect";
 
+import { effectPluginContext, importPlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import { sync } from "../../../src/commands/sync.ts";
 import { loadOffice } from "../../../src/office.ts";
 import { builtinFiles } from "../../../src/tool.ts";
@@ -71,27 +75,40 @@ test("distributed plugin registers its installed skill and discovers only articl
 
   symlinkSync(join(installed, "plugin"), link);
 
-  const plugin = (await import(join(link, "index.js"))).default;
-  const prompts: ((event: { sessionID: string }) => Promise<void>)[] = [];
+  const plugin = await importPlugin<Plugin.Plugin>(join(link, "index.js"));
+  const prompts: ((event: SessionPrompt) => Effect.Effect<void>)[] = [];
   const entries: string[] = [];
-  const skills: { id: string; path: string; content: string }[] = [];
+  const skills: Skill.Info[] = [];
+  const registered = { dispose: Effect.void };
+  // SAFETY: The plugin's prompt hook reads only the session ID.
+  const prompt = (sessionID: string) => Effect.runPromise(prompts[0]({ sessionID } as SessionPrompt));
 
-  await plugin.setup({
+  const close = await startPlugin(plugin, effectPluginContext({
     skill: {
-      async transform(callback: (editor: { add(skill: (typeof skills)[number]): void }) => void) {
-        callback({ add: (skill) => { skills.push(skill); } });
-      },
+      transform: callback => Effect.sync(() => {
+        callback(skillEditor(skill => { skills.push(skill); }));
+
+        return registered;
+      }),
     },
     session: {
-      async hook(_kind: string, callback: (event: { sessionID: string }) => Promise<void>) {
-        prompts.push(callback);
-      },
-      instructions: { entry: { async put(input: { value: string }) { entries.push(input.value); } } },
-    },
-  });
+      hook: (name, callback) => Effect.sync(() => {
+        expect(String(name)).toBe("prompt");
+        // SAFETY: Only prompt hooks are accepted by the assertion above.
+        prompts.push(callback as (event: SessionPrompt) => Effect.Effect<void>);
 
-  expect(skills[0].id).toBe("knowledge-base");
-  expect(skills[0].path).toBe(join(installed, "skills/knowledge-base/SKILL.md"));
+        return registered;
+      }),
+      instructions: { entry: {
+        list: () => Effect.succeed([]),
+        put: input => Effect.sync(() => { entries.push(String(input.value)); }),
+        remove: () => Effect.void,
+      } },
+    },
+  }));
+
+  expect<string>(skills[0].id).toBe("knowledge-base");
+  expect<string>(skills[0].path).toBe(join(installed, "skills/knowledge-base/SKILL.md"));
   expect(skills[0].content.startsWith("---")).toBe(false);
   expect(existsSync(join(dirname(skills[0].path), "references/articles.md"))).toBe(true);
   expect(run(join(dirname(skills[0].path), "scripts/kb.mjs"), "--help").status).toBe(0);
@@ -102,15 +119,16 @@ test("distributed plugin registers its installed skill and discovers only articl
     write(join(office, "knowledge", path), "---\ndescription: Excluded material\n---\n");
   }
 
-  await prompts[0]({ sessionID: "test" });
+  await prompt("test");
   expect(entries[0]).toContain("knowledge/articles/system.md");
   expect(entries[0]).toContain("knowledge/old/export.md");
   expect(entries[0]).not.toContain("Excluded material");
-  await prompts[0]({ sessionID: "test" });
+  await prompt("test");
   expect(entries).toHaveLength(1);
   write(join(office, "knowledge/articles/new.md"), "---\ndescription: Newly discovered\n---\n");
-  await prompts[0]({ sessionID: "test" });
+  await prompt("test");
   expect(entries[1]).toContain("Newly discovered");
+  await close();
 });
 
 test("checker accepts portable provenance and rejects missing metadata, unknown origins, headings and outside citations", () => {

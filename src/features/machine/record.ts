@@ -1,40 +1,51 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
-import * as v from "valibot";
+import { Schema, SchemaGetter } from "effect";
 
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { type Office, OfficeError, readConfig } from "../../office.ts";
-import { check } from "../../parse.ts";
-import { hostVariable } from "../../loader/sources/manifest-schema.ts";
+import { decode } from "../../parse.ts";
+import { looseStruct } from "../../schema.ts";
+import { HostVariable } from "../../loader/sources/manifest-schema.ts";
 import { envFilePath, machineRecordPath } from "./paths.ts";
 
-const absolute = v.pipe(v.string(), v.check((path) => path.startsWith("/"), "must be an absolute path"));
+const Absolute = Schema.String.check(Schema.makeFilter((path) => path.startsWith("/"), { message: "must be an absolute path" }));
 
-const owned = { path: absolute, package: v.nullable(v.string()) };
+const owned = { path: Absolute, package: Schema.NullOr(Schema.String) };
 
-const fileSchema = v.variant("kind", [
+const contributionFields = { name: Schema.String, path: Schema.mutable(Schema.Array(Absolute)), variables: Schema.mutable(Schema.Array(Schema.mutable(Schema.Tuple([HostVariable, Schema.String])))) };
+
+// The record decodes strictly, but a contribution drops the keys it doesn't declare, as it always has.
+const Contribution = looseStruct(contributionFields).pipe(
+  Schema.decodeTo(Schema.toType(Schema.Struct(contributionFields)), {
+    decode: SchemaGetter.transform(({ name, path, variables }) => ({ name, path, variables })),
+    encode: SchemaGetter.transform((value) => value),
+  }),
+);
+
+const MachineFile = Schema.Union([
   // A symbolic link to a file in the office.
-  v.strictObject({ kind: v.literal("link"), ...owned, target: absolute }),
+  Schema.Struct({ kind: Schema.Literal("link"), ...owned, target: Absolute }),
   // A real file the office wrote, starting with its marker line.
-  v.strictObject({ kind: v.literal("file"), ...owned, sha256: v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/)), service: v.optional(v.literal("opencode")), program: v.optional(absolute),
-    contributions: v.optional(v.array(v.object({ name: v.string(), path: v.array(absolute), variables: v.array(v.tuple([hostVariable, v.string()])) }))),
+  Schema.Struct({ kind: Schema.Literal("file"), ...owned, sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)), service: Schema.optionalKey(Schema.Literal("opencode")), program: Schema.optionalKey(Absolute),
+    contributions: Schema.optionalKey(Schema.mutable(Schema.Array(Contribution))),
   }),
 ]);
 
-const recordSchema = v.strictObject({
-  office: v.strictObject({ name: v.string(), dir: absolute }),
+const MachineRecord = Schema.Struct({
+  office: Schema.Struct({ name: Schema.String, dir: Absolute }),
   /** When the user agreed to this office managing the machine. */
-  consented: v.string(),
-  files: v.array(fileSchema),
+  consented: Schema.String,
+  files: Schema.mutable(Schema.Array(MachineFile)),
 });
 
-export type MachineFile = v.InferOutput<typeof fileSchema>;
+export type MachineFile = typeof MachineFile.Type;
 
 export type LinkFile = Extract<MachineFile, { kind: "link" }>;
 
 export type RealFile = Extract<MachineFile, { kind: "file" }>;
 
-export type MachineRecord = v.InferOutput<typeof recordSchema>;
+export type MachineRecord = typeof MachineRecord.Type;
 
 /** The machine record, or undefined when no office manages this machine. */
 export function readMachine(): MachineRecord | undefined {
@@ -54,7 +65,7 @@ function parseRecord(text: string, path: string): MachineRecord {
     throw new OfficeError(`${path} is not JSON; fix or delete it`);
   }
 
-  const result = check(v.safeParse(recordSchema, data));
+  const result = decode(MachineRecord, data);
 
   if (!result.ok) throw new OfficeError(`${path} is not a machine record office can read: ${result.errors.join("; ")}; fix or delete it`);
 

@@ -1,8 +1,9 @@
 // Every skill the declared sources offer, enabled or not, read without fetching anything.
-import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, posix, relative, sep } from "node:path";
-import type { Entries } from "@office/sdk/legacy";
+import { Effect, FileSystem } from "effect";
+import type { Entries } from "@office/sdk";
 import { redactUrl } from "@office/sdk/redact-url";
+import { entryAt, exists, realPathOf } from "./files.ts";
 import { checkoutFolder, short } from "./git.ts";
 import { skills } from "./handles.ts";
 import { isGit, type SkillSettings, skillId } from "./settings.ts";
@@ -18,22 +19,23 @@ export type Offer = { id: string; source: string; bundle: string; within: string
 
 const portable = (path: string) => path.split(sep).join("/");
 
-export function catalog(office: string, settings: SkillSettings, entries: Entries, toolPostinstallFailed?: (owner: string) => boolean) {
+export const catalog = Effect.fn("skills.catalog")(function* (office: string, settings: SkillSettings, entries: Entries, toolPostinstallFailed?: (owner: string) => boolean) {
+  const fs = yield* FileSystem.FileSystem;
   const offers: Offer[] = [];
   const notes: string[] = [];
   const unavailable: string[] = [];
   const problems: string[] = [];
 
-  function fromFolder(folder: string, source: string, copy: boolean) {
+  const fromFolder = Effect.fnUntraced(function* (folder: string, source: string, copy: boolean) {
     const dir = join(office, folder);
 
-    for (const name of readdirSync(dir).sort()) {
-      if (!existsSync(join(dir, name, "SKILL.md"))) continue;
+    for (const name of (yield* fs.readDirectory(dir)).sort()) {
+      if (!(yield* exists(join(dir, name, "SKILL.md")))) continue;
 
       if (skillId.test(name)) offers.push({ id: name, source, bundle: posix.join(folder, name), within: folder, git: false, copy });
       else notes.push(`${posix.join(folder, name)} isn't offered: a skill ID is lowercase letters and digits, joined by single dashes`);
     }
-  }
+  });
 
   for (const { owner, root, value } of entries(skills)) {
     const source = `package ${owner}`;
@@ -48,11 +50,11 @@ export function catalog(office: string, settings: SkillSettings, entries: Entrie
         continue;
       }
 
-      const info = lstatSync(dir, { throwIfNoEntry: false });
+      const info = yield* entryAt(dir);
 
       if (info === undefined) unavailable.push(`missing ${label}`);
-      else if (!info.isDirectory() || realpathSync(dir) !== join(realpathSync(office), folder)) problems.push(`${label} must be a real folder inside the office, without symlinks`);
-      else fromFolder(folder, label, true);
+      else if (info.type !== "Directory" || (yield* fs.realPath(dir)) !== join(yield* fs.realPath(office), folder)) problems.push(`${label} must be a real folder inside the office, without symlinks`);
+      else yield* fromFolder(folder, label, true);
       continue;
     }
 
@@ -71,30 +73,20 @@ export function catalog(office: string, settings: SkillSettings, entries: Entrie
       continue;
     }
 
-    const dir = join(office, source.folder);
-
-    if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+    if ((yield* entryAt(join(office, source.folder), true))?.type !== "Directory") {
       notes.push(`folder ${source.folder} isn't there, so it offers no skills`);
       continue;
     }
 
-    fromFolder(source.folder, `folder ${source.folder}`, false);
+    yield* fromFolder(source.folder, `folder ${source.folder}`, false);
   }
 
   return { offers, notes, unavailable, problems };
-}
+});
 
 /** The link text for an offer, from `.agents/skills/`: relative, so it resolves wherever the office is. */
 export function linkTarget(offer: Offer): string {
   return posix.relative(linkFolder, offer.bundle);
-}
-
-function realPath(path: string): string | undefined {
-  try {
-    return realpathSync(path);
-  } catch {
-    return undefined;
-  }
 }
 
 /** Whether `path` is strictly inside `folder`, both real paths. */
@@ -109,19 +101,22 @@ function inside(folder: string, path: string): boolean {
  * that isn't there, a folder that isn't inside its source, or a SKILL.md that isn't a regular file
  * inside that folder.
  */
-export function bundleProblem(office: string, offer: Offer): string | undefined {
+export const bundleProblem = Effect.fn("skills.bundleProblem")(function* (office: string, offer: Offer) {
+  const fs = yield* FileSystem.FileSystem;
   const label = `skill ${offer.id} from ${offer.source}`;
   const shown = offer.git ? posix.relative(offer.within, offer.bundle) : offer.bundle;
-  const within = realPath(join(office, offer.within));
+  const within = yield* realPathOf(join(office, offer.within));
 
   if (offer.git && within === undefined) return `${label}: its checkout ${offer.within} isn't there; office sync fetches it`;
-  const bundle = realPath(join(office, offer.bundle));
-  const marker = realPath(join(office, offer.bundle, "SKILL.md"));
+  const bundle = yield* realPathOf(join(office, offer.bundle));
+  const marker = yield* realPathOf(join(office, offer.bundle, "SKILL.md"));
 
-  if (bundle === undefined || marker === undefined || !statSync(marker).isFile()) return `${label}: ${shown} has no SKILL.md file${offer.git ? " at that commit" : ""}`;
+  if (bundle === undefined || marker === undefined || (yield* fs.stat(marker)).type !== "File") return `${label}: ${shown} has no SKILL.md file${offer.git ? " at that commit" : ""}`;
 
   if (within === undefined || !inside(within, bundle) || !inside(bundle, marker)) return `${label}: ${shown} leads outside its source`;
-}
+
+  return undefined;
+});
 
 /**
  * The enabled offers by ID, and every problem that stops delivery: an ID two sources offer, and an
