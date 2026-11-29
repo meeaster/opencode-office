@@ -8,7 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve, sep } from "node:path";
-import type { ItemResult } from "@office/sdk";
+import type { ItemResult } from "@office/sdk/legacy";
 import { redactUrl } from "@office/sdk/redact-url";
 import type { Entry } from "./settings.ts";
 

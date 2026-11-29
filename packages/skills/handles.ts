@@ -1,5 +1,6 @@
 import { posix } from "node:path";
-import { type AddContext, Registry } from "@office/sdk";
+import { Registry } from "@office/sdk";
+import type { AddContext } from "@office/sdk/legacy";
 import { skillId } from "./settings.ts";
 
 /** A package skill directory or the office-relative parent of skill folders. */
@@ -8,7 +9,7 @@ export type SkillFolder = { directory: string; folder?: never } | { folder: stri
 const directoryPath = /^[a-zA-Z0-9_-][\w.-]*(?:\/[a-zA-Z0-9_-][\w.-]*)*$/;
 const normalizedFolder = /^(?:\.|(?!\.{1,2}(?:\/|$))[^/\\\0\r\n]+(?:\/(?!\.{1,2}(?:\/|$))[^/\\\0\r\n]+)*)$/;
 
-const registry = Registry.define<SkillFolder>({
+const registry = Registry.legacy<SkillFolder>({
   id: "skills",
   schema: {
     type: "object",

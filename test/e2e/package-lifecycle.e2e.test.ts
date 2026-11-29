@@ -19,7 +19,7 @@ const probe = (path: string) => existsSync(path) ? read(path).split("\n").filter
 test("sync functions run after every setup in loading order and print their lines under the package's name; check functions report, never sync", () => {
   const f = fixture("lifecycle");
   const provider = join(f.dir, "packages/provider");
-  write(join(provider, "items.ts"), 'import {Registry} from "@office/sdk"; export const items = Registry.define({id: "provider.items", schema: {type: "object"}});');
+  write(join(provider, "items.ts"), 'import {Registry} from "@office/sdk"; export const items = Registry.legacy({id: "provider.items", schema: {type: "object"}});');
 
   const definition = (check: string) => definitionText(`{setup(c){c.registry(items)},
     sync({office, entries}){mkdirSync(join(office.dir, "notes"), {recursive: true}); writeFileSync(join(office.dir, "notes/x"), "x"); return ["wrote notes/x", ...entries(items).map(e => "entry from " + e.owner)]},

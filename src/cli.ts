@@ -40,6 +40,7 @@ import { packageSecret } from "./features/compose/package-services.ts";
 import { shutdownPackages } from "./loader/lifecycle/shutdown.ts";
 import { emitEvent, runFullSync } from "./loader/lifecycle/full-sync.ts";
 import { evaluateAccess } from "./loader/access.ts";
+import { loadEffect } from "./loader/definitions/sdk.ts";
 import { packageSessionText } from "./loader/lifecycle/session.ts";
 import { divertStdout, writeResult } from "./command-stdout.ts";
 import { decrypt } from "./features/secrets/secrets.ts";
@@ -559,7 +560,10 @@ async function main(): Promise<void> {
   } else if (command === "secrets") {
     const [action, target, key] = rest;
 
-    if (action === "get" && rest.length === 3) process.stdout.write(packageSecret(currentOffice(flags), target, key));
+    if (action === "get" && rest.length === 3) {
+      await loadEffect();
+      process.stdout.write(packageSecret(currentOffice(flags), target, key));
+    }
     else if (action === "decrypt" && rest.length === 2) process.stdout.write(decrypt(currentOffice(flags), target));
     else throw new OfficeError("usage: office secrets get <package> <key> | office secrets decrypt <file>");
   } else if (command === "tools" && rest[0] === "postinstall") {

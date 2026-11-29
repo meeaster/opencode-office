@@ -4,7 +4,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import type { Entry, SettingValue } from "@office/sdk";
+import type { Entry, SettingValue } from "@office/sdk/legacy";
 import type { App } from "./handles.ts";
 
 /** The file that marks a root app folder as an adopted catalog app's source. */

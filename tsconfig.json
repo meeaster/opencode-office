@@ -5,6 +5,7 @@
     "moduleResolution": "bundler",
     "paths": {
       "@office/sdk": ["./sdk/index.ts"],
+      "@office/sdk/legacy": ["./sdk/legacy.ts"],
       "@office/sdk/applied-settings": ["./sdk/applied-settings.ts"],
       "@office/sdk/copy-tree": ["./sdk/copy-tree.ts"],
       "@office/sdk/git-tags": ["./sdk/git-tags.ts"],

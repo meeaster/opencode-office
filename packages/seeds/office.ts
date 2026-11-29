@@ -3,7 +3,7 @@ import { diffCommand, settleCommand } from "./commands.ts";
 import { seeds } from "./handles.ts";
 import { applySeeds, seedProblems } from "./seeds.ts";
 
-export default Package.define({
+export default Package.legacy({
   committed: [".office/seeds/"],
   commands: {
     "seeds diff": {

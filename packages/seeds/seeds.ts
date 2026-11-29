@@ -11,7 +11,7 @@
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import type { Entry, Problem } from "@office/sdk";
+import type { Entry, Problem } from "@office/sdk/legacy";
 import type { Seed } from "./handles.ts";
 import { atomicWrite, byPath, keepSeedAttributes, message, plainPath, readReceipts, readStoredSeed, type Receipt, type Receipts, receiptsFile, sameReceipts, seedsCommand, seedStore, sha256, storedSeedFault, storeSeed, writeReceipts } from "./store.ts";
 

@@ -5,6 +5,7 @@
   "compilerOptions": {
     "paths": {
       "@office/sdk": ["../../sdk/index.ts"],
+      "@office/sdk/legacy": ["../../sdk/legacy.ts"],
       "@office/sdk/applied-settings": ["../../sdk/applied-settings.ts"],
       "@office/skills": ["../../packages/skills/handles.ts"],
       "@office/mock-executor": ["./packages/mock-executor/handles.ts"]

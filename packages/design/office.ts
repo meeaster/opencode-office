@@ -2,7 +2,7 @@ import { opencode } from "@office/opencode";
 import { Package } from "@office/sdk";
 import { seeds } from "@office/seeds";
 
-export default Package.define({
+export default Package.legacy({
   namespace: "doop",
   settings: {
     type: "object",

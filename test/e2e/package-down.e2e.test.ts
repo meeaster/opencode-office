@@ -130,7 +130,7 @@ function consumer(f: DefinitionFixture, provider: string) {
   const dir = join(f.dir, "packages/consumer");
 
   writePackage(join(dir, "office.ts"), removing("consumer", `settings: {type: "object", additionalProperties: false, properties: {lend: {type: "boolean"}}},`));
-  write(join(dir, "adapter.ts"), `import { Package } from "@office/sdk"; ${marker}\nexport default Package.integration()({ setup() {} });\n`);
+  write(join(dir, "adapter.ts"), `import { Package } from "@office/sdk"; ${marker}\nexport default Package.legacyIntegration()({ setup() {} });\n`);
   write(join(dir, "package.json"), JSON.stringify({ name: "@office/consumer", office: { definition: "./office.ts", integrations: { [`@office/${provider}`]: "./adapter.ts" } } }));
 }
 

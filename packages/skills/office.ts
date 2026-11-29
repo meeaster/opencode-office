@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { type Entries, type ExclusionUpdate, Package, type Problem, type SyncInputs, type UpInputs } from "@office/sdk";
+import { Package } from "@office/sdk";
+import type { Entries, ExclusionUpdate, Problem, SyncInputs, UpInputs } from "@office/sdk/legacy";
 import { copyExcludePath } from "@office/sdk/copy-tree";
 import { redactUrl } from "@office/sdk/redact-url";
 import { bundleProblem, catalog, linkFolder, linkTarget, selection } from "./catalog.ts";
@@ -226,7 +227,7 @@ function moveTracks(office: string, start: SkillSettings, entries: Entries, repl
   for (const note of notes) console.log(note);
 }
 
-export default Package.define({
+export default Package.legacy({
   settings: settingsSchema,
   commands: {
     "skills list": {

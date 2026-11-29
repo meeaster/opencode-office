@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { AddContext, Entry } from "@office/sdk";
+import type { AddContext, Entry } from "@office/sdk/legacy";
 import { registryProblem } from "../../../test/support/registries.fixture.ts";
 import { type Seed, seeds } from "../handles.ts";
 import definition from "../office.ts";

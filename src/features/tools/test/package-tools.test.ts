@@ -49,7 +49,7 @@ function pkg(name: string, tools: Record<string, string>): void {
     setup(ctx) {
       for (const requirement of ${JSON.stringify(required)}) requirements.add(ctx, requirement);
     },
-  }`, 'const requirements = Registry.define({ id: "tools.requirements", schema: { type: "object" } });'));
+  }`, 'const requirements = Registry.legacy({ id: "tools.requirements", schema: { type: "object" } });'));
 }
 
 /** A local package `demo` declaring `tools`, listed in office.yaml. */
@@ -281,7 +281,7 @@ function installDemo({ executable = true, ready = "~/.local/bin/demo" } = {}) {
     setup(ctx) {
       if (ctx.settings.extra) installs.add(ctx, ${JSON.stringify(install)});
     },
-  }`, 'const installs = Registry.define({ id: "mise-integration.installs", schema: { type: "object" } });'));
+  }`, 'const installs = Registry.legacy({ id: "mise-integration.installs", schema: { type: "object" } });'));
   write(join(office, "packages/demo/scripts/install.ts"), "");
 }
 

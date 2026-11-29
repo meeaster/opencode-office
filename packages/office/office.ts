@@ -4,7 +4,7 @@ import { Package } from "@office/sdk";
 import { tools } from "@office/tools";
 import { floors } from "./floors.ts";
 
-export default Package.define({
+export default Package.legacy({
   settings: {
     type: "object",
     additionalProperties: false,

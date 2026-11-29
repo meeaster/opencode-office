@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { Entries, Entry } from "@office/sdk";
+import type { Entries, Entry } from "@office/sdk/legacy";
 import { readEntries } from "../../../src/gather.ts";
 import { diffCommand, guidance, seedsDiff, settleCommand, settleSeed } from "../commands.ts";
 import { seeds, type Seed } from "../handles.ts";

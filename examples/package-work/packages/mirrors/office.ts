@@ -4,7 +4,7 @@
 import { Package } from "@office/sdk";
 import { settingsSchema } from "./settings.ts";
 
-export default Package.define({
+export default Package.legacy({
   settings: settingsSchema,
   fullSync: ({ settings }) => settings.mirrors.flatMap(({ name, url }) => url === undefined ? [] : [{
     item: name,

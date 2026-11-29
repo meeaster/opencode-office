@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { AddContext, Entries } from "@office/sdk";
+import type { AddContext, Entries } from "@office/sdk/legacy";
 
 import { type Office, loadOffice } from "../../../src/office.ts";
 import { parseEntries, problemLines, readEntries, type SetUp } from "../../../src/gather.ts";

@@ -10,6 +10,7 @@ import * as v from "valibot";
 
 import { readAppliedSnapshot } from "../../../sdk/applied-settings.ts";
 import { installedPackages, problemLine } from "../definitions/inventory.ts";
+import { loadEffect } from "../definitions/sdk.ts";
 import { officeInfo } from "../../lifecycle-inputs.ts";
 import type { Office } from "../../office.ts";
 import { selectionFile } from "../installed/paths.ts";
@@ -56,6 +57,7 @@ function withImporters(blocked: readonly PackageProblem[], packages: readonly Re
  * leaves a package it couldn't fetch, and the rest load past the same gate.
  */
 export async function packageSessionText(office: Office): Promise<string> {
+  await loadEffect();
   const selection = v.parse(packageEntries, JSON.parse(readFileSync(selectionFile(office.dir), "utf8")));
   const view = { ...office, packages: selection };
   let installed = installedPackages(view);

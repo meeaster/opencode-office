@@ -5,7 +5,8 @@
 import { closeSync, existsSync, readFileSync, writeSync } from "node:fs";
 import * as v from "valibot";
 
-import type { ItemResult, SyncItem } from "../../../sdk/index.ts";
+import type { ItemResult } from "../../../sdk/index.ts";
+import type { SyncItem } from "../../../sdk/legacy.ts";
 import { failure, type Change } from "../../lib/change.ts";
 import { resultDescriptor } from "../../command-stdout.ts";
 import { gatherPackages, problemLines } from "../../gather.ts";

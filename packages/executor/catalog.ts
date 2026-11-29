@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import type { ExecutorAccess } from "@office/sdk";
+import type { ExecutorAccess } from "@office/sdk/legacy";
 import { adoptionMarker, type AppFolder, rootFolder } from "./inventory.ts";
 
 export type ExecutorApp = {

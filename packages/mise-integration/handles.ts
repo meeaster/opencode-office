@@ -19,7 +19,7 @@ const homePath = { type: "string", pattern: /^~\/(?!\.{1,2}(?:\/|$))(?!.*\/\.{1,
 const strings = { type: "array", items: { type: "string" } };
 
 export const mise = {
-  tasks: Registry.define<Task>({
+  tasks: Registry.legacy<Task>({
     id: "mise-integration.tasks",
     schema: {
       type: "object",
@@ -30,7 +30,7 @@ export const mise = {
     key: entry => entry.name,
     keyScope: "package",
   }),
-  installs: Registry.define<Install>({
+  installs: Registry.legacy<Install>({
     id: "mise-integration.installs",
     schema: {
       type: "object",
@@ -47,7 +47,7 @@ export const mise = {
     key: entry => entry.name,
     keyScope: "package",
   }),
-  recipes: Registry.define<Recipe>({
+  recipes: Registry.legacy<Recipe>({
     id: "mise-integration.recipes",
     schema: {
       type: "object",

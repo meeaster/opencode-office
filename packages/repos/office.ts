@@ -4,7 +4,8 @@
 // `office sync --packages` and `office packages update` touch none. Every session gets the
 // inventory, missing checkouts included. Withdrawing an entry, or the package, leaves its checkout.
 import { join } from "node:path";
-import { Package, type Problem } from "@office/sdk";
+import { Package } from "@office/sdk";
+import type { Problem } from "@office/sdk/legacy";
 import { checkoutPath, checkoutRoot, type Found, inspect, originProblem, syncCheckout } from "./checkouts.ts";
 import { type Entry, readEntries, settingsSchema } from "./settings.ts";
 
@@ -31,7 +32,7 @@ function inventory(office: string, entries: readonly Entry[]): string {
   ].join("\n");
 }
 
-export default Package.define({
+export default Package.legacy({
   settings: settingsSchema,
   // The rule the schema can't state (each name once) fails the sync's admission, naming the entry:
   // no package set is published, so no checkout's Git runs and sessions keep the last inventory.
