@@ -37,6 +37,7 @@ import { type GatheredPackage, gatherPackages, problemLines } from "../gather.ts
 import { admitTools, heldKeys } from "../features/tools/admission.ts";
 import { attestation, firewalledMise, spawnRun } from "../features/tools/host.ts";
 import { selectTools } from "../features/tools/selection.ts";
+import { httpClient } from "../lib/http.ts";
 import { plain } from "../lib/plain.ts";
 import { up } from "./compose.ts";
 import { commandOffice, inReader, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
@@ -179,7 +180,7 @@ const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, s
     }
 
     stage.detail(`Installing ${pin.tool} ${latest}`);
-    const { command, prefix, env } = yield* plain(() => miseInstallCommand(office, executable));
+    const { command, prefix, env } = yield* miseInstallCommand(office, executable);
     const installed = yield* mise(command, [...prefix, "install", `${pin.tool}@${latest}`], dir, env);
 
     if (!installed.ok) {
@@ -307,10 +308,10 @@ const upgradeVersions = Effect.fnUntraced(function* (office: Office, stage: Stag
 
   stage.detail("Checking runtime releases in office.yaml");
   yield* Effect.forEach(pinnedTools, (tool) => Effect.gen(function* () {
-    const { chosen } = yield* Effect.tryPromise({ try: () => newestRelease(tool, ageFor(office, tool), now, cache), catch: failureText });
+    const { chosen } = yield* newestRelease(tool, ageFor(office, tool), now, cache).pipe(Effect.mapError(failureText));
 
     if (chosen && compareSemver(chosen.version, next[tool].version) > 0) {
-      next[tool] = yield* Effect.tryPromise({ try: () => pinFor(tool, chosen.version, chosen.release), catch: failureText });
+      next[tool] = yield* pinFor(tool, chosen.version, chosen.release).pipe(Effect.mapError(failureText));
     }
   }).pipe(Effect.catch((error) => Effect.sync(() => {
     errors.set(tool, `${tool}: skipped, its release lookup failed (${error})`);
@@ -357,11 +358,11 @@ const bumpShared = Effect.fnUntraced(function* (office: Office, packages: readon
 
   if ((yield* plain(() => admitTools(office, packages))).managed.length === 0) return { moves: [], failures: [], notes: [] };
   const before = yield* read;
-  const firewalled = yield* plain(() => firewalledMise(office));
+  const firewalled = yield* firewalledMise(office);
 
   if (!firewalled.ok) return { moves: [], failures: [`the packages' shared tools aren't bumped: ${firewalled.reason}`], notes: [] };
   const { tools } = firewalled;
-  const selection = yield* plain(() => selectTools(office, packages, { ...tools.inputs, run: spawnRun(), env: process.env }));
+  const selection = yield* selectTools(office, packages, { ...tools.inputs, run: spawnRun(), env: process.env });
   const notes = [attestation(tools), ...selection.lines.filter(line => !line.startsWith("FAILED"))];
 
   if (!selection.ok) return { moves: [], failures: selection.lines.filter(line => line.startsWith("FAILED")).map(line => line.slice("FAILED ".length)), notes };
@@ -514,7 +515,7 @@ export const upgradeToolsCommand = Command.make(
       }
 
       reporter.finish([]);
-    }), { verbose: yield* VerboseFlag });
+    }), { verbose: yield* VerboseFlag }).pipe(Effect.provide(httpClient));
   })),
 ).pipe(
   Command.withDescription("bump exact pins in mise.toml files, machine.toml and office.yaml's tools to releases at least minimum_release_age old (or a runtime's own)"),

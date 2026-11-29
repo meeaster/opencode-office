@@ -66,7 +66,7 @@ test("a provided release installs only when its list states a trusted publicatio
     select("alpha, settings: {version: " + version + "}", "beta, minimum_release_age: 7d");
     const gathered = await runEffect(gatherPackages(loadOffice(office), { machine: true }));
 
-    return { result: await applyTools(loadOffice(office), gathered.packages, { mise: ["sfw", "mise"], run: mise.run, env: process.env, upgrade, releases: liveReleases, now }), mise };
+    return { result: await runEffect(applyTools(loadOffice(office), gathered.packages, { mise: ["sfw", "mise"], run: mise.run, env: process.env, upgrade, releases: liveReleases, now })), mise };
   };
 
   expect((await run("1.0.0")).result.ok).toBe(true);

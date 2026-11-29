@@ -68,7 +68,7 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
 
     if (exclusion.some(isFailure)) return yield* new OfficeError(`not publishing the applied settings: ${appliedSettingsPath} isn't kept out of commits (above)`);
     changes.push(...yield* publishAppliedSettings(office, installed.installed));
-    changes.push(...yield* plain(() => publishToolsLocation(office)));
+    changes.push(...yield* publishToolsLocation(office));
 
     const hooks = runPackageHooks(office, gathered, { phase: "sync", exclude: additions => {
       for (const path of additions) paths.add(excludedPath(path));

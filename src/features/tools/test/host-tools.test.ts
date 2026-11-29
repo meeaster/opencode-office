@@ -1,18 +1,21 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { ghLink, installedTool, needsInstall, officeTool, officeToolNamed, onboardHostTools, requireOfficeTool, startingVersions } from "../host-tools.ts";
 import { hostToolsRoot } from "../mise-bootstrap.ts";
-import { installMise, miseAsset, verifyDigest } from "../mise-bootstrap.ts";
+import { authoritativeDigest, installMise, miseAsset, unsupportedHost } from "../mise-bootstrap.ts";
 import { loadOffice, type Office } from "../../../office.ts";
 import { toolPath } from "../../../tool.ts";
 import { type Candidate, type Release, selectToolRelease } from "../releases.ts";
 import { activate } from "../applied.ts";
 import { wantedFirewall } from "../firewall.ts";
 import { hostWrappers } from "../sfw.ts";
+import { httpClient } from "../../../lib/http.ts";
+import { failureOf, run } from "../../../../test/support/effect.ts";
+import { Effect } from "effect";
 
 let dir: string;
 const previous = { PATH: process.env.PATH, XDG_DATA_HOME: process.env.XDG_DATA_HOME };
@@ -55,6 +58,11 @@ function office(): Office {
   writeFileSync(join(root, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
 
   return loadOffice(root);
+}
+
+/** Setup's dependencies step, finding `candidate()` as the newest mise unless `options` says otherwise. */
+function onboarding(office: Office, installDeps: boolean, confirm: ((text: string) => Promise<string>) | undefined, options: Parameters<typeof onboardHostTools>[3] = {}) {
+  return onboardHostTools(office, installDeps, confirm, { lookupMise: () => Effect.sync(() => candidate()), ...options }).pipe(Effect.provide(httpClient));
 }
 
 /** Where the fake mise installs a tool's commands. */
@@ -161,20 +169,20 @@ test("until the shared tools apply one, the newest copy mise installed or on PAT
 });
 
 test("unattended missing dependencies require permission and do not create managed state", async () => {
-  await expect(onboardHostTools(office(), false, undefined, { lookupMise: async () => candidate() })).rejects.toThrow("--install-deps");
+  expect((await failureOf(onboarding(office(), false, undefined))).message).toContain("--install-deps");
   expect(existsSync(hostToolsRoot())).toBe(false);
 });
 
 test("an authorized setup installs the office package's starting versions with mise, from / without config, once, and links gh", async () => {
   fakeMise();
-  await onboardHostTools(office(), true, undefined, { lookupMise: async () => candidate() });
+  await run(onboarding(office(), true, undefined));
 
   expect(requests().filter((request) => request.args[0] === "install")).toEqual([{ args: ["install", ...Object.entries(startingVersions()).map(([tool, version]) => `${tool}@${version}`)], cwd: "/", noConfig: "1" }]);
   expect(requireOfficeTool(office(), "sops")).toBe(join(installs(), `sops/${startingVersions().sops}/sops`));
   expect(readlinkSync(ghLink())).toBe(join(installs(), "gh/2.104.0/gh"));
 
   writeFileSync(join(dir, "requests"), "");
-  await onboardHostTools(office(), false, async () => { throw new Error("unexpected prompt"); }, { lookupMise: async () => candidate() });
+  await run(onboarding(office(), false, async () => { throw new Error("unexpected prompt"); }));
 
   expect(requests().some((request) => request.args[0] === "install")).toBe(false);
 });
@@ -182,7 +190,7 @@ test("an authorized setup installs the office package's starting versions with m
 test("installs go through the installer setup passes, such as the Socket Firewall wrapper", async () => {
   fakeMise();
   fakeMise(join(dir, "wrapper/mise"));
-  await onboardHostTools(office(), true, undefined, { installer: (_mise, env) => ({ command: join(dir, "wrapper/mise"), prefix: [], env }), lookupMise: async () => candidate() });
+  await run(onboarding(office(), true, undefined, { installer: (_mise, env) => Effect.succeed({ command: join(dir, "wrapper/mise"), prefix: [], env }) }));
 
   expect(requests().filter((request) => request.args[0] === "install")).toHaveLength(1);
   expect(officeTool(office(), "pre-commit")?.version).toBe("4.7.0");
@@ -196,11 +204,11 @@ test("declining keeps compatible tools on PATH, with one prompt and no install",
 
   const prompts: string[] = [];
 
-  await onboardHostTools(office(), false, async (text) => {
+  await run(onboarding(office(), false, async (text) => {
     prompts.push(text);
 
     return "no";
-  }, { lookupMise: async () => candidate() });
+  }));
 
   expect(prompts).toEqual(["Install the office's tools? [yes/no]"]);
   expect(requests().some((request) => request.args[0] === "install")).toBe(false);
@@ -213,19 +221,19 @@ test("once the office's gh is installed, bin/gh in host-tools links to it, repla
   mkdirSync(join(hostToolsRoot(), "bin"), { recursive: true });
   symlinkSync(join(dir, "other/gh"), ghLink());
 
-  await onboardHostTools(office(), true, undefined, { lookupMise: async () => candidate() });
+  await run(onboarding(office(), true, undefined));
 
   expect(readlinkSync(ghLink())).toBe(join(installs(), "gh/2.104.0/gh"));
 });
 
 test("a required tool mise didn't install fails setup; an optional one only warns", async () => {
   fakeMise(undefined, undefined, { fail: "sops" });
-  await expect(onboardHostTools(office(), true, undefined, { lookupMise: async () => candidate() })).rejects.toThrow("mise didn't install sops 3.13.3");
+  expect((await failureOf(onboarding(office(), true, undefined))).message).toContain("mise didn't install sops 3.13.3");
 
   rmSync(installs(), { recursive: true });
   rmSync(hostToolsRoot(), { recursive: true });
   fakeMise(undefined, undefined, { fail: "gh" });
-  await onboardHostTools(office(), true, undefined, { lookupMise: async () => candidate() });
+  await run(onboarding(office(), true, undefined));
 
   expect(officeTool(office(), "sops")?.version).toBe("3.13.3");
   expect(existsSync(ghLink())).toBe(false);
@@ -246,7 +254,7 @@ test("a tool mise installed that doesn't run is named as such, not as a failed d
   console.log = (line: string) => printed.push(line);
 
   try {
-    await onboardHostTools(office(), true, undefined, { lookupMise: async () => candidate() });
+    await run(onboarding(office(), true, undefined));
   } finally {
     console.log = log;
   }
@@ -298,21 +306,26 @@ test("integrity failures fail closed, and bootstrap checks the exact executable 
   selected.release.assets.push(asset);
 
   try {
-    await expect(installMise(selected)).rejects.toThrow("SHA-256 verification");
+    const install = () => installMise(selected).pipe(Effect.provide(httpClient));
+
+    expect((await failureOf(install())).message).toContain("SHA-256 verification");
     expect(installedTool("mise")).toBeUndefined();
+    expect(readdirSync(join(hostToolsRoot(), "bin"))).toEqual([]);
     asset.digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
-    await installMise(selected);
+    await run(install());
     expect(installedTool("mise")?.version).toBe("2026.11.7");
     selected.version = "2026.11.8";
     asset.name = miseAsset(selected.version);
-    await expect(installMise(selected)).rejects.toThrow("does not report");
+    expect((await failureOf(install())).message).toContain("does not report");
     expect(installedTool("mise")?.version).toBe("2026.11.7");
+    expect(readdirSync(join(hostToolsRoot(), "bin"))).toEqual(["mise"]);
   } finally {
     server.stop(true);
   }
 
-  expect(() => verifyDigest(bytes, null, "mise")).toThrow("no authoritative");
-  expect(() => miseAsset("2026.11.7", "win32", "x64")).toThrow("WSL");
+  expect(authoritativeDigest(null)).toBeUndefined();
+  expect(authoritativeDigest("sha256:abc")).toBeUndefined();
+  expect(unsupportedHost("win32", "x64")?.message).toContain("WSL");
 });
 
 test("setup leaves to the shared tools a tool they apply, and the CLI runs their executable", async () => {
@@ -333,7 +346,7 @@ test("setup leaves to the shared tools a tool they apply, and the CLI runs their
   writeFileSync(join(root, "office.yaml"), `name: t\nstate: ${state}\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\n`);
   const host = loadOffice(root);
 
-  await onboardHostTools(host, false, async () => { throw new Error("unexpected prompt"); }, { lookupMise: async () => candidate() });
+  await run(onboarding(host, false, async () => { throw new Error("unexpected prompt"); }));
 
   expect(requests().some((request) => request.args[0] === "install")).toBe(false);
   expect(requireOfficeTool(host, "sops")).toBe(bin.sops.path);

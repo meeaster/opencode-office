@@ -201,8 +201,10 @@ test("follows GitHub's next links, so an old enough release on a later page is f
   try {
     const first = `${pages.url}releases?page=1`;
 
-    expect(select(await releasePages(first, 10, "test/office"), releaseBuild, "1d", now).chosen?.tag_name).toBe(t2);
-    expect(select(await releasePages(first, 1, "test/office"), releaseBuild, "1d", now).chosen).toBeUndefined();
+    const read = (pages: number) => run(releasePages(first, pages, "test/office").pipe(Effect.provide(httpClient)));
+
+    expect(select(await read(10), releaseBuild, "1d", now).chosen?.tag_name).toBe(t2);
+    expect(select(await read(1), releaseBuild, "1d", now).chosen).toBeUndefined();
   } finally {
     pages.stop(true);
   }
@@ -233,7 +235,8 @@ test("revalidates every cached release page and still finds a changed release be
     },
   });
 
-  const read = () => releasePages(`${pages.url}first`, 2, "test/office", dir);
+  const listed = () => releasePages(`${pages.url}first`, 2, "test/office", dir).pipe(Effect.provide(httpClient));
+  const read = () => run(listed());
 
   try {
     expect((await read()).map(r => r.tag_name)).toEqual([t3, t1]);
@@ -241,7 +244,7 @@ test("revalidates every cached release page and still finds a changed release be
     expect((await read()).map(r => r.tag_name)).toEqual([t3, t2]);
     expect((await read()).map(r => r.tag_name)).toEqual([t3, t2]);
     unavailable = true;
-    await expect(read()).rejects.toThrow("HTTP 504");
+    expect(await failureOf(listed())).toMatchObject({ _tag: "OfficeError", message: "GitHub answered HTTP 504 for test/office's releases" });
     expect(responses).toEqual([200, 200, 304, 200, 304, 304, 504]);
   } finally {
     pages.stop(true);

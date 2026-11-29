@@ -1,10 +1,11 @@
 // Looks up the releases of the five tools office.yaml pins, on GitHub and (for Executor's image)
 // its registry, without a login. Each tool's releases are filtered by tag to the line the office
 // runs, aged against the office's minimum release age, and the highest version wins.
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Schema } from "effect";
+import { Config, Effect, FileSystem, Option, Schema } from "effect";
+import * as Headers from "effect/http/Headers";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { OfficeError } from "../../office.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
@@ -12,6 +13,7 @@ import type { HostPlatform } from "../../lock-schema.ts";
 import type { PinnedTool } from "../../schema.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { compareVersions, type Pin } from "../../versions.ts";
+import { sha256Hex, transportFailure } from "./download.ts";
 
 type Source = {
   repo: string;
@@ -55,109 +57,129 @@ const Release = Schema.Struct({
 
 export type Release = typeof Release.Type;
 
-async function getJson(url: string, headers: Record<string, string>) {
-  let response;
+/** What a request got back: its status, body and the headers office reads. */
+type Got = { status: number; body: string; link: string | undefined; etag: string | undefined; digest: string | undefined };
 
-  try {
-    response = await fetch(url, { headers: { "user-agent": "office", ...headers }, signal: AbortSignal.timeout(30_000) });
-  } catch (error) {
-    throw new OfficeError(`couldn't reach ${new URL(url).host}: ${error instanceof Error ? error.message : String(error)}`);
-  }
+/** How long a request to GitHub or its registry may take. */
+const requestTimeoutMs = 30_000;
 
-  return { status: response.status, body: await response.text(), link: response.headers.get("link"), etag: response.headers.get("etag") };
+const send = Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientRequest) {
+  const client = yield* HttpClient.HttpClient;
+  const unreachable = (reason: string) => new OfficeError({ message: `couldn't reach ${new URL(request.url).host}: ${reason}` });
+
+  return yield* Effect.gen(function* () {
+    const response = yield* client.execute(request);
+    const header = (name: string) => Option.getOrUndefined(Headers.get(response.headers, name));
+
+    return { status: response.status, body: yield* response.text, link: header("link"), etag: header("etag"), digest: header("docker-content-digest") } satisfies Got;
+  }).pipe(
+    Effect.catchTag("HttpClientError", (error) => Effect.fail(unreachable(transportFailure(error)))),
+    Effect.timeoutOrElse({ duration: requestTimeoutMs, orElse: () => Effect.fail(unreachable(`no answer within ${requestTimeoutMs / 1000} seconds`)) }),
+  );
+});
+
+function getJson(url: string, headers: Record<string, string>) {
+  return send(HttpClientRequest.get(url, { headers: { "user-agent": "office", ...headers } }));
 }
 
 const githubHeaders = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" };
 
-/** GitHub's API, or the server that answers it in its place that OFFICE_GITHUB_API_URL names, such as a mirror. */
-function githubApi(): string {
-  return (process.env.OFFICE_GITHUB_API_URL || "https://api.github.com").replace(/\/+$/, "");
-}
+/** GitHub's API, or the server that answers it in its place that OFFICE_GITHUB_API_URL names, such as a mirror; empty means GitHub's. */
+const githubApi = Config.String("OFFICE_GITHUB_API_URL").pipe(Config.withDefault(""), Config.map((url) => (url || "https://api.github.com").replace(/\/+$/, "")));
 
 /** A checked answer from GitHub's API, and the URL of its next page. */
 type Answer<Value> = { value: Value; next: string | undefined };
 
-/** A GET on GitHub's API without a login; undefined for a 404. */
-function githubAnswer<S extends Schema.ConstraintDecoder<unknown>>({ status, body, link }: Awaited<ReturnType<typeof getJson>>, schema: S, what: string): Answer<S["Type"]> | undefined {
-  if (status === 404) return undefined;
+/** The answer to a GET on GitHub's API without a login; undefined for a 404. */
+function githubAnswer<S extends Schema.ConstraintDecoder<unknown>>({ status, body, link }: Got, schema: S, what: string): Effect.Effect<Answer<S["Type"]> | undefined, OfficeError> {
+  return Effect.gen(function* () {
+    if (status === 404) return undefined;
 
-  if (status === 403 || status === 429) throw new OfficeError(`GitHub refused the request for ${what} (HTTP ${status}, probably its rate limit for requests without a login)`);
+    if (status === 403 || status === 429) return yield* new OfficeError({ message: `GitHub refused the request for ${what} (HTTP ${status}, probably its rate limit for requests without a login)` });
 
-  if (status !== 200) throw new OfficeError(`GitHub answered HTTP ${status} for ${what}`);
+    if (status !== 200) return yield* new OfficeError({ message: `GitHub answered HTTP ${status} for ${what}` });
 
-  const result = decode(schema, JSON.parse(body), openDecodeOptions);
+    const unexpected = (reason: string) => new OfficeError({ message: `GitHub's answer for ${what} has an unexpected shape: ${reason}` });
+    const json = yield* Effect.try({ try: (): unknown => JSON.parse(body), catch: (error) => unexpected(error instanceof Error ? error.message : String(error)) });
+    const result = decode(schema, json, openDecodeOptions);
 
-  if (!result.ok) throw new OfficeError(`GitHub's answer for ${what} has an unexpected shape: ${result.errors[0]}`);
+    if (!result.ok) return yield* unexpected(result.errors[0] ?? "");
 
-  return { value: result.value, next: link?.match(/<([^>]+)>;\s*rel="next"/)?.[1] };
+    return { value: result.value, next: link?.match(/<([^>]+)>;\s*rel="next"/)?.[1] };
+  });
 }
 
 /**
  * A repository's newest releases, in batches of a hundred. Codex has enough assets per
  * release that GitHub times out serving a hundred at once, so fetch each batch in smaller pages.
  */
-export async function releases(repo: string, pages = 1, cacheDir?: string): Promise<Release[]> {
+export const releases = Effect.fn("releases.releases")(function* (repo: string, pages = 1, cacheDir?: string) {
   const perPage = repo === sources.codex.repo ? 10 : 100;
+  const api = yield* githubApi.pipe(Effect.orDie);
 
-  return releasePages(`${githubApi()}/repos/${repo}/releases?per_page=${perPage}`, pages * (100 / perPage), repo, cacheDir);
-}
+  return yield* releasePages(`${api}/repos/${repo}/releases?per_page=${perPage}`, pages * (100 / perPage), repo, cacheDir);
+});
 
 const Page = Schema.mutable(Schema.Array(Release));
 const CachedPage = Schema.Struct({ etag: Schema.String, value: Page, next: Schema.optionalKey(Schema.String) });
 
-function readPage(path: string) {
+/** A cached page; undefined when it is missing or incomplete, so the whole page is requested. */
+const readPage = Effect.fnUntraced(function* (path: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const text = yield* fs.readFileString(path).pipe(Effect.orElseSucceed(() => undefined));
+
+  if (text === undefined) return undefined;
+
   try {
-    const result = decode(CachedPage, JSON.parse(readFileSync(path, "utf8")), openDecodeOptions);
+    const result = decode(CachedPage, JSON.parse(text), openDecodeOptions);
 
-    if (result.ok) return result.value;
+    return result.ok ? result.value : undefined;
   } catch {
-    // Missing or incomplete cache: request the whole page.
+    return undefined;
   }
-}
+});
 
-async function releasePage(url: string, repo: string, cacheDir?: string): Promise<Answer<Release[]>> {
-  const path = cacheDir && join(cacheDir, `${createHash("sha256").update(url).digest("hex")}.json`);
-  const cached = path ? readPage(path) : undefined;
-  const response = await getJson(url, cached ? { ...githubHeaders, "if-none-match": cached.etag } : githubHeaders);
+const releasePage = Effect.fnUntraced(function* (url: string, repo: string, cacheDir?: string) {
+  const path = cacheDir === undefined ? undefined : join(cacheDir, `${yield* sha256Hex(new TextEncoder().encode(url))}.json`);
+  const cached = path === undefined ? undefined : yield* readPage(path);
+  const response = yield* getJson(url, cached ? { ...githubHeaders, "if-none-match": cached.etag } : githubHeaders);
 
-  if (response.status === 304 && cached) return { value: cached.value, next: cached.next };
+  if (response.status === 304 && cached) return { value: cached.value, next: cached.next } satisfies Answer<Release[]>;
 
-  const answer = githubAnswer(response, Page, `${repo}'s releases`);
+  const answer = yield* githubAnswer(response, Page, `${repo}'s releases`);
 
-  if (answer === undefined) throw new OfficeError(`GitHub has no repository ${repo}`);
+  if (answer === undefined) return yield* new OfficeError({ message: `GitHub has no repository ${repo}` });
 
-  if (path && response.etag) {
-    try {
-      atomicWrite(path, JSON.stringify({ ...answer, etag: response.etag }));
-    } catch {
-      // Cache writes are optional; the release lookup succeeded.
-    }
-  }
+  const { etag } = response;
+
+  // Cache writes are optional; the release lookup succeeded.
+  if (path !== undefined && etag) yield* Effect.try(() => atomicWrite(path, JSON.stringify({ ...answer, etag }))).pipe(Effect.ignore);
 
   return answer;
-}
+});
 
 /** Up to `pages` pages of a release list, starting at `url` and following each page's next link. */
-export async function releasePages(url: string, pages: number, repo: string, cacheDir?: string): Promise<Release[]> {
+export const releasePages = Effect.fn("releases.releasePages")(function* (url: string, pages: number, repo: string, cacheDir?: string) {
   const found: Release[] = [];
   let next: string | undefined = url;
 
   for (let page = 0; page < pages && next !== undefined; page++) {
-    const answer = await releasePage(next, repo, cacheDir);
+    const answer: Answer<Release[]> = yield* releasePage(next, repo, cacheDir);
 
     found.push(...answer.value);
     next = answer.next;
   }
 
   return found;
-}
+});
 
 /** The release of `repo` tagged `tag`, or undefined when there is none. */
-export async function releaseByTag(repo: string, tag: string): Promise<Release | undefined> {
-  const response = await getJson(`${githubApi()}/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`, githubHeaders);
+export const releaseByTag = Effect.fn("releases.releaseByTag")(function* (repo: string, tag: string) {
+  const api = yield* githubApi.pipe(Effect.orDie);
+  const response = yield* getJson(`${api}/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`, githubHeaders);
 
-  return githubAnswer(response, Release, `${repo}'s release ${tag}`)?.value;
-}
+  return (yield* githubAnswer(response, Release, `${repo}'s release ${tag}`))?.value;
+});
 
 /** A duration such as 36h, 1d or 2w in milliseconds. */
 export function ageMs(age: string): number {
@@ -179,9 +201,9 @@ export type Lookup = {
 };
 
 /** The highest release of `tool`'s line that is at least `age` old. */
-export async function newestRelease(tool: PinnedTool, age: string, now = new Date(), cacheDir?: string): Promise<Lookup> {
-  return selectToolRelease(tool, await releases(sources[tool].repo, 1, cacheDir), age, now);
-}
+export const newestRelease = Effect.fn("releases.newestRelease")(function* (tool: PinnedTool, age: string, now = new Date(), cacheDir?: string) {
+  return selectToolRelease(tool, yield* releases(sources[tool].repo, 1, cacheDir), age, now);
+});
 
 export function selectToolRelease(tool: PinnedTool, listed: Release[], age: string, now = new Date()): Lookup {
   const source = sources[tool];
@@ -208,18 +230,19 @@ export function selectToolRelease(tool: PinnedTool, listed: Release[], age: stri
   return { chosen: candidates[0], tooNew, ignored };
 }
 
+const TokenAnswer = Schema.Struct({ token: Schema.String });
+
 /** The digest of a version of Executor's image, or undefined when the registry has no such tag. */
-async function imageDigest(version: string): Promise<string | undefined> {
-  const token = await getJson(`https://ghcr.io/token?scope=repository:${executorImage}:pull`, {});
+const imageDigest = Effect.fnUntraced(function* (version: string) {
+  const token = yield* getJson(`https://ghcr.io/token?scope=repository:${executorImage}:pull`, {});
 
-  if (token.status !== 200) throw new OfficeError(`ghcr.io refused an anonymous token (HTTP ${token.status})`);
+  if (token.status !== 200) return yield* new OfficeError({ message: `ghcr.io refused an anonymous token (HTTP ${token.status})` });
 
-  const parsed = decode(Schema.Struct({ token: Schema.String }), JSON.parse(token.body), openDecodeOptions);
+  const parsed = yield* Effect.try({ try: () => decode(TokenAnswer, JSON.parse(token.body), openDecodeOptions), catch: () => undefined }).pipe(Effect.orElseSucceed(() => undefined));
 
-  if (!parsed.ok) throw new OfficeError("ghcr.io's token answer has an unexpected shape");
+  if (parsed === undefined || !parsed.ok) return yield* new OfficeError({ message: "ghcr.io's token answer has an unexpected shape" });
 
-  const response = await fetch(`https://ghcr.io/v2/${executorImage}/manifests/${version}`, {
-    method: "HEAD",
+  const response = yield* send(HttpClientRequest.head(`https://ghcr.io/v2/${executorImage}/manifests/${version}`, {
     headers: {
       authorization: `Bearer ${parsed.value.token}`,
       accept: [
@@ -229,60 +252,56 @@ async function imageDigest(version: string): Promise<string | undefined> {
         "application/vnd.docker.distribution.manifest.v2+json",
       ].join(", "),
     },
-    signal: AbortSignal.timeout(30_000),
-  });
+  }));
 
   if (response.status === 404) return undefined;
 
-  if (!response.ok) throw new OfficeError(`ghcr.io answered HTTP ${response.status} for ${executorImage}:${version}`);
+  if (response.status < 200 || response.status >= 300) return yield* new OfficeError({ message: `ghcr.io answered HTTP ${response.status} for ${executorImage}:${version}` });
 
-  return response.headers.get("docker-content-digest") ?? undefined;
-}
+  return response.digest;
+});
 
 /**
  * The pin for a version: the digest GitHub reports for the release file the image downloads, or
- * Executor's image digest. Throws when the release, its file or the image doesn't exist.
+ * Executor's image digest. Fails when the release, its file or the image doesn't exist.
  */
-export async function pinFor(tool: PinnedTool, version: string, release?: Release): Promise<Pin> {
+export const pinFor = Effect.fn("releases.pinFor")(function* (tool: PinnedTool, version: string, release?: Release) {
   const source = sources[tool];
 
   if (source.asset === undefined) {
-    const digest = await imageDigest(version);
+    const digest = yield* imageDigest(version);
 
-    if (digest === undefined) throw new OfficeError(`${executorImage}:${version} doesn't exist on ghcr.io`);
+    if (digest === undefined) return yield* new OfficeError({ message: `${executorImage}:${version} doesn't exist on ghcr.io` });
 
-    return { version, digest };
+    return { version, digest } satisfies Pin;
   }
 
-  const found = release ?? (await releases(source.repo)).find((entry) => source.tag.exec(entry.tag_name)?.[1] === version);
+  const found = release ?? (yield* releases(source.repo)).find((entry) => source.tag.exec(entry.tag_name)?.[1] === version);
 
-  if (found === undefined) throw new OfficeError(`${source.repo} has no release ${version} among its newest hundred`);
+  if (found === undefined) return yield* new OfficeError({ message: `${source.repo} has no release ${version} among its newest hundred` });
 
-  const digestOf = (name: string): string => {
-    const asset = found.assets.find((entry) => entry.name === name && entry.state === "uploaded");
-
-    if (asset?.digest === undefined || asset.digest === null) throw new OfficeError(`${source.repo} ${version} has no uploaded ${name} with a digest`);
-
-    return asset.digest;
-  };
-
-  const digest = digestOf(source.asset(version));
   const { platforms } = source;
+  const names = [source.asset(version), ...(platforms === undefined ? [] : [platforms["linux-x64"], platforms["linux-arm64"], platforms["darwin-x64"], platforms["darwin-arm64"]])];
+  const digests = new Map(names.map((name) => [name, found.assets.find((entry) => entry.name === name && entry.state === "uploaded")?.digest ?? undefined]));
+  const missing = names.find((name) => digests.get(name) === undefined);
 
-  if (platforms === undefined) return { version, digest };
+  if (missing !== undefined) return yield* new OfficeError({ message: `${source.repo} ${version} has no uploaded ${missing} with a digest` });
+
+  const digestOf = (name: string) => digests.get(name) ?? "";
+  const digest = digestOf(source.asset(version));
+
+  if (platforms === undefined) return { version, digest } satisfies Pin;
 
   return {
     version,
     digest,
     platforms: { "linux-x64": digestOf(platforms["linux-x64"]), "linux-arm64": digestOf(platforms["linux-arm64"]), "darwin-x64": digestOf(platforms["darwin-x64"]), "darwin-arm64": digestOf(platforms["darwin-arm64"]) },
-  };
-}
+  } satisfies Pin;
+});
 
-/** The download URL of a pinned tool's release file for a platform, which its lock entry's `platforms` verifies. */
-export function platformAsset(tool: PinnedTool, version: string, platform: HostPlatform): string {
+/** The download URL of a pinned tool's release file for a platform, which its lock entry's `platforms` verifies; undefined for a tool office installs on no host. */
+export function platformAsset(tool: PinnedTool, version: string, platform: HostPlatform): string | undefined {
   const name = sources[tool].platforms?.[platform];
 
-  if (name === undefined) throw new OfficeError(`office installs no ${tool} on a host`);
-
-  return `https://github.com/${sources[tool].repo}/releases/download/v${version}/${name}`;
+  return name === undefined ? undefined : `https://github.com/${sources[tool].repo}/releases/download/v${version}/${name}`;
 }

@@ -15,7 +15,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { httpClient } from "../lib/http.ts";
-import { plain, plainPromise } from "../lib/plain.ts";
+import { plain } from "../lib/plain.ts";
 import { Age, Version } from "../schema.ts";
 import { OfficeError } from "../office.ts";
 import { ageMs, type Release, releaseByTag, releases } from "../features/tools/releases.ts";
@@ -126,7 +126,7 @@ export function selectRelease(listed: readonly Release[], current: Build, age: s
 /** The newest eligible release (see selectRelease), when it is newer than this `office`. */
 const newest = Effect.fnUntraced(function* (current: Build, age: string) {
   // The workflow keeps ten releases, but further pages are read so an old enough release is never missed.
-  const listed = yield* plainPromise(() => releases(toolRepository, 10));
+  const listed = yield* releases(toolRepository, 10);
   const { chosen, tooNew, incomplete, baseline } = yield* Effect.fromResult(selectRelease(listed, current, age));
 
   if (incomplete.length > 0) yield* Console.log(`skipped, without ${sumsName}: ${incomplete.join(", ")}`);
@@ -159,7 +159,7 @@ const newest = Effect.fnUntraced(function* (current: Build, age: string) {
 const exact = Effect.fnUntraced(function* (current: Build, tag: string) {
   if (!releaseTag.test(tag)) return yield* new OfficeError({ message: `${tag} isn't an office release; releases are named like 0.1.0-20261116T163238Z` });
 
-  const release = yield* plainPromise(() => releaseByTag(toolRepository, tag));
+  const release = yield* releaseByTag(toolRepository, tag);
 
   if (release === undefined || release.draft || release.published_at === null) return yield* new OfficeError({ message: `${toolRepository} has no release ${tag}` });
 

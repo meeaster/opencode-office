@@ -16,7 +16,10 @@ import { machineReconciliation } from "../../machine/plan.ts";
 import { grantConsent, readMachine } from "../../machine/record.ts";
 import { installSfw } from "../firewall.ts";
 import { hostWrappers, wrappedCommands } from "../sfw.ts";
-import { run } from "../../../../test/support/effect.ts";
+import { failureOf, run } from "../../../../test/support/effect.ts";
+import { Effect, Layer } from "effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 const fixture = machineFixture({ scratchHome: true });
 const data = () => join(fixture.dir, "data");
@@ -59,6 +62,17 @@ function fakeSfw(version: string) {
   return { bytes, pin: { version, digest, platforms: { "linux-x64": digest, "linux-arm64": digest, "darwin-x64": digest, "darwin-arm64": digest } } };
 }
 
+/** installSfw with every download answering `bytes`, each URL asked for added to `urls`. */
+function install(office: string, pin: typeof defaultPins.sfw, bytes: Uint8Array, urls: string[] = []) {
+  const client = HttpClient.make((request) => Effect.sync(() => {
+    urls.push(request.url);
+
+    return HttpClientResponse.fromWeb(request, new Response(bytes));
+  }));
+
+  return installSfw(loadOffice(office), pin).pipe(Effect.provide(Layer.succeed(HttpClient.HttpClient, client)));
+}
+
 test("office up installs sfw checked against the lock, records it, and leaves it on the next run", async () => {
   const { office } = fixture;
 
@@ -69,20 +83,15 @@ test("office up installs sfw checked against the lock, records it, and leaves it
   const { bytes, pin } = fakeSfw(defaultPins.sfw.version);
   const urls: string[] = [];
 
-  const download = async (url: string) => {
-    urls.push(url);
-
-    return bytes;
-  };
-
   // A download that doesn't match office.lock installs nothing.
-  expect(installSfw(loadOffice(office), defaultPins.sfw, download)).rejects.toThrow("doesn't match office.lock's SHA-256; nothing was installed");
+  expect(await failureOf(install(office, defaultPins.sfw, bytes, urls))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("doesn't match office.lock's SHA-256; nothing was installed") });
   expect(existsSync(sfwPath())).toBe(false);
+  expect(existsSync(`${sfwPath()}.new`)).toBe(false);
 
-  expect(await installSfw(loadOffice(office), pin, download)).toEqual([`office: installed Socket Firewall ${pin.version} in ${sfwPath()}, checked against office.lock`]);
+  expect(await run(install(office, pin, bytes, urls))).toEqual([`office: installed Socket Firewall ${pin.version} in ${sfwPath()}, checked against office.lock`]);
   expect(urls.at(-1)).toStartWith(`https://github.com/SocketDev/sfw-free/releases/download/v${pin.version}/sfw-free-`);
   expect(readMachine()?.files.find((file) => file.path === sfwPath())).toEqual({ kind: "file", path: sfwPath(), package: null, sha256: pin.digest.replace("sha256:", "") });
-  expect(await installSfw(loadOffice(office), pin, download)).toEqual([]);
+  expect(await run(install(office, pin, bytes, urls))).toEqual([]);
   expect(await sync(loadOffice(office))).toEqual([]);
 });
 
@@ -93,7 +102,7 @@ test.skipIf(hostPlatform() === undefined)("while a package doesn't load, check s
   grantConsent(loadOffice(office), "");
   await sync(loadOffice(office));
   const { bytes, pin } = fakeSfw(defaultPins.sfw.version);
-  await installSfw(loadOffice(office), pin, async () => bytes);
+  await run(install(office, pin, bytes));
   rmSync(join(office, "packages/demo"), { recursive: true });
   writePackage(join(office, "packages/demo/office.ts"), definitionText('{setup(){throw Error("broken setup")}}'));
   const script = join(data(), "sfw/package-manager.sh");
@@ -122,7 +131,7 @@ test("turning the firewall off removes sfw and its wrappers and rewrites the env
 
   const { bytes, pin } = fakeSfw("1.16.0");
 
-  await installSfw(loadOffice(office), pin, async () => bytes);
+  await run(install(office, pin, bytes));
   makeOffice(office, { firewall: false });
 
   const changes = await sync(loadOffice(office));
@@ -137,7 +146,7 @@ test("turning the firewall off removes sfw and its wrappers and rewrites the env
 
   makeOffice(office, { firewall: true });
   await sync(loadOffice(office));
-  await installSfw(loadOffice(office), pin, async () => bytes);
+  await run(install(office, pin, bytes));
 
   expect(releaseMachine(loadOffice(office), machineReconciliation)).toEqual(expect.arrayContaining([`removed ${sfwPath()}, as office sync --release-machine asked`, expect.stringMatching(/^office t no longer manages this machine/)]));
   expect(existsSync(join(data(), "sfw"))).toBe(false);

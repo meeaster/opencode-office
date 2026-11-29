@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { accessSync, closeSync, constants, mkdirSync, mkdtempSync, openSync, readSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, openSync, readSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 
-import { fetchBytes } from "../../lib/download.ts";
-import { sha256 } from "../../lib/hash.ts";
+import { Effect, FileSystem } from "effect";
+
+import { plain } from "../../lib/plain.ts";
 import { OfficeError } from "../../office.ts";
+import { downloadTo, fileSha256 } from "./download.ts";
 import { home, miseShims, xdgHome } from "../machine/paths.ts";
 import type { Candidate } from "./releases.ts";
 import { hostWrappers } from "./sfw.ts";
@@ -81,57 +83,62 @@ export function reported(tool: string, path: string): InstalledTool | undefined 
   return undefined;
 }
 
-/** Only these four Unix targets are published by office. */
-export function requireHostPlatform(platform: string, arch: string): void {
+/** Why office installs no host dependencies on `platform`-`arch`: only these four Unix targets are published by office. */
+export function unsupportedHost(platform: string, arch: string): OfficeError | undefined {
   if (!["linux", "darwin"].includes(platform) || !["x64", "arm64"].includes(arch)) {
-    throw new OfficeError(`host dependency installation is unsupported on ${platform}-${arch}; install mise, SOPS and age manually on PATH (on Windows, run office in WSL)`);
+    return new OfficeError({ message: `host dependency installation is unsupported on ${platform}-${arch}; install mise, SOPS and age manually on PATH (on Windows, run office in WSL)` });
   }
+
+  return undefined;
 }
 
+/** The name of mise's release file for a supported host (`unsupportedHost`). */
 export function miseAsset(version: string, platform = process.platform, arch = process.arch): string {
-  requireHostPlatform(platform, arch);
-
   return `mise-v${version}-${platform === "darwin" ? "macos" : platform}-${arch}`;
 }
 
-export function verifyDigest(bytes: Uint8Array, digest: string | null | undefined, name: string): void {
-  if (digest === undefined || digest === null || !/^sha256:[0-9a-f]{64}$/.test(digest)) {
-    throw new OfficeError(`${name} has no authoritative SHA-256 digest; nothing was installed`);
-  }
-
-  if (`sha256:${sha256(bytes)}` !== digest) {
-    throw new OfficeError(`${name} failed SHA-256 verification; nothing was installed`);
-  }
+/** The SHA-256 a release's `digest` states, in hex; undefined when it states none office trusts. */
+export function authoritativeDigest(digest: string | null | undefined): string | undefined {
+  return digest !== undefined && digest !== null && /^sha256:[0-9a-f]{64}$/.test(digest) ? digest.slice("sha256:".length) : undefined;
 }
 
-export async function installMise(candidate: Candidate): Promise<void> {
+/**
+ * Installs `candidate`'s mise in host-tools: downloaded into a hidden folder beside its final
+ * place, checked against the release's SHA-256 and its own `--version`, then renamed into place.
+ * The download is removed whatever the outcome; an existing mise stays unless every check passed.
+ */
+export const installMise = Effect.fn("miseBootstrap.installMise")(function* (candidate: Candidate) {
+  const unsupported = unsupportedHost(process.platform, process.arch);
+
+  if (unsupported !== undefined) return yield* unsupported;
+
   const name = miseAsset(candidate.version);
   const asset = candidate.release.assets.find((entry) => entry.name === name && entry.state === "uploaded");
 
-  if (asset === undefined) throw new OfficeError(`mise ${candidate.version} publishes no ${name}; install mise manually on PATH`);
+  if (asset === undefined) return yield* new OfficeError({ message: `mise ${candidate.version} publishes no ${name}; install mise manually on PATH` });
 
-  if (!asset.digest) throw new OfficeError(`${name} has no authoritative digest; nothing was installed`);
+  if (!asset.digest) return yield* new OfficeError({ message: `${name} has no authoritative digest; nothing was installed` });
 
-  const bytes = await fetchBytes(asset.browser_download_url, name);
+  const wanted = authoritativeDigest(asset.digest);
 
-  verifyDigest(bytes, asset.digest, name);
+  if (wanted === undefined) return yield* new OfficeError({ message: `${name} has no authoritative SHA-256 digest; nothing was installed` });
 
-  const bin = join(hostToolsRoot(), "bin");
+  const fs = yield* FileSystem.FileSystem;
+  const bin = join(yield* plain(() => hostToolsRoot()), "bin");
 
-  mkdirSync(bin, { recursive: true });
+  yield* fs.makeDirectory(bin, { recursive: true });
 
   // mise is a multicall binary: a different basename is interpreted as a tool shim.
-  const staging = mkdtempSync(join(bin, ".mise-"));
+  const staging = yield* fs.makeTempDirectory({ directory: bin, prefix: ".mise-" });
   const temporary = join(staging, "mise");
 
-  try {
-    writeFileSync(temporary, bytes, { mode: 0o755, flag: "wx" });
+  yield* Effect.gen(function* () {
+    yield* downloadTo(asset.browser_download_url, name, temporary, { flag: "wx", mode: 0o755 });
 
-    if (reported("mise", temporary)?.version !== candidate.version) throw new OfficeError(`downloaded mise does not report ${candidate.version}; existing mise preserved`);
+    if ((yield* fileSha256(temporary)) !== wanted) return yield* new OfficeError({ message: `${name} failed SHA-256 verification; nothing was installed` });
 
-    renameSync(temporary, join(bin, "mise"));
-  } finally {
-    rmSync(temporary, { force: true });
-    rmdirSync(staging);
-  }
-}
+    if ((yield* plain(() => reported("mise", temporary)))?.version !== candidate.version) return yield* new OfficeError({ message: `downloaded mise does not report ${candidate.version}; existing mise preserved` });
+
+    yield* fs.rename(temporary, join(bin, "mise"));
+  }).pipe(Effect.ensuring(fs.remove(staging, { recursive: true, force: true }).pipe(Effect.ignore)));
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));

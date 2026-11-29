@@ -4,7 +4,6 @@ import { Argument, Command, Flag } from "effect/cli";
 
 import { runToolPostinstalls } from "../features/tools/postinstall.ts";
 import { gatherPackages, problemLines } from "../gather.ts";
-import { plainPromise } from "../lib/plain.ts";
 import { OfficeError } from "../office.ts";
 import { commandOffice, exitStatus, inReader, OfficeFlag } from "./invocation.ts";
 
@@ -20,7 +19,7 @@ const postinstallCommand = Command.make(
 
     if (!gathered.complete) return yield* new OfficeError(`packages didn't load, so no postinstall ran: ${problemLines(gathered.problems).join("; ") || `not loaded: ${[...gathered.unread].join(", ")}`}; fix them and run office sync`);
 
-    const failed = yield* plainPromise(() => runToolPostinstalls(office, gathered.packages, { owner: Option.getOrUndefined(owner), force }));
+    const failed = yield* runToolPostinstalls(office, gathered.packages, { owner: Option.getOrUndefined(owner), force });
 
     if (failed.size > 0) yield* exitStatus(1);
   })),

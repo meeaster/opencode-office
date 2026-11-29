@@ -34,7 +34,7 @@ test.each(["2.0.0-beta.64", "2.0.0-beta.48"])("a locked and applied Executor %s 
   const office = loadOffice(dir);
   const pins = { ...defaultPins, executor: { ...defaultPins.executor, version } };
   writeLock(dir, pins);
-  writeApplied(office, pins);
+  await run(writeApplied(office, pins));
   const reports = await versionReports(office);
 
   expect(reports).toEqual([[true, "versions", expect.stringContaining(`executor ${version}`)]]);
@@ -45,7 +45,7 @@ test("an Executor downgrade is reported as pending and refused", async () => {
 
   const office = loadOffice(dir);
   writeLock(dir, { ...defaultPins, executor: { ...defaultPins.executor, version: "2.0.0-beta.48" }, sfw: { ...defaultPins.sfw, version: "1.0.0" } });
-  writeApplied(office, { ...defaultPins, executor: { ...defaultPins.executor, version: "2.0.0-beta.64" } });
+  await run(writeApplied(office, { ...defaultPins, executor: { ...defaultPins.executor, version: "2.0.0-beta.64" } }));
   const reports = await versionReports(office);
 
   expect(reports).toEqual([

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 import { applyTools, liveReleases } from "../apply.ts";
 import { activeRecord, currentLink, readRecord, resolveIn } from "../../../../packages/tools/applied-legacy.ts";
@@ -100,7 +100,7 @@ export function fakeMise({ broken = {}, failing = [], foreign = false, wrong = [
   const calls: Call[] = [];
   const installed = (env: Readonly<Record<string, string>>, tool: string, version: string) => join(env.MISE_DATA_DIR, "installs", tool.replace(/\W+/g, "-"), version);
 
-  const run: Run = (argv, { cwd, env }) => {
+  const run: Run = (argv, { cwd, env }) => Effect.sync(() => {
     calls.push({ argv, cwd, env, files: readdirSync(cwd).map(name => `${name}: ${statSync(join(cwd, name)).isFile() ? readFileSync(join(cwd, name), "utf8") : "folder"}`) });
     const [command, ...args] = argv.slice(2);
 
@@ -144,7 +144,7 @@ export function fakeMise({ broken = {}, failing = [], foreign = false, wrong = [
     }
 
     return { status: 0, stdout: `${path}\n`, stderr: "" };
-  };
+  });
 
   return { run, calls };
 }
@@ -155,7 +155,7 @@ export async function apply(mise: ReturnType<typeof fakeMise>, upgrade = false) 
 
   expect(gathered.problems).toEqual([]);
 
-  return applyTools(config, gathered.packages, { mise: ["sfw", "mise"], run: mise.run, env: process.env, upgrade, releases: liveReleases });
+  return run(applyTools(config, gathered.packages, { mise: ["sfw", "mise"], run: mise.run, env: process.env, upgrade, releases: liveReleases }));
 }
 
 /** What activation owns: the applied record and the generation the current link names. */

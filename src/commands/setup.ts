@@ -89,7 +89,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
 
   stage.detail("checking the office's tools");
   const tooled = office;
-  yield* plainPromise(() => onboardHostTools(tooled, options.installDeps === true, ask));
+  yield* onboardHostTools(tooled, options.installDeps === true, ask);
   stage.done("docker, git and the office's tools");
 
   // Secrets: the age identity and the Executor owner secret.
@@ -154,7 +154,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
   const detected = yield* plain(() => interactiveShell());
 
   if (shell && detected) {
-    const mise = yield* plain(() => hostTool("mise"));
+    const mise = yield* hostTool("mise");
 
     shell = yield* plainPromise(() => configureStartup(detected, mise, ask));
   }
@@ -224,7 +224,7 @@ export const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Off
   // System packages: before office up installs tools, some of which build against them.
   let stage = reporter.stage("System packages", { key: "system" });
 
-  const mise = yield* plain(() => hostTool("mise"));
+  const mise = yield* hostTool("mise");
   const outcome = yield* plainPromise(() => systemStep(office, gathered.packages, { mise, ask }));
 
   stage.done(outcome === "applied" ? "applied" : outcome === "deferred" ? "not applied" : undefined);
@@ -441,7 +441,7 @@ export const setupCommand = Command.make(
     const verbose = yield* VerboseFlag;
     const options = { ownerEmail: Option.getOrUndefined(ownerEmail), generateAgeKey, installDeps, manageMachine, verbose };
 
-    yield* withReporter("setup", office, reporter => setup(office, options, reporter), { verbose });
+    yield* withReporter("setup", office, reporter => setup(office, options, reporter), { verbose }).pipe(Effect.provide(httpClient));
   })),
 ).pipe(
   Command.withDescription("guide resumable onboarding (explicit consent to create a host identity). office.yaml's git block declares the commit identity and GitHub (credentials: gh)"),

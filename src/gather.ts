@@ -144,7 +144,7 @@ export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (offi
   }
 
   // Shared tools are checked across every package whose claims parsed, before anything uses them.
-  problems.push(...yield* plain(() => toolProblems(office, packages)));
+  problems.push(...yield* toolProblems(office, packages));
 
   const added = parsed.entries;
   const failed = new Set(problems.flatMap(problem => problem.packages));

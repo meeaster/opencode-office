@@ -7,12 +7,11 @@ import { gatherPackages, problemLines } from "../gather.ts";
 import { type Office, OfficeError } from "../office.ts";
 import { Console, Effect } from "effect";
 import { Command } from "effect/cli";
-import { plain } from "../lib/plain.ts";
 import { commandOffice, exitStatus, inReader, OfficeFlag } from "./invocation.ts";
 
 /** The office's pinned mise behind its Socket Firewall; fails, asking mise nothing, when that can't run. */
 const protectedMise = Effect.fnUntraced(function* (office: Office) {
-  const firewalled = yield* plain(() => firewalledMise(office));
+  const firewalled = yield* firewalledMise(office);
 
   if (!firewalled.ok) return yield* new OfficeError({ message: `office bump asked mise nothing: ${firewalled.reason}` });
 
@@ -26,13 +25,13 @@ export const bump = Effect.fn("bump.select")(function* (office: Office, { mise, 
   if (!gathered.complete) return yield* new OfficeError({ message: `packages didn't load, so no release was selected: ${problemLines(gathered.problems).join("; ") || `not loaded: ${[...gathered.unread].join(", ")}`}; fix them and run office sync, then office bump` });
 
   if (mise !== undefined) {
-    const selection = yield* plain(() => selectTools(office, gathered.packages, { mise, run, env: process.env }));
+    const selection = yield* selectTools(office, gathered.packages, { mise, run, env: process.env });
 
     return { ok: selection.ok, lines: selection.lines };
   }
 
   const tools = yield* protectedMise(office);
-  const selection = yield* plain(() => selectTools(office, gathered.packages, { ...tools.inputs, run, env: process.env }));
+  const selection = yield* selectTools(office, gathered.packages, { ...tools.inputs, run, env: process.env });
 
   return { ok: selection.ok, lines: [attestation(tools), ...selection.lines] };
 });
