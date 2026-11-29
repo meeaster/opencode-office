@@ -38,7 +38,7 @@ type ToolProblem = PackageProblem & { named: true };
 export type Admission = { demands: Map<string, Demand>; managed: Demand[]; holds: Map<string, Hold>; problems: ToolProblem[] };
 
 /** A tool one package installs itself, at the exact version its setting holds. */
-type Provided = { name: string; package: string; version: SettingValue | undefined; setting: string; bin: string[] };
+type Provided = { name: string; package: string; version: SettingValue | undefined; setting: string; bin: readonly string[] };
 
 // One exact version as mise writes one: no range, prefix (`prefix:`), `latest`, `lts` or ref.
 const exactVersion = /^v?\d[0-9A-Za-z._+-]*$/;

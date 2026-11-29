@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, readlinkSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { readRecord } from "../../../../packages/tools/applied.ts";
+import { readRecord } from "../../../../packages/tools/applied-legacy.ts";
 import { projectionPath, toolsState } from "../applied.ts";
 import { loadOffice } from "../../../office.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";

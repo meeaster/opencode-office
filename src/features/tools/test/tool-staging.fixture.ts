@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { Schema } from "effect";
 
 import { applyTools, liveReleases } from "../apply.ts";
-import { activeRecord, currentLink, readRecord, resolveIn } from "../../../../packages/tools/applied.ts";
+import { activeRecord, currentLink, readRecord, resolveIn } from "../../../../packages/tools/applied-legacy.ts";
 import { toolsState } from "../applied.ts";
 import type { Run } from "../selection.ts";
 import { gatherPackages } from "../../../gather.ts";

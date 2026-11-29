@@ -27,7 +27,7 @@ import { join, relative } from "node:path";
 import { Schema } from "effect";
 
 import { systemd, type UnitFacts, type UnitToolClaim, type UserUnit } from "../../../packages/systemd/handles.ts";
-import { activeBin, readRecord, resolveIn, type AppliedRecord } from "../../../packages/tools/applied.ts";
+import { activeBin, readRecord, resolveIn, type AppliedRecord } from "../../../packages/tools/applied-legacy.ts";
 import type { Entries } from "../../../sdk/index.ts";
 import type { MachineClaims } from "../mise-integration/projection.ts";
 import { officeInfo } from "../../lifecycle-inputs.ts";

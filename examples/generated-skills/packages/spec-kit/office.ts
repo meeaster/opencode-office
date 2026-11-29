@@ -8,9 +8,8 @@ export default Package.define({
     profile: Schema.String.annotate({ description: "The profile described in the spec-review skill" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed("default"))),
   }),
   setup: ctx => Effect.gen(function* () {
-    // Until the tools package moves to Effect, tools.require records nothing from an Effect setup; its registry's add does.
-    yield* tools.requirements.add(ctx, { name: "jq", minimum: "1.8.1", bin: ["jq"], postinstall: "scripts/spec-review.ts" });
-    yield* tools.requirements.add(ctx, { name: "bun", minimum: "1.4.4", bin: ["bun"] });
+    yield* tools.require(ctx, { name: "jq", minimum: "1.8.1", bin: "jq", postinstall: "scripts/spec-review.ts" });
+    yield* tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: "bun" });
     yield* skills.add(ctx, { folder: ".office/data/spec-kit/skills" });
   }),
 });

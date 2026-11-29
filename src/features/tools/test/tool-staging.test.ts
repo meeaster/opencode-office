@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSy
 import { dirname, join } from "node:path";
 import { applyTools, liveReleases } from "../apply.ts";
 import { reconcileTools } from "../host.ts";
+import { Effect } from "effect";
 import { activeRecord, currentLink, resolveTool } from "../../../../packages/tools/applied.ts";
 import { projectionPath, toolsState } from "../applied.ts";
 import { gatherPackages } from "../../../gather.ts";
@@ -13,6 +14,9 @@ import type { Run } from "../selection.ts";
 import { active, apply, dir, fakeMise, lock, measured, office, openspec, provides, published, requires, resolved, script, select, sha, stagingOffice, write } from "./tool-staging.fixture.ts";
 
 stagingOffice();
+
+// Run synchronously, as a plugin's transform runs it: resolving needs no services and never waits.
+const resolveBun = (minimum = "1.4.4") => Effect.runSync(resolveTool(office, { name: "bun", minimum, bin: "bun" }));
 
 test("plain apply installs what is missing, verified against office.lock, and a handle resolves only once it is active; a repeat stages nothing", async () => {
   await published();
@@ -82,9 +86,9 @@ test("a handle resolves through the office's tools as sync located them: an alia
   lock({ "core:bun": { version: "1.4.4" } });
   const config = loadOffice(office);
 
-  expect(resolveTool(office, { name: "bun", minimum: "1.4.4", bin: "bun" })).toEqual({ status: "missing" });
+  expect(resolveBun()).toEqual({ status: "missing" });
   expect((await apply(fakeMise())).ok).toBe(true);
-  expect(resolveTool(office, { name: "bun", minimum: "1.4.4", bin: "bun" })).toMatchObject({ status: "ready", version: "1.4.4", path: expect.stringContaining(join(dir, "state/tools/managed/")) });
+  expect(resolveBun()).toMatchObject({ status: "ready", version: "1.4.4", path: expect.stringContaining(join(dir, "state/tools/managed/")) });
 
   // A working bun on PATH doesn't satisfy a consumer that needs more than the applied one.
   const ambient = join(dir, "ambient/bun");
@@ -96,7 +100,7 @@ test("a handle resolves through the office's tools as sync located them: an alia
   process.env.PATH = `${dirname(ambient)}:${path}`;
 
   try {
-    expect(resolveTool(office, { name: "bun", minimum: "1.4.5", bin: "bun" })).toEqual({ status: "upgrade-pending", version: "1.4.4" });
+    expect(resolveBun("1.4.5")).toEqual({ status: "upgrade-pending", version: "1.4.4" });
   } finally {
     process.env.PATH = path;
   }
@@ -112,7 +116,7 @@ test("an applied executable that changed, went missing or resolves outside the t
   await sync(loadOffice(office), { scope: "packages" });
   lock({ "core:bun": { version: "1.4.4" } });
   expect((await apply(fakeMise())).ok).toBe(true);
-  const ready = resolveTool(office, { name: "bun", minimum: "1.4.4", bin: "bun" });
+  const ready = resolveBun();
 
   if (ready.status !== "ready") throw new Error(`bun isn't ready: ${ready.status}`);
   const { path, identity } = ready;
@@ -132,7 +136,7 @@ test("an applied executable that changed, went missing or resolves outside the t
     write(path, "#!/bin/sh\necho tampered\n");
     const changed = `tool core:bun 1.4.4: its applied executable bun at ${path} is ${sha("#!/bin/sh\necho tampered\n")}, not the ${recorded} office activated; office neither runs a changed tool nor substitutes another copy: restore the file, or move the office's tools folder ${tools} aside for office up to install afresh`;
 
-    expect(resolveTool(office, { name: "bun", minimum: "1.4.4", bin: "bun" })).toEqual({ status: "drifted", version: "1.4.4", identity, path, message: changed });
+    expect(resolveBun()).toEqual({ status: "drifted", version: "1.4.4", identity, message: changed });
     const mise = fakeMise();
 
     expect(await apply(mise)).toEqual({ ok: false, lines: [`FAILED ${changed}`, "FAILED no tool was installed or switched"] });
@@ -144,16 +148,16 @@ test("an applied executable that changed, went missing or resolves outside the t
     rmSync(path);
     write(join(dir, "outside/bun"), script("core:bun", "1.4.4"));
     symlinkSync(join(dir, "outside/bun"), path);
-    expect(resolveTool(office, { name: "bun", minimum: "1.4.4", bin: "bun" })).toMatchObject({ status: "drifted", identity, message: expect.stringContaining(`its applied executable bun at ${path} resolves outside the office's tools folder`) });
+    expect(resolveBun()).toMatchObject({ status: "drifted", identity, message: expect.stringContaining(`its applied executable bun at ${path} resolves outside the office's tools folder`) });
 
     // Missing.
     rmSync(path);
-    expect(resolveTool(office, { name: "bun", minimum: "1.4.4", bin: "bun" })).toMatchObject({ status: "drifted", identity, message: expect.stringContaining(`its applied executable bun at ${path} is missing`) });
+    expect(resolveBun()).toMatchObject({ status: "drifted", identity, message: expect.stringContaining(`its applied executable bun at ${path} is missing`) });
     expect((await apply(fakeMise())).lines).toContain(`FAILED tool core:bun 1.4.4: its applied executable bun at ${path} is missing; office neither runs a changed tool nor substitutes another copy: restore the file, or move the office's tools folder ${tools} aside for office up to install afresh`);
 
     // Restored: ready again, as activated.
     write(path, script("core:bun", "1.4.4"));
-    expect(resolveTool(office, { name: "bun", minimum: "1.4.4", bin: "bun" })).toEqual(ready);
+    expect(resolveBun()).toEqual(ready);
     expect(await apply(fakeMise())).toEqual({ ok: true, lines: [] });
     expect(active()).toEqual(fixed);
 
@@ -165,6 +169,29 @@ test("an applied executable that changed, went missing or resolves outside the t
   } finally {
     process.env.PATH = saved;
   }
+});
+
+test("records that aren't the office's fail resolving with AppliedToolsError naming the file, never with an executable", () => {
+  const location = join(office, ".office/runtime/tools.json");
+  const tools = join(dir, "state/tools");
+  const failure = () => Effect.runSync(Effect.flip(resolveTool(office, { name: "bun", minimum: "1.4.4", bin: "bun" })));
+
+  write(location, "{");
+  expect(failure()).toMatchObject({ _tag: "AppliedToolsError", path: location, message: `${location} isn't where the office's tools are; run office sync` });
+
+  write(location, JSON.stringify({ mode: "host", tools }));
+  expect(resolveBun()).toEqual({ status: "missing" });
+
+  mkdirSync(currentLink(tools), { recursive: true });
+  expect(failure()).toMatchObject({ path: currentLink(tools), message: `${currentLink(tools)} isn't the link office switches between its tool generations; move it aside` });
+
+  rmSync(currentLink(tools), { recursive: true });
+  symlinkSync("generations/1", currentLink(tools));
+  write(join(tools, "generations/1/applied.json"), JSON.stringify({ tools: { "core:bun": { version: "1.4.4", names: ["bun"] } }, highest: {} }));
+  expect(failure()).toMatchObject({ path: activeRecord(tools), message: `${activeRecord(tools)} isn't the applied tools record: tool core:bun isn't one` });
+
+  write(join(tools, "generations/1/applied.json"), "not json");
+  expect(failure().message).toBe(`${activeRecord(tools)} isn't the applied tools record: it isn't JSON`);
 });
 
 test("a managed install is fresh and contained: mise naming a file outside its new data folder stages nothing", async () => {
