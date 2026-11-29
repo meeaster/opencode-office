@@ -6,11 +6,12 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import { type Office, OfficeError } from "../office.ts";
 import { requestOpenCode } from "../features/opencode/opencode-request.ts";
-import { check, type Parsed } from "../parse.ts";
+import { decode, openDecodeOptions, type Parsed } from "../parse.ts";
+import { looseStruct } from "../schema.ts";
 
 /** Every probe session's title. A run first deletes sessions with exactly this title, left by a crashed run. */
 export const probeTitle = "office context probe";
@@ -22,14 +23,15 @@ const answerTimeoutMs = 300_000;
 
 export type Model = { providerID: string; id: string; variant?: string };
 
-const modelReference = v.pipe(
-  v.string("must be a model such as openai/gpt-6-luna#low"),
-  v.regex(/^[^/#\s]+\/[^#\s]+(?:#[^#\s]+)?$/, "must be a model such as openai/gpt-6-luna#low: provider/model, with an optional #variant"),
+const ModelReference = Schema.String.annotate({ message: "must be a model such as openai/gpt-6-luna#low" }).check(
+  Schema.isPattern(/^[^/#\s]+\/[^#\s]+(?:#[^#\s]+)?$/, { message: "must be a model such as openai/gpt-6-luna#low: provider/model, with an optional #variant" }),
 );
+
+const isModelReference = Schema.is(ModelReference);
 
 /** `provider/model#variant`, as OpenCode writes a model, split into what its API takes. */
 export function parseModel(text: string): Model {
-  if (!v.is(modelReference, text)) throw new OfficeError(`${text} is not a model such as openai/gpt-6-luna#low: provider/model, with an optional #variant`);
+  if (!isModelReference(text)) throw new OfficeError(`${text} is not a model such as openai/gpt-6-luna#low: provider/model, with an optional #variant`);
 
   const slash = text.indexOf("/");
   const hash = text.indexOf("#");
@@ -38,35 +40,35 @@ export function parseModel(text: string): Model {
   return hash === -1 ? { providerID: text.slice(0, slash), id } : { providerID: text.slice(0, slash), id, variant: text.slice(hash + 1) };
 }
 
-const created = v.object({ data: v.object({ id: v.string() }) });
+const Created = Schema.Struct({ data: Schema.Struct({ id: Schema.String }) });
 
-const sessionList = v.object({
-  data: v.array(v.object({ id: v.string(), title: v.optional(v.string()) })),
-  cursor: v.nullish(v.object({ next: v.nullish(v.string()) })),
+const SessionList = Schema.Struct({
+  data: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.optionalKey(Schema.String) })),
+  cursor: Schema.optionalKey(Schema.NullOr(Schema.Struct({ next: Schema.optionalKey(Schema.NullOr(Schema.String)) }))),
 });
 
-const tokens = v.object({ input: v.number(), output: v.number(), reasoning: v.optional(v.number()), cache: v.object({ read: v.number(), write: v.number() }) });
+const Tokens = Schema.Struct({ input: Schema.Number, output: Schema.Number, reasoning: Schema.optionalKey(Schema.Number), cache: Schema.Struct({ read: Schema.Number, write: Schema.Number }) });
 
-const messages = v.object({
-  data: v.array(v.looseObject({
-    type: v.string(),
-    finish: v.optional(v.string()),
-    tokens: v.optional(tokens),
-    error: v.optional(v.looseObject({ message: v.optional(v.string()), status: v.optional(v.number()) })),
-    time: v.optional(v.looseObject({ created: v.optional(v.number()) })),
+const Messages = Schema.Struct({
+  data: Schema.Array(looseStruct({
+    type: Schema.String,
+    finish: Schema.optionalKey(Schema.String),
+    tokens: Schema.optionalKey(Tokens),
+    error: Schema.optionalKey(looseStruct({ message: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.Number) })),
+    time: Schema.optionalKey(looseStruct({ created: Schema.optionalKey(Schema.Number) })),
   })),
 });
 
-const entries = v.object({ data: v.array(v.object({ key: v.string(), value: v.string() })) });
+const Entries = Schema.Struct({ data: Schema.Array(Schema.Struct({ key: Schema.String, value: Schema.String })) });
 
 type Entry = { key: string; value: string };
 
 /** One probe's outcome: the first request's tokens (input and cache), or why it failed. */
-type Probe = { ok: true; total: number; entries?: Entry[] } | { ok: false; error: string };
+type Probe = { ok: true; total: number; entries?: readonly Entry[] } | { ok: false; error: string };
 
-/** A JSON answer checked against `schema`; an answer that isn't JSON fails the check. */
-async function parse<Schema extends v.GenericSchema>(schema: Schema, response: Response): Promise<Parsed<v.InferOutput<Schema>>> {
-  return check(v.safeParse(schema, await response.json().catch(() => null)));
+/** A JSON answer from OpenCode decoded by `schema`; an answer that isn't JSON fails. */
+async function parse<S extends Schema.ConstraintDecoder<unknown>>(schema: S, response: Response): Promise<Parsed<S["Type"]>> {
+  return decode(schema, await response.json().catch(() => null), openDecodeOptions);
 }
 
 /** What a failed answer says, briefly, for a one-line report. */
@@ -88,7 +90,7 @@ export async function removeStrayProbes(office: Office): Promise<number> {
 
     if (!response.ok) throw new OfficeError(`${await failure(`OpenCode at ${server}`, response)} when listing sessions`);
 
-    const result = await parse(sessionList, response);
+    const result = await parse(SessionList, response);
 
     if (!result.ok) throw new OfficeError(`OpenCode at ${server} did not return a session list`);
 
@@ -116,7 +118,7 @@ async function firstAnswer(office: Office, id: string) {
 
     if (!response.ok) return { error: await failure("reading the session's messages", response) };
 
-    const result = await parse(messages, response);
+    const result = await parse(Messages, response);
 
     if (!result.ok) return { error: `OpenCode at ${server} did not return session messages` };
 
@@ -137,7 +139,7 @@ async function probe(office: Office, directory: string, model: Model, withEntrie
 
   if (!response.ok) return { ok: false, error: await failure("creating the session", response) };
 
-  const session = await parse(created, response);
+  const session = await parse(Created, response);
 
   if (!session.ok) return { ok: false, error: `OpenCode at ${server} did not return the created session` };
 
@@ -175,7 +177,7 @@ async function probe(office: Office, directory: string, model: Model, withEntrie
 
     if (!listed.response.ok) return { ok: true, total };
 
-    const result = await parse(entries, listed.response);
+    const result = await parse(Entries, listed.response);
 
     return result.ok ? { ok: true, total, entries: result.value.data } : { ok: true, total };
   } finally {
@@ -213,7 +215,7 @@ export async function contextReport(office: Office, folder: string, models: stri
   const width = Math.max(...models.map((text) => text.length));
   const rows: string[] = [];
   let failed = false;
-  let listed: Entry[] | undefined;
+  let listed: readonly Entry[] | undefined;
 
   try {
     for (const { text, model } of parsed) {
