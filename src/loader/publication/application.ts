@@ -10,7 +10,7 @@ import { deliverPlugins, withPluginPlan } from "../../features/opencode/delivery
 import { type Declaration, readDeclarations } from "../../features/opencode/declarations.ts";
 import { syncTools } from "../../features/mise-integration/delivery.ts";
 import { type Office } from "../../office.ts";
-import { removePackage, writeOfficeDeclaration } from "../sources/copies.ts";
+import { removePackage } from "../sources/copies.ts";
 import { prepareAppliedSettings, publishAppliedSettings } from "../../applied-settings.ts";
 import { publishToolsLocation } from "../../features/tools/applied.ts";
 import { failure, isFailure, type Change } from "../../lib/change.ts";
@@ -48,11 +48,8 @@ export async function applyPackages(office: Office, gathered: Gathered, changes:
     rmSync(join(withdrawals, name), { recursive: true });
   }
 
-  for (const item of installed.installed) changes.push(...writeOfficeDeclaration(office, item));
-
-  // The machine is reconciled in either mode (container mode releases the host's files), and
-  // packages' sync functions run, only once every selected package loaded. A sync function that
-  // throws stops the rest, plugins and panels included.
+  // The machine is reconciled, and packages' sync functions run, only once every selected package
+  // loaded. A sync function that throws stops the rest, plugins and panels included.
   const paths = new Set<string>();
 
   if (gathered.unread.size) {
@@ -113,7 +110,7 @@ export class SyncStopped extends Error {
 /**
  * Installs each package's desktop app panel on the machine the app runs on, and says how to remove
  * the panel of a package that left office.yaml. The app machine is looked up only when there is a
- * panel to handle; inside the container, or when it can't be reached, nothing is installed.
+ * panel to handle; when it can't be reached, nothing is installed.
  */
 function installPanels(office: Office, bundles: ReadonlyMap<string, string>, removed: string[]): Change[] {
   const panels = [...bundles].map(([name, bundle]) => ({ name, bundle }));
@@ -122,8 +119,6 @@ function installPanels(office: Office, bundles: ReadonlyMap<string, string>, rem
 
   const where = locate();
   const names = panels.map((panel) => panelId(panel.name)).join(", ");
-
-  if (where.kind === "container") return panels.length === 0 ? [] : [`not installing panels (${names}) from the container: they install on the desktop app's machine, so run office sync on the host`];
 
   if (where.kind === "unreachable") return panels.length === 0 ? [] : [`not installing panels (${names}): ${where.reason}`];
 

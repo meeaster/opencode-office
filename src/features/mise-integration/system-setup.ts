@@ -1,4 +1,4 @@
-// What `office setup` does about the machine beyond the office's folder, in a host-mode office that
+// What `office setup` does about the machine beyond the office's folder, in an office that
 // manages its machine: the system setup the office's own files declare, and the managed OpenCode
 // server running with older settings.
 //
@@ -110,8 +110,6 @@ function applying(office: Office, installed: GatheredPackage[]): GatheredPackage
 
 /** Why setup leaves the machine's system setup alone, or undefined when it is this office's to offer. */
 function notOurs(office: Office): string | undefined {
-  if (office.opencode.mode !== "host") return "the office runs OpenCode in its container";
-
   if (process.platform !== "linux") return "only Linux machines have it";
 
   if (claim(office).kind !== "ours") return "this office doesn't manage this machine";

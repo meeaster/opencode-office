@@ -61,8 +61,6 @@ export async function guiDev(office: Office, name: string): Promise<void> {
 
   const where = locate();
 
-  if (where.kind === "container") throw new OfficeError("panels install on the desktop app's machine: run office gui dev on the host");
-
   if (where.kind === "unreachable") throw new OfficeError(`can't install panels: ${where.reason}`);
 
   const panel = { name, bundle };

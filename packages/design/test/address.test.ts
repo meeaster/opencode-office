@@ -115,7 +115,7 @@ test("the outer plugin ignores the nested office's key and uses its own", async 
   let transform: Transform | undefined;
 
   mkdirSync(join(nested, ".opencode/doop"), { recursive: true });
-  writeFileSync(join(nested, "office.yaml"), "name: nested\n");
+  writeFileSync(join(nested, "office.yaml"), "name: nested\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   writeFileSync(join(nested, ".opencode/doop/agent-key"), "nested-fixture\n");
   mkdirSync(join(outer, ".opencode/doop"));
 

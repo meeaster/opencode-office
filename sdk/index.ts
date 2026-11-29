@@ -113,8 +113,8 @@ export type OfficeInfo = {
   readonly dir: string;
   /** Its name in office.yaml. */
   readonly name: string;
-  /** Where its OpenCode runs: in its container, or on this machine, managed by office or not. */
-  readonly mode: "host" | "managed-host" | "container";
+  /** Its OpenCode server on this machine: managed by office, or not. */
+  readonly mode: "host" | "managed-host";
   /** The command that runs office here: the executable, or a checkout's bin/office. For a script or a process a package starts. */
   readonly launcher: string;
 };
@@ -135,7 +135,7 @@ export type Host = {
    * the environment an unattended run needs. Another package's, and any other unit, are out of reach.
    */
   timers: {
-    /** Makes its timers equal the list: removes the others, writes and starts these. Fails in container mode. Succeeds with the lines to print. */
+    /** Makes its timers equal the list: removes the others, writes and starts these. Succeeds with the lines to print. */
     set(timers: readonly Timer[]): Effect.Effect<readonly string[], PackageError>;
     /** Removes all of its timers. Succeeds with the lines to print. */
     clear(): Effect.Effect<readonly string[], PackageError>;
@@ -163,11 +163,10 @@ export type ExecutorAccess = {
   request<Result = unknown>(method: string, path: string, body?: JsonValue, options?: { timeout?: number }): Effect.Effect<Result, ExecutorRequestError>;
   /** Where the office's OpenCode server is as Executor reaches it, for an app's generated modules. */
   readonly opencode: {
-    /** Its origin from Executor's side, such as `http://opencode:4096`. */
+    /** Its origin from Executor's side, such as `http://host.docker.internal:4096`. */
     readonly url: string;
     /** The folder its sessions are under. */
     readonly directory: string;
-    readonly mode: "host" | "container";
   };
   /**
    * Links the deployed app `slug` to the OpenCode account for the server's current host, when the app
@@ -393,7 +392,7 @@ export type Definition<S extends SettingsSchema = NoSettings> = {
   /** What its services, volumes and variables are named after, when that isn't its name. */
   namespace?: string;
   secrets?: { readonly [variable: string]: Secret };
-  /** Folders to put on PATH in host mode: absolute, home-relative or relative to the package. */
+  /** Folders to put on PATH: absolute, home-relative or relative to the package. */
   host?: { path?: readonly string[] };
   spawns?: { label: string };
 };

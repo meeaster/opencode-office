@@ -34,7 +34,7 @@ function upstream(name: string, release = false) {
   return { url: `file://${bare}`, work };
 }
 
-/** A host-mode office selecting repos with `entries`, beside a reference; every Git command is logged with its folder. */
+/** An office selecting repos with `entries`, beside a reference; every Git command is logged with its folder. */
 function office(name: string) {
   const f = fixture(name);
   const log = join(f.home, "git.log");

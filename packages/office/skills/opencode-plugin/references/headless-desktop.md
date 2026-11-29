@@ -1,6 +1,6 @@
 # The headless Linux desktop app
 
-`scripts/desktop.ts` runs the OpenCode desktop app's Linux build with no display, in a test root of its own under `/tmp`, with one package's panel registered and a session open on a test project. It works on WSL and inside the office container, and runs with nothing but Bun. Paths below are relative to this skill's folder.
+`scripts/desktop.ts` runs the OpenCode desktop app's Linux build with no display, in a test root of its own under `/tmp`, with one package's panel registered and a session open on a test project. It works on WSL and inside a container, and runs with nothing but Bun. Paths below are relative to this skill's folder.
 
 ## Start
 
@@ -8,7 +8,7 @@
 bun scripts/desktop.ts start --package <package folder>
 ```
 
-Where `bun` isn't installed, as in the office's container, run this and every command below as `BUN_BE_BUN=1 office scripts/desktop.ts ...`.
+Where `bun` isn't installed, run this and every command below as `BUN_BE_BUN=1 office scripts/desktop.ts ...`.
 
 - **The build.** The version is OpenCode's under `tools` in the `office.yaml` above the package (`versions.opencode` in one from before `tools`); pass `--version <x.y.z>` outside an office, or to match a host server (`opencode --version`). The first run for a version downloads `opencode-desktop-linux-<arch>.AppImage` (about 300 MB) from that version's GitHub release of anomalyco/opencode, checks it against the release's `SHA256SUMS`, and extracts it into `$XDG_CACHE_HOME/office/opencode-desktop/<version>-<arch>/` (`~/.cache/...`). A mismatch keeps nothing and fails.
 - **Isolation.** The app gets `OPENCODE_DESKTOP_TEST_ROOT`, with `HOME` and `OPENCODE_TEST_HOME` inside the root, no `OPENCODE_*` variable of the calling session, its own sidecar port (the default is the user's real sidecar's, and it doesn't try another) and its own CDP port. It never reads the user's OpenCode config, sessions or skills.

@@ -84,7 +84,7 @@ export function catalog(office: string, settings: SkillSettings, entries: Entrie
   return { offers, notes, unavailable, problems };
 }
 
-/** The link text for an offer, from `.agents/skills/`: relative, so it resolves on the host and in the container. */
+/** The link text for an offer, from `.agents/skills/`: relative, so it resolves wherever the office is. */
 export function linkTarget(offer: Offer): string {
   return posix.relative(linkFolder, offer.bundle);
 }

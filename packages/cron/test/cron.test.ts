@@ -1,26 +1,21 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import type { RegistryEntry } from "@office/sdk/legacy";
 import { registryProblem } from "../../../test/support/registries.fixture.ts";
-import { crontab, effectiveJobs } from "../effective.ts";
+import { effectiveJobs } from "../effective.ts";
 import { cron, type GivenSettings, type Job } from "../handles.ts";
-import { catchUp, catchUpJob, missedRun, runJob } from "../runner.ts";
+import { runJob } from "../runner.ts";
 
 let root: string;
-let state: string | undefined;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "office-cron-package-"));
-  state = process.env.XDG_STATE_HOME;
-  process.env.XDG_STATE_HOME = join(root, "xdg-state");
 });
 
 afterEach(() => {
-  if (state === undefined) delete process.env.XDG_STATE_HOME;
-  else process.env.XDG_STATE_HOME = state;
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -31,7 +26,7 @@ function write(relative: string, text: string): void {
   writeFileSync(path, text);
 }
 
-type Mode = "host" | "managed-host" | "container";
+type Mode = "host" | "managed-host";
 
 const office = (mode: Mode = "host", dir = root) => ({ dir, name: "test", mode, launcher: join(root, "bin/office") });
 
@@ -49,7 +44,6 @@ function scripts(): void {
 
 const demo = () => declared("demo",
   { name: "digest", schedule: "15 6 * * *", script: "digest.sh" },
-  { name: "container", schedule: "@daily", script: "digest.sh", when: "container" },
   { name: "host", schedule: "*/20 * * * MON", script: "digest.sh", when: "host" });
 
 const updater = () => declared("office", { name: "update", schedule: "30 7 * * *", script: "updater.sh", when: "managed-host" });
@@ -93,7 +87,6 @@ test("effective jobs: the office's own first, then packages'; when decides by mo
   scripts();
   const entries = [...updater(), ...demo()];
 
-  expect(ids(effectiveJobs(office("container"), entries, own))).toEqual(["office.digest", "package.demo.digest", "package.demo.container"]);
   expect(ids(effectiveJobs(office("host"), entries, own))).toEqual(["office.digest", "package.demo.digest", "package.demo.host"]);
   expect(effectiveJobs(office("managed-host"), entries, own).map(job => [job.id, job.owner, job.calendar])).toEqual([
     ["office.digest", "office", "*-*-* 06:00:00 UTC"],
@@ -113,7 +106,6 @@ test("overrides disable or reschedule a package's job; one for a job of another 
   const settings = { ...own, overrides: {
     "package.demo.digest": { enabled: false },
     "package.demo.host": { schedule: "0 5 * * *" },
-    "package.demo.container": { enabled: true },
     "package.office.update": { enabled: true, schedule: "15 9 * * *" },
   } };
 
@@ -147,7 +139,7 @@ test("every script is checked on disk, a disabled job's and another mode's too: 
 
   expect(() => effectiveJobs(office(), declared("demo", { name: "gone", schedule: "@daily", script: "absent.sh" }), disabled))
     .toThrow("cron package.demo.gone: absent.sh must be an existing regular script inside package demo's folder, with no symlink");
-  expect(() => effectiveJobs(office(), declared("demo", { name: "linked", schedule: "@daily", script: "linked.sh", when: "container" }), {}))
+  expect(() => effectiveJobs(office(), declared("demo", { name: "linked", schedule: "@daily", script: "linked.sh", when: "managed-host" }), {}))
     .toThrow("cron package.demo.linked: linked.sh must be an existing regular script");
   expect(() => effectiveJobs(office(), [], { jobs: { mine: { schedule: "@daily", script: "cron/absent.sh" } } }))
     .toThrow("cron office.mine: cron/absent.sh must be an existing regular script inside the office folder");
@@ -165,13 +157,12 @@ test("every script is checked on disk, a disabled job's and another mode's too: 
   }
 });
 
-test("in host mode a schedule restricting both day fields is refused for a job that runs, as is a unit name too long; the container takes both", () => {
+test("a schedule restricting both day fields is refused for a job that runs, as is a unit name too long", () => {
   scripts();
   const both = declared("demo", { name: "digest", schedule: "0 1 1 * MON", script: "digest.sh" });
 
   expect(() => effectiveJobs(office("host"), both, {})).toThrow("cron package.demo.digest: \"0 1 1 * MON\" restricts both the day of the month and the weekday");
   expect(() => effectiveJobs(office("managed-host"), both, {})).toThrow("restricts both");
-  expect(ids(effectiveJobs(office("container"), both, {}))).toEqual(["package.demo.digest"]);
   expect(effectiveJobs(office("host"), both, { overrides: { "package.demo.digest": { enabled: false } } })).toEqual([]);
 
   const long = { ...office("host"), name: "o".repeat(230) };
@@ -188,29 +179,7 @@ test("the same name twice in one package is an error naming both; two packages m
   expect(ids(effectiveJobs(office(), [...declared("demo", job), ...declared("other", job)], {}))).toEqual(["package.demo.digest", "package.other.digest"]);
 });
 
-test("the crontab has one numeric UTC line per job and no path, so its text is the same wherever the office is mounted", () => {
-  scripts();
-  const host = effectiveJobs(office("container"), [...updater(), ...demo()], own);
-
-  expect(crontab(host)).toBe([
-    "0 6 * * * office cron run office.digest",
-    "15 6 * * * office cron run package.demo.digest",
-    "0 0 * * * office cron run package.demo.container",
-  ].join("\n"));
-  expect(crontab([])).toBe("");
-
-  // The same office at another path, as the container mounts it.
-  const mounted = join(root, "mount");
-
-  for (const file of ["packages/demo/digest.sh", "packages/office/updater.sh", "cron/office.sh"]) write(`mount/${file}`, "true");
-  const relocated = (owner: string, list: ReturnType<typeof declared>) => list.map(entry => ({ ...entry, folder: join(mounted, "packages", owner) }));
-  const inContainer = effectiveJobs(office("container", mounted), [...relocated("office", updater()), ...relocated("demo", demo())], own);
-
-  expect(inContainer[0].script).toBe(join(mounted, "cron/office.sh"));
-  expect(crontab(inContainer)).toBe(crontab(host));
-});
-
-test("a run executes the script from the office folder with the launcher, and returns its status; only the container stamps a success", async () => {
+test("a run executes the script from the office folder with the launcher, and returns its status", async () => {
   scripts();
   write("packages/demo/fail.sh", "echo \"$OFFICE_CRON_COMMAND\" > launcher; exit 23");
   const out = spyOn(console, "log").mockImplementation(() => undefined);
@@ -221,90 +190,10 @@ test("a run executes the script from the office folder with the launcher, and re
 
     expect(await runJob(office("host"), digest)).toBe(0);
     expect(readFileSync(join(root, "package-runs"), "utf8")).toBe(`${root}\n`);
-    expect(existsSync(join(root, "xdg-state/office/cron/test"))).toBe(false);
     expect(await runJob(office("host"), fail)).toBe(23);
     expect(readFileSync(join(root, "launcher"), "utf8")).toBe(`${join(root, "bin/office")}\n`);
     expect(out.mock.calls.map(call => call[0])).toEqual(["office cron: package.demo.digest exited 0", "office cron: package.demo.fail exited 23"]);
-
-    expect(await runJob(office("container"), digest, new Date("2026-11-17T06:10:00Z"))).toBe(0);
-    expect(readFileSync(join(root, "xdg-state/office/cron/test/package.demo.digest.stamp"), "utf8")).toBe("2026-11-17T06:10:00.000Z\n");
-    expect(await runJob(office("container"), fail)).toBe(23);
-    expect(existsSync(join(root, "xdg-state/office/cron/test/package.demo.fail.stamp"))).toBe(false);
   } finally {
     out.mockRestore();
   }
-});
-
-test("catch-up is UTC: a job runs when its latest due minute is after its last success, a failure is due again, and a rename keeps the stamp", async () => {
-  const tz = process.env.TZ;
-  const out = spyOn(console, "log").mockImplementation(() => undefined);
-
-  try {
-    process.env.TZ = "Pacific/Honolulu";
-    scripts();
-    write("packages/demo/digest.sh", "exit 3");
-    const at = new Date("2026-11-17T06:10:00Z");
-    let [mine, digest] = effectiveJobs(office("container"), declared("demo", { name: "digest", schedule: "15 6 * * *", script: "digest.sh" }), own);
-
-    expect(missedRun(office(), mine, at)?.toISOString()).toBe("2026-11-17T06:00:00.000Z");
-    // Its last due minute was yesterday's 06:15, and it never succeeded.
-    expect(missedRun(office(), digest, at)?.toISOString()).toBe("2026-11-16T06:15:00.000Z");
-
-    await catchUpJob(office("container"), mine, at);
-    await catchUpJob(office("container"), digest, at);
-    expect(readFileSync(join(root, "xdg-state/office/cron/test/office.digest.stamp"), "utf8")).toBe("2026-11-17T06:10:00.000Z\n");
-    expect(existsSync(join(root, "xdg-state/office/cron/test/package.demo.digest.stamp"))).toBe(false);
-    expect(missedRun(office(), mine, at)).toBeUndefined();
-    expect(missedRun(office(), digest, at)).toBeDefined();
-    expect(readFileSync(join(root, "office-runs"), "utf8")).toBe(`${root}\n`);
-
-    // The id, not the script, is what the stamp is kept by.
-    write("cron/new.sh", "printf '%s\\n' ran >> renamed-runs");
-    [mine] = effectiveJobs(office("container"), [], { jobs: { digest: { schedule: "0 6 * * *", script: "cron/new.sh" } } });
-    await catchUpJob(office("container"), mine, new Date("2026-11-17T06:20:00Z"));
-    expect(existsSync(join(root, "renamed-runs"))).toBe(false);
-    await catchUpJob(office("container"), mine, new Date("2026-11-18T06:00:00Z"));
-    expect(readFileSync(join(root, "renamed-runs"), "utf8")).toBe("ran\n");
-
-    // A job gone or disabled since catch-up listed it reaches catchUpJob as undefined: nothing runs.
-    await catchUpJob(office("container"), undefined, at);
-    // Rescheduled since its last success to a minute not yet due: skipped, its stamp kept.
-    write("xdg-state/office/cron/test/package.demo.later.stamp", "2026-11-17T03:10:00.000Z\n");
-    write("packages/demo/later.sh", "echo ran >> later-runs");
-    const [later] = effectiveJobs(office("container"), declared("demo", { name: "later", schedule: "0 18 * * *", script: "later.sh" }), {});
-
-    await catchUpJob(office("container"), later, at);
-    expect(existsSync(join(root, "later-runs"))).toBe(false);
-
-    // A success exactly at the due minute skips it; a stamp that isn't a time, or is empty, leaves it due.
-    write("xdg-state/office/cron/test/package.demo.later.stamp", "2026-11-16T18:00:00.000Z\n");
-    expect(missedRun(office(), later, at)).toBeUndefined();
-
-    for (const text of ["not a time\n", ""]) {
-      write("xdg-state/office/cron/test/package.demo.later.stamp", text);
-      expect(missedRun(office(), later, at)?.toISOString()).toBe("2026-11-16T18:00:00.000Z");
-    }
-  } finally {
-    out.mockRestore();
-
-    if (tz === undefined) delete process.env.TZ;
-    else process.env.TZ = tz;
-  }
-});
-
-test("catch-up starts one fresh child per id from the office folder, in order, and stops at the first child that fails", async () => {
-  const log = join(root, "children");
-
-  write("bin/office", `#!/bin/sh\nprintf '%s %s\\n' "$PWD" "$*" >> '${log}'\n[ "$4" = stop ] && exit 4\nexit 0\n`);
-  chmodSync(join(root, "bin/office"), 0o755);
-
-  expect(await catchUp(office("container"), ["office.a", "package.demo.b"])).toBe(0);
-  expect(await catchUp(office("container"), ["office.c", "stop", "office.never"])).toBe(4);
-  expect(readFileSync(log, "utf8")).toBe([
-    `${root} cron catch-up-job test office.a`,
-    `${root} cron catch-up-job test package.demo.b`,
-    `${root} cron catch-up-job test office.c`,
-    `${root} cron catch-up-job test stop`,
-    "",
-  ].join("\n"));
 });

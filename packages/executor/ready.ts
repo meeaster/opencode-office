@@ -1,7 +1,7 @@
 import type { ExecutorAccess } from "@office/sdk/legacy";
 
 /**
- * Waits for Executor while it starts, as after `office up` replaced its container: an unreachable
+ * Waits for Executor while it starts, as after `office up` replaced Executor's container: an unreachable
  * Executor, a slow answer or a server error is tried again, up to `attempts` times `pause` ms
  * apart; any other answer, such as a refused token, fails at once.
  */

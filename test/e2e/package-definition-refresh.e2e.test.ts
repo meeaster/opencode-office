@@ -24,6 +24,7 @@ test("a compiled office records the references it resolved, in the gathering's o
   write(join(home, ".gitconfig"), `[url "${upstream}"]\n\tinsteadOf = ${floci}\n`);
 
   const configure = (packages: string[], owner = "z-owner") => write(yaml, `name: refs
+opencode: { mode: host, url: http://127.0.0.1:49374 }
 references: [{name: ${owner}, url: ${wanted}}, {name: a-owner, url: ${wanted}}]
 packages: [${packages.join(", ")}]
 `);
@@ -350,7 +351,7 @@ test("two refreshes never work on one checkout at once: the second runs no Git o
   const log = join(f.home, "git.log");
 
   const select = (names: string[]) => {
-    write(join(f.dir, "office.yaml"), JSON.stringify({ name: "overlap", references: names.map(name => ({ name, url: repo })) }));
+    write(join(f.dir, "office.yaml"), JSON.stringify({ name: "overlap", opencode: { mode: "host", url: "http://127.0.0.1:49374" }, references: names.map(name => ({ name, url: repo })) }));
     f.cli(0, "sync", "--packages");
   };
 

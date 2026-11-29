@@ -1,14 +1,14 @@
 // The jobs that apply to an office now, from the packages' declarations and the cron package's
-// settings. Every reader goes through `effectiveJobs`: sync and check, up, each command, and the
-// office CLI's container revision. Its inputs are plain data, so the CLI passes nothing of its own.
+// settings. Every reader goes through `effectiveJobs`: sync and check, up and each command. Its
+// inputs are plain data.
 import { lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
 import { type Given, type GivenSettings, type Job, jobProblem, nameProblem } from "./rules.ts";
-import { calendar, numericSchedule, type ScheduleFields, scheduleFields, validSchedule } from "./schedule.ts";
+import { calendar, type ScheduleFields, scheduleFields, validSchedule } from "./schedule.ts";
 
 /** The office as `effectiveJobs` needs it: the SDK's office has these and more. */
-export type JobOffice = { readonly dir: string; readonly name: string; readonly mode: "host" | "managed-host" | "container" };
+export type JobOffice = { readonly dir: string; readonly name: string; readonly mode: "host" | "managed-host" };
 
 /** A declared job as `entries(jobs)` returns it: its value, the package that added it, and that package's folder. */
 type DeclaredJob = { readonly value: Job; readonly owner: string; readonly folder: string };
@@ -132,9 +132,9 @@ function fieldsOf(expression: string): ScheduleFields | undefined {
  * The jobs that apply to `office`, in order: the office's own, then each package's as `entries`
  * lists them. Every job is checked, a disabled one or one for another mode too: its schedule, and a
  * script that is a regular file in its folder. An override names a package's job by id; one naming
- * no declared job, or one of the office's own, is an error. In host mode a schedule restricting
- * both day fields is refused, since a timer can't express cron's either-day rule, as is an id too
- * long for a unit name. Throws naming every problem.
+ * no declared job, or one of the office's own, is an error. A schedule restricting both day fields
+ * is refused, since a timer can't express cron's either-day rule, as is an id too long for a unit
+ * name. Throws naming every problem.
  */
 export function effectiveJobs(office: JobOffice, entries: readonly DeclaredJob[], settings: GivenSettings): EffectiveJob[] {
   const errors: string[] = [];
@@ -162,7 +162,6 @@ export function effectiveJobs(office: JobOffice, entries: readonly DeclaredJob[]
   }
 
   const applying: EffectiveJob[] = [];
-  const host = office.mode !== "container";
 
   for (const job of candidates) {
     const script = scriptFile(job.folder, job.script);
@@ -174,9 +173,9 @@ export function effectiveJobs(office: JobOffice, entries: readonly DeclaredJob[]
 
     if (script === undefined || fields === undefined || !job.enabled || !applies(office.mode, job.when)) continue;
 
-    if (host && fields.day !== undefined && fields.weekday !== undefined) {
+    if (fields.day !== undefined && fields.weekday !== undefined) {
       errors.push(`cron ${job.id}: "${job.schedule}" restricts both the day of the month and the weekday, which a systemd timer can't express`);
-    } else if (host && `${timerUnit(office, job.id)}.service`.length > 255) {
+    } else if (`${timerUnit(office, job.id)}.service`.length > 255) {
       errors.push(`cron ${job.id}: its systemd unit name is too long; shorten the office or package name`);
     } else {
       applying.push({ id: job.id, owner: job.owner, schedule: job.schedule, calendar: calendar(fields), script });
@@ -186,15 +185,4 @@ export function effectiveJobs(office: JobOffice, entries: readonly DeclaredJob[]
   if (errors.length) throw new Error(errors.join("\n"));
 
   return applying;
-}
-
-/** Supercronic's input: one line per job, its numeric UTC schedule and `office cron run <id>`, with no path in it. */
-export function crontab(jobs: readonly Pick<EffectiveJob, "id" | "schedule">[]): string {
-  return jobs.map(job => {
-    const fields = scheduleFields(job.schedule);
-
-    if (fields === undefined) throw new Error(`cron ${job.id}: not a schedule: ${job.schedule}`);
-
-    return `${numericSchedule(fields)} office cron run ${job.id}`;
-  }).join("\n");
 }

@@ -2,14 +2,11 @@
 // installed, and registers the package's browser-automation skill. (OpenCode ships a skill named
 // `browser` itself, for its in-app browser.)
 //
-// - agent-browser drives a headless Chromium of its own. On the host it runs the executable
-//   Office activated; in the container it uses the container's own tool. It launches
-//   AGENT_BROWSER_EXECUTABLE_PATH when that is set:
-//   the container's Chromium, or Google Chrome from apt on a host that opted in (system_chrome),
-//   which the office's environment file sets and the server has from its start.
-// - Browse drives the user's own Chrome through its relay and extension. It is host-mode only:
-//   in a container-mode office it is never registered, even for a host session opened there.
-//   The package's install script puts the binary in ~/.local/bin, as Browse's installer does (or
+// - agent-browser drives a headless Chromium of its own: the executable Office activated. It
+//   launches AGENT_BROWSER_EXECUTABLE_PATH when that is set: Google Chrome from apt on a machine
+//   that opted in (system_chrome), which the office's environment file sets and the server has
+//   from its start.
+// - Browse drives the user's own Chrome through its relay and extension. The package's install script puts the binary in ~/.local/bin, as Browse's installer does (or
 //   $XDG_BIN_HOME, or $OPENCODE_BROWSER_HOME/bin), and those are the only places this looks:
 //   xdg-utils ships an unrelated `browse` on the PATH.
 //
@@ -22,14 +19,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { Plugin, Skill } from "@opencode/plugin";
-import { type AppliedSettings, officeRootOf, readPackageMode, watchAppliedSettings, watchPackageFolder } from "@office/sdk/applied-settings-legacy";
+import { type AppliedSettings, officeRootOf, watchAppliedSettings, watchPackageFolder } from "@office/sdk/applied-settings-legacy";
 import { currentLink, readLocation, resolveTool, toolsLocationPath } from "@office/tools/applied";
 import { agentBrowser } from "../tool.ts";
 
 type Settings = { agentBrowserTools: string; browse: boolean; systemChrome: boolean };
-
-/** Where the office runs OpenCode, as it declares; undefined before `office sync` writes it. */
-type Mode = "host" | "container" | undefined;
 
 const office = officeRootOf(dirname(fileURLToPath(import.meta.url)));
 const packageDir = join(office, ".office/packages/browser");
@@ -96,19 +90,19 @@ function findBrowse(): string | undefined {
 type Servers = { present: Map<string, string[]>; absent: string[]; notes: string[] };
 
 /** Which browser agent-browser launches from this server, and whether the server predates the office's choice. */
-function launchNotes(settings: Settings, mode: Mode): string[] {
+function launchNotes(settings: Settings): string[] {
   const path = process.env.AGENT_BROWSER_EXECUTABLE_PATH;
 
   if (path !== undefined && path !== "") return [`\`agent-browser\` launches \`${path}\` (AGENT_BROWSER_EXECUTABLE_PATH)${executable(path) ? "" : ", which isn't an executable file on this machine, so launches fail"}, with a temporary profile of its own`];
 
-  if (settings.systemChrome && mode === "host") {
+  if (settings.systemChrome) {
     return ["`agent-browser` launches its own Chrome for Testing: the package's `system_chrome` is on, but this OpenCode server's environment has no AGENT_BROWSER_EXECUTABLE_PATH. The office's environment file sets it where the setup applies (`office check` says), and the server gets it when it restarts, which office setup offers"];
   }
 
   return [];
 }
 
-function servers(settings: Settings, mode: Mode): Servers {
+function servers(settings: Settings): Servers {
   const present = new Map<string, string[]>();
   const absent: string[] = [];
   const browse = findBrowse();
@@ -119,15 +113,6 @@ function servers(settings: Settings, mode: Mode): Servers {
       const resolved = resolveTool(office, agentBrowser);
 
       if (resolved.status === "ready") present.set("agent-browser", [resolved.path, "mcp", "--tools", settings.agentBrowserTools]);
-      else if (resolved.status === "container") {
-        if (process.env.OFFICE_CONTAINER !== "1") absent.push("`agent-browser`: supplied by this office's container; this server is outside it");
-        else {
-          const path = Bun.which(agentBrowser.bin);
-
-          if (path === null) absent.push("`agent-browser`: the container has no executable");
-          else present.set("agent-browser", [path, "mcp", "--tools", settings.agentBrowserTools]);
-        }
-      }
       else if (resolved.status === "missing") absent.push("`agent-browser`: no applied executable; `office up` activates it");
       else if (resolved.status === "upgrade-pending") absent.push(`\`agent-browser\`: applied version ${resolved.version} is below ${agentBrowser.minimum}; run \`office up --upgrade\``);
       else absent.push(`\`agent-browser\`: ${resolved.message}`);
@@ -136,21 +121,16 @@ function servers(settings: Settings, mode: Mode): Servers {
     }
   }
 
-  if (mode === "container") {
-    absent.push(
-      "`browse`: not in this office. Browse, the user's own Chrome, is host-mode only, and this office runs OpenCode in its container (`opencode: container`), even when a host session opens it. Use `agent-browser`, or OpenCode's in-app browser (`tools.browser.*`) when the desktop app is attached",
-    );
-  } else if (mode === undefined) absent.push("`browse`: the office's mode is unknown until `office sync` records it");
-  else if (!settings.browse) absent.push("`browse`: turned off (the package's `browse` setting is false)");
+  if (!settings.browse) absent.push("`browse`: turned off (the package's `browse` setting is false)");
   else if (browse === undefined) {
     absent.push("`browse`: not installed yet. `office up` installs it once (or `mise install`, or `mise run browser:install`); it updates itself after that, and the user pairs Chrome once with `~/.local/bin/browse pair`");
   } else present.set("browse", [browse, "mcp"]);
 
-  return { present, absent, notes: present.has("agent-browser") ? launchNotes(settings, mode) : [] };
+  return { present, absent, notes: present.has("agent-browser") ? launchNotes(settings) : [] };
 }
 
 /** The skill as OpenCode registers it, with which servers this session has. */
-function browserSkill(settings: Settings, mode: Mode): Skill.Info {
+function browserSkill(settings: Settings): Skill.Info {
   const text = readFileSync(skillFile, "utf8");
   const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
 
@@ -160,7 +140,7 @@ function browserSkill(settings: Settings, mode: Mode): Skill.Info {
 
   if (!meta || typeof meta !== "object" || !("description" in meta) || typeof meta.description !== "string" || !meta.description.trim()) throw new Error(`${skillFile} has no description`);
 
-  const { present, absent, notes } = servers(settings, mode);
+  const { present, absent, notes } = servers(settings);
 
   const available = [...[...present].map(([name, command]) => `- \`${name}\`: registered, running \`${command.join(" ")}\``), ...absent.map((reason) => `- ${reason}`), ...notes.map((note) => `- ${note}`)];
 
@@ -183,7 +163,6 @@ export default {
     };
 
     let settings = defaults;
-    let mode: Mode;
 
     const apply = (next: AppliedSettings) => {
       try {
@@ -200,22 +179,12 @@ export default {
 
     if (settingsWatcher.settings) apply(settingsWatcher.settings);
 
-    const readMode = () => {
-      try {
-        mode = readPackageMode(packageDir);
-      } catch (error) {
-        console.error("browser plugin: cannot read the applied mode:", error);
-      }
-
-      return mode;
-    };
-
     let lastSkill: Skill.Info | undefined;
     let lastServers = new Map<string, string[]>();
 
     await ctx.skill.transform((editor) => {
       try {
-        lastSkill = browserSkill(settings, readMode());
+        lastSkill = browserSkill(settings);
       } catch (error) {
         console.error("browser plugin: cannot read browser-automation:", error);
       }
@@ -225,7 +194,7 @@ export default {
 
     await ctx.mcp.transform((editor) => {
       try {
-        lastServers = servers(settings, readMode()).present;
+        lastServers = servers(settings).present;
       } catch (error) {
         console.error("browser plugin: cannot read browser MCP servers:", error);
       }
@@ -242,7 +211,7 @@ export default {
       try {
         const location = readLocation(office);
 
-        if (location?.mode === "host") stopWatchingCurrent = watchToolFile(currentLink(location.tools), reload);
+        if (location !== undefined) stopWatchingCurrent = watchToolFile(currentLink(location.tools), reload);
       } catch (error) {
         console.error("browser plugin: applied tools aren't watched:", error);
       }
@@ -255,7 +224,7 @@ export default {
 
     watchCurrent();
 
-    // A new package set can bring new skill text or a new mode.
+    // A new package set can bring new skill text.
     const packageWatcher = watchPackageFolder(office, "browser", reload, console.error);
 
     return () => {

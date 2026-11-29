@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { claudeFiles } from "../claude.ts";
-import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
+import { recordSharedTools, syncLines as sync, unmanaged } from "../../../../test/support/sync.fixture.ts";
 import { loadOffice } from "../../../office.ts";
 
 let root: string;
@@ -26,7 +26,8 @@ test("sync reconciles the launcher, mode and instruction-only settings, not owne
   const config = join(root, "mise.toml");
   const original = '[env]\nCLAUDE_CODE_PLUGIN_DIRS = "/owner/plugin"\n';
 
-  writeFileSync(join(root, "office.yaml"), "name: claude-test\n");
+  writeFileSync(join(root, "office.yaml"), "name: claude-test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  recordSharedTools(root);
   writeFileSync(config, original);
   expect(await sync(loadOffice(root), { scope: "references" })).toEqual([]);
   expect(claudeFiles(root)).toHaveLength(2);
@@ -41,18 +42,18 @@ test("sync reconciles the launcher, mode and instruction-only settings, not owne
   });
   expect(statSync(launcher).mode & 0o777).toBe(0o755);
   expect(claudeFiles(root)).toEqual([]);
-  expect(await sync(loadOffice(root))).toEqual([]);
+  expect(await sync(loadOffice(root))).toEqual([unmanaged]);
 
   chmodSync(launcher, 0o644);
   writeFileSync(settings, "{}");
   expect(claudeFiles(root)).toHaveLength(2);
-  expect(await sync(loadOffice(root))).toEqual(["wrote .office/claude/bin/claude", "wrote .office/claude/settings.json"]);
+  expect(await sync(loadOffice(root))).toEqual([unmanaged, "wrote .office/claude/bin/claude", "wrote .office/claude/settings.json"]);
   expect(claudeFiles(root)).toEqual([]);
 
   rmSync(settings);
   symlinkSync(config, settings);
 
-  expect(await sync(loadOffice(root))).toEqual(["FAILED: .office/claude/settings.json is not a regular file; move it aside and run office sync"]);
+  expect(await sync(loadOffice(root))).toEqual([unmanaged, "FAILED: .office/claude/settings.json is not a regular file; move it aside and run office sync"]);
   expect(readFileSync(config, "utf8")).toBe(original);
 });
 

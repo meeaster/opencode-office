@@ -21,11 +21,11 @@ test("without consent, sync writes nothing outside the office and says what to r
 
   const changes = await sync(loadOffice(office));
 
-  expect(changes).toContain(`not linking machine.toml, machine.packages.toml and .office/mise/ into ${confD} or writing ${join(dir, "data/env.sh")} yet, so the office's tools apply nowhere: office writes outside its folder only once you agree; run office setup (unattended: office setup --manage-machine)`);
+  expect(changes).toContain(`not linking machine.toml and .office/mise/ into ${confD} or writing ${join(dir, "data/env.sh")} yet, so the office's tools apply nowhere: office writes outside its folder only once you agree; run office setup (unattended: office setup --manage-machine)`);
   expect(existsSync(join(dir, "data"))).toBe(false);
   expect(existsSync(confD)).toBe(false);
   expect(readMachine()).toBeUndefined();
-  expect(await report(office)).toEqual([{ ok: false, name: "machine", detail: expect.stringContaining(`no consent for this office to manage this machine, so machine.toml and the packages' tools in machine.packages.toml apply nowhere and ${join(dir, "data/env.sh")} isn't written; run office setup`) }]);
+  expect(await report(office)).toEqual([{ ok: false, name: "machine", detail: expect.stringContaining(`no consent for this office to manage this machine, so machine.toml and the packages' setup in .office/mise/ apply nowhere and ${join(dir, "data/env.sh")} isn't written; run office setup`) }]);
 });
 
 test("office sync --release-machine removes everything and the consent, keeping a file changed by hand", async () => {
@@ -51,7 +51,7 @@ test("office sync --release-machine removes everything and the consent, keeping 
   expect(links()).toEqual([]);
 });
 
-test("a second host-mode office is refused, naming the one that manages the machine", async () => {
+test("a second office is refused, naming the one that manages the machine", async () => {
   const { office, dir } = fixture;
 
   makeOffice(office);
@@ -100,15 +100,6 @@ test("an office that moved takes its record along and relinks its tools", async 
   expect(readlinkSync(join(confD, "office-t-2-machine.toml"))).toBe(join(moved, "machine.toml"));
   expect(readMachine()?.office).toEqual({ name: "t", dir: moved });
   expect((await report(moved)).every((line) => line.ok === true)).toBe(true);
-});
-
-test("syncMachine does nothing for a container-mode office that doesn't manage the machine", async () => {
-  const { office } = fixture;
-
-  makeOffice(office, { opencode: "opencode: container\n" });
-
-  expect(syncMachine(loadOffice(office), machineReconciliation)).toEqual([]);
-  expect(await report(office)).toEqual([]);
 });
 
 test("a service can load only the verified environment of the office that installed it", () => {

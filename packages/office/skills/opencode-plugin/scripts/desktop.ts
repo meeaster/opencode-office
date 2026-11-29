@@ -221,7 +221,7 @@ function appEnvironment(root: string) {
 }
 
 async function start(flags: { package?: string; version?: string; project?: string; sandbox: boolean }): Promise<void> {
-  if (platform() !== "linux") fail("the headless check runs on Linux (WSL or the office container)");
+  if (platform() !== "linux") fail("the headless check runs on Linux (WSL included)");
 
   if (flags.package === undefined) fail("--package <package folder> is required");
 

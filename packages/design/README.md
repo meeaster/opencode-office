@@ -36,7 +36,7 @@ Sessions sign in to Doop with an agent key, which acts as the account that creat
 
 Sessions get the `doop` tools within seconds: the plugin watches `.opencode/doop/` and has OpenCode load its MCP servers again when the key is saved, replaced or deleted. `.opencode/doop/` ignores everything in it but its `.gitignore`, so the key is never committed. To cut sessions off, revoke the key in Doop's settings, which takes effect at once, and delete the file.
 
-The plugin reads the key whenever OpenCode loads its MCP servers. From the office's container (`OFFICE_CONTAINER=1`) it connects to `http://doop:<port>/mcp` on the compose network; an OpenCode server on the host, in host mode or opened in a container-mode office, connects to `http://localhost:<port>/mcp`.
+The plugin reads the key whenever OpenCode loads its MCP servers and connects to `http://localhost:<port>/mcp`.
 
 Doop's browser sign-in for MCP clients (OAuth) isn't used here: OpenCode would have to reach the address Doop advertises from wherever it runs. The Executor app below offers it.
 

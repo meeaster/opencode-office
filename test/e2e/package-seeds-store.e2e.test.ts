@@ -55,7 +55,7 @@ test("the official packages lay down their declared seeds with full receipts, of
 }, 60_000);
 
 test("a clone's first sync keeps the committed receipts and store, an edited file and a deleted one; check writes nothing with pending and missing stored seeds", () => {
-  const { dir, cli, run, select } = fixture("cloned");
+  const { dir, env, cli, select } = fixture("cloned");
   const clone = join(dirname(dir), "cloned-clone");
   const pkg = join(dir, "packages/notes");
   const store = join(dir, ".office/seeds");
@@ -78,7 +78,14 @@ test("a clone's first sync keeps the committed receipts and store, an edited fil
   expect(existsSync(join(clone, ".office/selection.json"))).toBe(false);
   const committed = tree(join(clone, ".office/seeds"));
 
-  run(exe, 0, "--office", clone, "sync");
+  // The clone syncs on a machine of its own.
+  const machine = join(dirname(dir), "cloned-clone-machine");
+  const elsewhere = { ...env, OFFICE_MACHINE_RECORD: join(machine, "record.json"), OFFICE_MISE_CONFIG_DIR: join(machine, "mise"), OFFICE_MACHINE_DIR: join(machine, "data") };
+
+  write(elsewhere.OFFICE_MACHINE_RECORD, JSON.stringify({ office: { name: "cloned", dir: clone }, consented: "fixture", files: [] }));
+  const synced = Bun.spawnSync([exe, "--office", clone, "sync"], { cwd: clone, env: elsewhere });
+
+  expect(synced.exitCode, synced.stdout.toString() + synced.stderr.toString()).toBe(0);
   expect(tree(join(clone, ".office/seeds"))).toEqual(committed);
   expect(receipts(clone)).toEqual(receipts(dir));
 

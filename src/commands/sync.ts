@@ -1,9 +1,9 @@
 // `office sync`: makes the office's folders match office.yaml and the tool. It clones and updates
 // references and plugin clones, installs, updates, restores and removes packages,
 // runs their `sync` functions (and, in a full sync that applied the set whole, their `fullSync`
-// items, src/loader/lifecycle/full-sync.ts), writes the mise tools packages declare into machine.packages.toml
-// and their setup into .office/mise/ (src/features/mise-integration/delivery.ts) and, in a host-mode office the user
-// agreed may manage its machine, links them and machine.toml into mise's global conf.d
+// items, src/loader/lifecycle/full-sync.ts), writes packages' mise setup into .office/mise/
+// (src/features/mise-integration/delivery.ts) and, once the user agreed the office may manage its
+// machine, links it and machine.toml into mise's global conf.d
 // (src/features/machine/owned-files.ts), links the server plugins packages register and installs their panels on the
 // desktop app's machine. Office's plugin links are recognized by their target
 // (src/features/opencode/ownership.ts) and kept out of commits through the repository's info/exclude,

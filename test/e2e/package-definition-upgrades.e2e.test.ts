@@ -7,7 +7,7 @@ import { preparePackageServices } from "../../src/features/compose/package-servi
 import { loadEffect } from "../../src/loader/definitions/sdk.ts";
 import { unitSha256 } from "../../src/features/systemd/user-units.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
-import { definitionText, writePackage } from "../support/test-package.ts";
+import { applyOfficeTools, builtinTools, definitionText, writePackage } from "../support/test-package.ts";
 
 const { root, bin, marker, write, read, commit, fixture, collector } = definitionFixture();
 
@@ -187,6 +187,9 @@ test("a Doop upgrade requires the exact old volume names; a partial backup canno
 
   select("  - name: design\nstate: ./state\n");
   cli(0, "sync", "--packages");
+  // What up needs before it starts anything: the server's password and the built-ins' shared tools applied.
+  write(join(dir, "state/secrets.env"), "OPENCODE_PASSWORD=fixture-only\n");
+  applyOfficeTools(join(dir, "state"), builtinTools);
   write(join(home, "bin/docker"), `#!/bin/sh
 echo "$*" >> "$HOME/docker.calls"
 case "$1 $2" in

@@ -124,7 +124,7 @@ test("office settings get reads one package's applied settings from --office alo
 
   // No package is loaded, office.yaml isn't parsed and discovery isn't repaired.
   writePackage(join(dir, "packages/notes/office.ts"), `${marker}\nthrow new Error("unloadable");\n`);
-  write(join(dir, "office.yaml"), "name: [unclosed\n");
+  write(join(dir, "office.yaml"), "name: [unclosed\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   rmSync(join(dir, ".office/packages"), { recursive: true });
   expect(get(root, "notes", `--office=${dir}`)).toMatchObject({ status: 0, stderr: "" });
   expect(existsSync(probe)).toBe(false);
@@ -235,6 +235,7 @@ test("sync publishes only a snapshot Git ignores: an owner's re-including rule o
   const sync = (status: number) => source.run(exe, status, "--office", dir, "sync", "--packages");
 
   write(join(dir, "office.yaml"), read(join(source.dir, "office.yaml")));
+  source.manage(dir);
   write(join(dir, ".gitignore"), negation);
   git(["init", "-q", dir]);
 
@@ -281,6 +282,7 @@ test("an office inside another repository's worktree publishes only when that re
 
   git(["init", "-q", enclosing]);
   write(join(dir, "office.yaml"), read(join(source.dir, "office.yaml")));
+  source.manage(dir);
   const excluded = read(exclude);
 
   expect(sync(1)).toContain(`Git doesn't ignore ${snapshotPath}, so it would be committed`);
@@ -306,6 +308,9 @@ test("an office in a repository's folder or a linked worktree publishes nothing 
   for (const name of ["docker", "sops", "age", "age-keygen"]) {
     write(join(noGit, name), read(join(dirname(exe), name)), 0o755);
   }
+
+  // The office's pinned mise, whose registry the shared tools read.
+  write(join(noGit, "mise"), read(join(source.home, "registry/mise")), 0o755);
 
   const withoutGit = (dir: string) => {
     const result = Bun.spawnSync([exe, "--office", dir, "sync", "--packages"], { cwd: root, env: { ...source.env, PATH: noGit } });
@@ -334,6 +339,7 @@ test("an office in a repository's folder or a linked worktree publishes nothing 
     };
 
     write(join(dir, "office.yaml"), read(join(source.dir, "office.yaml")));
+    source.manage(dir);
 
     // A first sync without Git publishes nothing.
     refused(owner());
@@ -352,6 +358,7 @@ test("an office in a repository's folder or a linked worktree publishes nothing 
   const outside = join(root, "outside-git");
 
   write(join(outside, "office.yaml"), read(join(source.dir, "office.yaml")));
+  source.manage(outside);
   expect(withoutGit(outside).status).toBe(0);
   expect(JSON.parse(read(join(outside, snapshotPath))).packages.office).toEqual({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
 });

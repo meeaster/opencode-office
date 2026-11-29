@@ -84,7 +84,7 @@ write_env() {
   local home=$dir/home
   {
     printf '%s\n' \
-      'unset OFFICE_DIR OFFICE_STATE OFFICE_NAME OFFICE_ENV_FILE OFFICE_CONTAINER' \
+      'unset OFFICE_DIR OFFICE_STATE OFFICE_NAME OFFICE_ENV_FILE' \
       'unset OFFICE_EXECUTOR_URL EXECUTOR_URL EXECUTOR_TOKEN EXECUTOR_ORGANIZATION' \
       'unset MISE_CONFIG_FILE MISE_GLOBAL_CONFIG_FILE MISE_ENV_FILE MISE_SYSTEM_CONFIG_DIR MISE_TRUSTED_CONFIG_PATHS' \
       'unset SOPS_AGE_KEY SOPS_AGE_KEY_FILE SOPS_AGE_KEY_CMD GH_CONFIG_DIR GIT_CONFIG_GLOBAL GIT_CONFIG_COUNT' \
@@ -167,7 +167,7 @@ PY
   (
     source "$dir/env.sh"
     cd -- "$repo"
-    # Host-mode tool sync requires the exact template pin even when the host runs a newer mise.
+    # Tool sync requires the exact template pin even when the host runs a newer mise.
     bun --no-env-file -e '
       import { installMise } from "./src/features/tools/mise-bootstrap.ts";
       import { releaseByTag } from "./src/features/tools/releases.ts";
@@ -181,8 +181,8 @@ PY
   cd -- "$dir"
   source "$dir/env.sh"
   "$dir/home/.local/bin/office" init "$dir/office" --name "$name" >&2
-  sed -i "s|^opencode: container$|opencode: { mode: host, url: http://127.0.0.1:$opencode_port }|" office/office.yaml
-  grep -q '^opencode: { mode: host,' office/office.yaml || die "could not configure host mode in $dir"
+  sed -i "s|^  url: http://127.0.0.1:49374$|  url: http://127.0.0.1:$opencode_port|" office/office.yaml
+  grep -qx "  url: http://127.0.0.1:$opencode_port" office/office.yaml || die "could not set the OpenCode server's url in $dir"
 
   password=$(openssl rand -hex 24)
   mkdir -p state

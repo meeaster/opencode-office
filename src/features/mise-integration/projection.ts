@@ -181,7 +181,7 @@ export function destinationProblems(office: Office, items: ProjectedPackage[], c
   for (const item of items) {
     const owner = item.entry.name;
 
-    if (office.opencode.mode === "host" && item.claims.install) claim(item.claims.install.destination, owner);
+    if (item.claims.install) claim(item.claims.install.destination, owner);
 
     if (item.system && systemApplies(office, item)) {
       try {

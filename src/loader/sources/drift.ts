@@ -1,14 +1,10 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
-import type { Office } from "../../office.ts";
 import { readRecord, sourceDifferences, sourceFile } from "./copies.ts";
-import { describeRecord, embeddedPackage, fileHashes, localEdits, officeFile, officeText, readOnlyNote } from "./records.ts";
+import { describeRecord, embeddedPackage, fileHashes, localEdits, readOnlyNote } from "./records.ts";
 import type { ResolvedPackage } from "./selection.ts";
 
-/** Checks a package's copy and the office declaration separately so check can report settings between them. */
-export async function sourceDrift(office: Office, { dir, entry, kind }: ResolvedPackage) {
+/** Checks a package's copy: whether its files are the ones office sync put there. */
+export async function sourceDrift({ dir, entry, kind }: ResolvedPackage) {
   const copyNotes: string[] = [];
-  const declarationNotes: string[] = [];
   let ok = true;
 
   if (kind !== "local") {
@@ -22,14 +18,7 @@ export async function sourceDrift(office: Office, { dir, entry, kind }: Resolved
     }
   }
 
-  const officePath = join(dir, officeFile);
-
-  if (!existsSync(officePath) || readFileSync(officePath, "utf8") !== officeText(office)) {
-    declarationNotes.push(`${relative(office.dir, officePath)} doesn't say opencode: ${office.opencode.mode}; office sync writes it`);
-    ok = false;
-  }
-
-  return { ok, copyNotes, declarationNotes };
+  return { ok, copyNotes };
 }
 
 /**

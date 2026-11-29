@@ -7,7 +7,7 @@ import { dirname, join, relative, sep } from "node:path";
 
 import { Effect, Schema, SchemaGetter } from "effect";
 
-import { containerOfficeDir, type Office } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { looseStruct } from "../../schema.ts";
 import { PluginSource } from "./native.ts";
@@ -31,7 +31,7 @@ export type OutsideItem = {
 
 /** The folders a session reads outside the office, as paths on this machine. */
 export type Places = {
-  /** Which home this is, for the reader: "the host's home" or "the container's home". */
+  /** Which home this is, for the reader: "the host's home (<path>)". */
   label: string;
   /** The session's home, on this machine. */
   home: string;
@@ -45,21 +45,17 @@ export type Places = {
   fromSession: (path: string) => string | undefined;
 };
 
-const containerHome = "/home/office";
-
 function contains(parent: string, child: string): boolean {
   const path = relative(parent, child);
 
   return path === "" || (path !== ".." && !path.startsWith(`..${sep}`) && !path.startsWith(sep));
 }
 
-/** Each folder above `dir` up to the filesystem root, or `stop` when given, nearest first. */
-function above(dir: string, stop?: string): string[] {
+/** Each folder above `dir` up to the filesystem root, nearest first. */
+function above(dir: string): string[] {
   const folders: string[] = [];
 
   for (let current = dirname(dir); ; current = dirname(current)) {
-    if (stop !== undefined && !contains(stop, current)) break;
-
     folders.push(current);
 
     if (dirname(current) === current) break;
@@ -78,30 +74,15 @@ function systemDirectory(): string {
 }
 
 /**
- * Where a session of the office's mode finds its home. On the host (or inside the container) that is
- * this process's home and the config folder OpenCode would pick from XDG_CONFIG_HOME and
- * OPENCODE_CONFIG_DIR; from the host in container mode, the container's home in the office's state.
+ * Where a session finds its home: this process's home and the config folder OpenCode would pick
+ * from XDG_CONFIG_HOME and OPENCODE_CONFIG_DIR.
  */
-export function sessionPlaces(office: Pick<Office, "dir" | "state"> & { opencode: Pick<Office["opencode"], "mode"> }, env: NodeJS.ProcessEnv = process.env, home = homedir()): Places {
-  if (office.opencode.mode === "container" && env.OFFICE_CONTAINER !== "1") {
-    const hostHome = join(office.state, "opencode-home");
-    const onHost = (path: string) => (contains(containerOfficeDir, path) ? join(office.dir, relative(containerOfficeDir, path)) : contains(containerHome, path) ? join(hostHome, relative(containerHome, path)) : undefined);
-
-    return {
-      label: `the container's home (${containerHome}, kept at ${hostHome})`,
-      home: hostHome,
-      configDir: join(hostHome, ".config/opencode"),
-      // Above the home, the container's folders aren't readable from here.
-      ancestors: above(containerOfficeDir, containerHome).map((dir) => ({ dir: join(hostHome, relative(containerHome, dir)), instructions: true })),
-      fromSession: onHost,
-    };
-  }
-
+export function sessionPlaces(office: Pick<Office, "dir">, env: NodeJS.ProcessEnv = process.env, home = homedir()): Places {
   const configDir = env.OPENCODE_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode");
   const inHome = contains(home, office.dir);
 
   return {
-    label: `${env.OFFICE_CONTAINER === "1" ? "the container's" : "the host's"} home (${home})`,
+    label: `the host's home (${home})`,
     home,
     configDir,
     systemDir: systemDirectory(),

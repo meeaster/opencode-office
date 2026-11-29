@@ -22,9 +22,9 @@ function folder(item: InstalledPackage, entry: string): string {
   return entry.startsWith("/") ? entry : resolve(item.dir, entry);
 }
 
-/** A package's PATH folders in host mode and the variables of its applied system recipe. */
+/** A package's PATH folders and the variables of its applied system recipe. */
 function packageEnvironment(office: Office, item: GatheredPackage): PackageEnvironment {
-  const folders = office.opencode.mode === "host" ? item.manifest.host?.path ?? [] : [];
+  const folders = item.manifest.host?.path ?? [];
 
   return { name: item.entry.name, path: folders.map(entry => folder(item, entry)), variables: systemVariables(office, item) };
 }

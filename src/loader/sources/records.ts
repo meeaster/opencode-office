@@ -1,8 +1,7 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { Schema } from "effect";
 import { redactUrl } from "../../../sdk/redact-url.ts";
-import type { Office } from "../../office.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { decode, openDecodeOptions, type Parsed } from "../../parse.ts";
 import { builtinFiles } from "../../tool.ts";
@@ -10,16 +9,8 @@ import { builtinFiles } from "../../tool.ts";
 /** Where a pulled-in package records where it came from and the hash of each of its files. */
 export const sourceFile = ".source.json";
 
-/**
- * What the office declares that any package's plugin and scripts may read, kept apart from its
- * settings (the office's applied settings snapshot, `src/applied-settings.ts`):
- * `{ "opencode": "host" | "container" }`, office.yaml's mode. `office sync` writes it into each
- * package folder, and a local package's copy is committed.
- */
-export const officeFile = ".office.json";
-
 /** The office's own records in a package folder, left out of its file hashes. */
-export const records = [sourceFile, officeFile];
+export const records = [sourceFile];
 
 const Files = Schema.Record(Schema.String, Schema.String);
 
@@ -103,8 +94,7 @@ export function writeJson(path: string, value: PackageRecord): void {
 
 /**
  * Fills a new copy of the package folder `dir` with `fill`, beside it, then swaps it in, so a
- * failed copy leaves the installed one as it was. The office's mode record stays: sync reports it
- * only when the mode changes.
+ * failed copy leaves the installed one as it was.
  */
 export async function replaceFolder<Result>(dir: string, fill: (staging: string) => Result): Promise<Awaited<Result>> {
   mkdirSync(dirname(dir), { recursive: true });
@@ -112,8 +102,6 @@ export async function replaceFolder<Result>(dir: string, fill: (staging: string)
 
   try {
     const result = await fill(staging);
-
-    if (existsSync(join(dir, officeFile))) copyFileSync(join(dir, officeFile), join(staging, officeFile));
 
     const backup = existsSync(dir) ? mkdtempSync(join(dirname(dir), `.${basename(dir)}.old-`)) : undefined;
 
@@ -141,7 +129,3 @@ export async function embeddedPackage(name: string) {
   return { wanted, hashes };
 }
 
-/** `.office.json`'s content: what the office declares to its packages. */
-export function officeText(office: Office): string {
-  return `${JSON.stringify({ opencode: office.opencode.mode }, null, 2)}\n`;
-}

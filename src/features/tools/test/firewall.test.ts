@@ -112,7 +112,7 @@ test.skipIf(hostPlatform() === undefined)("while a package doesn't load, check s
   expect(line(join(hostWrappers(), "npm"))).toEqual({ ok: true, name: `machine ${join(hostWrappers(), "npm")}`, detail: `links to ${join(data(), "sfw/package-manager.sh")}, as office wrote it` });
 });
 
-test("turning the firewall off removes sfw and its wrappers and rewrites the environment file; leaving host mode removes the rest", async () => {
+test("turning the firewall off removes sfw and its wrappers and rewrites the environment file; releasing the machine removes the rest", async () => {
   const { office } = fixture;
 
   makeOffice(office);
@@ -131,7 +131,7 @@ test("turning the firewall off removes sfw and its wrappers and rewrites the env
   expect(changes).toContain(`rewrote ${envFilePath()}, the office's environment file`);
   expect(existsSync(join(data(), "sfw"))).toBe(false);
   expect(readFileSync(envFilePath(), "utf8")).not.toContain(hostWrappers());
-  // demo declares no tool, and the office package's are shared tools: no machine.packages.toml to link.
+  // demo declares no mise setup, and the office package's tools are shared tools: nothing to link.
   expect(readMachine()?.files.map((file) => file.path)).toEqual([envFilePath()]);
 
   makeOffice(office, { firewall: true });

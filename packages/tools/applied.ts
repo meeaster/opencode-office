@@ -2,7 +2,7 @@
 // plugin resolves them: `resolveTool(officeRoot, requirement)` is what a handle resolves to. It
 // imports only Node's built-ins, so Bun runs it as delivered, through `@office/tools/applied`.
 //
-// A host-mode office's tools folder (in its state folder, never in the office) holds one
+// An office's tools folder (in its state folder, never in the office) holds one
 // generation per activation, `generations/<id>/`, with the applied record (`applied.json`) and a
 // link per exposed executable (`bin/`). `current` is the one link that names the active
 // generation: switching it is the activation, so the record and PATH (`current/bin`) never
@@ -29,8 +29,8 @@ export type AppliedRecord = { tools: Record<string, AppliedTool>; highest: Recor
 /** Where sync says, inside the office, which tools folder its scripts resolve through. Never committed. */
 export const toolsLocationPath = ".office/runtime/tools.json";
 
-/** What `toolsLocationPath` holds: a host-mode office's tools folder, or that a container supplies the tools. */
-export type ToolsLocation = { mode: "host"; tools: string } | { mode: "container" };
+/** What `toolsLocationPath` holds: the office's tools folder. */
+export type ToolsLocation = { mode: "host"; tools: string };
 
 /** The link naming the active generation. */
 export function currentLink(tools: string): string {
@@ -122,13 +122,12 @@ export function driftMessage(tool: string, version: string, drift: Drift, tools:
   return `tool ${tool} ${version}: its applied executable ${drift.bin} at ${drift.path} ${what}; office neither runs a changed tool nor substitutes another copy: restore the file, or move the office's tools folder ${tools} aside for office up to install afresh`;
 }
 
-/** What a requirement resolves to on this machine: nothing yet, an applied version below its minimum, the applied executable, an applied executable that changed since activation, or a container's own tools. */
+/** What a requirement resolves to on this machine: nothing yet, an applied version below its minimum, the applied executable, or an applied executable that changed since activation. */
 export type Resolved =
   | { status: "missing" }
   | { status: "upgrade-pending"; version: string }
   | { status: "ready"; version: string; identity: string; path: string }
-  | { status: "drifted"; version: string; identity: string; path: string; message: string }
-  | { status: "container" };
+  | { status: "drifted"; version: string; identity: string; path: string; message: string };
 
 /** A requirement as `tools.require` declares it, with the one executable to resolve. */
 export type Wanted = { name: string; minimum: string; bin: string };
@@ -173,8 +172,6 @@ export function readLocation(officeRoot: string): ToolsLocation | undefined {
   if (!info.isFile()) throw new Error(`${path} is a link or not a regular file; move it aside and run office sync`);
   const location: unknown = JSON.parse(readFileSync(path, "utf8"));
 
-  if (isObject(location) && location.mode === "container") return { mode: "container" };
-
   if (isObject(location) && location.mode === "host" && typeof location.tools === "string") return { mode: "host", tools: location.tools };
   throw new Error(`${path} isn't where the office's tools are; run office sync`);
 }
@@ -182,15 +179,13 @@ export function readLocation(officeRoot: string): ToolsLocation | undefined {
 /**
  * What `wanted` resolves to in the office in `officeRoot`: the applied executable of that tool once
  * office up has activated a version at or above `wanted.minimum`. A version below it is
- * `upgrade-pending`, and one changed since activation `drifted`, whatever else is on PATH; `container` means the office's container supplies
- * its tools. Throws naming the file when the office's records can't be read.
+ * `upgrade-pending`, and one changed since activation `drifted`, whatever else is on PATH. Throws
+ * naming the file when the office's records can't be read.
  */
 export function resolveTool(officeRoot: string, wanted: Wanted): Resolved {
   const location = readLocation(officeRoot);
 
   if (location === undefined) return { status: "missing" };
-
-  if (location.mode === "container") return { status: "container" };
 
   return resolveIn(readRecord(location.tools), wanted, location.tools);
 }

@@ -55,7 +55,7 @@ test("a broken package in check: a failed line naming it, one line for the skipp
   const pkg = join(dir, "packages/broken");
 
   const define = (extra = "") => writePackage(join(pkg, "office.ts"), definitionText(`{setup(c){
-    tools.require(c,{name:"jq",minimum:"1.7.1",bin:["jq"]});
+    tools.require(c,{name:"bun",minimum:"1.4.4",bin:["bun"]});
     ${extra}
     seeds.add(c,{destination:"notes/broken.md",source:"seed/notes/broken.md"});
   }}`, 'import {tools} from "@office/tools"; import {seeds} from "@office/seeds";'), { dependencies: ["tools", "seeds"] });
@@ -67,9 +67,9 @@ test("a broken package in check: a failed line naming it, one line for the skipp
   cli(0, "sync");
   cli(0, "check");
 
-  // A requirement added since the last sync shows in check, which says to sync.
+  // A requirement added since the last sync shows in check.
   define('tools.require(c,{name:"yq",minimum:"4.44.1",bin:["yq"]});');
-  expect(cli(1, "check")).toMatch(/FAIL package broken: .*machine\.packages\.toml lacks yq; office sync adds it/);
+  expect(cli(1, "check")).toMatch(/^FAIL package broken: .*requires tool yq, which mise's registry doesn't name/m);
 
   writePackage(join(pkg, "office.ts"), definitionText('{setup(){throw Error("broken setup")}}'));
   // The stored seed the receipt names no longer hashes to it: a seed warning would be due if the seeds package's check ran.
@@ -125,7 +125,7 @@ esac
 // bundle carries its own SDK, so a process that registers nothing, outside the office, loads it.
 test("the office plugin's bundle loads in a fresh process and gives the guidance office instructions prints, references with their owners", () => {
   const { dir, env, cli } = fixture("bundle");
-  write(join(dir, "office.yaml"), "name: bundle\npackages:\n  - name: aws-emulator\n");
+  write(join(dir, "office.yaml"), "name: bundle\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: aws-emulator\n");
   cli(0, "sync", "--packages");
   expect(read(join(dir, ".opencode/plugins/office/index.js"))).not.toContain("@office/sdk");
 

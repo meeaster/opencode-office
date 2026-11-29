@@ -261,7 +261,6 @@ test("the CLI's lookups, the environment file and native tasks take the applied 
   write(sops, "#!/bin/sh\n");
   activate(config, { tools: new Map([["aqua:getsops/sops", { version: "3.12.0", identity: checksum("1"), names: ["sops"], bin: { sops: { path: sops, sha256: measured } } }]]), highest: new Map([["aqua:getsops/sops", "3.12.0"]]) });
   expect(officeTool(config, "sops")).toMatchObject({ path: sops, version: "3.12.0", managed: true });
-  expect(officeTool({ ...config, opencode: { ...config.opencode, mode: "container" } }, "sops")?.path).not.toBe(sops);
 
   // A changed or missing applied executable is named as drift; no other sops on PATH or in mise stands in.
   const other = join(fake, "sops");

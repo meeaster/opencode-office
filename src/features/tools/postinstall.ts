@@ -149,8 +149,6 @@ async function runScript(office: Office, record: AppliedRecord, item: GatheredPa
 export async function runToolPostinstalls(office: Office, packages: readonly GatheredPackage[], { owner, force = false }: { owner?: string; force?: boolean } = {}): Promise<ReadonlySet<string>> {
   const failed = new Set<string>();
 
-  if (office.opencode.mode !== "host") return failed;
-
   const hooks = packages.flatMap(item => {
     if (owner !== undefined && item.entry.name !== owner) return [];
 

@@ -5,9 +5,8 @@
 // folder's file:// URL joins `plugins` in that machine's opencode.json. The panel still shows for
 // sessions on any server and reads its data over RPC from the package's plugin in the office.
 //
-// The app machine is the host itself, or Windows when the CLI runs in WSL. Inside the office's
-// container there is none: panels install from the host. The install is per machine, so the last
-// office to sync a panel wins; a record beside the bundle says which office that was.
+// The app machine is the host itself, or Windows when the CLI runs in WSL. The install is per
+// machine, so the last office to sync a panel wins; a record beside the bundle says which office that was.
 import { failure, type Change } from "../../lib/change.ts";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -39,8 +38,8 @@ export type AppMachine = {
   url(name: string): string;
 };
 
-/** Where the CLI runs, for panels: a reachable app machine, the office's container, or neither. */
-export type Location = { kind: "app"; machine: AppMachine } | { kind: "container" } | { kind: "unreachable"; reason: string };
+/** Where the CLI runs, for panels: a reachable app machine, or none. */
+export type Location = { kind: "app"; machine: AppMachine } | { kind: "unreachable"; reason: string };
 
 /** What detection reads of the machine the CLI runs on; tests give their own. */
 export type Probe = {
@@ -127,8 +126,6 @@ export function locate(probe: Probe = systemProbe, probeWindows = true): Locatio
   const panelsDir = probe.env[panelsDirVariable];
 
   if (configDir !== undefined && configDir !== "" && panelsDir !== undefined && panelsDir !== "") return { kind: "app", machine: localMachine(`the app machine ${configDirVariable} and ${panelsDirVariable} stand for`, configDir, panelsDir) };
-
-  if (probe.exists("/.dockerenv")) return { kind: "container" };
 
   if (isWsl(probe)) return probeWindows ? windows(probe) : { kind: "unreachable", reason: "Windows folders require a machine probe" };
 

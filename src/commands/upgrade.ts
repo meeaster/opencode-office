@@ -1,6 +1,5 @@
 // `office upgrade-tools`: bumps each exact pin in the office's own mise.toml, its machine-wide
-// mise files (machine.toml, and machine.packages.toml, whose package comments stay as they are),
-// and the runtimes' versions in office.yaml, to the newest release at
+// mise file (machine.toml), and the runtimes' versions in office.yaml, to the newest release at
 // least the office's minimum release age old (`minimum_release_age`, or a runtime's own), and
 // with --commit commits the changed files alone under the office's git identity (office.yaml's `git`), else
 // "office cron". mise.toml pins are looked up and installed through mise, at the age the office's
@@ -9,7 +8,7 @@
 // recorded: `office up --upgrade` applies them. With --commit, dirty files are left for the
 // user. A failed install or lookup keeps the old pin. Never pushes.
 //
-// In a host-mode office the packages' shared tools (`@office/tools`) are the office's own: their
+// The packages' shared tools (`@office/tools`) are the office's own: their
 // entries in machine.toml are the owner's holds, which this job leaves as they are, and their
 // desired releases in office.lock are bumped as `office bump` bumps them, installing nothing.
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -361,11 +360,11 @@ export async function upgradeTools(office: Office, stage: Stage, { commit }: { c
   const report: (Move & { file: string })[] = [];
   const failures: string[] = [];
   let skipped = false;
-  const shared = office.opencode.mode === "host" ? await gatherPackages(office, { machine: true }) : undefined;
+  const shared = await gatherPackages(office, { machine: true });
   // The owner's holds of shared tools in machine.toml, which only the owner moves.
-  const held = shared?.complete ? heldKeys(office, shared.packages) : new Set<string>();
+  const held = shared.complete ? heldKeys(office, shared.packages) : new Set<string>();
 
-  if (shared !== undefined && !shared.complete) failures.push(`the packages didn't load (${problemLines(shared.problems).join("; ") || [...shared.unread].join(", ")}), so their shared tools aren't bumped and ${machineFile} is left as it is`);
+  if (!shared.complete) failures.push(`the packages didn't load (${problemLines(shared.problems).join("; ") || [...shared.unread].join(", ")}), so their shared tools aren't bumped and ${machineFile} is left as it is`);
 
   function skipDirty(paths: string[]): boolean {
     if (!commit || git(["status", "--porcelain", "--", ...paths], office.dir) === "") return false;
@@ -385,7 +384,7 @@ export async function upgradeTools(office: Office, stage: Stage, { commit }: { c
 
     if (skipDirty(paths)) continue;
 
-    if (shared !== undefined && !shared.complete && name === machineFile) continue;
+    if (!shared.complete && name === machineFile) continue;
 
     const before = path === officeToml && existsSync(lock) ? { pins: readFileSync(path), lock: readFileSync(lock) } : undefined;
     const result = await upgradeFile(office, path, stage, executable, name === machineFile ? held : undefined);
@@ -423,7 +422,7 @@ export async function upgradeTools(office: Office, stage: Stage, { commit }: { c
   report.push(...versions.moves.map((move) => ({ ...move, file: "office.yaml" })));
 
   // office.lock the runtime pins just changed was clean before them: this job's own change, not the user's.
-  if (shared?.complete && (changed.includes(lockFile) || !skipDirty([lockFile]))) {
+  if (shared.complete && (changed.includes(lockFile) || !skipDirty([lockFile]))) {
     const desired = bumpShared(office, shared.packages);
 
     // mise's warnings, such as a release its age left out or a backend without dates, reach the job's output.

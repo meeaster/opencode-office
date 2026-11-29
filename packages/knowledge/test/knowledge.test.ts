@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { sync } from "../../../src/commands/sync.ts";
 import { loadOffice } from "../../../src/office.ts";
 import { builtinFiles } from "../../../src/tool.ts";
+import { recordSharedTools, unmanaged } from "../../../test/support/sync.fixture.ts";
 
 const scratch: string[] = [];
 const checker = resolve(import.meta.dir, "../skills/knowledge-base/scripts/kb.mjs");
@@ -50,14 +51,15 @@ test("distributed plugin registers its installed skill and discovers only articl
   const office = temporary();
   const legacy = "---\ndescription: Older export guidance\n---\n# Export\n";
 
-  write(join(office, "office.yaml"), "name: test\npackages:\n  - name: knowledge\n");
+  write(join(office, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: knowledge\n");
+  recordSharedTools(office);
   write(join(office, "knowledge/old/export.md"), legacy);
   write(join(office, "knowledge/AGENTS.md"), "# Existing local rules\n");
   await sync(loadOffice(office));
 
   expect(readFileSync(join(office, "knowledge/old/export.md"), "utf8")).toBe(legacy);
   expect(readFileSync(join(office, "knowledge/AGENTS.md"), "utf8")).toBe("# Existing local rules\n");
-  expect(await sync(loadOffice(office))).toEqual([]);
+  expect((await sync(loadOffice(office))).map(String)).toEqual([unmanaged]);
 
   const files = await builtinFiles("knowledge");
 

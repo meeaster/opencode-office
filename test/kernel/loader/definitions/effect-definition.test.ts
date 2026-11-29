@@ -44,7 +44,7 @@ function pkg(name: string, body: string, integrations: Record<string, string> = 
 
 /** office.yaml selecting each of `packages`, with its settings as YAML flow text. */
 function select(packages: Record<string, string | undefined>) {
-  write("office.yaml", `name: t\npackages:\n${Object.entries(packages).map(([name, settings]) => `  - name: ${name}\n${settings ? `    settings: ${settings}\n` : ""}`).join("")}`);
+  write("office.yaml", `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n${Object.entries(packages).map(([name, settings]) => `  - name: ${name}\n${settings ? `    settings: ${settings}\n` : ""}`).join("")}`);
 }
 
 /** The selection's definitions and settings, the required built-ins left out. */
@@ -220,9 +220,9 @@ test("lifecycle functions run as Effects with the platform services, and each ca
 
   expect(await packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers }, executor, toolPostinstallFailed: () => false, updateExcluded }))).toEqual({ ok: true, lines: ["package notes: set tick", "package notes: excluded notes/", "package notes: postinstall failed: false"] });
   // A plain capability that throws fails the Effect, and the function, with its message.
-  const refused = { ...timers, set: () => { throw new OfficeError("host timers need host mode"); } };
+  const refused = { ...timers, set: () => { throw new OfficeError("host timers refused"); } };
 
-  expect(await packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers: refused }, updateExcluded }))).toEqual({ ok: false, problem: "package notes: its up failed: host timers need host mode" });
+  expect(await packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers: refused }, updateExcluded }))).toEqual({ ok: false, problem: "package notes: its up failed: host timers refused" });
   expect(await packageLines("notes", "down", () => definition.down?.({ office: inputs.office, settings: decoded, host: { timers } }))).toEqual({ ok: true, lines: ["package notes: cleared"] });
 
   // Executor's error status reaches the package on its typed error.

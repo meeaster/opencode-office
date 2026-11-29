@@ -12,8 +12,8 @@ export default Package.legacy({
     additionalProperties: false,
     properties: {
       agent_browser_tools: { type: "string", default: "core", description: "The tool profiles the agent-browser MCP server starts with (`agent-browser mcp --tools`), comma-separated, such as core, core,network or all; empty for no agent-browser server" },
-      browse: { type: "boolean", default: true, description: "Whether a host-mode office gets Browse, the user's own Chrome, installed and as the browse MCP server; container-mode offices never do" },
-      system_chrome: { type: "boolean", default: false, description: "Whether a host-mode office on Ubuntu 24.04 or 26.04 amd64 under WSL has agent-browser launch Google Chrome Stable from Google's apt repository, /usr/bin/google-chrome-stable (the Chrome WSLg runs, with a temporary profile of its own each launch), which `office setup` offers to install once (mise asks for sudo) and unattended-upgrades keeps patched. Independent of browse; never in a container-mode office" },
+      browse: { type: "boolean", default: true, description: "Whether the office gets Browse, the user's own Chrome, installed and as the browse MCP server" },
+      system_chrome: { type: "boolean", default: false, description: "Whether an office on Ubuntu 24.04 or 26.04 amd64 under WSL has agent-browser launch Google Chrome Stable from Google's apt repository, /usr/bin/google-chrome-stable (the Chrome WSLg runs, with a temporary profile of its own each launch), which `office setup` offers to install once (mise asks for sudo) and unattended-upgrades keeps patched. Independent of browse" },
     },
   },
   setup(ctx) {
@@ -21,7 +21,7 @@ export default Package.legacy({
     tools.require(ctx, agentBrowser);
 
     if (ctx.settings.browse) {
-      tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: "bun", hostOnly: true });
+      tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: "bun" });
       mise.installs.add(ctx, { name: "install", destination: "~/.local/bin/browse", ready: "~/.local/bin/browse", executable: true, script: "scripts/install-browse.ts", description: "Browse" });
     }
 

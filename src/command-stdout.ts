@@ -1,5 +1,5 @@
-// A package command's standard output, which a caller may read as data (the container's runner
-// writes `cron supercronic`'s to its crontab). A reader redirects file descriptors, so nothing
+// A package command's standard output, which a caller may read as data (`office cron list`'s ids,
+// `office settings get`'s JSON). A reader redirects file descriptors, so nothing
 // package code prints while gathering reaches it, from child processes and direct writes included.
 // A `result` handler's text goes through a pipe the first process gave the reader, and that process
 // prints it only when the reader exits 0.

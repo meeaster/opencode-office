@@ -73,9 +73,9 @@ function demo(system = recipe(), schema = settingsSchema({ host: true, system: f
   write(join(office, "packages/demo/system/bootstrap.toml"), '# Demo\'s packages.\n[bootstrap.packages]\n"apt:demo-browser" = "latest"\n\n[bootstrap.files."/etc/demo.conf"]\nos = "linux"\ncontent = "on\\n"\n');
 }
 
-/** office.yaml in `which` mode, listing demo with `settings` (YAML under its entry). */
-function mode(which: "host" | "container", settings = ""): void {
-  const opencode = which === "host" ? "opencode:\n  mode: host\n  url: http://127.0.0.1:49999\n" : "opencode: container\n";
+/** office.yaml listing demo with `settings` (YAML under its entry). */
+function mode(settings = ""): void {
+  const opencode = "opencode:\n  mode: host\n  url: http://127.0.0.1:49999\n";
 
   write(join(office, "office.yaml"), `name: t\n${opencode}packages:\n  - name: demo\n${settings}`);
 }
@@ -84,7 +84,7 @@ const on = "    settings:\n      system: true\n";
 
 test("native directories allow children; absent and conditional files own paths without requiring presence", async () => {
   demo(recipe({ description: "Example" }));
-  mode("host", on);
+  mode(on);
   write(ready(), "");
   const file = join(office, "packages/demo/system/bootstrap.toml");
   write(file, `[bootstrap.directories."~/.config/demo"]\nmode="0755"\n[bootstrap.files."~/.config/demo/old"]\nstate="absent"\n[bootstrap.files."~/.config/demo/optional"]\nos="macos"\ncontent="mac"\n`);
@@ -135,7 +135,7 @@ content = "on\\n"
 
 test("an office that opts in on a supported host gets the setup in the fragment and the variable in the environment file, and check looks for what it installs", async () => {
   demo();
-  mode("host", on);
+  mode(on);
   grantConsent(loadOffice(office), "");
 
   const changes = await sync(loadOffice(office));
@@ -162,7 +162,7 @@ test("an office that opts in on a supported host gets the setup in the fragment 
 
 test("two enabled recipes setting the same variable are named and the variable is omitted", async () => {
   demo();
-  mode("host", on);
+  mode(on);
   const config = join(office, "office.yaml");
   const other = join(office, "packages/other");
 
@@ -182,15 +182,15 @@ test("two enabled recipes setting the same variable are named and the variable i
 
 test("the system recipe is independent of the install's setting, and off by default", async () => {
   demo();
-  mode("host", "    settings:\n      host: false\n      system: true\n");
+  mode("    settings:\n      host: false\n      system: true\n");
 
   await sync(loadOffice(office));
 
   expect(fragment()).not.toContain("[tasks.");
-  expect(fragment()).toEndWith(`so it applies in every folder.\n\n${systemPart}`);
+  expect(fragment()).toEndWith(`it applies in every folder.\n\n${systemPart}`);
   expect(fragment()).not.toContain("[tools]");
 
-  mode("host");
+  mode();
 
   const changes = await sync(loadOffice(office));
 
@@ -200,11 +200,11 @@ test("the system recipe is independent of the install's setting, and off by defa
   expect((await notes()).notes.some((note) => note.includes("Demo Browser"))).toBe(false);
 });
 
-test("it applies only on the platforms the block names, in host mode, and a platform without -wsl is no WSL machine", async () => {
+test("it applies only on the platforms the block names, and a platform without -wsl is no WSL machine", async () => {
   demo();
   // Sync and check decide alike (systemState), so one sync stands for each platform it doesn't name.
   process.env[systemPlatformVariable] = "ubuntu-24.04-amd64";
-  mode("host", "    settings:\n      host: false\n      system: true\n");
+  mode("    settings:\n      host: false\n      system: true\n");
   await sync(loadOffice(office));
 
   expect(fragment()).not.toContain("bootstrap");
@@ -225,18 +225,11 @@ test("it applies only on the platforms the block names, in host mode, and a plat
   await sync(loadOffice(office));
 
   expect(fragment()).toContain("[bootstrap.packages]");
-
-  mode("container", on);
-
-  expect(await sync(loadOffice(office))).toContain(
-    "removed package demo's system setup, Demo Browser from the distribution, from .office/mise/demo.toml: the office runs OpenCode in its container (opencode: container); what it installed stays on the machine",
-  );
-  expect(fragment()).toBe("");
 });
 
 test("a recipe refuses bootstrap files with hooks or tables outside bootstrap", async () => {
   demo();
-  mode("host", on);
+  mode(on);
   const bootstrap = join(office, "packages/demo/system/bootstrap.toml");
 
   for (const table of ["bootstrap.hooks", "tools"]) {
@@ -272,13 +265,6 @@ test("the built-in browser package leaves agent-browser's own Chromium alone by 
   expect(fragmentText).toContain('"origin=Google LLC,label=Google,codename=stable,site=dl.google.com";');
   expect(readFileSync(envFilePath(), "utf8")).toContain("export AGENT_BROWSER_EXECUTABLE_PATH='/usr/bin/google-chrome-stable'\n");
   expect(readAppliedSettings(office, "browser")).toMatchObject({ browse: false, system_chrome: true });
-
-  // A container-mode office never gets it, whatever the setting says.
-  write(join(office, "office.yaml"), "name: t\nopencode: container\npackages:\n  - name: browser\n    settings:\n      system_chrome: true\n");
-  await sync(loadOffice(office));
-
-  expect(existsSync(join(office, ".office/mise/browser.toml"))).toBe(false);
-  expect(readFileSync(join(office, "machine.packages.toml"), "utf8")).toContain('\n"npm:agent-browser" = "0.43.0" # browser\n');
 });
 
 test("the machine's platform comes from os-release and the kernel, unless the variable names one", () => {
@@ -306,13 +292,13 @@ test("a recipe applies only when office.yaml explicitly enables its setting and 
   };
 
   demo(recipe(), `{type:"object",properties:{system:{type:"boolean",default:false}},allOf:[{properties:{system:{default:true}}}]}`);
-  mode("host");
+  mode();
   const rows = [{ id: mise.recipes.id, value: recipe() }];
   const problem = "packages.demo.settings.system: resolves to true though office.yaml doesn't set it; the setting of a system setup must default to off, so an office opts in";
 
   expect(() => project(read().item, rows)).toThrow(`system recipe demo: ${problem}`);
 
-  mode("host", on);
+  mode(on);
   const { loaded, item } = read();
   const projected = { ...item, ...project(item, rows) };
   expect(systemApplies(loaded, projected)).toBe(true);
@@ -321,7 +307,7 @@ test("a recipe applies only when office.yaml explicitly enables its setting and 
 });
 
 test("recipes validate bootstrap paths, prepare scripts, platforms, readiness paths and environment", async () => {
-  mode("host", on);
+  mode(on);
 
   for (const [overrides, reason] of [
     [{ bootstrap: "../b.toml" }, "must not climb out with .."],

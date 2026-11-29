@@ -1,10 +1,10 @@
-// The tool's own files (the template, the built-in packages with their plugin bundles, the image
-// files and the base compose file), its version, and the command that runs it. In the compiled
+// The tool's own files (the template, the built-in packages with their plugin bundles and the base
+// compose file), its version, and the command that runs it. In the compiled
 // executable the files are embedded assets under import.meta.dir (/$bunfs/root); run from a
 // checkout, they are the repository's.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 
@@ -31,7 +31,7 @@ export function toolPath(path: string): string {
  * repository root (`sdk` is the SDK's source, which sync writes beside an office's packages for
  * editors). It also embeds `packages/` as offices get the built-in packages, staged per build.
  */
-export const assets = ["template", "LICENSE", "image", "compose.yaml", "sdk"];
+export const assets = ["template", "LICENSE", "compose.yaml", "sdk"];
 
 /**
  * The built-in packages whose `plugin/` an office gets as one bundled `index.js`, because the
@@ -148,50 +148,27 @@ export function officeCommand(): string {
 }
 
 /**
- * A real folder holding the image files and the base compose file, for Docker, which can't read
- * files inside the executable. It is unpacked once per content under ~/.cache/office/, so a build
- * with different image files never reuses stale ones; older folders are removed.
+ * The tool's compose.yaml as a real file, for Docker, which can't read files inside the
+ * executable. It is unpacked once per content under ~/.cache/office/, so a build with a different
+ * file never reuses a stale one; older folders are removed.
  */
-export function unpackedImage(): string {
-  // Each file's place in the tool, and its name in the unpacked folder.
-  const files = [...toolFiles("image").map((name) => ({ source: `image/${name}`, name })), { source: "compose.yaml", name: "compose.yaml" }];
-  const hash = createHash("sha256");
-
-  for (const file of files) hash.update(`${file.name}\0${readFileSync(toolPath(file.source), "utf8")}\0`);
-
+export function unpackedCompose(): string {
+  const text = readFileSync(toolPath("compose.yaml"), "utf8");
   const cache = join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "office");
-  const dir = join(cache, `image-${hash.digest("hex").slice(0, 16)}`);
+  const dir = join(cache, `compose-${createHash("sha256").update(text).digest("hex").slice(0, 16)}`);
+  const file = join(dir, "compose.yaml");
 
-  if (existsSync(dir)) return dir;
+  if (existsSync(dir)) return file;
 
   for (const entry of existsSync(cache) ? readdirSync(cache) : []) {
-    if (entry.startsWith("image-")) rmSync(join(cache, entry), { recursive: true, force: true });
+    if (entry.startsWith("compose-")) rmSync(join(cache, entry), { recursive: true, force: true });
   }
 
   // Written beside the final folder and renamed, so an interrupted unpack is never used.
   const staging = `${dir}.${process.pid}`;
 
-  for (const file of files) writeToolFile(join(staging, file.name), readFileSync(toolPath(file.source), "utf8"));
-
+  writeToolFile(join(staging, "compose.yaml"), text);
   renameSync(staging, dir);
 
-  return dir;
-}
-
-/**
- * Puts a compiled `office` into the image's build context: this executable, or, run from a
- * checkout, one compiled from it, so the container runs the same code as the host.
- */
-export async function placeExecutable(context: string): Promise<void> {
-  const target = join(context, "office");
-
-  if (Bun.isStandaloneExecutable) {
-    copyFileSync(process.execPath, target);
-
-    return;
-  }
-
-  const { compile } = await import("./build.ts");
-
-  await compile(target);
+  return file;
 }

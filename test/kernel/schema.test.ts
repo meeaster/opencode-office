@@ -5,40 +5,49 @@ import { parse } from "yaml";
 import { decode } from "../../src/parse.ts";
 import { OfficeConfig, pinnedTools, type ResolvedTools, resolveTools } from "../../src/schema.ts";
 
-/** The schema's errors for an office.yaml named t with `rest` after its name. */
+const host = "opencode:\n  mode: host\n  url: http://127.0.0.1:49374\n";
+
+/** The schema's errors for an office.yaml named t with `rest` after its name, and a host server unless `rest` names its own. */
 function errors(rest: string): string[] {
-  const result = decode(OfficeConfig, parse(`name: t\n${rest}`));
+  const result = decode(OfficeConfig, parse(`name: t\n${/^opencode:/m.test(rest) ? "" : host}${rest}`));
 
   return result.ok ? [] : result.errors;
 }
 
-test("the wildcard listen host is opt-in for managed hosts with an IPv4 loopback client URL", () => {
-  const host = "opencode:\n  mode: host\n  url: http://127.0.0.1:49374\n  listen_host: 0.0.0.0\n";
-  const managed = host + "  managed: true\n";
+test("opencode names the server on this machine, which every office.yaml has", () => {
+  expect(errors(host)).toEqual([]);
+  expect(decode(OfficeConfig, parse("name: t\n")).ok).toBe(false);
 
-  expect(errors(managed)).toEqual([]);
-  expect(errors(host).join("\n")).toContain("requires opencode.managed");
-  expect(errors(managed.replace("127.0.0.1", "[::1]")).join("\n")).toContain("IPv4 loopback");
-  expect(errors(managed.replace("127.0.0.1", "0.0.0.0")).join("\n")).toContain("loopback HTTP origin");
-  expect(errors("opencode:\n  mode: container\n  listen_host: 0.0.0.0\n")).not.toEqual([]);
+  for (const container of ["opencode: container\n", "opencode:\n"]) expect(errors(container)).toEqual(["opencode: must be { mode: host, url: <the server's URL> }"]);
+  expect(errors("opencode: { mode: container }\n")).toEqual(["opencode.mode: must be host", "opencode.url: Missing key"]);
+  expect(errors("opencode: { mode: host }\n")).toEqual(["opencode.url: Missing key"]);
+  expect(errors("opencode: { mode: host, url: nope }\n")).toEqual(["opencode.url: must be a URL such as http://127.0.0.1:49374"]);
 });
 
-test("server commands and encrypted secrets need managed host mode", () => {
-  const host = "opencode:\n  mode: host\n  url: http://127.0.0.1:49374\n";
+test("the wildcard listen host is opt-in for managed hosts with an IPv4 loopback client URL", () => {
+  const listening = host + "  listen_host: 0.0.0.0\n";
+  const managed = listening + "  managed: true\n";
+
+  expect(errors(managed)).toEqual([]);
+  expect(errors(listening).join("\n")).toContain("requires opencode.managed");
+  expect(errors(managed.replace("127.0.0.1", "[::1]")).join("\n")).toContain("IPv4 loopback");
+  expect(errors(managed.replace("127.0.0.1", "0.0.0.0")).join("\n")).toContain("loopback HTTP origin");
+});
+
+test("server commands and encrypted secrets need a managed server", () => {
   const commands = "  env_commands:\n    GITHUB_MCP_TOKEN: gh auth token\n";
   const secrets = "secrets:\n  server: secrets/server.enc.yaml\n";
 
   expect(errors(host + "  managed: true\n" + commands + secrets)).toEqual([]);
   expect(errors(host + commands).join("\n")).toContain("requires opencode.managed: true");
-  expect(errors(host + secrets).join("\n")).toContain("secrets.server: requires opencode.managed: true");
-  expect(errors("opencode: container\n" + secrets).join("\n")).toContain("secrets.server: requires opencode.managed: true");
+  expect(errors(host + secrets)).toEqual(["secrets.server: requires opencode.managed: true"]);
   expect(errors(host + "  managed: true\n" + commands.replace("GITHUB_MCP_TOKEN", "PATH"))).not.toEqual([]);
   expect(errors(host.replace("127.0.0.1", "example.org") + "  managed: true\n").join("\n")).toContain("loopback HTTP origin");
 });
 
 /** The resolved tools of an office.yaml named t with `rest` after its name. */
 function tools(rest: string) {
-  const result = decode(OfficeConfig, parse(`name: t\n${rest}`));
+  const result = decode(OfficeConfig, parse(`name: t\n${host}${rest}`));
 
   if (!result.ok) throw new Error(result.errors.join("\n"));
 
@@ -68,11 +77,11 @@ test("unknown keys in office.yaml are refused", () => {
 });
 
 test("empty lists and settings read as empty, a package from a repository carries its source, and each entry's problems are named", () => {
-  const result = decode(OfficeConfig, parse("name: t\nreferences:\nplugins: ~\npackages:\n  - name: demo\n    settings:\n  - name: notes\n    repo: https://example.com/acme/packages.git\n    path: notes\n    ref: v1\n    track: v1.*\n    minimum_release_age: 1d\n"));
+  const result = decode(OfficeConfig, parse("name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences:\nplugins: ~\npackages:\n  - name: demo\n    settings:\n  - name: notes\n    repo: https://example.com/acme/packages.git\n    path: notes\n    ref: v1\n    track: v1.*\n    minimum_release_age: 1d\n"));
 
   expect(result.ok && result.value).toEqual({
     name: "t",
-    opencode: "container",
+    opencode: { mode: "host", url: "http://127.0.0.1:49374", managed: false },
     references: [],
     plugins: [],
     packages: [

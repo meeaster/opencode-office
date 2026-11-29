@@ -1,5 +1,4 @@
-// Packages' native systemd user units (`systemd.userUnits.add` from `@office/systemd`) in a
-// host-mode office. Each unit is `office-<office>-pkg-<package>.<id>.service`; its text is the
+// Packages' native systemd user units (`systemd.userUnits.add` from `@office/systemd`). Each unit is `office-<office>-pkg-<package>.<id>.service`; its text is the
 // package's own, shipped or rendered here from the office's and machine's facts.
 //
 // One receipt per destination in the office's state (`<state>/systemd/<unit>.json`) records its
@@ -18,8 +17,8 @@
 //   pending reload, and the package's probe, if any, answers that same process; only then does
 //   its receipt take the new revision and invocation.
 // - A unit whose tool isn't the verified applied release is held when running and refused otherwise.
-// - A unit no package wants any more, every unit on `office down`, and every unit outside host mode
-//   is stopped, disabled and removed.
+// - A unit no package wants any more, and every unit on `office down`, is stopped, disabled and
+//   removed.
 //
 // Ownership is checked for every destination before anything changes; one problem stops the run.
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
@@ -159,12 +158,10 @@ function declaresTool(item: UnitPackage, tool: UnitToolClaim): boolean {
 /** The units packages declare, and a problem for each declaration office can't use. */
 type Declarations = { units: Declared[]; problems: string[] };
 
-/** The units the office's packages declare. Only a host-mode office has any. */
+/** The units the office's packages declare. */
 function declaredUnits(office: Office, gathered: UnitInputs): Declarations {
   const units: Declared[] = [];
   const problems: string[] = [];
-
-  if (office.opencode.mode !== "host") return { units, problems };
 
   for (const { value, owner } of gathered.entries(systemd.userUnits)) {
     const item = gathered.packages.find(found => found.entry.name === owner);

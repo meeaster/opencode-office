@@ -1,14 +1,13 @@
 import { join } from "node:path";
 
 import { type Office, OfficeError, readEnvFile } from "../../office.ts";
-import { ports } from "../../lib/ports.ts";
 
 /** A JSON body to send, and how long to wait for the answer (10 seconds unless set). */
 export type OpenCodeRequestOptions = { body?: unknown; timeoutMs?: number };
 
-/** Contact the office's running OpenCode server on its configured or published address. */
+/** Contact the office's running OpenCode server at its configured address. */
 export async function requestOpenCode(office: Office, method: "GET" | "POST" | "DELETE", path: string, options: OpenCodeRequestOptions = {}) {
-  const server = office.opencode.url ?? `http://127.0.0.1:${ports().opencode}`;
+  const server = office.opencode.url;
   const secrets = join(office.state, "secrets.env");
   const password = readEnvFile(secrets).OPENCODE_PASSWORD;
 
@@ -31,7 +30,7 @@ export async function requestOpenCode(office: Office, method: "GET" | "POST" | "
       throw new OfficeError(`OpenCode at ${server} did not answer ${method} ${new URL(path, server).pathname} within ${Math.round(options.timeoutMs / 1000)}s`);
     }
 
-    throw new OfficeError(`OpenCode isn't answering at ${server}${office.opencode.mode === "container" ? "; start it with office up" : ""}`);
+    throw new OfficeError(`OpenCode isn't answering at ${server}`);
   }
 
   if (response.status === 401 || response.status === 403) throw new OfficeError(`OpenCode at ${server} refused the office's password from secrets.env`);

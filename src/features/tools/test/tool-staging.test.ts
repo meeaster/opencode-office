@@ -383,7 +383,7 @@ test("a provider's task must be its own package's, and it runs behind the firewa
   expect(mise.calls[1].env.PATH?.split(":")[0]).toBe(join(dir, "state/tools/current/bin"));
 });
 
-test("a handle resolves through the office's tools as sync located them: an alias its consumer used, a raised minimum as pending whatever else is on PATH, and a container's own tools", async () => {
+test("a handle resolves through the office's tools as sync located them: an alias its consumer used, and a raised minimum as pending whatever else is on PATH", async () => {
   await published();
   requires("alpha", "bun", "1.4.4", "bun");
   select("alpha");
@@ -410,10 +410,8 @@ test("a handle resolves through the office's tools as sync located them: an alia
     process.env.PATH = path;
   }
 
-  // Sync tells scripts where the tools are: here; a container-mode office's are its container's.
+  // Sync tells scripts where the tools are.
   expect(JSON.parse(readFileSync(join(office, ".office/runtime/tools.json"), "utf8"))).toEqual({ mode: "host", tools: toolsState(config) });
-  write(join(office, ".office/runtime/tools.json"), '{"mode":"container"}\n');
-  expect(resolveTool(office, { name: "bun", minimum: "1.4.4", bin: "bun" })).toEqual({ status: "container" });
 });
 
 test("an applied executable that changed, went missing or resolves outside the tools folder is drift: never ready, never replaced by up, with its activated identity and no copy on PATH in its place", async () => {

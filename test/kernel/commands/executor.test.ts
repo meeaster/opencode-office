@@ -9,7 +9,7 @@ import { bootstrapExecutor, keyOrganization } from "../../../src/commands/execut
 const state = mkdtempSync(join(tmpdir(), "office-executor-"));
 const tokenFile = join(state, "office-executor.env");
 
-writeFileSync(join(state, "office.yaml"), `name: proof\nstate: .\n`);
+writeFileSync(join(state, "office.yaml"), `name: proof\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: .\n`);
 
 const office = loadOffice(state);
 const requests: string[] = [];

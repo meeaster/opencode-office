@@ -7,7 +7,7 @@ import { claudeFiles } from "../../features/claude/claude.ts";
 import { serviceStatus, sharedNamespaces } from "../../features/compose/package-services.ts";
 import { packageComposeFile } from "../../features/compose/services.ts";
 import { executorAccess } from "../../features/executor/executor.ts";
-import { fragmentNotes, machineBelowFloors, machineFile, orphanFragments, packagesFile, packagesFileProblems, strayFragments } from "../../features/mise-integration/delivery.ts";
+import { fragmentNotes, orphanFragments, strayFragments } from "../../features/mise-integration/delivery.ts";
 import { destinationProblems } from "../../features/mise-integration/projection.ts";
 import { cloneTarget, pluginClones, pluginProblem } from "../../features/opencode/delivery.ts";
 import { configFile, installedPanelNames, locate, panelDir, panelId, panelState, readPanelRecord, removalNote } from "../../features/opencode/desktop.ts";
@@ -76,7 +76,7 @@ export async function drift(office: Office, { loaded, claims, references, applie
 
   const listed = [...loaded.selected];
 
-  problems.push(...orphanFragments(office, listed), ...strayFragments(office), ...(claims ? packagesFileProblems(office, claims.packages, listed) : []));
+  problems.push(...orphanFragments(office, listed), ...strayFragments(office));
 
   problems.push(...packageLockProblems(office), ...staleApplied(appliedSettings, loaded.selected));
 
@@ -137,10 +137,10 @@ export async function packageChecks(office: Office, report: Report, { gathered, 
     }
 
     const notes: string[] = [kind === "local" ? `the office's own, in ${relative(office.dir, dir)}/` : `${kind}, in ${relative(office.dir, dir)}/`];
-    const { ok: sourceOk, copyNotes, declarationNotes } = await sourceDrift(office, resolved);
+    const { ok: sourceOk, copyNotes } = await sourceDrift(resolved);
     const difference = appliedDifference(applied, item);
 
-    notes.push(...copyNotes, difference === undefined ? "settings valid and applied" : `settings valid, but ${difference}`, ...declarationNotes);
+    notes.push(...copyNotes, difference === undefined ? "settings valid and applied" : `settings valid, but ${difference}`);
     let ok = sourceOk && own.length === 0 && difference === undefined;
 
     const services = serviceStatus(office, item);
@@ -199,15 +199,12 @@ export async function packageChecks(office: Office, report: Report, { gathered, 
   }
 
   if (!claims) {
-    report("warn", "package claims", `not checked while a package doesn't load: the shared ${packagesFile}, the fragments in .office/mise/, machine destinations, the checkouts of packages' references and packages' own check functions; fix the packages above, then office check`);
+    report("warn", "package claims", `not checked while a package doesn't load: the fragments in .office/mise/, machine destinations, the checkouts of packages' references and packages' own check functions; fix the packages above, then office check`);
 
     return;
   }
 
-  // machine.toml is the office's to hold a tool back, so a pin below a package's version only warns.
   for (const error of destinationProblems(office, claims.packages)) report(false, "machine destinations", error);
-
-  for (const line of machineBelowFloors(office, claims.packages)) report("warn", machineFile, line);
 
   await packageCheckFunctions(office, report, claims);
 }
@@ -255,12 +252,6 @@ async function packageCheckFunctions(office: Office, report: Report, gathered: P
 export function panelChecks(office: Office, report: Report, { loaded: plan }: Context): void {
   const panels = [...plan.panels].map(([name, bundle]) => ({ name, bundle }));
   const where = locate();
-
-  if (where.kind === "container") {
-    for (const panel of panels) report("warn", `panel ${panelId(panel.name)}`, "not checked from the container: panels install on the desktop app's machine, so run office check on the host");
-
-    return;
-  }
 
   if (where.kind === "unreachable") {
     for (const panel of panels) report("warn", `panel ${panelId(panel.name)}`, `not checked: ${where.reason}`);

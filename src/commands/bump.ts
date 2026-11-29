@@ -17,7 +17,6 @@ function protectedMise(office: Office): ToolsRun {
 
 /** Runs the selection for the office's packages, with `mise` as the whole mise command when given; returns its lines, and whether office.lock was written. */
 export async function bump(office: Office, { mise, run = spawnRun() }: { mise?: readonly string[]; run?: Run } = {}): Promise<{ ok: boolean; lines: string[] }> {
-  if (office.opencode.mode !== "host") throw new OfficeError("office bump selects the host tools packages require; this office runs OpenCode in its container (opencode: container)");
   const gathered = await gatherPackages(office, { machine: true });
 
   if (!gathered.complete) throw new OfficeError(`packages didn't load, so no release was selected: ${problemLines(gathered.problems).join("; ") || `not loaded: ${[...gathered.unread].join(", ")}`}; fix them and run office sync, then office bump`);

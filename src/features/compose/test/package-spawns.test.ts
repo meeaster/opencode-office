@@ -86,7 +86,7 @@ test("office up keeps a package's spawns label beside its applied copy and hands
   const office = join(dir, "office");
   const label = join(office, "state/packages/tool/spawns.label");
 
-  write(join(office, "office.yaml"), "name: t\nstate: state\npackages:\n  - name: tool\n  - name: plain\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: tool\n  - name: plain\n");
   writePackage(join(office, "packages/tool/office.ts"), definitionText('{ spawns: { label: "tool_ns=office-${OFFICE_NAME}-tool" } }'));
   write(join(office, "packages/tool/compose.yaml"), "services:\n  tool:\n    image: busybox\n");
   writePackage(join(office, "packages/plain/office.ts"), definitionText("{}"));
@@ -105,7 +105,7 @@ test("office up keeps a package's spawns label beside its applied copy and hands
   expect(readFileSync(label, "utf8")).toBe("tool_ns=t.tool\n");
 
   // Once the package leaves office.yaml, its label comes back for the sweep and its state goes.
-  write(join(office, "office.yaml"), "name: t\nstate: state\npackages:\n  - name: plain\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: plain\n");
   expect((await preparePackageServices(loadOffice(office), false)).apply()).toEqual(["tool_ns=t.tool"]);
   expect(existsSync(label)).toBe(false);
   expect(appliedSpawns(loadOffice(office))).toEqual(new Map());

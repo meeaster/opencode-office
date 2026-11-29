@@ -68,16 +68,14 @@ test("in WSL without a reachable Windows, the reason is reported instead of a fo
   expect(where.kind === "unreachable" && where.reason).toContain("Windows couldn't be asked");
 });
 
-test("inside a container there is no app machine; on a plain host it is this one, under its XDG folders", () => {
-  expect(locate(probe({ files: { "/.dockerenv": "", ...wslKernel }, commands: windowsCommands })).kind).toBe("container");
-
+test("on a plain host the app machine is this one, under its XDG folders", () => {
   const host = locate(probe({ env: { XDG_DATA_HOME: "/data" } }));
 
   expect(host.kind === "app" && [host.machine.configDir, host.machine.panelsDir, host.machine.url("tracks")]).toEqual(["/home/someone/.config/opencode", "/data/office/gui", "file:///data/office/gui/tracks"]);
 });
 
-test("the environment's folders override every detection, the container included", () => {
-  const where = locate(probe({ env: { OFFICE_APP_CONFIG_DIR: "/c", OFFICE_APP_PANELS_DIR: "/p" }, files: { "/.dockerenv": "" } }));
+test("the environment's folders override every detection, WSL's included", () => {
+  const where = locate(probe({ env: { OFFICE_APP_CONFIG_DIR: "/c", OFFICE_APP_PANELS_DIR: "/p" }, files: wslKernel, commands: windowsCommands }));
 
   expect(where.kind === "app" && [where.machine.configDir, where.machine.panelsDir]).toEqual(["/c", "/p"]);
 });

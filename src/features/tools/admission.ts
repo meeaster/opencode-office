@@ -124,8 +124,6 @@ export function admitTools(office: Office, packages: readonly ProjectedPackage[]
 
   for (const item of byName(packages)) {
     for (const requirement of item.claims.required) {
-      if (requirement.hostOnly && office.opencode.mode !== "host") continue;
-
       const tool = lookup(requirement.name);
 
       if (tool === undefined || tool instanceof Error) {
@@ -253,12 +251,7 @@ export function heldKeys(office: Office, packages: readonly ProjectedPackage[]):
   return new Set([...admitTools(office, packages).holds.values()].map(hold => hold.key));
 }
 
-/**
- * Every problem across the packages' `@office/tools` claims, each naming everyone involved; none in
- * a container-mode office, whose container uses machine.packages.toml for its package tools.
- */
+/** Every problem across the packages' `@office/tools` claims, each naming everyone involved. */
 export function toolProblems(office: Office, packages: readonly ProjectedPackage[], registry: () => ToolRegistry = () => officeRegistry(office)): ToolProblem[] {
-  if (office.opencode.mode !== "host") return [];
-
   return admitTools(office, packages, registry).problems;
 }

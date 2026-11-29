@@ -143,33 +143,9 @@ function quoted(text: string | undefined, dynamic = false): string | undefined {
   });
 }
 
-type ImportKind = "static" | "type-only" | "import-call" | "deferred-build-import";
+type ImportKind = "static" | "type-only" | "import-call";
 
 type Specifier = { specifier: string; kind: ImportKind };
-
-function inPlaceExecutable(code: readonly string[], index: number): boolean {
-  const declaration = code.findIndex((token, at) =>
-    token === "function" && code[at - 2] === "export" && code[at - 1] === "async" &&
-    code[at + 1] === "placeExecutable" && code[at + 2] === "(");
-
-  if (declaration === -1) return false;
-
-  const body = code.indexOf("{", declaration + 3);
-
-  if (body === -1 || body >= index) return false;
-
-  let depth = 1;
-
-  for (let at = body + 1; at < index; at++) {
-    if (code[at] === "{") depth++;
-
-    if (code[at] === "}") depth--;
-
-    if (depth === 0) return false;
-  }
-
-  return true;
-}
 
 function importSpecifiers(source: string): Specifier[] {
   const code = tokens(source);
@@ -193,15 +169,7 @@ function importSpecifiers(source: string): Specifier[] {
       const dynamic = quoted(code[next + 1], true);
       const after = code[next + 2];
 
-      // An import call can also be a type query. Only the exception needs proof it runs.
-      if (dynamic !== undefined && (after === ")" || after === ",")) {
-        const beforeAwait = code[index - 2];
-
-        const deferred = dynamic === "./build.ts" && code[index - 1] === "await" &&
-          beforeAwait !== "." && beforeAwait !== "?." && inPlaceExecutable(code, index);
-
-        specifiers.push({ specifier: dynamic, kind: deferred ? "deferred-build-import" : "import-call" });
-      }
+      if (dynamic !== undefined && (after === ")" || after === ",")) specifiers.push({ specifier: dynamic, kind: "import-call" });
 
       continue;
     }
@@ -280,22 +248,8 @@ function resolvedImports(from: string, source: string, files: ReadonlySet<string
   return imports;
 }
 
-function cycleTargets(from: string, imports: readonly ResolvedImport[], production: ReadonlySet<string>): Set<string> {
-  const targets = new Set<string>();
-  let exempted = false;
-
-  for (const { to, kind } of imports) {
-    if (!to.startsWith("src/") || !production.has(to)) continue;
-
-    if (!exempted && from === "src/tool.ts" && to === "src/build.ts" && kind === "deferred-build-import") {
-      exempted = true;
-      continue;
-    }
-
-    targets.add(to);
-  }
-
-  return targets;
+function cycleTargets(imports: readonly ResolvedImport[], production: ReadonlySet<string>): Set<string> {
+  return new Set(imports.map(({ to }) => to).filter(to => to.startsWith("src/") && production.has(to)));
 }
 
 function cycleProblems(graph: ReadonlyMap<string, ReadonlySet<string>>): string[] {
@@ -444,7 +398,7 @@ test("imports follow loader entry points, and production imports follow the layo
     const imports = resolvedImports(from, readFileSync(join(root, from), "utf8"), seen, productionFile);
     const targets = new Set(imports.map(({ to }) => to));
 
-    if (productionFile && from.startsWith("src/")) graph.set(from, cycleTargets(from, imports, production));
+    if (productionFile && from.startsWith("src/")) graph.set(from, cycleTargets(imports, production));
 
     for (const to of targets) {
       if (privateLoaderImport(from, to)) problems.push(`private loader import: ${key(from, to)}`);
@@ -504,7 +458,7 @@ function fixtureCycleProblems(sources: Record<string, string>): string[] {
   const graph = new Map<string, ReadonlySet<string>>();
 
   for (const [from, source] of Object.entries(sources)) {
-    graph.set(from, cycleTargets(from, resolvedImports(from, source, files, true), files));
+    graph.set(from, cycleTargets(resolvedImports(from, source, files, true), files));
   }
 
   return cycleProblems(graph);
@@ -531,33 +485,6 @@ test("allows a diamond with a shared dependency", () => {
     "src/c.ts": 'import "./d.ts";',
     "src/d.ts": "",
   })).toEqual([]);
-});
-
-test("exempts only the deferred import from tool.ts to build.ts", () => {
-  const build = 'import "./tool.ts";';
-  const call = 'const { compile } = await import("./build.ts");';
-  const place = (body: string) => `export async function placeExecutable(): Promise<void> { ${body} }`;
-  const lazy = place(call);
-  const cycle = ["source import cycle: src/build.ts, src/tool.ts"];
-
-  expect(fixtureCycleProblems({ "src/tool.ts": lazy, "src/build.ts": build })).toEqual([]);
-  expect(fixtureCycleProblems({ "src/tool.ts": call, "src/build.ts": build })).toEqual(cycle);
-  expect(fixtureCycleProblems({
-    "src/tool.ts": place('obj.await\nimport("./build.ts");'),
-    "src/build.ts": build,
-  })).toEqual(cycle);
-  expect(fixtureCycleProblems({
-    "src/tool.ts": place(`${call} const second = await import("./build.ts");`),
-    "src/build.ts": build,
-  })).toEqual(cycle);
-
-  for (const other of [
-    'import { compile as eager } from "./build.ts";',
-    'type Compile = typeof import("./build.ts").compile;',
-    call,
-  ]) {
-    expect(fixtureCycleProblems({ "src/tool.ts": `${lazy}\n${other}`, "src/build.ts": build })).toEqual(cycle);
-  }
 });
 
 test("only loader entry files can be imported from outside their module", () => {

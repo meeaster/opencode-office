@@ -22,7 +22,7 @@ function write(path: string, text: string) {
   writeFileSync(path, text);
 }
 
-/** A host-mode office in a scratch folder, with its own unit folder until `done`. */
+/** An office in a scratch folder, with its own unit folder until `done`. */
 function scratchOffice() {
   const root = mkdtempSync(join(tmpdir(), "office-user-units-"));
   const units = process.env.OFFICE_SYSTEMD_USER_DIR;

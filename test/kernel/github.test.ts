@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { sources, unshareable } from "../../src/github.ts";
+import { sources } from "../../src/github.ts";
 import { loadOffice, updateConfig } from "../../src/office.ts";
 import { declaredAccess } from "../../src/loader/access.ts";
 
@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 test("office.yaml edits change only the fields they set, and an invalid value is never written", () => {
-  const text = "# The office.\nname: demo # its name\n\nreferences: []\n\n# Plugins.\nplugins: []\n";
+  const text = "# The office.\nname: demo # its name\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n\nreferences: []\n\n# Plugins.\nplugins: []\n";
 
   writeFileSync(join(dir, "office.yaml"), text);
 
@@ -37,21 +37,12 @@ test("office.yaml edits change only the fields they set, and an invalid value is
   expect(readFileSync(join(dir, "office.yaml"), "utf8")).toBe(saved);
 });
 
-test("only a non-expiring login stored in gh's hosts.yml is shared with the container", () => {
-  const file = { state: "success", account: "someone", tokenSource: "/home/someone/.config/gh/hosts.yml", refreshable: false };
-
-  expect(unshareable(file)).toBeUndefined();
-  expect(unshareable({ ...file, tokenSource: "keyring" })).toContain("keyring");
-  expect(unshareable({ ...file, tokenSource: "GH_TOKEN" })).toContain("GH_TOKEN");
-  expect(unshareable({ ...file, refreshable: true })).toContain("rotates");
-});
-
 test("setup reads the skills package's Git sources, from its access declaration, with the others; a folder source or no skills package adds none", async () => {
-  writeFileSync(join(dir, "office.yaml"), "name: demo\npackages:\n  - name: skills\n    settings:\n      sources:\n        - folder: skills\n        - { repo: https://example.com/handbook.git, ref: abc, skills: [{ name: review, path: review }] }\n");
+  writeFileSync(join(dir, "office.yaml"), "name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: skills\n    settings:\n      sources:\n        - folder: skills\n        - { repo: https://example.com/handbook.git, ref: abc, skills: [{ name: review, path: review }] }\n");
   const declared = await declaredAccess(loadOffice(dir));
 
   expect(declared).toEqual({ sources: [{ owner: "skills", name: "source 2", url: "https://example.com/handbook.git", access: "read" }], problems: [] });
   expect(sources(loadOffice(dir), [], declared.sources)).toEqual([{ what: "skills source 2", url: "https://example.com/handbook.git", pushes: false }]);
-  writeFileSync(join(dir, "office.yaml"), "name: demo\n");
+  writeFileSync(join(dir, "office.yaml"), "name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   expect(await declaredAccess(loadOffice(dir))).toEqual({ sources: [], problems: [] });
 });

@@ -19,18 +19,18 @@ function rig(f: DefinitionFixture) {
   write(join(f.home, "bin/mise"), `#!/bin/sh\n${fakeRegistry}if [ "$1" = --version ]; then echo 2026.11.7; else echo "{}"; fi\n`, 0o755);
 }
 
-/** Host mode with no Socket Firewall to install, its state in the office, the server password up needs, and the built-ins' shared tools applied. */
+/** An office ready for up: a server nothing answers at, its state in the office, the server password up needs, and the built-ins' shared tools applied. */
 function hostMode(f: DefinitionFixture, entries: string) {
   const initial = read(join(f.dir, "office.yaml"));
 
-  write(join(f.dir, "office.yaml"), `${initial.replace("opencode: container", "opencode: { mode: host, url: 'http://127.0.0.1:1' }").replace(/^ {2}sfw: (\S+)$/m, "  sfw: { version: $1, enabled: false }")}${entries}state: ./state\n`);
+  write(join(f.dir, "office.yaml"), `${initial.replace(/^opencode:\n {2}mode: host\n {2}url: \S+\n/m, "opencode: { mode: host, url: 'http://127.0.0.1:1' }\n")}${entries}state: ./state\n`);
   write(join(f.dir, "state/secrets.env"), "OPENCODE_PASSWORD=fixture-only\n");
   applyOfficeTools(join(f.dir, "state"), builtinTools);
 }
 
 const calls = (f: DefinitionFixture) => existsSync(join(f.home, "calls")) ? read(join(f.home, "calls")).split("\n").filter(Boolean) : [];
 
-/** The installed units but the cron package's, which host mode installs for the office package's jobs. */
+/** The installed units but the cron package's, which up installs for the office package's jobs. */
 const units = (f: DefinitionFixture) => existsSync(join(f.home, "units")) ? readdirSync(join(f.home, "units")).filter(file => !file.includes("-cron-")).sort() : [];
 
 /** A package whose `up` sets one or two timers and writes a marker with the mode, whose `down` clears them, whose `check` reports inactive ones, and whose command prints the office's mode and name. */
@@ -87,10 +87,6 @@ test("up functions run last and set their own timers; a second up changes them; 
   expect(f.cli(0, "notes", "mode")).toBe("host timers\n");
   write(join(f.dir, "office.yaml"), read(join(f.dir, "office.yaml")).replace(/^opencode: .*$/m, "opencode: { mode: host, managed: true, url: 'http://127.0.0.1:1' }"));
   expect(f.cli(0, "notes", "mode")).toBe("managed-host timers\n");
-  write(join(f.dir, "office.yaml"), read(join(f.dir, "office.yaml")).replace(/^opencode: .*$/m, "opencode: container"));
-  expect(f.cli(0, "notes", "mode")).toBe("container timers\n");
-  // In container mode setting timers fails: up stops at notes' up.
-  expect(f.cli(1, "up")).toContain("package notes: its up failed: package notes: host timers can't be set in container mode");
 }, 60_000);
 
 test("a package that doesn't load stops up before anything starts; an up that throws stops the later ones and leaves what started", () => {
@@ -100,7 +96,7 @@ test("a package that doesn't load stops up before anything starts; an up that th
   writePackage(join(f.dir, "packages/first/office.ts"), marking("first"));
   writePackage(join(f.dir, "packages/thrower/office.ts"), definitionText('{up() { throw Error("up boom") }}'));
   writePackage(join(f.dir, "packages/after/office.ts"), marking("after"));
-  f.select("  - name: first\n  - name: thrower\n  - name: after\n");
+  hostMode(f, "  - name: first\n  - name: thrower\n  - name: after\n");
   f.cli(0, "sync", "--packages");
 
   const thrown = f.cli(1, "up");
@@ -119,16 +115,16 @@ test("a package that doesn't load stops up before anything starts; an up that th
   expect(broken).toContain("thrower");
   expect(calls(f)).toEqual([]);
   expect(existsSync(join(f.dir, "first-up"))).toBe(false);
-  expect(existsSync(join(f.dir, "state"))).toBe(false);
 }, 60_000);
 
-test("the readers that finish setup and refresh, and upgrade-tools --apply, gather once and hand that gathering to up", async () => {
+test("the readers that finish setup and refresh gather once and hand that gathering to up", async () => {
   const f = fixture("finishing");
   rig(f);
   const counted = definitionText(`{setup() { appendFileSync(join(process.env.HOME, "counter"), "setup\\n") }, up({office}) { appendFileSync(join(office.dir, "up-ran"), "up\\n") }}`, fs);
   writePackage(join(f.dir, "packages/counted/office.ts"), counted);
-  // No pins to move, so upgrade-tools needs no release lookup.
-  write(join(f.dir, "office.yaml"), read(join(f.dir, "office.yaml")).replace(/\ntools:\n(?: {2}.*\n)+/, "\n") + "  - name: counted\nstate: ./state\n");
+  write(join(f.dir, "office.yaml"), read(join(f.dir, "office.yaml")).replace(/\ntools:\n(?: {2}.*\n)+/, "\ntools:\n  sfw: { enabled: false }\n") + "  - name: counted\nstate: ./state\n");
+  write(join(f.dir, "state/secrets.env"), "OPENCODE_PASSWORD=fixture-only\n");
+  applyOfficeTools(join(f.dir, "state"), builtinTools);
   rmSync(join(f.dir, "mise.toml"), { force: true });
   f.cli(0, "sync", "--packages");
   // An Executor that answers health and accepts the saved key.
@@ -148,7 +144,6 @@ test("the readers that finish setup and refresh, and upgrade-tools --apply, gath
     // Each finishing reader goes on to deploy apps and check, which this Executor can't answer: only the counts matter.
     expect(await counts(["--package-reader", f.dir, "--finish-setup", f.dir, "", "", ""])).toEqual({ counter: "setup\n", up: "up\n" });
     expect(await counts(["--package-reader", f.dir, "--finish-refresh", f.dir, ""])).toEqual({ counter: "setup\n", up: "up\n" });
-    expect(await counts(["--office", f.dir, "upgrade-tools", "--apply"])).toEqual({ counter: "setup\n", up: "up\n" });
   } finally {
     await executor.stop(true);
   }

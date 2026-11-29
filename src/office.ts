@@ -13,9 +13,6 @@ import { isMap, isNode, isScalar, isSeq, parse, parseDocument, stringify } from 
 import { decode, type Parsed } from "./parse.ts";
 import { OfficeConfig, type ResolvedTools, resolveTools, scalarSetting, type SettingValue } from "./schema.ts";
 
-/** Where the office is mounted in the `opencode` container, and so the folder sessions start in. */
-export const containerOfficeDir = "/home/office/workspace";
-
 /** A one-line failure the user sees: the CLI prints `office: <message>` and exits 1. */
 export class OfficeError extends Schema.TaggedError<OfficeError>()("OfficeError", { message: Schema.String }) {
   // The migration's, which slice 08 removes: plain code still throws `new OfficeError(message)`, and
@@ -34,18 +31,17 @@ export type Repository = OfficeConfig["references"][number];
 export type PackageEntry = OfficeConfig["packages"][number];
 
 /**
- * Where OpenCode runs. Container mode: the office's `opencode` container. Host mode: an OpenCode
- * server on this machine, optionally managed by office. `url` is the server as the host
- * reaches it, `containerUrl` as Executor and the office's other containers do, and `directory` the
- * office's path as the server sees it, where sessions start.
+ * The office's OpenCode server, on this machine and optionally managed by office. `url` is the
+ * server as the host reaches it, `containerUrl` as Executor and the office's other containers do,
+ * and `directory` the office's path as the server sees it, where sessions start.
  */
-type OpencodeMode = { mode: "container" | "host"; url: string | undefined; containerUrl: string; directory: string; managed?: { envCommands: Record<string, string>; listenHost?: "0.0.0.0" } };
+type OpencodeServer = { url: string; containerUrl: string; directory: string; managed?: { envCommands: Record<string, string>; listenHost?: "0.0.0.0" } };
 
 export type Office = {
   dir: string;
   name: string;
   state: string;
-  opencode: OpencodeMode;
+  opencode: OpencodeServer;
   /** The Executor app, by slug, whose `notifications.send` gets the office's own job notifications (`executor.notifications`). */
   notificationsApp?: string;
   /** The commit identity and HTTPS credentials office.yaml sets; undefined leaves git's own config. */
@@ -69,27 +65,20 @@ export function findOffice(start: string): string {
   }
 }
 
-/** The opencode container's address on the compose network. */
-const containerOpencodeUrl = "http://opencode:4096";
-
 // A host server on loopback is reached from containers through Docker's name for the host.
 const loopback = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
-function opencodeMode(config: OfficeConfig["opencode"], dir: string): OpencodeMode {
-  if (config === "container" || config.mode === "container") {
-    return { mode: "container", url: undefined, containerUrl: containerOpencodeUrl, directory: containerOfficeDir };
-  }
-
+function opencodeServer(config: OfficeConfig["opencode"], dir: string): OpencodeServer {
   const url = new URL(config.url);
   const containerUrl = new URL(url);
 
   if (loopback.has(url.hostname)) containerUrl.hostname = "host.docker.internal";
 
-  const mode: OpencodeMode = { mode: "host", url: url.origin, containerUrl: containerUrl.origin, directory: dir };
+  const server: OpencodeServer = { url: url.origin, containerUrl: containerUrl.origin, directory: dir };
 
-  if (config.managed) mode.managed = { envCommands: config.env_commands ?? {}, listenHost: config.listen_host };
+  if (config.managed) server.managed = { envCommands: config.env_commands ?? {}, listenHost: config.listen_host };
 
-  return mode;
+  return server;
 }
 
 function expandHome(path: string): string {
@@ -128,7 +117,7 @@ export function loadOffice(dir: string, config = readConfig(dir)): Office {
     dir,
     name: config.name,
     state: config.state === undefined ? join(homedir(), ".local/share/office", config.name) : resolve(dir, expandHome(config.state)),
-    opencode: opencodeMode(config.opencode, dir),
+    opencode: opencodeServer(config.opencode, dir),
     notificationsApp: config.executor?.notifications,
     git: config.git,
     secrets: config.secrets,

@@ -9,13 +9,8 @@ import { decode } from "../../parse.ts";
 import { type PinnedTool, pinnedTools, Version } from "../../schema.ts";
 import { compareVersions, defaultPins, lockFile, type Pin, readLock } from "../../versions.ts";
 
-/**
- * The tools `office up` applies in each OpenCode mode: everything in the container; in host mode
- * Executor, and sfw while Socket Firewall is on, which `office up` installs on the machine.
- */
+/** The tools `office up` applies: Executor, and sfw while Socket Firewall is on, which `office up` installs on the machine. */
 export function toolsFor(office: Office): PinnedTool[] {
-  if (office.opencode.mode !== "host") return [...pinnedTools];
-
   return office.socketFirewall ? ["executor", "sfw"] : ["executor"];
 }
 
@@ -51,14 +46,11 @@ export function wantedPins(office: Office): Lock {
   return lock;
 }
 
-/**
- * What `office up` last applied, the highest OpenCode and Executor this office has run, and when
- * the opencode image last took current Debian packages (container mode; `office up --refresh`).
- */
+/** What `office up` last applied, and the highest OpenCode and Executor this office has run. */
 const Applied = Schema.Struct({
   pins: Lock,
   highest: Schema.Struct({ opencode: Version, executor: Version }),
-  // valibot's ISO timestamp pattern, which this field has always used.
+  // Read and never used: nothing writes it now, but a state folder may still hold it.
   refreshed: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\d{4}-(?:0[1-9]|1[0-2])-(?:[12]\d|0[1-9]|3[01])[T ](?:0\d|1\d|2[0-3])(?::[0-5]\d){2}(?:\.\d{1,9})?(?:Z| ?[+-](?:0\d|1\d|2[0-3])(?::?[0-5]\d)?)$/u, { expected: "an ISO timestamp" }))),
 });
 
@@ -80,7 +72,7 @@ export function readApplied(office: Office): Applied | undefined {
   return result.value;
 }
 
-export function writeApplied(office: Office, pins: Lock, refreshed: string | undefined): void {
+export function writeApplied(office: Office, pins: Lock): void {
   const before = readApplied(office);
 
   const higher = (tool: "opencode" | "executor") => {
@@ -90,17 +82,12 @@ export function writeApplied(office: Office, pins: Lock, refreshed: string | und
   };
 
   mkdirSync(office.state, { recursive: true });
-  writeFileSync(appliedPath(office), `${JSON.stringify({ pins, highest: { opencode: higher("opencode"), executor: higher("executor") }, refreshed }, null, 2)}\n`);
+  writeFileSync(appliedPath(office), `${JSON.stringify({ pins, highest: { opencode: higher("opencode"), executor: higher("executor") } }, null, 2)}\n`);
 }
 
-/** The tools whose applied pin differs from the wanted one, among those the mode runs. */
+/** The tools whose applied pin differs from the wanted one, among those `office up` applies. */
 export function changes(office: Office, from: Lock, to: Lock): { tool: PinnedTool; from: string; to: string }[] {
   return toolsFor(office).flatMap((tool) => (from[tool].version === to[tool].version && from[tool].digest === to[tool].digest ? [] : [{ tool, from: from[tool].version, to: to[tool].version }]));
-}
-
-/** The base image for a set of pins: its name carries the versions, so offices on different ones never share it. */
-export function baseImage(pins: Lock): string {
-  return `office-opencode:${pins.opencode.version}-claude${pins.claude.version}-codex${pins.codex.version}-mise${pins.mise.version}-sfw${pins.sfw.version}`;
 }
 
 export function executorImage(pin: Pin): string {

@@ -32,7 +32,7 @@ function pkg(name: string, body: string, integrations: Record<string, string> = 
 }
 
 async function register(...names: string[]) {
-  write("office.yaml", `name: t\npackages:\n${names.map(name => `  - name: ${name}\n`).join("")}`);
+  write("office.yaml", `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n${names.map(name => `  - name: ${name}\n`).join("")}`);
   const office = loadOffice(dir);
   const inventory = installedPackages(office, new Set(requiredPackages));
   const failures: { name: string; cause: unknown }[] = [];

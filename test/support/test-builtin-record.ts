@@ -13,7 +13,7 @@ export function fixtureFileHashes(dir: string) {
     const path = join(entry.parentPath, entry.name);
     const name = relative(dir, path);
 
-    if (name !== ".office.json" && name !== ".source.json") files[name] = createHash("sha256").update(readFileSync(path)).digest("hex");
+    if (name !== ".source.json") files[name] = createHash("sha256").update(readFileSync(path)).digest("hex");
   }
 
   return files;

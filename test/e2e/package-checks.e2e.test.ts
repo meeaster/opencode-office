@@ -62,7 +62,7 @@ test("a declared dependency that isn't selected stops sync and commands before a
 test("an office never synced loads no package: the required built-ins aren't there yet", () => {
   const { env } = fixture("never-synced-runner");
   const dir = join(root, "never-synced");
-  write(join(dir, "office.yaml"), "name: never-synced\npackages:\n  - name: early\n");
+  write(join(dir, "office.yaml"), "name: never-synced\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: early\n");
   writePackage(join(dir, "packages/early/office.ts"), definitionText(`{}`, `${marker}`));
   const result = Bun.spawnSync([exe, "--office", dir, "check"], { cwd: root, env });
   const output = result.stdout.toString() + result.stderr.toString();

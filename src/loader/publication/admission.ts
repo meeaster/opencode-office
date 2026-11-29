@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { claimAssetProblems, destinationProblems } from "../../features/mise-integration/projection.ts";
 import { validateAssets } from "../../features/opencode/assets.ts";
 import { writeAppliedReferences } from "../../features/references/applied-references.ts";
@@ -12,7 +12,6 @@ import { lockFile } from "../../versions.ts";
 import { validateReplacement } from "../definitions/inventory.ts";
 import { bindReader } from "../installed/reader.ts";
 import { installedRoot, installedSelection } from "../installed/paths.ts";
-import { writeOfficeDeclaration } from "../sources/copies.ts";
 import { resolvePackages } from "../sources/selection.ts";
 import { applyPackages, SyncStopped } from "./application.ts";
 import { installPackages } from "./install.ts";
@@ -112,10 +111,6 @@ export async function evaluateAdmission(temporary: string) {
 
     // Held through install, reference recording and application, apply: false included.
     using application = applicationLease(office.dir);
-
-    for (const item of gathered.packages) {
-      if (item.kind !== "local") lines.push(...writeOfficeDeclaration(office, item).map(line => line.replace(relative(office.dir, folder) + "/packages", ".office/packages")));
-    }
 
     installPackages(transaction, yaml, packages.value, tools.edit);
     lines.push(...tools.lines);

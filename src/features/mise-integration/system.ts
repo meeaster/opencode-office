@@ -1,4 +1,4 @@
-// A system recipe sets up software on a host-mode office's machine through the operating system's
+// A system recipe sets up software on the office's machine through the operating system's
 // package manager, such as the browser package's Google Chrome.
 // It applies only while the package's own setting for it is on (it defaults to off: the office opts
 // in), the office runs OpenCode on the host, and the machine is one of the platforms the block names.
@@ -98,8 +98,6 @@ export function systemState(office: Office, item: WithSystem): SystemState | und
   const opted = item.entry.settings?.[system.setting] === true;
 
   if (!opted) return { applies: false, reason: `its ${system.setting} setting is off`, opted };
-
-  if (office.opencode.mode !== "host") return { applies: false, reason: "the office runs OpenCode in its container (opencode: container)", opted };
 
   const machine = machinePlatform();
 

@@ -1,5 +1,5 @@
-// Compiles `office` into one executable that carries the template, the built-in packages, the image files
-// and the base compose file. `bun src/build.ts` writes target/office; with --install it also
+// Compiles `office` into one executable that carries the template, the built-in packages and the
+// base compose file. `bun src/build.ts` writes target/office; with --install it also
 // installs it as ~/.local/bin/office. With --prerelease <id> the version becomes <version>-<id>,
 // as the release workflow builds it.
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";

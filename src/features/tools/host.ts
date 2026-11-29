@@ -1,4 +1,4 @@
-// Where the shared tools meet the office's commands in a host-mode office.
+// Where the shared tools meet the office's commands.
 //
 // - Sync, before it publishes a package set: a tool whose recorded desired release no longer serves
 //   it (none yet, below a raised minimum, or off the owner's hold) gets an eligible one recorded in
@@ -13,8 +13,8 @@
 //
 // Each operation runs one mise, the exact version the office pins, by its real absolute path, for
 // its registry, planning and staging (officeMise), and runs it for planning and staging only behind
-// the office's own Socket Firewall: never bare, whatever office.yaml says. It hands an isolated mise run the node and pnpm the host's own toolchain resolves,
-// by their folders. Container mode has none of this: its tools are the container's.
+// the office's own Socket Firewall: never bare, whatever office.yaml says. It hands an isolated mise
+// run the node and pnpm the host's own toolchain resolves, by their folders.
 import { execFileSync } from "node:child_process";
 import { dirname } from "node:path";
 
@@ -112,7 +112,6 @@ function counted(run: Run): Counted {
 
 /** Plans a desired release for each tool whose recorded one no longer serves it. */
 export function planUnmet(office: Office, packages: readonly GatheredPackage[], { run = spawnRun(), env = process.env }: { run?: Run; env?: Readonly<Record<string, string | undefined>> } = {}): ToolSelection {
-  if (office.opencode.mode !== "host") return { ok: true, lines: [] };
   let attested: AttestedMise | undefined;
   const mise = () => (attested ??= officeMise(office));
   const unmet = unmetTools(office, packages, () => miseRegistry(mise().path));
@@ -137,14 +136,11 @@ export function planUnmet(office: Office, packages: readonly GatheredPackage[], 
 
 /** Up's checks before any service starts: what applying would refuse from this machine's files alone (checkTools). */
 export async function precheckTools(office: Office, gathered: Pick<Gathered, "packages">, { upgrade }: { upgrade: boolean }): Promise<Application> {
-  if (office.opencode.mode !== "host") return { ok: true, lines: [] };
-
   return checkTools(office, gathered.packages, { upgrade, releases: liveReleases });
 }
 
 /** Up's part: records what is still missing, then installs, and with `upgrade` switches, the shared tools. */
 export async function reconcileTools(office: Office, gathered: Pick<Gathered, "packages">, { upgrade, run = spawnRun(), env = process.env }: { upgrade: boolean; run?: Run; env?: Readonly<Record<string, string | undefined>> }): Promise<Application> {
-  if (office.opencode.mode !== "host") return { ok: true, lines: [] };
   const firewalled = firewalledMise(office, env);
 
   if (!firewalled.ok) {

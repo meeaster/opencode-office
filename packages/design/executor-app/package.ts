@@ -7,6 +7,3 @@ export const settings = {
   executor_app: false,
   oauth: true,
 };
-
-/** Where the office's OpenCode server runs: "host" or "container". */
-export const opencode = "container";

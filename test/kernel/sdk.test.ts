@@ -85,7 +85,7 @@ export default Package.legacy({
   },
   check: ({ settings, host }) => [{ level: settings.verbose ? "warning" : "failed", message: \`typed \${host.timers.status().length}\` }],
   up({ settings, office, entries, host }) {
-    const mode: "host" | "managed-host" | "container" = office.mode;
+    const mode: "host" | "managed-host" = office.mode;
 
     void [entries, mode];
 

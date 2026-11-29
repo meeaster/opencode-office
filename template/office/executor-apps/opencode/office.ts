@@ -1,10 +1,10 @@
 // Where this app reaches the office's OpenCode server, and the office's folder as that server sees
-// it. `office apps deploy` replaces this file with the values for the mode office.yaml's
-// `opencode:` sets; this copy holds container mode's, the default. Don't edit it by hand.
-export const origin = "http://opencode:4096";
+// it. `office apps deploy` replaces this file with the values office.yaml's `opencode:` gives; this
+// copy holds the example server's, for type-checking. Don't edit it by hand.
+export const origin = "http://host.docker.internal:49374";
 
 /** The provider's credential host: Executor sends the password only to this host and port. */
-export const host = "opencode:4096";
+export const host = "host.docker.internal:49374";
 
 /** Session folders are under this one. */
-export const officeDirectory = "/home/office/workspace";
+export const officeDirectory = "/path/to/office";

@@ -6,9 +6,9 @@ import { dirname, join } from "node:path";
 import { loadOffice } from "../../../../src/office.ts";
 import { installedPackages } from "../../../../src/loader/definitions/inventory.ts";
 import { requiredPackages, resolvePackages } from "../../../../src/loader/sources/selection.ts";
-import { syncLines as sync } from "../../../support/sync.fixture.ts";
+import { recordSharedTools, syncLines as sync, unmanaged } from "../../../support/sync.fixture.ts";
 import { git } from "../../../../src/git.ts";
-import { materializePackage, writeOfficeDeclaration } from "../../../../src/loader/sources/copies.ts";
+import { materializePackage } from "../../../../src/loader/sources/copies.ts";
 import { readAppliedSettings } from "../../../../sdk/applied-settings-legacy.ts";
 import { readLockSection } from "../../../../src/versions.ts";
 import { readReceipts } from "../../../../packages/seeds/store.ts";
@@ -63,7 +63,6 @@ test("an install ignores the source office's records, an update by full commit S
   write(join(repo, "pkgs/demo/scripts/run.sh"), "echo one\n");
   // Committed by the office that authored the package, as when sharing from its packages/.
   write(join(repo, "pkgs/demo/.template.json"), '["out/AGENTS.md"]\n');
-  write(join(repo, "pkgs/demo/.office.json"), '{"opencode":"host"}\n');
   git(["init", "--quiet", repo]);
 
   const first = commit("one");
@@ -71,11 +70,10 @@ test("an install ignores the source office's records, an update by full commit S
   write(join(repo, "pkgs/demo/scripts/run.sh"), "echo two\n");
 
   const second = commit("two");
-  const entry = (ref: string) => `name: t\npackages:\n  - name: demo\n    repo: ${repo}\n    path: pkgs/demo\n    ref: ${ref}\n    settings: { url: https://example.com }\n`;
+  const entry = (ref: string) => `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n    repo: ${repo}\n    path: pkgs/demo\n    ref: ${ref}\n    settings: { url: https://example.com }\n`;
 
   write(join(office, "office.yaml"), entry(first));
 
-  const loaded = loadOffice(office);
   const script = join(office, ".office/packages/demo/scripts/run.sh");
 
   const materialize = async () => {
@@ -91,7 +89,6 @@ test("an install ignores the source office's records, an update by full commit S
 
   if (!installed.ok) throw new Error(installed.errors.join("\n"));
 
-  expect(writeOfficeDeclaration(loaded, installed.value)).toEqual(["wrote .office/packages/demo/.office.json (opencode: container)"]);
   write(script, "echo edited\n");
 
   const [restored] = await materialize();
@@ -106,21 +103,20 @@ test("an install ignores the source office's records, an update by full commit S
   const updated = read(office, "demo");
 
   if (!updated.result.ok) throw new Error(updated.result.errors.join("\n"));
-
-  expect(writeOfficeDeclaration(updated.loaded, updated.result.value)).toEqual([]);
 });
 
 test("a package plugin is linked while declared, gives way to a plugins: entry of its name without git running through the link, and is unlinked when the entry goes", async () => {
   const office = join(dir, "office");
   const cloned = join(dir, "cloned");
   const link = join(office, ".opencode/plugins/demo");
-  const declared = "name: t\npackages:\n  - name: demo\n";
+  const declared = "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n";
 
   writePackage(join(office, "packages/demo/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
   write(join(office, "packages/demo/plugin/index.ts"), "export default { id: \"demo\", async setup() {} };\n");
   git(["init", "--quiet", office]);
   // From source, a local package resolves its @office imports through the published set.
-  write(join(office, "office.yaml"), "name: t\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  recordSharedTools(office);
   await sync(loadOffice(office));
   write(join(office, "office.yaml"), declared);
 
@@ -144,7 +140,7 @@ test("a package plugin is linked while declared, gives way to a plugins: entry o
   rmSync(link, { recursive: true });
   write(join(office, "office.yaml"), declared);
   await sync(loadOffice(office));
-  write(join(office, "office.yaml"), "name: t\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
 
   expect(await sync(loadOffice(office))).toContain("unlinked .opencode/plugins/demo");
   expect(existsSync(link)).toBe(false);
@@ -160,20 +156,22 @@ test("sync removes a copied package whose entry is gone, even an edited copy, an
   git(["add", "-A"], repo);
   git(["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "one"], repo);
 
-  write(join(office, "office.yaml"), `name: t\npackages:\n  - name: demo\n    repo: ${repo}\n    path: pkgs/demo\n    ref: ${git(["rev-parse", "HEAD"], repo)}\n    settings: { url: https://example.com }\n`);
+  write(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n    repo: ${repo}\n    path: pkgs/demo\n    ref: ${git(["rev-parse", "HEAD"], repo)}\n    settings: { url: https://example.com }\n`);
   git(["init", "--quiet", office]);
+  recordSharedTools(office);
   await sync(loadOffice(office));
   expect(readFileSync(join(office, "out/marker.md"), "utf8")).toBe("from the package\n");
   write(join(office, "out/my-page/index.md"), "the office's own\n");
   write(join(office, ".office/packages/demo/office.ts"), "// edited\n");
   writePackage(join(office, "packages/own/office.ts"), definitionText("{}"));
-  write(join(office, "office.yaml"), "name: t\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
 
   const changes = await sync(loadOffice(office));
 
   expect(changes).toEqual([
     "removed .office/packages/demo/, which office.yaml no longer lists",
     "wrote .office/runtime/settings.json",
+    unmanaged,
     "linked packages/node_modules/@office to the published package set, for editors",
     "office.lock: removed demo",
   ]);
@@ -182,14 +180,14 @@ test("sync removes a copied package whose entry is gone, even an edited copy, an
   expect(readFileSync(join(office, "out/marker.md"), "utf8")).toBe("from the package\n");
   expect(readFileSync(join(office, "out/my-page/index.md"), "utf8")).toBe("the office's own\n");
   expect(existsSync(join(office, "packages/own/office.ts"))).toBe(true);
-  expect(await sync(loadOffice(office))).toEqual([]);
+  expect(await sync(loadOffice(office))).toEqual([unmanaged]);
 });
 
 test("a package set that can't be read runs no package's sync function, and the next sync that reads it does", async () => {
   const office = join(dir, "office");
   const marker = join(office, "marker.md");
 
-  write(join(office, "office.yaml"), "name: t\npackages:\n  - name: demo\n  - name: other\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n  - name: other\n");
   writePackage(join(office, "packages/demo/office.ts"), markingDefinition("marker.md", "v1\n"));
   writePackage(join(office, "packages/other/office.ts"), definitionText("{}"));
   git(["init", "--quiet", office]);
@@ -215,7 +213,7 @@ test("sync locks a Git package's commit in office.lock, keeps the entry when a c
   const repo = join(dir, "repo");
   const office = join(dir, "office");
   const lock = join(office, "office.lock");
-  const yaml = (ref: string) => `name: t\npackages:\n  - name: demo\n    repo: ${repo}\n    path: pkgs/demo\n    ref: ${ref}\n    settings: { url: https://example.com }\n`;
+  const yaml = (ref: string) => `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n    repo: ${repo}\n    path: pkgs/demo\n    ref: ${ref}\n    settings: { url: https://example.com }\n`;
 
   const commit = () => {
     git(["add", "-A"], repo);
@@ -230,7 +228,7 @@ test("sync locks a Git package's commit in office.lock, keeps the entry when a c
 
   git(["tag", "v1"], repo);
   // An office with no Git packages and no office.lock gets none.
-  write(join(office, "office.yaml"), "name: t\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   git(["init", "--quiet", office]);
   await sync(loadOffice(office), { scope: "packages" });
   expect(existsSync(lock)).toBe(false);
@@ -268,7 +266,7 @@ test("sync locks a Git package's commit in office.lock, keeps the entry when a c
   expect(readFileSync(lock, "utf8")).toBe(unreachable);
   expect(readFileSync(record, "utf8")).toBe(installed[0]!);
 
-  write(join(office, "office.yaml"), "name: t\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   expect(await sync(loadOffice(office), { scope: "packages" })).toContain("office.lock: removed demo");
   expect(existsSync(lock)).toBe(false);
 });
@@ -277,7 +275,8 @@ test("sync installs the built-in packages from the tool and restores an edited c
   const office = join(dir, "office");
   const skill = join(office, ".office/packages/office/skills/office/SKILL.md");
 
-  write(join(office, "office.yaml"), "name: t\npackages:\n  - name: knowledge\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: knowledge\n");
+  recordSharedTools(office);
 
   const installed = await sync(loadOffice(office));
 
@@ -297,39 +296,42 @@ test("sync installs the built-in packages from the tool and restores an edited c
 
   const restored = await sync(loadOffice(office));
 
-  expect(restored).toHaveLength(2);
-  expect(restored[0]).toStartWith("restored .office/packages/office, undoing edits to skills/office/SKILL.md (edited);");
-  expect(restored[1]).toStartWith("restored .office/packages/knowledge, undoing edits to README.md (removed);");
+  expect(restored).toEqual([
+    expect.stringMatching(/^restored \.office\/packages\/office, undoing edits to skills\/office\/SKILL\.md \(edited\);/),
+    expect.stringMatching(/^restored \.office\/packages\/knowledge, undoing edits to README\.md \(removed\);/),
+    unmanaged,
+  ]);
   expect(readFileSync(skill, "utf8")).toBe(original);
   expect(await run(readReceipts(office))).toEqual(received);
-  expect(await sync(loadOffice(office))).toEqual([]);
+  expect(await sync(loadOffice(office))).toEqual([unmanaged]);
 });
 
 test("the required office package ignores the Claude app's synced skills unless turned off, and takes more folders as a list", async () => {
   const office = join(dir, "office");
-  write(join(office, "office.yaml"), "name: t\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  recordSharedTools(office);
   await sync(loadOffice(office));
 
   expect(readAppliedSettings(office, "office")).toEqual({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
 
-  write(join(office, "office.yaml"), "name: t\npackages:\n  - name: office\n    settings:\n      ignore_claude_synced_skills: false\n      ignore_skill_folders:\n        - ~/other/skills\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    settings:\n      ignore_claude_synced_skills: false\n      ignore_skill_folders:\n        - ~/other/skills\n");
 
-  expect(await sync(loadOffice(office))).toEqual(["wrote .office/runtime/settings.json"]);
+  expect(await sync(loadOffice(office))).toEqual(["wrote .office/runtime/settings.json", unmanaged]);
   expect(readAppliedSettings(office, "office")).toEqual({ ignore_claude_synced_skills: false, ignore_skill_folders: ["~/other/skills"] });
 
-  write(join(office, "office.yaml"), "name: t\npackages:\n  - name: office\n    settings:\n      ignore_skill_folders: ~/.claude/skills/synced\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    settings:\n      ignore_skill_folders: ~/.claude/skills/synced\n");
   expect(read(office, "office").result).toMatchObject({ ok: false, errors: ["packages.office.settings.ignore_skill_folders: must be array"] });
 
-  write(join(office, "office.yaml"), "name: t\npackages:\n  - name: office\n    settings:\n      ignored: []\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    settings:\n      ignored: []\n");
   expect(read(office, "office").result).toMatchObject({ ok: false, errors: ["packages.office.settings.ignored: the package declares no such setting; remove it from office.yaml"] });
 
-  write(join(office, "office.yaml"), "name: t\npackages:\n  - name: office\n    repo: https://example.com/fork.git\n    path: packages/office\n    ref: main\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    repo: https://example.com/fork.git\n    path: packages/office\n    ref: main\n");
   expect(() => loadOffice(office)).toThrow("the required office package is built in: its entry can only configure settings");
 
   // A skill a built-in package renamed, as an earlier executable's copy held it, leaves on the next sync.
   const skills = join(office, ".office/packages/office/skills");
 
-  write(join(office, "office.yaml"), "name: t\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   write(join(skills, "skill-creator/SKILL.md"), readFileSync(join(skills, "openai-skill-creator/SKILL.md"), "utf8"));
   await sync(loadOffice(office));
 

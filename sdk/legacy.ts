@@ -46,7 +46,7 @@ export type Host = {
    * the environment an unattended run needs. Another package's, and any other unit, are out of reach.
    */
   timers: {
-    /** Makes its timers equal the list: removes the others, writes and starts these. Throws in container mode. Returns the lines to print. */
+    /** Makes its timers equal the list: removes the others, writes and starts these. Returns the lines to print. */
     set(timers: readonly Timer[]): readonly string[];
     /** Removes all of its timers. Returns the lines to print. */
     clear(): readonly string[];
@@ -71,11 +71,10 @@ export type ExecutorAccess = {
   request<Result = unknown>(method: string, path: string, body?: JsonValue, options?: { timeout?: number }): Promise<Result>;
   /** Where the office's OpenCode server is as Executor reaches it, for an app's generated modules. */
   readonly opencode: {
-    /** Its origin from Executor's side, such as `http://opencode:4096`. */
+    /** Its origin from Executor's side, such as `http://host.docker.internal:4096`. */
     readonly url: string;
     /** The folder its sessions are under. */
     readonly directory: string;
-    readonly mode: "host" | "container";
   };
   /**
    * Links the deployed app `slug` to the OpenCode account for the server's current host, when the app
@@ -311,7 +310,7 @@ export type Definition<Schema extends SettingsSchema = NoSettings> = {
   /** What its services, volumes and variables are named after, when that isn't its name. */
   namespace?: string;
   secrets?: { readonly [variable: string]: Secret };
-  /** Folders to put on PATH in host mode: absolute, home-relative or relative to the package. */
+  /** Folders to put on PATH: absolute, home-relative or relative to the package. */
   host?: { path?: readonly string[] };
   spawns?: { label: string };
 };

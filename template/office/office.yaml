@@ -2,30 +2,29 @@
 # published plugins go in .opencode/opencode.jsonc. Run `office sync` after changing this file.
 name: __OFFICE__
 
-# Optional: where this office's runtime state (passwords, tokens, the container's home) lives on
-# this machine. The default is ~/.local/share/office/<name>.
+# Optional: where this office's runtime state (passwords, tokens) lives on this machine. The
+# default is ~/.local/share/office/<name>.
 # state: ~/.local/share/office/__OFFICE__
 
-# Where OpenCode runs: `container` (the default), the office's opencode container, or `host`, an
-# OpenCode server on this machine. The office attaches unless `managed: true` opts in to its
-# systemd user service (Linux, with consent from office setup). The required office package
-# schedules native Claude Code and OpenCode updates only in managed host mode.
-# Executor and the office's other services always run in containers.
-opencode: container
-# opencode:
-#   mode: host
-#   url: http://127.0.0.1:49374
-#   managed: true
-#   listen_host: 0.0.0.0  # optional LAN access; keep url on IPv4 loopback for local clients
-#   env_commands:
-#     GITHUB_MCP_TOKEN: gh auth token
+# The OpenCode server on this machine that the office's sessions run on, at url. The office attaches
+# to it unless `managed: true` opts in to its systemd user service (Linux, with consent from office
+# setup). The required office package schedules native Claude Code and OpenCode updates only for a
+# managed server. Executor and the office's other services run in containers, which reach the server
+# through host.docker.internal.
+opencode:
+  mode: host
+  url: http://127.0.0.1:49374
+#  managed: true
+#  listen_host: 0.0.0.0  # optional LAN access; keep url on IPv4 loopback for local clients
+#  env_commands:
+#    GITHUB_MCP_TOKEN: gh auth token
 # secrets:
 #   server: secrets/server.enc.yaml  # optional flat SOPS-encrypted mapping for managed OpenCode
 
-# Optional: who the office commits as, the git default in the container and for its cron jobs (a
-# repository's own config overrides it), and `credentials: gh` to authenticate HTTPS remotes with
-# the host's gh login, which the container shares read-only. `credentials: gh` also authorizes
-# `office setup` to run `gh auth setup-git`. Interactive setup offers both.
+# Optional: who the office commits as, the git default for its cron jobs (a repository's own config
+# overrides it), and `credentials: gh` to authenticate HTTPS remotes with the host's gh login.
+# `credentials: gh` also authorizes `office setup` to run `gh auth setup-git`. Interactive setup
+# offers both.
 # git:
 #   name: Your Name
 #   email: you@example.com
@@ -38,17 +37,18 @@ opencode: container
 # of their ages.
 minimum_release_age: 3d
 
-# The tools this office runs. The runtimes are the versions the containers run; in host mode only Executor's applies, and sfw's,
-# which office up installs on the machine. office.lock (its runtime pins written by `office pin`;
-# don't edit it) holds their checksums: run `office pin` after changing a version by hand. The daily upgrade-tools
-# job bumps them; `office up --upgrade` applies a bump, `office up` never does. Give a runtime its
-# own age with the mapping form, as executor has: it publishes a beta almost daily, and each upgrade
-# means a backup, a restart and redeploying every app. sfw is Socket Firewall, which checks every
-# package download against Socket's list of malicious packages: npm, npx, pnpm, pip, pip3, uv, uvx
-# and cargo run through wrappers first on PATH, and mise's installs go through it too, in the
-# container and, in host mode, on the machine (through ~/.local/share/office/env.sh, which you
-# source from your shell). To turn it off, write sfw as { version: ..., enabled: false }; the
-# release age still applies.
+# The runtimes' versions: Executor's, which office up runs; mise's, which installs the packages'
+# shared tools; and sfw's, which office up installs on the machine. opencode, claude and codex are
+# recorded with their checksums too, but office installs none of them. office.lock (its runtime pins
+# written by `office pin`; don't edit it) holds their checksums: run `office pin` after changing a
+# version by hand. The daily upgrade-tools job bumps them; `office up --upgrade` applies a bump,
+# `office up` never does. Give a runtime its own age with the mapping form, as executor has: it
+# publishes a beta almost daily, and each upgrade means a backup, a restart and redeploying every
+# app. sfw is Socket Firewall, which checks every package download against Socket's list of
+# malicious packages: npm, npx, pnpm, pip, pip3, uv, uvx and cargo run through wrappers first on
+# PATH, and mise's installs go through it too, on the machine (through
+# ~/.local/share/office/env.sh, which you source from your shell). To turn it off, write sfw as
+# { version: ..., enabled: false }; the release age still applies.
 tools:
   opencode: __OPENCODE_VERSION__
   claude: __CLAUDE_VERSION__
@@ -82,9 +82,9 @@ plugins: []
 # - written in this office, listed by name alone: packages/<name>/.
 # .office/packages/ is read-only: office sync restores edited files there. To change such a
 # package, copy it into packages/ under a name of your own. Settings aren't secrets: sync publishes
-# them in .office/runtime/settings.json, which isn't committed. Packages' mise tools go in
-# machine.packages.toml, whose versions are this office's to change (sync only raises one below
-# what a package needs). Commit what sync writes.
+# them in .office/runtime/settings.json, which isn't committed. The tools packages require are
+# the office's shared tools: office bump records a release of each in office.lock, office up
+# installs it, and an exact pin in machine.toml holds it. Commit what sync writes.
 # Removing an entry and syncing uninstalls an official or copied package; the files it seeded stay.
 packages:
   # Executor apps: `office up` and `office apps deploy` deploy executor-apps/<name>/ and the apps
@@ -95,8 +95,8 @@ packages:
 #      catalog_apps: [github]
   # Lists the articles in knowledge/ in every session.
   - name: knowledge
-  # Browser automation: agent-browser (headless Chromium, a mise tool) in either mode, and in host
-  # mode Browse (the user's own Chrome, installed once, self-updating), each an MCP server.
+  # Browser automation: agent-browser (headless Chromium, a shared tool) and Browse (the user's own
+  # Chrome, installed once, self-updating), each an MCP server.
   - name: browser
 #  - name: artifact-share
 #    settings:

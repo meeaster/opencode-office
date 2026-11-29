@@ -31,6 +31,7 @@ test("the example's declaration gives read and read-write remotes and nothing fo
   declaring("foreign", "export default () => [];\n");
   declaring("shapeless", 'import { Package } from "@office/sdk";\nexport default Package.access(() => [{ name: "x" }]);\n');
   writeFileSync(join(dir, "office.yaml"), `name: demo
+opencode: { mode: host, url: http://127.0.0.1:49374 }
 packages:
   - name: mirrors
     settings:

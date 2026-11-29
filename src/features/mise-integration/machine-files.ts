@@ -8,7 +8,7 @@ import { type PlanContext, stillRecorded, type WantedFile } from "../machine/own
 import { miseHome } from "../machine/paths.ts";
 import type { LinkFile, MachineFile } from "../machine/record.ts";
 import { heldKeys } from "../tools/admission.ts";
-import { fragmentOwner, machineFile, machineFiles, ownerProjection, packagesFile } from "./delivery.ts";
+import { fragmentOwner, machineFile, machineFiles, ownerProjection } from "./delivery.ts";
 
 export const miseConfigVariable = "OFFICE_MISE_CONFIG_DIR";
 
@@ -23,15 +23,11 @@ export function globalConfD(): string {
 }
 
 /**
- * A link's name in the global conf.d, where mise loads files by name and the last wins:
- * machine.packages.toml first (the packages' tools), then each package's fragment (its setup), then
- * machine.toml, so the owner's choices win over the packages' versions. The container's entrypoint
- * names them the same way.
+ * A link's name in the global conf.d, where mise loads files by name and the last wins: each
+ * package's fragment (its setup), then machine.toml, so the owner's choices win.
  */
 export function linkName(office: Office, file: string): string {
   if (file === join(office.dir, machineFile)) return `office-${office.name}-2-machine.toml`;
-
-  if (file === join(office.dir, packagesFile)) return `office-${office.name}-0-packages.toml`;
 
   return `office-${office.name}-1-${basename(file, ".toml")}.toml`;
 }
@@ -40,13 +36,12 @@ function owner(file: MachineFile): string {
   return file.package === null ? "the office's own" : `package ${file.package}`;
 }
 
-/** The links the office wants in the global conf.d: one per machine-wide file, machine.packages.toml, each package's fragment and machine.toml. */
+/** The links the office wants in the global conf.d: one per machine-wide file, each package's fragment and machine.toml. */
 function wantedLinks(office: Office): WantedFile[] {
   return machineFiles(office).map((target) => {
     const file: LinkFile = { kind: "link", path: join(globalConfD(), linkName(office, target)), package: fragmentOwner(target) ?? null, target };
-    const packages = target === join(office.dir, packagesFile);
 
-    return { file, what: `${relative(office.dir, target)} (${packages ? "the packages' tools" : owner(file)})`, made: packages || file.package === null ? ", so its tools apply in every folder on this machine" : ", so its setup applies in every folder on this machine" };
+    return { file, what: `${relative(office.dir, target)} (${owner(file)})`, made: file.package === null ? ", so its tools apply in every folder on this machine" : ", so its setup applies in every folder on this machine" };
   });
 }
 
@@ -79,8 +74,6 @@ export function prepareConfD(): void {
   mkdirSync(globalConfD(), { recursive: true });
 }
 
-export function miseRemovalReason(office: Office, file: MachineFile): string | undefined {
+export function miseRemovalReason(file: MachineFile): string | undefined {
   if (file.package !== null) return `as ${owner(file)} no longer has a fragment`;
-
-  if (file.kind === "link" && file.target === join(office.dir, packagesFile)) return `as ${packagesFile} is gone`;
 }

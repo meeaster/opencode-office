@@ -9,21 +9,12 @@ import definition from "../office.ts";
 import { cron, type GivenSettings, type Job } from "../handles.ts";
 
 let root: string;
-let cwd: string;
-let state: string | undefined;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "office-cron-definition-"));
-  cwd = process.cwd();
-  state = process.env.XDG_STATE_HOME;
-  process.env.XDG_STATE_HOME = join(root, "xdg-state");
 });
 
 afterEach(() => {
-  process.chdir(cwd);
-
-  if (state === undefined) delete process.env.XDG_STATE_HOME;
-  else process.env.XDG_STATE_HOME = state;
   process.exitCode = 0;
   rmSync(root, { recursive: true, force: true });
 });
@@ -35,7 +26,7 @@ function write(relative: string, text: string): void {
   writeFileSync(path, text);
 }
 
-type Mode = "host" | "managed-host" | "container";
+type Mode = "host" | "managed-host";
 
 /** A host whose timers are a list: `set` records what it was given, `status` returns `installed`. */
 function fakeHost(installed: TimerState[] = []) {
@@ -65,7 +56,7 @@ function inputs(mode: Mode, list: Job[], settings: GivenSettings = {}, args: str
 
 const digest: Job = { name: "digest", schedule: "15 6 * * *", script: "digest.sh" };
 
-const inContainer: Job = { name: "box", schedule: "@hourly", script: "digest.sh", when: "container" };
+const managedOnly: Job = { name: "box", schedule: "@hourly", script: "digest.sh", when: "managed-host" };
 
 async function command(name: string, given: ReturnType<typeof inputs>): Promise<string[]> {
   const out = spyOn(console, "log").mockImplementation(() => undefined);
@@ -90,19 +81,14 @@ async function text(name: string, given: ReturnType<typeof inputs>): Promise<str
   return result(given);
 }
 
-test("up sets one timer per job that applies, running cron run <id>; in the container it sets none; down clears", async () => {
+test("up sets one timer per job that applies, running cron run <id>; down clears", async () => {
   write("packages/demo/digest.sh", "true");
-  const host = inputs("host", [digest, inContainer]);
+  const host = inputs("host", [digest, managedOnly]);
 
   expect(await definition.up?.(host)).toEqual(["set"]);
   expect(host.calls).toEqual([[{ id: "package.demo.digest", calendar: "*-*-* 06:15:00 UTC", run: ["cron", "run", "package.demo.digest"] }]]);
-
-  const container = inputs("container", [digest, inContainer]);
-
-  expect(await definition.up?.(container)).toEqual([]);
-  expect(container.calls).toEqual([]);
-  expect(await definition.down?.(container)).toEqual(["cleared"]);
-  expect(container.calls).toEqual(["clear"]);
+  expect(await definition.down?.(host)).toEqual(["cleared"]);
+  expect(host.calls.at(-1)).toEqual("clear");
 });
 
 test("sync checks every job and returns nothing; a missing script throws naming the job", async () => {
@@ -134,18 +120,13 @@ test("check names a timer missing, inactive, with another schedule or no longer 
     { level: "failed", message: "office-test-cron-package.demo.gone.service is no longer wanted: no job package.demo.gone applies (office up removes it)" },
     { level: "failed", message: "office-test-cron-package.demo.left.timer is no longer wanted: no job package.demo.left applies (office up removes it)" },
   ]);
-  // The container's scheduler is the office CLI's to check.
-  expect(await definition.check?.({ ...inputs("container", [digest]), host: fakeHost([timer("x")]).host })).toEqual([]);
 });
 
-test("list returns ids only; supercronic returns only crontab lines, nothing with no job, and refuses on a host", async () => {
+test("list returns the ids of the jobs that apply, nothing with no job, and refuses extra words", async () => {
   write("packages/demo/digest.sh", "true");
-  expect(await text("cron list", inputs("host", [digest, inContainer]))).toBe("package.demo.digest");
+  expect(await text("cron list", inputs("host", [digest, managedOnly]))).toBe("package.demo.digest");
+  expect(await text("cron list", inputs("managed-host", [digest, managedOnly]))).toBe("package.demo.digest\npackage.demo.box");
   expect(await text("cron list", inputs("host", []))).toBe("");
-  expect(await text("cron supercronic", inputs("container", [digest, inContainer]))).toBe("15 6 * * * office cron run package.demo.digest\n0 * * * * office cron run package.demo.box");
-  expect(await text("cron supercronic", inputs("container", []))).toBe("");
-  expect(text("cron supercronic", inputs("host", [digest]))).rejects.toThrow("office cron supercronic runs only in the OpenCode container");
-  expect(command("cron catch-up", inputs("managed-host", [digest]))).rejects.toThrow("office cron catch-up runs only in the OpenCode container");
   expect(text("cron list", inputs("host", [digest], {}, ["extra"]))).rejects.toThrow("usage: office cron list");
 });
 
@@ -159,21 +140,8 @@ test("run exits with the script's status, and refuses an id not declared, disabl
     [{ overrides: { "package.demo.digest": { enabled: false } } }, "package.demo.digest"],
     [{}, "package.demo.box"],
   ] as const) {
-    expect(command("cron run", inputs("host", [digest, inContainer], settings, [id]))).rejects.toThrow(`cron ${id}: not enabled for this office`);
+    expect(command("cron run", inputs("host", [digest, managedOnly], settings, [id]))).rejects.toThrow(`cron ${id}: not enabled for this office`);
   }
 
   expect(command("cron run", inputs("host", [digest], {}, []))).rejects.toThrow("usage: office cron run <job-id>");
-});
-
-test("catch-up-job does nothing unless started for this office, from its folder, in its container", async () => {
-  write("packages/demo/digest.sh", "echo ran >> runs");
-  const job = ["test", "package.demo.digest"];
-
-  process.chdir(root);
-  expect(await command("cron catch-up-job", inputs("host", [digest], {}, job))).toEqual([]);
-  expect(await command("cron catch-up-job", inputs("container", [digest], {}, ["other", "package.demo.digest"]))).toEqual([]);
-  process.chdir(tmpdir());
-  expect(await command("cron catch-up-job", inputs("container", [digest], {}, job))).toEqual([]);
-  process.chdir(root);
-  expect((await command("cron catch-up-job", inputs("container", [digest], {}, job)))[0]).toStartWith("office cron: catching up package.demo.digest");
 });

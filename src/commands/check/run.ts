@@ -72,10 +72,9 @@ export async function check(office: Office, stage?: Stage, verbose = false, gath
     }
   }
 
-  // Packages' native units run on the host whether or not any container does.
   if (run.gathered.complete) await unitStatus(office, run.gathered, report);
 
-  if (office.opencode.mode === "host") shellCheck(report);
+  shellCheck(report);
 
   panelChecks(office, report, run);
 

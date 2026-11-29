@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlin
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { ghLink, installedTool, needsInstall, officePins, officeTool, officeToolNamed, onboardHostTools, requireOfficeTool, startingVersions } from "../host-tools.ts";
+import { ghLink, installedTool, needsInstall, officeTool, officeToolNamed, onboardHostTools, requireOfficeTool, startingVersions } from "../host-tools.ts";
 import { hostToolsRoot } from "../mise-bootstrap.ts";
 import { installMise, miseAsset, verifyDigest } from "../mise-bootstrap.ts";
 import { loadOffice, type Office } from "../../../office.ts";
@@ -48,16 +48,11 @@ function executable(path: string, version: string): void {
   writeFileSync(path, `#!${process.execPath}\nconsole.log(${JSON.stringify(version)});\n`, { mode: 0o755 });
 }
 
-/** An office whose machine.packages.toml pins `pins` (beside another package's tool), or has none. */
-function office(pins?: Record<string, string>): Office {
+function office(): Office {
   const root = join(dir, "office");
 
   mkdirSync(root, { recursive: true });
-  writeFileSync(join(root, "office.yaml"), "name: t\n");
-
-  if (pins !== undefined) {
-    writeFileSync(join(root, "machine.packages.toml"), `[tools]\n${Object.entries(pins).map(([tool, version]) => `"${tool}" = "${version}" # office`).join("\n")}\n"bun" = "1.4.4" # browser\n`);
-  }
+  writeFileSync(join(root, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
 
   return loadOffice(root);
 }
@@ -119,7 +114,6 @@ function requests(): Request[] {
   return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
 }
 
-const pins = { sops: "3.13.3", age: "1.3.2", gh: "2.104.0", "pre-commit": "4.7.0" };
 
 test("three days means 72 hours inclusive; prereleases, drafts, invalid dates and floating tags never qualify", () => {
   const now = new Date("2026-11-16T12:00:00Z");
@@ -148,34 +142,22 @@ test("an office's own pin of one of these tools is recognized under its registry
   expect(["sops", "aqua:getsops/sops", "github:getsops/sops[bin=sops]", "gh", "cli/cli", "ubi:cli/cli", "aqua:FiloSottile/age", "pypi:pre-commit", "node", "npm:sops", "aqua:cli/cli-extra"].map(officeToolNamed)).toEqual(["sops", "sops", "sops", "gh", "gh", "gh", "age", "pre-commit", undefined, undefined, undefined]);
 });
 
-test("the CLI runs the version the office pins, as mise installed it, over newer copies on PATH and in host-tools, from any folder", () => {
-  fakeMise();
-
-  const pinned = installed("sops", "3.13.3");
-
-  executable(join(dir, "path/sops"), "sops 3.14.0");
-  executable(join(hostToolsRoot(), "bin/sops"), "sops 3.15.0");
-
-  expect(officeTool(office(pins), "sops")).toEqual({ path: pinned, version: "3.13.3", pinned: "3.13.3", managed: true });
-  expect(requests().at(-1)).toEqual({ args: ["which", "sops", "--tool=sops@3.13.3"], cwd: "/", noConfig: "1" });
-
-  // No shims, PATH entry or session-local selection: a new process from another folder finds it too.
-  const child = Bun.spawnSync([process.execPath, "-e", `import {requireOfficeTool} from ${JSON.stringify(toolPath("src/features/tools/host-tools.ts"))}; import {loadOffice} from ${JSON.stringify(toolPath("src/office.ts"))}; console.log(requireOfficeTool(loadOffice(${JSON.stringify(join(dir, "office"))}), "sops"));`], { env: process.env, cwd: tmpdir() });
-
-  expect(new TextDecoder().decode(child.stdout).trim()).toBe(pinned);
-});
-
-test("until the pinned version is installed, the newest copy anywhere serves; with none, the error says how to install it", () => {
+test("until the shared tools apply one, the newest copy mise installed or on PATH serves, from any folder; with none, the error says how to install it", () => {
   fakeMise();
 
   const older = installed("age", "1.2.0", "age-keygen");
 
-  expect(officeTool(office(pins), "age-keygen")).toEqual({ path: older, version: "1.2.0", pinned: "1.3.2", managed: false });
+  expect(officeTool(office(), "age-keygen")).toEqual({ path: older, version: "1.2.0", managed: false });
+
+  // No shims, PATH entry or session-local selection: a new process from another folder finds it too.
+  const child = Bun.spawnSync([process.execPath, "-e", `import {requireOfficeTool} from ${JSON.stringify(toolPath("src/features/tools/host-tools.ts"))}; import {loadOffice} from ${JSON.stringify(toolPath("src/office.ts"))}; console.log(requireOfficeTool(loadOffice(${JSON.stringify(join(dir, "office"))}), "age-keygen"));`], { env: process.env, cwd: tmpdir() });
+
+  expect(new TextDecoder().decode(child.stdout).trim()).toBe(older);
 
   executable(join(dir, "path/age-keygen"), "v1.2.1");
 
-  expect(officeTool(office(pins), "age-keygen")?.path).toBe("age-keygen");
-  expect(() => requireOfficeTool(office(pins), "gh")).toThrow("office setup --install-deps installs the version the office pins in machine.packages.toml");
+  expect(officeTool(office(), "age-keygen")?.path).toBe("age-keygen");
+  expect(() => requireOfficeTool(office(), "gh")).toThrow("office setup --install-deps installs the office package's version (office up then applies the office's shared tool)");
 });
 
 test("unattended missing dependencies require permission and do not create managed state", async () => {
@@ -183,12 +165,12 @@ test("unattended missing dependencies require permission and do not create manag
   expect(existsSync(hostToolsRoot())).toBe(false);
 });
 
-test("an authorized setup installs the office's pinned versions with mise, from / without config, once, and links gh", async () => {
+test("an authorized setup installs the office package's starting versions with mise, from / without config, once, and links gh", async () => {
   fakeMise();
-  await onboardHostTools(office({ ...pins, sops: "3.13.2" }), true, undefined, { lookupMise: async () => candidate() });
+  await onboardHostTools(office(), true, undefined, { lookupMise: async () => candidate() });
 
-  expect(requests().filter((request) => request.args[0] === "install")).toEqual([{ args: ["install", "sops@3.13.2", "age@1.3.2", "gh@2.104.0", "pre-commit@4.7.0"], cwd: "/", noConfig: "1" }]);
-  expect(requireOfficeTool(office(), "sops")).toBe(join(installs(), "sops/3.13.2/sops"));
+  expect(requests().filter((request) => request.args[0] === "install")).toEqual([{ args: ["install", ...Object.entries(startingVersions()).map(([tool, version]) => `${tool}@${version}`)], cwd: "/", noConfig: "1" }]);
+  expect(requireOfficeTool(office(), "sops")).toBe(join(installs(), `sops/${startingVersions().sops}/sops`));
   expect(readlinkSync(ghLink())).toBe(join(installs(), "gh/2.104.0/gh"));
 
   writeFileSync(join(dir, "requests"), "");
@@ -197,27 +179,10 @@ test("an authorized setup installs the office's pinned versions with mise, from 
   expect(requests().some((request) => request.args[0] === "install")).toBe(false);
 });
 
-test("the office's pins are its tools in machine.packages.toml, and none without that file", () => {
-  expect(officePins(office(pins))).toEqual(pins);
-
-  const root = join(dir, "office");
-
-  rmSync(join(root, "machine.packages.toml"));
-
-  expect(officePins(loadOffice(root))).toEqual({});
-});
-
-test("before sync writes machine.packages.toml, setup installs the package's starting versions", async () => {
-  fakeMise();
-  await onboardHostTools(office(), true, undefined, { lookupMise: async () => candidate() });
-
-  expect(requests().find((request) => request.args[0] === "install")?.args.slice(1)).toEqual(Object.entries(startingVersions()).map(([tool, version]) => `${tool}@${version}`));
-});
-
 test("installs go through the installer setup passes, such as the Socket Firewall wrapper", async () => {
   fakeMise();
   fakeMise(join(dir, "wrapper/mise"));
-  await onboardHostTools(office(pins), true, undefined, { installer: (_mise, env) => ({ command: join(dir, "wrapper/mise"), prefix: [], env }), lookupMise: async () => candidate() });
+  await onboardHostTools(office(), true, undefined, { installer: (_mise, env) => ({ command: join(dir, "wrapper/mise"), prefix: [], env }), lookupMise: async () => candidate() });
 
   expect(requests().filter((request) => request.args[0] === "install")).toHaveLength(1);
   expect(officeTool(office(), "pre-commit")?.version).toBe("4.7.0");
@@ -231,7 +196,7 @@ test("declining keeps compatible tools on PATH, with one prompt and no install",
 
   const prompts: string[] = [];
 
-  await onboardHostTools(office(pins), false, async (text) => {
+  await onboardHostTools(office(), false, async (text) => {
     prompts.push(text);
 
     return "no";
@@ -248,19 +213,19 @@ test("once the office's gh is installed, bin/gh in host-tools links to it, repla
   mkdirSync(join(hostToolsRoot(), "bin"), { recursive: true });
   symlinkSync(join(dir, "other/gh"), ghLink());
 
-  await onboardHostTools(office(pins), true, undefined, { lookupMise: async () => candidate() });
+  await onboardHostTools(office(), true, undefined, { lookupMise: async () => candidate() });
 
   expect(readlinkSync(ghLink())).toBe(join(installs(), "gh/2.104.0/gh"));
 });
 
 test("a required tool mise didn't install fails setup; an optional one only warns", async () => {
   fakeMise(undefined, undefined, { fail: "sops" });
-  await expect(onboardHostTools(office(pins), true, undefined, { lookupMise: async () => candidate() })).rejects.toThrow("mise didn't install sops 3.13.3");
+  await expect(onboardHostTools(office(), true, undefined, { lookupMise: async () => candidate() })).rejects.toThrow("mise didn't install sops 3.13.3");
 
   rmSync(installs(), { recursive: true });
   rmSync(hostToolsRoot(), { recursive: true });
   fakeMise(undefined, undefined, { fail: "gh" });
-  await onboardHostTools(office(pins), true, undefined, { lookupMise: async () => candidate() });
+  await onboardHostTools(office(), true, undefined, { lookupMise: async () => candidate() });
 
   expect(officeTool(office(), "sops")?.version).toBe("3.13.3");
   expect(existsSync(ghLink())).toBe(false);
@@ -270,7 +235,7 @@ test("a tool mise installed that doesn't run is named as such, not as a failed d
   fakeMise(undefined, undefined, { fail: "pre-commit" });
 
   // What mise leaves without Python 3: the command is there, but it can't run.
-  const broken = join(installs(), "pre-commit", pins["pre-commit"], "pre-commit");
+  const broken = join(installs(), "pre-commit", startingVersions()["pre-commit"], "pre-commit");
 
   mkdirSync(dirname(broken), { recursive: true });
   writeFileSync(broken, "#!/nonexistent/python3\n", { mode: 0o755 });
@@ -281,12 +246,12 @@ test("a tool mise installed that doesn't run is named as such, not as a failed d
   console.log = (line: string) => printed.push(line);
 
   try {
-    await onboardHostTools(office(pins), true, undefined, { lookupMise: async () => candidate() });
+    await onboardHostTools(office(), true, undefined, { lookupMise: async () => candidate() });
   } finally {
     console.log = log;
   }
 
-  expect(printed.at(-1)).toBe(`Warning: mise installed pre-commit ${pins["pre-commit"]} (it needs Python 3), but it doesn't run on this host (\`--version\` fails); install what it needs and rerun office setup`);
+  expect(printed.at(-1)).toBe(`Warning: mise installed pre-commit ${startingVersions()["pre-commit"]} (it needs Python 3), but it doesn't run on this host (\`--version\` fails); install what it needs and rerun office setup`);
 });
 
 test("office and the generated firewall wrapper use the managed mise ahead of an older mise on PATH", () => {
@@ -350,7 +315,7 @@ test("integrity failures fail closed, and bootstrap checks the exact executable 
   expect(() => miseAsset("2026.11.7", "win32", "x64")).toThrow("WSL");
 });
 
-test("in a host-mode office, setup leaves to the shared tools a tool they apply, and the CLI runs their executable", async () => {
+test("setup leaves to the shared tools a tool they apply, and the CLI runs their executable", async () => {
   fakeMise();
   const root = join(dir, "host-office");
   const state = join(dir, "host-state");
@@ -366,12 +331,11 @@ test("in a host-mode office, setup leaves to the shared tools a tool they apply,
   activate({ state }, { tools: new Map([["shared", { version: "9.9.9", identity: "test", names: [], bin }]]), highest: new Map([["shared", "9.9.9"]]) });
   mkdirSync(root, { recursive: true });
   writeFileSync(join(root, "office.yaml"), `name: t\nstate: ${state}\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\n`);
-  writeFileSync(join(root, "machine.packages.toml"), `[tools]\n${Object.entries(pins).map(([tool, version]) => `"${tool}" = "${version}" # office`).join("\n")}\n`);
   const host = loadOffice(root);
 
   await onboardHostTools(host, false, async () => { throw new Error("unexpected prompt"); }, { lookupMise: async () => candidate() });
 
   expect(requests().some((request) => request.args[0] === "install")).toBe(false);
   expect(requireOfficeTool(host, "sops")).toBe(bin.sops.path);
-  expect(officeTool(host, "gh")).toEqual({ path: bin.gh.path, version: "9.9.9", pinned: pins.gh, managed: true });
+  expect(officeTool(host, "gh")).toEqual({ path: bin.gh.path, version: "9.9.9", managed: true });
 });

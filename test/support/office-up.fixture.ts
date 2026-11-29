@@ -27,20 +27,21 @@ exit 0
 `, 0o755);
   write(join(f.home, "bin/mise"), `#!/bin/sh\n${fakeRegistry}[ "$1" != --version ] || echo 2026.11.7\n`, 0o755);
   write(join(f.dir, "state/secrets.env"), "OPENCODE_PASSWORD=fixture-only\n");
-  // The built-ins' shared tools are applied already, at the fixture's office.lock, so a host-mode up has none to install with the stand-in mise.
+  // The built-ins' shared tools are applied already, at the fixture's office.lock, so up has none to install with the stand-in mise.
   applyOfficeTools(join(f.dir, "state"), builtinTools);
   const config = join(f.dir, "office.yaml");
 
   write(config, `${readFileSync(config, "utf8").replace(/^ {2}sfw: (\S+)$/m, "  sfw: { version: $1, enabled: false }")}state: ./state\n`);
 }
 
+/** A server on loopback that nothing answers at. */
 export const hostMode = "opencode: { mode: host, url: 'http://127.0.0.1:1' }";
 
-/** Sets office.yaml's `opencode:` line. */
+/** Sets office.yaml's `opencode:`, a flow line or the template's block, to `line`. */
 export function mode(f: DefinitionFixture, write: Write, line: string): void {
   const config = join(f.dir, "office.yaml");
 
-  write(config, readFileSync(config, "utf8").replace(/^opencode: .*$/m, line));
+  write(config, readFileSync(config, "utf8").replace(/^opencode:(?: .*|(?:\n {2}.*)+)$/m, line));
 }
 
 /** The calls since the last look, and a fresh log. */
@@ -75,8 +76,8 @@ export function units(f: DefinitionFixture): string[] {
 export function cronOffice(f: DefinitionFixture, write: Write, { overrides = "package.office.upgrade-tools: {enabled: false}", ports = "1" } = {}): void {
   const config = join(f.dir, "office.yaml");
 
-  Object.assign(f.env, { EXECUTOR_PORT: ports, OPENCODE_PORT: ports });
-  write(config, `${readFileSync(config, "utf8")}  - name: report\n  - name: cron\n    settings: {jobs: {mine: {schedule: '15 6 * * *', script: mine.sh}}, overrides: {${overrides}}}\n`);
+  Object.assign(f.env, { EXECUTOR_PORT: ports });
+  write(config, `${readFileSync(config, "utf8").replace(/^ {2}- name: cron\n {4}settings: .*\n/m, "")}  - name: report\n  - name: cron\n    settings: {jobs: {mine: {schedule: '15 6 * * *', script: mine.sh}}, overrides: {${overrides}}}\n`);
   rig(f, write);
   write(join(f.dir, "mine.sh"), "true");
   writePackage(join(f.dir, "packages/report/office.ts"), definitionText('{setup(c){jobs.add(c, {name:"digest",schedule:"0 7 * * MON",script:"digest.sh"})}}', 'const jobs = Registry.legacy({id:"cron.jobs",schema:{type:"object"}});'));

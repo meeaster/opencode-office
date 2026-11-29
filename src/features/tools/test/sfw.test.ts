@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { containerEnvironment, releaseAgeVariables, sfwLayout, shellQuote, wrapperFiles } from "../sfw.ts";
+import { releaseAgeVariables, sfwLayout, shellQuote, wrapperFiles } from "../sfw.ts";
 import { envScript } from "../../machine/host-env.ts";
 
 let dir: string;
@@ -101,11 +101,6 @@ for (const shell of ["sh", "bash", "zsh"]) {
     expect(run(shell, `PATH=; . ${shellQuote(file)}; printf '%s' "$PATH"`, start).out).toBe(environment.path.join(":"));
   });
 }
-
-test("the container's environment has the wrappers only while the firewall is on, and the release ages either way", () => {
-  expect(containerEnvironment(true, "3d")).toEqual({ path: ["/usr/local/lib/office/sfw/bin", "/home/office/.local/share/mise/shims"], variables: releaseAgeVariables("3d") });
-  expect(containerEnvironment(false, "1d")).toEqual({ path: ["/home/office/.local/share/mise/shims"], variables: releaseAgeVariables("1d") });
-});
 
 test("each package manager and mise get the office's age in their own unit, never shorter", () => {
   const variables = (age: string) => Object.fromEntries(releaseAgeVariables(age));

@@ -28,7 +28,7 @@ function upstream(name: string) {
   return `file://${bare}`;
 }
 
-/** A host-mode office selecting the example and a package whose sync and full-sync work leave a trace in PROBE. */
+/** An office selecting the example and a package whose sync and full-sync work leave a trace in PROBE. */
 function office(name: string) {
   const f = fixture(name);
   const log = join(f.home, "git.log");

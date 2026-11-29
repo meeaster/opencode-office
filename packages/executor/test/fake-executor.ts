@@ -17,7 +17,7 @@ export type FakeApp = {
   requirements?: { accounts: Record<string, { scope: string; provider?: string }> };
 };
 
-export const opencode = { url: "http://opencode:4096", directory: "/workspace/proof", mode: "container" } as const;
+export const opencode = { url: "http://host.docker.internal:4096", directory: "/workspace/proof" } as const;
 
 /** Links the test's cache to the repository's node_modules, which hold the TypeScript deploy type-checks with. */
 export function typecheckCache(dir: string, version = "1.0.0"): void {

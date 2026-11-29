@@ -23,7 +23,7 @@ afterAll(() => rmSync(office, { recursive: true, force: true }));
 
 /** The checkout's copy of built-in `name`, read with `settings` from office.yaml. */
 function read(name: string, settings: Record<string, SettingValue>): InstalledPackage {
-  writeFileSync(join(office, "office.yaml"), "name: t\n");
+  writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   const item = { entry: { name, settings, source: undefined }, kind: "local" as const, dir: toolPath(`packages/${name}`) };
   const result = installedDefinition(loadOffice(office), item);
 

@@ -45,7 +45,7 @@ test("a command declares exactly one handler, result or run; sync names the pack
   const office = mkdtempSync(join(tmpdir(), "office-handlers-"));
 
   try {
-    writeFileSync(join(office, "office.yaml"), "name: t\npackages:\n  - name: untyped\n");
+    writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: untyped\n");
     writePackage(join(office, "packages/untyped/office.ts"), definitionText('{commands:{"untyped both":{summary:"Both",result(){return ""},run(){}}}}'));
     git(["init", "--quiet", office]);
     const changes = await sync(loadOffice(office), { scope: "packages" });
@@ -109,7 +109,7 @@ test("only tokens before -- are the CLI's: the package gets -- and what follows 
   expect(() => packageRoute(["notes", "--office", "-h"])).toThrow("option --office is ambiguous");
 
   expect(() => packageRoute(["sync", "--office"])).toThrow("option --office needs a folder");
-  expect(packageRoute(["exec", "--", "ls", "--office"])).toBeUndefined();
+  expect(packageRoute(["env", "--", "ls", "--office"])).toBeUndefined();
 });
 
 test("sync reports a reserved name, or one claimed twice, by command-only packages and by ones that failed, and a registry key two packages add, and publishes nothing", async () => {
@@ -121,7 +121,7 @@ test("sync reports a reserved name, or one claimed twice, by command-only packag
   };
 
   try {
-    write("office.yaml", "name: t\npackages:\n  - name: notes\n  - name: pages\n  - name: quill\n  - name: alpha\n  - name: beta\n");
+    write("office.yaml", "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: notes\n  - name: pages\n  - name: quill\n  - name: alpha\n  - name: beta\n");
     // Any registry with a key, not only the built-ins': both packages add docs.
     writePackage(join(office, "packages/alpha/office.ts"), definitionText('{setup(c){c.registry(shared); shared.add(c, {name: "docs"})}}', 'const shared = Registry.legacy({id: "alpha.shared", key: e => e.name, schema: {type: "object"}});'));
     writePackage(join(office, "packages/beta/office.ts"), definitionText('{setup(c){c.add({id: "alpha.shared"}, {name: "docs"})}}'));

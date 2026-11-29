@@ -162,7 +162,7 @@ test.skipIf(process.getuid?.() === 0)("an inaccessible applied file fails its re
   git(["init", "-qb", "main", repo]);
   write(join(repo, "document"), "legacy");
   commit(repo);
-  write(join(dir, "office.yaml"), `name: legacy\nreferences: [{name: legacy, url: ${repo}}]\n`);
+  write(join(dir, "office.yaml"), `name: legacy\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences: [{name: legacy, url: ${repo}}]\n`);
   chmodSync(folder, 0);
 
   try {
@@ -192,12 +192,12 @@ test("the executable keeps applied state when a selected definition cannot be re
   const { dir, cli, select } = fixture("keep-applied");
   const pkg = join(dir, "packages/notes");
   const link = join(dir, ".opencode/plugins/notes");
-  const pins = join(dir, "machine.packages.toml");
+  const pins = join(dir, "office.lock");
 
   const module = definitionText(`{
     settings: { type: "object", additionalProperties: false, properties: { count: { type: "integer", default: count } } },
     setup(ctx) {
-      tools.require(ctx, { name: "jq", minimum: "1.7.1", bin: ["jq"] });
+      tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: ["bun"] });
       opencode.plugins.add(ctx, { directory: "plugin" });
     },
     sync({ office }) {
@@ -222,8 +222,7 @@ test("the executable keeps applied state when a selected definition cannot be re
   const marked = read(join(dir, "notes/example"));
 
   expect(marked).toBe("ran\nran\n");
-
-  expect(applied).toContain('"jq" = "1.7.1" # notes');
+  expect(applied).toContain("core:bun: { version: 1.4.4 }");
 
   // Every unreadable definition fails the same way (test/kernel/loader/definitions/definition.test.ts covers the kinds).
   const reason = "packages/notes/office.ts: bad notes import";
@@ -238,7 +237,6 @@ test("the executable keeps applied state when a selected definition cannot be re
   select("");
   cli(0, "sync", "--packages");
   expect(existsSync(link)).toBe(false);
-  expect(read(pins)).not.toContain('"jq"');
   expect(read(join(dir, "notes/example"))).toBe(marked);
   expect(existsSync(join(dir, "node_modules"))).toBe(false);
 }, 60_000);

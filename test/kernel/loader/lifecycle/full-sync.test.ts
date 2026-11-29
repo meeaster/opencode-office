@@ -11,7 +11,7 @@ test("full sync refuses work when the office selection differs from the installe
   const dir = mkdtempSync(join(tmpdir(), "office-full-sync-"));
 
   try {
-    writeFileSync(join(dir, "office.yaml"), "name: test\npackages: [{name: skills}]\n");
+    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{name: skills}]\n");
     mkdirSync(join(dir, ".office"));
     writeFileSync(join(dir, ".office/selection.json"), "[]");
     const messages: string[] = [];
@@ -29,7 +29,7 @@ test("full sync starts no worker when another sync has installed a set under the
   const dir = mkdtempSync(join(tmpdir(), "office-full-sync-"));
 
   try {
-    writeFileSync(join(dir, "office.yaml"), "name: test\n");
+    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
     mkdirSync(join(dir, ".office"));
     writeFileSync(selectionFile(dir), "[]");
     const applied = installedSelection(dir);

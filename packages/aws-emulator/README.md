@@ -11,7 +11,7 @@ packages:
   - name: aws-emulator
 ```
 
-Run `office sync`, then commit the AWS CLI pin in `office.lock` (host mode) or `machine.packages.toml` (container mode). Sync manages the read-only copy in `.office/packages/aws-emulator/`. Run `office up` to start Floci and its console.
+Run `office sync`, then commit the AWS CLI pin in `office.lock`. Sync manages the read-only copy in `.office/packages/aws-emulator/`. Run `office up` to start Floci and its console.
 
 | Setting | |
 |---|---|
@@ -29,11 +29,11 @@ A change reaches sessions (the addresses the skill gives them) when `office sync
 
 ## One endpoint name
 
-`localhost.floci.io` and every name under it resolve to `127.0.0.1` in public DNS, so on the host the endpoint reaches the published port, and AWS clients can use virtual-hosted names such as `<bucket>.s3.localhost.floci.io`. On the compose network the `floci` service answers to the alias `localhost.floci.io`, and Floci listens on the published port there too, so the same endpoint works from the office's container. Floci advertises that name (`FLOCI_BASE_URL`), so the URLs it returns, an SQS `QueueUrl` for one, work from both sides.
+`localhost.floci.io` and every name under it resolve to `127.0.0.1` in public DNS, so on the host the endpoint reaches the published port, and AWS clients can use virtual-hosted names such as `<bucket>.s3.localhost.floci.io`. On the compose network the `floci` service answers to the alias `localhost.floci.io`, and Floci listens on the published port there too, so the same endpoint works from the office's other services. Floci advertises that name (`FLOCI_BASE_URL`), so the URLs it returns, an SQS `QueueUrl` for one, work from both sides.
 
 Two limits, both checked with Floci 2.5.0:
 
-- A Docker alias isn't a wildcard: in the office's container, `<bucket>.s3.localhost.floci.io` resolves through public DNS to the container's own loopback. Use path-style S3 there, which the AWS CLI already does with an endpoint. Containers Floci starts (Lambda, ECS, EC2) resolve every name under `localhost.floci.io` through Floci's own DNS.
+- A Docker alias isn't a wildcard: in another service's container, `<bucket>.s3.localhost.floci.io` resolves through public DNS to the container's own loopback. Use path-style S3 there, which the AWS CLI already does with an endpoint. Containers Floci starts (Lambda, ECS, EC2) resolve every name under `localhost.floci.io` through Floci's own DNS.
 - The name resolves to `::1` as well as `127.0.0.1`, while the port is published on `127.0.0.1` only. curl and the AWS CLI try `::1`, are refused at once and connect over IPv4.
 
 Floci needs no real credentials: sessions pass `AWS_ENDPOINT_URL` and `test` keys per command or test run (see the skill), never office-wide, as the same machine may hold real AWS credentials.

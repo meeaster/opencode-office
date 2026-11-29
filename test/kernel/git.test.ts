@@ -41,7 +41,7 @@ test("sync refreshes a reference that is its own clone, and refuses a plain fold
   git(["init", "--quiet", upstream]);
   commit("one");
   mkdirSync(office);
-  writeFileSync(join(office, "office.yaml"), `name: t\nreferences:\n  - { name: up, url: ${upstream} }\n  - { name: plain, url: ${upstream} }\n`);
+  writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences:\n  - { name: up, url: ${upstream} }\n  - { name: plain, url: ${upstream} }\n`);
   git(["init", "--quiet", office]);
   mkdirSync(join(office, "references/plain"), { recursive: true });
   writeFileSync(join(office, "references/plain/keep.md"), "not a clone\n");
@@ -68,7 +68,7 @@ test("sync reports each clone as a part while it runs, keeps git's error for one
   mkdirSync(office);
   writeFileSync(
     join(office, "office.yaml"),
-    `name: t\nreferences:\n${["a", "b", "c", "d", "e"].map((name) => `  - { name: ${name}, url: ${upstream} }\n`).join("")}  - { name: missing, url: ${join(dir, "nowhere")} }\n`,
+    `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences:\n${["a", "b", "c", "d", "e"].map((name) => `  - { name: ${name}, url: ${upstream} }\n`).join("")}  - { name: missing, url: ${join(dir, "nowhere")} }\n`,
   );
   git(["init", "--quiet", office]);
 
@@ -104,7 +104,7 @@ test("sync reports each clone as a part while it runs, keeps git's error for one
   const existing = [..."abcdefghi"];
 
   for (const name of existing.slice(5)) cpSync(join(office, "references/a"), join(office, "references", name), { recursive: true });
-  writeFileSync(join(office, "office.yaml"), `name: t\nreferences:\n${existing.map((name) => `  - { name: ${name}, url: ${upstream} }\n`).join("")}`);
+  writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences:\n${existing.map((name) => `  - { name: ${name}, url: ${upstream} }\n`).join("")}`);
 
   expect(await sync(loadOffice(office), { scope: "references", stage: reporter.stage("Repositories and packages", { key: "repos" }) })).toEqual([]);
   expect(lines.slice(1, 9)).toEqual(existing.slice(0, 8).map(name => `repos: updating references/${name}`));
@@ -125,7 +125,7 @@ test("a full sync reports its change lines as notes and FAILED lines as errors w
   const office = join(dir, "office");
 
   mkdirSync(office);
-  writeFileSync(join(office, "office.yaml"), "name: t\n");
+  writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   git(["init", "--quiet", office]);
 
   const seen: { kind: string; text: string }[] = [];
@@ -147,7 +147,7 @@ test("a failed new reference leaves nothing behind; an existing unborn clone is 
   git(["add", "-A"], upstream);
   git(["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "one"], upstream);
   mkdirSync(office);
-  writeFileSync(join(office, "office.yaml"), `name: t\nreferences:\n  - { name: up, url: ${upstream}, ref: missing-branch }\n`);
+  writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences:\n  - { name: up, url: ${upstream}, ref: missing-branch }\n`);
   git(["init", "--quiet", office]);
 
   const realError = expect.stringMatching(/^FAILED reference references\/up: Command failed: git fetch --quiet --depth 1 origin missing-branch\n.*missing-branch/);
@@ -164,7 +164,7 @@ test("a failed new reference leaves nothing behind; an existing unborn clone is 
   expect((await sync(loadOffice(office), { scope: "references" }))[0]).toContain("couldn't find remote ref missing-branch");
   expect(git(["config", "--get", "remote.origin.url"], join(office, "references/up"))).toBe(upstream);
 
-  writeFileSync(join(office, "office.yaml"), `name: t\nreferences:\n  - { name: up, url: ${upstream} }\n`);
+  writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences:\n  - { name: up, url: ${upstream} }\n`);
   expect(await sync(loadOffice(office), { scope: "references" })).toEqual(["updated reference references/up"]);
   expect(() => cloneShallow(upstream, "missing-branch", join(dir, "blocking"))).toThrow("missing-branch");
   expect(existsSync(join(dir, "blocking"))).toBe(false);
@@ -177,9 +177,9 @@ test("packages-only sync applies changed settings and plugin links without visit
   mkdirSync(join(pkg, "plugin"), { recursive: true });
   writePackage(join(pkg, "office.ts"), pluginDefinition("plugin", { fields: "settings: { type: \"object\", additionalProperties: false, properties: { title: { type: \"string\", default: \"Before\" } } }," }), { dependencies: ["opencode"] });
   // From source, a local package resolves its @office imports through the published set.
-  writeFileSync(join(dir, "office.yaml"), "name: demo\n");
+  writeFileSync(join(dir, "office.yaml"), "name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   await sync(loadOffice(dir), { scope: "packages" });
-  writeFileSync(join(dir, "office.yaml"), `name: demo\npackages: [{ name: demo, settings: { title: After } }]\nreferences: [{ name: docs, url: ${upstream} }]\nplugins: [{ name: other, repo: ${upstream} }]\n`);
+  writeFileSync(join(dir, "office.yaml"), `name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{ name: demo, settings: { title: After } }]\nreferences: [{ name: docs, url: ${upstream} }]\nplugins: [{ name: other, repo: ${upstream} }]\n`);
 
   const changes = await sync(loadOffice(dir), { scope: "packages" });
 
@@ -202,7 +202,7 @@ test("a fresh clone of a commit holds the receipts and every seed they name, byt
   mkdirSync(join(office, "packages/demo/starter"));
   writeFileSync(join(office, "packages/demo/starter/AGENTS.md"), "# Notes\r\n\r\nWindows endings.\r\n");
   writeFileSync(join(office, "packages/demo/starter/README.md"), "# Notes\n\nUnix endings.\n");
-  writeFileSync(join(office, "office.yaml"), "name: demo\npackages: [{ name: demo }]\n");
+  writeFileSync(join(office, "office.yaml"), "name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{ name: demo }]\n");
   git(["init", "--quiet", office]);
 
   const changes = await sync(loadOffice(office), { scope: "packages" });
@@ -255,7 +255,7 @@ test("sync of an office that is a Git worktree excludes its plumbing in the excl
   git(["worktree", "add", "--quiet", office], main);
   mkdirSync(join(main, ".git/info"), { recursive: true });
   writeFileSync(exclude, "# mine\n");
-  writeFileSync(join(office, "office.yaml"), `name: t\nplugins: [{ name: demo, repo: ${upstream} }]\n`);
+  writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nplugins: [{ name: demo, repo: ${upstream} }]\n`);
 
   const changes = await sync(loadOffice(office));
   const block = `# mine\n${excludeStart}\n/.office/*\n/.office/runtime/\n!/.office/seeds/\n/packages/node_modules/\n/.opencode/plugins/demo\n/.opencode/plugins/office\n${excludeEnd}\n`;
@@ -282,7 +282,7 @@ function linkedOffice(office: string) {
     writeFileSync(join(office, path), text);
   };
 
-  file("office.yaml", `name: t\nplugins: [{ name: imported, repo: ${join(dir, "remote")} }]\n`);
+  file("office.yaml", `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nplugins: [{ name: imported, repo: ${join(dir, "remote")} }]\n`);
   file(".opencode/plugins/office/index.js", "export default {}\n");
   file(".office/opencode/copies.json", JSON.stringify({ copies: [".opencode/plugins/office"] }));
   file("skills/alpha/SKILL.md", "---\nname: alpha\ndescription: fixture\n---\n");

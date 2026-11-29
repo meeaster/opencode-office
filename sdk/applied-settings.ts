@@ -157,20 +157,6 @@ export const readAppliedSettingsAs = <A>(officeRoot: string, packageName: string
     Effect.withSpan("AppliedSettings.readAppliedSettingsAs"),
   );
 
-const PackageMode = Schema.fromJsonString(Schema.Struct({ opencode: Schema.Literals(["host", "container"]) }));
-
-/** The OpenCode mode last published in this package's `.office.json`. */
-export const readPackageMode = Effect.fn("AppliedSettings.readPackageMode")(function* (packageDir: string) {
-  const path = join(packageDir, ".office.json");
-  const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new PackageFolderError({ path, message: `${path} can't be read: ${errorMessage(error)}` }) });
-
-  const { opencode } = yield* Schema.decodeUnknownEffect(PackageMode)(text).pipe(
-    Effect.mapError(() => new PackageFolderError({ path, message: `${path} does not declare an OpenCode mode; run office sync` })),
-  );
-
-  return opencode;
-});
-
 /**
  * The office a package belongs to: the nearest folder above the package folder's real location
  * that holds an office.yaml, which isn't read. Pass a plugin or script its own folder, never the

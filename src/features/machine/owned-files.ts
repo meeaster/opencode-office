@@ -200,15 +200,13 @@ function place(wanted: WantedFile, recorded: MachineFile | undefined): Placement
 }
 
 /**
- * `office sync`'s part on the machine. In host mode, with consent, it makes the global conf.d hold
- * a link to each of the office's machine-wide files, removes links whose file is gone, and repairs links
- * of an office that moved; in container mode it removes everything the office wrote and the record.
+ * `office sync`'s part on the machine. With consent, it makes the global conf.d hold a link to each
+ * of the office's machine-wide files, removes links whose file is gone, and repairs links of an
+ * office that moved.
  * Returns one line per change; a refusal starts with FAILED.
  */
 export function syncMachine(office: Office, hooks: Reconciliation, packages?: MachinePackages): Change[] {
   const current = claim(office);
-
-  if (office.opencode.mode !== "host") return current.kind === "ours" ? release(current.record, "as the office now runs OpenCode in its container", hooks) : [];
 
   if (current.kind === "other") return [failure(`FAILED to link this office's tools on the machine: ${ownedElsewhere(current.record)}`)];
 
@@ -267,11 +265,6 @@ export function machineReport(office: Office, hooks: Reconciliation, packages?: 
   const current = claim(office);
   const lines = hooks.initialReport();
 
-  if (office.opencode.mode !== "host") {
-    if (current.kind === "ours") lines.push({ ok: false, name: "machine", detail: `${machineRecordPath()} still names this container-mode office; office sync removes its files and the record` });
-
-    return lines;
-  }
 
   if (current.kind === "other") return [...lines, { ok: false, name: "machine", detail: ownedElsewhere(current.record) }];
 

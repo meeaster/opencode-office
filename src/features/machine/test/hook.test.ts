@@ -16,7 +16,7 @@ beforeEach(() => {
   office = join(dir, "office");
   mkdirSync(join(dir, "bin"), { recursive: true });
   mkdirSync(office);
-  writeFileSync(join(office, "office.yaml"), "name: t\n");
+  writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   // git, and a pre-commit of the test's own, but no mise: the hook comes from the pre-commit on PATH.
   process.env.PATH = `${join(dir, "bin")}:/usr/bin:/bin`;
   process.env.XDG_DATA_HOME = join(dir, "data");

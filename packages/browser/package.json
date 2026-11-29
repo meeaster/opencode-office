@@ -1,6 +1,6 @@
 {
   "name": "@office/browser",
-  "description": "Browser automation for agents. agent-browser drives a headless Chromium of its own, in either mode, or, opted into on an Ubuntu WSL host, Google Chrome from apt; in a host-mode office, Browse also drives the user's own Chrome, with their logins. Each is an MCP server in every session where it applies.",
+  "description": "Browser automation for agents. agent-browser drives a headless Chromium of its own, or, opted into on an Ubuntu WSL host, Google Chrome from apt; Browse also drives the user's own Chrome, with their logins. Each is an MCP server in every session where it applies.",
   "private": true,
   "exports": {},
   "office": {

@@ -283,7 +283,7 @@ const report = definitionText(`{
 }`, 'const jobs = Registry.legacy({ id: "cron.jobs", schema: { type: "object" } });\nconst references = Registry.legacy({ id: "references", schema: { type: "object" } });');
 
 for (const launcher of ["compiled", "source"] as const) {
-  test(`${launcher}: cron list, cron supercronic and references list print only their text beside a noisy package`, () => {
+  test(`${launcher}: cron list and references list print only their text beside a noisy package`, () => {
     const f = office(`converted-${launcher}`);
     const quiet = "  - name: cron\n    settings: {overrides: {package.office.update-references: {enabled: false}, package.office.upgrade-tools: {enabled: false}}}\n";
 
@@ -294,14 +294,13 @@ for (const launcher of ["compiled", "source"] as const) {
     const full = { REPORT_FULL: "1" };
     const clean = (stdout: string) => ({ status: 0, stdout, stderr: noise });
 
-    expect(f.streams(launcher, ["cron", "supercronic"], full)).toEqual(clean("0 0 * * * office cron run package.report.digest\n0 * * * * office cron run package.report.hourly\n"));
     expect(f.streams(launcher, ["cron", "list"], full)).toEqual(clean("package.report.digest\npackage.report.hourly\n"));
     expect(f.streams(launcher, ["references", "list"], full)).toEqual(clean("zeta\thttps://example.invalid/zeta.git @ main\tpackage report\nalpha\thttps://example.invalid/alpha.git\tpackage report\n"));
 
     // Nothing applies, and nothing is listed: no bytes at all.
-    for (const words of [["cron", "supercronic"], ["cron", "list"], ["references", "list"]]) expect(f.streams(launcher, words)).toEqual(clean(""));
+    for (const words of [["cron", "list"], ["references", "list"]]) expect(f.streams(launcher, words)).toEqual(clean(""));
 
-    // Extra words and the wrong mode fail with nothing on standard output.
+    // Extra words fail with nothing on standard output.
     const failing = (words: string[], message: string) => {
       const result = f.streams(launcher, words, full);
 
@@ -311,18 +310,12 @@ for (const launcher of ["compiled", "source"] as const) {
     };
 
     failing(["cron", "list", "extra"], "usage: office cron list");
-    failing(["cron", "supercronic", "extra"], "usage: office cron supercronic");
     failing(["references", "list", "extra"], "office references list takes no arguments, not extra");
-    const config = join(f.dir, "office.yaml");
-
-    writeFileSync(config, readFileSync(config, "utf8").replace("opencode: container", "opencode: { mode: host, url: 'http://127.0.0.1:1' }"));
-    failing(["cron", "supercronic"], "office cron supercronic runs only in the OpenCode container");
-    expect(f.streams(launcher, ["cron", "list"], full)).toEqual(clean("package.report.digest\npackage.report.hourly\n"));
 
     const help = f.streams(launcher, ["--help"]);
 
     expect({ status: help.status, stderr: help.stderr }).toEqual({ status: 0, stderr: noise });
 
-    for (const line of ["  references list    Show desired references", "  cron list    List the jobs", "  cron supercronic    In the OpenCode container"]) expect(help.stdout).toContain(line);
+    for (const line of ["  references list    Show desired references", "  cron list    List the jobs"]) expect(help.stdout).toContain(line);
   });
 }

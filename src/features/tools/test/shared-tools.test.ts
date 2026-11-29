@@ -49,15 +49,15 @@ function toolPackage(name: string, body: string, settings = ""): void {
   writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{${settings ? `settings:${settings},` : ""}setup(ctx){${body}}}`, 'import { tools } from "@office/tools";'), { dependencies: ["tools"] });
 }
 
-function requires(name: string, tool: string, minimum: string, bin: string | string[] = "openspec", hostOnly = false): void {
-  toolPackage(name, `tools.require(ctx,{name:${JSON.stringify(tool)},minimum:${JSON.stringify(minimum)},bin:${JSON.stringify(bin)}${hostOnly ? ",hostOnly:true" : ""}})`);
+function requires(name: string, tool: string, minimum: string, bin: string | string[] = "openspec"): void {
+  toolPackage(name, `tools.require(ctx,{name:${JSON.stringify(tool)},minimum:${JSON.stringify(minimum)},bin:${JSON.stringify(bin)}})`);
 }
 
 function provides(name: string, tool: string, version: string, bin: string): void {
   toolPackage(name, `tools.provide(ctx,{name:${JSON.stringify(tool)},versionSetting:"version",install:{task:"stage"},releases:()=>[],bin:${JSON.stringify(bin)}})`, `{type:"object",additionalProperties:false,properties:{version:{type:"string",default:${JSON.stringify(version)}}}}`);
 }
 
-/** office.yaml selecting each entry (`name`, or `name, <more keys>`), in a host-mode office with a three-day age. */
+/** office.yaml selecting each entry (`name`, or `name, <more keys>`), in an office with a three-day age. */
 function select(...entries: string[]): void {
   write(join(office, "office.yaml"), `name: t\nstate: ./state\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\nminimum_release_age: 3d\npackages: [${entries.map(entry => `{name: ${entry}}`).join(", ")}]\n`);
 }
@@ -93,7 +93,6 @@ function snapshot({ lock = true } = {}) {
     installed: lstatSync(join(office, ".office/packages/office")).ino,
     settings: readIf(join(office, appliedSettingsPath)),
     lock: lock ? readIf(join(office, "office.lock")) : undefined,
-    packages: readIf(join(office, "machine.packages.toml")),
     machine: readIf(join(office, "machine.toml")),
     record: readIf(machineRecordPath()),
     links: existsSync(conf) ? readdirSync(conf).map(name => [name, readlinkSync(join(conf, name))]) : [],
@@ -144,7 +143,7 @@ test("a handle names its tool and executables; a requirement needs a tested exac
   const added: RegistryEntry[] = [];
   const ctx: AddContext = { add: (_registry, value) => void added.push(value) };
 
-  expect(tools.require(ctx, { name: openspec, minimum: "2.1.0", bin: ["openspec", "openspec"], hostOnly: false })).toEqual({ name: openspec, bin: ["openspec"], minimum: "2.1.0" });
+  expect(tools.require(ctx, { name: openspec, minimum: "2.1.0", bin: ["openspec", "openspec"] })).toEqual({ name: openspec, bin: ["openspec"], minimum: "2.1.0" });
   const listed = [{ version: "1.0.0", published: "2026-11-01T00:00:00Z", digests: { widget: `sha256:${"a".repeat(64)}` } }];
 
   const releases = () => listed;
@@ -152,7 +151,7 @@ test("a handle names its tool and executables; a requirement needs a tested exac
   expect(tools.provide(ctx, { name: "widget", versionSetting: "version", install: mise.task("stage-widget"), releases, bin: ["widget", "widgetd", "widget"] })).toEqual({ name: "widget", bin: ["widget", "widgetd"] });
   const [requirement, provision] = added;
 
-  expect(requirement).toEqual({ name: openspec, minimum: "2.1.0", bin: ["openspec"], hostOnly: false });
+  expect(requirement).toEqual({ name: openspec, minimum: "2.1.0", bin: ["openspec"] });
   expect(provision).toEqual({ name: "widget", versionSetting: "version", install: { task: "stage-widget" }, releases, bin: ["widget", "widgetd"] });
   expect(registryProblem(tools.providers, provision)).toBe("");
   expect(registryProblem(tools.providers, { ...provision, releases: "forged" })).toContain("tools.providers widget: releases must be a function");
@@ -192,8 +191,6 @@ test("two packages requiring one npm tool share one demand at the higher minimum
   expect(gathered.complete).toBe(true);
   expect([...admitTools(config, gathered.packages).demands.values()].filter(demand => !isOfficeTool(demand.name))).toEqual([{ name: openspec, floor: "2.1.0", consumers: [{ package: "alpha", name: openspec, minimum: "2.0.0" }, { package: "beta", name: openspec, minimum: "2.1.0" }], bin: ["openspec"] }]);
   expect(gathered.entries(tools.providers)).toEqual([]);
-  // Desired releases are office.lock's; machine.packages.toml, linked into mise, doesn't get them.
-  expect(readIf(join(office, "machine.packages.toml")) ?? "").not.toContain(openspec);
 });
 
 test("a short name, its aliases and its backend are one tool: one floor, every executable, every consumer, and machine.toml's pin under any of them", async () => {
@@ -252,7 +249,6 @@ test("a conflicting package claim is refused before publication, naming both par
     [() => requires("eta", "no-such-tool-in-the-registry", "1.0.0", "nst"), ["alpha", "eta"], "package eta requires tool no-such-tool-in-the-registry, which mise's registry doesn't name; require it by its backend-qualified name, such as npm:<package>"],
     // A consumer of a provided tool can only get what its provider stages.
     [() => { provides("theta", "widget", "1.0.0", "widget"); requires("iota", "widget", "1.0.0", "widgetctl"); }, ["alpha", "theta", "iota"], "package iota requires executable widgetctl of tool widget, which package theta provides without it (it stages widget)"],
-    // The older route would install the same bun a second way, through machine.packages.toml.
   ]);
 });
 
@@ -289,18 +285,6 @@ test("a hold is left out of what mise loads however TOML writes its key, and eve
   // What office can't place line by line is refused, not guessed.
   expect(withoutTools('tools = { bun = "1.4.5" }\n', held)).toBeUndefined();
   expect(withoutTools('[tools]\nbun = """\n1.4.5"""\n', held)).toBeUndefined();
-});
-
-test("a host-only requirement applies only in host mode, so an inactive one raises no floor", async () => {
-  await published();
-  requires("alpha", "bun", "1.4.4", "bun");
-  requires("beta", "core:bun", "1.5.0", "bun", true);
-  select("alpha", "beta");
-  expect((await run()).join("\n")).not.toContain("FAILED");
-  const host = await loaded();
-  expect(admitTools(host.config, host.gathered.packages).demands.get("core:bun")?.floor).toBe("1.5.0");
-  const container = { ...host.config, opencode: { ...host.config.opencode, mode: "container" as const } };
-  expect(admitTools(container, host.gathered.packages).demands.get("core:bun")).toEqual({ name: "core:bun", floor: "1.4.4", consumers: [{ package: "alpha", name: "bun", minimum: "1.4.4" }], bin: ["bun"] });
 });
 
 test("a shared tool takes its consumers' strictest effective age; a package entry's own age replaces the office's for it alone", () => {

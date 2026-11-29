@@ -1,19 +1,17 @@
 // The office's systemd user timers, each a timer and a oneshot service, both with Persistent=true so
-// systemd runs one missed while the computer was off. The one implementation of writing them: the
-// kernel's own (the weekly image refresh) and each package's, through `host.timers`, all go through
-// here. A unit is named office-<office>-<package>-<id>, or office-<office>-<reserved> for the
-// kernel's own, and starts with a header naming the exact office. Who owns a unit is read from the
-// file, never guessed from a prefix: the first part of the name after the office's prefix for a
-// package whose name has no dash (the header cron's timers had before cron was a package, so they
-// are adopted in place), an owner line under the header for one whose name has a dash, so `a` and
-// `a-b` can't reach each other's units. A file at
-// a wanted name that another owner or nobody wrote is refused, as is a unit systemd loaded from
-// another file. With a git identity in office.yaml, each service's GIT_CONFIG_GLOBAL is a generated
-// file that includes the user's global git config and then sets that identity, so an unattended
-// run commits as the office without the host's global identity changing.
+// systemd runs one missed while the computer was off. The one implementation of writing them: each
+// package's, through `host.timers`, goes through here. A unit is named
+// office-<office>-<package>-<id> and starts with a header naming the exact office. Who owns a unit
+// is read from the file, never guessed from a prefix: the first part of the name after the office's
+// prefix for a package whose name has no dash (the header cron's timers had before cron was a
+// package, so they are adopted in place), an owner line under the header for one whose name has a
+// dash, so `a` and `a-b` can't reach each other's units. A file at a wanted name that another owner
+// or nobody wrote is refused, as is a unit systemd loaded from another file. With a git identity in
+// office.yaml, each service's GIT_CONFIG_GLOBAL is a generated file that includes the user's global
+// git config and then sets that identity, so an unattended run commits as the office without the
+// host's global identity changing.
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { Schema } from "effect";
@@ -33,11 +31,8 @@ import { hostBinDirs, profileEnvironment, systemBinDirs } from "./host-profile.t
 /** A timer to write: its unit name without the suffix, OnCalendar value, a description, and the `office` arguments its service runs. */
 export type UnitTimer = { unit: string; calendar: string; description: string; args: readonly string[] };
 
-/** The kernel's own units, by what follows `office-<office>-`; no package timer may have one of these names. */
-const reserved = ["refresh-image"] as const;
-
-/** Who a unit belongs to: a package by name, or one of the kernel's reserved units. */
-export type TimerOwner = { package: string } | { reserved: (typeof reserved)[number] };
+/** Who a unit belongs to: a package by name. */
+export type TimerOwner = { package: string };
 
 /** A generated unit's owner as read from it, or `unknown`: a name no package can own, or an owner line that doesn't fit it. */
 type FoundOwner = TimerOwner | { unknown: true };
@@ -59,9 +54,6 @@ const timerId = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const calendarText = /^[A-Za-z0-9*,:./~+_-]+(?: [A-Za-z0-9*,:./~+_-]+)*$/;
 
 function ownerOf(rest: string, second: string | undefined): FoundOwner {
-  const kernel = reserved.find(name => name === rest);
-
-  if (kernel) return { reserved: kernel };
   const explicit = second === undefined ? undefined : /^# Owner: package (.*)$/.exec(second)?.[1];
 
   if (explicit !== undefined) return packageName.test(explicit) && rest.startsWith(`${explicit}-`) && rest.length > explicit.length + 1 ? { package: explicit } : { unknown: true };
@@ -71,15 +63,11 @@ function ownerOf(rest: string, second: string | undefined): FoundOwner {
 }
 
 function owns(found: FoundOwner, owner: TimerOwner): boolean {
-  if ("package" in owner) return "package" in found && found.package === owner.package;
-
-  return "reserved" in found && found.reserved === owner.reserved;
+  return "package" in found && found.package === owner.package;
 }
 
-const label = (owner: TimerOwner) => "package" in owner ? owner.package : owner.reserved;
-
 /** Every unit file `office up` generated for this office whose name starts with `start`, with its owner. */
-function markedUnits(office: Pick<Office, "name">, start = prefix(office)): { file: string; owner: FoundOwner }[] {
+function markedUnits(office: Pick<Office, "name">, start: string): { file: string; owner: FoundOwner }[] {
   const dir = unitDir();
 
   if (!existsSync(dir)) return [];
@@ -97,57 +85,11 @@ function markedUnits(office: Pick<Office, "name">, start = prefix(office)): { fi
 }
 
 /** What every unit name of `owner` starts with. */
-const ownerStart = (office: Pick<Office, "name">, owner: TimerOwner) => `${prefix(office)}${"package" in owner ? `${owner.package}-` : `${owner.reserved}.`}`;
+const ownerStart = (office: Pick<Office, "name">, owner: TimerOwner) => `${prefix(office)}${owner.package}-`;
 
 /** The unit files of `owner`; no file outside its names is read. */
 export function ownedUnits(office: Pick<Office, "name">, owner: TimerOwner): string[] {
   return markedUnits(office, ownerStart(office, owner)).filter(unit => owns(unit.owner, owner)).map(unit => unit.file);
-}
-
-/** Every generated unit of the office but the kernel's reserved ones: what container mode removes before it starts. */
-export function packageUnits(office: Pick<Office, "name">): string[] {
-  return markedUnits(office).filter(unit => !("reserved" in unit.owner)).map(unit => unit.file);
-}
-
-/**
- * The PATH `office up` ran with, so a service finds mise and the tools it calls (and Bun, for a
- * checkout's launcher), without mise's per-version install folders: an upgrade removes those, and
- * mise's shims resolve each tool for the folder the service runs in.
- */
-function containerRefreshPath(): string {
-  const dirs: string[] = [];
-
-  for (const dir of (process.env.PATH ?? "/usr/bin:/bin").split(":")) {
-    const installs = dir.indexOf("/mise/installs/");
-    // `mise activate` puts install folders on PATH rather than the shims, so each becomes the
-    // shims folder of the same mise, which then provides those tools, such as sops for `office up`.
-    const entry = installs === -1 ? dir : `${dir.slice(0, installs)}/mise/shims`;
-
-    if (!dirs.includes(entry)) dirs.push(entry);
-  }
-
-  return dirs.join(":");
-}
-
-/**
- * The environment `office up` ran with that the office's commands read: PATH, and the ports, so a
- * timer brings up an office started on other ports (EXECUTOR_PORT=42440) on the same ones.
- */
-function containerRefreshEnvironment(): string[] {
-  const context = new Set([
-    "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "TMPDIR",
-    "MISE_CONFIG_DIR", "MISE_DATA_DIR", "MISE_STATE_DIR", "MISE_CACHE_DIR",
-    unitDirVariable, "OFFICE_MACHINE_DIR", "OFFICE_MACHINE_RECORD", "OFFICE_MISE_CONFIG_DIR",
-    "OFFICE_APP_CONFIG_DIR", "OFFICE_APP_PANELS_DIR",
-  ]);
-
-  const environment = [`PATH=${containerRefreshPath()}`];
-
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && (key.endsWith("_PORT") || context.has(key))) environment.push(`${key}=${value}`);
-  }
-
-  return environment;
 }
 
 function hostTimerEnvironment(office: Office): string[] {
@@ -169,7 +111,6 @@ function hostTimerEnvironment(office: Office): string[] {
     `OFFICE_MISE_CONFIG_DIR=${resolve(process.env.OFFICE_MISE_CONFIG_DIR || miseHome("CONFIG"))}`,
     `${unitDirVariable}=${resolve(unitDir())}`,
     `EXECUTOR_PORT=${port.executor}`,
-    `OPENCODE_PORT=${port.opencode}`,
   ];
 
   const appOverrides = new Set(["OFFICE_APP_CONFIG_DIR", "OFFICE_APP_PANELS_DIR"]);
@@ -177,7 +118,7 @@ function hostTimerEnvironment(office: Office): string[] {
   for (const key of Object.keys(process.env).sort()) {
     const value = process.env[key];
 
-    if (value !== undefined && (appOverrides.has(key) || (key.endsWith("_PORT") && key !== "OPENCODE_PORT" && key !== "EXECUTOR_PORT"))) environment.push(`${key}=${value}`);
+    if (value !== undefined && (appOverrides.has(key) || (key.endsWith("_PORT") && key !== "EXECUTOR_PORT"))) environment.push(`${key}=${value}`);
   }
 
   return environment;
@@ -191,8 +132,8 @@ function serviceGitConfig(office: Office): string | undefined {
   if (office.git?.name === undefined || office.git.email === undefined) return undefined;
 
   const path = join(office.state, "cron-gitconfig");
-  const homeDir = office.opencode.mode === "host" ? home() : homedir();
-  const xdgConfig = office.opencode.mode === "host" ? xdgHome("CONFIG") : process.env.XDG_CONFIG_HOME ?? join(homeDir, ".config");
+  const homeDir = home();
+  const xdgConfig = xdgHome("CONFIG");
   const own = process.env.GIT_CONFIG_GLOBAL === undefined ? [join(xdgConfig, "git/config"), join(homeDir, ".gitconfig")] : [process.env.GIT_CONFIG_GLOBAL];
   const set = (...args: string[]) => execFileSync("git", ["config", "--file", path, ...args], { stdio: "ignore" });
 
@@ -213,10 +154,7 @@ function packageTimerUnit(office: Pick<Office, "name">, name: string, id: string
   if (!packageName.test(name)) throw new OfficeError(`${JSON.stringify(name)} is not a package name`);
 
   if (!timerId.test(id)) throw new OfficeError(`package ${name}: timer id ${JSON.stringify(id)} must be letters, digits, dots, dashes and underscores, starting with a letter or digit`);
-  const rest = `${name}-${id}`;
-
-  if (reserved.some(name => name === rest)) throw new OfficeError(`package ${name}: timer id ${id}: office-${office.name}-${rest} is office's own unit`);
-  const unit = `${prefix(office)}${rest}`;
+  const unit = `${prefix(office)}${name}-${id}`;
 
   if (`${unit}.service`.length > 255) throw new OfficeError(`package ${name}: timer ${id}: systemd unit name is too long; shorten the office or package name`);
 
@@ -228,9 +166,9 @@ function requireTimers(office: Pick<Office, "name">, owner: TimerOwner, wanted: 
 
   for (const timer of wanted) {
     const rest = timer.unit.slice(prefix(office).length);
-    const fits = timer.unit.startsWith(prefix(office)) && ("package" in owner ? rest.startsWith(`${owner.package}-`) && !reserved.some(name => name === rest) : rest === owner.reserved);
+    const fits = timer.unit.startsWith(prefix(office)) && rest.startsWith(`${owner.package}-`);
 
-    if (!fits) throw new OfficeError(`${timer.unit} is not a unit name of ${label(owner)}`);
+    if (!fits) throw new OfficeError(`${timer.unit} is not a unit name of ${owner.package}`);
 
     if (units.has(timer.unit)) throw new OfficeError(`${timer.unit} is wanted twice`);
     units.add(timer.unit);
@@ -279,7 +217,7 @@ export function writeTimers(office: Office, owner: TimerOwner, wanted: readonly 
 
   for (const name of keep) {
     if (!own.includes(name) && lstatSync(join(dir, name), { throwIfNoEntry: false }) !== undefined) {
-      throw new OfficeError(`${join(dir, name)} is not an office-generated ${label(owner)} unit; office leaves it alone`);
+      throw new OfficeError(`${join(dir, name)} is not an office-generated ${owner.package} unit; office leaves it alone`);
     }
 
     requireLocalUnit(name);
@@ -288,9 +226,9 @@ export function writeTimers(office: Office, owner: TimerOwner, wanted: readonly 
   if (wanted.length === 0) return removeUnits(own);
   const lines = stopUnits(own.filter((file) => !keep.includes(file)));
   const gitConfig = serviceGitConfig(office);
-  const environment = office.opencode.mode === "host" ? hostTimerEnvironment(office) : containerRefreshEnvironment();
+  const environment = hostTimerEnvironment(office);
   // A package whose name has a dash says so under the header: its name's first part is another package's.
-  const head = "package" in owner && owner.package.includes("-") ? [header(office), ownerLine(owner.package)] : [header(office)];
+  const head = owner.package.includes("-") ? [header(office), ownerLine(owner.package)] : [header(office)];
 
   mkdirSync(dir, { recursive: true });
 
@@ -332,26 +270,12 @@ export function removeTimers(office: Pick<Office, "name">, owner: TimerOwner): s
 }
 
 /**
- * Before container mode starts its own scheduler: stops and removes every generated unit of the
- * office but the kernel's own, whoever's it is. One that can't be stopped stops `office up`.
- */
-export function removePackageTimers(office: Pick<Office, "name">): string[] {
-  const files = packageUnits(office);
-
-  try {
-    return removeUnits(files);
-  } catch (error) {
-    throw new OfficeError(`couldn't stop the host timers ${files.join(", ")}, so the container's scheduler doesn't start beside them: ${error instanceof Error ? error.message : String(error)}`);
-  }
-}
-
-/**
  * The installed timers of `owner`, wanted or not, a service left without its timer too: each with
  * which files are there, what the timer file says and what systemd reports; a package's by its id.
  * A unit systemd loaded from another file is refused, as writing and removing refuse it.
  */
 export function timerStatus(office: Pick<Office, "name">, owner: TimerOwner): TimerState[] {
-  const start = "package" in owner ? ownerStart(office, owner) : prefix(office);
+  const start = ownerStart(office, owner);
   const files = ownedUnits(office, owner);
 
   for (const file of files) requireLocalUnit(file);
@@ -386,23 +310,15 @@ export function timerStatus(office: Pick<Office, "name">, owner: TimerOwner): Ti
   });
 }
 
-/** Container mode's weekly refresh of the opencode image, Sundays after the daily jobs. */
-export function refreshTimer(office: Pick<Office, "name">): UnitTimer {
-  return { unit: `${prefix(office)}refresh-image`, calendar: "Sun *-*-* 07:00:00 UTC", description: "office up --refresh", args: ["up", "--refresh"] };
-}
-
-export const refreshOwner: TimerOwner = { reserved: "refresh-image" };
-
 /** A package's timer as `host.timers.set` takes it. */
 const PackageTimers = Schema.Array(Schema.Struct({ id: Schema.String, calendar: Schema.String, run: Schema.Array(Schema.String).check(Schema.isMinLength(1)) }));
 
-/** `host.timers` for the package `name`: its own timers only. Setting them needs host mode. */
+/** `host.timers` for the package `name`: its own timers only. */
 export function hostTimers(office: Office, name: string) {
   const owner = { package: name };
 
   return {
     set(timers: readonly Timer[]): readonly string[] {
-      if (office.opencode.mode === "container") throw new OfficeError(`package ${name}: host timers can't be set in container mode`);
       // A package's code is plain JavaScript at run time, whatever its types said.
       const parsed = decode(PackageTimers, timers);
 

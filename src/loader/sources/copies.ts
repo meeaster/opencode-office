@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { redactUrl } from "../../../sdk/redact-url.ts";
 import { pulledFolder } from "../../bound-paths.ts";
 import { copyFromRepository } from "../../git.ts";
@@ -8,7 +8,7 @@ import { sha256 } from "../../lib/hash.ts";
 import type { Office, PackageEntry } from "../../office.ts";
 import { build, buildCommit } from "../../tool.ts";
 import { pulledDir, type ResolvedPackage } from "./selection.ts";
-import { describeRecord, embeddedPackage, fileHashes, localEdits, officeFile, officeText, type PackageRecord, readOnlyNote, readRecord, records, replaceFolder, sourceFile, writeJson } from "./records.ts";
+import { describeRecord, embeddedPackage, fileHashes, localEdits, type PackageRecord, readOnlyNote, readRecord, records, replaceFolder, sourceFile, writeJson } from "./records.ts";
 
 export { readRecord, sourceFile } from "./records.ts";
 
@@ -181,13 +181,3 @@ export function verifyCopy({ kind, entry, dir }: ResolvedPackage) {
   return record;
 }
 
-/** Writes a package's .office.json. Returns one line per change. */
-export function writeOfficeDeclaration(office: Office, installed: Pick<ResolvedPackage, "dir">): string[] {
-  const officePath = join(installed.dir, officeFile);
-  const declared = officeText(office);
-
-  if (existsSync(officePath) && readFileSync(officePath, "utf8") === declared) return [];
-  writeFileSync(officePath, declared);
-
-  return [`wrote ${relative(office.dir, officePath)} (opencode: ${office.opencode.mode})`];
-}

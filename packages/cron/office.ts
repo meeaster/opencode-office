@@ -1,10 +1,9 @@
 import { Package } from "@office/sdk";
 import type { CommandInputs, Lifecycle, Problem } from "@office/sdk/legacy";
-import { timerUnit } from "./effective.ts";
-import { crontab, effectiveJobs, type EffectiveJob } from "./effective.ts";
+import { effectiveJobs, type EffectiveJob, timerUnit } from "./effective.ts";
 import { cron } from "./handles.ts";
 import { type GivenSettings, jobName, jobNameLength, scriptPath } from "./rules.ts";
-import { catchUp, catchUpJob, runJob } from "./runner.ts";
+import { runJob } from "./runner.ts";
 import { scheduleCharacters } from "./schedule.ts";
 
 const schedule = { type: "string", pattern: scheduleCharacters } as const;
@@ -35,11 +34,9 @@ function current({ office, entries, settings }: Lifecycle<GivenSettings>): Effec
   return effectiveJobs(office, entries(cron.jobs), settings);
 }
 
-/** Refuses extra words, and outside the OpenCode container a command only it runs. */
-function requireArgs({ office, args }: CommandInputs<object>, words: number, usage: string, { container = false } = {}): void {
+/** Refuses extra words. */
+function requireArgs({ args }: CommandInputs<object>, words: number, usage: string): void {
   if (args.length !== words) throw new Error(`usage: office ${usage}`);
-
-  if (container && office.mode !== "container") throw new Error(`office ${usage.split(" ").slice(0, 2).join(" ")} runs only in the OpenCode container`);
 }
 
 export default Package.legacy({
@@ -66,34 +63,6 @@ export default Package.legacy({
         process.exitCode = await runJob(inputs.office, job);
       },
     },
-    "cron supercronic": {
-      summary: "In the OpenCode container: print the crontab of the jobs that apply, for Supercronic",
-      result(inputs) {
-        requireArgs(inputs, 0, "cron supercronic", { container: true });
-
-        return crontab(current(inputs));
-      },
-    },
-    "cron catch-up": {
-      summary: "In the OpenCode container: run each job that was due while it was stopped",
-      async run(inputs) {
-        requireArgs(inputs, 0, "cron catch-up", { container: true });
-        process.exitCode = await catchUp(inputs.office, current(inputs).map(job => job.id));
-      },
-    },
-    "cron catch-up-job": {
-      summary: "In the OpenCode container: run one job if it was due while it was stopped; cron catch-up starts it",
-      usage: "<office> <job-id>",
-      async run(inputs) {
-        requireArgs(inputs, 2, "cron catch-up-job <office> <job-id>");
-        const { office, args: [name, id] } = inputs;
-
-        // Started by catch-up from the office folder, for this office in its container; otherwise nothing.
-        if (office.dir !== process.cwd() || office.name !== name || office.mode !== "container") return;
-
-        await catchUpJob(office, current(inputs).find(job => job.id === id));
-      },
-    },
   },
   setup(ctx) {
     ctx.registry(cron.jobs);
@@ -103,9 +72,6 @@ export default Package.legacy({
   },
   check(inputs) {
     const { office, host } = inputs;
-
-    // In the container the office CLI checks the running scheduler.
-    if (office.mode === "container") return [];
     const wanted = new Map(current(inputs).map(job => [job.id, job]));
     const installed = new Map(host.timers.status().map(timer => [timer.id, timer]));
     const problems: Problem[] = [];
@@ -132,10 +98,7 @@ export default Package.legacy({
     return problems;
   },
   up(inputs) {
-    const { office, host } = inputs;
-
-    // The OpenCode container runs the jobs itself; office up removed the host's timers before starting it.
-    if (office.mode === "container") return [];
+    const { host } = inputs;
 
     return host.timers.set(current(inputs).map(job => ({ id: job.id, calendar: job.calendar, run: ["cron", "run", job.id] })));
   },

@@ -4,9 +4,9 @@ import type { Office } from "../../office.ts";
 import { compose } from "../compose.ts";
 import type { Report } from "./context.ts";
 
-/** The office's services that are running, whichever mode started them. */
+/** The office's services that are running. */
 export function servicesRunning(office: Office): string[] {
-  return compose(office, ["ps", "--status", "running", "--format", "{{.Service}}"], { capture: true, profiles: "container" }).split("\n").filter(Boolean);
+  return compose(office, ["ps", "--status", "running", "--format", "{{.Service}}"], { capture: true }).split("\n").filter(Boolean);
 }
 
 /**

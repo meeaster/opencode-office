@@ -3,15 +3,13 @@ import { join } from "node:path";
 
 import { describeIgnoredSkills, ignoredFolders, ignoredSkills } from "../../../packages/office/plugin/ignored-skills.ts";
 import { hookNote, hookState } from "../../features/machine/hook.ts";
-import { officePins, officeTool, type OfficeTool } from "../../features/tools/host-tools.ts";
+import { officeTool, type OfficeTool } from "../../features/tools/host-tools.ts";
 import { changes, describeMove, readApplied, toolsFor, wantedPins } from "../../features/tools/runtime-pins.ts";
-import { packagesFile } from "../../features/mise-integration/delivery.ts";
 import { describeOutside, type Loaded, type Provided, scanOutside, sessionPlaces, shadowing, withLoaded } from "../../features/opencode/outside.ts";
-import { ghConfigDir, ghLogin, githubHosts, gitHelper, isGhHelper, loginProblem, unshareable } from "../../github.ts";
+import { ghLogin, githubHosts, gitHelper, isGhHelper, loginProblem } from "../../github.ts";
 import { declaredAccess, type DeclaredAccess } from "../../loader/access.ts";
 import { type Office, OfficeError, type Repository } from "../../office.ts";
 import type { defaultPins } from "../../versions.ts";
-import { compose } from "../compose.ts";
 import type { Context, Report, RootAnswer } from "./context.ts";
 
 /** The versions office.yaml pins, whether office.lock matches, and what is pending. */
@@ -53,15 +51,15 @@ export async function accessChecks(office: Office, report: Report): Promise<Decl
 
 /**
  * The office's commit identity, and when office.yaml shares the host's gh login, whether it is
- * ready: on the host, and in a running opencode container. An office without it isn't failed.
+ * ready. An office without it isn't failed.
  */
-export function gitChecks(office: Office, report: Report, running: boolean, references: readonly Repository[], declared: readonly DeclaredAccess[]): void {
+export function gitChecks(office: Office, report: Report, references: readonly Repository[], declared: readonly DeclaredAccess[]): void {
   report(
     true,
     "git identity",
     office.git?.name === undefined
       ? "none in office.yaml: upgrade-tools commits as office cron, other commits use git's own config"
-      : `${office.git.name} <${office.git.email}>, the default for ${office.opencode.mode === "container" ? "the container's commits" : "the office's cron jobs (a host server's agents use the host's own git config)"}`,
+      : `${office.git.name} <${office.git.email}>, the default for the office's cron jobs (a host server's agents use the host's own git config)`,
   );
 
   const hook = hookNote(hookState(office));
@@ -91,37 +89,17 @@ export function gitChecks(office: Office, report: Report, running: boolean, refe
     return;
   }
 
-  const container = office.opencode.mode === "container";
   const hosts = githubHosts(office, references, declared);
 
   for (const host of hosts) {
     const login = ghLogin(gh, host);
-    const problem = login?.state !== "success" ? `${loginProblem(login)} (office setup guides the login; gh auth status --hostname ${host} shows more)` : container ? unshareable(login) : undefined;
+    const problem = login?.state !== "success" ? `${loginProblem(login)} (office setup guides the login; gh auth status --hostname ${host} shows more)` : undefined;
 
-    report(problem === undefined, `GitHub ${host}`, problem ?? `logged in as ${login?.account ?? "?"} with gh ${gh.version}${container ? `, shared read-only from ${ghConfigDir()}` : ""}`);
+    report(problem === undefined, `GitHub ${host}`, problem ?? `logged in as ${login?.account ?? "?"} with gh ${gh.version}`);
 
     const helper = gitHelper(host);
 
     report(isGhHelper(helper), `GitHub ${host}: host git`, isGhHelper(helper) ? `uses ${helper}` : `doesn't use gh (${helper ?? "no helper"}): run gh auth setup-git --hostname ${host}`);
-  }
-
-  if (!container) return;
-
-  const pin = officePins(office).gh;
-
-  report(pin !== undefined, "GitHub: container gh", pin === undefined ? `${packagesFile} doesn't hold the office package's gh, so the container can't use the login (office sync writes it)` : `gh ${pin} from ${packagesFile}, the office package's tools`);
-
-  if (!running) return;
-
-  for (const host of hosts) {
-    try {
-      // `gh auth status` reads the mounted login and asks the host's API; it never prints the token.
-      const helper = compose(office, ["exec", "-T", "opencode", "sh", "-c", `gh auth status --hostname "$1" >/dev/null 2>&1 && git config --get-urlmatch credential.helper "https://$1"`, "sh", host], { capture: true });
-
-      report(helper.endsWith("gh auth git-credential"), `GitHub ${host}: container`, `gh is logged in and git uses ${helper}`);
-    } catch {
-      report(false, `GitHub ${host}: container`, "gh isn't logged in there, or git doesn't use it; run office up, then office check");
-    }
   }
 }
 

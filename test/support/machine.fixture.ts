@@ -74,7 +74,7 @@ export function makeOffice(at: string, { name = "t", opencode = host, packages =
   write(join(at, "office.lock"), sharedToolsLock());
 }
 
-/** A host-mode office with an optional demo host block and no demo tools. */
+/** An office with an optional demo host block and no demo tools. */
 export function makeEnvironmentOffice(office: string, { firewall = true, path = [], tools = "" }: { firewall?: boolean; path?: string[]; tools?: string } = {}): void {
   write(join(office, "office.yaml"), `name: t\nopencode:\n  mode: host\n  url: http://127.0.0.1:49999\n${firewall ? tools : `tools:\n${tools.replace(/^tools:\n/, "")}  sfw: { enabled: false }\n`}packages:\n  - name: demo\n`);
   writePackage(join(office, "packages/demo/office.ts"), definitionText(JSON.stringify({ host: { path } })));

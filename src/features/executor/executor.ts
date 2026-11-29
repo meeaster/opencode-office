@@ -13,35 +13,22 @@ import { decode, openDecodeOptions } from "../../parse.ts";
 export type Connection = { url: string; token: string };
 
 /**
- * The token the runtime uses: EXECUTOR_TOKEN in the container, else the office's key from its
- * state. Undefined when neither has one, a blank one included, which is what "no Executor
- * configured" means.
+ * The office's key from its state. Undefined when there is none, a blank one included, which is
+ * what "no Executor configured" means.
  */
 function token(office: Office): string | undefined {
-  const found = process.env.EXECUTOR_TOKEN ?? readEnvFile(executorEnvFile(office)).EXECUTOR_TOKEN;
+  const found = readEnvFile(executorEnvFile(office)).EXECUTOR_TOKEN;
 
   return found?.trim() ? found : undefined;
 }
 
-/** Executor's address: OFFICE_EXECUTOR_URL in the container, else its published port. */
-function executorUrl(): string {
-  return process.env.OFFICE_EXECUTOR_URL ?? `http://localhost:${ports().executor}`;
-}
-
-/**
- * Executor's address and a token. In the container, OFFICE_EXECUTOR_URL and EXECUTOR_TOKEN are
- * set; on the host, Executor is on its published port and the token is the office's key, from its
- * state.
- */
+/** Executor's address, on its published port, and the office's key. */
 export function connection(office: Office): Connection {
   const found = token(office);
 
-  if (found === undefined) {
-    // In the container the token comes from the environment, which the state file feeds.
-    throw new OfficeError(`no Executor token: office setup saves the office's key in ${process.env.OFFICE_EXECUTOR_URL === undefined ? executorEnvFile(office) : "the office state's office-executor.env; then restart the container"}`);
-  }
+  if (found === undefined) throw new OfficeError(`no Executor token: office setup saves the office's key in ${executorEnvFile(office)}`);
 
-  return { url: executorUrl(), token: found };
+  return { url: `http://localhost:${ports().executor}`, token: found };
 }
 
 /** Calls Executor's HTTP API; the caller names the shape of the JSON it expects back. */
@@ -87,18 +74,18 @@ export function client({ url, token }: Connection): Call {
   };
 }
 
-/** The credential host of the OpenCode server as Executor reaches it, such as opencode:4096. */
+/** The credential host of the OpenCode server as Executor reaches it, such as host.docker.internal:4096. */
 function opencodeHost(office: Office): string {
   return new URL(office.opencode.containerUrl).host;
 }
 
 /**
- * The host an OpenCode account was connected for, from its label. Accounts keep the hosts they were
- * connected with and Executor's API doesn't show them, so the label records it; a label without one
- * predates host mode, when every account was the opencode container's.
+ * The host an OpenCode account was connected for, from its label; undefined for a label without
+ * one. Accounts keep the hosts they were connected with and Executor's API doesn't show them, so
+ * the label records it.
  */
-function accountHost(label: string): string {
-  return / at (\S+)\)$/.exec(label)?.[1] ?? "opencode:4096";
+function accountHost(label: string): string | undefined {
+  return / at (\S+)\)$/.exec(label)?.[1];
 }
 
 const AppList = Schema.Array(Schema.Struct({
@@ -178,7 +165,7 @@ export function executorAccess(office: Office, { readOnly = false } = {}): Execu
   const found = token(office);
 
   if (found === undefined) return;
-  const call = client({ url: executorUrl(), token: found });
+  const call = client({ url: `http://localhost:${ports().executor}`, token: found });
   const refuse = (what: string) => new OfficeError(`${what}: a package's check only reports; it can't change Executor`);
 
   return {
@@ -187,7 +174,7 @@ export function executorAccess(office: Office, { readOnly = false } = {}): Execu
 
       return call<Result>(method, path, body, options);
     },
-    opencode: { url: office.opencode.containerUrl, directory: office.opencode.directory, mode: office.opencode.mode },
+    opencode: { url: office.opencode.containerUrl, directory: office.opencode.directory },
     linkOpenCode: (slug: string) => readOnly ? Promise.reject(refuse(`linking ${slug} to OpenCode`)) : linkOpenCode(office, call, slug),
   };
 }

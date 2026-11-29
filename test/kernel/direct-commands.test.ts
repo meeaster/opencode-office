@@ -21,7 +21,7 @@ let dir: string;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "office-commands-"));
-  writeFileSync(join(dir, "office.yaml"), "name: paper\n");
+  writeFileSync(join(dir, "office.yaml"), "name: paper\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
 });
 
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
@@ -40,7 +40,7 @@ function local(name: string, definition: string, settings: ResolvedPackage["entr
 
 /** A synced office (its required built-ins as fixtures) selecting `entries`, each a package with its definition body and settings. */
 function office(packages: Record<string, { body: string; prelude?: string; settings?: string }>) {
-  write(join(dir, "office.yaml"), `name: paper\npackages:\n${Object.entries(packages).map(([name, { settings }]) => `  - name: ${name}\n${settings ? `    settings: ${settings}\n` : ""}`).join("")}`);
+  write(join(dir, "office.yaml"), `name: paper\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n${Object.entries(packages).map(([name, { settings }]) => `  - name: ${name}\n${settings ? `    settings: ${settings}\n` : ""}`).join("")}`);
   recordRequiredBuiltins(dir);
 
   for (const [name, { body, prelude }] of Object.entries(packages)) writePackage(join(dir, "packages", name, "office.ts"), definitionText(body, prelude));

@@ -11,9 +11,9 @@ import { ageFor, setVersions } from "../../../src/commands/upgrade.ts";
 import { loadOffice } from "../../../src/office.ts";
 import { toolPath } from "../../../src/tool.ts";
 
-/** The runtimes' versions an office.yaml asks for, read back through the schema. */
+/** The runtimes' versions an office.yaml asks for, read back through the schema (with a server, which these texts leave out). */
 function versionsOf(text: string) {
-  const result = decode(OfficeConfig, parse(text));
+  const result = decode(OfficeConfig, { opencode: { mode: "host", url: "http://127.0.0.1:49374" }, ...parse(text) });
 
   if (!result.ok) throw new Error(result.errors.join("\n"));
 
@@ -78,13 +78,13 @@ test("a tools block the writer can't edit safely is left for the user", () => {
   expect(() => setVersions("name: t\ntools: { opencode: 2.3.2 }\n", [{ tool: "sfw", to: "1.17.0" }])).toThrow("set tools.sfw to 1.17.0 in office.yaml by hand");
 });
 
-test("batch lookup honors the age, leaves ranges and failed installs alone, and upgrades a shadowed machine pin", () => {
+test("batch lookup honors the age and leaves ranges and failed installs alone; machine.toml waits until the packages load", () => {
   const dir = mkdtempSync(join(tmpdir(), "office-upgrade-"));
   const project = '[tools]\nnode = "20"\njq = "1.7.1" # required\ngh = "2.75.0"\n';
   const machine = '[tools]\nnode = "18.0.0"\n';
 
   try {
-    writeFileSync(join(dir, "office.yaml"), "name: test\nminimum_release_age: 5d\n");
+    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nminimum_release_age: 5d\n");
     writeFileSync(join(dir, "mise.toml"), project);
     writeFileSync(join(dir, "machine.toml"), machine);
     writeFileSync(join(dir, "mise"), `#!/bin/sh
@@ -108,12 +108,12 @@ esac
 
     expect(result.exitCode).toBe(1);
     expect(result.stdout.toString()).toContain("gh 2.75.0 → 2.80.0: install failed");
+    expect(result.stdout.toString()).toContain("so their shared tools aren't bumped and machine.toml is left as it is");
     expect(readFileSync(join(dir, "batches"), "utf8").trim().split("\n")).toEqual([
       "5d outdated --bump --json -- node@20 jq@1.7.1 gh@2.75.0",
-      "5d outdated --bump --json -- node@18.0.0",
     ]);
     expect(readFileSync(join(dir, "mise.toml"), "utf8")).toBe(project.replace("1.7.1", "1.8.0"));
-    expect(readFileSync(join(dir, "machine.toml"), "utf8")).toBe(machine.replace("18.0.0", "24.0.0"));
+    expect(readFileSync(join(dir, "machine.toml"), "utf8")).toBe(machine);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -123,11 +123,11 @@ test("upgrade-tools waits a runtime's own age, else the office's, and the office
   const dir = mkdtempSync(join(tmpdir(), "office-upgrade-ages-"));
 
   try {
-    writeFileSync(join(dir, "office.yaml"), "name: ages\n");
+    writeFileSync(join(dir, "office.yaml"), "name: ages\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
     expect(ageFor(loadOffice(dir))).toBe("3d");
     expect(ageFor(loadOffice(dir), "sfw")).toBe("3d");
 
-    writeFileSync(join(dir, "office.yaml"), "name: ages\nminimum_release_age: 1d\ntools:\n  opencode: { version: 2.3.2, minimum_release_age: 0d }\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n  claude: 2.1.327\n");
+    writeFileSync(join(dir, "office.yaml"), "name: ages\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nminimum_release_age: 1d\ntools:\n  opencode: { version: 2.3.2, minimum_release_age: 0d }\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n  claude: 2.1.327\n");
 
     const office = loadOffice(dir);
 

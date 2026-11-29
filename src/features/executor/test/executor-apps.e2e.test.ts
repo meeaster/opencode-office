@@ -18,9 +18,10 @@ beforeAll(() => { executor = fakeExecutor(); });
 
 afterAll(() => executor.stop());
 
-/** The office's CLI, run while this process serves the stand-in Executor. */
+/** The office's CLI, with the office's key, run while this process serves the stand-in Executor. */
 async function cli(f: DefinitionFixture, status: number, ...args: string[]) {
-  const env = { ...f.env, OFFICE_EXECUTOR_URL: executor.url, EXECUTOR_TOKEN: "fixture", XDG_CACHE_HOME: join(f.home, "cache") };
+  write(join(f.dir, "state/office-executor.env"), "EXECUTOR_TOKEN=fixture\n");
+  const env = { ...f.env, EXECUTOR_PORT: new URL(executor.url).port, XDG_CACHE_HOME: join(f.home, "cache") };
   const child = Bun.spawn([exe, "--office", f.dir, ...args], { cwd: f.dir, env, stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, code] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
 
@@ -137,6 +138,7 @@ test("up reconciles without a write or a type-check when nothing changed; withou
   expect(executor.writes().length).toBe(writes);
 
   // Without the token, up fails naming what is missing.
+  rmSync(join(f.dir, "state/office-executor.env"));
   const child = Bun.spawnSync([exe, "--office", f.dir, "up"], { cwd: f.dir, env: f.env });
 
   expect(child.exitCode).toBe(1);

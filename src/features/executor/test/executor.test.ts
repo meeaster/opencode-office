@@ -16,6 +16,7 @@ type Seen = { method: string; path: string; authorization: string | null; body: 
 let dir: string;
 let seen: Seen[];
 let server: ReturnType<typeof Bun.serve>;
+let port: string | undefined;
 /** Where /moved and the connection submit redirect to, when set. */
 let redirectTo: string | undefined;
 let links: Record<string, { requirement: string; account: { id: string; label: string } }[]>;
@@ -26,7 +27,7 @@ const apps = [
   { id: "app_c", slug: "plain", requirements: null },
 ];
 
-const link = (id: string, host = "opencode:4096") => [{ requirement: "opencode", account: { id, label: `OpenCode (proof office at ${host})` } }];
+const link = (id: string, host = "host.docker.internal:4096") => [{ requirement: "opencode", account: { id, label: `OpenCode (proof office at ${host})` } }];
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "office-executor-"));
@@ -75,13 +76,15 @@ beforeEach(() => {
     },
   });
 
-  process.env.OFFICE_EXECUTOR_URL = server.url.origin;
-  writeFileSync(join(dir, "office.yaml"), "name: proof\nstate: ./custom-state\n");
+  port = process.env.EXECUTOR_PORT;
+  process.env.EXECUTOR_PORT = String(server.port);
+  writeFileSync(join(dir, "office.yaml"), "name: proof\nopencode: { mode: host, url: http://127.0.0.1:4096 }\nstate: ./custom-state\n");
 });
 
 afterEach(() => {
   server.stop(true);
-  delete process.env.OFFICE_EXECUTOR_URL;
+  if (port === undefined) delete process.env.EXECUTOR_PORT;
+  else process.env.EXECUTOR_PORT = port;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -160,9 +163,9 @@ test("linking reuses another app's account for the host, connects one only when 
   expect(await executor?.linkOpenCode("plain")).toEqual({ outcome: "not-required" });
 
   // An account for another host doesn't count.
-  links.app_b = link("acct_old", "host.docker.internal:4096");
+  links.app_b = link("acct_old", "127.0.0.1:4096");
   expect(await executor?.linkOpenCode("assistant")).toEqual({ outcome: "connected", account: "acct_new" });
-  expect(seen.find(each => each.path.endsWith("/submit"))?.body).toContain('"label":"OpenCode (proof office at opencode:4096)"');
+  expect(seen.find(each => each.path.endsWith("/submit"))?.body).toContain('"label":"OpenCode (proof office at host.docker.internal:4096)"');
   links.app_a = link("acct_new");
 
   expect(await executor?.linkOpenCode("builder")).toEqual({ outcome: "linked", account: "acct_new" });

@@ -4,12 +4,10 @@ import { executorImage, toolsFor } from "../../features/tools/runtime-pins.ts";
 import { ports } from "../../lib/ports.ts";
 import { executorEnvFile, type Office, readEnvFile } from "../../office.ts";
 import type { Stage } from "../../report/index.ts";
-import { version } from "../../tool.ts";
-import { compose, officeImage, runningPins } from "../compose.ts";
+import { compose, runningPins } from "../compose.ts";
 import { keyOrganization } from "../executor.ts";
 import type { Context, Report, RootAnswer } from "./context.ts";
 import { accessChecks, gitChecks } from "./repository.ts";
-import { scheduling } from "./schedule.ts";
 import { getJson, rootSession, settle } from "./server.ts";
 import { servicesRunning } from "./services.ts";
 
@@ -20,18 +18,15 @@ export async function runtime(office: Office, report: Report, run: Context, stag
   // Only a shared gh login has hosts to check, the ones packages' declared repositories are on included.
   const declared = office.git?.credentials === "gh" ? await accessChecks(office, report) : [];
 
-  if (!running.includes("opencode") && !running.includes("executor")) {
+  if (!running.includes("executor")) {
     report(true, "containers", `not running (start them with office up)`);
-    gitChecks(office, report, false, run.references, declared);
+    gitChecks(office, report, run.references, declared);
 
     return undefined;
   }
 
-  report(office.opencode.mode === "container" || !running.includes("opencode"), "containers", `running: ${running.join(", ")}${office.opencode.mode === "host" ? ` (OpenCode on the host at ${office.opencode.url})` : ""}`);
-  gitChecks(office, report, office.opencode.mode === "container" && running.includes("opencode"), run.references, declared);
-
-  if (office.opencode.mode === "container" && running.includes("opencode")) officeVersions(office, report);
-
+  report(true, "containers", `running: ${running.join(", ")} (OpenCode on the host at ${office.opencode.url})`);
+  gitChecks(office, report, run.references, declared);
   runningImages(office, report);
 
   const port = ports();
@@ -47,14 +42,11 @@ export async function runtime(office: Office, report: Report, run: Context, stag
 
   const password = readEnvFile(join(office.state, "secrets.env")).OPENCODE_PASSWORD;
   const auth = { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}` };
-  const opencode = office.opencode.url ?? `http://127.0.0.1:${port.opencode}`;
+  const opencode = office.opencode.url;
   const hasToken = readEnvFile(executorEnvFile(office)).EXECUTOR_TOKEN !== undefined;
   const root = await rootSession(office, report, run, { auth, opencode, hasToken }, stage);
 
-  await opencodeVersion(office, report, auth, opencode);
-
-  stage?.detail("services and timers");
-  scheduling(office, report, running, run);
+  await opencodeVersion(report, auth, opencode);
 
   return root;
 }
@@ -64,13 +56,13 @@ function runningImages(office: Office, report: Report): void {
   const pins = runningPins(office);
 
   const images = new Map(
-    compose(office, ["ps", "--status", "running", "--format", "{{.Service}}\t{{.Image}}"], { capture: true, profiles: "container" })
+    compose(office, ["ps", "--status", "running", "--format", "{{.Service}}\t{{.Image}}"], { capture: true })
       .split("\n")
       .filter(Boolean)
       .map((line) => [line.slice(0, line.indexOf("\t")), line.slice(line.indexOf("\t") + 1)]),
   );
 
-  const expected = new Map([["executor", executorImage(pins.executor)], ...(office.opencode.mode === "container" ? [["opencode", officeImage(office, pins)] as const] : [])]);
+  const expected = new Map([["executor", executorImage(pins.executor)]]);
   const behind = [...expected].filter(([service, image]) => images.has(service) && images.get(service) !== image);
 
   report(
@@ -78,22 +70,6 @@ function runningImages(office: Office, report: Report): void {
     "running versions",
     behind.length === 0 ? `the containers run the applied versions (${toolsFor(office).map((tool) => `${tool} ${pins[tool].version}`).join(", ")})` : `${behind.map(([service, image]) => (images.get(service)?.startsWith("sha256:") ? `${service} runs an older build of ${image}` : `${service} runs ${images.get(service)}, not ${image}`)).join("; ")}; run office up`,
   );
-}
-
-/** The container's `office` must be the host's, or the image predates the host's executable. */
-function officeVersions(office: Office, report: Report): void {
-  const host = version();
-  let container;
-
-  try {
-    container = compose(office, ["exec", "-T", "opencode", "office", "--version"], { capture: true });
-  } catch (error) {
-    report(false, "office versions", `couldn't run office --version in the opencode container: ${error instanceof Error ? error.message.trim() : String(error)}`);
-
-    return;
-  }
-
-  report(container === host, "office versions", container === host ? `host and container run ${host}` : `host runs ${host}, the container ${container} (rebuild the image with office up)`);
 }
 
 /** Whether Executor accepts the office's key, which OpenCode and the office's services use. */
@@ -107,8 +83,8 @@ async function executorKey(office: Office, report: Report): Promise<void> {
   }
 }
 
-/** Reports the OpenCode server's version and checks it against the applied pin in container mode. */
-async function opencodeVersion(office: Office, report: Report, auth: Record<string, string>, url: string): Promise<void> {
+/** Reports the OpenCode server's version. */
+async function opencodeVersion(report: Report, auth: Record<string, string>, url: string): Promise<void> {
   let info;
 
   try {
@@ -119,13 +95,5 @@ async function opencodeVersion(office: Office, report: Report, auth: Record<stri
     return;
   }
 
-  if (office.opencode.mode === "host") {
-    report(true, "OpenCode version", `the host's server runs ${info.version} (not pinned by office)`);
-
-    return;
-  }
-
-  const applied = runningPins(office).opencode.version;
-
-  report(info.version === applied, "OpenCode version", info.version === applied ? `${info.version}` : `the server runs ${info.version}, not the applied ${applied}; run office up`);
+  report(true, "OpenCode version", `the host's server runs ${info.version} (not pinned by office)`);
 }

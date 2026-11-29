@@ -21,7 +21,7 @@ type Source = {
   prereleases: boolean;
   /** The release file the image downloads, whose digest GitHub reports; Executor is an image instead. */
   asset: ((version: string) => string) | undefined;
-  /** For a tool a host-mode office also installs on its machine, each platform's release file. */
+  /** For a tool the office also installs on its machine, each platform's release file. */
   platforms: Record<HostPlatform, string> | undefined;
 };
 

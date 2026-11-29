@@ -69,7 +69,7 @@ function entriesOf(offered: Offered[] = []): Entries {
   return registry => readEntries(rows, registry);
 }
 
-const office_ = () => ({ dir: office, name: "test", mode: "container" as const, launcher: "office" });
+const office_ = () => ({ dir: office, name: "test", mode: "host" as const, launcher: "office" });
 
 type ExclusionChange = { add?: readonly string[]; remove?: readonly string[] };
 

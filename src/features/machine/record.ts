@@ -144,7 +144,7 @@ export function claim(office: Office): Claim {
 
 /** Why another office's machine refuses this one, for messages. */
 export function ownedElsewhere(record: MachineRecord): string {
-  return `this machine is managed by office ${record.office.name} in ${record.office.dir} (${machineRecordPath()}), and a machine has one host-mode office; switch one of them to opencode: container, or run office sync --release-machine in that one`;
+  return `this machine is managed by office ${record.office.name} in ${record.office.dir} (${machineRecordPath()}), and a machine has one managing office; run office sync --release-machine in that one`;
 }
 
 /** The command that gives consent, for messages. */

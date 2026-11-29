@@ -15,7 +15,6 @@ import { updateAgentClis } from "./commands/agent-cli-update.ts";
 import { check } from "./commands/check/run.ts";
 import { down, releaseMachine, up } from "./commands/compose.ts";
 import { contextReport } from "./commands/context.ts";
-import { containerEnvText } from "./commands/env.ts";
 import { credentials } from "./commands/executor.ts";
 import { guiDev } from "./commands/gui.ts";
 import { init, nextSteps } from "./commands/init.ts";
@@ -24,7 +23,6 @@ import { pin } from "./commands/pin.ts";
 import { updatePackages } from "./commands/pins.ts";
 import { finishSetup, setup } from "./commands/setup.ts";
 import { sessionInstructions } from "./commands/session-instructions.ts";
-import { runInContainer } from "./commands/shell.ts";
 import { summarize, sync } from "./commands/sync.ts";
 import { update } from "./commands/update.ts";
 import { upgradeTools } from "./commands/upgrade.ts";
@@ -48,7 +46,6 @@ import { decrypt } from "./features/secrets/secrets.ts";
 import { onTerminal, reported, type Reporter, type Stage } from "./report/index.ts";
 import { decode } from "./parse.ts";
 import { Age } from "./schema.ts";
-import { writeContainerWrappers } from "./features/tools/sfw.ts";
 import { version } from "./tool.ts";
 import { canonicalJson, readAppliedSettings } from "../sdk/applied-settings.ts";
 
@@ -60,7 +57,7 @@ const usage = `usage: office <command> [--office <dir>]
                                --install-deps authorizes host mise/SOPS/age (and gh) installs and
                                updates, using exact stable releases at least 3d old. office.yaml's
                                git block declares the commit identity and GitHub (credentials: gh).
-                               --manage-machine lets a host-mode office link machine.toml and its
+                               --manage-machine lets the office link machine.toml and its
                                packages' tools into mise's global conf.d, as interactive setup asks;
                                it never covers the system packages the office declares, which setup
                                installs through mise only on a yes in a terminal
@@ -75,7 +72,7 @@ const usage = `usage: office <command> [--office <dir>]
   sync [--packages | --references | --release-machine]
                                clone and update references, install, restore and apply packages
                                (their sync functions, such as the skills package's deliveries, and
-                               full-sync work, such as the repos package's checkouts), link a host-mode office's tools into mise's global conf.d,
+                               full-sync work, such as the repos package's checkouts), link the office's tools into mise's global conf.d,
                                deliver package plugins and install panels on the desktop app's
                                machine. --release-machine only removes every file the office
                                wrote on this machine, and its consent.
@@ -104,17 +101,11 @@ const usage = `usage: office <command> [--office <dir>]
   context --model <provider/model#variant>
                                measure the tokens the office adds to the first request of a
                                session in the current folder, against an empty folder, on the
-                               running host-mode OpenCode server. Repeat --model to compare models
-  up [--upgrade] [--refresh] | down
-                               start or stop this office's containers. up runs the versions it
-                               last applied; --upgrade applies office.yaml's newer ones;
-                               --refresh rebuilds the opencode image with current Debian
-                               packages, which a weekly timer runs in container mode.
+                               running OpenCode server. Repeat --model to compare models
+  up [--upgrade] | down        start or stop this office's containers. up runs the versions it
+                               last applied; --upgrade applies office.yaml's newer ones.
                                With managed host OpenCode, up starts it, --upgrade queues a
                                restart or takeover, and down stops it
-  shell                        open a shell in the running opencode container, in the folder
-                               matching this one
-  exec -- <command...>         run one command there the same way, with its stdin and exit status
   pin                          write office.lock's runtime pins for the versions office.yaml pins
   pair [--origin <url>]        print a one-time link that connects the OpenCode app or a browser
   gui dev <package>            install a local package's panel on the desktop app's machine each
@@ -125,9 +116,9 @@ const usage = `usage: office <command> [--office <dir>]
   tools postinstall [<package>] [--force]
                                run pending host tool postinstall scripts; --force reruns them
   upgrade-tools [--commit] [--apply]
-                               bump exact pins in mise.toml files, machine.toml,
-                               machine.packages.toml and office.yaml's tools to releases at
-                               least minimum_release_age old (or a runtime's own).
+                               bump exact pins in mise.toml files, machine.toml and
+                               office.yaml's tools to releases at least
+                               minimum_release_age old (or a runtime's own).
                                --commit commits the changes; --apply runs up --upgrade, even when the pins
                                were already current
   update [--check] [--minimum-release-age <age> | --version <release>]
@@ -135,13 +126,9 @@ const usage = `usage: office <command> [--office <dir>]
                                (minimum age: 0d by default), or exactly <release>; --check only reports.
                                Offices pick it up with office sync and office up; it never
                                changes office.yaml's tools
-  env --container              print the opencode container's environment file: the Socket
-                                Firewall wrappers on PATH and package managers' and mise's release ages
   env host-service <name> --office <absolute-dir>
                                unit startup: print the recorded installer's verified environment,
                                or nothing if it does not own the machine
-  sfw-wrappers                 the image's build: write the Socket Firewall wrappers into
-                               /usr/local/lib/office/sfw
 
   --version                    print the version and the commit this office was built from
   --verbose                    show all check results in a terminal; with plain progress, show
@@ -245,8 +232,6 @@ function commandArgs(args: string[]) {
       force: { type: "boolean" },
       apply: { type: "boolean" },
       commit: { type: "boolean" },
-      refresh: { type: "boolean" },
-      container: { type: "boolean" },
       origin: { type: "string" },
       version: { type: "boolean" },
       verbose: { type: "boolean" },
@@ -267,11 +252,11 @@ const unknownCommand = Effect.fnUntraced(function* (dir: string | undefined, wor
   yield* exitStatus(2);
 });
 
-/** What progress commands show first: the office, its mode and its folder. */
+/** What progress commands show first: the office and its folder. */
 function officeContext(office: Office, home: string): string {
   const dir = office.dir === home || office.dir.startsWith(`${home}/`) ? `~${office.dir.slice(home.length)}` : office.dir;
 
-  return `office ${office.name} · ${office.opencode.mode} mode · ${dir}`;
+  return `office ${office.name} · ${dir}`;
 }
 
 /**
@@ -353,20 +338,6 @@ const packageShutdown = Effect.fnUntraced(function* (office: Office) {
   }
 
   return started.value === 0;
-});
-
-/**
- * The office the container runs, for its environment file. At image build there is none, and an
- * office.yaml that doesn't read must not keep the container from starting, so both get the defaults.
- */
-const containerOffice = Effect.fnUntraced(function* (flags: { office?: string }) {
-  const read = yield* Effect.exit(officeAt(flags));
-
-  if (Exit.isSuccess(read)) return read.value;
-
-  if (flags.office !== undefined) yield* Console.error(`office: ${messageOf(Cause.squash(read.cause))}; the container's environment takes the defaults, with the Socket Firewall on`);
-
-  return undefined;
 });
 
 /** The worker flags a reader or evaluator process starts with; undefined when this process is the first. */
@@ -487,7 +458,7 @@ const main = Effect.gen(function* () {
     const shutdown = command === "down" && !flags.help;
 
     // Help and bare `office` list package commands, so they load packages in the reader too.
-    if (dir && !shutdown && (flags.help || command === undefined || !["sync", "refresh", "packages", "sfw-wrappers", "env"].includes(command))) {
+    if (dir && !shutdown && (flags.help || command === undefined || !["sync", "refresh", "packages", "env"].includes(command))) {
       const found = dir;
       const status = yield* plainPromise(() => runReader(found, args));
 
@@ -640,7 +611,7 @@ const officeCommand = Effect.fnUntraced(function* (command: string, rest: string
         const stage = reporter.stage("Services", { key: "services" });
         const updated = command === "up" ? office : yield* officeAt(flags);
 
-        stage.done(yield* plainPromise(() => up(updated, { upgrade: command === "upgrade-tools" || flags.upgrade === true, refresh: command === "up" && flags.refresh === true })));
+        stage.done(yield* plainPromise(() => up(updated, { upgrade: command === "upgrade-tools" || flags.upgrade === true })));
       }
 
       reporter.finish([]);
@@ -650,18 +621,6 @@ const officeCommand = Effect.fnUntraced(function* (command: string, rest: string
     const options = { ownerEmail: flags["owner-email"], generateAgeKey: flags["generate-age-key"] === true, installDeps: flags["install-deps"] === true, manageMachine: flags["manage-machine"] === true, verbose: flags.verbose === true };
 
     yield* withReporter("setup", office, reporter => plainPromise(() => setup(office, options, reporter)), { verbose: flags.verbose === true });
-  } else if (command === "shell") {
-    if (rest.length > 0) return yield* new OfficeError("usage: office shell (to run a command: office exec -- <command...>)");
-
-    const office = yield* officeAt(flags);
-
-    yield* exitStatus(yield* plain(() => runInContainer(office, undefined)));
-  } else if (command === "exec") {
-    if (rest.length === 0) return yield* new OfficeError("usage: office exec -- <command...>");
-
-    const office = yield* officeAt(flags);
-
-    yield* exitStatus(yield* plain(() => runInContainer(office, rest)));
   } else if (command === "executor" && rest[0] === "credentials") {
     const office = yield* officeAt(flags);
 
@@ -683,7 +642,6 @@ const officeCommand = Effect.fnUntraced(function* (command: string, rest: string
     if (rest.length > 2) return yield* new OfficeError("usage: office tools postinstall [<package>] [--force]");
     const office = yield* officeAt(flags);
 
-    if (office.opencode.mode !== "host") return yield* new OfficeError("tool postinstall scripts do not run in container mode");
     const gathered = yield* plainPromise(() => gatherPackages(office));
 
     if (!gathered.complete) return yield* new OfficeError(`packages didn't load, so no postinstall ran: ${problemLines(gathered.problems).join("; ") || `not loaded: ${[...gathered.unread].join(", ")}`}; fix them and run office sync`);
@@ -721,10 +679,6 @@ const officeCommand = Effect.fnUntraced(function* (command: string, rest: string
     const office = yield* officeAt(flags);
 
     yield* exitStatus(yield* plainPromise(() => updateAgentClis(office)));
-  } else if (command === "env" && flags.container === true) {
-    const office = yield* containerOffice(flags);
-
-    yield* write(yield* plain(() => containerEnvText(office)));
   } else if (command === "env" && rest[0] === "host-service") {
     const name = rest[1];
     const { office } = flags;
@@ -734,8 +688,6 @@ const officeCommand = Effect.fnUntraced(function* (command: string, rest: string
     }
 
     yield* write(yield* plain(() => serviceEnvironment({ name, dir: office })));
-  } else if (command === "sfw-wrappers") {
-    for (const path of yield* plain(writeContainerWrappers)) yield* Console.log(`office: wrote ${path}`);
   } else if (command === "gui" && rest[0] === "dev") {
     const name = rest[1];
 

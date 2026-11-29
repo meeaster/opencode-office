@@ -75,9 +75,9 @@ test("sync records office.yaml's references, then the packages' in the order the
   for (const name of ["zulu", "alpha"]) referencing(office, name, `https://example.com/${name}.git`);
 
   // From source, a local package resolves its @office imports through the published set's editor link.
-  writeFileSync(join(office, "office.yaml"), "name: t\n");
+  writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   await sync(loadOffice(office), { scope: "packages" });
-  writeFileSync(join(office, "office.yaml"), "name: t\nreferences: [{name: own, url: https://example.com/own.git}]\npackages:\n  - name: zulu\n  - name: alpha\n");
+  writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences: [{name: own, url: https://example.com/own.git}]\npackages:\n  - name: zulu\n  - name: alpha\n");
   expect((await sync(loadOffice(office), { scope: "packages" })).filter(line => line.startsWith("FAILED"))).toEqual([]);
 
   const order = ["own", "zulu-docs", "alpha-docs"];
@@ -89,7 +89,7 @@ test("sync records office.yaml's references, then the packages' in the order the
 test("before the first sync, the guidance and the GitHub planner's sources take office.yaml's own references", () => {
   const office = join(dir, "office");
   mkdirSync(office);
-  writeFileSync(join(office, "office.yaml"), "name: t\nreferences: [{name: docs, url: https://github.com/example/docs.git}]\n");
+  writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences: [{name: docs, url: https://github.com/example/docs.git}]\n");
   const read = appliedReferences(office, loadOffice(office));
 
   if (!read.ok) throw new Error(read.errors.join("; "));

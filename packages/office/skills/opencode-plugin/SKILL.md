@@ -22,7 +22,7 @@ When the docs run out, read the OpenCode source ([anomalyco/opencode](https://gi
 
 - **Loading.** `office sync` delivers the registered server directory as `.opencode/plugins/<name>`: a copy for a built-in or Git package, a link for a local package. OpenCode loads it in every location below the office. Entries come from `package.json` exports or conventional `server` and `index` files. OpenCode reloads changed entrypoints and their relative imports in a running server; sync leaves unchanged files untouched.
 - **Imports.** Keep relative imports inside the registered directory. Use Node's and Bun's built-ins and OpenCode's `@opencode/plugin` and `effect`, or ship a bundle for other runtime dependencies.
-- **Package assets and settings.** Find the office with `officeRootOf(dirname(fileURLToPath(import.meta.url)))` from `@office/sdk/applied-settings` (bundle it into the plugin). Read assets from `.office/packages/<name>/` for a managed package or `packages/<name>/` for a local package. Use `readPackageMode(packageDir)` for the declared OpenCode mode, `readAppliedSettings(office, name)` on demand or `watchAppliedSettings` to reload when sync applies new settings.
+- **Package assets and settings.** Find the office with `officeRootOf(dirname(fileURLToPath(import.meta.url)))` from `@office/sdk/applied-settings` (bundle it into the plugin). Read assets from `.office/packages/<name>/` for a managed package or `packages/<name>/` for a local package. Use `readAppliedSettings(office, name)` on demand or `watchAppliedSettings` to reload when sync applies new settings.
 - **What it registers**, each from `setup(ctx)`:
   - skills: `ctx.skill.transform((editor) => editor.add({ id, name, description, path, content }))`, with `path` the absolute `SKILL.md` so its references resolve;
   - MCP servers: `ctx.mcp.transform((editor) => editor.set(name, config))`;
@@ -48,7 +48,7 @@ When the docs run out, read the OpenCode source ([anomalyco/opencode](https://gi
 A plugin is done when a fresh server lists it active and what it registers works when used. A panel is done when it has been seen rendering, with data from its RPC, and a rebuild changes what is seen. Typechecks, a build and a listing prove none of that.
 
 1. **Server part.** `office check` shows, per folder, the package's plugin active and its skills. Use what it registers: load the skill, run the command, call the RPC from the panel.
-2. **Panel, every change.** Run the headless Linux desktop app, isolated under `/tmp`, from WSL or inside the office container: [references/headless-desktop.md](references/headless-desktop.md). It needs `agent-browser` on PATH (`command -v agent-browser`), which the office's `browser` package provides. Without it, stop at the sidecar's listing and report: "agent-browser isn't on PATH, so the panel wasn't seen rendering; the office needs the browser package (`- name: browser` under `packages:`, then `office sync` and `mise install`)"; leave adding it to the user.
+2. **Panel, every change.** Run the headless Linux desktop app, isolated under `/tmp`, from WSL or inside a container: [references/headless-desktop.md](references/headless-desktop.md). It needs `agent-browser` on PATH (`command -v agent-browser`), which the office's `browser` package provides. Without it, stop at the sidecar's listing and report: "agent-browser isn't on PATH, so the panel wasn't seen rendering; the office needs the browser package (`- name: browser` under `packages:`, then `office sync` and `mise install`)"; leave adding it to the user.
 3. **Panel, before calling it done for a Windows user.** Check the installed copy in their Windows app: [references/windows-desktop.md](references/windows-desktop.md).
 
 Report which checks ran and name the gap each leaves:
@@ -57,7 +57,7 @@ Report which checks ran and name the gap each leaves:
 |---|---|---|
 | `office check`, a fresh server's `/api/plugin` | The plugin loads and registers its skills and servers | Anything the panel does |
 | A sidecar's `/api/plugin` lists `office-<name>` with `gui` | That machine's app found the bundle | That it evaluates and renders |
-| Headless Linux app, rendered and reloaded | The bundle renders in the Linux app at the pinned version, its RPC answers from a sidecar of that version, a rebuild reloads it | The user's Windows app and its version, the copy `office sync` installed there, the user's own server (another OpenCode version in host mode, the container's environment), their real data |
+| Headless Linux app, rendered and reloaded | The bundle renders in the Linux app at the pinned version, its RPC answers from a sidecar of that version, a rebuild reloads it | The user's Windows app and its version, the copy `office sync` installed there, the user's own server (another OpenCode version, its environment), their real data |
 | Windows app over CDP | The user's actual setup | Nothing further for that machine |
 
 A Linux run is never a Windows result: when the Windows check didn't run, say so and why.

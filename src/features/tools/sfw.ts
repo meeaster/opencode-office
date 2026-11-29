@@ -4,9 +4,6 @@
 // each running `sfw <tool>`, and a `mise` wrapper that routes mise's installs through it. Package
 // managers and mise also wait the office's minimum release age (`minimum_release_age`)
 // before they take a new release, whether or not the firewall is on.
-//
-// The wrappers and release ages are shared by the container image and the host machine plan.
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { machineDir } from "../machine/paths.ts";
@@ -71,7 +68,7 @@ export function shellQuote(value: string): string {
 
 /** The first line of every file the office writes for sfw and the environment, after a script's `#!` line. */
 export function marker(what: string): string {
-  return `# office: ${what}. Written by office; don't edit it, office sync or the image rewrites it.`;
+  return `# office: ${what}. Written by office; don't edit it, office sync rewrites it.`;
 }
 
 // Removes every `$1` from PATH, in POSIX sh with no subprocess, leaving the rest in order.
@@ -86,7 +83,7 @@ export const dropFromPath = (variable: string, entry: string) => [
   `${variable}=\${${variable}#:}`,
 ];
 
-/** Refuses to run a download without sfw, rather than run it unchecked: a host-mode office's sfw comes with `office up`. */
+/** Refuses to run a download without sfw, rather than run it unchecked: the office's sfw comes with `office up`. */
 function missingSfw(layout: SfwLayout, indent: string): string[] {
   const message = `office: Socket Firewall is not installed at ${layout.sfw}, so this download doesn't run; run office up in the office (or give sfw enabled: false under tools in its office.yaml and run office sync)`;
 
@@ -168,36 +165,6 @@ export function wrapperFiles(layout: SfwLayout): WrapperFiles {
 
 /** What the environment file sets: PATH entries, first to last, and plain variables. */
 export type Environment = { path: string[]; variables: [string, string][] };
-
-/** The image's sfw layout: sfw and mise in /usr/local/bin, the wrappers in /usr/local/lib/office/sfw. */
-export const containerLayout = sfwLayout("/usr/local/lib/office/sfw", "/usr/local/bin/sfw", "/usr/local/bin/mise");
-
-/** Where the container's entrypoint writes the environment file, which OpenCode, cron and `office exec` source. */
-export const containerEnvFile = "/etc/opencode/env.sh";
-
-/** mise's shims in the container user's home, which the image's PATH already puts first. */
-const containerShims = "/home/office/.local/share/mise/shims";
-
-/** The container's environment: the wrappers first unless the office turned the firewall off, mise's shims, and the release ages for `age`. */
-export function containerEnvironment(socketFirewall: boolean, age: string): Environment {
-  return { path: [...(socketFirewall ? [containerLayout.bin] : []), containerShims], variables: releaseAgeVariables(age) };
-}
-
-/** Writes the image's wrappers (`office sfw-wrappers`, run as root when the image is built). */
-export function writeContainerWrappers(): string[] {
-  const files = wrapperFiles(containerLayout);
-
-  mkdirSync(containerLayout.bin, { recursive: true });
-  writeFileSync(files.script.path, files.script.text, { mode: 0o755 });
-  writeFileSync(files.mise.path, files.mise.text, { mode: 0o755 });
-
-  for (const link of files.links) {
-    rmSync(link.path, { force: true });
-    symlinkSync(link.target, link.path);
-  }
-
-  return [files.script.path, files.mise.path, ...files.links.map((link) => link.path)];
-}
 
 /** The host's sfw layout, its mise wrapper running the real mise at `mise`. */
 export function hostLayout(mise: string): SfwLayout {

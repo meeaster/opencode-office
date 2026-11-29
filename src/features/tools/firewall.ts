@@ -131,12 +131,12 @@ export function sfwLine(office: Office, file: MachineFile, mode: "record-only" |
 }
 
 /**
- * `office up`'s part on the machine in host mode: installs sfw at `pin`, checked against office.lock's
+ * `office up`'s part on the machine: installs sfw at `pin`, checked against office.lock's
  * SHA-256 for this machine and its own `--version`, and records it. Nothing without consent, or with
  * Socket Firewall off; an installed copy at the same digest stays. Returns one line per change.
  */
 export async function installSfw(office: Office, pin: Lock["sfw"], download: (url: string, what: string) => Promise<Uint8Array> = fetchBytes): Promise<string[]> {
-  if (!office.socketFirewall || office.opencode.mode !== "host") return [];
+  if (!office.socketFirewall) return [];
 
   const current = claim(office);
 

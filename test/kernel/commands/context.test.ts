@@ -216,12 +216,3 @@ test("context requires --model, rejects a folder argument and measures the worki
   expect(await run.exited).toBe(0);
   expect(measured).toEqual([`one in ${cwd}`, `two in ${cwd}`]);
 });
-
-test("refuses in container mode", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "office-ctx-test-"));
-
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(join(dir, "office.yaml"), "name: proof\nstate: .\n");
-
-  await expect(contextReport(loadOffice(dir), dir, ["openai/gpt-6-luna#low"])).rejects.toThrow("host-mode");
-});

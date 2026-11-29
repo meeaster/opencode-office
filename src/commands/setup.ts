@@ -128,17 +128,13 @@ export async function setup(initial: Office, options: SetupOptions, reporter: Re
   office = await githubStep(office, github, ask);
   stage.done([office.git?.name === undefined ? "no commit identity" : `commits as ${office.git.name} <${office.git.email}>`, office.git?.credentials === "gh" ? "GitHub through gh" : "no GitHub login needed"].join(" · "));
 
-  // This machine: host mode only, consent to write outside the office folder.
-  let shell = false;
+  // This machine: consent to write outside the office folder.
+  stage = reporter.stage("This machine", { key: "machine" });
+  let shell = await machineConsent(office, options.manageMachine === true, ask);
+  const detected = interactiveShell();
 
-  if (office.opencode.mode === "host") {
-    stage = reporter.stage("This machine", { key: "machine" });
-    shell = await machineConsent(office, options.manageMachine === true, ask);
-    const detected = interactiveShell();
-
-    if (shell && detected) shell = await configureStartup(detected, hostTool("mise"), ask);
-    stage.done(claim(office).kind === "ours" ? `managed by office ${office.name}` : "not managed by this office");
-  }
+  if (shell && detected) shell = await configureStartup(detected, hostTool("mise"), ask);
+  stage.done(claim(office).kind === "ours" ? `managed by office ${office.name}` : "not managed by this office");
 
   // Repositories and packages: the sources and packages office.yaml declares, the skills package's Git sources among them.
   stage = reporter.stage("Repositories and packages", { key: "repos" });
@@ -202,11 +198,11 @@ export async function finishSetup(office: Office, shell: boolean, ownerEmail: st
   // System packages: before office up installs tools, some of which build against them.
   let stage = reporter.stage("System packages", { key: "system" });
 
-  const outcome = await systemStep(office, gathered.packages, { mise: office.opencode.mode === "host" ? hostTool("mise") : "mise", ask });
+  const outcome = await systemStep(office, gathered.packages, { mise: hostTool("mise"), ask });
 
   stage.done(outcome === "applied" ? "applied" : outcome === "deferred" ? "not applied" : undefined);
 
-  // Services: Executor, then OpenCode (an image in container mode, the host server otherwise).
+  // Services: Executor, then the managed OpenCode server, if any.
   stage = reporter.stage("Services", { key: "services" });
 
   let email = ownerEmail;
@@ -229,7 +225,7 @@ export async function finishSetup(office: Office, shell: boolean, ownerEmail: st
 
   for (const line of verified.lines) stage.note(`System check: ${line}`);
 
-  const managed = office.opencode.mode === "host" && office.opencode.managed !== undefined;
+  const managed = office.opencode.managed !== undefined;
   const plan = managed ? planServer(office) : undefined;
   // An accepted restart applies the unit definition plain up held first, as office up --upgrade would.
   const restart = plan === undefined ? undefined : await offerRestart(ask, { stale: () => staleServer(office, plan), restart: (stale) => (writeServerUnit(office, plan, { upgrade: true }), restartStaleServer(office, plan, stale)) });
@@ -271,7 +267,6 @@ function nextSteps(office: Office, shell: boolean): NextStep[] {
         { label: "Pair your browser or the OpenCode app with Executor", value: "office pair" },
         { label: "Executor dashboard", value: `http://localhost:${ports().executor}` },
         { label: "Connect a model provider in OpenCode (provider logins are yours)", value: "/connect, then /models" },
-        ...(office.opencode.mode === "container" ? [{ label: "Log in to Claude Agent, then connect it in OpenCode", value: `docker exec -it office-${office.name}-opencode-1 claude auth login` }] : []),
       ],
     },
   ];
@@ -293,11 +288,11 @@ function consentQuestion(office: Office): string {
   const firewall = office.socketFirewall ? `, Socket Firewall (sfw) and its wrappers for npm, pnpm, pip, uv, cargo and mise in ${hostLayout("").root}` : "";
   const server = office.opencode.managed === undefined ? "" : ` It also enables ${serverUnit(office)} for OpenCode.`;
 
-  return `Office ${office.name} runs OpenCode on this machine (host mode), so it manages the machine: it links its machine.toml, the packages' tools in machine.packages.toml and their setup in .office/mise/ into ${globalConfD()} as office-${office.name}-…toml, so its tools apply in every folder (without the links they apply nowhere), and writes ${envFilePath()}, the environment your shell and agents share${firewall}.${server} It lists each file it writes in ${machineRecordPath()}, changes no file it didn't write, and never edits your shell's startup files; office sync --release-machine removes them all. Allow it? [yes/no]`;
+  return `Office ${office.name} runs OpenCode on this machine, so it manages the machine: it links its machine.toml and the packages' setup in .office/mise/ into ${globalConfD()} as office-${office.name}-…toml, so its tools apply in every folder (without the links they apply nowhere), and writes ${envFilePath()}, the environment your shell and agents share${firewall}.${server} It lists each file it writes in ${machineRecordPath()}, changes no file it didn't write, and never edits your shell's startup files; office sync --release-machine removes them all. Allow it? [yes/no]`;
 }
 
 /**
- * A host-mode office manages its machine, writing files outside its folder (links in mise's global
+ * An office manages its machine, writing files outside its folder (links in mise's global
  * conf.d), only once the user says yes: here, or with --manage-machine unattended. The yes is the
  * machine record itself, which names this office; without it sync writes nothing there and says
  * so. Refusing or skipping goes on with setup. Returns whether the office manages the machine, so
@@ -357,7 +352,7 @@ async function commitIdentity(office: Office, ask: Ask | undefined): Promise<Off
 
   if (ask !== undefined) {
     const [hostName, hostEmail] = [globalGit("user.name"), globalGit("user.email")];
-    const answer = hostName !== undefined && hostEmail !== undefined ? await ask(`Commit as ${hostName} <${hostEmail}> (this host's git identity) in this office's container and jobs? It is saved to office.yaml. [yes/no/other]`) : "other";
+    const answer = hostName !== undefined && hostEmail !== undefined ? await ask(`Commit as ${hostName} <${hostEmail}> (this host's git identity) in this office's jobs? It is saved to office.yaml. [yes/no/other]`) : "other";
 
     if (answer === "yes") [name, email] = [hostName, hostEmail];
     else if (answer === "other") {

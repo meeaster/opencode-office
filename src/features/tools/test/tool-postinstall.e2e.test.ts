@@ -164,20 +164,13 @@ printf '%s\\n' "$HOME" > "$OFFICE_PACKAGE_DATA/home"
   expect(f.cli(1, "sync", "--packages")).toContain("skill typo is enabled, but no source offers it");
 });
 
-test("container mode reports each declared tool hook and never runs one; copied folder offers refuse symlinks", () => {
-  const f = fixture("postinstall-container");
+test("copied folder offers refuse symlinks, and package data must be a real folder in the office", () => {
+  const f = fixture("postinstall-folders");
 
   example(f);
-  rig(f, write);
+  stageTools(f);
   git(["init", "-q", f.dir]);
   f.cli(0, "sync", "--packages");
-
-  const check = f.cli(1, "check");
-
-  expect(check).toContain("package spec-kit: tool jq postinstall scripts/spec-review.ts does not run in container mode");
-  expect(f.cli(1, "tools", "postinstall", "--force")).toContain("do not run in container mode");
-  f.cli(0, "up");
-  expect(existsSync(join(f.dir, ".office/data/spec-kit"))).toBe(false);
 
   const source = join(f.dir, ".office/data/spec-kit/skills/spec-review");
 

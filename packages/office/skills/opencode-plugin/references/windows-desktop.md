@@ -6,7 +6,7 @@ WSL reaches Windows programs through interop; when `powershell.exe` isn't on PAT
 
 ## 1. Installed and listed
 
-Run `office sync` on the WSL host (never in the container), then `office check`: the panel's line says installed, registered and this office's build. Then ask the app's sidecar, which listens on Windows' loopback and records its address and password in `%USERPROFILE%\.local\state\opencode\service.json`:
+Run `office sync` on the WSL host, then `office check`: the panel's line says installed, registered and this office's build. Then ask the app's sidecar, which listens on Windows' loopback and records its address and password in `%USERPROFILE%\.local\state\opencode\service.json`:
 
 ```sh
 powershell.exe -NoProfile -Command '

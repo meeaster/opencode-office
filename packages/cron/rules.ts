@@ -8,8 +8,8 @@ export type Given = null | undefined | boolean | number | string | readonly Give
 /** The cron package's settings, unchecked: `jobs` and `overrides`, and anything else, which is refused. */
 export type GivenSettings = { readonly [key: string]: Given };
 
-/** Where a job runs: `host` covers a managed host too. Without `when`, in every mode. */
-export type When = "host" | "managed-host" | "container";
+/** Where a job runs: `host` covers a managed host too. Without `when`, in both. */
+export type When = "host" | "managed-host";
 
 /** A job as a package declares it: `script` is a `.sh` file in the package, run from the office folder. */
 export type Job = { name: string; schedule: string; script: string; when?: When };
@@ -25,7 +25,7 @@ export const scriptPath = /^[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0
 
 export const reservedNames = ["constructor", "prototype", "__proto__"];
 
-export const whens: readonly When[] = ["host", "managed-host", "container"];
+export const whens: readonly When[] = ["host", "managed-host"];
 
 export function scheduleProblem(schedule: Given): string | undefined {
   if (typeof schedule !== "string" || !validSchedule(schedule)) return `schedule must be five UTC cron fields or a macro such as @daily, not ${JSON.stringify(schedule)}`;

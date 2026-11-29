@@ -12,10 +12,8 @@ import { type Office, OfficeError } from "./office.ts";
 import { hostTimers } from "./features/systemd/timers.ts";
 import { officeCommand } from "./tool.ts";
 
-/** The office's mode as packages see it: managed host is host mode with office managing the server. */
+/** The office's mode as packages see it: managed host is the host with office managing the server. */
 function officeMode(office: Pick<Office, "opencode">): OfficeInfo["mode"] {
-  if (office.opencode.mode === "container") return "container";
-
   return office.opencode.managed === undefined ? "host" : "managed-host";
 }
 

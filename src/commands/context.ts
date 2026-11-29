@@ -194,10 +194,6 @@ function count(value: number): string {
  * is true when any model's request failed; the others are still measured.
  */
 export async function contextReport(office: Office, folder: string, models: string[]): Promise<{ text: string; failed: boolean }> {
-  if (office.opencode.mode === "container") {
-    throw new OfficeError("office context works only with a host-mode OpenCode server for now: its baseline needs an empty folder where the server runs, which it doesn't create inside the container");
-  }
-
   if (models.length === 0) {
     throw new OfficeError("pass --model <provider/model#variant> to select a model to measure");
   }

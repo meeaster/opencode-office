@@ -22,14 +22,14 @@ export const machineReconciliation = {
   currentManagedFile: isCurrentServerUnit,
   removeManagedFile: removeServerFile,
   removalReason(office, file) {
-    return serverRemovalReason(file) ?? miseRemovalReason(office, file) ?? firewallRemovalReason(office, file) ?? "as machine.toml is gone";
+    return serverRemovalReason(file) ?? miseRemovalReason(file) ?? firewallRemovalReason(office, file) ?? "as machine.toml is gone";
   },
   removeEmptyFolders: removeEmptyFirewallFolders,
   prepareFolders: prepareConfD,
   syncWithoutConsent(office) {
     const firewall = office.socketFirewall ? ", and package downloads don't go through Socket Firewall" : "";
 
-    return `not linking machine.toml, machine.packages.toml and .office/mise/ into ${globalConfD()} or writing ${envFilePath()} yet, so the office's tools apply nowhere${firewall}: office writes outside its folder only once you agree; run ${consentCommand}`;
+    return `not linking machine.toml and .office/mise/ into ${globalConfD()} or writing ${envFilePath()} yet, so the office's tools apply nowhere${firewall}: office writes outside its folder only once you agree; run ${consentCommand}`;
   },
   afterPlacement: firstFirewallInstallNotice,
   initialReport() {
@@ -38,7 +38,7 @@ export const machineReconciliation = {
     return [{ ok: "warn", name: "machine", detail: "MISE_GLOBAL_CONFIG_FILE is set here, which makes mise ignore its global conf.d and so the office's linked tools; unset it" }];
   },
   reportWithoutConsent() {
-    return { ok: false, name: "machine", detail: `no consent for this office to manage this machine, so machine.toml and the packages' tools in machine.packages.toml apply nowhere and ${envFilePath()} isn't written; run ${consentCommand}, then office sync` };
+    return { ok: false, name: "machine", detail: `no consent for this office to manage this machine, so machine.toml and the packages' setup in .office/mise/ apply nowhere and ${envFilePath()} isn't written; run ${consentCommand}, then office sync` };
   },
   reportDeferredFile: sfwLine,
   missingDeferredFile: missingSfw,

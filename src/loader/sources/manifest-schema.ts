@@ -128,7 +128,7 @@ const systemRule = {
 };
 
 /**
- * What a package sets up in a host-mode office's machine with its operating system's package
+ * What a package sets up on the office's machine with its operating system's package
  * manager, only while `setting` (which defaults to false) is on and the machine is one of
  * `platforms`: mise `[bootstrap]` tables (`bootstrap`, a TOML file in the package) and a `prepare`
  * script that runs as their `pre-packages` hook, both written to the package's mise fragment; and
@@ -152,7 +152,7 @@ export const systemBlock = v.strictObject(
   mapping,
 );
 
-/** What a package sets up in a host-mode office's machine; see `systemBlock`. */
+/** What a package sets up on the office's machine; see `systemBlock`. */
 export const SystemBlock = mappingOf({
   setting: Schema.String,
   description: Text,

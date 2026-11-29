@@ -112,27 +112,27 @@ export const officeTools = [
 /** `mise registry --json` entries for the office package's tools, for a fake mise's registry. */
 export const officeRegistry = officeTools.map(({ short, tool }) => ({ short, backends: [tool] }));
 
-/** A shell line for a fake mise script: it answers `mise registry --json` with the built-ins' short names, as a host-mode office reads them. */
+/** A shell line for a fake mise script: it answers `mise registry --json` with the built-ins' short names, as an office reads them. */
 export const fakeRegistry = `[ "$*" != "registry --json" ] || { echo '${JSON.stringify([...officeRegistry, { short: "bun", backends: ["core:bun"] }, { short: "aws-cli", aliases: ["aws", "awscli"], backends: ["aqua:aws/aws-cli"] }])}'; exit 0; }\n`;
 
 /** A dry run's lines planning the office package's tools at their floors, as `mise upgrade --bump --dry-run` prints them. */
 export const officePlan = officeTools.map(({ tool, version }) => `Would install ${tool}@${version}\n`).join("");
 
-/** Whether a tool is one of the office package's, which every host-mode office requires. */
+/** Whether a tool is one of the office package's, which every office requires. */
 export function isOfficeTool(name: string): boolean {
   return officeTools.some(({ tool }) => tool === name);
 }
 
 /**
  * office.lock's `tools:` section recording the office package's shared tools at their floors,
- * so a host-mode office's sync finds them served and asks mise
+ * so an office's sync finds them served and asks mise
  * nothing; `more` adds lines such as `  core:bun: { version: 1.4.4 }`.
  */
 export function sharedToolsLock(...more: string[]): string {
   return ["tools:", ...officeTools.map(({ tool, version }) => `  ${tool}: { version: ${version} }`), ...more, ""].join("\n");
 }
 
-/** The other built-ins' shared tools at the versions the definition fixture's office.lock records, for a fixture that runs a host-mode up. */
+/** The other built-ins' shared tools at the versions the definition fixture's office.lock records, for a fixture that runs up. */
 export const builtinTools = [
   { short: "npm:agent-browser", tool: "npm:agent-browser", version: "0.43.0", bin: ["agent-browser"] },
   { short: "bun", tool: "core:bun", version: "1.4.4", bin: ["bun"] },

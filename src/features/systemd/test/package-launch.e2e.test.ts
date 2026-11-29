@@ -135,13 +135,13 @@ esac
     };
 
     expect(observe()).toBe("none:0/0:manager-profile");
-    writeFileSync(config, "name: original\npackages: not-a-list\n");
+    writeFileSync(config, "name: original\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: not-a-list\n");
     expect(observe()).toBe("none:0/0:manager-profile");
     configure("original");
     writeFileSync(record, JSON.stringify({ office: { name: "original", dir }, consented: "fixture", files: [] }));
     cli("sync", "--packages");
     expect(observe()).toBe("visible:0/0:manager-profile");
-    writeFileSync(config, "name: original\npackages: not-a-list\n");
+    writeFileSync(config, "name: original\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: not-a-list\n");
     expect(observe()).toBe("visible:0/0:manager-profile");
     configure("replacement");
     cli("sync", "--packages");

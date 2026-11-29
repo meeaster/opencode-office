@@ -36,14 +36,12 @@ export type Download = {
 
 export type UpdateOptions = { check: boolean; age: string; version: string | undefined };
 
-// Host-mode timers and cron scripts run this file, so they use the new `office` right away; a
-// container keeps the copy its image was built with until `office up`.
-const nextSteps = `Offices still hold the previous office's plugins, and containers its copy. In each office:
+// Timers and cron scripts run this file, so they use the new `office` right away.
+const nextSteps = `Offices still hold the previous office's plugins. In each office:
   office sync    refresh its copies of the tool's plugins, then commit them
-  office up      restart with this office (container mode rebuilds the opencode image with it).
-                 It keeps the applied OpenCode, Claude Code, Executor and mise versions; only
+  office up      restart with this office. It keeps the applied Executor version; only
                  office up --upgrade applies pending ones from office.yaml
-  office check   confirm the container runs this office and nothing drifted`;
+  office check   confirm nothing drifted`;
 
 function uploaded(release: Release, name: string) {
   return release.assets.find((asset) => asset.name === name && asset.state === "uploaded");

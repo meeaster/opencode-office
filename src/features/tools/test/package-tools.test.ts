@@ -13,9 +13,7 @@ import { grantConsent } from "../../machine/record.ts";
 import { machineRecordPath } from "../../machine/paths.ts";
 import { toolPins } from "../../mise-integration/mise-toml.ts";
 import { loadOffice } from "../../../office.ts";
-import { verifyCopy } from "../../../loader/sources/copies.ts";
-import { resolvePackages } from "../../../loader/sources/selection.ts";
-import { fragmentNotes, machineBelowFloors, machineFiles, orphanFragments, packageLines, packagesFileProblems, strayFragments } from "../../mise-integration/delivery.ts";
+import { fragmentNotes, machineFiles, orphanFragments, strayFragments } from "../../mise-integration/delivery.ts";
 import { compareToolVersions } from "../versions.ts";
 import { definitionText, pluginDefinition, settingsSchema, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { projectionPath } from "../applied.ts";
@@ -28,7 +26,7 @@ let office: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "office-package-tools-"));
   office = join(dir, "office");
-  // A host-mode office's sync then finds the office package's shared tools recorded.
+  // The office's sync then finds the office package's shared tools recorded.
   mkdirSync(office);
   writeFileSync(join(office, "office.lock"), sharedToolsLock());
 });
@@ -42,39 +40,7 @@ function write(path: string, content: string): void {
   writeFileSync(path, content);
 }
 
-function pkg(name: string, tools: Record<string, string>): void {
-  const required = Object.entries(tools).map(([name, minimum]) => ({ name, minimum, bin: [name.split(":").at(-1)] }));
-
-  writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{
-    setup(ctx) {
-      for (const requirement of ${JSON.stringify(required)}) requirements.add(ctx, requirement);
-    },
-  }`, 'const requirements = Registry.legacy({ id: "tools.requirements", schema: { type: "object" } });'));
-}
-
-/** A local package `demo` declaring `tools`, listed in office.yaml. */
-function demo(tools: Record<string, string>): void {
-  pkg("demo", tools);
-  write(join(office, "office.yaml"), "name: t\npackages:\n  - name: demo\n");
-}
-
 const fragment = () => join(office, ".office/mise/demo.toml");
-
-const packages = () => readFileSync(join(office, "machine.packages.toml"), "utf8");
-
-/** The [tools] lines of machine.packages.toml other than the office package's. */
-const lines = () => packages().split("\n").filter((line) => line.startsWith('"') && !line.endsWith("# office"));
-
-/** Replaces a tool's version in machine.packages.toml, as office upgrade-tools or the owner would. */
-function setVersion(tool: string, version: string): void {
-  const text = packages().split("\n");
-  const pin = toolPins(packages()).find((entry) => entry.tool === tool);
-
-  if (pin === undefined) throw new Error(`${tool} isn't in machine.packages.toml`);
-
-  text[pin.index] = withVersion(text[pin.index], version);
-  writeFileSync(join(office, "machine.packages.toml"), text.join("\n"));
-}
 
 /** The office's packages as one gathering loads them, with the claims their setups made. */
 async function loaded() {
@@ -93,13 +59,6 @@ async function notes(name = "demo") {
   return fragmentNotes(config, item);
 }
 
-/** What `office check` says of machine.packages.toml as a whole. */
-async function problems(declared = ["office", "demo"]) {
-  const { config, installed } = await loaded();
-
-  return packagesFileProblems(config, installed, declared);
-}
-
 test("versions order SemVer-like, and office doesn't guess one it can't read", () => {
   expect(compareToolVersions("1.10.0", "1.9.0")).toBe(1);
   expect(compareToolVersions("v2.104.0", "2.105.0")).toBe(-1);
@@ -111,140 +70,12 @@ test("versions order SemVer-like, and office doesn't guess one it can't read", (
   expect(compareToolVersions("1.0.0", "lts")).toBeUndefined();
 });
 
-test("upgrade-tools' line edit keeps a line's package comment", () => {
+test("upgrade-tools' line edit keeps a line's comment", () => {
   expect(withVersion('"bun" = "1.4.4" # browser, shell', "1.4.5")).toBe('"bun" = "1.4.5" # browser, shell');
 });
 
-test("sync writes a package's tools to machine.packages.toml at the package's versions, naming the package, and no fragment", async () => {
-  demo({ "npm:agent-browser": "0.43.0", jq: "1.7.1" });
-
-  const changes = await sync(loadOffice(office));
-
-  expect(changes).toEqual(expect.arrayContaining([expect.stringMatching(/^created machine\.packages\.toml, the packages' tools: sops \S+, age \S+, gh \S+, pre-commit \S+, npm:agent-browser 0\.43\.0, jq 1\.7\.1$/)]));
-
-  const text = packages();
-
-  expect(text).toStartWith("# The mise tools this office's packages need, one line per tool, naming the packages that need it.\n");
-  expect(text).toContain("pin it in machine.toml\n# beside this file");
-  expect(text).toMatch(/\n\[tools\]\n"sops" = "[^"]+" # office\n/);
-  expect(lines()).toEqual(['"npm:agent-browser" = "0.43.0" # demo', '"jq" = "1.7.1" # demo']);
-  expect(existsSync(fragment())).toBe(false);
-  expect(existsSync(join(office, ".office/mise/office.toml"))).toBe(false);
-  expect(await notes()).toEqual({ ok: true, notes: ["tools npm:agent-browser, jq in machine.packages.toml"] });
-  expect(await problems()).toEqual([]);
-  expect(await sync(loadOffice(office))).toEqual([]);
-});
-
-test("a package that now needs a newer version raises the office's line, and sync says so", async () => {
-  demo({ jq: "1.7.1" });
-  await sync(loadOffice(office));
-  demo({ jq: "1.8.0" });
-
-  expect(await notes()).toEqual({ ok: false, notes: ["tools jq in machine.packages.toml", "machine.packages.toml holds jq 1.7.1, below the 1.8.0 this package needs; office sync raises it"] });
-  expect(await sync(loadOffice(office))).toEqual(["raised jq from 1.7.1 to 1.8.0 in machine.packages.toml: package demo needs at least 1.8.0"]);
-  expect(lines()).toEqual(['"jq" = "1.8.0" # demo']);
-  expect((await notes()).ok).toBe(true);
-});
-
-test("two packages declaring one tool get one line at the higher version, naming both; the office's newer version stays", async () => {
-  pkg("demo", { bun: "1.4.4" });
-  pkg("other", { bun: "1.4.5" });
-  write(join(office, "office.yaml"), "name: t\npackages:\n  - name: demo\n  - name: other\n");
-
-  expect(await sync(loadOffice(office))).toEqual(expect.arrayContaining([expect.stringMatching(/, bun 1\.4\.5$/)]));
-  expect(lines()).toEqual(['"bun" = "1.4.5" # demo, other']);
-  expect((await notes("demo")).ok).toBe(true);
-
-  setVersion("bun", "1.5.0");
-  pkg("other", { bun: "1.4.9" });
-
-  expect(await sync(loadOffice(office))).toEqual([]);
-  expect(lines()).toEqual(['"bun" = "1.5.0" # demo, other']);
-
-  // One package leaving keeps the line, naming the other.
-  write(join(office, "office.yaml"), "name: t\npackages:\n  - name: demo\n");
-
-  expect(await sync(loadOffice(office))).toEqual(["wrote .office/runtime/settings.json", "rewrote the comments of machine.packages.toml, which say who changes what in it and which packages need each tool"]);
-  expect(lines()).toEqual(['"bun" = "1.5.0" # demo']);
-});
-
-test("a tool no package declares any more goes; one a package adds comes at its version, and check names both first", async () => {
-  demo({ "npm:agent-browser": "0.43.0", jq: "1.7.1" });
-  await sync(loadOffice(office));
-  setVersion("jq", "1.8.0");
-  demo({ jq: "1.7.1", "npm:oxlint": "1.93.0" });
-
-  expect(await notes()).toEqual({ ok: false, notes: ["tools jq in machine.packages.toml", "machine.packages.toml lacks npm:oxlint; office sync adds it"] });
-  expect(await problems()).toEqual(["machine.packages.toml holds npm:agent-browser, which no package declares here; office sync removes it"]);
-
-  const changes = await sync(loadOffice(office));
-
-  expect(changes).toEqual(["added npm:oxlint 1.93.0 to machine.packages.toml, which package demo declares", "removed npm:agent-browser from machine.packages.toml, as no package declares it here any more"]);
-  expect(lines()).toEqual(['"jq" = "1.8.0" # demo', '"npm:oxlint" = "1.93.0" # demo']);
-  expect((await notes()).ok).toBe(true);
-  expect(await problems()).toEqual([]);
-});
-
-test("a version office can't order stays as the office wrote it, and check says why", async () => {
-  demo({ jq: "1.7.1" });
-  await sync(loadOffice(office));
-  setVersion("jq", "latest");
-
-  expect(await sync(loadOffice(office))).toEqual([]);
-  expect(lines()).toEqual(['"jq" = "latest" # demo']);
-  expect(await notes()).toEqual({ ok: true, notes: ["tools jq in machine.packages.toml", "machine.packages.toml holds jq latest, which office can't order against the 1.7.1 this package declares, so office sync leaves it"] });
-});
-
-test("a package with an invalid tool requirement leaves the machine file as it was", async () => {
-  demo({ jq: "1.7.1" });
-  await sync(loadOffice(office));
-  setVersion("jq", "1.8.0");
-  pkg("demo", { jq: "latest" });
-
-  expect((await sync(loadOffice(office))).join("\n")).toContain("tools.requirements jq: minimum must match pattern");
-  expect(lines()).toEqual(['"jq" = "1.8.0" # demo']);
-  expect(await problems()).toEqual([]);
-});
-
-test("check reports a declared tool missing from machine.packages.toml, or the file itself, and comments that differ from what sync writes", async () => {
-  demo({ "npm:agent-browser": "0.43.0" });
-  // A synced office (nothing loads before the first sync), whose machine.packages.toml was then removed.
-  await sync(loadOffice(office));
-  rmSync(join(office, "machine.packages.toml"));
-
-  expect(await notes()).toEqual({ ok: false, notes: ["tools npm:agent-browser are missing: machine.packages.toml doesn't exist; office sync writes it"] });
-
-  await sync(loadOffice(office));
-  writeFileSync(join(office, "machine.packages.toml"), packages().replace("# demo", "# someone"));
-
-  expect(await problems()).toEqual(["machine.packages.toml's comments differ from what office sync writes (which packages need each tool); office sync rewrites them"]);
-  expect(packageLines(packages()).get("npm:agent-browser")).toEqual({ version: "0.43.0", packages: ["someone"], index: expect.any(Number) });
-
-  writeFileSync(join(office, "machine.packages.toml"), packages().replace(/^"npm:agent-browser".*\n/m, ""));
-
-  expect(await notes()).toEqual({ ok: false, notes: ["tools none in machine.packages.toml", "machine.packages.toml lacks npm:agent-browser; office sync adds it"] });
-});
-
-test("machine.toml pinning a tool below a package's version is a warning naming both; at or above, nothing", async () => {
-  demo({ jq: "1.7.1" });
-  await sync(loadOffice(office));
-  write(join(office, "machine.toml"), '[tools]\njq = "1.6.0"\n');
-
-  const { config, installed } = await loaded();
-
-  expect(machineBelowFloors(config, installed)).toEqual(["machine.toml pins jq 1.6.0, below the 1.7.1 package demo needs; it wins over machine.packages.toml, so the package runs an older jq than it was tested with"]);
-
-  // machine.packages.toml stays as it was: machine.toml holds the tool back by winning.
-  expect(await sync(loadOffice(office))).toEqual([]);
-  expect(lines()).toEqual(['"jq" = "1.7.1" # demo']);
-
-  write(join(office, "machine.toml"), '[tools]\njq = "1.7.1"\n');
-
-  expect(machineBelowFloors(loadOffice(office), installed)).toEqual([]);
-});
-
 test("sync deletes the fragment of a package office.yaml no longer lists, and leaves a file it didn't write, which check reports", async () => {
-  mode("host");
+  mode();
   installDemo();
   write(join(office, ".office/mise/own.toml"), '[tools]\njq = "1.7.1"\n');
   write(join(office, "machine.toml"), '[tools]\njq = "1.7.1"\n');
@@ -265,7 +96,7 @@ test("sync deletes the fragment of a package office.yaml no longer lists, and le
 });
 
 test("sync refuses to write a package's setup over a fragment it didn't write", async () => {
-  mode("host");
+  mode();
   installDemo();
   write(fragment(), '[hooks]\npostinstall = "true"\n');
 
@@ -285,19 +116,17 @@ function installDemo({ executable = true, ready = "~/.local/bin/demo" } = {}) {
   write(join(office, "packages/demo/scripts/install.ts"), "");
 }
 
-/** office.yaml for an office in `mode`, listing demo with `settings`. */
-function mode(which: "host" | "container", settings = ""): void {
-  const opencode = which === "host" ? "opencode:\n  mode: host\n  url: http://127.0.0.1:49999\n" : "opencode: container\n";
-
-  write(join(office, "office.yaml"), `name: t\n${opencode}packages:\n  - name: demo\n${settings}`);
+/** office.yaml listing demo with `settings`. */
+function mode(settings = ""): void {
+  write(join(office, "office.yaml"), `name: t\nopencode:\n  mode: host\n  url: http://127.0.0.1:49999\npackages:\n  - name: demo\n${settings}`);
 }
 
-/** A host-mode office's install section: its hook and task put the applied shared tools first on PATH. */
+/** An install section: its hook and task put the applied shared tools first on PATH. */
 const section = () => {
   const first = `PATH='${projectionPath(loadOffice(office))}':\\"$PATH\\" `;
 
   return `[hooks]
-# Demo, in ~/.local/bin/demo: installed by mise install on this host-mode office's machine when it is missing; it updates itself.
+# Demo, in ~/.local/bin/demo: installed by mise install on this office's machine when it is missing; it updates itself.
 postinstall = "test -x \\"$HOME/.local/bin/demo\\" || ${first}bun \\"{{ config_source | canonicalize | dirname }}/../../packages/demo/scripts/install.ts\\""
 
 [tasks."demo:install"]
@@ -308,13 +137,12 @@ run = "${first}bun \\"$OFFICE_ROOT/packages/demo/scripts/install.ts\\""
 };
 
 const setupHeader = `# The mise setup of package demo. office sync writes this file and rewrites it on every sync, so
-# change nothing here. mise loads it through a global conf.d link: office sync places the link
-# on the host in host mode, and the container places it inside itself in container mode,
-# so it applies in every folder.
+# change nothing here. mise loads it through a global conf.d link, which office sync places, so
+# it applies in every folder.
 `;
 
 test("a host install writes the hook and its task; check looks for what it creates", async () => {
-  mode("host");
+  mode();
   installDemo();
 
   const home = process.env.HOME;
@@ -324,7 +152,6 @@ test("a host install writes the hook and its task; check looks for what it creat
   try {
     const changes = await sync(loadOffice(office));
 
-    expect(changes).toContain("wrote packages/demo/.office.json (opencode: host)");
     expect(changes).toContain("wrote package demo's install of Demo to .office/mise/demo.toml: mise install installs it once, through the link (or mise run demo:install)");
     expect(readFileSync(fragment(), "utf8")).toBe(`${setupHeader}\n${section()}`);
     expect(toolPins(readFileSync(fragment(), "utf8"))).toEqual([]);
@@ -345,7 +172,7 @@ test("a host install writes the hook and its task; check looks for what it creat
 });
 
 test("an install with executable: false creates a regular file: the hook tests -f, and check accepts a file that isn't executable", async () => {
-  mode("host");
+  mode();
   installDemo({ executable: false, ready: "~/.local/share/demo/init.zsh" });
 
   const home = process.env.HOME;
@@ -357,7 +184,7 @@ test("an install with executable: false creates a regular file: the hook tests -
 
     const text = readFileSync(fragment(), "utf8");
 
-    expect(text).toContain("# Demo, in ~/.local/share/demo/init.zsh: installed by mise install on this host-mode office's machine when it is missing; mise run demo:install repairs or updates it.\n");
+    expect(text).toContain("# Demo, in ~/.local/share/demo/init.zsh: installed by mise install on this office's machine when it is missing; mise run demo:install repairs or updates it.\n");
     expect(text).toContain('postinstall = "test -f \\"$HOME/.local/share/demo/init.zsh\\" || PATH=');
     expect((await notes()).ok).toBe(false);
 
@@ -375,38 +202,28 @@ test("an install with executable: false creates a regular file: the hook tests -
   }
 });
 
-test("switching to container mode or turning the install off removes its fragment", async () => {
-  mode("host");
+test("turning the install off removes its fragment, and the folder it emptied", async () => {
+  mode();
   installDemo();
   await sync(loadOffice(office));
 
   // Only the note that the office may not write outside its folder yet: nothing changed.
   expect(await sync(loadOffice(office))).toEqual([expect.stringMatching(/^not linking /)]);
+  expect(readFileSync(fragment(), "utf8")).toBe(`${setupHeader}\n${section()}`);
 
-  mode("container");
+  mode("    settings:\n      extra: false\n");
 
   const changes = await sync(loadOffice(office));
 
-  expect(changes).toContain("removed package demo's install of Demo from .office/mise/demo.toml: the office runs OpenCode in its container (opencode: container)");
+  expect(changes).toContain("removed package demo's install of its host install from .office/mise/demo.toml: its setup no longer selects the install");
   expect(changes).toContain("deleted .office/mise/demo.toml, as package demo has no mise setup here");
-  // Sync removes the folder it emptied, too.
-  expect(existsSync(join(office, ".office/mise"))).toBe(false);
-  expect(await notes()).toEqual({ ok: true, notes: ["Demo is host-mode only, so this container-mode office doesn't have it"] });
-
-  mode("host");
-  await sync(loadOffice(office));
-
-  expect(readFileSync(fragment(), "utf8")).toBe(`${setupHeader}\n${section()}`);
-
-  mode("host", "    settings:\n      extra: false\n");
-
-  expect(await sync(loadOffice(office))).toContain("deleted .office/mise/demo.toml, as package demo has no mise setup here");
   expect(existsSync(fragment())).toBe(false);
+  expect(existsSync(join(office, ".office/mise"))).toBe(false);
   expect(await notes()).toEqual({ ok: true, notes: [] });
 });
 
 test("check reports a fragment sync would rewrite", async () => {
-  mode("host");
+  mode();
   installDemo();
   await sync(loadOffice(office));
   writeFileSync(fragment(), readFileSync(fragment(), "utf8").replace("scripts/install.ts", "scripts/other.ts"));
@@ -415,28 +232,9 @@ test("check reports a fragment sync would rewrite", async () => {
   expect(await sync(loadOffice(office))).toContain("wrote package demo's install of Demo to .office/mise/demo.toml: mise install installs it once, through the link (or mise run demo:install)");
 });
 
-test("the required office package, which office.yaml never lists, gets its tools like any package; .office.json is the office's record, so the pulled-in package isn't edited", async () => {
-  write(join(office, "office.yaml"), "name: t\n");
-
-  expect(await sync(loadOffice(office))).toEqual(expect.arrayContaining([expect.stringMatching(/^created machine\.packages\.toml, the packages' tools: sops \S+, age \S+, gh \S+, pre-commit \S+$/)]));
-  expect(toolPins(packages()).map((pin) => pin.tool)).toEqual(["sops", "age", "gh", "pre-commit"]);
-  expect(orphanFragments(loadOffice(office), ["office"])).toEqual([]);
-
-  const [item] = resolvePackages(loadOffice(office), "office").packages;
-
-  expect(JSON.parse(readFileSync(join(item.dir, ".office.json"), "utf8"))).toEqual({ opencode: "container" });
-  expect(() => verifyCopy(item)).not.toThrow();
-});
-
-test("the built-ins' shared tools stay in a container's machine.packages.toml, host-only Bun aside; a host-mode office requires them, age with both executables, and writes none there", async () => {
-  write(join(office, "office.yaml"), "name: t\npackages: [{name: browser}, {name: aws-emulator, settings: {source_reference: false}}]\n");
-  expect((await sync(loadOffice(office), { scope: "packages" })).join("\n")).not.toContain("FAILED");
-  expect(toolPins(packages()).map(pin => pin.tool)).toEqual(["sops", "age", "gh", "pre-commit", "aws-cli", "npm:agent-browser"]);
-  expect(lines()).toEqual(['"aws-cli" = "2.40.4" # aws-emulator', '"npm:agent-browser" = "0.43.0" # browser']);
-
+test("the built-ins require their shared tools, age with both executables, and Bun only for Browse", async () => {
   write(join(office, "office.yaml"), "name: t\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\npackages: [{name: browser}, {name: aws-emulator, settings: {source_reference: false}}]\n");
   expect((await sync(loadOffice(office), { scope: "packages" })).join("\n")).toContain(`not selecting releases of tool aqua:aws/aws-cli, npm:agent-browser, core:bun yet: Socket Firewall at ${hostLayout("").sfw} isn't the copy office installed`);
-  expect(existsSync(join(office, "machine.packages.toml"))).toBe(false);
 
   const config = loadOffice(office);
   const demands = admitTools(config, (await gatherPackages(config, { machine: true })).packages).demands;
@@ -484,9 +282,9 @@ test("exclusive install roots are independent of task and readiness names", asyn
   expect(existsSync(join(office, ".office/mise/second.toml"))).toBe(false);
 });
 
-test("a rejected candidate applies nothing: switching to container mode keeps the machine record, the global link and a deselected package's plugin link", async () => {
+test("a rejected candidate applies nothing: it keeps the machine record, the global link and a deselected package's plugin link", async () => {
   const config = join(office, "office.yaml");
-  const writeConfig = (mode: string, selected: string) => write(config, `name: test\nopencode: ${mode}\npackages: [{name: browser}, {name: first}, {name: ${selected}}]\n`);
+  const writeConfig = (selected: string) => write(config, `name: test\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\npackages: [{name: browser}, {name: first}, {name: ${selected}}]\n`);
 
   const run = () => sync(loadOffice(office), { scope: "packages" });
 
@@ -497,12 +295,12 @@ test("a rejected candidate applies nothing: switching to container mode keeps th
   }
 
   // From source, a local package resolves its @office imports through the published set.
-  write(config, "name: test\npackages: []\n");
+  write(config, "name: test\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\npackages: []\n");
   await run();
 
   writePackage(join(office, "packages/editor/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
   write(join(office, "packages/editor/plugin/index.ts"), "// fixture");
-  writeConfig("{mode: host, url: 'http://127.0.0.1:49999'}", "editor");
+  writeConfig("editor");
   grantConsent(loadOffice(office), "");
   expect((await run()).join("\n")).not.toContain("FAILED");
   const link = join(globalConfD(), "office-test-1-browser.toml");
@@ -514,15 +312,13 @@ test("a rejected candidate applies nothing: switching to container mode keeps th
   const installed = () => lstatSync(join(office, ".office/packages/office")).ino;
   const previousCopy = installed();
   const record = readFileSync(machineRecordPath());
-  writeConfig("container", "second");
+  writeConfig("second");
   expect((await run()).join("\n")).toContain("claimed by both");
   expect(installed()).toBe(previousCopy);
   expect(readFileSync(generation)).toEqual(before);
   expect(readFileSync(machineRecordPath())).toEqual(record);
   expect(readFileSync(link, "utf8")).toContain("postinstall =");
   expect(readlinkSync(plugin)).toBe("../../packages/editor/plugin");
-  // The rejected container projection wrote no machine.packages.toml either; the host office has none of its own.
-  expect(existsSync(join(office, "machine.packages.toml"))).toBe(false);
   // A partial fetch publishes, but while a selected package is unread the machine stays as it is.
   writePackage(join(office, "packages/second/office.ts"), definitionText("{}"));
   write(config, `${readFileSync(config, "utf8").replace("]\n", `, {name: gone, repo: ${join(dir, "absent")}, path: pkg, ref: main}]\n`)}`);
@@ -535,10 +331,10 @@ test("a rejected candidate applies nothing: switching to container mode keeps th
   expect(existsSync(plugin)).toBe(false);
   expect(readFileSync(machineRecordPath())).toEqual(record);
   expect(readFileSync(link, "utf8")).toContain("postinstall =");
-  // Accepted with every package loaded, the switch releases the machine and withdraws the deselected plugin.
-  writeConfig("container", "second");
+  // Accepted with every package loaded, the deselected plugin stays withdrawn and the machine keeps the office's link.
+  writeConfig("second");
   expect((await run()).join("\n")).not.toContain("FAILED");
-  expect(existsSync(machineRecordPath())).toBe(false);
-  expect(existsSync(link)).toBe(false);
+  expect(existsSync(machineRecordPath())).toBe(true);
+  expect(readFileSync(link, "utf8")).toContain("postinstall =");
   expect(existsSync(plugin)).toBe(false);
 });

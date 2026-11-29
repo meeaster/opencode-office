@@ -20,25 +20,20 @@ function settingsOf(read: AppliedSettings): Settings {
 }
 
 /**
- * The AWS endpoint, the same from the host and from the office's container: localhost.floci.io
- * resolves to loopback (the published port) in public DNS, and to the floci service on the
- * compose network, where Floci listens on the same port.
+ * The AWS endpoint: localhost.floci.io resolves to loopback (the published port) in public DNS,
+ * and to the floci service on the compose network, where Floci listens on the same port.
  */
 function endpoint(settings: Settings): string {
   return `http://localhost.floci.io:${settings.port}`;
 }
 
-/**
- * The console: from the office's `opencode` container, which sets OFFICE_CONTAINER=1, the floci-ui
- * service on the compose network; on the host, its loopback port under a *.localhost name, which
- * browsers resolve themselves.
- */
-function consoleAddress(settings: Settings, container: boolean): string {
-  return container ? "http://floci-ui:4500" : `http://floci.localhost:${settings.uiPort}`;
+/** The console: its loopback port under a *.localhost name, which browsers resolve themselves. */
+function consoleAddress(settings: Settings): string {
+  return `http://floci.localhost:${settings.uiPort}`;
 }
 
 /** The skill as OpenCode registers it, with this office's addresses. */
-function flociSkill(settings: Settings, container: boolean): Skill.Info {
+function flociSkill(settings: Settings): Skill.Info {
   const text = readFileSync(skillFile, "utf8");
   const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
 
@@ -56,7 +51,7 @@ function flociSkill(settings: Settings, container: boolean): Skill.Info {
     name: "floci",
     description: meta.description,
     path: skillFile,
-    content: `${text.slice(frontMatter[0].length)}\n## This office's Floci\n\n- Endpoint: ${endpoint(settings)}\n- Console: ${consoleAddress(settings, container)}${container ? `, which the user opens on their machine as http://floci.localhost:${settings.uiPort}` : ""}\n- ${kept}\n`,
+    content: `${text.slice(frontMatter[0].length)}\n## This office's Floci\n\n- Endpoint: ${endpoint(settings)}\n- Console: ${consoleAddress(settings)}\n- ${kept}\n`,
   } as Skill.Info;
 }
 
@@ -84,7 +79,7 @@ export default {
       if (applied === undefined) return;
 
       try {
-        last = flociSkill(settingsOf(applied), process.env.OFFICE_CONTAINER === "1");
+        last = flociSkill(settingsOf(applied));
       } catch (error) {
         console.error("aws-emulator plugin: cannot read floci:", error);
       }

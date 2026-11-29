@@ -19,7 +19,7 @@ SDKs read the same four variables; set them in the test runner's environment or 
 
 - Run tests and experiments against Floci only.
 - Before a destructive command (delete, terminate, purge, reset), confirm the endpoint in that same command is Floci's.
-- In the office's container, and any container but those Floci starts, bucket subdomains such as `<bucket>.s3.localhost.floci.io` resolve to that container itself, not Floci: use path-style S3 there. The CLI already does with an endpoint; SDKs need it set (`forcePathStyle: true` in JavaScript, `addressing_style: "path"` in boto3).
+- In any container but those Floci starts, bucket subdomains such as `<bucket>.s3.localhost.floci.io` resolve to that container itself, not Floci: use path-style S3 there. The CLI already does with an endpoint; SDKs need it set (`forcePathStyle: true` in JavaScript, `addressing_style: "path"` in boto3).
 - An access key of exactly 12 digits becomes the account ID, giving a separate account; `test` is account `000000000000`.
 
 ## Health and reset

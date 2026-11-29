@@ -44,16 +44,11 @@ function packageSkill(id: string): Skill.Info {
 }
 
 /**
- * The office's Executor address or key: in the container, OFFICE_EXECUTOR_URL (http://executor:4400)
- * and OFFICE_EXECUTOR_TOKEN (the office's key). A host server has neither, so `office up` writes
- * them, in either mode, to the gitignored `.opencode/office-executor.url` and
- * `.opencode/office-executor.token`, with Executor's published loopback address.
+ * The office's Executor address or key, which `office up` writes to the gitignored
+ * `.opencode/office-executor.url` and `.opencode/office-executor.token`, with Executor's published
+ * loopback address.
  */
-function executorValue(office: string, variable: string, file: string): string | undefined {
-  const fromEnvironment = process.env[variable];
-
-  if (fromEnvironment !== undefined && fromEnvironment !== "") return fromEnvironment;
-
+function executorValue(office: string, file: string): string | undefined {
   const path = join(office, ".opencode", file);
 
   return existsSync(path) ? readFileSync(path, "utf8").trim() || undefined : undefined;
@@ -191,8 +186,8 @@ async function register(ctx: Plugin.Context) {
 
   await ctx.mcp.transform((editor) => {
     try {
-      const url = executorValue(office, "OFFICE_EXECUTOR_URL", "office-executor.url");
-      const token = executorValue(office, "OFFICE_EXECUTOR_TOKEN", "office-executor.token") ?? "";
+      const url = executorValue(office, "office-executor.url");
+      const token = executorValue(office, "office-executor.token") ?? "";
 
       // Browser elicitation turns approvals into links for the user.
       lastServer = url === undefined ? undefined : { type: "remote", url: `${url}/mcp?elicitation_mode=browser`, oauth: false, headers: { Authorization: `Bearer ${token}` } };

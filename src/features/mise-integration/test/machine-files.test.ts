@@ -37,8 +37,8 @@ test("with consent, sync links the package fragment before the owner's machine.t
   expect((await report(office)).map((line) => line.ok)).toEqual([true, true, true, true]);
 });
 
-test("removing a package removes its link; leaving host mode removes them all and the record", async () => {
-  const { office, dir, confD } = fixture;
+test("removing a package removes its link", async () => {
+  const { office, confD } = fixture;
 
   makeOffice(office);
   grantConsent(loadOffice(office), "");
@@ -46,20 +46,8 @@ test("removing a package removes its link; leaving host mode removes them all an
   makeOffice(office, { packages: "" });
 
   expect(await sync(loadOffice(office))).toContain(`removed ${confD}/office-t-1-demo.toml, as package demo no longer has a fragment`);
-  // The office package's tools are shared tools, so with demo gone no package has a tool in machine.packages.toml.
   expect(links()).toEqual(["office-t-2-machine.toml"]);
   expect(readMachine()?.files.map((file) => file.package)).toEqual([null, null]);
-
-  makeOffice(office, { opencode: "opencode: container\n" });
-
-  const changes = await sync(loadOffice(office));
-
-  expect(changes).toContain(`removed ${confD}/office-t-2-machine.toml, as the office now runs OpenCode in its container`);
-  expect(changes).toContain(`removed ${join(dir, "data/env.sh")}, as the office now runs OpenCode in its container`);
-  expect(changes).toEqual(expect.arrayContaining([expect.stringMatching(/^office t no longer manages this machine/)]));
-  expect(links()).toEqual([]);
-  expect(readMachine()).toBeUndefined();
-  expect(await report(office)).toEqual([]);
 });
 
 test("sync never replaces a path the record doesn't list, and check reports dangling and hand-edited links", async () => {

@@ -2,28 +2,24 @@
 //
 // - mise, which installs everything else, is the one program it keeps privately, in host-tools, off
 //   PATH, at the newest stable release three days old: it is needed before any office exists.
-// - SOPS, age (with age-keygen), gh and pre-commit are the required `office` package's tools, in
-//   every office's `machine.packages.toml` like any package's, at versions the office owns
-//   (`office upgrade-tools` bumps them). The CLI runs the version that file pins, as mise installed
-//   it, found through `mise which --tool`: no shims, PATH, link or consent needed, so it works from
-//   cron, systemd timers and CI, in either mode, before office sync has linked anything. Until that
-//   version is installed, the newest copy found serves: one mise installed, or one on PATH.
+// - SOPS, age (with age-keygen), gh and pre-commit are the required `office` package's tools, which
+//   `office up` applies as the office's shared tools (src/features/tools/). The CLI runs the applied
+//   one; until there is one, the newest copy found serves: one mise installed, found through `mise
+//   ls` and `mise which --tool` (no shims, PATH, link or consent needed, so it works from cron,
+//   systemd timers and CI before office sync has linked anything), or one on PATH.
 //
-// `office setup` installs the pinned versions with mise into mise's own install folder (through
-// Socket Firewall where it applies), the same installs a host-mode office's links then select, so
-// the machine holds one copy of each. It keeps one more thing in host-tools: `bin/gh`, a link to
+// `office setup` installs the package's starting versions with mise into mise's own install folder
+// (through Socket Firewall where it applies). It keeps one more thing in host-tools: `bin/gh`, a link to
 // that gh, the stable path git's credential helper names, since the install's own path changes
 // with every version.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
 import { Schema } from "effect";
 
-import { toolPins } from "../mise-integration/mise-toml.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { floors } from "../../../packages/office/floors.ts";
-import { packagesFile, packagesPath } from "../mise-integration/delivery.ts";
 import { newestRelease, type Candidate } from "./releases.ts";
 import { hostToolsRoot, installMise, type InstalledTool, miseExecutable, reported, requireHostPlatform } from "./mise-bootstrap.ts";
 import { appliedExecutable } from "./applied.ts";
@@ -36,7 +32,7 @@ import { miseInstallCommand } from "./firewall.ts";
 /** A command the office CLI runs that comes from the office package's tools. */
 export type OfficeCommand = "sops" | "age" | "age-keygen" | "gh" | "pre-commit";
 
-/** The office package's tool each command comes from, by its key in `machine.packages.toml`. */
+/** The office package's tool each command comes from, by its mise name. */
 const packageTool = { sops: "sops", age: "age", "age-keygen": "age", gh: "gh", "pre-commit": "pre-commit" } satisfies Record<OfficeCommand, string>;
 
 /** The commands of each of the office package's tools. */
@@ -132,55 +128,37 @@ function newestMiseInstall(mise: string, command: OfficeCommand): InstalledTool 
   return newest === undefined ? undefined : miseCopy(mise, command, newest);
 }
 
-/** The versions `machine.packages.toml` pins for the office package's tools: the office's own choice. */
-export function officePins(office: Office): Record<string, string> {
-  const path = packagesPath(office);
-  const tools = Object.keys(startingVersions());
-
-  return !existsSync(path) ? {} : Object.fromEntries(toolPins(readFileSync(path, "utf8")).filter((pin) => tools.includes(pin.tool)).map((pin) => [pin.tool, pin.version]));
-}
-
 /** Embedded floors work even when installed packages cannot load. */
 export function startingVersions() {
   return { ...floors };
 }
 
-/** What the office wants installed: its versions in machine.packages.toml, and the package's starting ones until sync writes them. */
-function wantedVersions(office: Office) {
-  return { ...startingVersions(), ...officePins(office) };
-}
-
-/** Where the CLI found an office command, the version the office pins, and whether this is mise's install of that version. */
-export type OfficeTool = InstalledTool & { pinned: string | undefined; managed: boolean };
+/** Where the CLI found an office command, and whether it is the shared tool office up applied. */
+export type OfficeTool = InstalledTool & { managed: boolean };
 
 /**
- * A command of the office package's tools: in a host-mode office, the shared tool applied on this
- * machine that exposes it; else the version `machine.packages.toml` pins, as mise installed it,
- * else the newest copy mise installed or on PATH.
+ * A command of the office package's tools: the shared tool applied on this machine that exposes
+ * it, else the newest copy mise installed or on PATH.
  */
 export function officeTool(office: Office, command: OfficeCommand): OfficeTool | undefined {
-  const pinned = officePins(office)[packageTool[command]];
   const applied = appliedExecutable(office, command);
 
-  if (applied !== undefined) return { ...applied, pinned, managed: true };
+  if (applied !== undefined) return { ...applied, managed: true };
   const mise = installedTool("mise")?.path;
-  const exact = mise === undefined || pinned === undefined ? undefined : miseCopy(mise, command, pinned);
-
-  if (exact !== undefined) return { ...exact, pinned, managed: true };
 
   const found = [mise === undefined ? undefined : newestMiseInstall(mise, command), reported(command, command)]
     .filter((candidate) => candidate !== undefined)
     .sort((left, right) => compareVersions(left.version, right.version))
     .at(-1);
 
-  return found === undefined ? undefined : { ...found, pinned, managed: false };
+  return found === undefined ? undefined : { ...found, managed: false };
 }
 
 /** The path of an office command, or an error saying how to install it. */
 export function requireOfficeTool(office: Office, command: OfficeCommand): string {
   const found = officeTool(office, command);
 
-  if (found === undefined) throw new OfficeError(`${command} isn't installed on this host: office setup --install-deps installs ${office.opencode.mode === "host" ? "the office package's version (office up then applies the office's shared tool)" : `the version the office pins in ${packagesFile}`}, or install it on PATH`);
+  if (found === undefined) throw new OfficeError(`${command} isn't installed on this host: office setup --install-deps installs the office package's version (office up then applies the office's shared tool), or install it on PATH`);
 
   return found.path;
 }
@@ -247,7 +225,7 @@ export async function onboardHostTools(
   confirm: ((text: string) => Promise<string>) | undefined,
   { installer = (mise, env) => miseInstallCommand(office, mise, env), lookupMise = async () => (await newestRelease("mise", "3d")).chosen }: OnboardOptions = {},
 ): Promise<void> {
-  const wanted = wantedVersions(office);
+  const wanted = startingVersions();
   const names = Object.entries(wanted).map(([tool, version]) => `${tool} ${version}`).join(", ");
   const candidate = await lookupMise();
 
@@ -260,7 +238,7 @@ export async function onboardHostTools(
   // Bootstrap/update mise first: the office's tools install through it. One consent covers both.
   if (miseNeeded) {
     describe("mise", mise, candidate.version);
-    say(`Office can install verified mise ${candidate.version} (published ${candidate.published}) in ${hostToolsRoot()}, then the tools this office pins in ${packagesFile} (${names}) with it, into mise's own install folder. No mise config, global selection or shell profile changes.`);
+    say(`Office can install verified mise ${candidate.version} (published ${candidate.published}) in ${hostToolsRoot()}, then the office package's tools (${names}) with it, into mise's own install folder. No mise config, global selection or shell profile changes.`);
 
     if (!authorized && confirm !== undefined) authorized = (await confirm("Install these host dependencies? [yes/no]")) === "yes";
 

@@ -7,10 +7,9 @@ import type { AddContext } from "@office/sdk/legacy";
 /**
  * A tool a package needs: a mise registry short name such as `bun`, or a backend-qualified name
  * such as `npm:@fission-ai/openspec`, at least `minimum`, the exact version the package was tested
- * with. `bin` names each executable it exposes. A `hostOnly` requirement applies only where OpenCode
- * runs on the host.
+ * with. `bin` names each executable it exposes.
  */
-export type Requirement = { name: string; minimum: string; bin: string[]; hostOnly?: boolean; postinstall?: string };
+export type Requirement = { name: string; minimum: string; bin: string[]; postinstall?: string };
 
 /**
  * One release a provider lists: its exact version, when it was published (ISO 8601 with a time zone,
@@ -57,7 +56,6 @@ const requirements = Registry.legacy<Requirement>({
       name: toolName,
       minimum: exactVersion,
       bin: executables,
-      hostOnly: { type: "boolean" },
       postinstall: { type: "string", pattern: /^(?:[A-Za-z0-9_][\w.-]*\/)*[A-Za-z0-9_][\w.-]*\.(?:sh|ts)$/.source },
     },
   },
@@ -95,7 +93,7 @@ function handle(name: string, bin: readonly string[], minimum?: string): ToolHan
 }
 
 /** What a package's `setup` passes to `tools.require`; `bin` is one executable or a list. */
-export type RequireOptions = { name: string; minimum: string; bin: string | string[]; hostOnly?: boolean; postinstall?: string };
+export type RequireOptions = { name: string; minimum: string; bin: string | string[]; postinstall?: string };
 
 /** What a package's `setup` passes to `tools.provide`. */
 export type ProvideOptions = { name: string; versionSetting: string; install: TaskBinding; releases: Releases; bin: string | string[] };

@@ -10,7 +10,7 @@ const digest = v.pipe(v.string(), v.regex(digestRule.pattern, digestRule.message
 
 const Digest = Schema.String.check(Schema.isPattern(digestRule.pattern, { message: digestRule.message }));
 
-/** The machines a host-mode office installs a pinned tool on: Linux and macOS, x64 and arm64, by Node's names. */
+/** The machines an office installs a pinned tool on: Linux and macOS, x64 and arm64, by Node's names. */
 const hostPlatforms = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"] as const;
 
 export type HostPlatform = (typeof hostPlatforms)[number];
@@ -19,7 +19,7 @@ const platformsMessage = "must map linux-x64, linux-arm64, darwin-x64 and darwin
 
 /**
  * One locked pin: a version and the SHA-256 of what the image downloads (Executor: its image
- * digest). A tool the office also installs on a host-mode office's machine (sfw) adds the SHA-256
+ * digest). A tool the office also installs on its machine (sfw) adds the SHA-256
  * of each platform's release file.
  */
 const lockEntry = v.strictObject({
@@ -30,7 +30,7 @@ const lockEntry = v.strictObject({
 
 /**
  * One locked pin: a version and the SHA-256 of what the image downloads (Executor: its image
- * digest). A tool the office also installs on a host-mode office's machine (sfw) adds the SHA-256
+ * digest). A tool the office also installs on its machine (sfw) adds the SHA-256
  * of each platform's release file.
  */
 const LockEntry = Schema.Struct({

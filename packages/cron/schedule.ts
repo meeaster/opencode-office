@@ -1,6 +1,5 @@
-// The schedule grammar: five UTC cron fields or a macro such as @daily. From one reading come the
-// systemd calendar a host timer uses, the numeric line Supercronic reads, and the matcher catch-up
-// uses, so every runner fires at the same minutes.
+// The schedule grammar: five UTC cron fields or a macro such as @daily, read into the systemd
+// calendar a timer uses.
 const macros = new Map(Object.entries({
   "@yearly": "0 0 1 1 *",
   "@annually": "0 0 1 1 *",
@@ -101,11 +100,6 @@ function values(set: Set<number> | undefined, format: (value: number) => string 
   return set === undefined ? "*" : [...set].sort((a, b) => a - b).map(format).join(",");
 }
 
-/** Numeric supercronic input from the same fields used for catch-up. */
-export function numericSchedule(fields: ScheduleFields): string {
-  return [fields.minute, fields.hour, fields.day, fields.month, fields.weekday].map(field => values(field)).join(" ");
-}
-
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /** The systemd OnCalendar value for the same minutes, in UTC. */
@@ -115,37 +109,4 @@ export function calendar({ minute, hour, day, month, weekday }: ScheduleFields):
   const time = `${values(hour, two)}:${values(minute, two)}:00`;
 
   return `${weekday === undefined ? "" : `${values(weekday, (index: number) => weekdays[index])} `}${date} ${time} UTC`;
-}
-
-/** A matcher for the minutes a schedule's fields allow. */
-export function schedule({ minute, hour, day, month, weekday }: ScheduleFields): (date: Date) => boolean {
-
-  // Cron's rule: when both day fields are restricted, either one matching is enough.
-
-  return (date: Date) => {
-    const dayMatches = day === undefined || day.has(date.getUTCDate());
-    const weekdayMatches = weekday === undefined || weekday.has(date.getUTCDay());
-
-    return (
-      (minute === undefined || minute.has(date.getUTCMinutes())) &&
-      (hour === undefined || hour.has(date.getUTCHours())) &&
-      (month === undefined || month.has(date.getUTCMonth() + 1)) &&
-      (day !== undefined && weekday !== undefined ? dayMatches || weekdayMatches : dayMatches && weekdayMatches)
-    );
-  };
-}
-
-/** The latest minute at or before `now` that the schedule matches, within the last year. */
-export function lastDue(matches: (date: Date) => boolean, now: Date): Date | undefined {
-  const minute = new Date(now);
-
-  minute.setUTCSeconds(0, 0);
-
-  for (let step = 0; step < 366 * 24 * 60; step++) {
-    if (matches(minute)) return minute;
-
-    minute.setUTCMinutes(minute.getUTCMinutes() - 1);
-  }
-
-  return undefined;
 }

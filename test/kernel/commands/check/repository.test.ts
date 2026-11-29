@@ -28,23 +28,23 @@ function versionReports(office: ReturnType<typeof loadOffice>) {
 }
 
 test.each(["2.0.0-beta.64", "2.0.0-beta.48"])("a locked and applied Executor %s passes the pin checks", (version) => {
-  writeFileSync(join(dir, "office.yaml"), `name: t\nstate: ./state\ntools:\n  executor: ${version}\n`);
+  writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: ./state\ntools:\n  executor: ${version}\n`);
 
   const office = loadOffice(dir);
   const pins = { ...defaultPins, executor: { ...defaultPins.executor, version } };
   writeLock(dir, pins);
-  writeApplied(office, pins, undefined);
+  writeApplied(office, pins);
   const reports = versionReports(office);
 
   expect(reports).toEqual([[true, "versions", expect.stringContaining(`executor ${version}`)]]);
 });
 
 test("an Executor downgrade is reported as pending and refused", () => {
-  writeFileSync(join(dir, "office.yaml"), "name: t\nstate: ./state\ntools:\n  executor: 2.0.0-beta.48\n  sfw: 1.0.0\n");
+  writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: ./state\ntools:\n  executor: 2.0.0-beta.48\n  sfw: 1.0.0\n");
 
   const office = loadOffice(dir);
   writeLock(dir, { ...defaultPins, executor: { ...defaultPins.executor, version: "2.0.0-beta.48" }, sfw: { ...defaultPins.sfw, version: "1.0.0" } });
-  writeApplied(office, { ...defaultPins, executor: { ...defaultPins.executor, version: "2.0.0-beta.64" } }, undefined);
+  writeApplied(office, { ...defaultPins, executor: { ...defaultPins.executor, version: "2.0.0-beta.64" } });
   const reports = versionReports(office);
 
   expect(reports).toEqual([

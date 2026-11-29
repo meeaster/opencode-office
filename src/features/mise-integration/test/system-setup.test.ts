@@ -8,6 +8,7 @@ import { envFilePath } from "../../machine/paths.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { loadOffice } from "../../../office.ts";
+import { releaseMachine } from "../../../commands/compose.ts";
 import { systemPlatformVariable } from "../system.ts";
 import { offerRestart, type Run, type RunResult, systemStep, verifySystems } from "../system-setup.ts";
 import { definitionText, settingsSchema, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
@@ -43,9 +44,9 @@ function write(path: string, content: string): void {
 
 const ready = () => join(dir, "root/usr/bin/demo-browser");
 
-/** A host-mode office with a local package `demo` whose system recipe is on, and a machine.toml with `machine`. */
-function makeOffice({ demo = true, machine = "", mode = "host" } = {}): void {
-  const opencode = mode === "host" ? "opencode:\n  mode: host\n  url: http://127.0.0.1:49999\n" : "opencode: container\n";
+/** An office with a local package `demo` whose system recipe is on, and a machine.toml with `machine`. */
+function makeOffice({ demo = true, machine = "" } = {}): void {
+  const opencode = "opencode:\n  mode: host\n  url: http://127.0.0.1:49999\n";
 
   write(join(office, "office.yaml"), `name: t\n${opencode}packages:\n${demo ? "  - name: demo\n    settings:\n      on: true\n" : "  []\n"}`);
   write(join(office, "machine.toml"), `[tools]\n${machine}`);
@@ -114,7 +115,7 @@ const ok = (stdout = ""): RunResult => ({ status: 0, stdout, stderr: "" });
 const pendingCheck: RunResult = { status: 100, stdout: "add Google's repository\n", stderr: "" };
 
 // These tests share one synced office: none changes it but for the ready path, which each removes.
-describe("in a synced host-mode office whose demo system recipe is on", () => {
+describe("in a synced office whose demo system recipe is on", () => {
   let shared: string;
   let fresh: string;
   let synced: Awaited<ReturnType<typeof prepare>>;
@@ -237,7 +238,6 @@ test("a fresh machine: setup lists what is pending, applies it in the office's s
 
   const apply = calls.find((call) => call.command.includes("--only"));
 
-  // No package declares a tool in machine.packages.toml: the office package's are shared tools.
   expect(apply).toEqual({ command: ["/opt/mise", "bootstrap", "--only", "packages,files", "--yes"], cwd: "/", terminal: true, links: [join(office, ".office/mise/demo.toml"), join(office, "machine.toml")] });
   // mise read only the office's files when it planned, too.
   expect(calls.filter((call) => call.command.includes("plan")).every((call) => call.links.every((link) => link.startsWith(office)))).toBe(true);
@@ -255,17 +255,13 @@ test("machine.toml's packages alone are offered, without any package recipe", as
   expect(calls.map((call) => call.command[0])).toEqual(["mise"]);
 });
 
-test("setup leaves the machine alone in a container-mode office, without consent, or with nothing declared", async () => {
+test("setup leaves the machine alone without consent, or with nothing declared", async () => {
   const { run, calls } = machine({ check: pendingCheck, plan: ok(plan({ x: "create" })) });
 
-  makeOffice({ mode: "container" });
-
-  let state = await prepare(false);
-
-  expect(await systemStep(state.loaded, state.installed, { mise: "mise", ask: undefined, run })).toBe("skipped");
-
   makeOffice();
-  state = await prepare(false);
+  // The machine stays the office's from the tests before: release it first.
+  releaseMachine(loadOffice(office));
+  let state = await prepare(false);
 
   expect(await systemStep(state.loaded, state.installed, { mise: "mise", ask: undefined, run })).toBe("skipped");
 
@@ -274,7 +270,7 @@ test("setup leaves the machine alone in a container-mode office, without consent
 
   expect(await systemStep(state.loaded, state.installed, { mise: "mise", ask: undefined, run })).toBe("skipped");
   expect(calls).toEqual([]);
-  expect(printed).toEqual(["System setup: none here (the office runs OpenCode in its container)", "System setup: none here (this office doesn't manage this machine)", "System setup: none here (the office declares none)"]);
+  expect(printed).toEqual(["System setup: none here (this office doesn't manage this machine)", "System setup: none here (the office declares none)"]);
 });
 
 test("a stale managed server is offered a restart: accepted outside it restarts, inside it queues, declined or unattended it keeps serving", async () => {

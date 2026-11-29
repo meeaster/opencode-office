@@ -1,12 +1,10 @@
 // GitHub for an office, over HTTPS through gh: which declared sources are on a GitHub host and
-// whether they read without a login, the host's gh login and git wiring, and the host's gh
-// configuration shared read-only with the container. gh is one of the office package's tools, so
-// the host's CLI and the container both run the version machine.packages.toml pins.
-// One login, made on the host, serves host-side cloning, the container's agents and its cron jobs.
+// whether they read without a login, and the host's gh login and git wiring. gh is one of the
+// office package's tools. One login, made on the host, serves cloning, agents and cron jobs.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 
 import * as v from "valibot";
 import { parse } from "yaml";
@@ -19,8 +17,7 @@ import { clones } from "./layout.ts";
 import type { DeclaredAccess } from "./loader/access.ts";
 import { type Office, OfficeError, type Repository, updateConfig } from "./office.ts";
 import { check } from "./parse.ts";
-import { compareVersions } from "./versions.ts";
-import { inherit, progress, say, stream, warn } from "./report/index.ts";
+import { inherit, progress, say, stream } from "./report/index.ts";
 
 /** A declared clone source: a reference, plugin, package or a repository a package declares, such as a working repository. */
 export type Source = { what: string; url: string; pushes: boolean };
@@ -139,12 +136,12 @@ export async function planGithub(office: Office, references: readonly Repository
 const statusSchema = v.object({
   hosts: v.record(
     v.string(),
-    v.array(v.object({ state: v.string(), error: v.optional(v.string()), active: v.boolean(), login: v.optional(v.string()), tokenSource: v.string(), refreshable: v.optional(v.boolean()) })),
+    v.array(v.object({ state: v.string(), error: v.optional(v.string()), active: v.boolean(), login: v.optional(v.string()) })),
   ),
 });
 
-/** The active account gh has for a host: whether it works (and gh's error), and where its token comes from. */
-export type Login = { state: string; error?: string; account: string | undefined; tokenSource: string; refreshable: boolean };
+/** The active account gh has for a host: whether it works (and gh's error). */
+export type Login = { state: string; error?: string; account: string | undefined };
 
 /** gh's environment; prompts only for `gh auth login`, which the user answers. */
 function ghEnvironment(gh: InstalledTool, { prompts = false } = {}): NodeJS.ProcessEnv {
@@ -181,7 +178,7 @@ export function ghLogin(gh: InstalledTool, host: string): Login | undefined {
   const result = check(v.safeParse(statusSchema, document));
   const entry = result.ok ? result.value.hosts[host]?.find((candidate) => candidate.active) : undefined;
 
-  return entry === undefined ? undefined : { state: entry.state, error: entry.error, account: entry.login, tokenSource: entry.tokenSource, refreshable: entry.refreshable === true };
+  return entry === undefined ? undefined : { state: entry.state, error: entry.error, account: entry.login };
 }
 
 /** Why the host's login for a host doesn't work, or undefined when it does. */
@@ -189,21 +186,6 @@ export function loginProblem(login: Login | undefined): string | undefined {
   if (login === undefined) return "not logged in";
 
   return login.state === "success" ? undefined : `gh can't use the login of ${login.account ?? "its account"} (${login.error ?? login.state})`;
-}
-
-/**
- * Why a login can't be shared with the container, or undefined when it can: the token must sit in
- * gh's hosts.yml, which the container mounts, and must not be an expiring one, whose refresh token
- * rotates, so two copies refreshing it would sign each other out.
- */
-export function unshareable(login: Login): string | undefined {
-  if (login.refreshable) return "it is an expiring token whose refresh token rotates, which two machines can't share";
-
-  if (login.tokenSource === "keyring") return "gh keeps its token in the system keyring, which the container can't read";
-
-  if (!isAbsolute(login.tokenSource)) return `its token comes from ${login.tokenSource}, which the container doesn't get`;
-
-  return undefined;
 }
 
 /** The credential helper git on this host uses for https://<host>, the last one configured. */
@@ -223,11 +205,8 @@ export function isGhHelper(helper: string | undefined): boolean {
   return executable !== undefined && spawnSync(executable, ["--version"], { stdio: "ignore", timeout: 30_000 }).status === 0;
 }
 
-function loginCommand(gh: InstalledTool, host: string, container: boolean): string[] {
-  // The container reads the token from hosts.yml, and gh before 2.103 has no --expiring option.
-  const extra = container ? ["--insecure-storage", ...(compareVersions(gh.version, "2.103.0") >= 0 ? ["--expiring=false"] : [])] : [];
-
-  return ["auth", "login", "--hostname", host, "--git-protocol", "https", "--web", ...extra];
+function loginCommand(host: string): string[] {
+  return ["auth", "login", "--hostname", host, "--git-protocol", "https", "--web"];
 }
 
 type Ask = ((text: string) => Promise<string>) | undefined;
@@ -256,7 +235,7 @@ export async function githubStep(office: Office, plan: GithubPlan, ask: Ask): Pr
     if (ask === undefined) throw new OfficeError(guidance);
 
     say(`GitHub (${plan.hosts.join(", ")}): ${reasons}`);
-    say(`Setting up GitHub uses one gh login made on this host: gh as git's HTTPS credential helper (gh auth setup-git, which writes your global git config)${office.opencode.mode === "container" ? ", and the host's gh configuration shared read-only with the opencode container" : ""}.`);
+    say(`Setting up GitHub uses one gh login made on this host: gh as git's HTTPS credential helper (gh auth setup-git, which writes your global git config).`);
 
     if ((await ask("Set up GitHub and record git.credentials: gh in office.yaml? [yes/no]")) !== "yes") throw new OfficeError(guidance);
 
@@ -264,35 +243,30 @@ export async function githubStep(office: Office, plan: GithubPlan, ask: Ask): Pr
     say("recorded git.credentials: gh in office.yaml (review and commit it)", "GitHub: ");
   }
 
-  const container = current.opencode.mode === "container";
   const gh = officeTool(current, "gh");
 
   if (gh === undefined) throw new OfficeError("office.yaml uses GitHub through gh (git.credentials: gh), but gh isn't installed on this host: rerun office setup --install-deps, which installs the office package's gh, or install gh on PATH");
 
-  if (container && process.getuid?.() !== 1000) warn(`the container user is uid 1000 and this host user is uid ${process.getuid?.()}, so the container can't read ${ghConfigDir()}`, `GitHub: warning: the container user is uid 1000 and this host user is uid ${process.getuid?.()}, so the container can't read ${ghConfigDir()}`);
-
   for (const host of plan.hosts) {
     const login = ghLogin(gh, host);
-    const problem = login?.state !== "success" ? loginProblem(login) : container ? unshareable(login) : undefined;
+    const problem = login?.state !== "success" ? loginProblem(login) : undefined;
 
     if (problem === undefined) {
       say(`logged in to ${host} as ${login?.account ?? "?"}`, "GitHub: ");
       continue;
     }
 
-    const command = `gh ${loginCommand(gh, host, container).join(" ")}`;
+    const command = `gh ${loginCommand(host).join(" ")}`;
 
     // A browser login needs a person: setup runs it in their terminal, or stops with the command.
     if (ask === undefined) throw new OfficeError(`GitHub: ${host}: ${problem}. Logging in needs you in a browser: run ${command} in a terminal, then rerun office setup`);
 
-    const what = `${host}: ${problem}; logging in with ${command}${container ? ` (the token is stored in ${join(ghConfigDir(), "hosts.yml")}, mode 600, so the container can read it)` : ""}`;
+    const what = `${host}: ${problem}; logging in with ${command}`;
     // A browser login is the user's: gh gets the terminal, with any live display paused.
-    const result = await inherit(what, () => spawnSync(gh.path, loginCommand(gh, host, container), { stdio: "inherit", env: ghEnvironment(gh, { prompts: true }) }));
+    const result = await inherit(what, () => spawnSync(gh.path, loginCommand(host), { stdio: "inherit", env: ghEnvironment(gh, { prompts: true }) }));
     const after = ghLogin(gh, host);
 
     if (result.status !== 0 || after?.state !== "success") throw new OfficeError(`gh auth login didn't complete for ${host}; rerun office setup`);
-
-    if (container && unshareable(after) !== undefined) throw new OfficeError(`the new login for ${host} can't be shared with the container: ${unshareable(after)}. Run ${command} and rerun office setup`);
   }
 
   for (const host of plan.hosts.filter((candidate) => !isGhHelper(gitHelper(candidate)))) {
@@ -305,8 +279,7 @@ export async function githubStep(office: Office, plan: GithubPlan, ask: Ask): Pr
     say(`git uses ${gitHelper(host)} for https://${host}`, "GitHub: ");
   }
 
-  if (container) say(`ready; office up shares ${ghConfigDir()} read-only with the opencode container`, "GitHub: ");
-  else say("ready", "GitHub: ");
+  say("ready", "GitHub: ");
 
   return current;
 }

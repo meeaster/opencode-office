@@ -63,7 +63,7 @@ export function definitionFixture({ second = true } = {}) {
     const checkout = toolPath(".");
     git(["init", "-q", dist]);
 
-    for (const path of ["src", "packages", "sdk", "template", "image", "compose.yaml", "LICENSE", "package.json", "tsconfig.json"]) cpSync(join(checkout, path), join(dist, path), { recursive: true });
+    for (const path of ["src", "packages", "sdk", "template", "compose.yaml", "LICENSE", "package.json", "tsconfig.json"]) cpSync(join(checkout, path), join(dist, path), { recursive: true });
     writePackage(join(dist, "packages/arrival/office.ts"), definitionText(`{}`, `${marker}`));
     const aws = join(dist, "packages/aws-emulator/office.ts");
     write(aws, read(aws).replace("if (!ctx.settings.source_reference) return;", 'throw Error("changed built-in collector");'));
@@ -177,16 +177,33 @@ export function definitionFixture({ second = true } = {}) {
     const config = join(dir, "office.yaml");
     const lock = join(dir, "office.lock");
 
-    // Desired releases of the built-ins' shared tools, so a host-mode office's sync asks mise for none.
+    // Desired releases of the built-ins' shared tools, so the office's sync asks mise for none.
     writeFileSync(lock, `${existsSync(lock) ? read(lock) : ""}${sharedToolsLock("  npm:agent-browser: { version: 0.43.0 }", "  core:bun: { version: 1.4.4 }", "  aqua:aws/aws-cli: { version: 2.40.4 }")}`);
-    // The template selects executor, whose `up` needs the office's Executor: a test selects it itself.
-    const initial = read(config).replace(/^ {2}- name: executor\n/m, "");
+    // The office as far as office check looks before office up: the machine is its own, Socket
+    // Firewall is off (office up would install it), Browse is a stand-in, and the office package's
+    // jobs are off (office up would set their timers). The template selects executor, whose `up`
+    // needs the office's Executor: a test selects it itself.
+    const officeName = /^name: (.*)$/m.exec(read(config))?.[1];
+    // Gives the machine to the office at `office`, with this name: the files the record lists go with it.
+    const manage = (office: string) => {
+      if (existsSync(env.OFFICE_MACHINE_RECORD)) {
+        for (const file of (JSON.parse(read(env.OFFICE_MACHINE_RECORD)) as { files: { path: string }[] }).files) rmSync(file.path, { force: true });
+      }
 
-    writeFileSync(config, initial);
+      writeFileSync(env.OFFICE_MACHINE_RECORD, JSON.stringify({ office: { name: officeName, dir: office }, consented: "fixture", files: [] }));
+    };
+
+    manage(dir);
+    write(join(home, ".local/bin/browse"), "#!/bin/sh\n", 0o755);
+    const initial = read(config).replace(/^ {2}- name: executor\n/m, "").replace(/^ {2}sfw: (\S+)$/m, "  sfw: { version: $1, enabled: false }");
+    const quietJobs = "  - name: cron\n    settings: {overrides: {package.office.update-references: {enabled: false}, package.office.upgrade-tools: {enabled: false}}}\n";
+
+    writeFileSync(config, initial + quietJobs);
     const cli = (status: number, ...args: string[]) => run(exe, status, "--office", dir, ...args);
     const newer = (status: number, ...args: string[]) => run(variant, status, "--office", dir, ...args);
 
-    return { dir, home, env, probe, cli, newer, run, select: (entries: string) => write(config, initial + entries) };
+    // A test that selects cron itself says which jobs apply.
+    return { dir, home, env, probe, cli, newer, run, manage, select: (entries: string) => write(config, initial + (/^ {2}- name: cron$/m.test(entries) ? "" : quietJobs) + entries) };
   }
 
   /**

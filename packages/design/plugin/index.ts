@@ -3,11 +3,9 @@
 // doop Executor app instead, and this plugin registers no MCP server, so the tools aren't offered
 // twice.
 //
-// Without the app, sessions authenticate with a Doop agent key, which acts as the account that minted it on every
-// request. OAuth can't work from the office's container: Doop names its BETTER_AUTH_URL, the
-// browser's localhost address, as the authorization server, which the container can't reach. The
-// key lives in the office's `.opencode/doop/agent-key`, which the package's seed keeps out of
-// git; the office folder is the one place both a container session and a host session can read.
+// Without the app, sessions authenticate with a Doop agent key, which acts as the account that
+// minted it on every request. The key lives in the office's `.opencode/doop/agent-key`, which the
+// package's seed keeps out of git.
 //
 // The office bundles it with the applied settings reader into the one index.js an office holds,
 // so it runs with nothing installed.
@@ -40,13 +38,9 @@ function browserAddress(settings: Settings): string {
   return settings.executorApp && settings.oauth ? `http://doop.localhost:${settings.port}` : `http://localhost:${settings.port}`;
 }
 
-/**
- * The address this OpenCode server reaches Doop at: by its service name on the compose network
- * from the office's `opencode` container, which sets OFFICE_CONTAINER=1, else the loopback port
- * on the host. Doop listens on the published port inside its container too.
- */
+/** The address this OpenCode server reaches Doop at: its published loopback port. */
 function serverAddress(settings: Settings): string {
-  return process.env.OFFICE_CONTAINER === "1" ? `http://doop:${settings.port}` : `http://localhost:${settings.port}`;
+  return `http://localhost:${settings.port}`;
 }
 
 const executorConnection =

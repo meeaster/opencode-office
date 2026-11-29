@@ -26,7 +26,7 @@ function file(path: string, text = "x\n"): void {
 }
 
 function places(): Places {
-  return sessionPlaces({ dir: office, state: join(dir, "state"), opencode: { mode: "host" } }, {}, home);
+  return sessionPlaces({ dir: office }, {}, home);
 }
 
 const lines = () => describeOutside(scanOutside(places()), home);
@@ -157,7 +157,7 @@ test("reads the folders above the office: .opencode/, config files and AGENTS.md
 });
 
 test("honors XDG_CONFIG_HOME and OPENCODE_CONFIG_DIR on the host", () => {
-  const hostOffice = { dir: office, state: join(dir, "state"), opencode: { mode: "host" as const } };
+  const hostOffice = { dir: office };
 
   expect(sessionPlaces(hostOffice, { XDG_CONFIG_HOME: join(dir, "xdg") }, home).configDir).toBe(join(dir, "xdg/opencode"));
   expect(sessionPlaces(hostOffice, { XDG_CONFIG_HOME: join(dir, "xdg"), OPENCODE_CONFIG_DIR: join(dir, "custom") }, home).configDir).toBe(join(dir, "custom"));
@@ -167,28 +167,6 @@ test("honors XDG_CONFIG_HOME and OPENCODE_CONFIG_DIR on the host", () => {
   expect(host.label).toBe(`the host's home (${home})`);
   expect(host.ancestors.filter((ancestor) => ancestor.instructions).map((ancestor) => ancestor.dir)).toEqual([join(home, "work"), home]);
   expect(host.ancestors.at(-1)).toEqual({ dir: "/", instructions: false });
-});
-
-test("in container mode, reads the container's home in the office's state", () => {
-  const state = join(dir, "state");
-  const container = sessionPlaces({ dir: office, state, opencode: { mode: "container" } }, {}, home);
-  const hostHome = join(state, "opencode-home");
-
-  expect(container.label).toBe(`the container's home (/home/office, kept at ${hostHome})`);
-  expect(container.home).toBe(hostHome);
-  expect(container.configDir).toBe(join(hostHome, ".config/opencode"));
-  expect(container.systemDir).toBeUndefined();
-  expect(container.ancestors).toEqual([{ dir: hostHome, instructions: true }]);
-  expect(container.fromSession("/home/office/.claude/skills/a/SKILL.md")).toBe(join(hostHome, ".claude/skills/a/SKILL.md"));
-  expect(container.fromSession("/home/office/workspace/.opencode/skills/b/SKILL.md")).toBe(join(office, ".opencode/skills/b/SKILL.md"));
-  expect(container.fromSession("/etc/opencode/skills/c/SKILL.md")).toBeUndefined();
-
-  mkdirSync(join(hostHome, ".agents/skills/shared"), { recursive: true });
-  writeFileSync(join(hostHome, ".agents/skills/shared/SKILL.md"), "x\n");
-  // The host's home doesn't matter in container mode.
-  file(".agents/skills/host-only/SKILL.md");
-
-  expect(describeOutside(scanOutside(container), container.home)).toEqual(["skill shared: ~/.agents/skills/shared"]);
 });
 
 test("the server's answer marks shadowed and failed items and adds what the scan missed", () => {

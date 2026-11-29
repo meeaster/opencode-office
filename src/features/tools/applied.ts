@@ -91,12 +91,11 @@ export function activate(office: Pick<Office, "state">, applied: Applied): void 
 }
 
 /**
- * The applied executable `bin` of a host-mode office's shared tools, with its tool's version;
+ * The applied executable `bin` of the office's shared tools, with its tool's version;
  * undefined when none is applied. Throws, naming the drift, when that executable isn't the file
  * activation measured, so no other copy is used in its place.
  */
 export function appliedExecutable(office: Pick<Office, "state" | "opencode">, bin: string): { path: string; version: string } | undefined {
-  if (office.opencode.mode !== "host") return undefined;
   const tools = toolsState(office);
 
   for (const [name, tool] of readApplied(office).tools) {
@@ -115,7 +114,7 @@ export function appliedExecutable(office: Pick<Office, "state" | "opencode">, bi
 
 /** Tells the office's scripts where its tools are (`@office/tools/applied`); writes only when that changes. */
 export function publishToolsLocation(office: Pick<Office, "dir" | "state" | "opencode">): string[] {
-  const location: ToolsLocation = office.opencode.mode === "host" ? { mode: "host", tools: toolsState(office) } : { mode: "container" };
+  const location: ToolsLocation = { mode: "host", tools: toolsState(office) };
   const text = `${JSON.stringify(location)}\n`;
   const path = join(office.dir, toolsLocationPath);
 

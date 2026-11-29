@@ -63,20 +63,15 @@ function guidance(): string {
 
 try {
   assert.equal(registeredCommand(), undefined);
+  assert.match(guidance(), /agent-browser`: no applied executable/);
+  symlinkSync(generation, join(tools, "current"));
+  await settle(() => mcpReloads > 0 && skillReloads > 0);
+  assert.ok(mcpReloads > 0 && skillReloads > 0, "activation must reload MCP and skills");
+  assert.deepEqual(registeredCommand(), [path, "mcp", "--tools", "core"]);
 
-  if (process.env.OFFICE_CONTAINER === "1") {
-    assert.match(guidance(), /agent-browser`: the container has no executable/);
-  } else {
-    assert.match(guidance(), /agent-browser`: no applied executable/);
-    symlinkSync(generation, join(tools, "current"));
-    await settle(() => mcpReloads > 0 && skillReloads > 0);
-    assert.ok(mcpReloads > 0 && skillReloads > 0, "activation must reload MCP and skills");
-    assert.deepEqual(registeredCommand(), [path, "mcp", "--tools", "core"]);
-
-    writeFileSync(path, "changed executable");
-    assert.equal(registeredCommand(), undefined);
-    assert.match(guidance(), /office neither runs a changed tool nor substitutes another copy/);
-  }
+  writeFileSync(path, "changed executable");
+  assert.equal(registeredCommand(), undefined);
+  assert.match(guidance(), /office neither runs a changed tool nor substitutes another copy/);
 } finally {
   close();
 }

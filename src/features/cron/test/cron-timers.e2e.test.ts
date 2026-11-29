@@ -2,7 +2,7 @@
 // host.timers, `office check` compares them with the jobs as they are now, `office down` removes
 // them through cron's `down` even with another package broken, and leaves them, saying so, when cron
 // itself can't load. Timers the release before wrote are adopted in place. systemctl and Docker
-// are stand-ins recording their calls; cron-container.e2e.test.ts covers container mode.
+// are stand-ins recording their calls.
 import { expect, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -21,17 +21,17 @@ function cronUnits(f: DefinitionFixture) {
 const readCall = /^(systemctl --user show |docker compose -p \S+ -f \S+ ps --status running )/;
 
 /**
- * `office check` in a host office: its cron package lines. The fixture's check exits 1 for two
- * failures unrelated to cron, always the same: Browse isn't installed and the machine gave no
- * consent; the test requires exactly those. Check is read-only: every unit file's bytes are the
- * same after it, every call it made is a read, and it read the state of each cron timer office wrote.
+ * `office check` in a host office: its cron package lines. Every failure is cron's, and check exits
+ * 1 exactly when there is one. Check is read-only: every unit file's bytes are the same after it,
+ * every call it made is a read, and it read the state of each cron timer office wrote.
  */
 function hostCheck(f: DefinitionFixture): string[] {
   const files = () => Object.fromEntries(units(f).map(file => [file, read(join(f.home, "units", file))]));
   const before = files();
 
   take(f);
-  const output = f.cli(1, "check");
+  const result = Bun.spawnSync([exe, "--office", f.dir, "check"], { cwd: f.dir, env: f.env });
+  const output = result.stdout.toString() + result.stderr.toString();
   const calls = take(f);
 
   expect(files()).toEqual(before);
@@ -44,7 +44,8 @@ function hostCheck(f: DefinitionFixture): string[] {
 
   const lines = output.split("\n");
 
-  expect(lines.filter(line => line.startsWith("FAIL ") && !line.startsWith("FAIL package cron:")).map(line => line.slice(0, line.indexOf(":")))).toEqual(["FAIL package browser", "FAIL machine"]);
+  expect(lines.filter(line => line.startsWith("FAIL ") && !line.startsWith("FAIL package cron:")), output).toEqual([]);
+  expect(result.exitCode, output).toBe(lines.some(line => line.startsWith("FAIL ")) ? 1 : 0);
 
   return lines.filter(line => /^(FAIL|WARN) package cron:/.test(line));
 }

@@ -14,7 +14,7 @@ function plain(verbose = false) {
 test("the plain renderer writes one line per event, prefixed with the stage's key, and nothing else", async () => {
   const { out, err, reporter } = plain();
 
-  reporter.begin("office personal · host mode · ~/office");
+  reporter.begin("office personal · ~/office");
 
   const stage = reporter.stage("Tools", { key: "tools" });
 
@@ -31,7 +31,7 @@ test("the plain renderer writes one line per event, prefixed with the stage's ke
   reporter.finish([{ title: "Next steps", items: [{ label: "Pair", value: "office pair" }, { label: "Add this line:" }, { label: "", value: "source ~/env.sh" }] }]);
 
   expect(out).toEqual([
-    "office setup: office personal · host mode · ~/office",
+    "office setup: office personal · ~/office",
     "tools: checking docker",
     "tools: installed",
     "tools: by mise",

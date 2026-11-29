@@ -76,7 +76,7 @@ function opencodePath(office: Office, servicePath: string): string {
   const program = recorded?.kind === "file" && recorded.service === "opencode" ? recorded.program : undefined;
   const path = (program === undefined ? null : Bun.which(program)) ?? Bun.which("opencode");
 
-  if (path === null) throw new OfficeError("install OpenCode on this host first; office does not install it in host mode");
+  if (path === null) throw new OfficeError("install OpenCode on this host first; office does not install it");
 
   // Keep an installer-managed symlink, rather than resolving it to a versioned target.
   return absoluteProgram(path);
@@ -104,8 +104,6 @@ function hostKey(host: string): string {
 }
 
 function serverAddress(office: Office): URL {
-  if (office.opencode.url === undefined) throw new OfficeError("managed OpenCode requires a host URL");
-
   const url = new URL(office.opencode.url);
 
   if (url.hostname === "localhost") url.hostname = "127.0.0.1";

@@ -13,7 +13,7 @@ import { copyTemplate, sync } from "./sync.ts";
 
 /** What `office init` prints last: what a new office needs before it runs. */
 export function nextSteps(dir: string): string {
-  return `Next: review ${join(dir, "office.yaml")} (choose container or host mode, add a git identity, select packages such as repos),
+  return `Next: review ${join(dir, "office.yaml")} (set your OpenCode server's url, add a git identity, select packages such as repos),
 then run office setup in ${dir}.`;
 }
 

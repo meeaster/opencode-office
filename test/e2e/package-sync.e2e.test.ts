@@ -29,9 +29,8 @@ function claims({ tool, task, reference, extra = "", file, mark }: { tool: strin
   }${sync}}`, imports);
 }
 
-/** office.yaml for a host-mode office selecting `packages`. */
+/** office.yaml selecting `packages`. */
 const host = (packages: string) => `name: applied\nopencode: {mode: host, url: 'http://127.0.0.1:1'}\ntools: {sfw: {enabled: false}}\npackages:\n${packages}`;
-const container = (packages: string) => `name: applied\nopencode: container\npackages:\n${packages}`;
 
 test("a setup that throws stops package sync and changes nothing it applies; fixed, the next sync applies every edit", () => {
   const { dir, cli } = fixture("setup-throws");
@@ -39,18 +38,17 @@ test("a setup that throws stops package sync and changes nothing it applies; fix
   const first = join(dir, "packages/first");
   const second = join(dir, "packages/second/office.ts");
   const third = join(dir, "packages/third");
-  writePackage(join(first, "office.ts"), claims({ tool: "jq@1.7.1", task: "Say hello", reference: "first-docs", extra: 'opencode.plugins.add(c, {directory: "plugin"});', file: "first.md", mark: "first\n" }), { dependencies });
+  writePackage(join(first, "office.ts"), claims({ tool: "bun@1.4.4", task: "Say hello", reference: "first-docs", extra: 'opencode.plugins.add(c, {directory: "plugin"});', file: "first.md", mark: "first\n" }), { dependencies });
   write(join(first, "hello.sh"), "echo hello\n");
   write(join(first, "plugin/index.ts"), "export default { id: \"first\", async setup() {} };\n");
   writePackage(second, definitionText("{setup(){}}"));
   writePackage(join(third, "office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
   write(join(third, "plugin/index.ts"), "export default { id: \"third\", async setup() {} };\n");
-  write(yaml, container("  - name: first\n  - name: second\n  - name: third\n"));
+  write(yaml, host("  - name: first\n  - name: second\n  - name: third\n"));
   cli(0, "sync", "--packages");
 
   const outputs = {
     installed: () => lstatSync(join(dir, ".office/packages/office")).ino,
-    tools: () => read(join(dir, "machine.packages.toml")),
     fragment: () => read(join(dir, ".office/mise/first.toml")),
     plugin: () => readlinkSync(join(dir, ".opencode/plugins/first")),
     marker: () => read(join(dir, "notes/first.md")),
@@ -61,21 +59,19 @@ test("a setup that throws stops package sync and changes nothing it applies; fix
 
   const snapshot = () => Object.fromEntries(Object.entries(outputs).map(([name, output]) => [name, output()]));
   const before = snapshot();
-  expect(before.tools).toContain('"jq" = "1.7.1" # first');
   expect(before.fragment).toContain("Say hello");
   expect(before.applied).toContain("first-docs");
 
   writePackage(second, definitionText('{setup(){throw Error("second is broken")}}'));
-  writePackage(join(first, "office.ts"), claims({ tool: "jq@1.8.0", task: "Say goodbye", reference: "first-guide", file: "first.md", mark: "edited\n" }), { dependencies });
+  writePackage(join(first, "office.ts"), claims({ tool: "bun@1.4.4", task: "Say goodbye", reference: "first-guide", file: "first.md", mark: "edited\n" }), { dependencies });
   rmSync(join(first, "plugin"), { recursive: true });
-  write(yaml, container("  - name: first\n  - name: second\n"));
+  write(yaml, host("  - name: first\n  - name: second\n"));
   expect(cli(1, "sync", "--packages")).toContain("FAILED package second: second is broken");
   expect(snapshot()).toEqual(before);
 
   writePackage(second, definitionText("{setup(){}}"));
   cli(0, "sync", "--packages");
   expect(outputs.installed()).not.toBe(before.installed);
-  expect(outputs.tools()).toContain('"jq" = "1.8.0" # first');
   expect(outputs.fragment()).toContain("Say goodbye");
   expect(outputs.applied()).toContain("first-guide");
   expect(outputs.applied()).not.toContain("first-docs");
@@ -83,10 +79,9 @@ test("a setup that throws stops package sync and changes nothing it applies; fix
   expect(lstatSync(join(dir, ".opencode/plugins/first"), { throwIfNoEntry: false })).toBeUndefined();
   expect(lstatSync(join(dir, ".opencode/plugins/third"), { throwIfNoEntry: false })).toBeUndefined();
 
-  // Still selected, first stops requiring its tool and drops its task: both outputs follow.
+  // Still selected, first drops its task: its fragment goes.
   writePackage(join(first, "office.ts"), definitionText('{setup(c){references.add(c, {name:"first-guide",url:"https://example.invalid/first-guide.git"})}}', imports), { dependencies });
   cli(0, "sync", "--packages");
-  expect(outputs.tools()).not.toContain('"jq"');
   expect(existsSync(join(dir, ".office/mise/first.toml"))).toBe(false);
 }, 60_000);
 
@@ -100,16 +95,15 @@ test("a Git package that can't be fetched doesn't stop the others, but no packag
   write(join(repo, "remote/hello.sh"), "echo hello\n");
   write(join(repo, "remote/plugin/index.ts"), "export default { id: \"remote\", async setup() {} };\n");
   const pinned = commit(repo);
-  writePackage(join(local, "office.ts"), claims({ tool: "jq@1.7.1", task: "Local hello", reference: "local-docs", file: "local.md", mark: "v1\n" }), { dependencies });
+  writePackage(join(local, "office.ts"), claims({ tool: "bun@1.4.4", task: "Local hello", reference: "local-docs", file: "local.md", mark: "v1\n" }), { dependencies });
   write(join(local, "hello.sh"), "echo hello\n");
   writePackage(join(dir, "packages/leaving/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
   write(join(dir, "packages/leaving/plugin/index.ts"), "export default { id: \"leaving\", async setup() {} };\n");
-  write(yaml, container(`  - {name: remote, repo: ${repo}, path: remote, ref: ${pinned}}\n  - name: local\n  - name: leaving\n`));
+  write(yaml, host(`  - {name: remote, repo: ${repo}, path: remote, ref: ${pinned}}\n  - name: local\n  - name: leaving\n`));
   cli(0, "sync", "--packages");
   expect(readlinkSync(join(dir, ".opencode/plugins/leaving"))).toBe("../../packages/leaving/plugin");
   const installed = () => lstatSync(join(dir, ".office/packages/office")).ino;
   const before = installed();
-  const tools = read(join(dir, "machine.packages.toml"));
   const fragments = ["remote", "local"].map(name => read(join(dir, `.office/mise/${name}.toml`)));
   const lock = read(join(dir, "office.lock"));
   const plugin = join(dir, ".opencode/plugins/remote/index.ts");
@@ -118,9 +112,9 @@ test("a Git package that can't be fetched doesn't stop the others, but no packag
 
   renameSync(repo, `${repo}-gone`);
   rmSync(join(dir, ".office/packages/remote"), { recursive: true });
-  writePackage(join(local, "office.ts"), claims({ tool: "jq@1.7.1", task: "Local hello", reference: "local-docs", extra: `
+  writePackage(join(local, "office.ts"), claims({ tool: "bun@1.4.4", task: "Local hello", reference: "local-docs", extra: `
     references.add(c, {name:"local-guide",url:"https://example.invalid/guide.git"});
-    tools.require(c,{name:"yq",minimum:"4.44.1",bin:["yq"]});
+    tools.require(c,{name:"aws-cli",minimum:"2.40.4",bin:["aws"]});
     mise.tasks.add(c, {name:"more",script:"hello.sh",description:"Local more"});
     opencode.plugins.add(c, {directory: "plugin"});`, file: "local.md", mark: "v2\n" }), { dependencies });
   write(join(local, "plugin/index.ts"), "export default { id: \"local\", async setup() {} };\n");
@@ -135,7 +129,6 @@ test("a Git package that can't be fetched doesn't stop the others, but no packag
   expect(lstatSync(join(dir, ".opencode/plugins/leaving"), { throwIfNoEntry: false })).toBeUndefined();
   expect(installed()).not.toBe(before);
   expect(read(join(dir, ".office/resolved/references.json"))).toContain("local-guide");
-  expect(read(join(dir, "machine.packages.toml"))).toBe(tools);
   expect(["remote", "local"].map(name => read(join(dir, `.office/mise/${name}.toml`)))).toEqual(fragments);
   expect(output).toContain("not running any package's sync function: what package remote registers is unknown");
   expect(read(join(dir, "notes/local.md"))).toBe("v1\n");

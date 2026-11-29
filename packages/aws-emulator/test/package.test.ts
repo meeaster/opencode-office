@@ -57,24 +57,14 @@ type Settings = { port: number | string; ui_port: number | string; storage: stri
 type Plugin = typeof awsPlugin;
 
 /** The skill as the plugin registers it, delivered to an office that applied these settings. */
-async function registeredSkill(settings: Settings, container: boolean, office: string) {
+async function registeredSkill(settings: Settings, office: string) {
   const plugin = await officePlugin<Plugin>("aws-emulator", office, { "aws-emulator": settings });
   const added: Skill.Info[] = [];
-  const before = process.env.OFFICE_CONTAINER;
+  const close = await plugin.setup(pluginContext({
+    skill: { transform: async (callback) => (callback(skillEditor(skill => added.push(skill))), { dispose: async () => {} }), reload: async () => {} },
+  }));
 
-  if (container) process.env.OFFICE_CONTAINER = "1";
-  else delete process.env.OFFICE_CONTAINER;
-
-  try {
-    const close = await plugin.setup(pluginContext({
-      skill: { transform: async (callback) => (callback(skillEditor(skill => added.push(skill))), { dispose: async () => {} }), reload: async () => {} },
-    }));
-
-    close();
-  } finally {
-    if (before === undefined) delete process.env.OFFICE_CONTAINER;
-    else process.env.OFFICE_CONTAINER = before;
-  }
+  close();
 
   return added;
 }
@@ -84,8 +74,8 @@ function composeEndpoint(port: number | string): string {
   return compose.services.floci.environment.FLOCI_BASE_URL.replace("${FLOCI_PORT}", String(port));
 }
 
-test("the plugin registers the floci skill with this office's addresses on the host", async () => {
-  const skills = await registeredSkill({ port: 4566, ui_port: 4500, storage: "memory" }, false, join(scratch, "host"));
+test("the plugin registers the floci skill with this office's addresses", async () => {
+  const skills = await registeredSkill({ port: 4566, ui_port: 4500, storage: "memory" }, join(scratch, "host"));
 
   expect(skills.map((skill) => String(skill.id))).toEqual(["floci"]);
   expect(String(skills[0].name)).toBe("floci");
@@ -97,11 +87,11 @@ test("the plugin registers the floci skill with this office's addresses on the h
   expect(skills[0].content).not.toContain("name: floci");
 });
 
-test("from the office's container the endpoint is the same and the console is the compose service", async () => {
-  const [skill] = await registeredSkill({ port: "14566", ui_port: "14500", storage: "hybrid" }, true, join(scratch, "container"));
+test("other ports give the endpoint Floci advertises and the console's own port, and kept state names its storage mode", async () => {
+  const [skill] = await registeredSkill({ port: "14566", ui_port: "14500", storage: "hybrid" }, join(scratch, "ports"));
 
   expect(skill.content).toContain(`- Endpoint: ${composeEndpoint("14566")}\n`);
-  expect(skill.content).toContain("- Console: http://floci-ui:4500, which the user opens on their machine as http://floci.localhost:14500\n");
+  expect(skill.content).toContain("- Console: http://floci.localhost:14500\n");
   expect(skill.content).toContain("storage mode hybrid");
 });
 

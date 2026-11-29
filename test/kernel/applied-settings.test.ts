@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Exit, Option, Queue, Result, Schema, Stream } from "effect";
-import { type AppliedSettings, AppliedSettingsError, AppliedSettingsWatchError, appliedSettingsFile, canonicalJson, officeRootAt, officeRootOf, PackageFolderError, parseAppliedSnapshot, readAppliedSettings, readAppliedSettingsAs, readAppliedSnapshot, readPackageMode, watchAppliedSettings, watchPackageFolder } from "../../sdk/applied-settings.ts";
+import { type AppliedSettings, AppliedSettingsError, AppliedSettingsWatchError, appliedSettingsFile, canonicalJson, officeRootAt, officeRootOf, PackageFolderError, parseAppliedSnapshot, readAppliedSettings, readAppliedSettingsAs, readAppliedSnapshot, watchAppliedSettings, watchPackageFolder } from "../../sdk/applied-settings.ts";
 import { publishAppliedSettings, writeAppliedSnapshot } from "../../src/applied-settings.ts";
 import { run, runExit } from "../support/effect.ts";
 
@@ -193,7 +193,7 @@ test("the office of a package is found from its real folder, not the working fol
   const pkg = join(office, ".office/packages/demo");
 
   mkdirSync(pkg, { recursive: true });
-  writeFileSync(join(office, "office.yaml"), "name: [never parsed\n");
+  writeFileSync(join(office, "office.yaml"), "name: [never parsed\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   // A link elsewhere, such as an OpenCode plugin link, resolves to the package's own office.
   mkdirSync(join(dir, "elsewhere"));
   writeFileSync(join(dir, "elsewhere/office.yaml"), "");
@@ -211,28 +211,6 @@ test("the office of a package is found from its real folder, not the working fol
   expect(noOffice).toBeInstanceOf(PackageFolderError);
   expect(noOffice).toMatchObject({ path: join(dir, "loose"), message: `no office.yaml above ${join(dir, "loose")}` });
   expect((await failure(officeRootOf(join(dir, "absent")))).message).toStartWith(`${join(dir, "absent")} can't be resolved: `);
-});
-
-test("the package's applied mode is available before the shared settings or tools records", async () => {
-  const file = join(dir, ".office.json");
-
-  const unpublished = await failure(readPackageMode(dir));
-
-  expect(unpublished).toBeInstanceOf(PackageFolderError);
-  expect(unpublished).toMatchObject({ path: file });
-  writeFileSync(file, '{"opencode":"host"}');
-  expect(await run(readPackageMode(dir))).toBe("host");
-
-  writeFileSync(file, '{"opencode":"container"}');
-  expect(await run(readPackageMode(dir))).toBe("container");
-
-  for (const text of ['{"opencode":"unknown"}', "{"]) {
-    writeFileSync(file, text);
-    const undeclared = await failure(readPackageMode(dir));
-
-    expect(undeclared).toBeInstanceOf(PackageFolderError);
-    expect(undeclared).toMatchObject({ path: file, message: `${file} does not declare an OpenCode mode; run office sync` });
-  }
 });
 
 /** Runs a package's settings watch into a queue for the test's scope. */

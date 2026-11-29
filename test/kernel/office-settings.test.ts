@@ -25,6 +25,7 @@ const next = "b".repeat(40);
 
 const text = `# The office.
 name: demo
+opencode: { mode: host, url: http://127.0.0.1:49374 }
 packages:
   - name: knowledge # first
   - name: skills
@@ -72,9 +73,9 @@ test("a value the package's schema refuses, or a document office.yaml's schema r
   // Loaded while valid, then the document breaks elsewhere: the edit checks the whole document.
   const office = loadOffice(dir);
 
-  writeFileSync(join(dir, "office.yaml"), `${text}opencode: banana\n`);
+  writeFileSync(join(dir, "office.yaml"), `${text}minimum_release_age: banana\n`);
   expect(() => replacePackageSetting(office, "skills", ["sources", 1, "ref"], next, validate)).toThrow("office.yaml would not be valid");
-  expect(file()).toBe(`${text}opencode: banana\n`);
+  expect(file()).toBe(`${text}minimum_release_age: banana\n`);
 });
 
 test("a path to no scalar, outside the settings or of a package without an entry changes nothing", () => {
@@ -92,6 +93,7 @@ const anything = (entry: PackageEntry) => ({ ok: true as const, value: entry.set
 
 test("a value with flow punctuation or several lines reads back as exactly that value, in flow and block collections alike", () => {
   const flow = `name: demo
+opencode: { mode: host, url: http://127.0.0.1:49374 }
 packages:
   - name: notes
     settings: { title: plain, tags: [a, b] } # flow
@@ -100,6 +102,7 @@ packages:
 `;
 
   const blocks = `name: demo
+opencode: { mode: host, url: http://127.0.0.1:49374 }
 packages:
   - name: notes
     settings:
@@ -122,7 +125,7 @@ packages:
 });
 
 test("a block scalar's header keeps its exact spacing, comment and line ending, and the file its final bytes", () => {
-  const entry = (title: string) => `name: demo\npackages:\n  - name: notes\n    settings:\n      title: ${title}`;
+  const entry = (title: string) => `name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: notes\n    settings:\n      title: ${title}`;
 
   const cases: [string, string][] = [
     [entry("|  # keep-final-byte"), entry(`"one\\ntwo"  # keep-final-byte`)],
@@ -141,7 +144,7 @@ test("a block scalar's header keeps its exact spacing, comment and line ending, 
 });
 
 test("a block-scalar pin keeps its header's own line ending when its body's differs, and every byte after it", () => {
-  const source = (ref: string, after: string) => `# The office.\r\nname: demo\npackages:\n  - name: skills\n    settings:\n      enabled: [review] # chosen\r\n      sources:\n        - repo: https://example.com/handbook.git\n          skills: [{ name: review, path: engineering/review }]\n          ref: ${ref}${after}`;
+  const source = (ref: string, after: string) => `# The office.\r\nname: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: skills\n    settings:\n      enabled: [review] # chosen\r\n      sources:\n        - repo: https://example.com/handbook.git\n          skills: [{ name: review, path: engineering/review }]\n          ref: ${ref}${after}`;
   const following = "          # after the pin\r\n          track: main\n      # trailing\r\n";
 
   const cases: [string, string][] = [
@@ -163,12 +166,14 @@ test("a block-scalar pin keeps its header's own line ending when its body's diff
 
 test("a value shared through an anchor, in the same entry or another package's, is never replaced", () => {
   const scalar = `name: demo
+opencode: { mode: host, url: http://127.0.0.1:49374 }
 packages:
   - name: notes
     settings: { ref: &pin old, copy: *pin }
 `;
 
   const across = `name: demo
+opencode: { mode: host, url: http://127.0.0.1:49374 }
 packages:
   - name: notes
     settings: &shared
@@ -185,15 +190,15 @@ packages:
 });
 
 test("Socket Firewall is on unless sfw's enabled turns it off", () => {
-  writeFileSync(join(dir, "office.yaml"), "name: firewall\n");
+  writeFileSync(join(dir, "office.yaml"), "name: firewall\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   expect(loadOffice(dir).socketFirewall).toBe(true);
 
-  writeFileSync(join(dir, "office.yaml"), "name: firewall\ntools:\n  sfw: { version: 1.16.0, enabled: false }\n");
+  writeFileSync(join(dir, "office.yaml"), "name: firewall\nopencode: { mode: host, url: http://127.0.0.1:49374 }\ntools:\n  sfw: { version: 1.16.0, enabled: false }\n");
   expect(loadOffice(dir).socketFirewall).toBe(false);
 
-  writeFileSync(join(dir, "office.yaml"), "name: firewall\ntools:\n  sfw:\n    enabled: true\n");
+  writeFileSync(join(dir, "office.yaml"), "name: firewall\nopencode: { mode: host, url: http://127.0.0.1:49374 }\ntools:\n  sfw:\n    enabled: true\n");
   expect(loadOffice(dir).socketFirewall).toBe(true);
 
-  writeFileSync(join(dir, "office.yaml"), "name: firewall\ntools:\n  sfw: { enabled: off-ish }\n");
+  writeFileSync(join(dir, "office.yaml"), "name: firewall\nopencode: { mode: host, url: http://127.0.0.1:49374 }\ntools:\n  sfw: { enabled: off-ish }\n");
   expect(() => loadOffice(dir)).toThrow("tools.sfw.enabled: must be true or false");
 });

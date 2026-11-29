@@ -31,7 +31,6 @@ test("a host session takes only the activated agent-browser, ignoring a misleadi
   const sha256 = `sha256:${createHash("sha256").update(contents).digest("hex")}`;
 
   await officePlugin<Plugin>("browser", office, { browser: { agent_browser_tools: "core", browse: false, system_chrome: false } });
-  writeFileSync(join(office, ".office/packages/browser/.office.json"), '{"opencode":"host"}');
   mkdirSync(generation, { recursive: true });
   writeFileSync(path, contents, { mode: 0o755 });
   writeFileSync(join(generation, "applied.json"), JSON.stringify({
@@ -53,30 +52,11 @@ test("a host session takes only the activated agent-browser, ignoring a misleadi
   expect(readFileSync(shim, "utf8")).toBe(misleading);
 });
 
-test("the container session omits agent-browser when the container lacks it", async () => {
-  const office = join(scratch, "container-tools");
-
-  await officePlugin<Plugin>("browser", office, { browser: { agent_browser_tools: "core", browse: false } });
-  writeFileSync(join(office, ".office/packages/browser/.office.json"), '{"opencode":"container"}');
-  writeFileSync(join(office, ".office/runtime/tools.json"), '{"mode":"container"}');
-
-  const child = Bun.spawn([process.execPath, join(import.meta.dir, "host-tools.fixture.ts"), office], {
-    env: { HOME: office, PATH: join(office, "no-bin"), OFFICE_CONTAINER: "1" },
-    stderr: "pipe",
-  });
-
-  const [status, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
-
-  expect(status, stderr).toBe(0);
-});
-
-/** Sets the plugin up in an office in host mode, returning its skill on each load and a count of its reloads. */
+/** Sets the plugin up in an office, returning its skill on each load and a count of its reloads. */
 async function started(office: string, packages: Record<string, AppliedSettings>) {
   const plugin = await officePlugin<Plugin>("browser", office, packages);
   let transform: ((editor: SkillEditor) => void) | undefined;
   let reloads = 0;
-
-  writeFileSync(join(office, ".office/packages/browser/.office.json"), '{"opencode":"host"}');
 
   const close = await plugin.setup(pluginContext({
     skill: { transform: async (callback) => ((transform = callback), { dispose: async () => {} }), reload: async () => void reloads++ },
@@ -125,8 +105,8 @@ test("an unreadable applied settings snapshot does not undo explicit opt-outs", 
   }
 });
 
-test("a published mode or this package's applied settings reload the skill", async () => {
-  const office = join(scratch, "mode");
+test("this package's applied settings reload the skill, and another package's don't", async () => {
+  const office = join(scratch, "settings");
   const session = await started(office, { browser: { agent_browser_tools: "core", browse: true, system_chrome: false }, design: { port: 1 } });
 
   try {
@@ -134,20 +114,16 @@ test("a published mode or this package's applied settings reload the skill", asy
     await settle(() => session.reloads() > 0);
     expect(session.reloads()).toBe(0);
 
-    replacePackage(office, "browser", folder => writeFileSync(join(folder, ".office.json"), '{"opencode":"container"}'));
+    writeAppliedSnapshot(office, { browser: { agent_browser_tools: "core", browse: false, system_chrome: false }, design: { port: 2 } });
     await settle(() => session.reloads() > 0);
     expect(session.reloads()).toBe(1);
-    expect(session.skill()).toContain("`browse`: not in this office");
-
-    writeAppliedSnapshot(office, { browser: { agent_browser_tools: "core", browse: false, system_chrome: false }, design: { port: 2 } });
-    await settle(() => session.reloads() > 1);
-    expect(session.reloads()).toBe(2);
+    expect(session.skill()).toContain("`browse`: turned off");
   } finally {
     session.close();
   }
 });
 
-test("a new package set reloads changed skill text with the same mode, settings and plugin", async () => {
+test("a new package set reloads changed skill text with the same settings and plugin", async () => {
   const office = join(scratch, "installed");
   const session = await started(office, { browser: { agent_browser_tools: "core", browse: true, system_chrome: false } });
 
