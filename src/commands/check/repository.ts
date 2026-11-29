@@ -124,7 +124,7 @@ const officeSkills = Effect.fnUntraced(function* (office: Office) {
  * one warning is an outside skill or plugin with the name of one the office provides.
  */
 export const outsideSection = Effect.fn("check.outsideSection")(function* (office: Office, report: Report, root: RootAnswer | undefined, info: (line: string) => void, { loaded: installed, applied }: Context) {
-  const places = yield* plain(() => sessionPlaces(office));
+  const places = yield* sessionPlaces(office);
   const onHost = (path: string) => places.fromSession(path);
 
   const loaded: Loaded | undefined =
@@ -146,8 +146,8 @@ export const outsideSection = Effect.fn("check.outsideSection")(function* (offic
           }),
         };
 
-  const scanned = yield* plain(() => scanOutside(places));
-  const items = loaded === undefined ? scanned : yield* plain(() => withLoaded(scanned, loaded, office.dir));
+  const scanned = yield* scanOutside(places);
+  const items = loaded === undefined ? scanned : yield* withLoaded(scanned, loaded, office.dir);
   const lines = describeOutside(items, places.home);
   const source = loaded === undefined ? "read from the folders" : "skills and plugins as the server reports loading them, the rest read from the folders";
 

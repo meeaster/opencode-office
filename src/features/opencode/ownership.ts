@@ -1,7 +1,8 @@
 import { lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { atomicWrite } from "../../lib/atomic-write.ts";
+import { plain } from "../../lib/plain.ts";
 import { OfficeError, type Office } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { Asset } from "./assets.ts";
@@ -67,12 +68,12 @@ export function readCopies(office: Office): Set<string> {
   return new Set(read.value.copies.map(path => path.slice(pluginFolder.length + 1)));
 }
 
-export function writeCopies(office: Office, copies: ReadonlySet<string>) {
-  const { path } = copyReceipt(office);
+export const writeCopies = Effect.fn("opencode.writeCopies")(function* (office: Office, copies: ReadonlySet<string>) {
+  const { path } = yield* plain(() => copyReceipt(office));
   const text = `${JSON.stringify({ copies: [...copies].sort().map(name => `${pluginFolder}/${name}`) }, null, 2)}\n`;
 
-  atomicWrite(path, text, 0o644);
-}
+  yield* plain(() => atomicWrite(path, text, 0o644));
+});
 
 export type Entry = {
   name: string;

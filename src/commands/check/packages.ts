@@ -32,7 +32,7 @@ const exists = (path: string) => Effect.gen(function* () {
 
 export const drift = Effect.fn("check.drift")(function* (office: Office, { loaded, claims, references, applied: appliedSettings }: Context) {
   const problems: string[] = [];
-  problems.push(...yield* claudeProblems(office.dir), ...yield* plain(() => unignoredFolders(office.dir)));
+  problems.push(...yield* claudeProblems(office.dir), ...yield* unignoredFolders(office.dir));
 
   // The applied file is the plugin's and refresh's input, not check's: an invalid one is its own problem.
   const applied = yield* plain(() => appliedReferences(office.dir, office));
@@ -181,7 +181,7 @@ export const packageChecks = Effect.fn("check.packageChecks")(function* (office:
     const plugin = plugins.get(entry.name);
 
     if (plugin) {
-      const problem = yield* plain(() => pluginProblem(office, entry.name, plugin, copies));
+      const problem = yield* pluginProblem(office, entry.name, plugin, copies);
 
       notes.push(problem ?? `plugin ${plugin.kind === "copy" ? "copied to" : "linked as"} ${pluginFolder}/${entry.name} (office-wide discovery)`);
 
@@ -262,7 +262,7 @@ const packageCheckFunctions = Effect.fnUntraced(function* (office: Office, repor
  */
 export const panelChecks = Effect.fn("check.panelChecks")(function* (office: Office, report: Report, { loaded: plan }: Context) {
   const panels = [...plan.panels].map(([name, bundle]) => ({ name, bundle }));
-  const where = yield* plain(() => locate());
+  const where = yield* locate();
 
   if (where.kind === "unreachable") {
     for (const panel of panels) report("warn", `panel ${panelId(panel.name)}`, `not checked: ${where.reason}`);
@@ -271,10 +271,10 @@ export const panelChecks = Effect.fn("check.panelChecks")(function* (office: Off
   }
 
   const { machine } = where;
-  const config = yield* plain(() => configFile(machine));
+  const config = yield* configFile(machine);
 
   for (const panel of panels) {
-    const state = yield* plain(() => panelState(machine, panel));
+    const state = yield* panelState(machine, panel);
     const notes: string[] = [];
     let ok: boolean | "warn" = true;
 
@@ -305,13 +305,13 @@ export const panelChecks = Effect.fn("check.panelChecks")(function* (office: Off
     report(ok, `panel ${panelId(panel.name)}`, notes.join("; "));
   }
 
-  for (const name of yield* plain(() => installedPanelNames(machine))) {
-    const record = yield* plain(() => readPanelRecord(machine, name));
+  for (const name of yield* installedPanelNames(machine)) {
+    const record = yield* readPanelRecord(machine, name);
 
     // An unread package is still selected; its registration is unknown, so give no removal advice.
     if (panels.some((panel) => panel.name === name) || plan.unread.has(name) || record?.dir !== office.dir || record.office !== office.name) continue;
 
-    const note = yield* plain(() => removalNote(machine, name));
+    const note = yield* removalNote(machine, name);
 
     report("warn", `panel ${panelId(name)}`, `this office installed it, but none of its packages has that panel now. ${note}`);
   }

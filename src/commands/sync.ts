@@ -154,7 +154,7 @@ function verifiedCheckout(office: Office, dir: string, url: string) {
 const linkPresent = Effect.fnUntraced(function* (office: Office, clone: Clone) {
   const at = `${pluginFolder}/${clone.name}`;
 
-  yield* plain(() => placeLink(office, join(office.dir, at), cloneTarget(clone.name)));
+  yield* placeLink(office, join(office.dir, at), cloneTarget(clone.name));
 
   return [`linked ${at}`];
 });
@@ -171,7 +171,7 @@ const linkClone = Effect.fnUntraced(function* (office: Office, clone: Clone, rem
   if (existing && !(existing.office && !existing.copied && existing.target === target)) return yield* Effect.fail(new PluginCheckoutProblem(`${at} changed during delivery; kept, and the clone is not linked`));
 
   if (existing && !remake) return [];
-  yield* plain(() => placeLink(office, join(office.dir, at), target, existing ? target : undefined));
+  yield* placeLink(office, join(office.dir, at), target, existing ? target : undefined);
 
   return [`${existing ? "relinked" : "linked"} ${at}`];
 });

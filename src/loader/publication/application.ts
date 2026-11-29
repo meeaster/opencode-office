@@ -41,7 +41,7 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
     if (installed.unread.has(name) || installed.selected.has(name)) continue;
 
     // The last synced registration names the bundle.
-    const claim = (declarations ??= yield* plain(() => readDeclarations(office))).get(name);
+    const claim = (declarations ??= yield* readDeclarations(office)).get(name);
     const bundle = claim?.state === "declared" ? claim.paths.panel : undefined;
 
     if (bundle !== undefined && (yield* fs.exists(join(withdrawals, name, bundle)))) removedPanels.push(name);
@@ -95,12 +95,12 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
 
   // Any failure while planning or delivering plugins stops the application there.
   const plan = yield* anyFailure(Effect.gen(function* () {
-    const plan = yield* plain(() => withPluginPlan(office, { ...installed, problems: [] }, gathered.assets));
+    const plan = yield* withPluginPlan(office, { ...installed, problems: [] }, gathered.assets);
 
     changes.push(...plan.problems.map((problem) => failure(`FAILED package ${problem.packages.join(", ")}: ${problem.message}`)));
 
     if (plan.conflict) return yield* new OfficeError("a plugin destination belongs to the owner");
-    changes.push(...yield* plain(() => deliverPlugins(office, plan, path => updateExcludedOrThrow(office, { add: [path] }))));
+    changes.push(...yield* deliverPlugins(office, plan, path => updateExcludedOrThrow(office, { add: [path] })));
 
     return plan;
   })).pipe(Effect.mapError(error => new SyncStopped({ message: error instanceof Error ? error.message : String(error), step: "plugins" })));
@@ -134,10 +134,16 @@ const installPanels = Effect.fnUntraced(function* (office: Office, bundles: Read
 
   if (panels.length === 0 && removed.length === 0) return [];
 
-  const where = yield* plain(locate);
+  const where = yield* locate();
   const names = panels.map((panel) => panelId(panel.name)).join(", ");
 
   if (where.kind === "unreachable") return panels.length === 0 ? [] : [`not installing panels (${names}): ${where.reason}`];
 
-  return yield* plain((): Change[] => [...panels.flatMap((panel) => installPanel(where.machine, office, panel)), ...removed.map((name) => removalNote(where.machine, name))]);
+  const changes: Change[] = [];
+
+  for (const panel of panels) changes.push(...yield* installPanel(where.machine, office, panel));
+
+  for (const name of removed) changes.push(yield* removalNote(where.machine, name));
+
+  return changes;
 });

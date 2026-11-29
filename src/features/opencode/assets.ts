@@ -1,9 +1,10 @@
-import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { Schema } from "effect";
+import { Effect, FileSystem, Schema } from "effect";
 import type { Entries } from "../../../sdk/index.ts";
 import { opencode } from "../../../packages/opencode/handles.ts";
 import { assetPath } from "../../../packages/opencode/paths.ts";
+import { OfficeError } from "../../office.ts";
+import { officeFailure, typeAt } from "./files.ts";
 
 // Portable package-relative names, so a registered path never leads outside its package.
 export const Asset = Schema.String.check(Schema.isPattern(assetPath));
@@ -12,20 +13,23 @@ export const AssetPaths = Schema.Struct({ server: Schema.optionalKey(Asset), pan
 
 export type AssetPaths = typeof AssetPaths.Type;
 
-export function validateAssets(root: string, dir: string, paths: AssetPaths) {
+export const validateAssets = Effect.fn("opencode.validateAssets")(function* (root: string, dir: string, paths: AssetPaths) {
+  const fs = yield* FileSystem.FileSystem;
+
   for (const [part, path] of Object.entries(paths)) {
     const dest = join(dir, path);
     const inside = relative(root, dest);
-    const info = lstatSync(dest, { throwIfNoEntry: false });
+    const type = yield* typeAt(dest);
 
     const managed = join(root, ".office/packages");
-    const expected = dirname(dir) === managed ? join(realpathSync(managed), basename(dir), path) : join(realpathSync(root), inside);
+    const expected = dirname(dir) === managed ? join(yield* fs.realPath(managed), basename(dir), path) : join(yield* fs.realPath(root), inside);
+    const refused = inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside) || type !== (part === "server" ? "Directory" : "File") || (yield* fs.realPath(dest)) !== expected;
 
-    if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside) || !(part === "server" ? info?.isDirectory() : info?.isFile()) || realpathSync(dest) !== expected) {
-      throw new Error(`OpenCode ${part} asset must be an existing ${part === "server" ? "directory" : "regular file"} inside the package, without redirected paths: ${path}`);
+    if (refused) {
+      return yield* new OfficeError({ message: `OpenCode ${part} asset must be an existing ${part === "server" ? "directory" : "regular file"} inside the package, without redirected paths: ${path}` });
     }
   }
-}
+}, officeFailure);
 
 /**
  * What each package registered with `opencode.plugins.add` and `opencode.panels.add`, by package,

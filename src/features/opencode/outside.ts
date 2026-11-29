@@ -1,15 +1,15 @@
 // What OpenCode sessions in an office load from outside it: the global config folder, the
 // compatibility skill folders in the home, the system config folder and the folders above the office,
 // as OpenCode discovers them. `office check` lists these for information only.
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 
-import { Effect, Schema, SchemaGetter } from "effect";
+import { Config, Effect, FileSystem, Schema, SchemaGetter } from "effect";
 
 import type { Office } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { looseStruct } from "../../schema.ts";
+import { exists } from "./files.ts";
 import { PluginSource } from "./native.ts";
 
 type OutsideKind = "config" | "instructions" | "skill" | "plugin" | "agent" | "command" | "MCP server";
@@ -65,19 +65,32 @@ function above(dir: string): string[] {
 }
 
 /** OpenCode's system config folder on this platform. */
-function systemDirectory(): string {
+function systemDirectory(env: Environment): string {
   if (process.platform === "darwin") return "/Library/Application Support/opencode";
 
-  if (process.platform === "win32") return join(process.env.ProgramData || "C:\\ProgramData", "opencode");
+  if (process.platform === "win32") return join(env.ProgramData || "C:\\ProgramData", "opencode");
 
   return "/etc/opencode";
 }
 
+/** The variables that choose a session's folders. */
+export type Environment = { OPENCODE_CONFIG_DIR?: string; XDG_CONFIG_HOME?: string; ProgramData?: string };
+
+const optional = (name: string) => Config.String(name).pipe(Config.withDefault(undefined));
+
+const sessionVariables = Config.all({
+  env: Config.all({ OPENCODE_CONFIG_DIR: optional("OPENCODE_CONFIG_DIR"), XDG_CONFIG_HOME: optional("XDG_CONFIG_HOME"), ProgramData: optional("ProgramData") }),
+  home: Config.String("HOME").pipe(Config.withDefault(homedir())),
+});
+
 /**
  * Where a session finds its home: this process's home and the config folder OpenCode would pick
- * from XDG_CONFIG_HOME and OPENCODE_CONFIG_DIR.
+ * from XDG_CONFIG_HOME and OPENCODE_CONFIG_DIR; `env` and `home` stand for this process's in tests.
  */
-export function sessionPlaces(office: Pick<Office, "dir">, env: NodeJS.ProcessEnv = process.env, home = homedir()): Places {
+export const sessionPlaces = Effect.fn("opencode.sessionPlaces")(function* (office: Pick<Office, "dir">, given?: Environment, givenHome?: string) {
+  const read = given === undefined || givenHome === undefined ? yield* sessionVariables.pipe(Effect.orDie) : undefined;
+  const env = given ?? read?.env ?? {};
+  const home = givenHome ?? read?.home ?? homedir();
   const configDir = env.OPENCODE_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode");
   const inHome = contains(home, office.dir);
 
@@ -85,12 +98,12 @@ export function sessionPlaces(office: Pick<Office, "dir">, env: NodeJS.ProcessEn
     label: `the host's home (${home})`,
     home,
     configDir,
-    systemDir: systemDirectory(),
+    systemDir: systemDirectory(env),
     // Config folders are found up to the root; AGENTS.md files up to the home, or not at all outside it.
     ancestors: above(office.dir).map((dir) => ({ dir, instructions: inHome && contains(home, dir) })),
     fromSession: (path) => path,
-  };
-}
+  } satisfies Places;
+});
 
 // Backup, trash and editor leftovers: not meant to load, so not listed.
 // Matched as a whole name or a trailing suffix, so a skill such as backup-restore still counts.
@@ -102,64 +115,59 @@ function ignored(name: string): boolean {
 
 type Entry = { name: string; path: string; type: "file" | "dir" | "other" };
 
+const entryTypes: Partial<Record<FileSystem.File.Type, Entry["type"]>> = { Directory: "dir", File: "file" };
+
 /** A folder's entries, following symbolic links; none when it can't be read. */
-function entries(dir: string): Entry[] {
-  let names: string[];
+const entries = Effect.fnUntraced(function* (dir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const names = yield* fs.readDirectory(dir).pipe(Effect.map((found) => found.toSorted()), Effect.orElseSucceed((): string[] => []));
 
-  try {
-    names = readdirSync(dir).toSorted();
-  } catch {
-    return [];
-  }
-
-  return names.map((name) => {
+  return yield* Effect.forEach(names, (name) => {
     const path = join(dir, name);
 
-    try {
-      const info = statSync(path);
+    return fs.stat(path).pipe(
+      Effect.map((info): Entry => ({ name, path, type: entryTypes[info.type] ?? "other" })),
+      Effect.orElseSucceed((): Entry => ({ name, path, type: "other" })),
+    );
+  }, { concurrency: 1 });
+});
 
-      return { name, path, type: info.isDirectory() ? "dir" : info.isFile() ? "file" : "other" };
-    } catch {
-      return { name, path, type: "other" };
-    }
-  });
-}
+const linkTarget = Effect.fnUntraced(function* (path: string) {
+  const fs = yield* FileSystem.FileSystem;
 
-function linkTarget(path: string): string | undefined {
-  try {
-    return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : undefined;
-  } catch {
-    return undefined;
-  }
-}
+  return yield* fs.lstat(path).pipe(
+    Effect.flatMap((info) => info.type === "SymbolicLink" ? fs.readLink(path) : Effect.succeed(undefined)),
+    Effect.orElseSucceed(() => undefined),
+  );
+});
 
-function item(kind: OutsideKind, name: string, path: string, notes: string[] = []): OutsideItem {
-  const target = linkTarget(path);
+const item = Effect.fnUntraced(function* (kind: OutsideKind, name: string, path: string, notes: string[] = []) {
+  const target = yield* linkTarget(path);
 
   const found: OutsideItem = { kind, name, path, notes };
 
   if (target !== undefined) found.target = target;
 
   return found;
-}
+});
 
 /** Skills in one source folder, as OpenCode finds them: SKILL.md folders up to six levels down, and Markdown files at the top. */
-function skills(root: string): OutsideItem[] {
+const skills = Effect.fnUntraced(function* (root: string) {
   const found: OutsideItem[] = [];
   const queue = [{ dir: root, depth: 0 }];
 
   for (const { dir, depth } of queue) {
-    const children = entries(dir).filter((entry) => !ignored(entry.name));
+    const children = (yield* entries(dir)).filter((entry) => !ignored(entry.name));
 
     if (children.some((entry) => entry.type === "file" && entry.name === "SKILL.md")) {
-      found.push(item("skill", dir.slice(dirname(dir).length + 1), dir));
+      found.push(yield* item("skill", dir.slice(dirname(dir).length + 1), dir));
 
       continue;
     }
 
     if (depth === 0) {
       for (const entry of children) {
-        if (entry.type === "file" && entry.name.endsWith(".md")) found.push(item("skill", entry.name.slice(0, -3), entry.path));
+        if (entry.type === "file" && entry.name.endsWith(".md")) found.push(yield* item("skill", entry.name.slice(0, -3), entry.path));
       }
     }
 
@@ -168,18 +176,21 @@ function skills(root: string): OutsideItem[] {
   }
 
   return found;
-}
+});
 
 /** Markdown files below `dir` (all levels, or only the top), named by their path without `.md`. */
-function markdown(kind: OutsideKind, dir: string, nested: boolean, prefix = "", depth = 0): OutsideItem[] {
-  return entries(dir).flatMap((entry) => {
-    if (ignored(entry.name)) return [];
+function markdown(kind: OutsideKind, dir: string, nested: boolean, prefix = "", depth = 0): Effect.Effect<OutsideItem[], never, FileSystem.FileSystem> {
+  return Effect.gen(function* () {
+    const found: OutsideItem[] = [];
 
-    if (entry.type === "file" && entry.name.endsWith(".md")) return [item(kind, `${prefix}${entry.name.slice(0, -3)}`, entry.path)];
+    for (const entry of yield* entries(dir)) {
+      if (ignored(entry.name)) continue;
 
-    if (entry.type === "dir" && nested && depth < 10) return markdown(kind, entry.path, nested, `${prefix}${entry.name}/`, depth + 1);
+      if (entry.type === "file" && entry.name.endsWith(".md")) found.push(yield* item(kind, `${prefix}${entry.name.slice(0, -3)}`, entry.path));
+      else if (entry.type === "dir" && nested && depth < 10) found.push(...yield* markdown(kind, entry.path, nested, `${prefix}${entry.name}/`, depth + 1));
+    }
 
-    return [];
+    return found;
   });
 }
 
@@ -205,24 +216,29 @@ const McpEntryRead = Schema.Union([
   readAs(Schema.Record(Schema.String, Schema.Unknown), McpEntry, entry => ({ server: false, names: Object.keys(entry) })),
 ]).pipe(Schema.catchDecoding(() => Effect.succeedSome({ server: false, names: [] })));
 
-const Config = looseStruct({
+const ConfigDocument = looseStruct({
   plugin: Schema.Array(PluginName).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))),
   plugins: Schema.Array(PluginName).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))),
   mcp: Schema.Record(Schema.String, McpEntryRead).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({}))),
 });
 
 /** The config file, and the plugins and MCP servers it names. Only names are read from it: it can hold credentials. */
-function configFile(path: string): OutsideItem[] {
-  const file = item("config", path.slice(dirname(path).length + 1), path);
+const configFile = Effect.fnUntraced(function* (path: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const file = yield* item("config", path.slice(dirname(path).length + 1), path);
+  const text = yield* fs.readFileString(path).pipe(Effect.orElseSucceed(() => undefined));
+  const invalid = [{ ...file, notes: ["isn't valid JSON, so its plugins and MCP servers aren't listed"] }];
   let document: unknown;
 
+  if (text === undefined) return invalid;
+
   try {
-    document = Bun.JSONC.parse(readFileSync(path, "utf8"));
+    document = Bun.JSONC.parse(text);
   } catch {
-    return [{ ...file, notes: ["isn't valid JSON, so its plugins and MCP servers aren't listed"] }];
+    return invalid;
   }
 
-  const read = decode(Config, document);
+  const read = decode(ConfigDocument, document);
 
   if (!read.ok) return [{ ...file, notes: ["doesn't have the shape OpenCode reads, so its plugins and MCP servers aren't listed"] }];
 
@@ -238,50 +254,56 @@ function configFile(path: string): OutsideItem[] {
     return [];
   });
 
-  return [file, ...plugins, ...servers.map((name) => ({ kind: "MCP server" as const, name, path, notes: [] }))];
-}
+  return [file, ...plugins, ...servers.map((name) => ({ kind: "MCP server" as const, name, path, notes: [] }))] satisfies OutsideItem[];
+});
 
 /** Plugins OpenCode discovers in a config folder's plugin/ and plugins/: .ts and .js files and folders. */
-function pluginFolder(dir: string): OutsideItem[] {
-  return ["plugin", "plugins"].flatMap((name) =>
-    entries(join(dir, name)).flatMap((entry) => {
-      if (ignored(entry.name)) return [];
+const pluginFolder = Effect.fnUntraced(function* (dir: string) {
+  const found: OutsideItem[] = [];
 
-      if (entry.type === "dir") return [item("plugin", entry.name, entry.path)];
+  for (const name of ["plugin", "plugins"]) {
+    for (const entry of yield* entries(join(dir, name))) {
+      if (ignored(entry.name)) continue;
 
-      if (entry.type === "file" && /\.(ts|js)$/.test(entry.name)) return [item("plugin", entry.name.replace(/\.(ts|js)$/, ""), entry.path)];
+      if (entry.type === "dir") found.push(yield* item("plugin", entry.name, entry.path));
+      else if (entry.type === "file" && /\.(ts|js)$/.test(entry.name)) found.push(yield* item("plugin", entry.name.replace(/\.(ts|js)$/, ""), entry.path));
+    }
+  }
 
-      return [];
-    }),
-  );
-}
+  return found;
+});
 
 /** What a config folder (global, system, or a .opencode/ above the office) contributes. */
-function configFolder(dir: string): OutsideItem[] {
-  return [
-    ...["opencode.json", "opencode.jsonc"].flatMap((name) => (existsSync(join(dir, name)) ? configFile(join(dir, name)) : [])),
-    ...["skill", "skills"].flatMap((name) => skills(join(dir, name))),
-    ...pluginFolder(dir),
-    ...["agent", "agents"].flatMap((name) => markdown("agent", join(dir, name), true)),
-    ...["mode", "modes"].flatMap((name) => markdown("agent", join(dir, name), false)),
-    ...["command", "commands"].flatMap((name) => markdown("command", join(dir, name), true)),
-  ];
-}
+const configFolder = Effect.fnUntraced(function* (dir: string) {
+  const found: OutsideItem[] = [];
 
-function resolved(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
+  for (const name of ["opencode.json", "opencode.jsonc"]) {
+    if (yield* exists(join(dir, name))) found.push(...yield* configFile(join(dir, name)));
   }
-}
+
+  for (const name of ["skill", "skills"]) found.push(...yield* skills(join(dir, name)));
+
+  found.push(...yield* pluginFolder(dir));
+
+  for (const name of ["agent", "agents"]) found.push(...yield* markdown("agent", join(dir, name), true));
+
+  for (const name of ["mode", "modes"]) found.push(...yield* markdown("agent", join(dir, name), false));
+
+  for (const name of ["command", "commands"]) found.push(...yield* markdown("command", join(dir, name), true));
+
+  return found;
+});
+
+const resolved = (path: string) => Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(path).pipe(Effect.orElseSucceed(() => path)));
 
 /** The folder's AGENTS.md, or its CLAUDE.md when it has none, as OpenCode reads them. */
-function instructionFile(dir: string): OutsideItem[] {
-  const file = ["AGENTS.md", "CLAUDE.md"].find((name) => existsSync(join(dir, name)));
+const instructionFile = Effect.fnUntraced(function* (dir: string) {
+  for (const name of ["AGENTS.md", "CLAUDE.md"]) {
+    if (yield* exists(join(dir, name))) return [yield* item("instructions", name, join(dir, name))];
+  }
 
-  return file === undefined ? [] : [item("instructions", file, join(dir, file))];
-}
+  return [];
+});
 
 // The skills installer's record: skill names and the source each came from.
 // Only a plain owner/repo source is shown; anything else in the record isn't printed.
@@ -290,63 +312,66 @@ const SkillLock = looseStruct({
 });
 
 /** The skills `~/.agents/.skill-lock.json` records, with each one's source when it is a plain owner/repo name. */
-function skillLock(home: string): Map<string, string | undefined> {
-  const path = join(home, ".agents/.skill-lock.json");
+const skillLock = Effect.fnUntraced(function* (home: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const text = yield* fs.readFileString(join(home, ".agents/.skill-lock.json")).pipe(Effect.orElseSucceed(() => undefined));
   let document: unknown;
 
+  if (text === undefined) return new Map<string, string | undefined>();
+
   try {
-    document = JSON.parse(readFileSync(path, "utf8"));
+    document = JSON.parse(text);
   } catch {
-    return new Map();
+    return new Map<string, string | undefined>();
   }
 
   const read = decode(SkillLock, document);
 
-  if (!read.ok) return new Map();
+  if (!read.ok) return new Map<string, string | undefined>();
 
   return new Map(Object.entries(read.value.skills).map(([name, entry]) => [name, entry.source]));
-}
+});
 
 /** Everything a session would load from `places`, by reading the folders; nothing is changed. */
-export function scanOutside(places: Places): OutsideItem[] {
+export const scanOutside = Effect.fn("opencode.scanOutside")(function* (places: Places) {
   const { home, configDir, systemDir } = places;
   const claude = join(home, ".claude");
   const agents = join(home, ".agents");
-  const globalRoots = new Set([configDir, claude, agents, ...(systemDir === undefined ? [] : [systemDir])].map(resolved));
+  const globalRoots = new Set(yield* Effect.forEach([configDir, claude, agents, ...(systemDir === undefined ? [] : [systemDir])], resolved, { concurrency: 1 }));
   const found: OutsideItem[] = [];
 
   // The global AGENTS.md; ~/.claude/CLAUDE.md stands in when there is none.
-  if (existsSync(join(configDir, "AGENTS.md"))) found.push(item("instructions", "AGENTS.md", join(configDir, "AGENTS.md")));
-  else if (existsSync(join(claude, "CLAUDE.md"))) found.push(item("instructions", "CLAUDE.md", join(claude, "CLAUDE.md"), ["read because there is no global AGENTS.md"]));
+  if (yield* exists(join(configDir, "AGENTS.md"))) found.push(yield* item("instructions", "AGENTS.md", join(configDir, "AGENTS.md")));
+  else if (yield* exists(join(claude, "CLAUDE.md"))) found.push(yield* item("instructions", "CLAUDE.md", join(claude, "CLAUDE.md"), ["read because there is no global AGENTS.md"]));
 
-  if (systemDir !== undefined) found.push(...configFolder(systemDir));
+  if (systemDir !== undefined) found.push(...yield* configFolder(systemDir));
 
-  found.push(...configFolder(configDir), ...skills(join(claude, "skills")), ...skills(join(agents, "skills")));
+  found.push(...yield* configFolder(configDir), ...yield* skills(join(claude, "skills")), ...yield* skills(join(agents, "skills")));
 
   // Above the office: config files, .opencode/ folders, compatibility skill folders, AGENTS.md.
   for (const { dir, instructions } of places.ancestors) {
-    if (instructions) found.push(...instructionFile(dir));
+    if (instructions) found.push(...yield* instructionFile(dir));
 
     for (const name of ["opencode.json", "opencode.jsonc"]) {
       const path = join(dir, name);
 
-      if (existsSync(path) && !globalRoots.has(resolved(dirname(path)))) found.push(...configFile(path));
+      if ((yield* exists(path)) && !globalRoots.has(yield* resolved(dirname(path)))) found.push(...yield* configFile(path));
     }
 
     const opencode = join(dir, ".opencode");
 
-    if (!globalRoots.has(resolved(opencode))) found.push(...configFolder(opencode));
+    if (!globalRoots.has(yield* resolved(opencode))) found.push(...yield* configFolder(opencode));
 
     for (const name of [".claude", ".agents"]) {
-      if (!globalRoots.has(resolved(join(dir, name)))) found.push(...skills(join(dir, name, "skills")));
+      if (!globalRoots.has(yield* resolved(join(dir, name)))) found.push(...yield* skills(join(dir, name, "skills")));
     }
   }
 
-  const lock = skillLock(home);
-  const lockFolders = [join(agents, "skills"), join(claude, "skills"), join(configDir, "skills")];
+  const lock = yield* skillLock(home);
+  const lockFolders = yield* Effect.forEach([join(agents, "skills"), join(claude, "skills"), join(configDir, "skills")], resolved, { concurrency: 1 });
 
   for (const entry of found) {
-    if (entry.kind !== "skill" || !lock.has(entry.name) || !lockFolders.some((folder) => resolved(dirname(entry.path)) === resolved(folder))) continue;
+    if (entry.kind !== "skill" || !lock.has(entry.name) || !lockFolders.includes(yield* resolved(dirname(entry.path)))) continue;
 
     const source = lock.get(entry.name);
 
@@ -354,7 +379,7 @@ export function scanOutside(places: Places): OutsideItem[] {
   }
 
   return found;
-}
+});
 
 /** What the office itself provides, by name, with a label for each: the skills in its root's project skill folders, and package plugins. */
 export type Provided = { skills: Map<string, string>; plugins: Map<string, string> };
@@ -410,25 +435,42 @@ export function shadowing(items: OutsideItem[], provided: Provided, home: string
  * loaded, and the outside ones it loaded that the scan didn't find (such as a `skills` entry in a
  * global config, or a skill in a folder the scan skips as a leftover).
  */
-export function withLoaded(items: OutsideItem[], loaded: Loaded, office: string): OutsideItem[] {
-  const result = items.map((entry) => {
+export const withLoaded = Effect.fn("opencode.withLoaded")(function* (items: OutsideItem[], loaded: Loaded, office: string) {
+  const sameFile = Effect.fnUntraced(function* (left: string, right: string) {
+    return left === right || (yield* resolved(left)) === (yield* resolved(right));
+  });
+
+  const result: OutsideItem[] = [];
+
+  for (const entry of items) {
     if (entry.kind === "skill") {
       const winner = loaded.skills.get(entry.name);
 
       // Compared as written, not resolved: two links to one skill folder are still two sources.
-      if (winner !== undefined && isSkill(entry, winner)) return entry;
+      if (winner !== undefined && isSkill(entry, winner)) result.push(entry);
+      else result.push(winner === undefined ? { ...entry, notes: [...entry.notes, "not loaded"] } : { ...entry, shadowedBy: winner.endsWith(`${sep}SKILL.md`) ? dirname(winner) : winner });
 
-      return winner === undefined ? { ...entry, notes: [...entry.notes, "not loaded"] } : { ...entry, shadowedBy: winner.endsWith(`${sep}SKILL.md`) ? dirname(winner) : winner };
+      continue;
     }
 
     if (entry.kind === "plugin" && !isConfigFile(entry.path)) {
-      const match = loaded.plugins.find((plugin) => plugin.path === entry.path || resolved(plugin.path) === resolved(entry.path));
+      let match: Loaded["plugins"][number] | undefined;
 
-      return match === undefined ? { ...entry, notes: [...entry.notes, "not loaded"] } : { ...entry, name: match.id, notes: [...entry.notes, ...(match.active ? [] : ["failed to load"])] };
+      for (const plugin of loaded.plugins) {
+        if (yield* sameFile(plugin.path, entry.path)) {
+          match = plugin;
+
+          break;
+        }
+      }
+
+      result.push(match === undefined ? { ...entry, notes: [...entry.notes, "not loaded"] } : { ...entry, name: match.id, notes: [...entry.notes, ...(match.active ? [] : ["failed to load"])] });
+
+      continue;
     }
 
-    return entry;
-  });
+    result.push(entry);
+  }
 
   for (const [name, path] of loaded.skills) {
     if (path.includes("://") || contains(office, path) || result.some((entry) => entry.kind === "skill" && isSkill(entry, path))) continue;
@@ -437,13 +479,25 @@ export function withLoaded(items: OutsideItem[], loaded: Loaded, office: string)
   }
 
   for (const plugin of loaded.plugins) {
-    if (contains(office, plugin.path) || result.some((entry) => entry.kind === "plugin" && resolved(entry.path) === resolved(plugin.path))) continue;
+    if (contains(office, plugin.path)) continue;
+
+    let listed = false;
+
+    for (const entry of result) {
+      if (entry.kind === "plugin" && (yield* resolved(entry.path)) === (yield* resolved(plugin.path))) {
+        listed = true;
+
+        break;
+      }
+    }
+
+    if (listed) continue;
 
     result.push({ kind: "plugin", name: plugin.id, path: plugin.path, notes: ["reported by the server", ...(plugin.active ? [] : ["failed to load"])] });
   }
 
   return result;
-}
+});
 
 /** Whether the server's path for a skill (its SKILL.md, or a Markdown file) is this item. */
 function isSkill(entry: OutsideItem, path: string): boolean {

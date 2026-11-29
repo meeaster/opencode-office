@@ -1,5 +1,7 @@
 import { basename, dirname } from "node:path";
 
+import { Effect } from "effect";
+
 import { changeText } from "../../lib/change.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { type Office, OfficeError } from "../../office.ts";
@@ -9,6 +11,7 @@ import { envFilePath } from "../machine/paths.ts";
 import { claim, consentCommand, type MachineFile, type MachineRecord, ownedElsewhere, type RealFile, removeReceipt, replaceReceipt } from "../machine/record.ts";
 import { ownershipProblem, removeUnit, running, type UnitManager, userManager, writeUnit } from "../systemd/user-units.ts";
 import { hostLayout } from "../tools/sfw.ts";
+import { plain } from "../../lib/plain.ts";
 import { type ServerPlan, serverUnitPath, userSystemd } from "./host-server.ts";
 
 function managedFile(file: MachineFile): file is RealFile & { service: "opencode" } {
@@ -16,16 +19,16 @@ function managedFile(file: MachineFile): file is RealFile & { service: "opencode
 }
 
 /** `down`'s stop of the recorded server unit, which keeps its file and enablement. */
-function stopServerFile(file: RealFile): void {
+const stopServerFile = Effect.fnUntraced(function* (file: RealFile) {
   const unit = basename(file.path);
-  const fragment = userSystemd(["show", "--property=FragmentPath", "--value", unit]);
+  const fragment = yield* userSystemd(["show", "--property=FragmentPath", "--value", unit]);
 
-  if (fileState(file) === "changed") throw new OfficeError(`${file.path} changed since office wrote it; office leaves it alone`);
+  if ((yield* plain(() => fileState(file))) === "changed") return yield* new OfficeError({ message: `${file.path} changed since office wrote it; office leaves it alone` });
 
-  if (fragment !== "" && fragment !== file.path) throw new OfficeError(`${unit} is loaded from ${fragment}, not the office's file`);
+  if (fragment !== "" && fragment !== file.path) return yield* new OfficeError({ message: `${unit} is loaded from ${fragment}, not the office's file` });
 
-  if (fragment === file.path) userSystemd(["stop", unit]);
-}
+  if (fragment === file.path) yield* userSystemd(["stop", unit]);
+});
 
 export function requireServerConsent(office: Office): MachineRecord {
   const current = claim(office);
@@ -40,36 +43,34 @@ export function requireServerConsent(office: Office): MachineRecord {
 /** How the recorded unit compares with `plan`: the same, still the recorded bytes but different (held while it runs), or missing or changed on disk. */
 export type ServerUnitMatch = "current" | "pending" | "different";
 
-export function matchesServerUnit(office: Office, plan: ServerPlan): ServerUnitMatch {
-  const current = claim(office);
+export const matchesServerUnit = Effect.fn("opencode.matchesServerUnit")(function* (office: Office, plan: ServerPlan) {
+  const current = yield* plain(() => claim(office));
   const file = current.kind === "ours" ? current.record.files.find((entry) => managedFile(entry) && entry.path === plan.path) : undefined;
 
-  if (file?.kind !== "file" || fileState(file) !== "present") return "different";
+  if (file?.kind !== "file" || (yield* plain(() => fileState(file))) !== "present") return "different" satisfies ServerUnitMatch;
 
-  return file.sha256 === sha256(plan.text) ? "current" : "pending";
-}
+  return (file.sha256 === sha256(plan.text) ? "current" : "pending") satisfies ServerUnitMatch;
+});
 
 /** The recorded launch paths, unchanged on disk. The updater does not plan or rewrite the unit. */
-export function recordedAgentUpdate(office: Office) {
-  const { files } = requireServerConsent(office);
-  const server = files.find((file) => managedFile(file) && file.path === serverUnitPath(office));
-  const env = files.find((file) => file.path === envFilePath() && file.kind === "file");
-  const sfw = files.find((file) => file.path === hostLayout("").sfw && file.kind === "file");
+export const recordedAgentUpdate = Effect.fn("opencode.recordedAgentUpdate")(function* (office: Office) {
+  const { files } = yield* plain(() => requireServerConsent(office));
+  const unitPath = yield* plain(() => serverUnitPath(office));
+  const envPath = yield* plain(() => envFilePath());
+  const sfwPath = (yield* plain(() => hostLayout(""))).sfw;
+  const server = files.find((file) => managedFile(file) && file.path === unitPath);
+  const env = files.find((file) => file.path === envPath && file.kind === "file");
+  const sfw = files.find((file) => file.path === sfwPath && file.kind === "file");
 
-  if (server?.kind !== "file" || server.program === undefined || fileState(server) !== "present") throw new OfficeError("the managed OpenCode unit needs to match the machine record; run office up first");
+  if (server?.kind !== "file" || server.program === undefined || (yield* plain(() => fileState(server))) !== "present") return yield* new OfficeError({ message: "the managed OpenCode unit needs to match the machine record; run office up first" });
 
-  if (env === undefined || fileState(env) !== "present") throw new OfficeError("the host environment needs to match the machine record; run office sync first");
+  if (env === undefined || (yield* plain(() => fileState(env))) !== "present") return yield* new OfficeError({ message: "the host environment needs to match the machine record; run office sync first" });
 
-  let screened: string | undefined;
-
-  try {
-    if (office.socketFirewall && sfw !== undefined && fileState(sfw) === "present") screened = sfw.path;
-  } catch {
-    // Clause applies to OpenCode only; an unreadable firewall must not prevent Claude's update.
-  }
+  // Clause applies to OpenCode only; an unreadable firewall must not prevent Claude's update.
+  const screened = office.socketFirewall && sfw !== undefined && (yield* Effect.try(() => fileState(sfw)).pipe(Effect.orElseSucceed(() => undefined))) === "present" ? sfw.path : undefined;
 
   return { program: server.program, env: env.path, sfw: screened };
-}
+});
 
 /** What `writeServerUnit` did: nothing to write, wrote and reloaded, or held a changed definition while the unit runs. */
 export type ServerUnitWrite = "unchanged" | "written" | "held";
@@ -129,36 +130,38 @@ export function removeServerFile(file: MachineFile, missing: boolean): boolean {
   return true;
 }
 
-export function stopRecordedServer(office: Office): void {
-  const current = claim(office);
+export const stopRecordedServer = Effect.fn("opencode.stopRecordedServer")(function* (office: Office) {
+  const current = yield* plain(() => claim(office));
 
   if (current.kind !== "ours") return;
 
   for (const file of current.record.files) {
-    if (managedFile(file)) stopServerFile(file);
+    if (managedFile(file)) yield* stopServerFile(file);
   }
-}
+});
 
 /** `up` reconciles an installed server even when the option has just been removed. */
-export function removeUnwantedServer(office: Office): void {
-  const current = claim(office);
+export const removeUnwantedServer = Effect.fn("opencode.removeUnwantedServer")(function* (office: Office) {
+  const current = yield* plain(() => claim(office));
 
   if (current.kind !== "ours") return;
 
   let record = current.record;
 
   for (const file of current.record.files) {
-    if (!managedFile(file) || isCurrentServerUnit(office, file)) continue;
+    if (!managedFile(file) || (yield* plain(() => isCurrentServerUnit(office, file)))) continue;
 
-    const result = removeFile(file, obsoleteServerReason, removeServerFile);
+    const result = yield* plain(() => removeFile(file, obsoleteServerReason, removeServerFile));
 
-    if (!result.removed) throw new OfficeError(result.line === undefined ? undefined : changeText(result.line));
+    if (!result.removed) return yield* new OfficeError(result.line === undefined ? undefined : changeText(result.line));
 
-    record = removeReceipt(record, file);
+    record = yield* plain(() => removeReceipt(record, file));
 
-    if (result.line !== undefined) say(changeText(result.line));
+    const { line } = result;
+
+    if (line !== undefined) yield* plain(() => say(changeText(line)));
   }
-}
+});
 
 const obsoleteServerReason = "as office no longer manages this OpenCode unit";
 

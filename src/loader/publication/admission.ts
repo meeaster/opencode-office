@@ -102,7 +102,7 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
 
       if (!input.validate.includes(item.entry.name) || paths === undefined) continue;
 
-      yield* anyFailure(plain(() => validateAssets(office.dir, item.dir, paths))).pipe(
+      yield* anyFailure(validateAssets(office.dir, item.dir, paths)).pipe(
         Effect.catch(error => Effect.fail(refuse([{ packages: [item.entry.name], message: `OpenCode registration: ${messageOf(error)}` }], "no package set was published"))),
       );
     }

@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { describeOutside, type Places, scanOutside, sessionPlaces, shadowing, withLoaded } from "../outside.ts";
+import { describeOutside, scanOutside, sessionPlaces, shadowing, withLoaded } from "../outside.ts";
+import { run } from "../../../../test/support/effect.ts";
 
 let dir: string;
 let home: string;
@@ -25,17 +26,17 @@ function file(path: string, text = "x\n"): void {
   writeFileSync(join(home, path), text);
 }
 
-function places(): Places {
-  return sessionPlaces({ dir: office }, {}, home);
-}
+const places = () => run(sessionPlaces({ dir: office }, {}, home));
 
-const lines = () => describeOutside(scanOutside(places()), home);
+const scan = async () => run(scanOutside(await places()));
 
-test("an empty home has nothing outside the office", () => {
-  expect(lines()).toEqual([]);
+const lines = async () => describeOutside(await scan(), home);
+
+test("an empty home has nothing outside the office", async () => {
+  expect(await lines()).toEqual([]);
 });
 
-test("lists the global config folder's skills, plugins, agents, commands and instructions", () => {
+test("lists the global config folder's skills, plugins, agents, commands and instructions", async () => {
   file(".config/opencode/AGENTS.md");
   file(".config/opencode/skills/review/SKILL.md");
   file(".config/opencode/skills/teams/release/SKILL.md");
@@ -47,7 +48,7 @@ test("lists the global config folder's skills, plugins, agents, commands and ins
   file(".config/opencode/modes/focus.md");
   file(".config/opencode/commands/ship.md");
 
-  expect(lines()).toEqual([
+  expect(await lines()).toEqual([
     "instructions ~/.config/opencode/AGENTS.md",
     "skill quick: ~/.config/opencode/skills/quick.md",
     "skill review: ~/.config/opencode/skills/review",
@@ -61,7 +62,7 @@ test("lists the global config folder's skills, plugins, agents, commands and ins
   ]);
 });
 
-test("skips leftovers: folders without SKILL.md, backups, trash, dotfiles, node_modules and lockfiles", () => {
+test("skips leftovers: folders without SKILL.md, backups, trash, dotfiles, node_modules and lockfiles", async () => {
   file(".claude/skills/notes/README.md");
   file(".claude/skills/.trash/old/SKILL.md");
   file(".claude/skills/backup/gone/SKILL.md");
@@ -76,10 +77,10 @@ test("skips leftovers: folders without SKILL.md, backups, trash, dotfiles, node_
   file(".agents/skills-backup/kept/SKILL.md");
   file(".claude/skills/backup-restore/SKILL.md");
 
-  expect(lines()).toEqual(["skill backup-restore: ~/.claude/skills/backup-restore"]);
+  expect(await lines()).toEqual(["skill backup-restore: ~/.claude/skills/backup-restore"]);
 });
 
-test("shows a link's target, the CLAUDE.md fallback and the skills installer's record", () => {
+test("shows a link's target, the CLAUDE.md fallback and the skills installer's record", async () => {
   file("elsewhere/review/SKILL.md");
   file("elsewhere/CLAUDE.md");
   mkdirSync(join(home, ".claude/skills"), { recursive: true });
@@ -90,7 +91,7 @@ test("shows a link's target, the CLAUDE.md fallback and the skills installer's r
   file(".claude/skills/synced/bucket/fetch/SKILL.md");
   file(".agents/.skill-lock.json", JSON.stringify({ version: 3, skills: { fetch: { source: "acme/skills", sourceUrl: "https://example.com/x" }, other: { source: "not a slug" } } }));
 
-  expect(lines()).toEqual([
+  expect(await lines()).toEqual([
     `instructions ~/.claude/CLAUDE.md (links to ${join(home, "elsewhere/CLAUDE.md")}; read because there is no global AGENTS.md)`,
     "skill review: ~/.claude/skills/review (links to ../../elsewhere/review)",
     "skill fetch: ~/.claude/skills/synced/bucket/fetch",
@@ -98,7 +99,7 @@ test("shows a link's target, the CLAUDE.md fallback and the skills installer's r
   ]);
 });
 
-test("names a global config's plugins and MCP servers without printing its other values", () => {
+test("names a global config's plugins and MCP servers without printing its other values", async () => {
   file(
     ".config/opencode/opencode.jsonc",
     `{
@@ -115,7 +116,7 @@ test("names a global config's plugins and MCP servers without printing its other
 }`,
   );
 
-  const output = lines();
+  const output = await lines();
 
   expect(output).toEqual([
     "config ~/.config/opencode/opencode.jsonc",
@@ -128,13 +129,13 @@ test("names a global config's plugins and MCP servers without printing its other
   expect(output.join("\n")).not.toContain("SECRET");
 });
 
-test("an unreadable config is listed without its contents", () => {
+test("an unreadable config is listed without its contents", async () => {
   file(".config/opencode/opencode.json", '{ "token": "SECRET", ');
 
-  expect(lines()).toEqual(["config ~/.config/opencode/opencode.json (isn't valid JSON, so its plugins and MCP servers aren't listed)"]);
+  expect(await lines()).toEqual(["config ~/.config/opencode/opencode.json (isn't valid JSON, so its plugins and MCP servers aren't listed)"]);
 });
 
-test("reads the folders above the office: .opencode/, config files and AGENTS.md up to the home", () => {
+test("reads the folders above the office: .opencode/, config files and AGENTS.md up to the home", async () => {
   file(".opencode/skills/near/SKILL.md");
   file(".opencode/commands/go.md");
   file("work/AGENTS.md");
@@ -145,7 +146,7 @@ test("reads the folders above the office: .opencode/, config files and AGENTS.md
   file("work/office/AGENTS.md");
   file("work/office/.opencode/skills/mine/SKILL.md");
 
-  expect(lines()).toEqual([
+  expect(await lines()).toEqual([
     "config ~/work/opencode.json",
     "instructions ~/work/AGENTS.md",
     "instructions ~/CLAUDE.md",
@@ -156,20 +157,20 @@ test("reads the folders above the office: .opencode/, config files and AGENTS.md
   ]);
 });
 
-test("honors XDG_CONFIG_HOME and OPENCODE_CONFIG_DIR on the host", () => {
+test("honors XDG_CONFIG_HOME and OPENCODE_CONFIG_DIR on the host", async () => {
   const hostOffice = { dir: office };
 
-  expect(sessionPlaces(hostOffice, { XDG_CONFIG_HOME: join(dir, "xdg") }, home).configDir).toBe(join(dir, "xdg/opencode"));
-  expect(sessionPlaces(hostOffice, { XDG_CONFIG_HOME: join(dir, "xdg"), OPENCODE_CONFIG_DIR: join(dir, "custom") }, home).configDir).toBe(join(dir, "custom"));
+  expect((await run(sessionPlaces(hostOffice, { XDG_CONFIG_HOME: join(dir, "xdg") }, home))).configDir).toBe(join(dir, "xdg/opencode"));
+  expect((await run(sessionPlaces(hostOffice, { XDG_CONFIG_HOME: join(dir, "xdg"), OPENCODE_CONFIG_DIR: join(dir, "custom") }, home))).configDir).toBe(join(dir, "custom"));
 
-  const host = sessionPlaces(hostOffice, {}, home);
+  const host = await run(sessionPlaces(hostOffice, {}, home));
 
   expect(host.label).toBe(`the host's home (${home})`);
   expect(host.ancestors.filter((ancestor) => ancestor.instructions).map((ancestor) => ancestor.dir)).toEqual([join(home, "work"), home]);
   expect(host.ancestors.at(-1)).toEqual({ dir: "/", instructions: false });
 });
 
-test("the server's answer marks shadowed and failed items and adds what the scan missed", () => {
+test("the server's answer marks shadowed and failed items and adds what the scan missed", async () => {
   file(".claude/skills/review/SKILL.md");
   file(".agents/skills/review/SKILL.md");
   file(".claude/skills/unused/SKILL.md");
@@ -177,8 +178,8 @@ test("the server's answer marks shadowed and failed items and adds what the scan
   file(".config/opencode/plugins/broken.js");
   file(".config/opencode/plugins/idle.js");
 
-  const items = withLoaded(
-    scanOutside(places()),
+  const items = await run(withLoaded(
+    await scan(),
     {
       skills: new Map([
         ["review", join(home, ".agents/skills/review/SKILL.md")],
@@ -192,7 +193,7 @@ test("the server's answer marks shadowed and failed items and adds what the scan
       ],
     },
     office,
-  );
+  ));
 
   expect(describeOutside(items, home)).toEqual([
     "skill review: ~/.claude/skills/review (not loaded: ~/.agents/skills/review has the same name and wins)",
@@ -205,13 +206,13 @@ test("the server's answer marks shadowed and failed items and adds what the scan
   ]);
 });
 
-test("warns about an outside skill or plugin with the name of one the office provides, saying which loads", () => {
+test("warns about an outside skill or plugin with the name of one the office provides, saying which loads", async () => {
   file(".claude/skills/writing/SKILL.md");
   file(".claude/skills/office/SKILL.md");
   file(".config/opencode/plugins/tracks.js");
   file(".agents/skills/unrelated/SKILL.md");
 
-  const items = scanOutside(places());
+  const items = await scan();
 
   const provided = {
     skills: new Map([

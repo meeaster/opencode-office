@@ -253,9 +253,14 @@ export const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Off
   for (const line of verified.lines) stage.note(`System check: ${line}`);
 
   const managed = office.opencode.managed !== undefined;
-  const plan = managed ? yield* plain(() => planServer(office)) : undefined;
+  const plan = managed ? yield* planServer(office) : undefined;
+  // offerRestart is still plain and takes promises: its steps run with this command's services.
+  const runStep = Effect.runPromiseWith(yield* Effect.context<Effect.Services<ReturnType<typeof restartStaleServer>>>());
   // An accepted restart applies the unit definition plain up held first, as office up --upgrade would.
-  const restart = plan === undefined ? undefined : yield* plainPromise(() => offerRestart(ask, { stale: () => staleServer(office, plan), restart: (stale) => (writeServerUnit(office, plan, { upgrade: true }), restartStaleServer(office, plan, stale)) }));
+  const restart = plan === undefined ? undefined : yield* plainPromise(() => offerRestart(ask, {
+    stale: () => runStep(staleServer(office, plan)),
+    restart: (stale) => runStep(plain(() => writeServerUnit(office, plan, { upgrade: true })).pipe(Effect.andThen(restartStaleServer(office, plan, stale)))),
+  }));
 
   // Last, even when setup stops: from a terminal inside the server, the restart closes this terminal.
   if (restart === "queue" && plan !== undefined) {

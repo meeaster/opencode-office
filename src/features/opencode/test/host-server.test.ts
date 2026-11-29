@@ -3,7 +3,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import type * as BunServices from "@effect/platform-bun/BunServices";
+import { Effect } from "effect";
+import type * as HttpClient from "effect/http/HttpClient";
+
 import { restartStaleServer, type ServerPlan, serverReport, staleServer, startServer } from "../host-server.ts";
+import { httpClient } from "../../../lib/http.ts";
+import { failureOf, run } from "../../../../test/support/effect.ts";
 import { loadOffice } from "../../../office.ts";
 import { shellQuote } from "../../tools/sfw.ts";
 
@@ -49,6 +55,11 @@ afterEach(() => {
 function write(path: string, text: string, mode = 0o644): void {
   mkdirSync(dirname(join(root, path)), { recursive: true });
   writeFileSync(join(root, path), text, { mode });
+}
+
+/** `effect` run with the CLI's HTTP client, as a command runs it. */
+function served<A, E>(effect: Effect.Effect<A, E, HttpClient.HttpClient | BunServices.BunServices>) {
+  return run(Effect.provide(effect, httpClient));
 }
 
 /** A process standing for OpenCode, started under `revision`, as the unit starts it. */
@@ -111,21 +122,21 @@ esac
 test.skipIf(process.platform !== "linux")("a unit process started under an older revision is stale; a current, stopped or foreign one is not", async () => {
   const { office, plan, pid } = fixture("older");
 
-  expect(await staleServer(office, plan)).toEqual({ unit, pid, inside: false });
-  expect(await staleServer(office, { ...plan, revision: "older" })).toBeUndefined();
+  expect(await served(staleServer(office, plan))).toEqual({ unit, pid, inside: false });
+  expect(await served(staleServer(office, { ...plan, revision: "older" }))).toBeUndefined();
 
   // The address answers with a process that isn't the unit's: not the office's to restart.
   write("info.json", JSON.stringify({ pid: pid + 100000, version: "2.3.0" }));
 
-  expect(await staleServer(office, plan)).toBeUndefined();
+  expect(await served(staleServer(office, plan))).toBeUndefined();
 
   status(pid, false);
 
-  expect(await staleServer(office, plan)).toBeUndefined();
+  expect(await served(staleServer(office, plan))).toBeUndefined();
 
   status(pid);
 
-  expect(await staleServer(office, { ...plan, path: join(root, "elsewhere") })).toBeUndefined();
+  expect(await served(staleServer(office, { ...plan, path: join(root, "elsewhere") }))).toBeUndefined();
 });
 
 test.skipIf(process.platform !== "linux")("restarting restarts the unit alone and waits for a new process with the current revision", async () => {
@@ -133,18 +144,18 @@ test.skipIf(process.platform !== "linux")("restarting restarts the unit alone an
 
   write("next-revision", "current");
 
-  const stale = await staleServer(office, plan);
+  const stale = await served(staleServer(office, plan));
 
   if (stale === undefined) throw new Error("the fixture's server isn't stale");
 
-  const fresh = await restartStaleServer(office, plan, stale);
+  const fresh = await served(restartStaleServer(office, plan, stale));
 
   expect(fresh).toBe(Number(readFileSync(join(root, "new-pid"), "utf8")));
   expect(fresh).not.toBe(pid);
   expect(readFileSync(join(root, "calls"), "utf8")).toBe("restart\n");
-  expect(await staleServer(office, plan)).toBeUndefined();
+  expect(await served(staleServer(office, plan))).toBeUndefined();
 
-  await expect(restartStaleServer(office, plan, { ...stale, inside: true })).rejects.toThrow("queue the restart instead");
+  expect((await failureOf(Effect.provide(restartStaleServer(office, plan, { ...stale, inside: true }), httpClient))).message).toContain("queue the restart instead");
 });
 
 test.skipIf(process.platform !== "linux")("a restart that comes back with other settings fails rather than claiming the change applied", async () => {
@@ -152,11 +163,11 @@ test.skipIf(process.platform !== "linux")("a restart that comes back with other 
 
   write("next-revision", "older");
 
-  const stale = await staleServer(office, plan);
+  const stale = await served(staleServer(office, plan));
 
   if (stale === undefined) throw new Error("the fixture's server isn't stale");
 
-  await expect(restartStaleServer(office, plan, stale)).rejects.toThrow("but not with the current settings");
+  expect((await failureOf(Effect.provide(restartStaleServer(office, plan, stale), httpClient))).message).toContain("but not with the current settings");
 });
 
 /** What `startServer` said and asked systemd to do, for a server running under `revision`. */
@@ -169,7 +180,7 @@ async function started(revision: string, upgrade: boolean, written: "unchanged" 
   let lines: string[] = [];
 
   try {
-    await startServer(office, plan, upgrade, written);
+    await served(startServer(office, plan, upgrade, written));
   } finally {
     lines = said.mock.calls.map(([line]) => String(line));
     said.mockRestore();
@@ -216,8 +227,8 @@ test.skipIf(process.platform !== "linux")("--upgrade queues a restart of a stale
 test.skipIf(process.platform !== "linux")("check reports a held unit definition as pending, never as matching and current", async () => {
   const { office, plan, pid } = fixture("current");
 
-  expect(await serverReport(office, plan, "current")).toEqual({ ok: true, detail: expect.stringContaining(`unit matches; enabled; active; opencode; server and unit PID ${pid}; no server secrets`) });
-  expect(await serverReport(office, plan, "pending")).toEqual({ ok: "warn", detail: expect.stringContaining("unit definition pending; enabled; active; opencode; server and unit PID") });
-  expect((await serverReport(office, plan, "pending")).detail).toContain("restart pending");
-  expect((await serverReport(office, plan, "different")).ok).toBe(false);
+  expect(await served(serverReport(office, plan, "current"))).toEqual({ ok: true, detail: expect.stringContaining(`unit matches; enabled; active; opencode; server and unit PID ${pid}; no server secrets`) });
+  expect(await served(serverReport(office, plan, "pending"))).toEqual({ ok: "warn", detail: expect.stringContaining("unit definition pending; enabled; active; opencode; server and unit PID") });
+  expect((await served(serverReport(office, plan, "pending"))).detail).toContain("restart pending");
+  expect((await served(serverReport(office, plan, "different"))).ok).toBe(false);
 });

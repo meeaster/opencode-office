@@ -23,11 +23,11 @@ const panelSource = Effect.fnUntraced(function* (office: Office, name: string) {
   if (resolved === undefined) return yield* new OfficeError({ message: `office.yaml lists no package ${name}` });
 
   if (resolved.kind !== "local") return yield* new OfficeError({ message: `${name} is a ${resolved.kind} package; office gui dev works on the office's own packages, in packages/<name>/` });
-  const declared = (yield* plain(() => readDeclarations(office))).get(name);
+  const declared = (yield* readDeclarations(office)).get(name);
 
   if (declared?.state !== "declared" || !declared.paths.panel) return yield* new OfficeError({ message: `${name} has no desktop panel registered with opencode.panels.add at the last sync; register one and run office sync --packages` });
 
-  if (declared.binding !== (yield* plain(() => declarationBinding(resolved)))) return yield* new OfficeError({ message: `${name}'s settings or source changed since the last sync; run office sync --packages` });
+  if (declared.binding !== (yield* declarationBinding(resolved))) return yield* new OfficeError({ message: `${name}'s settings or source changed since the last sync; run office sync --packages` });
 
   return { dir: resolved.dir, file: declared.paths.panel };
 });
@@ -82,7 +82,7 @@ export const guiDev = Effect.fn("gui.dev")(function* (office: Office, name: stri
   const source = yield* panelSource(office, name);
   const bundle = join(source.dir, source.file);
 
-  const where = yield* plain(() => locate());
+  const where = yield* locate();
 
   if (where.kind === "unreachable") return yield* new OfficeError({ message: `can't install panels: ${where.reason}` });
 
@@ -98,7 +98,7 @@ export const guiDev = Effect.fn("gui.dev")(function* (office: Office, name: stri
     yield* watchedFolder(source.dir, source.file);
 
     if (!(yield* present(bundle))) return;
-    yield* plain(() => validateAssets(office.dir, source.dir, { panel: source.file }));
+    yield* validateAssets(office.dir, source.dir, { panel: source.file });
     const content = yield* fs.readFile(bundle);
     const hash = yield* Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, content)).pipe(Effect.provide(Digest.layerWebCrypto));
 
@@ -107,7 +107,7 @@ export const guiDev = Effect.fn("gui.dev")(function* (office: Office, name: stri
 
     installed = hash;
 
-    for (const line of yield* plain(() => installPanel(where.machine, office, panel))) yield* Console.log(`${new Date(yield* Clock.currentTimeMillis).toLocaleTimeString()} ${changeText(line)}`);
+    for (const line of yield* installPanel(where.machine, office, panel)) yield* Console.log(`${new Date(yield* Clock.currentTimeMillis).toLocaleTimeString()} ${changeText(line)}`);
   });
 
   // The build may replace the file rather than write it, so its folder is watched. Builds empty

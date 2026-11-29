@@ -10,6 +10,7 @@ import { down } from "../../../commands/compose.ts";
 import { runExit, run } from "../../../../test/support/effect.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { changeText } from "../../../lib/change.ts";
+import { httpClient } from "../../../lib/http.ts";
 import { loadOffice } from "../../../office.ts";
 import { releaseMachine, syncMachine } from "../../machine/owned-files.ts";
 import { machineReconciliation } from "../../machine/plan.ts";
@@ -62,7 +63,7 @@ test("the managed server unit goes through the unit writer: consent and a record
   fake.reset();
   expect(place(plan, true)).toBe("unchanged");
   expect(fake.calls).toEqual([]);
-  expect(matchesServerUnit(config, plan)).toBe("current");
+  expect(await run(matchesServerUnit(config, plan))).toBe("current");
 
   const programOnly = { ...plan, program: "/different/opencode" };
 
@@ -72,7 +73,7 @@ test("the managed server unit goes through the unit writer: consent and a record
   expect(readFileSync(plan.path, "utf8")).toBe(plan.text);
 
   expect(syncMachine(config, machineReconciliation, await run(gatherPackages(config, { machine: true })))).toEqual([]);
-  expect(matchesServerUnit(config, plan)).toBe("current");
+  expect(await run(matchesServerUnit(config, plan))).toBe("current");
 
   // A changed definition waits while the unit runs, and --upgrade writes and reloads it; restarting is startServer's.
   const next = { ...plan, revision: "next", text: "# managed unit fixture, next revision\n" };
@@ -82,10 +83,10 @@ test("the managed server unit goes through the unit writer: consent and a record
   expect(place(next)).toBe("held");
   expect(fake.calls).toEqual([]);
   expect(readFileSync(plan.path, "utf8")).toBe(plan.text);
-  expect(matchesServerUnit(config, next)).toBe("pending");
+  expect(await run(matchesServerUnit(config, next))).toBe("pending");
   expect(place(next, true)).toBe("written");
   expect(fake.calls).toEqual(["daemon-reload"]);
-  expect(matchesServerUnit(config, next)).toBe("current");
+  expect(await run(matchesServerUnit(config, next))).toBe("current");
 
   fake.overrides.set(plan.unit, { dropIns: `${plan.path}.d/override.conf` });
   expect(() => place(plan, true)).toThrow("has drop-ins");
@@ -94,7 +95,7 @@ test("the managed server unit goes through the unit writer: consent and a record
   fake.overrides.clear();
 
   writeFileSync(plan.path, "# edited\n");
-  expect(matchesServerUnit(config, next)).toBe("different");
+  expect(await run(matchesServerUnit(config, next))).toBe("different");
   expect(() => place(next, true)).toThrow("changed since office wrote it");
   expect(releaseMachine(config, machineReconciliation).map(changeText).join("\n")).toContain(`FAILED to remove ${plan.path}`);
   expect(readFileSync(plan.path, "utf8")).toBe("# edited\n");
@@ -136,7 +137,7 @@ esac
     expect(existsSync(join(config.state, "systemd", `${native}.json`))).toBe(true);
     expect(existsSync(marker)).toBe(false);
     expect(readFileSync(join(dir, "systemctl.calls"), "utf8")).toContain(`--user stop ${plan.unit}\n`);
-    expect(await updatePeer(config)).toBeUndefined();
+    expect(await run(Effect.provide(updatePeer(config), httpClient))).toBeUndefined();
   } finally {
     process.env.PATH = path;
     rmSync(plan.path, { force: true });

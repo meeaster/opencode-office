@@ -70,10 +70,10 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
     yield* anyFailure(Effect.gen(function* () {
       yield* plain(() => requireServerConsent(office));
 
-      const plan = yield* plain(() => planServer(office));
-      const matches = yield* plain(() => matchesServerUnit(office, plan));
+      const plan = yield* planServer(office);
+      const matches = yield* matchesServerUnit(office, plan);
 
-      return yield* plainPromise(() => serverReport(office, plan, matches));
+      return yield* serverReport(office, plan, matches);
     })).pipe(Effect.match({
       onSuccess: (status) => report(status.ok, "managed OpenCode", status.detail),
       onFailure: (error) => report(false, "managed OpenCode", messageOf(error)),

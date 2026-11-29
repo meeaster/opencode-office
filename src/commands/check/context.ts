@@ -2,7 +2,7 @@ import { Effect, Schema } from "effect";
 
 import { type AppliedState, appliedState } from "../../applied-settings.ts";
 import { contributedAssets } from "../../features/opencode/assets.ts";
-import { withPluginPlan } from "../../features/opencode/delivery.ts";
+import { type PluginPlan, withPluginPlan } from "../../features/opencode/delivery.ts";
 import type { Gathered } from "../../gather.ts";
 import { plain } from "../../lib/plain.ts";
 import type { Office, Repository } from "../../office.ts";
@@ -27,13 +27,13 @@ export type Report = (ok: boolean | "warn", name: string, detail: string) => voi
  * `claims` only when the gathering is complete (what every package claims is known), and the
  * references to compare checkouts with: the gathering's, or with a package broken office.yaml's own.
  */
-export type Context = { gathered: Gathered; loaded: ReturnType<typeof withPluginPlan>; claims?: Gathered; references: readonly Repository[]; applied: AppliedState };
+export type Context = { gathered: Gathered; loaded: PluginPlan; claims?: Gathered; references: readonly Repository[]; applied: AppliedState };
 
 export const context = Effect.fn("check.context")(function* (office: Office, gathered: Gathered) {
   const assets = gathered.complete ? yield* plain(() => contributedAssets(gathered.entries)) : undefined;
 
   return {
-    gathered, loaded: yield* plain(() => withPluginPlan(office, gathered.inventory, assets)),
+    gathered, loaded: yield* withPluginPlan(office, gathered.inventory, assets),
     claims: gathered.complete ? gathered : undefined,
     references: gathered.complete ? gathered.references : office.references,
     // Read once, for every report about what sessions get; check never writes it.

@@ -13,7 +13,7 @@ const inspectCommand = Command.make(
   ({ folder }) => inReader(Effect.gen(function* () {
     const office = Option.getOrUndefined(yield* OfficeFlag);
 
-    yield* Console.log((yield* plain(() => inspect(resolve(office ?? ".", Option.getOrElse(folder, () => ".")), office))).join("\n"));
+    yield* Console.log((yield* inspect(resolve(office ?? ".", Option.getOrElse(folder, () => ".")), office)).join("\n"));
   })),
 ).pipe(Command.withDescription("list office-local native config and plugin sources on disk (offline)"));
 

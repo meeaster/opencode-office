@@ -8,7 +8,9 @@ import { type Office, OfficeError } from "../office.ts";
 import { Config, Console, Deferred, Effect, FileSystem, Option, type PlatformError, Stream } from "effect";
 import { Command } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { plain, plainPromise } from "../lib/plain.ts";
+import * as HttpClient from "effect/http/HttpClient";
+import { httpClient } from "../lib/http.ts";
+import { plain } from "../lib/plain.ts";
 import { commandOffice, exitStatus, inReader, OfficeFlag } from "./invocation.ts";
 import { managedAgentEnvironment } from "../schema.ts";
 import { behindSfwVariable } from "../features/tools/sfw.ts";
@@ -22,8 +24,8 @@ function officeFailure<A, R>(effect: Effect.Effect<A, PlatformError.PlatformErro
 }
 
 /** A step of an update whose every failure the job reports, going on with the next update. */
-function attempt<A>(run: () => Promise<A>) {
-  return Effect.tryPromise({ try: run, catch: (error) => new OfficeError({ message: error instanceof Error ? error.message : "unknown error" }) });
+function attempt<A, R>(run: Effect.Effect<A, OfficeError, R>) {
+  return run.pipe(Effect.catchDefect((error) => Effect.fail(new OfficeError({ message: error instanceof Error ? error.message : "unknown error" }))));
 }
 
 // Hold an OS lease across both upgrades and verification. The kernel releases it even if the
@@ -134,18 +136,18 @@ const openCodeVersion = Effect.fnUntraced(function* (program: string) {
 });
 
 /** Runs one updater, reporting its failure on standard error; whether it failed. */
-const reported = (what: string, update: Effect.Effect<void, { readonly message: string }, ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem>) =>
+const reported = (what: string, update: Effect.Effect<void, { readonly message: string }, ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | HttpClient.HttpClient>) =>
   update.pipe(Effect.as(false), Effect.catch((error) => Console.error(`office: ${what} update failed: ${error.message}`).pipe(Effect.as(true))));
 
 /** Manual and timer invocations enter the same locked narrow operation. */
 export const updateAgentClis = Effect.fn("agent-cli-update.run")(function* (office: Office) {
   if (office.opencode.managed === undefined || process.platform !== "linux") return yield* new OfficeError({ message: "agent CLI updates require a managed Linux host" });
 
-  if (yield* plain(() => inManagedServer(office))) return yield* new OfficeError({ message: `run office cron run ${agentUpdateJob} from a separate terminal, not one owned by the managed server` });
+  if (yield* inManagedServer(office)) return yield* new OfficeError({ message: `run office cron run ${agentUpdateJob} from a separate terminal, not one owned by the managed server` });
 
   return yield* withUpdateLock(Effect.gen(function* () {
-    const launch = yield* plain(() => recordedAgentUpdate(office));
-    const before = yield* plainPromise(() => updatePeer(office));
+    const launch = yield* recordedAgentUpdate(office);
+    const before = yield* updatePeer(office);
 
     if (before === undefined) {
       yield* Console.log("office: managed OpenCode is stopped; no agent CLI updates");
@@ -173,19 +175,19 @@ export const updateAgentClis = Effect.fn("agent-cli-update.run")(function* (offi
 
       if (launch.program !== join(yield* plain(() => opencodeBin()), "opencode")) return yield* new OfficeError({ message: "OpenCode needs its native ~/.opencode/bin/opencode launcher for unattended updates" });
 
-      if (!(yield* attempt(() => updatePeer(office)))) return;
+      if (!(yield* attempt(updatePeer(office)))) return;
 
       yield* Console.log("office: running sfw opencode upgrade");
       yield* executeUpdate(launch.env, dirname(launch.program), [launch.sfw, "opencode", "upgrade"], true);
 
       const installed = yield* openCodeVersion(launch.program);
-      const peer = yield* attempt(() => updatePeer(office));
+      const peer = yield* attempt(updatePeer(office));
 
       if (peer === undefined) return;
 
       if (compareVersions(installed, peer.version) < 0) return yield* new OfficeError({ message: `installed OpenCode ${installed} is older than the running ${peer.version}; leaving the server alone` });
 
-      if (!peer.owned || peer.version !== installed) yield* attempt(() => applyAgentServerVersion(office, launch.program, installed, peer));
+      if (!peer.owned || peer.version !== installed) yield* attempt(applyAgentServerVersion(office, launch.program, installed, peer));
       else yield* Console.log(`office: managed OpenCode ${installed} is already current at PID ${peer.pid}`);
     }));
 
@@ -197,5 +199,5 @@ export const updateAgentClis = Effect.fn("agent-cli-update.run")(function* (offi
 export const agentCliUpdateCommand = Command.make("host-agent-cli-update", {}, () => inReader(Effect.gen(function* () {
   const office = yield* commandOffice;
 
-  yield* exitStatus(yield* updateAgentClis(office));
+  yield* exitStatus(yield* updateAgentClis(office).pipe(Effect.provide(httpClient)));
 }))).pipe(Command.unlisted, Command.withGlobalFlags([OfficeFlag]));

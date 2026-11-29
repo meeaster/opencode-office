@@ -1,24 +1,16 @@
-// Package panels for the OpenCode desktop app. The app loads a plugin's GUI only from its own local
-// sidecar server, which reads the config of the machine the app runs on, so a package's panel is
-// installed on that machine: its bundle is copied into a folder of its own, beside a generated
-// package.json that exports only `./gui-experimental` (so no server part ever runs there), and the
-// folder's file:// URL joins `plugins` in that machine's opencode.json. The panel still shows for
-// sessions on any server and reads its data over RPC from the package's plugin in the office.
-//
-// The app machine is the host itself, or Windows when the CLI runs in WSL. The install is per
-// machine, so the last office to sync a panel wins; a record beside the bundle says which office that was.
 import { failure, type Change } from "../../lib/change.ts";
-import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { Effect, Schema, SchemaGetter } from "effect";
+import { Clock, Config, Effect, FileSystem, Result, Schema, SchemaGetter, Stream } from "effect";
+import * as Digest from "effect/crypto/Digest";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { OfficeError } from "../../office.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 import { looseStruct } from "../../schema.ts";
+import { exists, officeFailure, readText, typeAt } from "./files.ts";
 import { PluginSource as NativePluginSource } from "./native.ts";
 
 /** The app machine's folders, overridable so tests and scratch runs never touch the real config. */
@@ -45,68 +37,91 @@ export type Location = { kind: "app"; machine: AppMachine } | { kind: "unreachab
 export type Probe = {
   env: Record<string, string | undefined>;
   home: string;
-  exists(path: string): boolean;
-  read(path: string): string;
-  /** Runs a command and returns its standard output; throws when it fails. */
-  run(command: string, args: string[]): string;
+  exists(path: string): Effect.Effect<boolean>;
+  read(path: string): Effect.Effect<string, unknown>;
+  /** Runs a command and succeeds with its standard output; fails when it fails. */
+  run(command: string, args: string[]): Effect.Effect<string, { readonly message: string }>;
 };
 
-const systemProbe: Probe = {
-  env: process.env,
-  home: homedir(),
-  exists: existsSync,
-  read: (path) => readFileSync(path, "utf8"),
-  // Windows commands run from a Windows folder, so cmd.exe doesn't warn about a UNC current folder.
-  run: (command, args) => execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], cwd: existsSync("/mnt/c") ? "/mnt/c" : "/", timeout: 15_000 }),
-};
+const optional = (name: string) => Config.String(name).pipe(Config.withDefault(undefined));
+
+const probeVariables = Config.all({
+  [configDirVariable]: optional(configDirVariable),
+  [panelsDirVariable]: optional(panelsDirVariable),
+  XDG_CONFIG_HOME: optional("XDG_CONFIG_HOME"),
+  XDG_DATA_HOME: optional("XDG_DATA_HOME"),
+  home: Config.String("HOME").pipe(Config.withDefault(homedir())),
+});
+
+const systemProbe = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const { home, ...env } = yield* probeVariables.pipe(Effect.orDie);
+
+  const run = (command: string, args: string[]) => Effect.scoped(Effect.gen(function* () {
+    // Windows commands run from a Windows folder, so cmd.exe doesn't warn about a UNC current folder.
+    const cwd = (yield* fs.exists("/mnt/c").pipe(Effect.orElseSucceed(() => false))) ? "/mnt/c" : "/";
+    const child = yield* spawner.spawn(ChildProcess.make(command, args, { cwd, detached: false, stdin: "ignore", stderr: "ignore" }));
+    const [stdout, status] = yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode], { concurrency: "unbounded" });
+
+    if (Number(status) !== 0) return yield* new OfficeError({ message: `Command failed: ${[command, ...args].join(" ")}` });
+
+    return stdout;
+  })).pipe(
+    Effect.timeoutOrElse({ duration: "15 seconds", orElse: () => Effect.fail(new OfficeError({ message: `${command} did not finish within 15 seconds` })) }),
+    Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))),
+  );
+
+  return {
+    env,
+    home,
+    exists: (path) => fs.exists(path).pipe(Effect.orElseSucceed(() => false)),
+    read: (path) => fs.readFileString(path),
+    run,
+  } satisfies Probe;
+});
 
 /** A local folder's file:// URL, for an app machine that is this one. */
 function localMachine(label: string, configDir: string, panelsDir: string): AppMachine {
   return { label, configDir, panelsDir, url: (name) => pathToFileURL(join(panelsDir, name)).href };
 }
 
-function isWsl(probe: Probe): boolean {
+const isWsl = Effect.fnUntraced(function* (probe: Probe) {
   // WSL_DISTRO_NAME can be empty in agent shells, so the kernel and the interop entry decide.
-  if (probe.exists("/proc/sys/fs/binfmt_misc/WSLInterop")) return true;
+  if (yield* probe.exists("/proc/sys/fs/binfmt_misc/WSLInterop")) return true;
 
-  try {
-    return probe.read("/proc/version").toLowerCase().includes("microsoft");
-  } catch {
-    return false;
-  }
-}
+  return yield* probe.read("/proc/version").pipe(Effect.map((text) => text.toLowerCase().includes("microsoft")), Effect.orElseSucceed(() => false));
+});
 
 /** Windows, seen from WSL: the profile and local app data folders, through cmd.exe and wslpath. */
-function windows(probe: Probe): Location {
+const windows = Effect.fnUntraced(function* (probe: Probe) {
   let printed: string | undefined;
   const failures: string[] = [];
 
   // Windows' folders are often left off WSL's PATH.
   for (const command of ["cmd.exe", "/mnt/c/Windows/System32/cmd.exe"]) {
-    try {
-      printed = probe.run(command, ["/d", "/c", "echo %USERPROFILE%^|%LOCALAPPDATA%"]);
+    const ran = yield* probe.run(command, ["/d", "/c", "echo %USERPROFILE%^|%LOCALAPPDATA%"]).pipe(Effect.result);
+
+    if (Result.isSuccess(ran)) {
+      printed = ran.success;
 
       break;
-    } catch (error) {
-      failures.push(`${command}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
     }
+
+    failures.push(`${command}: ${ran.failure.message.split("\n")[0]}`);
   }
 
-  if (printed === undefined) return { kind: "unreachable", reason: `this is WSL, but Windows couldn't be asked for its folders (${failures.join("; ")})` };
+  if (printed === undefined) return { kind: "unreachable", reason: `this is WSL, but Windows couldn't be asked for its folders (${failures.join("; ")})` } satisfies Location;
 
   const [profile = "", local = ""] = printed.trim().split("|");
 
-  if (!/^[A-Za-z]:\\/.test(profile) || !/^[A-Za-z]:\\/.test(local)) return { kind: "unreachable", reason: `this is WSL, but Windows answered ${JSON.stringify(printed.trim())} for its profile and app data folders` };
+  if (!/^[A-Za-z]:\\/.test(profile) || !/^[A-Za-z]:\\/.test(local)) return { kind: "unreachable", reason: `this is WSL, but Windows answered ${JSON.stringify(printed.trim())} for its profile and app data folders` } satisfies Location;
 
-  let paths;
+  const mapped = yield* Effect.forEach([profile, local], (path) => probe.run("wslpath", ["-u", path]).pipe(Effect.map((text) => text.trim())), { concurrency: 1 }).pipe(Effect.result);
 
-  try {
-    paths = [profile, local].map((path) => probe.run("wslpath", ["-u", path]).trim());
-  } catch (error) {
-    return { kind: "unreachable", reason: `this is WSL, but wslpath couldn't map Windows' folders: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}` };
-  }
+  if (Result.isFailure(mapped)) return { kind: "unreachable", reason: `this is WSL, but wslpath couldn't map Windows' folders: ${mapped.failure.message.split("\n")[0]}` } satisfies Location;
 
-  const [profileDir = "", localDir = ""] = paths;
+  const [profileDir = "", localDir = ""] = mapped.success;
   const panels = `${local}\\office\\gui`;
 
   return {
@@ -117,30 +132,31 @@ function windows(probe: Probe): Location {
       panelsDir: join(localDir, "office/gui"),
       url: (name) => `file:///${encodeURI(`${panels}\\${name}`.replaceAll("\\", "/"))}`,
     },
-  };
-}
+  } satisfies Location;
+});
 
-/** Where the CLI runs, and the app machine it installs panels on. */
-export function locate(probe: Probe = systemProbe, probeWindows = true): Location {
+/** Where the CLI runs, and the app machine it installs panels on; `probe` stands for this machine in tests. */
+export const locate = Effect.fn("opencode.locate")(function* (given?: Probe, probeWindows = true) {
+  const probe = given ?? (yield* systemProbe);
   const configDir = probe.env[configDirVariable];
   const panelsDir = probe.env[panelsDirVariable];
 
-  if (configDir !== undefined && configDir !== "" && panelsDir !== undefined && panelsDir !== "") return { kind: "app", machine: localMachine(`the app machine ${configDirVariable} and ${panelsDirVariable} stand for`, configDir, panelsDir) };
+  if (configDir !== undefined && configDir !== "" && panelsDir !== undefined && panelsDir !== "") return { kind: "app", machine: localMachine(`the app machine ${configDirVariable} and ${panelsDirVariable} stand for`, configDir, panelsDir) } satisfies Location;
 
-  if (isWsl(probe)) return probeWindows ? windows(probe) : { kind: "unreachable", reason: "Windows folders require a machine probe" };
+  if (yield* isWsl(probe)) return probeWindows ? yield* windows(probe) : { kind: "unreachable", reason: "Windows folders require a machine probe" } satisfies Location;
 
   const config = probe.env.XDG_CONFIG_HOME || join(probe.home, ".config");
   const data = probe.env.XDG_DATA_HOME || join(probe.home, ".local/share");
 
-  return { kind: "app", machine: localMachine("this machine", join(config, "opencode"), join(data, "office/gui")) };
-}
+  return { kind: "app", machine: localMachine("this machine", join(config, "opencode"), join(data, "office/gui")) } satisfies Location;
+});
 
 /** The app machine's config file: opencode.jsonc when there is one, else opencode.json. */
-export function configFile(machine: AppMachine): string {
+export const configFile = Effect.fn("opencode.configFile")(function* (machine: AppMachine) {
   const jsonc = join(machine.configDir, "opencode.jsonc");
 
-  return existsSync(jsonc) ? jsonc : join(machine.configDir, "opencode.json");
-}
+  return (yield* exists(jsonc)) ? jsonc : join(machine.configDir, "opencode.json");
+});
 
 type Token = { kind: string; start: number; end: number; text: string };
 
@@ -205,7 +221,7 @@ const PluginSource = Schema.Union([
   Schema.TupleWithRest(Schema.Tuple([Schema.String]), [Schema.Unknown]).pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform(([source]) => source), encode: SchemaGetter.transform(source => [source] as const) })),
 ]);
 
-const Config = looseStruct({ plugins: Schema.optionalKey(Schema.Array(PluginSource)) });
+const ConfigDocument = looseStruct({ plugins: Schema.optionalKey(Schema.Array(PluginSource)) });
 const Registration = Schema.Struct({ plugins: Schema.Array(NativePluginSource).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))) });
 
 function parseConfig(text: string) {
@@ -217,7 +233,7 @@ function parseConfig(text: string) {
     return { ok: false as const, errors: [error instanceof Error ? error.message : String(error)] };
   }
 
-  return decode(Config, document);
+  return decode(ConfigDocument, document);
 }
 
 /** What adding a plugin to a config's text came to. */
@@ -300,47 +316,50 @@ export function withPlugin(text: string, url: string): ConfigEdit {
 }
 
 /** Whether the app machine's config lists `url` under `plugins`; undefined when the config can't be read. */
-export function isRegistered(machine: AppMachine, url: string): boolean | undefined {
-  const path = configFile(machine);
+export const isRegistered = Effect.fn("opencode.isRegistered")(function* (machine: AppMachine, url: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* configFile(machine);
 
-  if (!existsSync(path)) return false;
+  if (!(yield* exists(path))) return false;
 
-  try {
-    if (!statSync(path).isFile()) return undefined;
+  return yield* Effect.gen(function* () {
+    if ((yield* fs.stat(path)).type !== "File") return undefined;
 
-    const read = decode(Registration, Bun.JSONC.parse(readFileSync(path, "utf8")), openDecodeOptions);
+    const text = yield* fs.readFileString(path);
+    const read = decode(Registration, Bun.JSONC.parse(text), openDecodeOptions);
 
     return read.ok ? read.value.plugins.includes(url) : undefined;
-  } catch {
-    return undefined;
-  }
-}
+  }).pipe(Effect.catchDefect(() => Effect.succeed(undefined)), Effect.orElseSucceed(() => undefined));
+});
 
 /**
  * Adds a panel's folder to `plugins` in the app machine's config, creating the file when there is
  * none. Returns one line per change; a refusal starts with FAILED. Messages never quote the file,
  * which can hold credentials.
  */
-export function register(machine: AppMachine, url: string): Change[] {
-  const path = configFile(machine);
+export const register = Effect.fn("opencode.register")(function* (machine: AppMachine, url: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* configFile(machine);
 
-  if (!existsSync(path)) {
-    mkdirSync(machine.configDir, { recursive: true });
-    writeFileSync(path, `${JSON.stringify({ plugins: [url] }, null, 2)}\n`);
+  if (!(yield* exists(path))) {
+    yield* fs.makeDirectory(machine.configDir, { recursive: true });
+    yield* fs.writeFileString(path, `${JSON.stringify({ plugins: [url] }, null, 2)}\n`);
 
-    return [`created ${path} with ${url} in plugins`];
+    const created: Change[] = [`created ${path} with ${url} in plugins`];
+
+    return created;
   }
 
-  const edit = withPlugin(readFileSync(path, "utf8"), url);
+  const edit = withPlugin(yield* readText(path), url);
 
   if (edit.kind === "present") return [];
 
   if (edit.kind === "failed") return [failure(`FAILED to add ${url} to plugins in ${path}: ${edit.reason}; add it yourself`)];
 
-  writeFileSync(path, edit.text);
+  yield* fs.writeFileString(path, edit.text);
 
   return [`added ${url} to plugins in ${path}`];
-}
+}, officeFailure);
 
 /** The record beside an installed bundle: which office installed it, from which folder, and the bundle's hash. */
 const PanelRecord = Schema.Struct({ office: Schema.String, dir: Schema.String, package: Schema.String, sha256: Schema.String, installed: Schema.String });
@@ -361,8 +380,10 @@ export function panelId(name: string): string {
   return `office-${name}`;
 }
 
-export function sha256(content: Buffer): string {
-  return createHash("sha256").update(content).digest("hex");
+const sha256 = (content: Uint8Array) => Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, content)).pipe(Effect.provide(Digest.layerWebCrypto));
+
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((byte, index) => byte === right[index]);
 }
 
 /** A panel's folder on the app machine. */
@@ -371,26 +392,27 @@ export function panelDir(machine: AppMachine, name: string): string {
 }
 
 /** The panels installed on the app machine, by package name. */
-export function installedPanelNames(machine: AppMachine): string[] {
-  if (!existsSync(machine.panelsDir)) return [];
+export const installedPanelNames = Effect.fn("opencode.installedPanelNames")(function* (machine: AppMachine) {
+  const fs = yield* FileSystem.FileSystem;
 
-  return readdirSync(machine.panelsDir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? [entry.name] : []));
-}
+  if (!(yield* exists(machine.panelsDir))) return [];
+
+  return (yield* fs.readDirectoryEntries(machine.panelsDir)).flatMap((entry) => (entry.type === "Directory" ? [entry.name] : []));
+}, officeFailure);
 
 /** The record of an installed panel, or undefined when there is none or it can't be read. */
-export function readPanelRecord(machine: AppMachine, name: string): PanelRecord | undefined {
+export const readPanelRecord = Effect.fn("opencode.readPanelRecord")(function* (machine: AppMachine, name: string) {
+  const fs = yield* FileSystem.FileSystem;
   const path = join(panelDir(machine, name), panelRecordFile);
 
-  try {
-    if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return undefined;
+  return yield* Effect.gen(function* () {
+    if ((yield* typeAt(path)) !== "File") return undefined;
 
-    const read = decode(PanelRecord, JSON.parse(readFileSync(path, "utf8")), openDecodeOptions);
+    const read = decode(PanelRecord, JSON.parse(yield* fs.readFileString(path)), openDecodeOptions);
 
     return read.ok ? read.value : undefined;
-  } catch {
-    return undefined;
-  }
-}
+  }).pipe(Effect.catchDefect(() => Effect.succeed(undefined)), Effect.orElseSucceed(() => undefined));
+});
 
 /** An installed panel against the office's copy. */
 export type PanelState = {
@@ -402,13 +424,14 @@ export type PanelState = {
   registered: boolean | undefined;
 };
 
-export function panelState(machine: AppMachine, panel: Panel): PanelState {
+export const panelState = Effect.fn("opencode.panelState")(function* (machine: AppMachine, panel: Panel) {
+  const fs = yield* FileSystem.FileSystem;
   const dir = panelDir(machine, panel.name);
   const installed = join(dir, installedBundle);
-  const current = existsSync(installed) && existsSync(join(dir, "package.json")) && readFileSync(installed).equals(readFileSync(panel.bundle));
+  const current = (yield* exists(installed)) && (yield* exists(join(dir, "package.json"))) && sameBytes(yield* fs.readFile(installed), yield* fs.readFile(panel.bundle));
 
-  return { record: readPanelRecord(machine, panel.name), current, registered: isRegistered(machine, machine.url(panel.name)) };
-}
+  return { record: yield* readPanelRecord(machine, panel.name), current, registered: yield* isRegistered(machine, machine.url(panel.name)) } satisfies PanelState;
+}, officeFailure);
 
 /**
  * Installs a package's panel on the app machine for `office`: copies the bundle when it differs from
@@ -416,33 +439,34 @@ export function panelState(machine: AppMachine, panel: Panel): PanelState {
  * The bundle is renamed into place, so the watching sidecar never loads half a file. Returns one
  * line per change.
  */
-export function installPanel(machine: AppMachine, office: { name: string; dir: string }, panel: Panel): Change[] {
+export const installPanel = Effect.fn("opencode.installPanel")(function* (machine: AppMachine, office: { name: string; dir: string }, panel: Panel) {
+  const fs = yield* FileSystem.FileSystem;
   const dir = panelDir(machine, panel.name);
-  const content = readFileSync(panel.bundle);
-  const hash = sha256(content);
-  const state = panelState(machine, panel);
+  const content = yield* fs.readFile(panel.bundle);
+  const hash = yield* sha256(content);
+  const state = yield* panelState(machine, panel);
   const recorded = state.record?.sha256 === hash && state.record.office === office.name && state.record.dir === office.dir;
-  const changes: string[] = [];
+  const changes: Change[] = [];
 
   if (!state.current || !recorded) {
     const manifest = `${JSON.stringify({ name: panelId(panel.name), exports: { "./gui-experimental": `./${installedBundle}` } }, null, 2)}\n`;
-    const record: PanelRecord = { office: office.name, dir: office.dir, package: panel.name, sha256: hash, installed: new Date().toISOString() };
+    const record: PanelRecord = { office: office.name, dir: office.dir, package: panel.name, sha256: hash, installed: new Date(yield* Clock.currentTimeMillis).toISOString() };
 
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "package.json"), manifest);
-    writeFileSync(join(dir, `.${installedBundle}.new`), content);
-    renameSync(join(dir, `.${installedBundle}.new`), join(dir, installedBundle));
-    writeFileSync(join(dir, panelRecordFile), `${JSON.stringify(record, null, 2)}\n`);
+    yield* fs.makeDirectory(dir, { recursive: true });
+    yield* fs.writeFileString(join(dir, "package.json"), manifest);
+    yield* fs.writeFile(join(dir, `.${installedBundle}.new`), content);
+    yield* fs.rename(join(dir, `.${installedBundle}.new`), join(dir, installedBundle));
+    yield* fs.writeFileString(join(dir, panelRecordFile), `${JSON.stringify(record, null, 2)}\n`);
 
     const previous = state.record === undefined ? "" : state.record.office === office.name ? "" : `, replacing the copy office ${state.record.office} installed`;
 
     changes.push(`${state.record === undefined && !state.current ? "installed" : "updated"} panel ${panelId(panel.name)} on ${machine.label} in ${dir}${previous}`);
   }
 
-  return [...changes, ...register(machine, machine.url(panel.name))];
-}
+  return [...changes, ...yield* register(machine, machine.url(panel.name))];
+}, officeFailure);
 
 /** How to remove a panel by hand: the install is per machine and other offices may use it. */
-export function removalNote(machine: AppMachine, name: string): string {
-  return `panel ${panelId(name)} stays installed on ${machine.label}, since other offices may use it; to remove it, delete ${panelDir(machine, name)} and remove ${machine.url(name)} from plugins in ${configFile(machine)}`;
-}
+export const removalNote = Effect.fn("opencode.removalNote")(function* (machine: AppMachine, name: string) {
+  return `panel ${panelId(name)} stays installed on ${machine.label}, since other offices may use it; to remove it, delete ${panelDir(machine, name)} and remove ${machine.url(name)} from plugins in ${yield* configFile(machine)}`;
+});

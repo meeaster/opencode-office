@@ -39,6 +39,7 @@ import { connection } from "../features/executor/executor.ts";
 import { precheckTools, reconcileTools } from "../features/tools/host.ts";
 import { runToolPostinstalls } from "../features/tools/postinstall.ts";
 import { ports } from "../lib/ports.ts";
+import { httpClient } from "../lib/http.ts";
 import { plain, plainPromise } from "../lib/plain.ts";
 import { runReader } from "../loader/installed/reader.ts";
 import { commandOffice, exitStatus, inReader, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
@@ -376,11 +377,11 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
   yield* plain(() => precheckUnits(office, packages));
 
   if (managed) {
-    yield* plain(() => planServer(office));
-    yield* plainPromise(() => serverIncumbent(office, upgrade));
+    yield* planServer(office);
+    yield* serverIncumbent(office, upgrade);
   }
 
-  yield* plain(() => removeUnwantedServer(office));
+  yield* removeUnwantedServer(office);
 
   const { pins, moved } = yield* choosePins(office, upgrade);
   const applied = yield* plain(() => readApplied(office));
@@ -444,10 +445,10 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
     yield* plain(() => progress("starting the managed OpenCode server"));
 
     // Tools installed above can change the resolved path of the office's gh or SOPS.
-    const plan = yield* plain(() => planServer(office));
+    const plan = yield* planServer(office);
     const written = yield* plain(() => writeServerUnit(office, plan, { upgrade }));
 
-    yield* plainPromise(() => startServer(office, plan, upgrade, written));
+    yield* startServer(office, plan, upgrade, written);
   }
 
   const hooks = yield* plain(() => runPackageHooks(office, packages, { phase: "up", toolPostinstallFailed: name => failedPostinstalls.has(name), starting: name => progress(`running package ${name}'s up`) }));
@@ -501,16 +502,16 @@ export const down = Effect.fn("compose.down")(function* (office: Office) {
     for (const line of yield* plain(() => removeUnits(office))) yield* plain(() => say(line, "office: "));
   }));
 
-  yield* plain(() => markServerStopped(office));
+  yield* markServerStopped(office);
 
   // A unit office refuses to remove fails down, after the managed server it was asked to stop stops.
   if (Exit.isFailure(removed)) {
-    yield* plain(() => stopRecordedServer(office));
+    yield* stopRecordedServer(office);
 
     return yield* removed;
   }
 
-  yield* plain(() => stopRecordedServer(office));
+  yield* stopRecordedServer(office);
 
   const spawns = yield* plain(() => [...appliedSpawns(office).values()]);
   const finishSweep = yield* plain(() => sweepSpawned(spawns, "removing what packages' services created"));
@@ -530,7 +531,7 @@ export const upCommand = Command.make(
     yield* withReporter("up", office, reporter => Effect.gen(function* () {
       reporter.stage("Services", { key: "services" }).done(yield* up(office, { upgrade }));
       reporter.finish([]);
-    }), { verbose: yield* VerboseFlag });
+    }), { verbose: yield* VerboseFlag }).pipe(Effect.provide(httpClient));
   })),
 ).pipe(
   Command.withDescription("start this office's containers, at the versions it last applied. With managed host OpenCode, up starts it"),
