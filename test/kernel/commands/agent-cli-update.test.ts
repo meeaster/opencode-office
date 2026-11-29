@@ -74,7 +74,9 @@ function fixture(): void {
   mkdirSync(join(root, ".office/node_modules/@office"), { recursive: true });
 
   for (const name of ["tools", "cron", "opencode"]) {
-    cpSync(toolPath(`packages/${name}`), join(dirname(pkg), name), { recursive: true, filter: source => !source.includes("/test") });
+    const source = toolPath(`packages/${name}`);
+
+    cpSync(source, join(dirname(pkg), name), { recursive: true, filter: path => !path.slice(source.length).includes("/test") });
     symlinkSync(join(dirname(pkg), name), join(root, `.office/node_modules/@office/${name}`));
   }
 

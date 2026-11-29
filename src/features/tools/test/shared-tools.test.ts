@@ -243,11 +243,17 @@ async function refused(cases: [() => void, string[], string][]) {
   }
 }
 
-// Each case has packages of its own: this process caches a definition module by its path.
-test("a conflicting package claim is refused before publication, naming both parties, and sync and up change nothing", async () => {
+// Each case has packages of its own: this process caches a definition module by its path. Each
+// case is a refused sync, so a test takes a few to stay well inside the unit timeout.
+test("a conflicting claim is refused before publication, naming both parties, and sync and up change nothing: two providers, two tools' executable", async () => {
   await refused([
     [() => { provides("beta", "widget", "1.0.0", "widget"); provides("gamma", "widget", "1.0.0", "widgetd"); }, ["alpha", "beta", "gamma"], "tools.providers widget claimed by both package beta and package gamma"],
     [() => requires("delta", "npm:bun", "1.0.0", "bun"), ["alpha", "delta"], "executable bun is claimed by tool core:bun (package alpha) and tool npm:bun (package delta)"],
+  ]);
+});
+
+test("a requirement its provider or mise can't serve is refused before publication, and sync and up change nothing", async () => {
+  await refused([
     [() => { provides("epsilon", openspec, "2.0.0", "openspec"); requires("zeta", openspec, "2.1.0"); }, ["alpha", "epsilon", "zeta"], "package epsilon provides tool npm:@fission-ai/openspec 2.0.0 (its setting version), below the 2.1.0 package zeta needs"],
     [() => requires("eta", "no-such-tool-in-the-registry", "1.0.0", "nst"), ["alpha", "eta"], "package eta requires tool no-such-tool-in-the-registry, which mise's registry doesn't name; require it by its backend-qualified name, such as npm:<package>"],
     // A consumer of a provided tool can only get what its provider stages.
@@ -256,20 +262,26 @@ test("a conflicting package claim is refused before publication, naming both par
   ]);
 });
 
-test("machine.toml's entry for a required tool, under any of its names, must be one exact version at or above every minimum, once", async () => {
-  const machine = (text: string) => () => write(join(office, "machine.toml"), text);
-  const not = (shown: string) => `machine.toml gives tool bun ${shown}, which isn't one exact version, and package alpha requires it as core:bun: pin one exact version there, or remove the entry`;
+const machine = (text: string) => () => write(join(office, "machine.toml"), text);
 
+test("machine.toml's entry for a required tool, under any of its names, must be one exact version at or above every minimum, once", async () => {
   await refused([
     [machine('[tools]\n"core:bun" = "1.4.0"\n'), ["alpha"], "machine.toml pins tool core:bun 1.4.0, below the 1.4.4 package alpha needs; raise or remove the pin there"],
-    [machine('[tools]\nbun = "latest"\n'), ["alpha"], not('"latest"')],
-    [machine('[tools]\nbun = ["1.4.4", "1.4.5"]\n'), ["alpha"], not('["1.4.4","1.4.5"]')],
-    [machine('[tools]\nbun = { version = "prefix:1.4" }\n'), ["alpha"], not('{"version":"prefix:1.4"}')],
     [machine('[tools]\nbun = "1.4.5"\n"core:bun" = "1.4.4"\n'), ["alpha"], "machine.toml pins tool core:bun twice, as bun and as core:bun, which package alpha requires; keep one entry"],
     // mise takes 1.4 as a prefix of several releases: no hold.
     [machine('[tools]\nbun = "1.4"\n'), ["alpha"], "machine.toml gives tool bun 1.4, a prefix mise matches against several releases, and package alpha requires it as core:bun: pin one exact release there, such as 1.4.4, or remove the entry"],
     // An inline [tools] office can't take one entry out of, line by line.
     [machine('tools = { bun = "1.4.5", zig = "0.15.2" }\n'), ["alpha"], 'machine.toml holds tool bun in a form office can\'t leave out of what mise loads; write each as key = "version" under [tools]'],
+  ]);
+});
+
+test("machine.toml's entry for a required tool that isn't one exact version is refused before publication", async () => {
+  const not = (shown: string) => `machine.toml gives tool bun ${shown}, which isn't one exact version, and package alpha requires it as core:bun: pin one exact version there, or remove the entry`;
+
+  await refused([
+    [machine('[tools]\nbun = "latest"\n'), ["alpha"], not('"latest"')],
+    [machine('[tools]\nbun = ["1.4.4", "1.4.5"]\n'), ["alpha"], not('["1.4.4","1.4.5"]')],
+    [machine('[tools]\nbun = { version = "prefix:1.4" }\n'), ["alpha"], not('{"version":"prefix:1.4"}')],
   ]);
 });
 

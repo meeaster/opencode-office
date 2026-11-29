@@ -9,7 +9,6 @@
 import { officeInfo, packageHost, packageLines } from "../../lifecycle-inputs.ts";
 import type { Office } from "../../office.ts";
 import { definitionGate, installedDefinition } from "../definitions/inventory.ts";
-import { loadEffect } from "../definitions/sdk.ts";
 import { schemaSettings } from "../definitions/settings.ts";
 import { importEdges, readPackageJson } from "../sources/manifest.ts";
 import { type ResolvedPackage, resolvePackages, selectedNames } from "../sources/selection.ts";
@@ -76,7 +75,6 @@ function loadingOrder(packages: ResolvedPackage[], declared: ReadonlyMap<string,
  * left out or its `down` threw or returned something other than lines.
  */
 export async function shutdownPackages(office: Office): Promise<boolean> {
-  await loadEffect();
   const resolved = resolvePackages(office, undefined, true);
   const left = new Map<string, string>();
   const leave = (name: string, why: string) => left.set(name, left.has(name) ? `${left.get(name)}; ${why}` : why);

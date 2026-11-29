@@ -20,7 +20,7 @@ test("the author example typechecks; a misspelled setting, in an adapter or a ba
   expect(typecheck("negative")).toEqual({ status: 1, diagnostics: [
     "examples/optional-integrations/negative/executor.ts(9,99) TS2769",
     "examples/optional-integrations/negative/executor.ts(10,52) TS2551",
-    "examples/optional-integrations/negative/executor.ts(11,23) TS2353",
+    "examples/optional-integrations/negative/executor.ts(11,23) TS2769",
     "examples/optional-integrations/negative/executor.ts(12,58) TS2769",
     "examples/optional-integrations/negative/executor.ts(19,22) TS2551",
   ] });

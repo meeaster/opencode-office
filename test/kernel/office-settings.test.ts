@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { settingsSchema } from "../../packages/skills/settings.ts";
 import { loadOffice, type PackageEntry, replacePackageSetting } from "../../src/office.ts";
 import { schemaSettings } from "../../src/loader/definitions/settings.ts";
-import { parseManifest } from "../../src/loader/sources/manifest-schema.ts";
+import { EffectSettings, parseManifest } from "../../src/loader/sources/manifest-schema.ts";
 
 let dir: string;
 
@@ -39,7 +39,7 @@ packages:
       enabled: [review]
 `;
 
-const manifest = parseManifest("skills", { settings: settingsSchema });
+const manifest = parseManifest("skills", { settings: new EffectSettings(settingsSchema) });
 
 function validate(entry: PackageEntry) {
   if (!manifest.ok) throw new Error(manifest.errors.join("; "));

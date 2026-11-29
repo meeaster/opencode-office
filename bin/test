@@ -31,4 +31,6 @@ if [[ ${1:-} == --compile ]]; then
   env -i "${environment[@]}" "$root/bin/bun" --no-install --no-env-file -e 'import { compile } from "./src/build.ts"; await compile(process.env.OFFICE_TEST_ROOT + "/compiled-office");'
   environment+=("OFFICE_TEST_DISTRIBUTION=$root/compiled-office")
 fi
-env -i "${environment[@]}" "$root/bin/bun" test --no-install --no-env-file "$@"
+# Each file gets a fresh module registry and its own run of the preload, so its own machine state,
+# as --parallel gives it.
+env -i "${environment[@]}" "$root/bin/bun" test --no-install --no-env-file --isolate "$@"
