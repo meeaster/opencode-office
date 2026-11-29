@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { materializePackage } from "../../../../src/loader/sources/copies.ts";
 import { sourceDrift } from "../../../../src/loader/sources/drift.ts";
 import { resolvePackages } from "../../../../src/loader/sources/selection.ts";
+import { run } from "../../../support/effect.ts";
 import { loadOffice } from "../../../../src/office.ts";
 import { fixtureFileHashes } from "../../../support/test-builtin-record.ts";
 
@@ -31,7 +32,7 @@ test("a remote copy reports an unreadable record, then reports edits and the ref
   const data = join(item.dir, "data.txt");
 
   writeFileSync(record, "{");
-  expect(await sourceDrift(item)).toEqual({
+  expect(await run(sourceDrift(item))).toEqual({
     ok: false, copyNotes: ["no readable .source.json (office sync replaces the copy)"],
   });
 
@@ -39,7 +40,7 @@ test("a remote copy reports an unreadable record, then reports edits and the ref
   writeFileSync(record, JSON.stringify({ repo, path: "pkg", ref: "v1", commit, files: fixtureFileHashes(item.dir) }));
   writeFileSync(data, "edited\n");
 
-  expect(await sourceDrift(item)).toEqual({
+  expect(await run(sourceDrift(item))).toEqual({
     ok: false,
     copyNotes: [
       `from ${repo} pkg at ${commit.slice(0, 12)} (ref v1)`,
@@ -56,17 +57,17 @@ test("a built-in whose record still matches can differ from the executable; a lo
   const [local] = resolvePackages(office, "own").packages;
 
   mkdirSync(local.dir, { recursive: true });
-  await materializePackage(office, builtin, join(dir, ".office/packages"));
+  await run(materializePackage(office, builtin, join(dir, ".office/packages")));
 
-  const current = await sourceDrift(builtin);
+  const current = await run(sourceDrift(builtin));
   expect(current).toEqual({ ok: true, copyNotes: [expect.stringContaining("from the built-in copy of office"), "package files as copied"] });
 
   writeFileSync(join(builtin.dir, "outdated.txt"), "this file belonged to the older executable\n");
   writeFileSync(join(builtin.dir, ".source.json"), JSON.stringify({ office: "old", commit: "fixture", files: fixtureFileHashes(builtin.dir) }));
-  expect(await sourceDrift(builtin)).toEqual({
+  expect(await run(sourceDrift(builtin))).toEqual({
     ok: false,
     copyNotes: ["from the built-in copy of office old (commit fixture)", "differs from this office executable's copy (office sync updates it)"],
   });
 
-  expect(await sourceDrift(local)).toEqual({ ok: true, copyNotes: [] });
+  expect(await run(sourceDrift(local))).toEqual({ ok: true, copyNotes: [] });
 });

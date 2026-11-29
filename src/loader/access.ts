@@ -109,7 +109,7 @@ export const declaredAccess = Effect.fn("access.declaredAccess")(function* (offi
 
     if (requests.length === 0) return { sources: [], problems };
     yield* fs.writeFileString(join(temporary, "input"), JSON.stringify(requests));
-    const status = yield* plainPromise(() => runEvaluator(["--package-access", temporary]));
+    const status = yield* runEvaluator(["--package-access", temporary]);
 
     if (status !== 0) return yield* new OfficeError(`the access evaluator exited ${status}`);
     const answers = decode(Schema.fromJsonString(Schema.Array(Answer)), yield* fs.readFileString(join(temporary, "output")), openDecodeOptions);
@@ -146,7 +146,7 @@ export const evaluateAccess = Effect.fn("access.evaluateAccess")(function* (temp
   const read = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Array(Request)))(yield* fs.readFileString(join(temporary, "input")));
 
   if (Result.isFailure(read)) return yield* new OfficeError(`the access evaluator's input doesn't read: ${read.failure.message}`);
-  yield* plain(registerSdk);
+  yield* registerSdk;
   const answers: Answer[] = [];
 
   for (const request of read.success) answers.push(yield* answerOf(request));

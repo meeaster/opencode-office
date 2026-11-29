@@ -67,7 +67,7 @@ export const runningPins = Effect.fn("compose.runningPins")(function* (office: O
 /** What office adds to the environment of `docker compose`, over this process's own. */
 const environment = Effect.fnUntraced(function* (office: Office, pins: Lock) {
   return {
-    ...yield* plain(() => serviceSettings(office)),
+    ...yield* serviceSettings(office),
     // Default provenance changes cached builds' image IDs, making Compose recreate unchanged services.
     BUILDX_NO_DEFAULT_ATTESTATIONS: yield* Config.String("BUILDX_NO_DEFAULT_ATTESTATIONS").pipe(Config.withDefault("1"), Effect.orDie),
     // The caller's own profiles don't apply to the office's project.
@@ -130,7 +130,7 @@ export const composeArguments = Effect.fn("compose.composeArguments")(function* 
 
   // After the tool's file, so they can't change executor, and before the office's own, which can
   // override a package's service.
-  for (const file of yield* plain(() => serviceFiles(office))) files.push("-f", file);
+  for (const file of yield* serviceFiles(office)) files.push("-f", file);
 
   if (yield* fs.exists(join(office.dir, "compose.yaml")).pipe(Effect.orElseSucceed(() => false))) files.push("-f", join(office.dir, "compose.yaml"));
 
@@ -389,7 +389,7 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
 
   yield* guardDowngrade(office, pins);
 
-  const services = yield* plainPromise(() => preparePackageServices(office, upgrade, inventory));
+  const services = yield* preparePackageServices(office, upgrade, inventory);
 
   if (upgrade) {
     const what = [...moved.map((move) => `${move.tool} ${move.from} → ${move.to}`), ...services.upgraded.map((item) => `package ${item.name}'s ${packageComposeFile}`)];
@@ -404,12 +404,12 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
   }
 
   // What the services of a package that stops created themselves goes with them, as on office down.
-  const spawns = yield* plain(() => services.apply());
-  const finishSweep = yield* plain(() => sweepSpawned(spawns, "removing what stopped packages' services created"));
+  const spawns = yield* services.apply;
+  const finishSweep = yield* sweepSpawned(spawns, "removing what stopped packages' services created");
 
   yield* plain(() => progress("starting the containers"));
   yield* composeStreamed(office, ["up", "-d", "--build", "--remove-orphans"], { pins });
-  yield* plain(() => finishSweep());
+  yield* finishSweep;
   yield* writeExecutorFiles(office);
 
   // Before the tools, so their installs go through it.
@@ -455,7 +455,7 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
 
   yield* Stream.runForEach(hooks, result => result.ok ? Effect.forEach(result.lines, line => plain(() => say(line)), { discard: true }) : Effect.fail(new OfficeError({ message: result.problem })));
 
-  const packaged = (yield* plain(() => serviceFiles(office))).length;
+  const packaged = (yield* serviceFiles(office)).length;
   const executor = `Executor${packaged > 0 ? ` and the services of ${packaged} ${packaged === 1 ? "package" : "packages"}` : ""}`;
 
   return `${executor} running; OpenCode ${managed ? "served by this machine's managed service" : `at ${office.opencode.url}, which office doesn't manage`}`;
@@ -504,11 +504,11 @@ export const down = Effect.fn("compose.down")(function* (office: Office) {
 
   yield* stopRecordedServer(office);
 
-  const spawns = yield* plain(() => [...appliedSpawns(office).values()]);
-  const finishSweep = yield* plain(() => sweepSpawned(spawns, "removing what packages' services created"));
+  const spawns = [...(yield* appliedSpawns(office)).values()];
+  const finishSweep = yield* sweepSpawned(spawns, "removing what packages' services created");
   const stopped = yield* Effect.exit(compose(office, ["down"]));
 
-  yield* plain(() => finishSweep());
+  yield* finishSweep;
   yield* stopped;
   yield* removeExecutorFiles(office);
 });
@@ -536,7 +536,7 @@ export const upCommand = Command.make(
  */
 const packageShutdown = Effect.fnUntraced(function* (office: Office) {
   // Down skips discovery so a broken package set can't stop it; still never pin or import through a redirected folder.
-  const started = yield* Effect.exit(plainPromise(() => runReader(office.dir, ["--shutdown", office.dir])));
+  const started = yield* Effect.exit(runReader(office.dir, ["--shutdown", office.dir]));
 
   if (Exit.isFailure(started)) {
     yield* Console.error(`office: the packages' shutdown couldn't start: ${messageOf(Cause.squash(started.cause))}`);

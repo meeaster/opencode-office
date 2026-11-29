@@ -67,7 +67,7 @@ export function inReader<E, R>(handler: Effect.Effect<void, E, R>) {
       const dir = yield* foundOffice(Option.getOrElse(yield* OfficeFlag, () => process.cwd()));
 
       if (dir !== undefined) {
-        const status = yield* plainPromise(() => runReader(dir, [...args]));
+        const status = yield* runReader(dir, [...args]);
 
         if (status !== undefined) return yield* exitStatus(status);
       }

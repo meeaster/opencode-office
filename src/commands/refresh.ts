@@ -5,7 +5,6 @@ import { Command } from "effect/cli";
 import { httpClient } from "../lib/http.ts";
 
 import { gatherPackages } from "../gather.ts";
-import { plainPromise } from "../lib/plain.ts";
 import { runReader } from "../loader/installed/reader.ts";
 import { type Office, OfficeError } from "../office.ts";
 import type { Stage } from "../report/index.ts";
@@ -24,7 +23,7 @@ const refreshSkills = Effect.fnUntraced(function* (office: Office, stage: Stage)
   if (!office.packages.some(entry => entry.name === "skills")) return stage.done("the skills package isn't selected");
 
   stage.detail("office skills update");
-  const status = yield* plainPromise(() => runReader(office.dir, ["skills", "update"]));
+  const status = yield* runReader(office.dir, ["skills", "update"]);
 
   if (status !== 0) {
     stage.fail(status === undefined ? "no package set is published yet" : "office skills update failed");
@@ -57,7 +56,7 @@ export const refreshCommand = Command.make("refresh", {}, () => Effect.gen(funct
     const synced = yield* commandOffice;
 
     yield* finishSync(stage, yield* sync(synced, { stage, verbose }));
-    const status = yield* plainPromise(() => runReader(office.dir, ["--finish-refresh", office.dir, verbose ? "verbose" : ""]));
+    const status = yield* runReader(office.dir, ["--finish-refresh", office.dir, verbose ? "verbose" : ""]);
 
     if (status !== 0) return yield* new OfficeError({ message: "refresh did not complete with the installed package set" });
   }), { verbose });

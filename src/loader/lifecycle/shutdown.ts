@@ -82,7 +82,7 @@ export const shutdownPackages = Effect.fn("shutdown.shutdownPackages")(function*
   const left = new Map<string, string>();
   const leave = (name: string, why: string) => left.set(name, left.has(name) ? `${left.get(name)}; ${why}` : why);
 
-  for (const problem of [...resolved.problems, ...yield* plain(() => definitionGate(office, resolved.packages))]) {
+  for (const problem of [...resolved.problems, ...yield* definitionGate(office, resolved.packages)]) {
     for (const name of problem.packages) leave(name, problem.message);
   }
 
@@ -103,7 +103,7 @@ export const shutdownPackages = Effect.fn("shutdown.shutdownPackages")(function*
       continue;
     }
 
-    const read = yield* plain(() => installedDefinition(office, item));
+    const read = yield* installedDefinition(office, item);
 
     if (read.ok) imported.push({ item, ...read.value });
     else left.set(name, read.errors.join("; "));
@@ -121,7 +121,7 @@ export const shutdownPackages = Effect.fn("shutdown.shutdownPackages")(function*
     const down = manifest.down?.bind(manifest);
 
     if (!down || left.has(name)) continue;
-    const settings = yield* plain(() => schemaSettings(item, manifest, file));
+    const settings = schemaSettings(item, manifest, file);
 
     if (!settings.ok) {
       yield* plain(() => say(`package ${name}: its down didn't run: ${settings.errors.join("; ")}`));

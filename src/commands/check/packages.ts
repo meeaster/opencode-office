@@ -22,7 +22,7 @@ import { localFolders, pulledFolders, resolvePackages } from "../../loader/sourc
 import { type Office, OfficeError } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { builtinPackages } from "../../tool.ts";
-import { plain, plainPromise } from "../../lib/plain.ts";
+import { plain } from "../../lib/plain.ts";
 import { anyFailure, type Context, messageOf, type Report } from "./context.ts";
 import { servicesRunning } from "./services.ts";
 
@@ -69,12 +69,12 @@ export const drift = Effect.fn("check.drift")(function* (office: Office, { loade
   const { packages } = yield* plain(() => resolvePackages(office));
   const builtins = yield* plain(() => builtinPackages());
 
-  for (const folder of yield* plain(() => localFolders(office))) {
+  for (const folder of yield* localFolders(office)) {
     if (builtins.includes(folder)) problems.push(`packages/${folder}/ has the name of a built-in package, which an entry without repo always means; rename the folder and the package name in its definition and office.yaml`);
     else if (!packages.some((item) => item.kind === "local" && item.entry.name === folder)) problems.push(`packages/${folder}/ is not a package in office.yaml, so its plugin isn't linked`);
   }
 
-  for (const folder of yield* plain(() => pulledFolders(office))) {
+  for (const folder of yield* pulledFolders(office)) {
     if (!loaded.unread.has(folder) && !packages.some((item) => item.kind !== "local" && item.entry.name === folder)) problems.push(`.office/packages/${folder}/ is a package office.yaml no longer lists (office sync removes it)`);
   }
 
@@ -138,13 +138,13 @@ export const packageChecks = Effect.fn("check.packageChecks")(function* (office:
     }
 
     const notes: string[] = [kind === "local" ? `the office's own, in ${relative(office.dir, dir)}/` : `${kind}, in ${relative(office.dir, dir)}/`];
-    const { ok: sourceOk, copyNotes } = yield* plainPromise(() => sourceDrift(resolved));
+    const { ok: sourceOk, copyNotes } = yield* sourceDrift(resolved);
     const difference = appliedDifference(applied, item);
 
     notes.push(...copyNotes, difference === undefined ? "settings valid and applied" : `settings valid, but ${difference}`);
     let ok = sourceOk && own.length === 0 && difference === undefined;
 
-    const services = yield* plain(() => serviceStatus(office, item));
+    const services = yield* serviceStatus(office, item);
     const sharing = shared.get(entry.name);
 
     if (sharing !== undefined) {
@@ -234,7 +234,7 @@ const packageCheckFunctions = Effect.fnUntraced(function* (office: Office, repor
         executor: yield* executorAccess(office, { readOnly: true }),
       };
 
-      return yield* plainPromise(async () => check.call(item.manifest, inputs));
+      return yield* check(inputs);
     })));
 
     if (Result.isFailure(result)) {

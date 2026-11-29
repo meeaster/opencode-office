@@ -34,7 +34,7 @@ test("full sync starts no worker when another sync has installed a set under the
     writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
     mkdirSync(join(dir, ".office"));
     writeFileSync(selectionFile(dir), "[]");
-    const applied = installedSelection(dir);
+    const applied = await run(installedSelection(dir));
 
     if (applied === undefined) throw new Error("missing fixture selection");
     const incoming = join(dir, ".office/selection.new");

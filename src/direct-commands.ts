@@ -20,7 +20,7 @@ export type Reader = { dir: string };
 /** Help's lines for package commands: one per declared command, per problem and per naming problem. */
 export const commandHelp = Effect.fn("directCommands.commandHelp")(function* ({ dir }: Reader) {
   const office = yield* plain(() => loadOffice(dir));
-  const load = yield* Effect.acquireUseRelease(plain(divertStdout), () => gatherPackages(office), restore => Effect.sync(restore));
+  const load = yield* Effect.acquireUseRelease(divertStdout, () => gatherPackages(office), restore => restore);
 
   return [
     ...load.commands.map(({ command }) => `  ${commandNames(command).map(name => command.usage === undefined ? name : `${name} ${command.usage}`).join(" | ")}    ${command.summary}`),
@@ -67,7 +67,7 @@ export const dispatchCommand = Effect.fn("directCommands.dispatchCommand")(funct
   const requested = words.join(" ");
   const office = yield* plain(() => loadOffice(dir));
   // A `result` handler's standard output stays on standard error: only its text is the command's output.
-  const restore = yield* plain(divertStdout);
+  const restore = yield* divertStdout;
   const load = yield* gatherPackages(office);
 
   // With the gate's problems, ownership conflicts too: no package loaded, so the command may be a typo.
@@ -92,13 +92,11 @@ export const dispatchCommand = Effect.fn("directCommands.dispatchCommand")(funct
 
   const inputs = { office: officeInfo(office), entries: load.entries, settings: structuredClone(settings), args: match.args, executor: yield* executorAccess(office), replaceSetting, updateExcluded: (change: { add?: readonly string[]; remove?: readonly string[] }) => updateExcludedOrThrow(office, change) };
 
-  if (command.run) yield* Effect.sync(restore);
+  if (command.run) yield* restore;
 
-  // A handler's failure is the command's one line; what isn't an Error stays a defect.
-  const result = yield* Effect.tryPromise({ try: async () => command.result ? await command.result(inputs) : await command.run?.(inputs), catch: error => error }).pipe(
-    Effect.catch(error => error instanceof OfficeError ? Effect.fail(error)
-      : error instanceof Error ? Effect.fail(new OfficeError(error.message.replace(/(?:\r\n?|\n)+/g, "; ")))
-      : Effect.die(error)),
+  // A handler's failure is the command's one line.
+  const result = yield* (command.result?.(inputs) ?? command.run?.(inputs) ?? Effect.void).pipe(
+    Effect.catch(error => Effect.fail(error instanceof OfficeError ? error : new OfficeError(error.message.replace(/(?:\r\n?|\n)+/g, "; ")))),
   );
 
   if (command.result) {
@@ -106,7 +104,7 @@ export const dispatchCommand = Effect.fn("directCommands.dispatchCommand")(funct
     const text = Schema.decodeUnknownResult(Schema.String)(result);
 
     if (Result.isFailure(text)) return yield* new OfficeError(`${match.name}: its result must be text: ${text.failure.message}`);
-    yield* plain(() => writeResult(text.success));
+    yield* writeResult(text.success);
   }
 
   return { found: true } satisfies Dispatch;

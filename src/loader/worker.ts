@@ -1,3 +1,6 @@
+import { constants } from "node:os";
+import { Config, Effect, Option } from "effect";
+import { ChildProcess, type ChildProcessSpawner } from "effect/process";
 import { resultDescriptor } from "../command-stdout.ts";
 import { OfficeError } from "../office.ts";
 import { toolPath } from "../tool.ts";
@@ -13,15 +16,15 @@ const callerOptions = "OFFICE_CALLER_BUN_OPTIONS";
  * resolves its imports inside that set. The checkout's pnpm-installed dependencies don't
  * resolve under the flag.
  */
-function evaluatorEnv(): NodeJS.ProcessEnv {
-  if (!Bun.isStandaloneExecutable) return process.env;
-  const caller = process.env.BUN_OPTIONS;
+const evaluatorEnv = Effect.gen(function* () {
+  if (!Bun.isStandaloneExecutable) return undefined;
+  const caller = Option.getOrUndefined(yield* Config.option(Config.String("BUN_OPTIONS")).pipe(Effect.orDie));
 
-  return { ...process.env, BUN_OPTIONS: [caller, "--preserve-symlinks"].filter(Boolean).join(" "), [callerOptions]: caller ?? "" };
-}
+  return { BUN_OPTIONS: [caller, "--preserve-symlinks"].filter(Boolean).join(" "), [callerOptions]: caller ?? "" };
+});
 
-/** Gives processes the evaluator starts the caller's BUN_OPTIONS back. */
-export function restoreCallerEnv() {
+/** Gives processes the evaluator starts the caller's BUN_OPTIONS back. Runs before anything reads `Config`, which copies the environment once. */
+export const restoreCallerEnv = Effect.sync(() => {
   const caller = process.env[callerOptions];
 
   if (caller === undefined) return;
@@ -29,34 +32,74 @@ export function restoreCallerEnv() {
 
   if (caller) process.env.BUN_OPTIONS = caller;
   else delete process.env.BUN_OPTIONS;
-}
+});
 
-/** Forwards Ctrl+C until disposed; the caller owns any pipes it asks for. */
-export function spawnWorker(command: string[], env: NodeJS.ProcessEnv, descriptors: (number | "ignore" | "pipe")[] = []) {
-  const child = Bun.spawn(command, { env, stdio: ["inherit", "inherit", "inherit", ...descriptors] });
-  const stop = () => child.kill("SIGINT");
-  process.once("SIGINT", stop);
+/** Sends Ctrl+C on to the worker `pid` until the scope closes. */
+const forwardInterrupts = (pid: number) => Effect.acquireRelease(
+  Effect.sync(() => {
+    const stop = () => {
+      try {
+        process.kill(pid, "SIGINT");
+      } catch {
+        // The worker has exited: there is nothing to forward to.
+      }
+    };
 
-  return { stdio: child.stdio, exited: child.exited, [Symbol.dispose]: () => process.off("SIGINT", stop) };
-}
+    process.once("SIGINT", stop);
 
-/** Runs an evaluator to completion with no result pipe. */
-export async function runEvaluator(args: string[]) {
-  using child = spawnWorker([...program(), ...args], evaluatorEnv());
+    return stop;
+  }),
+  stop => Effect.sync(() => process.off("SIGINT", stop)),
+);
 
-  return await child.exited;
-}
+const signalled = /receipt of signal: '(\w+)'/;
 
-/** Starts a reader with a result pipe on fd 4. */
-export function startReader(dir: string, args: string[]) {
-  const child = spawnWorker([...program(), "--package-reader", dir, ...args], evaluatorEnv(), ["ignore", "pipe"]);
-  const pipe = child.stdio[resultDescriptor];
+/** How the worker ended, as a shell reports it: its exit code, or 128 and the signal that ended it. */
+export const workerStatus = (handle: ChildProcessSpawner.ChildProcessHandle) => handle.exitCode.pipe(
+  Effect.map(Number),
+  Effect.catchTag("PlatformError", error => {
+    // The signal is named only in the error the platform wraps.
+    const signal = signalled.exec(error.cause instanceof Error ? error.cause.message : "")?.[1];
+    const number = Object.entries(constants.signals).find(([name]) => name === signal)?.[1];
 
-  if (pipe === undefined || pipe === null) {
-    child[Symbol.dispose]();
+    return number === undefined ? Effect.fail(error) : Effect.succeed(128 + number);
+  }),
+);
 
-    throw new OfficeError("the package reader has no result pipe");
-  }
+/**
+ * Starts `command` with the caller's standard input, output and error, forwarding Ctrl+C until the
+ * scope closes; with `resultPipe`, also a pipe on descriptor 4 the caller reads through the
+ * handle's `getOutputFd`.
+ */
+export const spawnWorker = Effect.fn("worker.spawn")(function* (command: readonly [string, ...string[]], env: Record<string, string> | undefined, resultPipe = false) {
+  const [file, ...args] = command;
 
-  return { pipe, exited: child.exited, [Symbol.dispose]: child[Symbol.dispose] };
-}
+  const handle = yield* ChildProcess.make(file, args, {
+    env,
+    extendEnv: true,
+    stdin: "inherit",
+    stdout: "inherit",
+    stderr: "inherit",
+    detached: false,
+    additionalFds: resultPipe ? { [`fd${resultDescriptor}` as const]: { type: "output" } } : undefined,
+  });
+
+  yield* forwardInterrupts(handle.pid);
+
+  return handle;
+});
+
+/** Runs an evaluator to completion with no result pipe; its exit status. */
+export const runEvaluator = Effect.fn("worker.runEvaluator")(function* (args: readonly string[]) {
+  const [file, ...rest] = program();
+  const handle = yield* spawnWorker([file, ...rest, ...args], yield* evaluatorEnv);
+
+  return yield* workerStatus(handle);
+}, Effect.scoped, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+
+/** Starts a reader bound to the office at `dir` with a result pipe on descriptor 4, which stays open with the scope. */
+export const startReader = Effect.fn("worker.startReader")(function* (dir: string, args: readonly string[]) {
+  const [file, ...rest] = program();
+
+  return yield* spawnWorker([file, ...rest, "--package-reader", dir, ...args], yield* evaluatorEnv, true);
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));

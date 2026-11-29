@@ -2,7 +2,7 @@
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { Console, Effect, Runtime } from "effect";
 
-import { plain, plainPromise } from "./lib/plain.ts";
+import { plain } from "./lib/plain.ts";
 import { commandHelp, dispatchCommand, type Reader } from "./direct-commands.ts";
 import { commandWords, packageRoute, reservedWord } from "./command-table.ts";
 import { currentOffice, findOffice } from "./office.ts";
@@ -34,7 +34,7 @@ const workerFlags = Effect.fnUntraced(function* (args: string[]) {
   const access = args[0] === "--package-access";
 
   // An evaluator gives the processes it starts the caller's BUN_OPTIONS, not its own.
-  if (reader || admission || access) yield* Effect.sync(restoreCallerEnv);
+  if (reader || admission || access) yield* restoreCallerEnv;
 
   if (admission) return yield* evaluateAdmission(args[1]).pipe(Effect.as({ done: true as const }));
 
@@ -44,7 +44,7 @@ const workerFlags = Effect.fnUntraced(function* (args: string[]) {
 
   // Only a reader, bound to a published package set, loads packages for commands and help.
   const [, dir, ...rest] = args;
-  yield* plain(() => bindReader(dir));
+  yield* bindReader(dir);
   const bound: Reader = { dir };
 
   if (rest[0] === "--finish-setup" && rest[1] === dir) {
@@ -87,7 +87,7 @@ const workerFlags = Effect.fnUntraced(function* (args: string[]) {
  * package set, that sync publishes one; status 2.
  */
 const unknownCommand = Effect.fnUntraced(function* (dir: string | undefined, words: readonly string[], failures: readonly string[]) {
-  const unpublished = dir !== undefined && words[0] !== undefined && !reservedWord(words[0]) && !(yield* plain(() => hasPublishedSet(dir)));
+  const unpublished = dir !== undefined && words[0] !== undefined && !reservedWord(words[0]) && !(yield* hasPublishedSet(dir));
   const failed = failures.length ? `; packages that failed to load, one of which may provide it: ${failures.join("; ")}` : "";
   const { unknownCommandText } = yield* commands;
 
@@ -108,7 +108,7 @@ const packageCommand = Effect.fnUntraced(function* (args: string[], words: strin
   const found = yield* foundOffice(office ?? process.cwd());
 
   if (found) {
-    const status = yield* plainPromise(() => runReader(found, args));
+    const status = yield* runReader(found, args);
 
     if (status !== undefined) return yield* exitStatus(status);
   }
@@ -125,7 +125,7 @@ const rootHelp = Effect.fnUntraced(function* (args: string[], office: string | u
     const found = yield* foundOffice(office ?? process.cwd());
 
     if (found) {
-      const status = yield* plainPromise(() => runReader(found, args));
+      const status = yield* runReader(found, args);
 
       if (status !== undefined) return yield* exitStatus(status);
     }

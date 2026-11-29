@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { editorLinks, linkForEditors, writePackageLinks } from "../../../../src/loader/installed/links.ts";
 import type { ResolvedPackage } from "../../../../src/loader/sources/selection.ts";
 import { packageJsonText } from "../../../support/test-package.ts";
+import { run } from "../../../support/effect.ts";
 
 let dir: string;
 
@@ -20,10 +21,10 @@ function pkg(name: string, kind: ResolvedPackage["kind"], folder: string): Resol
   return { entry: { name, settings: {}, source: undefined }, kind, dir: folder };
 }
 
-test("a package set links each package it loads to its folder, relative, and a rejected one not at all", () => {
+test("a package set links each package it loads to its folder, relative, and a rejected one not at all", async () => {
   const set = join(dir, ".office");
   const packages = [pkg("tools", "built-in", join(set, "packages/tools")), pkg("shared", "remote", join(set, "packages/shared")), pkg("notes", "local", join(dir, "packages/notes")), pkg("broken", "remote", join(set, "packages/broken"))];
-  writePackageLinks(set, packages, ["broken"]);
+  await run(writePackageLinks(set, packages, ["broken"]));
   const link = (name: string) => join(set, "node_modules/@office", name);
 
   expect(readlinkSync(link("tools"))).toBe("../../packages/tools");
@@ -35,25 +36,25 @@ test("a package set links each package it loads to its folder, relative, and a r
   expect(readdirSync(set).sort()).toEqual(["node_modules", "packages"]);
 });
 
-test("sync points packages/node_modules/@office at the published set for editors, and leaves the owner's folder", () => {
+test("sync points packages/node_modules/@office at the published set for editors, and leaves the owner's folder", async () => {
   const path = join(dir, editorLinks);
   const target = "../../.office/node_modules/@office";
-  expect(linkForEditors(dir)).toEqual([]);
+  expect(await run(linkForEditors(dir))).toEqual([]);
   mkdirSync(join(dir, "packages"));
 
-  expect(linkForEditors(dir)).toEqual([`linked ${editorLinks} to the published package set, for editors`]);
+  expect(await run(linkForEditors(dir))).toEqual([`linked ${editorLinks} to the published package set, for editors`]);
   expect(readlinkSync(path)).toBe(target);
-  expect(linkForEditors(dir)).toEqual([]);
+  expect(await run(linkForEditors(dir))).toEqual([]);
 
   rmSync(path);
   symlinkSync("elsewhere", path);
-  expect(linkForEditors(dir)).toEqual([`corrected ${editorLinks} to the published package set, for editors`]);
+  expect(await run(linkForEditors(dir))).toEqual([`corrected ${editorLinks} to the published package set, for editors`]);
   expect(readlinkSync(path)).toBe(target);
 
   rmSync(path);
   mkdirSync(path);
   writeFileSync(join(path, "mine"), "kept");
-  expect(linkForEditors(dir)).toEqual([`${editorLinks} is not Office's link; left as it is, so editors may not resolve @office imports (move it aside and sync to restore the link)`]);
+  expect(await run(linkForEditors(dir))).toEqual([`${editorLinks} is not Office's link; left as it is, so editors may not resolve @office imports (move it aside and sync to restore the link)`]);
   expect(lstatSync(path).isDirectory()).toBe(true);
   expect(readFileSync(join(path, "mine"), "utf8")).toBe("kept");
 
@@ -61,11 +62,11 @@ test("sync points packages/node_modules/@office at the published set for editors
   rmSync(join(dir, "packages/node_modules"), { recursive: true });
   mkdirSync(join(dir, "redirected"));
   symlinkSync("../redirected", join(dir, "packages/node_modules"));
-  expect(linkForEditors(dir)).toEqual([`packages/node_modules is not Office's folder; left as it is, so editors may not resolve @office imports (move it aside and sync to restore the link)`]);
+  expect(await run(linkForEditors(dir))).toEqual([`packages/node_modules is not Office's folder; left as it is, so editors may not resolve @office imports (move it aside and sync to restore the link)`]);
   expect(readdirSync(join(dir, "redirected"))).toEqual([]);
   rmSync(join(dir, "packages/node_modules"));
   mkdirSync(join(dir, "packages/node_modules"));
   symlinkSync("stale", `${path}.${process.pid}`);
-  expect(linkForEditors(dir)).toEqual([`linked ${editorLinks} to the published package set, for editors`]);
+  expect(await run(linkForEditors(dir))).toEqual([`linked ${editorLinks} to the published package set, for editors`]);
   expect(readdirSync(join(dir, "packages/node_modules"))).toEqual(["@office"]);
 });

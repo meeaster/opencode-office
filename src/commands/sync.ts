@@ -352,7 +352,7 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
   // Before anything is written: a key office.lock holds that office doesn't know stops the sync.
   if (scope !== "references") yield* requireKnownLockKeys(office.dir);
 
-  if (scope !== "references") yield* plain(() => requirePackageOwnership(office));
+  if (scope !== "references") yield* requirePackageOwnership(office);
 
   if (scope === "packages") {
     yield* syncPackages(office, changes);

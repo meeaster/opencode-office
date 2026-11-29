@@ -16,7 +16,7 @@ import type { AppliedReference } from "./features/references/applied-references.
 import { packageDeliveryDir } from "./bound-paths.ts";
 import { declaredCommands, nameProblems, type NameProblem, type RegisteredCommand } from "./command-table.ts";
 import type { Office } from "./office.ts";
-import { plain, plainPromise } from "./lib/plain.ts";
+import { plain } from "./lib/plain.ts";
 import { type InstalledPackage, installedPackages, type InstalledPackages, problemLine } from "./loader/definitions/inventory.ts";
 import { registerPackages, type RegisteredRegistry } from "./loader/definitions/registration.ts";
 import { decodeEntry } from "./loader/definitions/settings.ts";
@@ -39,7 +39,7 @@ type Contributor = { owner: string; namespace: string; settings: Record<string, 
 export type Entry = Contributor & { id: string; value: unknown };
 
 /** A package whose setup ran: its name, namespace and settings, the folder its definition loaded from, its delivery folder, and what it registered. */
-export type SetUp = Awaited<ReturnType<typeof registerPackages>>[number];
+export type SetUp = Effect.Success<ReturnType<typeof registerPackages>>[number];
 
 export type Gathered = {
   /** Every package office.yaml selects, the required built-ins included, loaded or not. */
@@ -105,7 +105,7 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
  * effective system setup, and a recipe whose file doesn't read is its package's problem.
  */
 export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (office: Office, { skip = new Set<string>(), machine = false }: { skip?: ReadonlySet<string>; machine?: boolean } = {}) {
-  const inventory = yield* plain(() => installedPackages(office, skip, true));
+  const inventory = yield* installedPackages(office, skip, true);
   const problems: GatherProblem[] = inventory.problems.map(({ packages, message }) => ({ packages, message }));
   const settings = new Map(inventory.installed.map(item => [item.entry.name, item.settings]));
   const commands = [...inventory.definitions].flatMap(([owner, manifest]) => declaredCommands(manifest).map(command => ({ owner, command, settings: settings.get(owner) })));
@@ -113,9 +113,9 @@ export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (offi
 
   problems.push(...committed.problems);
 
-  const setUp = yield* plainPromise(() => registerPackages(office, inventory, (name, error) => {
+  const setUp = yield* registerPackages(office, inventory, (name, error) => {
     problems.push({ packages: [name], message: message(error) });
-  }));
+  });
 
   const parsed = parseEntries(office, setUp);
   const packages: GatheredPackage[] = [];

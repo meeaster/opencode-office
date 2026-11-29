@@ -68,7 +68,7 @@ type PackageMove = { commit: string; via: string; name: string; previous: string
  * in office.lock only; then applies the packages as sync does, when any commit moved.
  */
 export const updatePackages = Effect.fn("pins.updatePackages")(function* (loaded: Office, stage: Stage, { apply = true }: { apply?: boolean } = {}) {
-  yield* plain(() => requirePackageOwnership(loaded));
+  yield* requirePackageOwnership(loaded);
   const office = loaded;
 
   const pending: PackageMove[] = [];

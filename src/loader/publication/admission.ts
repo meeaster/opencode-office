@@ -76,7 +76,7 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
   };
 
   yield* anyFailure(Effect.scoped(Effect.gen(function* () {
-    yield* plain(() => bindReader(office.dir, folder));
+    yield* bindReader(office.dir, folder);
     const selection = yield* plain(() => resolvePackages(office));
     // This sync's fetch failures are already FAILED lines: they stay selected and unread.
     const gathered = yield* gatherPackages(office, { skip: new Set(input.rejected), machine: true });
@@ -90,7 +90,7 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
     for (const item of selection.packages) {
       if (!input.validate.includes(item.entry.name)) continue;
 
-      yield* anyFailure(plain(() => validateReplacement(office, item))).pipe(
+      yield* anyFailure(validateReplacement(office, item)).pipe(
         Effect.catch(error => Effect.fail(refuse([{ packages: [item.entry.name], message: messageOf(error) }], "no package set was published"))),
       );
     }
@@ -146,7 +146,7 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
       if (!gathered.unread.size) {
         committed = gathered.committed;
 
-        if (!lines.some(isFailure)) appliedSelection = yield* plain(() => installedSelection(office.dir));
+        if (!lines.some(isFailure)) appliedSelection = yield* installedSelection(office.dir);
       }
 
       if (applied.some(isFailure)) lines.push("the new package set is installed; retry the incomplete application with office sync --packages");

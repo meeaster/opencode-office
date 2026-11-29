@@ -7,7 +7,6 @@ import { resolve } from "node:path";
 import { officeInstructions } from "../../packages/office/plugin/instructions.ts";
 import { divertStdout, writeResult } from "../command-stdout.ts";
 import { httpClient } from "../lib/http.ts";
-import { plain } from "../lib/plain.ts";
 import { packageSessionText } from "../loader/lifecycle/session.ts";
 import { commandOffice, inReader, Invocation, OfficeFlag } from "./invocation.ts";
 import { sessionInstructions } from "./session-instructions.ts";
@@ -33,11 +32,11 @@ export const instructionsCommand = Command.make(
       if ((yield* Invocation).reader === undefined) return;
 
       // Whatever the packages print while they load goes to standard error; only the text is output.
-      yield* plain(divertStdout);
+      yield* divertStdout;
       const office = yield* commandOffice;
       const text = yield* packageSessionText(office);
 
-      return yield* plain(() => writeResult(text));
+      return yield* writeResult(text);
     }
 
     const text = Option.isSome(session)

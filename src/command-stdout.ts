@@ -5,6 +5,7 @@
 // prints it only when the reader exits 0.
 import { dlopen } from "bun:ffi";
 import { fstatSync, readdirSync, writeFileSync } from "node:fs";
+import { Effect } from "effect";
 
 /** The reader's descriptor for a result's text; descriptor 3 is unused. */
 export const resultDescriptor = 4;
@@ -38,18 +39,19 @@ function checked(result: number, what: string) {
 }
 
 /** In a reader: leaves `text`, ending in a newline unless empty, for the first process to print if this one exits 0. */
-export function writeResult(text: string) {
+export const writeResult = (text: string) => Effect.sync(() => {
+  // The pipe is a descriptor the reader inherited, which FileSystem can't open by path.
   writeFileSync(resultDescriptor, text && !text.endsWith("\n") ? `${text}\n` : text);
-}
+});
 
 /**
- * In a reader, sends standard output to standard error until the returned function points it at
- * the caller's again, for a `run` handler or help. Call it before any package code runs.
+ * In a reader, sends standard output to standard error until the Effect it succeeds with points it
+ * at the caller's again, for a `run` handler or help. Run it before any package code runs.
  * `process.stdout` keeps the caller's terminal type, since the process started with the caller's
  * standard output. When standard error already writes where standard output does, as in a
  * terminal, there is nothing to keep apart and nothing is redirected.
  */
-export function divertStdout(): () => void {
+export const divertStdout = Effect.sync((): Effect.Effect<void> => {
   const { dup, dup2, close, lseek } = load().symbols;
   const offset = (fd: number) => Number(lseek(fd, 0, 1));
   const at = offset(1);
@@ -72,14 +74,14 @@ export function divertStdout(): () => void {
     }
   }
 
-  if (shared.includes(2)) return () => undefined;
+  if (shared.includes(2)) return Effect.void;
   const targets = [1, ...shared];
   const saved = checked(dup(1), "keep standard output");
 
   for (const fd of targets) checked(dup2(2, fd), "redirect standard output");
 
-  return () => {
+  return Effect.sync(() => {
     for (const fd of targets) checked(dup2(saved, fd), "restore standard output");
     close(saved);
-  };
-}
+  });
+});

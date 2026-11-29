@@ -8,13 +8,13 @@
 // file against the first file's folder; an include gives the copy the package's folder as its
 // project directory, and its own env files (the package's generated secrets and its settings) for
 // interpolation.
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { Schema } from "effect";
+import { Effect, FileSystem, Schema } from "effect";
 import { parse, stringify } from "yaml";
 
 import { settingVariable, spawnsOfficeName } from "../../loader/sources/manifest-schema.ts";
+import { plain } from "../../lib/plain.ts";
 import { OfficeError, readEnvFile } from "../../office.ts";
 import { decode, type Parsed } from "../../parse.ts";
 import { say } from "../../report/index.ts";
@@ -54,20 +54,28 @@ export function spawnsLabel(label: string, officeName: string): string {
   return label.replace(spawnsOfficeName, officeName);
 }
 
-function readSpawns(dir: string): string | undefined {
-  const path = join(dir, spawnsFile);
+// A compose file is copied as it is, a leading BOM included.
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
-  return existsSync(path) ? readFileSync(path, "utf8").trim() || undefined : undefined;
-}
+/** A file's text, or undefined when there is none. */
+const readText = (path: string) => Effect.gen(function* () {
+  return utf8.decode(yield* (yield* FileSystem.FileSystem).readFile(path));
+}).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
+
+const readSpawns = (dir: string) => readText(join(dir, spawnsFile)).pipe(Effect.map((text) => text?.trim() || undefined));
 
 /** Each applied package's spawns label for this office, by package name. */
-export function appliedSpawns(office: Project): Map<string, string> {
-  return new Map([...appliedServices(office).keys()].flatMap((name) => {
-    const label = readSpawns(appliedDir(office, name));
+export const appliedSpawns = Effect.fn("composeServices.appliedSpawns")(function* (office: Project) {
+  const labels = new Map<string, string>();
 
-    return label === undefined ? [] : [[name, label] as const];
-  }));
-}
+  for (const name of (yield* appliedServices(office)).keys()) {
+    const label = yield* readSpawns(appliedDir(office, name));
+
+    if (label !== undefined) labels.set(name, label);
+  }
+
+  return labels;
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError(error.message))));
 
 export function parseCompose(text: string): Parsed<ComposeFile> {
   let document;
@@ -166,56 +174,61 @@ export function planServices(current: ReadonlyMap<string, string | undefined>, a
 }
 
 /** Each package's applied compose file, by package name. */
-export function appliedServices(office: Project): Map<string, string> {
+export const appliedServices = Effect.fn("composeServices.appliedServices")(function* (office: Project) {
+  const fs = yield* FileSystem.FileSystem;
   const dir = servicesState(office);
   const applied = new Map<string, string>();
 
-  if (!existsSync(dir)) return applied;
+  if (!(yield* fs.exists(dir))) return applied;
 
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const copy = join(dir, entry.name, packageComposeFile);
+  for (const entry of yield* fs.readDirectoryEntries(dir)) {
+    const copy = entry.type === "Directory" ? yield* readText(join(dir, entry.name, packageComposeFile)) : undefined;
 
-    if (entry.isDirectory() && existsSync(copy)) applied.set(entry.name, readFileSync(copy, "utf8"));
+    if (copy !== undefined) applied.set(entry.name, copy);
   }
 
   return applied;
-}
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError(error.message))));
 
 /** The include file of each package's applied compose file, in package-name order, for `docker compose -f`. */
-export function serviceFiles(office: Project): string[] {
-  return [...appliedServices(office).keys()]
-    .sort()
-    .map((name) => join(appliedDir(office, name), "include.yaml"))
-    .filter((file) => existsSync(file));
-}
+export const serviceFiles = Effect.fn("composeServices.serviceFiles")(function* (office: Project) {
+  const fs = yield* FileSystem.FileSystem;
+  const files: string[] = [];
+
+  for (const name of [...(yield* appliedServices(office)).keys()].sort()) {
+    const file = join(appliedDir(office, name), "include.yaml");
+
+    if (yield* fs.exists(file)) files.push(file);
+  }
+
+  return files;
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError(error.message))));
 
 /** Applied settings win over shell variables, just as they do for a package's plugin. */
-export function serviceSettings(office: Project): Record<string, string> {
-  return Object.fromEntries(
-    [...appliedServices(office).keys()].flatMap((name) =>
-      // settingsEnv writes single-quoted literals, unlike the unquoted secrets files.
-      Object.entries(readEnvFile(join(appliedDir(office, name), "settings.env"))).map(([key, value]) => [key, value.slice(1, -1)]),
-    ),
-  );
-}
+export const serviceSettings = Effect.fn("composeServices.serviceSettings")(function* (office: Project) {
+  const settings: Record<string, string> = {};
 
-function currentFile(installed: ComposeSource): string | undefined {
-  const path = join(installed.dir, packageComposeFile);
+  for (const name of (yield* appliedServices(office)).keys()) {
+    // settingsEnv writes single-quoted literals, unlike the unquoted secrets files.
+    for (const [key, value] of Object.entries(yield* plain(() => readEnvFile(join(appliedDir(office, name), "settings.env"))))) settings[key] = value.slice(1, -1);
+  }
 
-  return existsSync(path) ? readFileSync(path, "utf8") : undefined;
-}
+  return settings;
+});
+
+const currentFile = (installed: ComposeSource) => readText(join(installed.dir, packageComposeFile));
 
 /** What `office check` says of a package's services: what it contributes, its problems, and whether its file waits for `--upgrade`. */
-export function serviceStatus(office: Project, installed: ComposeSource) {
-  const text = currentFile(installed);
-  const applied = appliedServices(office).get(installed.name);
+export const serviceStatus = Effect.fn("composeServices.serviceStatus")(function* (office: Project, installed: ComposeSource) {
+  const text = yield* currentFile(installed);
+  const applied = (yield* appliedServices(office)).get(installed.name);
 
   if (text === undefined) return { services: [], problems: [], pending: applied !== undefined };
 
   const read = parseCompose(text);
 
   return { services: read.ok ? Object.keys(read.value.services) : [], problems: composeProblems(installed.namespace, text), pending: applied !== undefined && applied !== text };
-}
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError(error.message))));
 
 /**
  * The packages that claim a namespace another package of the office claims too, each with the
@@ -242,8 +255,11 @@ export type UpgradedServices = { name: string; services: string[]; volumes: stri
  * backing up first. After backup, apply the definitions, then write each active include with its
  * own prepared environment. Neither planning nor reading applied state needs a secrets provider.
  */
-export function prepareServices(office: Project, installed: readonly ComposeSource[], listed: ReadonlySet<string>, upgrade: boolean) {
-  const current = new Map(installed.map((item) => [item.name, currentFile(item)]));
+export const prepareServices = Effect.fn("composeServices.prepareServices")(function* (office: Project, installed: readonly ComposeSource[], listed: ReadonlySet<string>, upgrade: boolean) {
+  const fs = yield* FileSystem.FileSystem;
+  const current = new Map<string, string | undefined>();
+
+  for (const item of installed) current.set(item.name, yield* currentFile(item));
   const namespaces = new Map(installed.map((item) => [item.name, item.namespace]));
   const namespaceOf = (name: string) => namespaces.get(name) ?? name;
   const shared = sharedNamespaces(installed);
@@ -253,22 +269,22 @@ export function prepareServices(office: Project, installed: readonly ComposeSour
       (namespace) => `packages ${installed.flatMap((item) => (item.namespace === namespace ? [item.name] : [])).join(" and ")} claim the same namespace, ${namespace}`,
     );
 
-    throw new OfficeError(`refusing to start package services: ${claims.join("; ")}; give one of them another namespace in its package definition`);
+    return yield* new OfficeError(`refusing to start package services: ${claims.join("; ")}; give one of them another namespace in its package definition`);
   }
 
-  const applied = appliedServices(office);
+  const applied = yield* appliedServices(office);
   const plan = planServices(current, applied, listed, upgrade);
   const problems = plan.apply.flatMap((change) => (change.to === undefined ? [] : composeProblems(namespaceOf(change.name), change.to).map((problem) => `package ${change.name}: ${packageComposeFile}: ${problem}`)));
 
-  if (problems.length > 0) throw new OfficeError(`refusing to start package services:\n${problems.map((line) => `  ${line}`).join("\n")}`);
+  if (problems.length > 0) return yield* new OfficeError(`refusing to start package services:\n${problems.map((line) => `  ${line}`).join("\n")}`);
 
   if (plan.pending.length > 0) {
     const invalid = plan.pending.filter((name) => composeProblems(namespaceOf(name), current.get(name) ?? "").length > 0);
 
-    say(
+    yield* plain(() => say(
       `running the applied compose files of packages ${plan.pending.join(", ")}; office up --upgrade applies their changes${invalid.length > 0 ? ` (${invalid.join(", ")} must be fixed first; office check names the problems)` : ""}`,
       "office: ",
-    );
+    ));
   }
 
   const upgraded: UpgradedServices[] = plan.apply.flatMap((change) => {
@@ -280,66 +296,65 @@ export function prepareServices(office: Project, installed: readonly ComposeSour
     return [{ name: change.name, services: read.ok ? Object.keys(read.value.services) : [], volumes }];
   });
 
-  const applyDefinitions = (environmentPath: (name: string) => string) => {
+  const include = (item: ComposeSource, environmentPath: (name: string) => string) => Effect.gen(function* () {
+    const dir = appliedDir(office, item.name);
+    const settings = join(dir, "settings.env");
+
+    yield* fs.writeFileString(settings, yield* Effect.try({ try: () => settingsEnv(item), catch: (error) => error instanceof OfficeError ? error : new OfficeError(String(error)) }));
+
+    // The label describes what the applied copy runs, so a copy waiting for --upgrade keeps its own.
+    if (!plan.pending.includes(item.name)) {
+      if (item.spawnLabel === undefined) yield* fs.remove(join(dir, spawnsFile), { force: true });
+      else yield* fs.writeFileString(join(dir, spawnsFile), `${spawnsLabel(item.spawnLabel, office.name)}\n`);
+    }
+
+    yield* fs.writeFileString(
+      join(dir, "include.yaml"),
+      `# Written by office up: package ${item.name}'s applied compose file, with its folder for relative paths and its own variables.\n${stringify({
+        include: [{ path: join(dir, packageComposeFile), project_directory: item.dir, env_file: [environmentPath(item.name), settings] }],
+      })}`,
+    );
+  }).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError(error.message))));
+
+  const applyDefinitions = (environmentPath: (name: string) => string) => Effect.gen(function* () {
     const dropped: string[] = [];
 
-    mkdirSync(servicesState(office), { recursive: true, mode: 0o700 });
-    chmodSync(servicesState(office), 0o700);
+    yield* fs.makeDirectory(servicesState(office), { recursive: true, mode: 0o700 });
+    yield* fs.chmod(servicesState(office), 0o700);
 
     for (const change of plan.apply) {
       const dir = appliedDir(office, change.name);
 
       if (change.to === undefined) {
-        const label = readSpawns(dir);
+        const label = yield* readSpawns(dir);
 
         if (label !== undefined) dropped.push(label);
 
-        rmSync(dir, { recursive: true, force: true });
-        say(
+        yield* fs.remove(dir, { recursive: true, force: true });
+        yield* plain(() => say(
           listed.has(change.name)
             ? `package ${change.name} no longer has a ${packageComposeFile}, so its services stop; their volumes stay`
             : `package ${change.name} left office.yaml, so its services stop; their volumes and ${environmentPath(change.name)} stay`,
           "office: ",
-        );
+        ));
 
         continue;
       }
 
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, packageComposeFile), change.to);
-      say(`applied package ${change.name}'s ${packageComposeFile}${change.from === undefined ? "" : " (upgraded)"}`, "office: ");
+      yield* fs.makeDirectory(dir, { recursive: true });
+      yield* fs.writeFileString(join(dir, packageComposeFile), change.to);
+      yield* plain(() => say(`applied package ${change.name}'s ${packageComposeFile}${change.from === undefined ? "" : " (upgraded)"}`, "office: "));
     }
 
-    const running = appliedServices(office);
-
-    const include = (item: ComposeSource) => {
-      const dir = appliedDir(office, item.name);
-      const settings = join(dir, "settings.env");
-
-      writeFileSync(settings, settingsEnv(item));
-
-      // The label describes what the applied copy runs, so a copy waiting for --upgrade keeps its own.
-      if (!plan.pending.includes(item.name)) {
-        if (item.spawnLabel === undefined) rmSync(join(dir, spawnsFile), { force: true });
-        else writeFileSync(join(dir, spawnsFile), `${spawnsLabel(item.spawnLabel, office.name)}\n`);
-      }
-
-      writeFileSync(
-        join(dir, "include.yaml"),
-        `# Written by office up: package ${item.name}'s applied compose file, with its folder for relative paths and its own variables.\n${stringify({
-          include: [{ path: join(dir, packageComposeFile), project_directory: item.dir, env_file: [environmentPath(item.name), settings] }],
-        })}`,
-      );
-    };
-
-    const includes = new Map<string, () => void>();
+    const running = yield* appliedServices(office);
+    const includes = new Map<string, Effect.Effect<void, OfficeError>>();
 
     for (const item of installed) {
-      if (running.has(item.name)) includes.set(item.name, () => include(item));
+      if (running.has(item.name)) includes.set(item.name, include(item, environmentPath));
     }
 
     return { dropped, includes };
-  };
+  }).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError(error.message))));
 
   return { upgraded, applyDefinitions };
-}
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError(error.message))));

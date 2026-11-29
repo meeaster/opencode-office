@@ -1,9 +1,31 @@
 import { Option, Result, Schema, SchemaGetter } from "effect";
 
-import type { FullSyncInputs, JsonValue, PackageInputs, Problem, SettingsSchema } from "../../../sdk/index.ts";
-import type { CheckInputs, CommandInputs, DownInputs, SetupContext, SyncInputs, SyncItem, UpInputs } from "../../../sdk/legacy.ts";
+import type { Effect } from "effect";
+import type { EntrySchema, FullSyncInputs, JsonValue, PackageInputs, PackageServices, RegistryDefinition, SettingsSchema } from "../../../sdk/index.ts";
+import type { CheckInputs, CommandInputs, DownInputs, RegistryDefinition as LegacyRegistryDefinition, RegistryEntry, SyncInputs, UpInputs } from "../../../sdk/legacy.ts";
 import { decode } from "../../parse.ts";
 import { jsonValue, managedAgentEnvironment, mappingOf, mapping, Name, recordOf, type SettingValue, Text } from "../../schema.ts";
+
+/**
+ * One of a definition's functions as the loader calls it, whichever API made it: an Effect in a
+ * span named for its package and function, needing only the platform services, failing with an
+ * Error whose message is the package's (loader/definitions/effect-definition.ts reads both APIs into this).
+ */
+export type Called<A = unknown> = Effect.Effect<A, Error, PackageServices>;
+
+/** A registry handle of either API, as `ctx.registry` takes it. */
+export type RegistryHandle = RegistryDefinition<EntrySchema> | LegacyRegistryDefinition<RegistryEntry>;
+
+/** The setup context office implements: plain functions, taking a handle of either API. */
+export type PlainSetupContext = {
+  readonly settings: Record<string, SettingValue>;
+  registry(handle: RegistryHandle): void;
+  add(handle: { readonly id: string }, value: unknown): void;
+  readonly providers: {
+    selected(name: string): boolean;
+    require(name: string, what: string): void;
+  };
+};
 
 // A definition is a JavaScript object, whose optional fields may be present and undefined: such a
 // field reads as absent, or as its default.
@@ -241,8 +263,8 @@ const PackageCommand = mappingOf({
   summary: singleLine("expected a single-line command summary"),
   usage: optionalField(singleLine("expected a single-line usage")),
   aliases: withDefault(Schema.mutable(Schema.Array(CommandRoute)), () => []),
-  result: optionalField(handler<(inputs: CommandInputs) => string | Promise<string>>("expected a command handler")),
-  run: optionalField(handler<(inputs: CommandInputs) => void | Promise<void>>("expected a command handler")),
+  result: optionalField(handler<(inputs: CommandInputs) => Called>("expected a command handler")),
+  run: optionalField(handler<(inputs: CommandInputs) => Called>("expected a command handler")),
 }).check(Schema.makeFilter((command) => (command.result === undefined) !== (command.run === undefined), { message: "must declare exactly one of result or run" }));
 
 const commandsMessage = "must map command names to commands";
@@ -295,15 +317,15 @@ export function packageManifestSchema(packageName: string) {
     {
       // What its services, volumes and variables are named after, when that isn't its name.
       namespace: withDefault(Name, () => packageName, "must be a name"),
-      setup: optionalField(handler<(ctx: SetupContext) => void | Promise<void>>(functionMessage)),
+      setup: optionalField(handler<(ctx: PlainSetupContext) => Called>(functionMessage)),
       settings: withDefault(SettingsField, () => noSettings, "must be a JSON Schema object"),
       commands: withDefault(PackageCommands, () => ({}), commandsMessage),
-      sync: optionalField(handler<(inputs: SyncInputs) => readonly string[] | void | Promise<readonly string[] | void>>(functionMessage)),
-      fullSync: optionalField(handler<(inputs: FullSyncInputs) => readonly SyncItem[] | Promise<readonly SyncItem[]>>(functionMessage)),
-      session: optionalField(handler<(inputs: PackageInputs) => string | Promise<string>>(functionMessage)),
-      check: optionalField(handler<(inputs: CheckInputs) => readonly Problem[] | Promise<readonly Problem[]>>(functionMessage)),
-      up: optionalField(handler<(inputs: UpInputs) => readonly string[] | void | Promise<readonly string[] | void>>(functionMessage)),
-      down: optionalField(handler<(inputs: DownInputs) => readonly string[] | void | Promise<readonly string[] | void>>(functionMessage)),
+      sync: optionalField(handler<(inputs: SyncInputs) => Called>(functionMessage)),
+      fullSync: optionalField(handler<(inputs: FullSyncInputs) => Called>(functionMessage)),
+      session: optionalField(handler<(inputs: PackageInputs) => Called>(functionMessage)),
+      check: optionalField(handler<(inputs: CheckInputs) => Called>(functionMessage)),
+      up: optionalField(handler<(inputs: UpInputs) => Called>(functionMessage)),
+      down: optionalField(handler<(inputs: DownInputs) => Called>(functionMessage)),
       committed: withDefault(Schema.mutable(Schema.Array(CommittedFolder)).annotate({ message: committedMessage }).check(Schema.makeFilter((list) => new Set(list).size === list.length, { message: "lists a folder twice" })), () => [], committedMessage),
       secrets: withDefault(recordOf(Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]*$/, { message: "must be an environment variable name in capitals" })), PackageSecret, secretsMessage), () => ({}), secretsMessage, true),
       host: optionalField(mappingOf({ path: withDefault(Schema.mutable(Schema.Array(HostPathEntry)).annotate({ message: hostPathMessage }), () => [], hostPathMessage, true) }), mapping),

@@ -343,7 +343,7 @@ test("invalid entries fail a command with the owner, registry, usable key and in
   expect(failure).not.toContain("must not run");
 });
 
-test("the selection is checked without importing: rejected, uncopied and edited copies, package.json and declared dependencies, @office/sdk among them", () => {
+test("the selection is checked without importing: rejected, uncopied and edited copies, package.json and declared dependencies, @office/sdk among them", async () => {
   const pulled = (name: string): ResolvedPackage => ({ entry: { name, settings: {}, source: undefined }, kind: "built-in", dir: join(dir, ".office/packages", name) });
   const marker = `import {writeFileSync} from "node:fs"; writeFileSync(${JSON.stringify(join(dir, "imported"))}, "x");`;
   writePackage(join(dir, ".office/packages/rejected/office.ts"), marker);
@@ -354,13 +354,13 @@ test("the selection is checked without importing: rejected, uncopied and edited 
   const office = { dir, packages: ["recorded", "consumer", "needs", "broken", "absent"].map(name => ({ name, settings: {}, source: undefined })) };
   writePackage(join(dir, "packages/needs/office.ts"), marker, { dependencies: ["references", "consumer", "broken"] });
 
-  expect(definitionGate(office, clean)).toEqual([]);
+  expect(await run(definitionGate(office, clean))).toEqual([]);
   writePackage(join(dir, "packages/needs/office.ts"), marker, { dependencies: ["references", "missing", "sdk"] });
   write(join(dir, ".office/packages/recorded/office.ts"), `${marker}// edited`);
   rmSync(join(dir, "packages/consumer/package.json"));
 
   // A skipped package isn't checked: the gate names a rejected one on its own.
-  expect(definitionGate(office, [...clean, pulled("rejected"), pulled("absent")], new Set(["rejected"])).map(problem => [problem.packages, problem.message])).toEqual([
+  expect((await run(definitionGate(office, [...clean, pulled("rejected"), pulled("absent")], new Set(["rejected"])))).map(problem => [problem.packages, problem.message])).toEqual([
     [["recorded"], "package files edited: office.ts (edited); office sync restores them"],
     [["consumer"], 'no package.json; add a package.json with "name": "@office/consumer", an optional "description" and "office": { "definition": "./office.ts" }'],
     [["needs"], "depends on @office/missing, which isn't selected; add it to office.yaml"],

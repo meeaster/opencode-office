@@ -10,9 +10,13 @@ import { loadOffice } from "../../../office.ts";
 import { composeProblems, planServices, settingsEnv as composeVariables } from "../services.ts";
 import { ensureSecrets, packageSecret, preparePackageServices, secretsPath } from "../package-services.ts";
 import { parseManifest } from "../../../loader/sources/manifest-schema.ts";
-import { run } from "../../../../test/support/effect.ts";
+import { Effect } from "effect";
+import { failureOf, run } from "../../../../test/support/effect.ts";
 import { recordRequiredBuiltins } from "../../../../test/support/test-builtin-record.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
+
+/** Prepares the office's package services and applies them, as `office up` does; the spawns labels it dropped. */
+const applyServices = (office: ReturnType<typeof loadOffice>, upgrade: boolean) => run(preparePackageServices(office, upgrade).pipe(Effect.flatMap(services => services.apply)));
 
 let dir: string;
 let cache: string | undefined;
@@ -101,15 +105,15 @@ test("a namespaced package's services and settings follow its namespace, and two
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: canvas\n    settings:\n      url: https://example.com\n");
   writePackage(join(office, "packages/canvas/office.ts"), definitionText(`{ namespace: "doop", settings: ${settingsSchema({}, { url: "string" })} }`));
   write(join(office, "packages/canvas/compose.yaml"), "services:\n  design:\n    image: busybox\n");
-  await expect(preparePackageServices(loadOffice(office), false)).rejects.toThrow("package canvas: compose.yaml: services.design: must be named doop or doop-*");
+  expect((await failureOf(preparePackageServices(loadOffice(office), false))).message).toContain("package canvas: compose.yaml: services.design: must be named doop or doop-*");
 
   write(join(office, "packages/canvas/compose.yaml"), "services:\n  doop:\n    image: busybox\n  doop-db:\n    image: postgres\n");
-  (await preparePackageServices(loadOffice(office), false)).apply();
+  await applyServices(loadOffice(office), false);
   expect(readFileSync(join(office, "state/packages/canvas/settings.env"), "utf8")).toBe("DOOP_URL='https://example.com'\n");
 
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: canvas\n    settings:\n      url: https://example.com\n  - name: doop\n");
   writePackage(join(office, "packages/doop/office.ts"), definitionText("{}"));
-  await expect(preparePackageServices(loadOffice(office), false)).rejects.toThrow("packages canvas and doop claim the same namespace, doop");
+  expect((await failureOf(preparePackageServices(loadOffice(office), false))).message).toContain("packages canvas and doop claim the same namespace, doop");
 });
 
 test("a package without services gets declared secrets on up, and get reveals only current declarations", async () => {
@@ -118,36 +122,36 @@ test("a package without services gets declared secrets on up, and get reveals on
   writePackage(join(dir, "packages/plain/office.ts"), definitionText("{}"));
   const office = loadOffice(dir);
 
-  expect(() => packageSecret(office, "notes", "NOTES_KEY")).toThrow("run office up");
-  (await preparePackageServices(office, false)).apply();
-  const key = packageSecret(office, "notes", "NOTES_KEY");
+  expect((await failureOf(packageSecret(office, "notes", "NOTES_KEY"))).message).toContain("run office up");
+  await applyServices(office, false);
+  const key = await run(packageSecret(office, "notes", "NOTES_KEY"));
 
   expect(key).toMatch(/^[0-9a-f]{64}$/);
   expect(existsSync(secretsPath(office, "plain"))).toBe(false);
   expect(existsSync(join(office.state, "packages/notes/include.yaml"))).toBe(false);
-  (await preparePackageServices(office, false)).apply();
-  expect(packageSecret(office, "notes", "NOTES_KEY")).toBe(key);
+  await applyServices(office, false);
+  expect(await run(packageSecret(office, "notes", "NOTES_KEY"))).toBe(key);
   writePackage(join(dir, "packages/notes/revised.ts"), definitionText("{}"));
-  expect(() => packageSecret(office, "notes", "NOTES_KEY")).toThrow("declares");
+  expect((await failureOf(packageSecret(office, "notes", "NOTES_KEY"))).message).toContain("declares");
 });
 
-test("secrets are generated once: a later run adds only new ones and keeps every value", () => {
+test("secrets are generated once: a later run adds only new ones and keeps every value", async () => {
   const path = join(dir, "doop.env");
 
-  expect(ensureSecrets(path, { DOOP_AUTH: { generate: "hex", bytes: 32 } })).toEqual(["DOOP_AUTH"]);
+  expect(await run(ensureSecrets(path, { DOOP_AUTH: { generate: "hex", bytes: 32 } }))).toEqual(["DOOP_AUTH"]);
 
   const first = readFileSync(path, "utf8");
 
   expect(first).toMatch(/^DOOP_AUTH=[0-9a-f]{64}\n$/);
   expect(statSync(path).mode & 0o777).toBe(0o600);
 
-  expect(ensureSecrets(path, { DOOP_AUTH: { generate: "hex", bytes: 32 }, DOOP_KEYS: { generate: "base64", bytes: 32, prefix: "k1:" } })).toEqual(["DOOP_KEYS"]);
+  expect(await run(ensureSecrets(path, { DOOP_AUTH: { generate: "hex", bytes: 32 }, DOOP_KEYS: { generate: "base64", bytes: 32, prefix: "k1:" } }))).toEqual(["DOOP_KEYS"]);
 
   const [auth, keys] = readFileSync(path, "utf8").split("\n");
 
   expect(`${auth}\n`).toBe(first);
   expect(Buffer.from(keys.replace(/^DOOP_KEYS=k1:/, ""), "base64")).toHaveLength(32);
-  expect(ensureSecrets(path, { DOOP_AUTH: { generate: "hex", bytes: 32 } })).toEqual([]);
+  expect(await run(ensureSecrets(path, { DOOP_AUTH: { generate: "hex", bytes: 32 } }))).toEqual([]);
 });
 
 test.skipIf(Bun.which("docker") === null)("Compose uses applied package settings despite conflicting shell and project env values", async () => {
@@ -162,7 +166,7 @@ test.skipIf(Bun.which("docker") === null)("Compose uses applied package settings
 
   const loaded = loadOffice(office);
 
-  (await preparePackageServices(loaded, false)).apply();
+  await applyServices(loaded, false);
   process.env.CANVAS_PORT = "22222";
 
   try {
@@ -219,10 +223,10 @@ test("office up runs the applied copy through an include in the package's folder
   writePackage(join(office, "packages/zeta/office.ts"), definitionText("{}"));
 
   const loaded = loadOffice(office);
-  const first = await preparePackageServices(loaded, false);
+  const first = await run(preparePackageServices(loaded, false));
 
   expect(first.upgraded).toEqual([]);
-  first.apply();
+  await run(first.apply);
 
   const state = join(office, "state/packages");
   const include = parse(readFileSync(join(state, "demo/include.yaml"), "utf8"));
@@ -237,30 +241,30 @@ test("office up runs the applied copy through an include in the package's folder
 
   // A change waits: the applied copy stays until --upgrade, which names what to back up.
   write(join(office, "packages/demo/compose.yaml"), `${services}# changed\n`);
-  (await preparePackageServices(loaded, false)).apply();
+  await applyServices(loaded, false);
   expect(readFileSync(join(state, "demo/compose.yaml"), "utf8")).toBe(services);
 
-  const upgrade = await preparePackageServices(loaded, true);
+  const upgrade = await run(preparePackageServices(loaded, true));
 
   expect(upgrade.upgraded).toEqual([{ name: "demo", services: ["demo"], volumes: ["office-t_demo-data"] }]);
-  upgrade.apply();
+  await run(upgrade.apply);
   expect(readFileSync(join(state, "demo/compose.yaml"), "utf8")).toBe(`${services}# changed\n`);
 
   // A still-selected package with an unreadable definition is not a service removal.
   writePackage(join(office, "packages/demo/revised.ts"), 'throw new Error("cannot load demo");');
   rmSync(join(office, "packages/demo/compose.yaml"));
-  (await preparePackageServices(loaded, true)).apply();
+  await applyServices(loaded, true);
   expect(readFileSync(join(state, "demo/compose.yaml"), "utf8")).toBe(`${services}# changed\n`);
   expect(readFileSync(join(state, "demo/settings.env"), "utf8")).toBe("DEMO_URL='https://example.com'\n");
 
   // An invalid file is refused rather than applied.
   write(join(office, "packages/zeta/compose.yaml"), "services:\n  web:\n    ports: ['80:80']\n");
-  await expect(preparePackageServices(loaded, true)).rejects.toThrow("package zeta: compose.yaml: services.web: must be named zeta or zeta-*");
+  expect((await failureOf(preparePackageServices(loaded, true))).message).toContain("package zeta: compose.yaml: services.web: must be named zeta or zeta-*");
 
   // A removed package stops contributing; its secrets stay.
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: zeta\n");
   write(join(office, "packages/zeta/compose.yaml"), services.replaceAll("demo", "zeta"));
-  (await preparePackageServices(loadOffice(office), false)).apply();
+  await applyServices(loadOffice(office), false);
   expect((await run(composeArguments(loadOffice(office), []))).filter((arg) => arg.includes("include.yaml"))).toEqual([join(state, "zeta/include.yaml")]);
   expect(readFileSync(secretsPath(loaded, "demo"), "utf8")).toMatch(/^DEMO_KEY=[0-9a-f]{32}\n$/);
 });
@@ -276,7 +280,7 @@ test("a schema's top-level text, numbers and booleans reach the compose file as 
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: floci-box\n    settings: {port: 4600}\n");
   writePackage(join(office, "packages/floci-box/office.ts"), definitionText(`{ settings: ${JSON.stringify(schema)} }`));
   write(join(office, "packages/floci-box/compose.yaml"), 'services:\n  floci-box:\n    image: busybox\n    ports: ["127.0.0.1:${FLOCI_BOX_PORT}:${FLOCI_BOX_PORT}"]\n');
-  (await preparePackageServices(loadOffice(office), false)).apply();
+  await applyServices(loadOffice(office), false);
   // Compose reads the package's variables from this file: office.yaml's port, not the default.
   expect(readFileSync(join(office, "state/packages/floci-box/settings.env"), "utf8")).toBe("FLOCI_BOX_PORT='4600'\nFLOCI_BOX_ON='true'\nFLOCI_BOX_TITLE='a = b'\n");
 });

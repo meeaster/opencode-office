@@ -1,5 +1,7 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
+import { Effect, FileSystem } from "effect";
+import { plain } from "../../lib/plain.ts";
 import { redactUrl } from "../../../sdk/redact-url.ts";
 import { type PackageKind, packageRoot, pulledFolder } from "../../bound-paths.ts";
 import { type Office, OfficeError, type PackageEntry } from "../../office.ts";
@@ -36,23 +38,23 @@ function localDir(office: Pick<Office, "dir">, name: string): string {
   return join(office.dir, "packages", name);
 }
 
-function folders(dir: string): string[] {
-  if (!existsSync(dir)) return [];
+const folders = Effect.fnUntraced(function* (dir: string) {
+  const fs = yield* FileSystem.FileSystem;
 
-  return readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
-    .map((entry) => entry.name);
-}
+  if (!(yield* fs.exists(dir))) return [];
+
+  return (yield* fs.readDirectoryEntries(dir)).filter((entry) => entry.type === "Directory" && !entry.name.startsWith(".")).map((entry) => entry.name);
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
 
 /** The package folders in `.office/packages/`, declared or not. */
-export function pulledFolders(office: Office): string[] {
-  return folders(join(office.dir, pulledFolder));
-}
+export const pulledFolders = Effect.fn("selection.pulledFolders")(function* (office: Office) {
+  return yield* folders(join(office.dir, pulledFolder));
+});
 
 /** The package folders in `packages/`, declared or not; `node_modules/` holds sync's editor link. */
-export function localFolders(office: Office): string[] {
-  return folders(join(office.dir, "packages")).filter((name) => name !== "node_modules");
-}
+export const localFolders = Effect.fn("selection.localFolders")(function* (office: Office) {
+  return (yield* folders(join(office.dir, "packages"))).filter((name) => name !== "node_modules");
+});
 
 function ownershipProblems(office: Pick<Office, "dir" | "packages">, builtins: string[], only?: string, live = false): PackageProblem[] {
   const problems: PackageProblem[] = [];
@@ -83,11 +85,11 @@ function ownershipProblems(office: Pick<Office, "dir" | "packages">, builtins: s
   return problems;
 }
 
-export function requirePackageOwnership(office: Office): void {
-  const collisions = ownershipProblems(office, builtinPackages());
+export const requirePackageOwnership = Effect.fn("selection.requirePackageOwnership")(function* (office: Office) {
+  const collisions = yield* plain(() => ownershipProblems(office, builtinPackages()));
 
-  if (collisions.length) throw new OfficeError(collisions.map(problem => problem.message).join("\n"));
-}
+  if (collisions.length) return yield* new OfficeError(collisions.map(problem => problem.message).join("\n"));
+});
 
 /**
  * The packages the office has: the required built-ins, then each entry of office.yaml, with its

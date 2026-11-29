@@ -1,10 +1,11 @@
+import { Effect, Result } from "effect";
 import type { EntrySchema, RegistryDefinition, SettingValue } from "../../../sdk/index.ts";
 import type { RegistryDefinition as LegacyDefinition, RegistryEntry } from "../../../sdk/legacy.ts";
 import { effectRegistry } from "../../../sdk/mark.ts";
 import { definitionRoot, packageDeliveryDir } from "../../bound-paths.ts";
 import type { Office } from "../../office.ts";
 import type { PackageManifest } from "../sources/manifest-schema.ts";
-import type { PlainSetupContext, RegistryHandle } from "./effect-definition.ts";
+import type { PlainSetupContext, RegistryHandle } from "../sources/manifest-schema.ts";
 import { type Integration, loadIntegrations, selectedIntegrations } from "./integrations.ts";
 import type { InstalledPackages } from "./inventory.ts";
 import { compileSchema } from "./settings.ts";
@@ -28,8 +29,8 @@ export type Registered = {
 
 type SetUp = { name: string; namespace: string; settings: Record<string, SettingValue>; folder: string; root: string; registered: Registered };
 
-/** With any invalid settings or a blocked inventory, no setup runs. */
-export async function registerPackages(office: Pick<Office, "dir">, inventory: InstalledPackages, onProblem: (name: string, cause: unknown) => void): Promise<SetUp[]> {
+/** With any invalid settings or a blocked inventory, no setup runs. A package whose setup fails is `onProblem`'s, with what it failed with, and isn't set up. */
+export const registerPackages = Effect.fn("registration.registerPackages")(function* (office: Pick<Office, "dir">, inventory: InstalledPackages, onProblem: (name: string, cause: unknown) => void) {
   if (inventory.blocked || inventory.invalidSettings.length) return [];
 
   const setUp: SetUp[] = [];
@@ -38,18 +39,18 @@ export async function registerPackages(office: Pick<Office, "dir">, inventory: I
     const name = item.entry.name;
     const folder = definitionRoot(office.dir, item);
 
-    try {
-      const integrations = loadIntegrations(folder, selectedIntegrations(item.integrations, inventory));
-      const registered = await registerPackage({ name, manifest: item.manifest, settings: item.settings, integrations, selected: inventory.selected });
+    const registered = yield* Effect.gen(function* () {
+      const integrations = yield* Effect.try({ try: () => selectedIntegrations(item.integrations, inventory), catch: error => error }).pipe(Effect.flatMap(active => loadIntegrations(name, folder, active)));
 
-      setUp.push({ name, namespace: item.manifest.namespace, settings: item.settings, folder, root: packageDeliveryDir(office.dir, item), registered });
-    } catch (error) {
-      onProblem(name, error);
-    }
+      return yield* registerPackage({ name, manifest: item.manifest, settings: item.settings, integrations, selected: inventory.selected });
+    }).pipe(Effect.result);
+
+    if (Result.isSuccess(registered)) setUp.push({ name, namespace: item.manifest.namespace, settings: item.settings, folder, root: packageDeliveryDir(office.dir, item), registered: registered.success });
+    else yield* Effect.sync(() => onProblem(name, registered.failure));
   }
 
   return setUp;
-}
+});
 
 type SetupInput = {
   name: string;
@@ -63,10 +64,10 @@ type SetupInput = {
 };
 
 /**
- * Runs `setup`, then each given integration's, and gathers their registrations. Throws when a setup
- * or a registration call throws.
+ * Runs `setup`, then each given integration's, and gathers their registrations. Fails when a setup
+ * or a registration call fails, with what it failed with.
  */
-async function registerPackage({ name, manifest, settings, integrations, selected }: SetupInput): Promise<Registered> {
+const registerPackage = Effect.fnUntraced(function* ({ name, manifest, settings, integrations, selected }: SetupInput) {
   const registries = new Map<string, RegisteredRegistry>();
   const additions: Registered["additions"] = [];
 
@@ -102,9 +103,9 @@ async function registerPackage({ name, manifest, settings, integrations, selecte
     },
   };
 
-  await manifest.setup?.(ctx);
+  if (manifest.setup) yield* manifest.setup(ctx);
 
-  for (const integration of integrations) await integration.setup({ settings: structuredClone(settings), add: ctx.add });
+  for (const integration of integrations) yield* integration.setup({ settings: structuredClone(settings), add: ctx.add });
 
-  return { registries, additions };
-}
+  return { registries, additions } satisfies Registered;
+});
