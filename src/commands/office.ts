@@ -1,5 +1,6 @@
 // The `office` command and its subcommands, declared with effect/cli. src/cli.ts loads this module
 // only for a command of the CLI's own, so a worker or a package command doesn't load the parser.
+import * as BunServices from "@effect/platform-bun/BunServices";
 import { Console, Effect, Layer, Predicate } from "effect";
 import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
 
@@ -60,10 +61,10 @@ export const office = Command.make("office").pipe(
   ]),
 );
 
-// From a checkout the version comes from git, so it is read only when asked for.
+// From a checkout the version comes from git, so it is read only when asked for; an action gets no services.
 const Version = GlobalFlag.Action({
   flag: Flag.Boolean("version").pipe(Flag.withoutNegation, Flag.withDescription("print the version and the commit this office was built from"), Flag.withDefault(false)),
-  run: () => version().pipe(Effect.flatMap(Console.log), Effect.orDie),
+  run: () => version().pipe(Effect.flatMap(Console.log), Effect.provide(BunServices.layer), Effect.orDie),
 });
 
 const output = Layer.mergeAll(CliConfig.layer({ builtIns: [GlobalFlag.Help, Version, GlobalFlag.Completions] }), CliOutput.layerPresenter(presenter(office)));

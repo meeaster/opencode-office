@@ -4,7 +4,6 @@ import { Effect, FileSystem, type PlatformError, Schema } from "effect";
 import { redactUrl } from "../../../sdk/redact-url.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { decode, openDecodeOptions, type Parsed } from "../../parse.ts";
-import { plainPromise } from "../../lib/plain.ts";
 import { builtinFiles } from "../../tool.ts";
 
 /** Where a pulled-in package records where it came from and the hash of each of its files. */
@@ -125,7 +124,7 @@ export const replaceFolder = <A, E, R>(dir: string, fill: (staging: string) => E
 }));
 
 export const embeddedPackage = Effect.fn("records.embeddedPackage")(function* (name: string) {
-  const wanted = yield* plainPromise(() => builtinFiles(name));
+  const wanted = yield* builtinFiles(name);
   const hashes = Object.fromEntries([...wanted].map(([file, content]) => [file, sha256(content)]));
 
   return { wanted, hashes };

@@ -15,7 +15,6 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { httpClient } from "../lib/http.ts";
-import { plain } from "../lib/plain.ts";
 import { Age, Version } from "../schema.ts";
 import { OfficeError } from "../office.ts";
 import { ageMs, type Release, releaseByTag, releases } from "../features/tools/releases.ts";
@@ -267,7 +266,7 @@ export const update = Effect.fn("update.run")(function* ({ check, age, version: 
   const fs = yield* FileSystem.FileSystem;
   // The file itself, not a symlink to it: renaming over a link would replace the link with a copy.
   const executable = yield* fs.realPath(process.execPath).pipe(Effect.mapError((error) => new OfficeError({ message: error.message })));
-  const current = yield* plain(() => build());
+  const current = yield* build();
 
   yield* Console.log(`this office: ${yield* version()}, at ${executable}`);
 

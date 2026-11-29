@@ -1,42 +1,32 @@
 // The git operations sync needs: shallow clones of a ref, kept current by fetching that ref, and
 // copies of one folder of a repository.
-import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, type BigIntStats } from "node:fs";
-import { tmpdir } from "node:os";
+import { execFileSync, spawn } from "node:child_process";
+import { lstatSync, rmdirSync, type BigIntStats } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
 import { Effect, FileSystem, Option, Schema, Stream } from "effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { isPlatformError } from "effect/PlatformError";
-import { ChildProcess } from "effect/process";
+import { ChildProcess, type ChildProcessSpawner } from "effect/process";
 
 import type { ReferenceGit } from "../packages/references/tasks/refresh.ts";
 import { type RenameError, renameNoReplace } from "./lib/no-replace.ts";
-import { plain, plainPromise } from "./lib/plain.ts";
+import { plainPromise } from "./lib/plain.ts";
 import { OfficeError } from "./office.ts";
 import { streamChecked } from "./report/index.ts";
 import { decode } from "./parse.ts";
 
-function gitOutput(args: string[], cwd?: string, checkoutFd?: number): string {
-  // Explicit POSIX stdio mapping: child fd 3 duplicates the ALREADY locked
-  // description. Even SIGKILL of this process cannot drop Git's duplicate.
-  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: checkoutFd === undefined ? ["ignore", "pipe", "pipe"] : ["ignore", "pipe", "pipe", checkoutFd] });
-}
-
 export function git(args: string[], cwd?: string): string {
-  return gitOutput(args, cwd).trim();
+  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-function head(dir: string): string {
-  return git(["rev-parse", "HEAD"], dir);
-}
+const failed = (args: readonly string[], stderr: string) => new OfficeError({ message: `Command failed: git ${args.join(" ")}\n${stderr}` });
 
 /**
- * Runs git to its end in `cwd`, its stdin closed and not detached: its trimmed standard output, or
- * a failure quoting its standard error, as execFileSync's did. `env` is set over this process's.
+ * Runs git to its end in `cwd`, its stdin closed and not detached: its standard output, or a
+ * failure quoting its standard error, as execFileSync's did. `env` is set over this process's.
  */
-const gitRun = Effect.fnUntraced(function* (args: readonly string[], cwd?: string, env?: Record<string, string>) {
+const gitOutput = Effect.fnUntraced(function* (args: readonly string[], cwd?: string, env?: Record<string, string>) {
   const ran = yield* Effect.scoped(Effect.gen(function* () {
     const child = yield* ChildProcess.make("git", args, { cwd, env, extendEnv: true, detached: false, stdin: "ignore" });
     const [stdout, stderr, status] = yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr)), child.exitCode], { concurrency: "unbounded" });
@@ -44,56 +34,78 @@ const gitRun = Effect.fnUntraced(function* (args: readonly string[], cwd?: strin
     return { status: Number(status), stdout, stderr };
   })).pipe(Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
-  if (ran.status !== 0) return yield* new OfficeError({ message: `Command failed: git ${args.join(" ")}\n${ran.stderr}` });
+  if (ran.status !== 0) return yield* failed(args, ran.stderr);
 
-  return ran.stdout.trim();
+  return ran.stdout;
+});
+
+/** `gitOutput`, trimmed. */
+const gitRun = (args: readonly string[], cwd?: string, env?: Record<string, string>) => gitOutput(args, cwd, env).pipe(Effect.map(output => output.trim()));
+
+/**
+ * `gitRun` for a command that changes a leased checkout: Git gets `fd`, the lease, as its fd 3, a
+ * duplicate of the locked description that even a SIGKILL of this process can't drop. ChildProcess
+ * hands a child none of the parent's descriptors, so this is Node's spawn.
+ */
+const gitHolding = (args: readonly string[], cwd: string, fd: number) => Effect.callback<void, OfficeError>(resume => {
+  const child = spawn("git", args, { cwd, stdio: ["ignore", "ignore", "pipe", fd] });
+  const stderr: Buffer[] = [];
+
+  child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk));
+  child.on("error", error => resume(Effect.fail(new OfficeError({ message: error.message }))));
+  child.on("close", status => resume(status === 0 ? Effect.void : Effect.fail(failed(args, Buffer.concat(stderr).toString("utf8")))));
 });
 
 const headOf = (dir: string) => gitRun(["rev-parse", "HEAD"], dir);
 
+/** Whether `path` exists, as existsSync answers: an error reading it reads as no. */
+const exists = (path: string) => FileSystem.FileSystem.use(fs => fs.exists(path)).pipe(Effect.orElseSucceed(() => false));
+
+const uuid = SecureRandom.SecureRandom.use(random => random.uuidV4()).pipe(Effect.provide(SecureRandom.layerWebCrypto));
+
 /** Compare the configured fetch origin before even cleaning up an unborn reference clone.
  * Git resolves a relative file remote from the checkout, independent of the CLI's cwd. */
-export function referenceOriginProblem(dir: string, wanted: string): string | undefined {
-  if ([dir, dirname(dir)].some(path => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())) return `${dir} is reached through a link; refusing to update it`;
+export const referenceOriginProblem = Effect.fn("git.referenceOriginProblem")(function* (dir: string, wanted: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const linked = (path: string) => fs.lstat(path).pipe(Effect.map(info => info.type === "SymbolicLink"), Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)));
 
-  if (!existsSync(join(dir, ".git"))) return undefined;
-  let actual;
+  if ((yield* linked(dir)) || (yield* linked(dirname(dir)))) return `${dir} is reached through a link; refusing to update it`;
 
-  try {
-    const urls = gitOutput(["config", "--null", "--get-all", "remote.origin.url"], dir).split("\0").slice(0, -1);
+  if (!(yield* exists(join(dir, ".git")))) return undefined;
+  const urls = yield* gitOutput(["config", "--null", "--get-all", "remote.origin.url"], dir).pipe(Effect.map(output => output.split("\0").slice(0, -1)), Effect.option);
 
-    if (urls.length !== 1) return `expected one origin ${wanted}, found ${urls.join(", ")}; checkout left unchanged`;
-    [actual] = urls;
-  } catch {
-    return `expected origin ${wanted}, but ${dir} has no readable origin; checkout left unchanged`;
-  }
+  if (Option.isNone(urls)) return `expected origin ${wanted}, but ${dir} has no readable origin; checkout left unchanged`;
 
-  if (actual === wanted) return;
+  const [actual] = urls.value;
+
+  if (urls.value.length !== 1 || actual === undefined) return `expected one origin ${wanted}, found ${urls.value.join(", ")}; checkout left unchanged`;
+
+  if (actual === wanted) return undefined;
 
   // Git may store an absolute local origin for a relative clone argument. Require the
   // same existing path; lexical normalization alone doesn't establish that through links.
   if (![actual, wanted].some(url => /^[^/]+:/.test(url))) {
-    const local = (url: string) => realpathSync.native(isAbsolute(url) ? url : `${dir}/${url}`);
+    const local = (url: string) => fs.realPath(isAbsolute(url) ? url : `${dir}/${url}`);
 
-    try {
-      if (local(actual) === local(wanted)) return;
-    } catch {
-      // An unavailable path cannot establish equivalence.
-    }
+    // An unavailable path cannot establish equivalence.
+    if (yield* Effect.all([local(actual), local(wanted)]).pipe(Effect.map(([a, b]) => a === b), Effect.orElseSucceed(() => false))) return undefined;
   }
 
   return `expected origin ${wanted}, found ${actual}; checkout left unchanged`;
-}
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 // Stored with the checkout, only after a successful fetch and checkout. A package-only
 // sync can publish a new desired ref without ever applying it to an existing clone.
 const appliedReference = "office.appliedReference";
 const AppliedPair = Schema.Struct({ origin: Schema.String, ref: Schema.String, commit: Schema.String });
 
-function recordReference(dir: string, origin: string, ref: string, commit: string, checkoutFd?: number): void {
-  if (head(dir) !== commit) throw new Error(`reference ${dir}: HEAD is not the fetched commit ${commit}; not recording success`);
-  gitOutput(["config", "--local", "--replace-all", appliedReference, JSON.stringify({ origin, ref, commit })], dir, checkoutFd);
-}
+/** `fd`, the checkout's lease, is inherited by Git when the checkout is the leased one, not a staging copy. */
+const recordReference = Effect.fnUntraced(function* (dir: string, origin: string, ref: string, commit: string, fd?: number) {
+  if ((yield* headOf(dir)) !== commit) return yield* new OfficeError({ message: `reference ${dir}: HEAD is not the fetched commit ${commit}; not recording success` });
+  const args = ["config", "--local", "--replace-all", appliedReference, JSON.stringify({ origin, ref, commit })];
+
+  yield* fd === undefined ? gitRun(args, dir) : gitHolding(args, dir, fd);
+});
 
 /** Only a recorded origin, ref and commit matching HEAD proves what this worktree applied. */
 export const appliedReferenceProblem = Effect.fn("git.appliedReferenceProblem")(function* (dir: string, origin: string, ref = "HEAD") {
@@ -116,112 +128,96 @@ export const appliedReferenceProblem = Effect.fn("git.appliedReferenceProblem")(
 
 /**
  * Whether `dir` is a clone of its own, with its own `.git`, which sync fetches into; false when
- * nothing, or an empty folder, is there to clone into. Anything else throws, naming what is
+ * nothing, or an empty folder, is there to clone into. Anything else fails, naming what is
  * there: git run in it would act on whatever repository contains it, such as the office.
  */
-export function isClone(dir: string): boolean {
-  if (existsSync(join(dir, ".git"))) return true;
+export const isClone = Effect.fn("git.isClone")(function* (dir: string) {
+  const fs = yield* FileSystem.FileSystem;
 
-  let entry;
+  if (yield* exists(join(dir, ".git"))) return true;
 
-  try {
-    entry = lstatSync(dir);
-  } catch {
-    // Nothing there.
-    return false;
-  }
+  // Unreadable: nothing there.
+  const entry = yield* fs.lstat(dir).pipe(Effect.option);
 
-  const found = entry.isSymbolicLink() ? `a link to ${readlinkSync(dir)}` : !entry.isDirectory() ? "a file" : readdirSync(dir).length > 0 ? "a folder that isn't a repository of its own (no .git)" : undefined;
+  if (Option.isNone(entry)) return false;
+
+  const found = entry.value.type === "SymbolicLink" ? `a link to ${yield* fs.readLink(dir)}` : entry.value.type !== "Directory" ? "a file" : (yield* fs.readDirectory(dir)).length > 0 ? "a folder that isn't a repository of its own (no .git)" : undefined;
 
   if (found === undefined) return false;
 
-  throw new Error(`${dir} holds ${found}, not a clone; move it away so office sync can clone there`);
-}
+  return yield* new OfficeError({ message: `${dir} holds ${found}, not a clone; move it away so office sync can clone there` });
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /**
  * Whether `dir` holds only a `.git` whose HEAD names no commit: what a shallow clone that failed
  * left before clones cleaned up after themselves. Nothing is lost by removing it.
  */
-function unbornClone(dir: string): boolean {
-  if (!existsSync(join(dir, ".git")) || readdirSync(dir).some((name) => name !== ".git")) return false;
+const unbornClone = Effect.fnUntraced(function* (dir: string) {
+  if (!(yield* exists(join(dir, ".git"))) || (yield* FileSystem.FileSystem.use(fs => fs.readDirectory(dir))).some((name) => name !== ".git")) return false;
 
-  try {
-    git(["rev-parse", "--verify", "--quiet", "HEAD"], dir);
-
-    return false;
-  } catch {
-    return true;
-  }
-}
+  return yield* gitRun(["rev-parse", "--verify", "--quiet", "HEAD"], dir).pipe(Effect.as(false), Effect.orElseSucceed(() => true));
+});
 
 /**
  * Clones `url` at `ref` (a branch, tag or commit; the default branch when undefined) into `dir`,
- * shallowly. Returns "cloned"; a failed clone leaves nothing behind.
+ * shallowly. Succeeds with "cloned"; a failed clone leaves nothing behind.
  */
-export function cloneShallow(url: string, ref: string | undefined, dir: string): "cloned" {
-  const existed = existsSync(dir);
+export const cloneShallow = Effect.fn("git.cloneShallow")(function* (url: string, ref: string | undefined, dir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const existed = yield* exists(dir);
 
-  mkdirSync(dirname(dir), { recursive: true });
+  yield* fs.makeDirectory(dirname(dir), { recursive: true });
 
-  try {
-    git(["init", "--quiet", dir]);
-    git(["remote", "add", "origin", url], dir);
-    git(["fetch", "--quiet", "--depth", "1", "origin", ref ?? "HEAD"], dir);
-    git(["checkout", "--quiet", "--detach", "FETCH_HEAD"], dir);
-  } catch (error) {
-    rmSync(existed ? join(dir, ".git") : dir, { recursive: true, force: true });
+  yield* Effect.gen(function* () {
+    yield* gitRun(["init", "--quiet", dir]);
+    yield* gitRun(["remote", "add", "origin", url], dir);
+    yield* gitRun(["fetch", "--quiet", "--depth", "1", "origin", ref ?? "HEAD"], dir);
+    yield* gitRun(["checkout", "--quiet", "--detach", "FETCH_HEAD"], dir);
+  }).pipe(Effect.onError(() => fs.remove(existed ? join(dir, ".git") : dir, { recursive: true, force: true }).pipe(Effect.ignore)));
 
-    throw error;
-  }
-
-  return "cloned";
-}
+  return "cloned" as const;
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 const licenseNames = ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"];
 
 /**
  * Copies the folder `path` of `repo` at `ref` into `to`, with the repository's licence when the
- * folder has none of its own, and returns the commit copied. `ref` is a branch, a tag or a full
- * commit SHA: git fetches nothing by an abbreviated SHA.
+ * folder has none of its own, and succeeds with the commit copied. `ref` is a branch, a tag or a
+ * full commit SHA: git fetches nothing by an abbreviated SHA.
  */
-export function copyFromRepository({ repo, ref, path }: { repo: string; ref?: string; path: string }, to: string): string {
-  return withCheckout(repo, ref, (checkout) => {
-    copyFolder(checkout, path, to);
+export const copyFromRepository = Effect.fn("git.copyFromRepository")(function* ({ repo, ref, path }: { repo: string; ref?: string; path: string }, to: string) {
+  const checkout = yield* shallowCheckout(repo, ref);
 
-    return head(checkout);
-  });
-}
+  yield* copyFolder(checkout, path, to);
+
+  return yield* headOf(checkout);
+}, Effect.scoped, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /**
- * Runs `use` on a shallow checkout of `repo` at `ref` in a temporary folder, removed afterwards.
- * A failed fetch of what looks like an abbreviated SHA says so.
+ * A shallow checkout of `repo` at `ref` in a temporary folder, removed when the scope closes. A
+ * failed fetch of what looks like an abbreviated SHA says so.
  */
-function withCheckout<Result>(repo: string, ref: string | undefined, use: (checkout: string) => Result): Result {
-  const checkout = mkdtempSync(join(tmpdir(), "office-copy-"));
+const shallowCheckout = Effect.fnUntraced(function* (repo: string, ref: string | undefined) {
+  const checkout = yield* FileSystem.FileSystem.use(fs => fs.makeTempDirectoryScoped({ prefix: "office-copy-" }));
+  const hint = ref !== undefined && /^[0-9a-f]{4,39}$/.test(ref) ? ` (${ref} looks like an abbreviated commit; use the full 40-character SHA)` : "";
 
-  try {
-    try {
-      cloneShallow(repo, ref, checkout);
-    } catch (error) {
-      const hint = ref !== undefined && /^[0-9a-f]{4,39}$/.test(ref) ? ` (${ref} looks like an abbreviated commit; use the full 40-character SHA)` : "";
+  yield* cloneShallow(repo, ref, checkout).pipe(Effect.mapError(error => new OfficeError({ message: `${error.message.trim()}${hint}` })));
 
-      throw new Error(`${error instanceof Error ? error.message.trim() : String(error)}${hint}`, { cause: error });
-    }
-
-    return use(checkout);
-  } finally {
-    rmSync(checkout, { recursive: true, force: true });
-  }
-}
+  return checkout;
+});
 
 /** Copies the folder `path` of a checkout into `to`, with the repository's licence when the folder has none of its own. */
-function copyFolder(checkout: string, path: string, to: string): void {
-  cpSync(join(checkout, path), to, { recursive: true });
+const copyFolder = Effect.fnUntraced(function* (checkout: string, path: string, to: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const licenses = (folder: string) => Effect.forEach(licenseNames, name => exists(join(folder, name)).pipe(Effect.map(found => (found ? [name] : [])))).pipe(Effect.map(found => found.flat()));
 
-  const license = licenseNames.find((name) => existsSync(join(checkout, name)));
+  // Overwriting, as cpSync does.
+  yield* fs.copy(join(checkout, path), to, { overwrite: true });
 
-  if (license !== undefined && !licenseNames.some((name) => existsSync(join(to, name)))) cpSync(join(checkout, license), join(to, license));
-}
+  const [license] = yield* licenses(checkout);
+
+  if (license !== undefined && (yield* licenses(to)).length === 0) yield* fs.copyFile(join(checkout, license), join(to, license));
+});
 
 // The same operations without blocking, for sync, which runs several at once while a spinner
 // shows them. Each line git prints goes to `line`; on failure the error carries git's stderr, as
@@ -229,7 +225,7 @@ function copyFolder(checkout: string, path: string, to: string): void {
 // when its output isn't a terminal; otherwise git stays quiet and prints only what went wrong.
 type GitOptions = { line?: (text: string) => void; verbose?: boolean };
 
-/** `checkoutFd`, a checkout's held lease, is inherited by Git, as `gitOutput` does. */
+/** `checkoutFd`, a checkout's held lease, is inherited by Git, as `gitHolding` does. */
 async function gitStreamed(args: string[], cwd: string | undefined, { line = () => {}, verbose = false }: GitOptions, checkoutFd?: number): Promise<void> {
   const [command, ...rest] = args;
   const flags = verbose && (command === "fetch" || command === "clone") ? ["--progress"] : command === "fetch" || command === "clone" ? ["--quiet"] : [];
@@ -237,11 +233,11 @@ async function gitStreamed(args: string[], cwd: string | undefined, { line = () 
   await streamChecked("git", [command, ...flags, ...rest], { cwd, line, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, fd: checkoutFd });
 }
 
-async function fetchNewShallow(url: string, ref: string | undefined, dir: string, options: GitOptions) {
-  git(["init", "--quiet", dir]);
-  git(["remote", "add", "origin", url], dir);
-  await gitStreamed(["fetch", "--depth", "1", "origin", ref ?? "HEAD"], dir, options);
-}
+const fetchNewShallow = Effect.fnUntraced(function* (url: string, ref: string | undefined, dir: string, options: GitOptions) {
+  yield* gitRun(["init", "--quiet", dir]);
+  yield* gitRun(["remote", "add", "origin", url], dir);
+  yield* plainPromise(() => gitStreamed(["fetch", "--depth", "1", "origin", ref ?? "HEAD"], dir, options));
+});
 
 /** The device and inode of what is at `path` (undefined: nothing), as bigints: FileSystem's numbers could round a 64-bit inode. */
 const identity = (path: string) => Effect.try({
@@ -286,16 +282,12 @@ export const pluginCheckoutVerified = Effect.fn("git.pluginCheckoutVerified")(fu
   const metadata = join(dir, ".git");
 
   return yield* Effect.gen(function* () {
-    if ((yield* fs.lstat(metadata)).type !== "Directory" || (yield* plain(() => referenceOriginProblem(dir, url)))) return false;
+    if ((yield* fs.lstat(metadata)).type !== "Directory" || (yield* referenceOriginProblem(dir, url))) return false;
 
     return (yield* fs.realPath(yield* gitRun(["rev-parse", "--show-toplevel"], dir))) === (yield* fs.realPath(dir)) &&
       (yield* fs.realPath(yield* gitRun(["rev-parse", "--absolute-git-dir"], dir))) === (yield* fs.realPath(metadata)) &&
       (yield* gitRun(["remote", "get-url", "--all", "origin"], dir)) === (yield* gitRun(["config", "--local", "--get", "remote.origin.url"], dir));
-  }).pipe(
-    // referenceOriginProblem is plain and throws Node's errors, which plain() keeps as defects.
-    Effect.catchDefect(() => Effect.succeed(false)),
-    Effect.orElseSucceed(() => false),
-  );
+  }).pipe(Effect.orElseSucceed(() => false));
 });
 
 /** A no-replace rename: `renameNoReplace`, or a test's wrapper around it. */
@@ -333,7 +325,7 @@ export function clonePluginStreamed<E, R>(
     const heldGit = join(work, "git");
     const released = join(work, "released");
     const metadata = join(dir, ".git");
-    const token = yield* SecureRandom.SecureRandom.use(random => random.uuidV4()).pipe(Effect.provide(SecureRandom.layerWebCrypto));
+    const token = yield* uuid;
     const kept: string[] = [];
     let published = false;
     let holdingClaim = false;
@@ -473,52 +465,53 @@ export function refreshCloneStreamed<E, R>(ref: string | undefined, dir: string,
  * operation, fetch included; `fd` is that lease, which each Git command changing the existing
  * checkout inherits, its fetch and the removal of the fetched ref included.
  */
-export function referenceGit({ dir, url, ref = "HEAD" }: { dir: string; url: string; ref?: string }, fd: number): ReferenceGit {
-  function targetProblem(present: boolean) {
-    const problem = referenceOriginProblem(dir, url);
+export function referenceGit({ dir, url, ref = "HEAD" }: { dir: string; url: string; ref?: string }, fd: number): ReferenceGit<OfficeError, FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner> {
+  const checkTarget = (present: boolean) => Effect.gen(function* () {
+    const problem = yield* referenceOriginProblem(dir, url);
 
-    if (problem) return problem;
+    if (problem) return yield* new OfficeError({ message: problem });
 
-    if (isClone(dir) !== present) return `reference checkout ${present ? "disappeared" : "already exists"}; retry sync`;
-  }
+    if ((yield* isClone(dir)) !== present) return yield* new OfficeError({ message: `reference checkout ${present ? "disappeared" : "already exists"}; retry sync` });
+  });
 
-  const stageClone: ReferenceGit["stageClone"] = async (options, verify) => {
-    mkdirSync(dirname(dir), { recursive: true });
-    const staging = mkdtempSync(join(dirname(dir), `.office-${basename(dir)}-`));
-    let moved = false;
+  const stageClone: ReferenceGit<OfficeError, FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner>["stageClone"] = (options, verify) => Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
 
-    try {
-      await fetchNewShallow(url, ref, staging, options);
-      git(["checkout", "--quiet", "--detach", "FETCH_HEAD"], staging);
-      recordReference(staging, url, ref, head(staging));
-      verify();
-      renameSync(staging, dir);
-      moved = true;
+    yield* fs.makeDirectory(dirname(dir), { recursive: true });
+    const staging = yield* fs.makeTempDirectory({ directory: dirname(dir), prefix: `.office-${basename(dir)}-` });
 
-      return "cloned";
-    } finally {
-      if (!moved) rmSync(staging, { recursive: true, force: true });
-    }
-  };
+    return yield* Effect.gen(function* () {
+      yield* fetchNewShallow(url, ref, staging, options);
+      yield* gitRun(["checkout", "--quiet", "--detach", "FETCH_HEAD"], staging);
+      yield* recordReference(staging, url, ref, yield* headOf(staging));
+      yield* verify;
+      yield* fs.rename(staging, dir);
 
-  const fetchExisting: ReferenceGit["fetchExisting"] = async (options, verify) => {
-    const pending = `refs/office-fetch/${randomUUID()}`;
+      return "cloned" as const;
+    }).pipe(Effect.onError(() => fs.remove(staging, { recursive: true, force: true }).pipe(Effect.ignore)));
+  }).pipe(Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
-    try {
-      await gitStreamed(["fetch", "--depth", "1", "--no-write-fetch-head", "--no-tags", "--refmap=", "--", "origin", `${ref}:${pending}`], dir, options, fd);
-      verify();
-      const commit = git(["rev-parse", "--verify", `${pending}^{commit}`], dir);
-      const before = unbornClone(dir) ? undefined : head(dir);
+  const fetchExisting: ReferenceGit<OfficeError, FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner>["fetchExisting"] = (options, verify) => Effect.gen(function* () {
+    const pending = `refs/office-fetch/${yield* uuid}`;
+
+    const outcome = yield* Effect.exit(Effect.gen(function* () {
+      yield* plainPromise(() => gitStreamed(["fetch", "--depth", "1", "--no-write-fetch-head", "--no-tags", "--refmap=", "--", "origin", `${ref}:${pending}`], dir, options, fd));
+      yield* verify;
+      const commit = yield* gitRun(["rev-parse", "--verify", `${pending}^{commit}`], dir);
+      const before = (yield* unbornClone(dir)) ? undefined : yield* headOf(dir);
       // A failed/interrupted local checkout cannot leave a previous success as authority.
-      gitOutput(["config", "--local", "--replace-all", appliedReference, "null"], dir, fd);
-      gitOutput(["checkout", "--quiet", "--force", "--detach", commit], dir, fd);
-      recordReference(dir, url, ref, commit, fd);
+      yield* gitHolding(["config", "--local", "--replace-all", appliedReference, "null"], dir, fd);
+      yield* gitHolding(["checkout", "--quiet", "--force", "--detach", commit], dir, fd);
+      yield* recordReference(dir, url, ref, commit, fd);
 
-      return before === commit ? "current" : "updated";
-    } finally {
-      if (existsSync(join(dir, ".git"))) gitOutput(["update-ref", "-d", pending], dir, fd);
-    }
-  };
+      return before === commit ? "current" as const : "updated" as const;
+    }));
 
-  return { targetProblem, stageClone, fetchExisting };
+    // A failure here outranks the operation's, as a throw in a finally block did.
+    if (yield* exists(join(dir, ".git"))) yield* gitHolding(["update-ref", "-d", pending], dir, fd);
+
+    return yield* outcome;
+  }).pipe(Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
+
+  return { checkTarget, stageClone, fetchExisting };
 }

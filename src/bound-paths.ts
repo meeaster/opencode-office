@@ -1,5 +1,8 @@
-import { lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+
+import { Effect, FileSystem } from "effect";
+
+import { OfficeError } from "./office.ts";
 
 export type PackageKind = "built-in" | "remote" | "local";
 
@@ -49,22 +52,24 @@ export function definitionRoot(dir: string, item: PackagePath) {
 }
 
 /** In a process bound to a set, what is wrong with the set's link to `item`; undefined when it is right or the process isn't bound. */
-export function linkProblem(dir: string, item: PackagePath): string | undefined {
-  if (bound?.dir !== dir) return;
-  const source = bound.stagedLocals && item.kind === "local" ? join(bound.folder, "local", item.entry.name) : item.dir;
+export const linkProblem = Effect.fn("boundPaths.linkProblem")(function* (dir: string, item: PackagePath) {
+  const set = bound;
 
-  return setLinkProblem(bound.folder, item.entry.name, source);
-}
+  if (set?.dir !== dir) return undefined;
+  const source = set.stagedLocals && item.kind === "local" ? join(set.folder, "local", item.entry.name) : item.dir;
+
+  return yield* setLinkProblem(set.folder, item.entry.name, source);
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** What is wrong with the link to `item` in the package set `folder`: missing, or to another folder. */
-function setLinkProblem(folder: string, name: string, source: string): string | undefined {
+const setLinkProblem = Effect.fnUntraced(function* (folder: string, name: string, source: string) {
+  const fs = yield* FileSystem.FileSystem;
   const link = join(packageLinks(folder), name);
 
-  if (!lstatSync(link, { throwIfNoEntry: false })) return "selected since the last sync; run office sync";
+  if (!(yield* fs.lstat(link).pipe(Effect.as(true), Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false))))) return "selected since the last sync; run office sync";
 
-  try {
-    if (realpathSync(link) === realpathSync(source)) return undefined;
-  } catch { /* a dangling link or a missing folder is a wrong link too */ }
+  // A dangling link or a missing folder is a wrong link too.
+  if (yield* Effect.all([fs.realPath(link), fs.realPath(source)]).pipe(Effect.map(([a, b]) => a === b), Effect.orElseSucceed(() => false))) return undefined;
 
   return "the package set links it to a different folder; run office sync";
-}
+});

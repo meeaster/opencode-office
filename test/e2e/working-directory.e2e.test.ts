@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compile, runtime } from "../../src/build.ts";
+import { run } from "../support/effect.ts";
 
 // An end-to-end test spawns the compiled office many times; under a parallel run it gets 30s, not Bun's 5s.
 setDefaultTimeout(30_000);
@@ -58,7 +59,7 @@ test("the compiled office doesn't run the folder's preload", async () => {
   rmSync(ran, { force: true });
   const exe = join(root, "bin/office");
 
-  await compile(exe);
+  await run(compile(exe));
   const out = runIn(exe, ["--version"]);
 
   expect(out.exitCode).toBe(0);

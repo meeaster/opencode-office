@@ -31,7 +31,7 @@ import { toolFiles, toolPath, writeToolFile } from "../tool.ts";
 import { requireKnownLockKeys } from "../versions.ts";
 import { changeText, failure, isFailure, type Change } from "../lib/change.ts";
 import { excludePlumbing } from "../exclude-plumbing.ts";
-import { plain, plainPromise } from "../lib/plain.ts";
+import { plain } from "../lib/plain.ts";
 import { releaseMachine } from "./compose.ts";
 import { commandOffice, exitStatus, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
@@ -57,8 +57,8 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message.trim() : String(error);
 }
 
-// Plain Git code throws PluginCheckoutProblem and Node's errors, which plain() keeps as defects: a
-// clone's failure, whatever it is, is that clone's FAILED line, as it was.
+// Plain code (ownership's entries) throws Node's errors, which plain() keeps as defects: a clone's
+// failure, whatever it is, is that clone's FAILED line, as it was.
 const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
 
 const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -72,7 +72,7 @@ export const copyTemplate = Effect.fn("sync.copyTemplate")(function* (from: stri
   const fs = yield* FileSystem.FileSystem;
   const written: string[] = [];
 
-  for (const file of yield* plain(() => toolFiles(from))) {
+  for (const file of yield* toolFiles(from)) {
     const path = fill(file, values);
     const target = join(to, path);
 
@@ -81,7 +81,7 @@ export const copyTemplate = Effect.fn("sync.copyTemplate")(function* (from: stri
     // Decoded keeping a byte-order mark, as readFileSync's "utf8" did: the copy is the template's text.
     const text = utf8.decode(yield* fs.readFile(toolPath(`${from}/${file}`)).pipe(Effect.mapError(error => new OfficeError({ message: error.message }))));
 
-    yield* plain(() => writeToolFile(target, fill(text, values)));
+    yield* writeToolFile(target, fill(text, values));
     written.push(target);
   }
 
@@ -118,7 +118,7 @@ const claimPluginLink = Effect.fnUntraced(function* (office: Office, clone: Clon
     // A present, verified checkout is linked before fetching: a fetch that fails (offline, auth)
     // must not leave it unlinked, and OpenCode then keeps loading it. A first clone is linked after
     // publication instead (linkClone).
-    if (!(yield* plain(() => isClone(clone.dir))) || !(yield* verifiedCheckout(office, clone.dir, clone.url))) return { linked: false, notes: [] } satisfies LinkClaim;
+    if (!(yield* isClone(clone.dir)) || !(yield* verifiedCheckout(office, clone.dir, clone.url))) return { linked: false, notes: [] } satisfies LinkClaim;
 
     return { linked: true, notes: yield* linkPresent(office, clone) } satisfies LinkClaim;
   }
@@ -170,7 +170,7 @@ const syncPlugin = Effect.fnUntraced(function* (office: Office, clone: Clone, pr
 
   yield* requirePluginDestination(office);
 
-  if ((yield* plain(() => isClone(clone.dir))) !== present) return yield* new OfficeError({ message: "plugin checkout changed; retry sync" });
+  if ((yield* isClone(clone.dir)) !== present) return yield* new OfficeError({ message: "plugin checkout changed; retry sync" });
   const verify = () => requirePluginCheckout(office, clone.dir, clone.url);
 
   const result = yield* Effect.gen(function* () {
@@ -261,7 +261,7 @@ const syncClones = Effect.fnUntraced(function* (office: Office, scope: "referenc
         noted(index, claim.notes);
       }
 
-      const present = yield* plain(() => isClone(clone.dir));
+      const present = yield* isClone(clone.dir);
 
       (present ? updates : missing).push(Effect.gen(function* () {
         const part = stage.part(where, present ? "updating" : "cloning");
@@ -275,9 +275,8 @@ const syncClones = Effect.fnUntraced(function* (office: Office, scope: "referenc
             // One lease for the whole checkout, fetch included: a second refresh runs no Git on it.
             result = yield* Effect.scoped(Effect.gen(function* () {
               const lease = yield* checkoutLease(office.dir, clone.name);
-              const checkout = yield* plain(() => referenceGit(clone, lease.fd));
 
-              return yield* plainPromise(() => prepareReferenceRefresh(present, checkout)(options));
+              return yield* prepareReferenceRefresh(present, referenceGit(clone, lease.fd))(options);
             }));
           } else ({ result, notes } = yield* syncPlugin(office, clone, present, claim.linked));
           part.done(result);

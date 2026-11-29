@@ -91,11 +91,11 @@ export const definitionGate = Effect.fn("inventory.definitionGate")(function* (o
   const rejected = rejectedPackages(packages, boundUnavailable(office.dir)).filter(pkg => !skip.has(pkg.entry.name));
   const unchecked = new Set([...skip, ...rejected.map(pkg => pkg.entry.name)]);
 
-  const links = yield* plain(() => packages.flatMap(pkg => {
-    const problem = unchecked.has(pkg.entry.name) ? undefined : linkProblem(office.dir, pkg);
+  const links = (yield* Effect.forEach(packages, pkg => Effect.gen(function* () {
+    const problem = unchecked.has(pkg.entry.name) ? undefined : yield* linkProblem(office.dir, pkg);
 
     return problem ? [{ packages: [pkg.entry.name], message: problem }] : [];
-  }));
+  }))).flat();
 
   return [
     ...reserved,

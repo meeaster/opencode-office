@@ -66,7 +66,7 @@ test("distributed plugin registers its installed skill and discovers only articl
   expect(readFileSync(join(office, "knowledge/AGENTS.md"), "utf8")).toBe("# Existing local rules\n");
   expect((await runEffect(sync(loadOffice(office)))).map(String)).toEqual([unmanaged]);
 
-  const files = await builtinFiles("knowledge");
+  const files = await runEffect(builtinFiles("knowledge"));
 
   expect(files.has("skills/knowledge-base/scripts/kb.mjs")).toBe(true);
   expect([...files.keys()].some((path) => path.startsWith("test/"))).toBe(false);

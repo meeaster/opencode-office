@@ -13,9 +13,9 @@ import { describeRecord, embeddedPackage, fileHashes, localEdits, type PackageRe
 
 export { readRecord, sourceFile } from "./records.ts";
 
-function builtinRecordFor(hashes: PackageRecord["files"]): PackageRecord {
-  return { office: build().version, commit: buildCommit().sha, files: hashes };
-}
+const builtinRecordFor = Effect.fnUntraced(function* (hashes: PackageRecord["files"]) {
+  return { office: (yield* build()).version, commit: (yield* buildCommit()).sha, files: hashes } satisfies PackageRecord;
+});
 
 export function builtinSource(hashes: PackageRecord["files"]): string {
   return `built-in:${filesDigest(hashes)}`;
@@ -34,7 +34,7 @@ const installBuiltinFiles = Effect.fnUntraced(function* (entry: PackageEntry, di
   const fs = yield* FileSystem.FileSystem;
   const where = join(".office/packages", entry.name);
   const record = yield* plain(() => readRecord(dir));
-  const builtin = yield* plain(() => builtinRecordFor(hashes));
+  const builtin = yield* builtinRecordFor(hashes);
   // This executable's copy of the built-in packages, for messages.
   const thisCopy = describeRecord(builtin);
 
@@ -109,8 +109,7 @@ const fetchPackage = Effect.fnUntraced(function* (office: Office, entry: Package
     }
 
     const commit = yield* replaceFolder(dir, staging => Effect.gen(function* () {
-      // Git's failure is the line's reason, whatever it threw.
-      const copied = yield* Effect.try({ try: () => copyFromRepository({ ...source, ref: revision }, staging), catch: error => new OfficeError(error instanceof Error ? error.message : String(error)) });
+      const copied = yield* copyFromRepository({ ...source, ref: revision }, staging);
 
       if (!verifiedCommit(revision, copied)) return yield* refuse(`expected ${revision}, got ${copied}`);
 

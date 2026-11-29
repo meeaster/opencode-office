@@ -2,10 +2,13 @@
 // base compose file. `bun src/build.ts` writes target/office; with --install it also
 // installs it as ~/.local/bin/office. With --prerelease <id> the version becomes <version>-<id>,
 // as the release workflow builds it.
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, relative, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+
+import * as BunRuntime from "@effect/platform-bun/BunRuntime";
+import * as BunServices from "@effect/platform-bun/BunServices";
+import { Config, Console, Effect, FileSystem } from "effect";
 
 import manifest from "../package.json";
 import { assets, bundledPlugins, bundlePlugin, checkoutCommit, packageTests } from "./tool.ts";
@@ -21,51 +24,58 @@ const root = resolve(import.meta.dir, "..");
 export const runtime = { execArgv: ["--no-install"], autoloadBunfig: false, autoloadDotenv: false, autoloadPackageJson: true };
 
 /** Compiles the CLI from this checkout into `outfile`, stamped with `version` and the checkout's commit. */
-export async function compile(outfile: string, version = manifest.version): Promise<void> {
+export const compile = Effect.fn("build.compile")(function* (outfile: string, version = manifest.version) {
+  const fs = yield* FileSystem.FileSystem;
+
   // The built-in packages as offices hold them, staged to be embedded as `packages`: a bundled
   // plugin replaces its package's plugin/ sources with the one built index.js. Each build stages in
   // its own folder, so builds running at once (parallel test files) never share one.
-  mkdirSync(join(root, "target"), { recursive: true });
-  const stage = mkdtempSync(join(root, "target/stage-"));
-  const staged = join(stage, "packages");
+  yield* fs.makeDirectory(join(root, "target"), { recursive: true });
+  const staged = join(yield* fs.makeTempDirectoryScoped({ directory: join(root, "target"), prefix: "stage-" }), "packages");
 
-  try {
-    cpSync(join(root, "packages"), staged, { recursive: true, filter: (path) => !`${relative(join(root, "packages"), path).split(sep).slice(1).join("/")}/`.startsWith(packageTests) });
+  yield* fs.copy(join(root, "packages"), staged);
 
-    for (const name of bundledPlugins) {
-      rmSync(join(staged, name, "plugin"), { recursive: true });
-      mkdirSync(join(staged, name, "plugin"));
-      writeFileSync(join(staged, name, "plugin/index.js"), await bundlePlugin(name));
-    }
-
-    const result = await Bun.build({
-      entrypoints: [join(root, "src/cli.ts")],
-      // Keeps what a process imports only when it needs it, such as definitions' effect, out of every start.
-      splitting: true,
-      compile: { outfile, ...runtime, assets: [...assets.map((path) => join(root, path)), staged] },
-      define: { OFFICE_COMMIT: JSON.stringify(checkoutCommit()), OFFICE_VERSION: JSON.stringify(version) },
-    });
-
-    if (!result.success) throw new AggregateError(result.logs, "bun build failed");
-  } finally {
-    rmSync(stage, { recursive: true, force: true });
+  for (const { name, type } of yield* fs.readDirectoryEntries(staged)) {
+    if (type === "Directory") yield* fs.remove(join(staged, name, packageTests), { recursive: true, force: true });
   }
-}
+
+  for (const name of bundledPlugins) {
+    yield* fs.remove(join(staged, name, "plugin"), { recursive: true });
+    yield* fs.makeDirectory(join(staged, name, "plugin"));
+    yield* fs.writeFileString(join(staged, name, "plugin/index.js"), yield* bundlePlugin(name));
+  }
+
+  const commit = yield* checkoutCommit();
+
+  const result = yield* Effect.promise(() => Bun.build({
+    entrypoints: [join(root, "src/cli.ts")],
+    // Keeps what a process imports only when it needs it, such as definitions' effect, out of every start.
+    splitting: true,
+    compile: { outfile, ...runtime, assets: [...assets.map((path) => join(root, path)), staged] },
+    define: { OFFICE_COMMIT: JSON.stringify(commit), OFFICE_VERSION: JSON.stringify(version) },
+  }));
+
+  if (!result.success) return yield* Effect.die(new AggregateError(result.logs, "bun build failed"));
+}, Effect.scoped);
 
 if (import.meta.main) {
   const { values: flags } = parseArgs({ options: { install: { type: "boolean" }, prerelease: { type: "string" } } });
-  const outfile = join(root, "target/office");
 
-  await compile(outfile, flags.prerelease === undefined ? manifest.version : `${manifest.version}-${flags.prerelease}`);
-  console.log(`built ${outfile}`);
+  BunRuntime.runMain(Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const outfile = join(root, "target/office");
 
-  if (flags.install) {
-    // Copied beside the target and renamed over it, so a running `office` (or the symlink an
-    // older install left) is replaced in one step.
-    const installed = join(homedir(), ".local/bin/office");
+    yield* compile(outfile, flags.prerelease === undefined ? manifest.version : `${manifest.version}-${flags.prerelease}`);
+    yield* Console.log(`built ${outfile}`);
 
-    copyFileSync(outfile, `${installed}.new`);
-    renameSync(`${installed}.new`, installed);
-    console.log(`installed ${installed}`);
-  }
+    if (flags.install) {
+      // Copied beside the target and renamed over it, so a running `office` (or the symlink an
+      // older install left) is replaced in one step.
+      const installed = join(yield* Config.String("HOME").pipe(Config.withDefault(homedir())), ".local/bin/office");
+
+      yield* fs.copyFile(outfile, `${installed}.new`);
+      yield* fs.rename(`${installed}.new`, installed);
+      yield* Console.log(`installed ${installed}`);
+    }
+  }).pipe(Effect.provide(BunServices.layer)));
 }

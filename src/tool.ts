@@ -2,16 +2,16 @@
 // compose file), its version, and the command that runs it. In the compiled
 // executable the files are embedded assets under import.meta.dir (/$bunfs/root); run from a
 // checkout, they are the repository's.
-import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
-import { Config, Effect, FileSystem } from "effect";
+import { Config, Effect, FileSystem, Stream } from "effect";
+import type { PlatformError } from "effect/PlatformError";
+import { ChildProcess } from "effect/process";
 
 import manifest from "../package.json";
 import { sha256 } from "./lib/hash.ts";
-import { plain } from "./lib/plain.ts";
 import { OfficeError } from "./office.ts";
 
 /** The full commit `src/build.ts` compiled from, with "+uncommitted" for a tree with changes. Defined only in the executable. */
@@ -52,26 +52,32 @@ const pluginRuntime = ["effect", "effect/*", "@opencode/plugin", "@opencode/plug
  * supplies (`effect` and `@opencode/plugin`), so an office's copy needs no packages. The header
  * says where it comes from.
  */
-export async function bundlePlugin(name: string): Promise<string> {
+export const bundlePlugin = Effect.fn("tool.bundlePlugin")(function* (name: string) {
   // Bun names each bundled module in a comment, relative to the current folder; building from the
   // repository keeps the bundle the same wherever `office` runs, and free of the machine's paths.
-  const previous = process.cwd();
+  const result = yield* Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const previous = process.cwd();
 
-  process.chdir(root);
+      process.chdir(root);
 
-  const result = await Bun.build({
-    entrypoints: [toolPath(`packages/${name}/plugin/index.ts`)],
-    target: "bun",
-    external: pluginRuntime,
-    banner: `// The ${name} package's plugin, bundled by the office tool from its packages/${name}/plugin/. \`office sync\` restores this copy; change the tool's.`,
-  }).finally(() => process.chdir(previous));
+      return previous;
+    }),
+    () => Effect.promise(() => Bun.build({
+      entrypoints: [toolPath(`packages/${name}/plugin/index.ts`)],
+      target: "bun",
+      external: pluginRuntime,
+      banner: `// The ${name} package's plugin, bundled by the office tool from its packages/${name}/plugin/. \`office sync\` restores this copy; change the tool's.`,
+    })),
+    previous => Effect.sync(() => process.chdir(previous)),
+  );
 
   const [output] = result.outputs;
 
-  if (!result.success || output === undefined) throw new AggregateError(result.logs, `bundling the ${name} plugin failed`);
+  if (!result.success || output === undefined) return yield* Effect.die(new AggregateError(result.logs, `bundling the ${name} plugin failed`));
 
-  return output.text();
-}
+  return yield* Effect.promise(() => output.text());
+});
 
 /** The names of the built-in packages: every folder of the tool's `packages/`. */
 export function builtinPackages(): string[] {
@@ -83,70 +89,97 @@ export function builtinPackages(): string[] {
 /** A built-in package's tests, which stay in the tool: `pnpm test` runs them, and an office never does. */
 export const packageTests = "test/";
 
+// Decoded keeping a byte-order mark, as readFileSync's "utf8" did: the files are the tool's text.
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
+
 /**
  * The files of a built-in package as an office holds it, by path: the package without its tests,
  * with the tool's licence, and a bundled plugin as its one built `plugin/index.js`. The executable embeds them
  * that way (`src/build.ts`); run from a checkout, the plugin is bundled now.
  */
-export async function builtinFiles(name: string): Promise<Map<string, string>> {
+export const builtinFiles = Effect.fn("tool.builtinFiles")(function* (name: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const read = (path: string) => fs.readFile(toolPath(path)).pipe(Effect.map(bytes => utf8.decode(bytes)));
   const folder = `packages/${name}`;
   const bundled = !Bun.isStandaloneExecutable && bundledPlugins.includes(name);
   const files = new Map<string, string>();
 
-  for (const file of toolFiles(folder)) {
-    if (!file.startsWith(packageTests) && !(bundled && file.startsWith("plugin/"))) files.set(file, readFileSync(toolPath(`${folder}/${file}`), "utf8"));
+  for (const file of yield* toolFiles(folder)) {
+    if (!file.startsWith(packageTests) && !(bundled && file.startsWith("plugin/"))) files.set(file, yield* read(`${folder}/${file}`));
   }
 
-  if (bundled) files.set("plugin/index.js", await bundlePlugin(name));
+  if (bundled) files.set("plugin/index.js", yield* bundlePlugin(name));
 
-  files.set("LICENSE", readFileSync(toolPath("LICENSE"), "utf8"));
+  files.set("LICENSE", yield* read("LICENSE"));
 
   return new Map([...files].sort(([a], [b]) => a.localeCompare(b)));
-}
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /**
  * Writes a tool file to `target`. Embedded files lose their mode, so scripts are recognised by
  * name: every executable the tool ships is a `.sh` file.
  */
-export function writeToolFile(target: string, content: string): void {
-  mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, content, { mode: target.endsWith(".sh") ? 0o755 : 0o644 });
-}
+export const writeToolFile = Effect.fn("tool.writeToolFile")(function* (target: string, content: string) {
+  const fs = yield* FileSystem.FileSystem;
 
-/** Every file under a tool folder, as paths relative to it. */
-export function toolFiles(folder: string): string[] {
-  return readdirSync(toolPath(folder), { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => relative(toolPath(folder), join(entry.parentPath, entry.name)))
-    .sort();
-}
+  yield* fs.makeDirectory(dirname(target), { recursive: true });
+  yield* fs.writeFileString(target, content, { mode: target.endsWith(".sh") ? 0o755 : 0o644 });
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
+
+/** Every file under a tool folder, as paths relative to it, sorted. */
+export const toolFiles = Effect.fn("tool.toolFiles")(function* (folder: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const files: string[] = [];
+
+  const walk = (path: string): Effect.Effect<void, PlatformError> => Effect.gen(function* () {
+    for (const entry of yield* fs.readDirectoryEntries(toolPath(join(folder, path)))) {
+      if (entry.type === "Directory") yield* walk(join(path, entry.name));
+      else if (entry.type === "File") files.push(join(path, entry.name));
+    }
+  });
+
+  yield* walk("");
+
+  return files.sort();
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
+
+/** git's trimmed output in the checkout; a failure quotes its standard error, as execFileSync's did. */
+const checkoutGit = Effect.fnUntraced(function* (args: string[]) {
+  const [stdout, stderr, status] = yield* Effect.scoped(Effect.gen(function* () {
+    const child = yield* ChildProcess.make("git", args, { cwd: root, detached: false, stdin: "ignore" });
+
+    return yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr)), child.exitCode], { concurrency: "unbounded" });
+  }));
+
+  if (Number(status) !== 0) return yield* new OfficeError({ message: `Command failed: git ${args.join(" ")}\n${stderr}` });
+
+  return stdout.trim();
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** The full commit of the checkout, for a run from source; "+uncommitted" when the tree has changes. */
-export function checkoutCommit(): string {
-  const git = (args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-
-  return `${git(["rev-parse", "HEAD"])}${git(["status", "--porcelain"]) === "" ? "" : "+uncommitted"}`;
-}
+export const checkoutCommit = Effect.fn("tool.checkoutCommit")(function* () {
+  return `${yield* checkoutGit(["rev-parse", "HEAD"])}${(yield* checkoutGit(["status", "--porcelain"])) === "" ? "" : "+uncommitted"}`;
+});
 
 /** The full commit the tool was built from (run from a checkout, its HEAD), and whether the tree had changes. */
-export function buildCommit() {
-  const [sha = "", dirty] = (Bun.isStandaloneExecutable ? OFFICE_COMMIT : checkoutCommit()).split("+");
+export const buildCommit = Effect.fn("tool.buildCommit")(function* () {
+  const [sha = "", dirty] = (Bun.isStandaloneExecutable ? OFFICE_COMMIT : yield* checkoutCommit()).split("+");
 
   return { sha, dirty: dirty !== undefined };
-}
+});
 
 /** What an `office` was built from: its version, the commit's 12-character hash, and whether the tree had changes. */
 export type Build = { version: string; commit: string; dirty: boolean };
 
-export function build(): Build {
-  const { sha, dirty } = buildCommit();
+export const build = Effect.fn("tool.build")(function* () {
+  const { sha, dirty } = yield* buildCommit();
 
-  return { version: Bun.isStandaloneExecutable ? OFFICE_VERSION : manifest.version, commit: sha.slice(0, 12), dirty };
-}
+  return { version: Bun.isStandaloneExecutable ? OFFICE_VERSION : manifest.version, commit: sha.slice(0, 12), dirty } satisfies Build;
+});
 
 /** `office --version`: the version and the commit it was built from. */
 export const version = Effect.fn("tool.version")(function* () {
-  const { version: built, commit, dirty } = yield* plain(() => build());
+  const { version: built, commit, dirty } = yield* build();
 
   return `office ${built} (commit ${commit}${dirty ? ", built with uncommitted changes" : ""})`;
 });
@@ -180,7 +213,7 @@ export const unpackedCompose = Effect.fn("tool.unpackedCompose")(function* () {
   // Written beside the final folder and renamed, so an interrupted unpack is never used.
   const staging = `${dir}.${process.pid}`;
 
-  yield* plain(() => writeToolFile(join(staging, "compose.yaml"), text));
+  yield* writeToolFile(join(staging, "compose.yaml"), text);
   yield* fs.rename(staging, dir);
 
   return file;
