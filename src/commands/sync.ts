@@ -397,7 +397,7 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
   if (applied.selection !== undefined) {
     const selection = applied.selection;
 
-    reported.push(...yield* plainPromise(() => fullSyncStep(office, selection, stage, cloned.parts, verbose)));
+    reported.push(...yield* fullSyncStep(office, selection, stage, cloned.parts, verbose));
   } else stage.note("no package's full-sync work ran: this sync didn't apply the package set whole without a failure");
   changes.push(...yield* plain(() => claudeFiles(office.dir, true)));
 
@@ -420,7 +420,7 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
  */
 const syncPackages = Effect.fnUntraced(function* (office: Office, changes: { push: (...lines: Change[]) => void }, exclude = true) {
   yield* plain(() => requirePluginDestination(office));
-  const result = yield* plainPromise(() => publishPackages(office, exclude));
+  const result = yield* publishPackages(office, exclude);
 
   changes.push(...result.lines);
 

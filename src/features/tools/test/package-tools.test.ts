@@ -18,6 +18,7 @@ import { compareToolVersions } from "../versions.ts";
 import { definitionText, pluginDefinition, settingsSchema, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { projectionPath } from "../applied.ts";
 import { admitTools } from "../admission.ts";
+import { run } from "../../../../test/support/effect.ts";
 
 let dir: string;
 
@@ -46,7 +47,7 @@ const fragment = () => join(office, ".office/mise/demo.toml");
 async function loaded() {
   const config = loadOffice(office);
 
-  return { config, installed: (await gatherPackages(config, { machine: true })).packages };
+  return { config, installed: (await run(gatherPackages(config, { machine: true }))).packages };
 }
 
 /** What `office check` says of `name`'s tools. */
@@ -237,7 +238,7 @@ test("the built-ins require their shared tools, age with both executables, and B
   expect((await sync(loadOffice(office), { scope: "packages" })).join("\n")).toContain(`not selecting releases of tool aqua:aws/aws-cli, npm:agent-browser, core:bun yet: Socket Firewall at ${hostLayout("").sfw} isn't the copy office installed`);
 
   const config = loadOffice(office);
-  const demands = admitTools(config, (await gatherPackages(config, { machine: true })).packages).demands;
+  const demands = admitTools(config, (await run(gatherPackages(config, { machine: true }))).packages).demands;
 
   expect([...demands.values()].map(demand => [demand.name, demand.floor, demand.bin, demand.consumers.map(consumer => consumer.package)])).toEqual([
     ["aqua:aws/aws-cli", "2.40.4", ["aws"], ["aws-emulator"]],
@@ -252,7 +253,7 @@ test("the built-ins require their shared tools, age with both executables, and B
   // Browse off: browser's Bun was its only reason, so no consumer raises a Bun floor.
   write(join(office, "office.yaml"), "name: t\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\npackages: [{name: browser, settings: {browse: false}}]\n");
   await sync(loadOffice(office), { scope: "packages" });
-  expect(admitTools(loadOffice(office), (await gatherPackages(loadOffice(office), { machine: true })).packages).demands.has("core:bun")).toBe(false);
+  expect(admitTools(loadOffice(office), (await run(gatherPackages(loadOffice(office), { machine: true }))).packages).demands.has("core:bun")).toBe(false);
 });
 
 test("exclusive install roots are independent of task and readiness names", async () => {

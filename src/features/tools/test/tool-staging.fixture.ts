@@ -18,6 +18,7 @@ import type { LockedTool } from "../../../lock-schema.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { applyOfficeTools, definitionText, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { editLock } from "../../../versions.ts";
+import { run } from "../../../../test/support/effect.ts";
 
 export let dir: string;
 
@@ -150,7 +151,7 @@ export function fakeMise({ broken = {}, failing = [], foreign = false, wrong = [
 
 export async function apply(mise: ReturnType<typeof fakeMise>, upgrade = false) {
   const config = loadOffice(office);
-  const gathered = await gatherPackages(config, { machine: true });
+  const gathered = await run(gatherPackages(config, { machine: true }));
 
   expect(gathered.problems).toEqual([]);
 

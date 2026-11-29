@@ -10,6 +10,7 @@ import { machineReconciliation } from "../../src/features/machine/plan.ts";
 import { miseConfigVariable } from "../../src/features/mise-integration/machine-files.ts";
 import { loadOffice } from "../../src/office.ts";
 import { definitionText, sharedToolsLock, writePackage } from "./test-package.ts";
+import { run } from "./effect.ts";
 
 export function machineFixture({ scratchHome = false } = {}) {
   const fixture = { dir: "", office: "", confD: "" };
@@ -54,7 +55,7 @@ export function write(path: string, content: string): void {
 
 export async function reportMachine(at: string) {
   const config = loadOffice(at);
-  const gathered = await gatherPackages(config, { machine: true });
+  const gathered = await run(gatherPackages(config, { machine: true }));
 
   return machineReport(config, machineReconciliation, gathered.complete ? gathered : undefined);
 }

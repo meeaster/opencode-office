@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Effect, Exit, Option, Queue, Result, Schema, Stream } from "effect";
 import { type AppliedSettings, AppliedSettingsError, AppliedSettingsWatchError, appliedSettingsFile, canonicalJson, officeRootAt, officeRootOf, PackageFolderError, parseAppliedSnapshot, readAppliedSettings, readAppliedSettingsAs, readAppliedSnapshot, watchAppliedSettings, watchAppliedSettingsAs, watchPackageFolder } from "../../sdk/applied-settings.ts";
 import { publishAppliedSettings, writeAppliedSnapshot } from "../../src/applied-settings.ts";
-import { run, runExit } from "../support/effect.ts";
+import { run, runExit, failureOf } from "../support/effect.ts";
 
 let dir: string;
 
@@ -48,15 +48,15 @@ const next = <A>(queue: Queue.Queue<A>) => Queue.take(queue).pipe(Effect.timeout
 test("publishing writes sorted entries by rename, and only when the bytes change", async () => {
   const file = snapshot(dir);
 
-  expect(publishAppliedSettings({ dir }, [entry("zed", { a: 1 }), entry("alpha", {})])).toEqual([`wrote .office/runtime/settings.json`]);
+  expect(await run(publishAppliedSettings({ dir }, [entry("zed", { a: 1 }), entry("alpha", {})]))).toEqual([`wrote .office/runtime/settings.json`]);
   expect(Object.keys(JSON.parse(readFileSync(file, "utf8")).packages)).toEqual(["alpha", "zed"]);
   const inode = statSync(file).ino;
 
-  expect(publishAppliedSettings({ dir }, [entry("alpha", {}), entry("zed", { a: 1 })])).toEqual([]);
+  expect(await run(publishAppliedSettings({ dir }, [entry("alpha", {}), entry("zed", { a: 1 })]))).toEqual([]);
   expect(statSync(file).ino).toBe(inode);
   expect(await run(readAppliedSettings(dir, "zed"))).toEqual({ a: 1 });
   expect([...(await run(readAppliedSnapshot(dir))).keys()]).toEqual(["alpha", "zed"]);
-  publishAppliedSettings({ dir }, [entry("zed", { a: 2 })]);
+  await run(publishAppliedSettings({ dir }, [entry("zed", { a: 2 })]));
   expect(statSync(file).ino).not.toBe(inode);
 });
 
@@ -119,7 +119,7 @@ test("a package's settings read with its own schema are typed, with the schema's
     name: Schema.String,
   });
 
-  writeAppliedSnapshot(dir, { demo: { port: 1, name: "n", unused: true }, other: { port: "x" } });
+  await run(writeAppliedSnapshot(dir, { demo: { port: 1, name: "n", unused: true }, other: { port: "x" } }));
   const settings: { readonly port: number; readonly host: string; readonly name: string } = await run(readAppliedSettingsAs(dir, "demo", Settings));
 
   expect(settings).toEqual({ port: 1, host: "localhost", name: "n" });
@@ -131,7 +131,7 @@ test("a package's settings read with its own schema are typed, with the schema's
   expect(await failure(readAppliedSettingsAs(dir, "absent", Settings))).toMatchObject({ problem: "missing-package" });
 });
 
-test("settings compare by value, and the same values always give the same bytes", () => {
+test("settings compare by value, and the same values always give the same bytes", async () => {
   const file = snapshot(dir);
 
   expect(canonicalJson({ b: { y: [2, 1], x: -0 }, a: 1.0 })).toBe(canonicalJson({ a: 1, b: { x: 0, y: [2, 1] } }));
@@ -140,12 +140,12 @@ test("settings compare by value, and the same values always give the same bytes"
 
   const input = { demo: { nested: { z: 1, a: [{ d: 1, c: 2 }] } } };
 
-  writeAppliedSnapshot(dir, input);
+  await run(writeAppliedSnapshot(dir, input));
   const bytes = readFileSync(file, "utf8");
 
   // The input isn't reordered, and the reordered input writes nothing.
   expect(Object.keys(input.demo.nested)).toEqual(["z", "a"]);
-  expect(writeAppliedSnapshot(dir, { demo: { nested: { a: [{ c: 2, d: 1 }], z: 1 } } })).toBe(false);
+  expect(await run(writeAppliedSnapshot(dir, { demo: { nested: { a: [{ c: 2, d: 1 }], z: 1 } } }))).toBe(false);
   expect(readFileSync(file, "utf8")).toBe(bytes);
   expect(bytes.indexOf('"a"')).toBeLessThan(bytes.indexOf('"z"'));
 });
@@ -154,13 +154,13 @@ test("a snapshot reached through a link is neither read nor written, whichever o
   const [a, b] = [join(dir, "a"), join(dir, "b")];
 
   for (const office of [a, b]) mkdirSync(office);
-  writeAppliedSnapshot(b, { demo: { from: "b" } });
+  await run(writeAppliedSnapshot(b, { demo: { from: "b" } }));
   const before = readFileSync(snapshot(b), "utf8");
 
   const refused = async (office: string, through: string, what: string) => {
     expect(await failure(readAppliedSettings(office, "demo"))).toMatchObject({ problem: "redirected-snapshot", path: snapshot(office), message: `${through} is a link or not a ${what}, so the office's applied settings aren't read or written through it; move it aside and run office sync` });
     expect(await failure(appliedSettingsFile(office))).toMatchObject({ problem: "redirected-snapshot" });
-    expect(() => writeAppliedSnapshot(office, { demo: { from: office } })).toThrow(/is a link/);
+    expect(await failureOf(writeAppliedSnapshot(office, { demo: { from: office } }))).toMatchObject({ _tag: "OfficeError", message: expect.stringMatching(/is a link/) });
     expect(readFileSync(snapshot(b), "utf8")).toBe(before);
   };
 
@@ -178,13 +178,13 @@ test("a snapshot reached through a link is neither read nor written, whichever o
 
   // And the other way: B led into A.
   rmSync(join(a, ".office"), { recursive: true });
-  writeAppliedSnapshot(a, { demo: { from: "a" } });
+  await run(writeAppliedSnapshot(a, { demo: { from: "a" } }));
   const aBytes = readFileSync(snapshot(a), "utf8");
 
   rmSync(join(b, ".office/runtime"), { recursive: true });
   symlinkSync(join(a, ".office/runtime"), join(b, ".office/runtime"), "dir");
   expect(await failure(readAppliedSettings(b, "demo"))).toMatchObject({ problem: "redirected-snapshot" });
-  expect(() => writeAppliedSnapshot(b, { demo: { from: "b" } })).toThrow(/is a link/);
+  expect(await failureOf(writeAppliedSnapshot(b, { demo: { from: "b" } }))).toMatchObject({ _tag: "OfficeError", message: expect.stringMatching(/is a link/) });
   expect(readFileSync(snapshot(a), "utf8")).toBe(aBytes);
 });
 
@@ -227,7 +227,7 @@ const settingsOf = (result: Result.Result<AppliedSettings, AppliedSettingsError>
 test("a watch starts with its package's settings, then emits each change once across replacement by rename, and nothing for another package's or the same values", async () => {
   const runtime = join(dir, ".office/runtime");
 
-  publishAppliedSettings({ dir }, [entry("demo", { port: 1, nested: { a: 1, b: 2 } }), entry("other", { x: 1 })]);
+  await run(publishAppliedSettings({ dir }, [entry("demo", { port: 1, nested: { a: 1, b: 2 } }), entry("other", { x: 1 })]));
 
   await run(Effect.scoped(Effect.gen(function* () {
     const seen = yield* watching(dir, "demo");
@@ -237,14 +237,14 @@ test("a watch starts with its package's settings, then emits each change once ac
 
     // Another package's change, the same values in another key order, an unrelated file. Had any
     // of them emitted, its element would come before the next change's.
-    publishAppliedSettings({ dir }, [entry("demo", { nested: { b: 2, a: 1 }, port: 1 }), entry("other", { x: 2 })]);
+    yield* publishAppliedSettings({ dir }, [entry("demo", { nested: { b: 2, a: 1 }, port: 1 }), entry("other", { x: 2 })]);
     writeFileSync(join(runtime, "settings.json.new"), "{}");
     renameSync(join(runtime, "settings.json"), join(runtime, "settings.json.old"));
     writeFileSync(join(runtime, "settings.json"), `{"packages": {"other": {"x": 2}, "demo": {"nested": {"b": 2, "a": 1}, "port": 1}}}`);
-    publishAppliedSettings({ dir }, [entry("demo", { port: 2 }), entry("other", { x: 2 })]);
+    yield* publishAppliedSettings({ dir }, [entry("demo", { port: 2 }), entry("other", { x: 2 })]);
     expect(settingsOf(yield* next(seen))).toEqual({ port: 2 });
 
-    publishAppliedSettings({ dir }, [entry("demo", { port: 3 }), entry("other", { x: 3 })]);
+    yield* publishAppliedSettings({ dir }, [entry("demo", { port: 3 }), entry("other", { x: 3 })]);
     expect(settingsOf(yield* next(seen))).toEqual({ port: 3 });
   })));
 
@@ -253,7 +253,7 @@ test("a watch starts with its package's settings, then emits each change once ac
 });
 
 test("a failed read is an element that keeps the watch and its last settings, so an entry back unchanged emits nothing", async () => {
-  publishAppliedSettings({ dir }, [entry("demo", { port: 1 }), entry("other", {})]);
+  await run(publishAppliedSettings({ dir }, [entry("demo", { port: 1 }), entry("other", {})]));
 
   await run(Effect.scoped(Effect.gen(function* () {
     const seen = yield* watching(dir, "demo");
@@ -261,10 +261,10 @@ test("a failed read is an element that keeps the watch and its last settings, so
     expect(settingsOf(yield* next(seen))).toEqual({ port: 1 });
 
     // Withdrawn, then back with the last values, then changed: failures, then only the change.
-    publishAppliedSettings({ dir }, [entry("other", {})]);
+    yield* publishAppliedSettings({ dir }, [entry("other", {})]);
     expect(settingsOf(yield* next(seen))).toBe("missing-package");
-    publishAppliedSettings({ dir }, [entry("demo", { port: 1 }), entry("other", {})]);
-    publishAppliedSettings({ dir }, [entry("demo", { port: 2 }), entry("other", {})]);
+    yield* publishAppliedSettings({ dir }, [entry("demo", { port: 1 }), entry("other", {})]);
+    yield* publishAppliedSettings({ dir }, [entry("demo", { port: 2 }), entry("other", {})]);
     let element = yield* next(seen);
 
     while (Result.isFailure(element)) {
@@ -288,9 +288,9 @@ test("a watch that starts before its package is applied starts with the failure,
 
     expect(unapplied).toBeInstanceOf(AppliedSettingsError);
     expect(unapplied).toMatchObject({ problem: "missing-snapshot" });
-    publishAppliedSettings({ dir }, [entry("other", {})]);
+    yield* publishAppliedSettings({ dir }, [entry("other", {})]);
     expect(settingsOf(yield* next(seen))).toBe("missing-package");
-    publishAppliedSettings({ dir }, [entry("demo", { port: 3 }), entry("other", {})]);
+    yield* publishAppliedSettings({ dir }, [entry("demo", { port: 3 }), entry("other", {})]);
     let element = yield* next(seen);
 
     while (Result.isFailure(element)) element = yield* next(seen);
@@ -313,7 +313,7 @@ test("a watch ends with a failure when its folder can't be watched or is reached
   // Refused before watching: it would report the other office's syncs.
   const [a, b] = [join(dir, "a"), join(dir, "b")];
 
-  writeAppliedSnapshot(b, { demo: { from: "b" } });
+  await run(writeAppliedSnapshot(b, { demo: { from: "b" } }));
   mkdirSync(join(a, ".office"), { recursive: true });
   symlinkSync(join(b, ".office/runtime"), join(a, ".office/runtime"), "dir");
   const redirected = await failure(Stream.runDrain(watchAppliedSettings(a, "demo")));
@@ -326,7 +326,7 @@ test("a watch ends with a failure when its folder can't be watched or is reached
 const Port = Schema.Struct({ port: Schema.Number });
 
 test("a typed watch decodes each element with the package's schema; a mismatch is an element that keeps the watch, compared before decoding", async () => {
-  publishAppliedSettings({ dir }, [entry("demo", { port: 1, unused: true }), entry("other", {})]);
+  await run(publishAppliedSettings({ dir }, [entry("demo", { port: 1, unused: true }), entry("other", {})]));
 
   await run(Effect.scoped(Effect.gen(function* () {
     const seen = yield* Queue.unbounded<Result.Result<{ readonly port: number }, AppliedSettingsError | Schema.SchemaError>>();
@@ -336,22 +336,22 @@ test("a typed watch decodes each element with the package's schema; a mismatch i
 
     // Undecodable, then the same undecodable entry again (nothing), then decodable again: the
     // mismatch is decoded with every issue, and the entry back at the last good values is a change from it.
-    publishAppliedSettings({ dir }, [entry("demo", { port: "x" }), entry("other", {})]);
+    yield* publishAppliedSettings({ dir }, [entry("demo", { port: "x" }), entry("other", {})]);
     const mismatch = yield* next(seen);
 
     expect(Result.isFailure(mismatch) && mismatch.failure._tag).toBe("SchemaError");
     expect(Result.isFailure(mismatch) && mismatch.failure.message).toBe(`Expected number\n  at ["port"]`);
-    publishAppliedSettings({ dir }, [entry("demo", { port: "x" }), entry("other", { x: 1 })]);
-    publishAppliedSettings({ dir }, [entry("demo", { port: 1, unused: true }), entry("other", { x: 1 })]);
+    yield* publishAppliedSettings({ dir }, [entry("demo", { port: "x" }), entry("other", { x: 1 })]);
+    yield* publishAppliedSettings({ dir }, [entry("demo", { port: 1, unused: true }), entry("other", { x: 1 })]);
     expect(yield* next(seen)).toEqual(Result.succeed({ port: 1 }));
 
     // A failed read is an element too, and the watch goes on.
-    publishAppliedSettings({ dir }, [entry("other", {})]);
+    yield* publishAppliedSettings({ dir }, [entry("other", {})]);
     const withdrawn = yield* next(seen);
 
     expect(Result.isFailure(withdrawn) && withdrawn.failure).toBeInstanceOf(AppliedSettingsError);
     expect(Result.isFailure(withdrawn) && withdrawn.failure).toMatchObject({ problem: "missing-package" });
-    publishAppliedSettings({ dir }, [entry("demo", { port: 2 }), entry("other", {})]);
+    yield* publishAppliedSettings({ dir }, [entry("demo", { port: 2 }), entry("other", {})]);
     let element = yield* next(seen);
 
     while (Result.isFailure(element)) element = yield* next(seen);

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { host, machineFixture, makeOffice, write } from "../../../../test/support/machine.fixture.ts";
 import { fakeManager } from "../../../../test/support/user-units.fixture.ts";
 import { down } from "../../../commands/compose.ts";
-import { runExit } from "../../../../test/support/effect.ts";
+import { runExit, run } from "../../../../test/support/effect.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { changeText } from "../../../lib/change.ts";
 import { loadOffice } from "../../../office.ts";
@@ -52,7 +52,7 @@ test("the managed server unit goes through the unit writer: consent and a record
   expect(() => place(plan)).toThrow("requires consent");
   grantConsent(config, "");
   expect(() => place(plan)).toThrow("recorded environment file");
-  syncMachine(config, machineReconciliation, await gatherPackages(config, { machine: true }));
+  syncMachine(config, machineReconciliation, await run(gatherPackages(config, { machine: true })));
   write(plan.path, "# somebody else's unit\n");
   expect(() => place(plan)).toThrow(`${plan.path} exists and office didn't write it`);
   unlinkSync(plan.path);
@@ -71,7 +71,7 @@ test("the managed server unit goes through the unit writer: consent and a record
   expect(fake.calls).toEqual([]);
   expect(readFileSync(plan.path, "utf8")).toBe(plan.text);
 
-  expect(syncMachine(config, machineReconciliation, await gatherPackages(config, { machine: true }))).toEqual([]);
+  expect(syncMachine(config, machineReconciliation, await run(gatherPackages(config, { machine: true })))).toEqual([]);
   expect(matchesServerUnit(config, plan)).toBe("current");
 
   // A changed definition waits while the unit runs, and --upgrade writes and reloads it; restarting is startServer's.
@@ -113,7 +113,7 @@ test("down stops managed OpenCode and removes its wanted marker even when it ref
   const path = process.env.PATH;
 
   grantConsent(config, "");
-  syncMachine(config, machineReconciliation, await gatherPackages(config, { machine: true }));
+  syncMachine(config, machineReconciliation, await run(gatherPackages(config, { machine: true })));
   writeServerUnit(config, plan, { upgrade: false, manager: fakeManager().manager });
   write(marker, "");
   write(join(config.state, "systemd", `${native}.json`), JSON.stringify({ owner: "demo", sha256: createHash("sha256").update("[Service]\nExecStart=/bin/true\n").digest("hex") }));

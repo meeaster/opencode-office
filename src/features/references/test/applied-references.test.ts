@@ -10,6 +10,7 @@ import { sources } from "../../../github.ts";
 import { officeInstructions } from "../../../../packages/office/plugin/instructions.ts";
 import { loadOffice } from "../../../office.ts";
 import { definitionText, writePackage } from "../../../../test/support/test-package.ts";
+import { run } from "../../../../test/support/effect.ts";
 
 let dir: string;
 
@@ -84,7 +85,7 @@ test("sync records office.yaml's references, then the packages' in the order the
   const order = ["own", "zulu-docs", "alpha-docs"];
   const read = appliedReferences(office, loadOffice(office));
   expect(read.ok ? read.value.map(entry => [entry.name, entry.owner]) : read.errors).toEqual([["own", "office.yaml"], ["zulu-docs", "zulu"], ["alpha-docs", "alpha"]]);
-  expect((await gatherPackages(loadOffice(office))).references.map(entry => entry.name)).toEqual(order);
+  expect((await run(gatherPackages(loadOffice(office)))).references.map(entry => entry.name)).toEqual(order);
 });
 
 test("before the first sync, the guidance and the GitHub planner's sources take office.yaml's own references", async () => {

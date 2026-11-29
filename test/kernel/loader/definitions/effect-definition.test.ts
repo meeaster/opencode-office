@@ -15,6 +15,7 @@ import { requiredPackages } from "../../../../src/loader/sources/selection.ts";
 import { loadOffice, OfficeError } from "../../../../src/office.ts";
 import { recordRequiredBuiltins } from "../../../support/test-builtin-record.ts";
 import { definitionText, effectDefinitionText } from "../../../support/test-package.ts";
+import { run, failureOf } from "../../../support/effect.ts";
 
 let dir: string;
 
@@ -261,8 +262,8 @@ test("a command's result and run are Effects: a typed failure, or any failure wi
   }`));
   select({ notes: "{label: first}" });
 
-  await expect(dispatchCommand({ dir }, ["notes", "list"])).rejects.toThrow(new OfficeError("no sources; add one to office.yaml"));
-  await expect(dispatchCommand({ dir }, ["notes", "plain"])).rejects.toThrow(new OfficeError("plain failure"));
+  expect(await failureOf(dispatchCommand({ dir }, ["notes", "list"]))).toMatchObject({ _tag: "OfficeError", message: "no sources; add one to office.yaml" });
+  expect(await failureOf(dispatchCommand({ dir }, ["notes", "plain"]))).toMatchObject({ _tag: "OfficeError", message: "plain failure" });
 
   const printed: string[] = [];
   const log = console.log;
@@ -270,7 +271,7 @@ test("a command's result and run are Effects: a typed failure, or any failure wi
   console.log = (...parts: string[]) => printed.push(parts.join(" "));
 
   try {
-    expect(await dispatchCommand({ dir }, ["notes", "relabel", "second"])).toEqual({ found: true });
+    expect(await run(dispatchCommand({ dir }, ["notes", "relabel", "second"]))).toEqual({ found: true });
   } finally {
     console.log = log;
   }

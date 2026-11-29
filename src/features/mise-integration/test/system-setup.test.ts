@@ -74,7 +74,7 @@ async function prepare(consent = true) {
 
   const loaded = loadOffice(office);
 
-  return { loaded, installed: (await gatherPackages(loaded, { machine: true })).packages };
+  return { loaded, installed: (await runEffect(gatherPackages(loaded, { machine: true }))).packages };
 }
 
 const plan = (actions: Record<string, string>) =>

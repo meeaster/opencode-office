@@ -15,6 +15,7 @@ import { hostEnvironment, sourcedBy, sourceLine } from "../host-env.ts";
 import { envFilePath } from "../paths.ts";
 import { grantConsent } from "../record.ts";
 import { configureStartup } from "../shell-startup.ts";
+import { run } from "../../../../test/support/effect.ts";
 
 const fixture = machineFixture({ scratchHome: true });
 
@@ -97,7 +98,7 @@ test("a required package can contribute a host PATH entry without a settings ent
   const office = loadOffice(dir);
   await sync(office);
 
-  const { packages } = await gatherPackages(office);
+  const { packages } = await run(gatherPackages(office));
   const tools = packages.find(item => item.entry.name === "tools");
 
   if (!tools) throw new Error("required tools package did not load");

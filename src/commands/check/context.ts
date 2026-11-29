@@ -37,7 +37,7 @@ export const context = Effect.fn("check.context")(function* (office: Office, gat
     claims: gathered.complete ? gathered : undefined,
     references: gathered.complete ? gathered.references : office.references,
     // Read once, for every report about what sessions get; check never writes it.
-    applied: yield* plain(() => appliedState(office)),
+    applied: yield* appliedState(office),
   } satisfies Context;
 });
 

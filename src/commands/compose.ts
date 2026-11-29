@@ -359,7 +359,7 @@ const sharedToolsOutcome = Effect.fnUntraced(function* ({ ok, lines }: { ok: boo
  * a finishing reader already made; standalone, `up` gathers itself. Packages' `up` functions run last.
  */
 export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade = false, gathered }: { upgrade?: boolean; gathered?: Gathered } = {}) {
-  const packages = gathered ?? (yield* plainPromise(() => gatherPackages(office)));
+  const packages = gathered ?? (yield* gatherPackages(office));
 
   if (!packages.complete) return yield* new OfficeError({ message: `packages didn't load, so nothing was started: ${problemLines(packages.problems).join("; ") || `not loaded: ${[...packages.unread].join(", ")}`}; fix them and run office sync, then office up` });
   const inventory = packages.inventory;

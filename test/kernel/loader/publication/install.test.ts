@@ -2,8 +2,10 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { openCheckoutLease, publicationLease } from "../../../../src/checkout-lease.ts";
 import { installPackages } from "../../../../src/loader/publication/install.ts";
-import { defaultPins, editLock, readLock, readLockSection, readLockText, writeLock } from "../../../../src/versions.ts";
+import { defaultPins, editLock, publicationBusy, readLock, readLockSection, readLockText, writeLock } from "../../../../src/versions.ts";
+import { failureOf, run } from "../../../support/effect.ts";
 
 let dir: string;
 const original = "name: test\n";
@@ -28,7 +30,7 @@ function stage() {
   return { dir, folder, original, lock: readLockText(dir) };
 }
 
-test("install replaces package folders and merges only the packages lock section", () => {
+test("install replaces package folders and merges only the packages lock section", async () => {
   const installed = join(dir, ".office/packages");
   mkdirSync(join(installed, "notes"), { recursive: true });
   mkdirSync(join(installed, "retired"), { recursive: true });
@@ -40,7 +42,7 @@ test("install replaces package folders and merges only the packages lock section
 
   writeLock(dir, defaultPins);
   editLock(dir, lock => { lock.tools.set("core:node", { version: "26.13.1" }); });
-  installPackages(candidate, updated, packages, tools => new Map([...tools, ["core:bun", { version: "1.4.5" }]]));
+  await run(installPackages(candidate, updated, packages, tools => new Map([...tools, ["core:bun", { version: "1.4.5" }]])));
 
   expect(readFileSync(join(installed, "notes/edition"), "utf8")).toBe("incoming");
   expect(existsSync(join(installed, "retired"))).toBe(false);
@@ -54,31 +56,49 @@ test("install replaces package folders and merges only the packages lock section
   expect(readFileSync(join(dir, "office.yaml"), "utf8")).toBe(updated);
 });
 
-test("install refuses independently changed config and lock entries, before moving any folders", () => {
+test("install refuses independently changed config and lock entries, before moving any folders", async () => {
   const candidate = stage();
   const installed = join(dir, ".office/packages");
 
   writeFileSync(join(dir, "office.yaml"), updated);
-  expect(() => installPackages(candidate, original, packages)).toThrow("package publication superseded");
+  expect(await failureOf(installPackages(candidate, original, packages))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("package publication superseded") });
   expect(existsSync(installed)).toBe(false);
 
   writeFileSync(join(dir, "office.yaml"), original);
   editLock(dir, lock => { lock.packages = packages; });
-  expect(() => installPackages(candidate, updated, new Map())).toThrow("package publication superseded");
+  expect(await failureOf(installPackages(candidate, updated, new Map()))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("package publication superseded") });
   expect(existsSync(installed)).toBe(false);
   expect(readLockSection(dir, "packages")).toEqual(packages);
 });
 
-test("install checks destination types and unknown lock keys before moving any folders", () => {
+test("install checks destination types and unknown lock keys before moving any folders", async () => {
   const candidate = stage();
   const installed = join(dir, ".office/packages");
 
   symlinkSync(candidate.folder, installed);
-  expect(() => installPackages(candidate, updated, packages)).toThrow(`cannot use ${installed}: expected a real folder`);
+  expect(await failureOf(installPackages(candidate, updated, packages))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining(`cannot use ${installed}: expected a real folder`) });
   rmSync(installed);
 
   writeFileSync(join(dir, "office.lock"), "extra: true\n");
-  expect(() => installPackages(candidate, updated, packages)).toThrow("office.lock has a top-level key office doesn't know: extra");
+  expect(await failureOf(installPackages(candidate, updated, packages))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("office.lock has a top-level key office doesn't know: extra") });
   expect(existsSync(installed)).toBe(false);
   expect(readFileSync(join(dir, "office.yaml"), "utf8")).toBe(original);
+});
+
+test("install holds the publication lease only while it runs, refused or not", async () => {
+  const candidate = stage();
+
+  {
+    using held = openCheckoutLease(dir, publicationLease);
+
+    held.acquire(publicationBusy);
+    expect(await failureOf(installPackages(candidate, updated, packages))).toMatchObject({ _tag: "OfficeError", message: `${publicationBusy} (the filesystem must support flock)` });
+  }
+
+  writeFileSync(join(dir, "office.yaml"), updated);
+  expect(await failureOf(installPackages(candidate, original, packages))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("package publication superseded") });
+
+  using after = openCheckoutLease(dir, publicationLease);
+
+  expect(() => after.acquire(publicationBusy)).not.toThrow();
 });

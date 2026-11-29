@@ -43,7 +43,7 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
   };
 
   stage?.detail("office folders and packages");
-  const run = yield* context(office, gathered ?? (yield* plainPromise(() => gatherPackages(office, { machine: true }))));
+  const run = yield* context(office, gathered ?? (yield* gatherPackages(office, { machine: true })));
   const problems = yield* drift(office, run);
 
   report(problems.length === 0, "office.yaml and folders", problems.length === 0 ? "in sync" : `${problems.length} problems`);

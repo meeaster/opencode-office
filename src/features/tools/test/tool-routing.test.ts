@@ -22,7 +22,7 @@ import { machineRecordPath } from "../../machine/paths.ts";
 import { loadOffice } from "../../../office.ts";
 import { toolPath } from "../../../tool.ts";
 import { gatherPackages } from "../../../gather.ts";
-import { failureOf } from "../../../../test/support/effect.ts";
+import { failureOf, run as runEffect } from "../../../../test/support/effect.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { applyOfficeTools, definitionText, isOfficeTool, officePlan, officeRegistry, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { defaultPins, lockSections, readLockText } from "../../../versions.ts";
@@ -214,7 +214,7 @@ test("with Socket Firewall turned off in office.yaml, sync leaves a new tool uns
 
   expect(job.exitCode).not.toBe(0);
   expect(`${job.stdout}${job.stderr}`).toContain(`the packages' shared tools aren't bumped: ${off}`);
-  const gathered = await gatherPackages(loadOffice(office), { machine: true });
+  const gathered = await runEffect(gatherPackages(loadOffice(office), { machine: true }));
   const up = await reconcileTools(loadOffice(office), gathered, { upgrade: false });
 
   expect(up).toEqual({ ok: false, lines: [`FAILED ${off}; no shared tool was selected, installed or switched`] });
@@ -263,7 +263,7 @@ test("the CLI's lookups, the environment file and native tasks take the applied 
   expect(readdirSync(globalConfD()).some(name => readFileSync(join(globalConfD(), name), "utf8").includes('bun = "'))).toBe(false);
 
   // The environment file and the package's task put the applied tools before mise's shims.
-  const { environment } = hostEnvironment(config, (await gatherPackages(config)).packages);
+  const { environment } = hostEnvironment(config, (await runEffect(gatherPackages(config))).packages);
 
   expect(environment.path.indexOf(projection)).toBeLessThan(environment.path.findIndex(entry => entry.endsWith("/shims")));
   expect(readFileSync(join(office, ".office/mise/beta.toml"), "utf8")).toContain(`run = "PATH='${projection}':\\"$PATH\\" bash \\"$OFFICE_ROOT/packages/beta/audit.sh\\""`);

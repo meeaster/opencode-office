@@ -13,6 +13,7 @@ import { effectPluginContext, officePlugin, replacePackage, skillEditor, startPl
 import { composeProblems, spawnsLabel } from "../../../src/features/compose/services.ts";
 import { EffectSettings, parseManifest, settingProperties, settingVariable } from "../../../src/loader/sources/manifest-schema.ts";
 import definition from "../office.ts";
+import { run } from "../../../test/support/effect.ts";
 
 const packageDir = join(import.meta.dir, "..");
 const scratch = mkdtempSync(join(tmpdir(), "aws-emulator-"));
@@ -138,8 +139,8 @@ test("the skill reloads when sync applies new settings for the package, not for 
   try {
     // As sync publishes: a whole new file renamed over the old one. Had another package's change
     // or the same values reloaded, that reload would come first, with the old port.
-    writeAppliedSnapshot(office, { "aws-emulator": settings, design: { port: 41442 } });
-    writeAppliedSnapshot(office, { "aws-emulator": { ...settings, port: 4600 }, design: { port: 41442 } });
+    await run(writeAppliedSnapshot(office, { "aws-emulator": settings, design: { port: 41442 } }));
+    await run(writeAppliedSnapshot(office, { "aws-emulator": { ...settings, port: 4600 }, design: { port: 41442 } }));
     expect(await session.reloaded()).toContain("- Endpoint: http://localhost.floci.io:4600\n");
     expect(session.pending()).toBe(0);
   } finally {
@@ -155,7 +156,7 @@ test("a plugin linked before its settings are applied registers the skill once a
   try {
     expect(session.skill()).toBeUndefined();
 
-    writeAppliedSnapshot(office, { "aws-emulator": { port: 4600, ui_port: 4500, storage: "memory" }, office: {} });
+    await run(writeAppliedSnapshot(office, { "aws-emulator": { port: 4600, ui_port: 4500, storage: "memory" }, office: {} }));
     expect(await session.reloaded()).toContain("- Endpoint: http://localhost.floci.io:4600\n");
 
     // Only the skill's text changes, as in a new release of the package.

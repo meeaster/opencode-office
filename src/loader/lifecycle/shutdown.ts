@@ -6,7 +6,10 @@
 // gets its settings, checked against its own schema, and the host helpers. No `setup` runs, so
 // there are no registries. Every package left out is named, and the reader exits 1; the kernel's
 // own shutdown runs in the process that started this one, whatever happens here.
+import { Effect } from "effect";
+
 import { officeInfo, packageHost, packageLines } from "../../lifecycle-inputs.ts";
+import { plain, plainPromise } from "../../lib/plain.ts";
 import type { Office } from "../../office.ts";
 import { definitionGate, installedDefinition } from "../definitions/inventory.ts";
 import { schemaSettings } from "../definitions/settings.ts";
@@ -19,17 +22,17 @@ import { say } from "../../report/index.ts";
  * Each package's import edges, for those whose package.json reads: its optional providers office.yaml
  * `selected` included, even one resolution left out for an ownership conflict.
  */
-function dependencies(packages: ResolvedPackage[], selected: ReadonlySet<string>): Map<string, string[]> {
+const dependencies = Effect.fnUntraced(function* (packages: ResolvedPackage[], selected: ReadonlySet<string>) {
   const declared = new Map<string, string[]>();
 
   for (const item of packages) {
-    const json = readPackageJson(item.dir, item.entry.name, item.kind);
+    const json = yield* plain(() => readPackageJson(item.dir, item.entry.name, item.kind));
 
     if (json.ok) declared.set(item.entry.name, importEdges(json.value, selected));
   }
 
   return declared;
-}
+});
 
 /** Adds to `left` every package that depends on one in it, at any depth, with why. */
 function dependents(left: Map<string, string>, declared: ReadonlyMap<string, readonly string[]>): void {
@@ -71,19 +74,19 @@ function loadingOrder(packages: ResolvedPackage[], declared: ReadonlyMap<string,
 }
 
 /**
- * Runs each loadable package's `down`; returns whether every package took part: false when any was
- * left out or its `down` threw or returned something other than lines.
+ * Runs each loadable package's `down`; succeeds with whether every package took part: false when
+ * any was left out or its `down` failed or returned something other than lines.
  */
-export async function shutdownPackages(office: Office): Promise<boolean> {
-  const resolved = resolvePackages(office, undefined, true);
+export const shutdownPackages = Effect.fn("shutdown.shutdownPackages")(function* (office: Office) {
+  const resolved = yield* plain(() => resolvePackages(office, undefined, true));
   const left = new Map<string, string>();
   const leave = (name: string, why: string) => left.set(name, left.has(name) ? `${left.get(name)}; ${why}` : why);
 
-  for (const problem of [...resolved.problems, ...definitionGate(office, resolved.packages)]) {
+  for (const problem of [...resolved.problems, ...yield* plain(() => definitionGate(office, resolved.packages))]) {
     for (const name of problem.packages) leave(name, problem.message);
   }
 
-  const declared = dependencies(resolved.packages, selectedNames(office));
+  const declared = yield* dependencies(resolved.packages, selectedNames(office));
 
   dependents(left, declared);
   const imported: { item: ResolvedPackage; manifest: PackageManifest; file: string }[] = [];
@@ -100,7 +103,7 @@ export async function shutdownPackages(office: Office): Promise<boolean> {
       continue;
     }
 
-    const read = installedDefinition(office, item);
+    const read = yield* plain(() => installedDefinition(office, item));
 
     if (read.ok) imported.push({ item, ...read.value });
     else left.set(name, read.errors.join("; "));
@@ -111,31 +114,31 @@ export async function shutdownPackages(office: Office): Promise<boolean> {
   let ok = left.size === 0;
 
   // What a package left out installed, such as its host timers, stays until its down runs.
-  for (const [name, why] of left) say(`package ${name}: left out of shutdown, so what it installed, such as its timers, stays installed: ${why}`);
+  for (const [name, why] of left) yield* plain(() => say(`package ${name}: left out of shutdown, so what it installed, such as its timers, stays installed: ${why}`));
 
   for (const { item, manifest, file } of imported) {
     const name = item.entry.name;
     const down = manifest.down?.bind(manifest);
 
     if (!down || left.has(name)) continue;
-    const settings = schemaSettings(item, manifest, file);
+    const settings = yield* plain(() => schemaSettings(item, manifest, file));
 
     if (!settings.ok) {
-      say(`package ${name}: its down didn't run: ${settings.errors.join("; ")}`);
+      yield* plain(() => say(`package ${name}: its down didn't run: ${settings.errors.join("; ")}`));
       ok = false;
       continue;
     }
 
-    const result = await packageLines(name, "down", () => down({ office: officeInfo(office), settings: settings.value, host: packageHost(office, name) }));
+    const result = yield* plainPromise(() => packageLines(name, "down", () => down({ office: officeInfo(office), settings: settings.value, host: packageHost(office, name) })));
 
     if (!result.ok) {
-      say(result.problem);
+      yield* plain(() => say(result.problem));
       ok = false;
       continue;
     }
 
-    for (const line of result.lines) say(line);
+    for (const line of result.lines) yield* plain(() => say(line));
   }
 
   return ok;
-}
+});

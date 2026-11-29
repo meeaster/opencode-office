@@ -196,7 +196,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
 
 /** The repositories selected packages declare; a declaration that fails stops setup before anything is cloned. */
 const packageAccess = Effect.fnUntraced(function* (office: Office) {
-  const { sources, problems } = yield* plainPromise(() => declaredAccess(office));
+  const { sources, problems } = yield* declaredAccess(office);
 
   if (problems.length) return yield* new OfficeError({ message: `these packages' access declarations failed, so nothing was cloned:\n${problems.map((line) => `  - ${line}`).join("\n")}\nFix them or office.yaml, then rerun office setup` });
 
@@ -215,7 +215,7 @@ const applied = Effect.fnUntraced(function* (office: Office) {
 /** The reader that finishes setup gathers once for its system setup, system checks and office check. */
 export const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, shell: boolean, ownerEmail: string | undefined, reporter: Reporter) {
   const ask = yield* plain(() => terminalAsk());
-  const gathered = yield* plainPromise(() => gatherPackages(office, { machine: true }));
+  const gathered = yield* gatherPackages(office, { machine: true });
 
   if (!gathered.complete) return yield* new OfficeError({ message: `packages didn't load: ${gathered.problems.map(problemText).join("; ") || [...gathered.unread].join(", ")}; fix them, run office sync, then rerun office setup` });
   const hasToken = (yield* plain(() => readEnvFile(executorEnvFile(office)))).EXECUTOR_TOKEN;

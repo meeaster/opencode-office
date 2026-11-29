@@ -36,9 +36,9 @@ const workerFlags = Effect.fnUntraced(function* (args: string[]) {
   // An evaluator gives the processes it starts the caller's BUN_OPTIONS, not its own.
   if (reader || admission || access) yield* Effect.sync(restoreCallerEnv);
 
-  if (admission) return yield* plainPromise(() => evaluateAdmission(args[1])).pipe(Effect.as({ done: true as const }));
+  if (admission) return yield* evaluateAdmission(args[1]).pipe(Effect.as({ done: true as const }));
 
-  if (access) return yield* plainPromise(() => evaluateAccess(args[1])).pipe(Effect.as({ done: true as const }));
+  if (access) return yield* evaluateAccess(args[1]).pipe(Effect.as({ done: true as const }));
 
   if (!reader) return { done: false as const, args, bound: undefined };
 
@@ -58,7 +58,7 @@ const workerFlags = Effect.fnUntraced(function* (args: string[]) {
   if (rest[0] === "--shutdown" && rest[1] === dir) {
     const office = yield* officeAt(dir);
 
-    if (!(yield* plainPromise(() => shutdownPackages(office)))) yield* exitStatus(1);
+    if (!(yield* shutdownPackages(office))) yield* exitStatus(1);
 
     return { done: true as const };
   }
@@ -66,7 +66,7 @@ const workerFlags = Effect.fnUntraced(function* (args: string[]) {
   if (rest[0] === "--full-sync" && rest[1] === dir) {
     const office = yield* officeAt(dir);
 
-    yield* plainPromise(() => runFullSync(office, rest[2] === "verbose", emitEvent));
+    yield* runFullSync(office, rest[2] === "verbose", emitEvent);
 
     return { done: true as const };
   }
@@ -98,7 +98,7 @@ const unknownCommand = Effect.fnUntraced(function* (dir: string | undefined, wor
 /** A package command: its words as typed, which never reach the CLI's own parser. */
 const packageCommand = Effect.fnUntraced(function* (args: string[], words: string[], office: string | undefined, bound: Reader | undefined) {
   if (bound) {
-    const dispatched = yield* plainPromise(() => dispatchCommand(bound, words));
+    const dispatched = yield* dispatchCommand(bound, words);
 
     if (!dispatched.found) yield* unknownCommand(bound.dir, words, dispatched.failures);
 
@@ -132,7 +132,7 @@ const rootHelp = Effect.fnUntraced(function* (args: string[], office: string | u
   }
 
   yield* (yield* commands).runCommand(["--help"], bound);
-  const lines = bound ? yield* plainPromise(() => commandHelp(bound)) : [];
+  const lines = bound ? yield* commandHelp(bound) : [];
 
   if (lines.length) yield* Console.log(["", "Package commands:", ...lines].join("\n"));
 });

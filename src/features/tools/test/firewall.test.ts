@@ -16,6 +16,7 @@ import { machineReconciliation } from "../../machine/plan.ts";
 import { grantConsent, readMachine } from "../../machine/record.ts";
 import { installSfw } from "../firewall.ts";
 import { hostWrappers, wrappedCommands } from "../sfw.ts";
+import { run } from "../../../../test/support/effect.ts";
 
 const fixture = machineFixture({ scratchHome: true });
 const data = () => join(fixture.dir, "data");
@@ -100,7 +101,7 @@ test.skipIf(hostPlatform() === undefined)("while a package doesn't load, check s
   write(script, "# edited\n");
   rmSync(sfwPath());
   const config = loadOffice(office);
-  const gathered = await gatherPackages(config, { machine: true });
+  const gathered = await run(gatherPackages(config, { machine: true }));
   expect(gathered.complete).toBe(false);
   // As office check passes it: no claims while the gathering is incomplete.
   const lines = machineReport(config, machineReconciliation, gathered.complete ? gathered : undefined);

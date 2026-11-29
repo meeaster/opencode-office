@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { officeInstructions } from "../../packages/office/plugin/instructions.ts";
 import { divertStdout, writeResult } from "../command-stdout.ts";
 import { httpClient } from "../lib/http.ts";
-import { plain, plainPromise } from "../lib/plain.ts";
+import { plain } from "../lib/plain.ts";
 import { packageSessionText } from "../loader/lifecycle/session.ts";
 import { commandOffice, inReader, Invocation, OfficeFlag } from "./invocation.ts";
 import { sessionInstructions } from "./session-instructions.ts";
@@ -35,7 +35,7 @@ export const instructionsCommand = Command.make(
       // Whatever the packages print while they load goes to standard error; only the text is output.
       yield* plain(divertStdout);
       const office = yield* commandOffice;
-      const text = yield* plainPromise(() => packageSessionText(office));
+      const text = yield* packageSessionText(office);
 
       return yield* plain(() => writeResult(text));
     }

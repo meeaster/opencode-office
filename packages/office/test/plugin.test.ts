@@ -12,6 +12,7 @@ import { Effect } from "effect";
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
 import { effectPluginContext, officePlugin, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import { officeInstructions } from "../plugin/instructions.ts";
+import { run } from "../../../test/support/effect.ts";
 
 let dir: string;
 let office: string;
@@ -122,7 +123,7 @@ test("skills in the ignored folders are removed after a load, even ones a later 
 
   const reloaded = plugin.reloaded();
 
-  writeAppliedSnapshot(office, { office: { ignore_claude_synced_skills: false, ignore_skill_folders: [other] } });
+  await run(writeAppliedSnapshot(office, { office: { ignore_claude_synced_skills: false, ignore_skill_folders: [other] } }));
   await reloaded;
   expect(plugin.load().has("docx")).toBe(true);
   expect(plugin.load().has("mine")).toBe(false);

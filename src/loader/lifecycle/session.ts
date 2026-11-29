@@ -5,31 +5,34 @@
 // settings the last sync applied: a package office.yaml selects but no sync has applied adds
 // nothing (and blocks no other's text), and a deselected one's text is gone after the sync that
 // withdraws it. What a package says of files is read as the session starts.
-import { existsSync, readFileSync } from "node:fs";
-import { Schema } from "effect";
+import { Console, Effect, FileSystem, Result, Schema } from "effect";
 
 import { readAppliedSnapshot } from "../../../sdk/applied-settings-legacy.ts";
 import { installedPackages, problemLine } from "../definitions/inventory.ts";
 import { officeInfo } from "../../lifecycle-inputs.ts";
-import type { Office } from "../../office.ts";
+import { type Office, OfficeError } from "../../office.ts";
+import { plain } from "../../lib/plain.ts";
 import { selectionFile } from "../installed/paths.ts";
 import { importEdges, readPackageJson } from "../sources/manifest.ts";
 import { type PackageProblem, type ResolvedPackage, resolvePackages } from "../sources/selection.ts";
 import { decode } from "../../parse.ts";
 import { PackageEntries } from "../../schema.ts";
 
+const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+
 /**
  * The packages `blocked` names and every package that imports one of them, directly or through
  * another, by the import edges each readable package.json declares (an unreadable one is blocked
  * itself): what a reader must leave unloaded for the rest to load without them.
  */
-function withImporters(blocked: readonly PackageProblem[], packages: readonly ResolvedPackage[]): Set<string> {
+const withImporters = Effect.fnUntraced(function* (blocked: readonly PackageProblem[], packages: readonly ResolvedPackage[]) {
+  const fs = yield* FileSystem.FileSystem;
   const left = new Set(blocked.flatMap(problem => problem.packages));
   const selected = new Set(packages.map(pkg => pkg.entry.name));
   const edges = new Map<string, string[]>();
 
   for (const pkg of packages) {
-    const json = existsSync(pkg.dir) ? readPackageJson(pkg.dir, pkg.entry.name, pkg.kind) : undefined;
+    const json = (yield* fs.exists(pkg.dir)) ? yield* plain(() => readPackageJson(pkg.dir, pkg.entry.name, pkg.kind)) : undefined;
 
     if (json?.ok) edges.set(pkg.entry.name, importEdges(json.value, selected));
     else left.add(pkg.entry.name);
@@ -47,7 +50,7 @@ function withImporters(blocked: readonly PackageProblem[], packages: readonly Re
   }
 
   return left;
-}
+});
 
 /**
  * Each package's session text, in load order, separated by blank lines. A package that doesn't
@@ -56,41 +59,40 @@ function withImporters(blocked: readonly PackageProblem[], packages: readonly Re
  * rejected copy, say) is left unloaded with the packages that import it, as sync's admission
  * leaves a package it couldn't fetch, and the rest load past the same gate.
  */
-export async function packageSessionText(office: Office): Promise<string> {
-  const selected = decode(PackageEntries, JSON.parse(readFileSync(selectionFile(office.dir), "utf8")));
+export const packageSessionText = Effect.fn("session.packageSessionText")(function* (office: Office) {
+  const fs = yield* FileSystem.FileSystem;
+  const selected = decode(Schema.fromJsonString(PackageEntries), yield* fs.readFileString(selectionFile(office.dir)));
 
-  if (!selected.ok) throw new Error(selected.errors[0]);
+  if (!selected.ok) return yield* new OfficeError(selected.errors[0]);
   const selection = selected.value;
   const view = { ...office, packages: selection };
-  let installed = installedPackages(view);
+  let installed = yield* plain(() => installedPackages(view));
 
   if (installed.blocked?.length) {
-    const left = withImporters(installed.blocked, resolvePackages(view).packages);
+    const blocked = installed.blocked;
+    const left = yield* withImporters(blocked, (yield* plain(() => resolvePackages(view))).packages);
+    const named = new Set(blocked.flatMap(problem => problem.packages));
 
-    const named = new Set(installed.blocked.flatMap(problem => problem.packages));
+    for (const problem of blocked) yield* Console.error(`office: no session text from ${problemLine(problem)}`);
 
-    for (const problem of installed.blocked) console.error(`office: no session text from ${problemLine(problem)}`);
-
-    for (const name of left) if (!named.has(name)) console.error(`office: no session text from package ${name}: it imports a package that doesn't load`);
-    installed = installedPackages(view, left);
+    for (const name of left) if (!named.has(name)) yield* Console.error(`office: no session text from package ${name}: it imports a package that doesn't load`);
+    installed = yield* plain(() => installedPackages(view, left));
 
     if (installed.blocked?.length) {
-      console.error(`office: no package's session text: ${installed.blocked.map(problemLine).join("; ")}`);
+      yield* Console.error(`office: no package's session text: ${installed.blocked.map(problemLine).join("; ")}`);
 
       return "";
     }
   }
 
-  for (const problem of installed.problems) console.error(`office: no session text from ${problemLine(problem)}`);
+  for (const problem of installed.problems) yield* Console.error(`office: no session text from ${problemLine(problem)}`);
   const withText = installed.installed.filter(item => item.manifest.session);
 
   if (withText.length === 0) return "";
-  let applied;
+  const applied = yield* Effect.result(Effect.try({ try: () => readAppliedSnapshot(office.dir), catch: messageOf }));
 
-  try {
-    applied = readAppliedSnapshot(office.dir);
-  } catch (error) {
-    console.error(`office: no package's session text: ${error instanceof Error ? error.message : String(error)}`);
+  if (Result.isFailure(applied)) {
+    yield* Console.error(`office: no package's session text: ${applied.failure}`);
 
     return "";
   }
@@ -98,18 +100,16 @@ export async function packageSessionText(office: Office): Promise<string> {
   const texts: string[] = [];
 
   for (const { entry: { name }, manifest } of withText) {
-    const settings = applied.get(name);
+    const settings = applied.success.get(name);
+    const session = manifest.session?.bind(manifest);
 
-    if (settings === undefined || !manifest.session) continue;
+    if (settings === undefined || !session) continue;
 
-    try {
-      const text = Schema.decodeUnknownSync(Schema.String)(await manifest.session({ office: officeInfo(office), settings }));
+    const returned = yield* Effect.result(Effect.tryPromise({ try: async () => Schema.decodeUnknownSync(Schema.String)(await session({ office: officeInfo(office), settings })), catch: messageOf }));
 
-      if (text.trim()) texts.push(text.trim());
-    } catch (error) {
-      console.error(`office: package ${name}: its session text failed: ${error instanceof Error ? error.message : String(error)}`);
-    }
+    if (Result.isFailure(returned)) yield* Console.error(`office: package ${name}: its session text failed: ${returned.failure}`);
+    else if (returned.success.trim()) texts.push(returned.success.trim());
   }
 
   return texts.join("\n\n");
-}
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));

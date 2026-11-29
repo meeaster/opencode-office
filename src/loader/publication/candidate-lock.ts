@@ -1,5 +1,7 @@
 import { join } from "node:path";
+import { Effect } from "effect";
 import type { PackageLock } from "../../lock-schema.ts";
+import { plain } from "../../lib/plain.ts";
 import { readRecord, sourceDifferences, verifiedCommit } from "../sources/copies.ts";
 import type { ResolvedPackage } from "../sources/selection.ts";
 
@@ -8,12 +10,12 @@ import type { ResolvedPackage } from "../sources/selection.ts";
  * staged copy records. A package that failed keeps its previous entry with its previous copy;
  * deselected packages drop out.
  */
-export function candidatePackageLock(selected: ResolvedPackage[], staged: string, rejected: string[], previous: PackageLock): PackageLock {
+export const candidatePackageLock = Effect.fn("publication.candidatePackageLock")(function* (selected: ResolvedPackage[], staged: string, rejected: string[], previous: PackageLock) {
   const lock: PackageLock = new Map();
 
   for (const { entry, kind } of selected) {
     if (kind !== "remote" || !entry.source) continue;
-    const record = rejected.includes(entry.name) ? undefined : readRecord(join(staged, entry.name));
+    const record = rejected.includes(entry.name) ? undefined : yield* plain(() => readRecord(join(staged, entry.name)));
     const { repo, path, ref } = entry.source;
 
     if (record && "repo" in record && !sourceDifferences(record, entry.source).length && verifiedCommit(ref, record.commit)) {
@@ -28,4 +30,4 @@ export function candidatePackageLock(selected: ResolvedPackage[], staged: string
   }
 
   return lock;
-}
+});

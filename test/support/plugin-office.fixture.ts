@@ -9,6 +9,7 @@ import { Effect, Exit, Scope } from "effect";
 import type { AppliedSettings } from "../../sdk/applied-settings-legacy.ts";
 import { writeAppliedSnapshot } from "../../src/applied-settings.ts";
 import { bundlePlugin, toolPath } from "../../src/tool.ts";
+import { run } from "./effect.ts";
 
 type EffectDomains = Pick<EffectPlugin.Context, "location" | "skill" | "mcp" | "session" | "tool">;
 
@@ -54,7 +55,7 @@ export async function officePlugin<Plugin>(name: string, office: string, package
   writeFileSync(join(office, "office.yaml"), `name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [${name}]\n`);
   cpSync(toolPath(`packages/${name}/skills`), join(packageDir, "skills"), { recursive: true });
   writeFileSync(join(plugin, "index.js"), await bundlePlugin(name));
-  writeAppliedSnapshot(office, packages);
+  await run(writeAppliedSnapshot(office, packages));
 
   return importPlugin(join(plugin, "index.js"));
 }

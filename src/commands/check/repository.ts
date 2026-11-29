@@ -10,7 +10,7 @@ import { ghLogin, githubHosts, gitHelper, isGhHelper, loginProblem } from "../..
 import { declaredAccess, type DeclaredAccess } from "../../loader/access.ts";
 import { type Office, OfficeError, type Repository } from "../../office.ts";
 import type { defaultPins } from "../../versions.ts";
-import { plain, plainPromise } from "../../lib/plain.ts";
+import { plain } from "../../lib/plain.ts";
 import { anyFailure, type Context, messageOf, type Report, type RootAnswer } from "./context.ts";
 
 /** The versions office.yaml pins, whether office.lock matches, and what is pending. */
@@ -36,7 +36,7 @@ export const versionChecks = Effect.fn("check.versionChecks")(function* (office:
 
 /** The repositories packages declare, each declaration that fails a failed check. */
 export const accessChecks = Effect.fn("check.accessChecks")(function* (office: Office, report: Report) {
-  return yield* anyFailure(plainPromise(() => declaredAccess(office))).pipe(Effect.match({
+  return yield* anyFailure(declaredAccess(office)).pipe(Effect.match({
     onSuccess: ({ sources, problems }): DeclaredAccess[] => {
       for (const problem of problems) report(false, "package access", problem);
 

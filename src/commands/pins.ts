@@ -15,7 +15,7 @@ import type { Stage } from "../report/index.ts";
 import { resolveRef, resolveTrack, type Resolved, short } from "../track.ts";
 import { publishPackages } from "../loader/publication/publish.ts";
 import { readLockSection } from "../versions.ts";
-import { plain, plainPromise } from "../lib/plain.ts";
+import { plain } from "../lib/plain.ts";
 import { commandOffice, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
 type Resolution = ({ ok: true } & Resolved) | { ok: false; reason: string };
@@ -148,10 +148,10 @@ export const updatePackages = Effect.fn("pins.updatePackages")(function* (loaded
 
     const current = batch;
 
-    const result = yield* plainPromise(() => publishPackages({ ...office, packages }, true, {
+    const result = yield* publishPackages({ ...office, packages }, true, {
       apply, names: current.map(pin => pin.name), commits,
       yaml: text => current.reduce((yaml, pin) => pin.kind === "tracked" ? withScalar(yaml, ["packages", pin.index, "ref"], pin.commit) : yaml, text),
-    }));
+    });
 
     const moved = (pin: (typeof batch)[number]) => pin.kind === "locked"
       ? `package ${pin.name}: locked ${short(pin.previous)} → ${pin.commit} (${pin.via}; office.yaml unchanged)`

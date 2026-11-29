@@ -9,6 +9,7 @@ import { requiredPackages } from "../../../../src/loader/sources/selection.ts";
 import { publishAppliedSettings } from "../../../../src/applied-settings.ts";
 import { readAppliedSettings } from "../../../../sdk/applied-settings-legacy.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../support/test-package.ts";
+import { run } from "../../../support/effect.ts";
 
 let dir: string;
 
@@ -41,7 +42,7 @@ function read(office: string, name: string) {
   return { loaded, result: { ok: false as const, errors, settings } };
 }
 
-test("settings are one JSON Schema, checked with its defaults applied: types, unknown and required settings, nested $defs, and none when undeclared", () => {
+test("settings are one JSON Schema, checked with its defaults applied: types, unknown and required settings, nested $defs, and none when undeclared", async () => {
   const path = join(dir, "packages/demo/office.ts");
 
   const define = (body: string) => {
@@ -76,7 +77,7 @@ test("settings are one JSON Schema, checked with its defaults applied: types, un
 
   if (!result.ok) throw new Error(result.errors.join("\n"));
 
-  publishAppliedSettings(loaded, [result.value]);
+  await run(publishAppliedSettings(loaded, [result.value]));
   expect(readAppliedSettings(dir, "demo")).toEqual({ port: 4600, enabled: true, roles: { review: ["fast", "deep"] } });
   expect(errors("{ roles: { review: [other] } }")).toEqual(["packages.demo.settings.roles.review.0: must be equal to one of the allowed values"]);
   // A quoted port is text, not an integer.

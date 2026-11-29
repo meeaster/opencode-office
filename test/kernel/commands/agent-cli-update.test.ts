@@ -178,7 +178,7 @@ async function result(child = direct()) {
 /** The cron package's jobs in the fixture office, gathered as `office cron list` gathers them. */
 async function cronJobs() {
   const office = loadOffice(root);
-  const gathered = await gatherPackages(office);
+  const gathered = await run(gatherPackages(office));
   const settings = gathered.packages.find(item => item.entry.name === "cron")?.settings ?? {};
 
   return run(effectiveJobs(officeInfo(office), gathered.entries(cronRegistry.jobs), settings));
@@ -275,7 +275,7 @@ test.skipIf(process.platform !== "linux")("with its job disabled, the scheduled 
 
   write("office.yaml", `${yaml}packages: [{name: cron, settings: {overrides: {${agentUpdateJob}: {enabled: false}}}}]\n`);
   const office = loadOffice(root);
-  const gathered = await gatherPackages(office);
+  const gathered = await run(gatherPackages(office));
   const settings = Schema.decodeUnknownSync(cron.settings!)(gathered.packages.find(item => item.entry.name === "cron")?.settings ?? {});
   const runJob = cron.commands?.["cron run"]?.run;
   const refuse = () => Effect.die("not in this test");

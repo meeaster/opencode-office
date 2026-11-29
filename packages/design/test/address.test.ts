@@ -13,6 +13,7 @@ import { parse } from "yaml";
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
 import { effectPluginContext, mcpEditor, officePlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import { type AddressSettings, browserAddress } from "../executor-app/address.ts";
+import { run } from "../../../test/support/effect.ts";
 
 const packageDir = join(import.meta.dir, "..");
 const scratch = mkdtempSync(join(tmpdir(), "design-address-"));
@@ -101,7 +102,7 @@ test("before its settings are applied the plugin registers neither skill nor ser
 
   try {
     expect(registeredNames()).toEqual([]);
-    writeAppliedSnapshot(office, { design: { port: 41441, url: "", executor_app: false, oauth: false }, other: {} });
+    await run(writeAppliedSnapshot(office, { design: { port: 41441, url: "", executor_app: false, oauth: false }, other: {} }));
     const domains = await Effect.runPromise(Effect.all([Queue.take(reloads), Queue.take(reloads)]).pipe(Effect.timeout("3 seconds")));
 
     expect(domains.sort()).toEqual(["mcp", "skill"]);

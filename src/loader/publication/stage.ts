@@ -1,12 +1,32 @@
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { cpSync } from "node:fs";
 import { join } from "node:path";
+import { Effect, FileSystem } from "effect";
 import { failure, isFailure, type Change } from "../../lib/change.ts";
 import { renameNoReplace } from "../../lib/no-replace.ts";
+import { plain, plainPromise } from "../../lib/plain.ts";
 import { type Office, OfficeError, type PackageEntry } from "../../office.ts";
 import type { PackageLock } from "../../lock-schema.ts";
 import { materializePackage, readRecord, sourceDifferences, verifiedCommit } from "../sources/copies.ts";
 import type { resolvePackages } from "../sources/selection.ts";
 import { applicationLease } from "./lease.ts";
+
+/**
+ * Copies the folder `from` to `to` with its links as they are. Node's: Effect's `copy` resolves
+ * links and takes no filter.
+ */
+export const copyVerbatim = (from: string, to: string, filter?: (path: string) => boolean) => Effect.try({
+  try: () => cpSync(from, to, { recursive: true, verbatimSymlinks: true, filter }),
+  catch: error => new OfficeError(error instanceof Error ? error.message : String(error)),
+});
+
+/** What lstat says about `path`, or undefined when nothing is there. */
+const lstatIfAny = (path: string) => FileSystem.FileSystem.pipe(
+  Effect.flatMap(fs => fs.lstat(path)),
+  Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)),
+);
+
+/** Plain code throws Node's errors, which plain() keeps as defects: a package's failure, whatever it is, is that package's FAILED line. */
+const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
 
 /**
  * The commit to install a Git package at: its office.lock entry's while that entry has the
@@ -19,81 +39,89 @@ function boundCommit(lock: PackageLock, entry: PackageEntry): string | undefined
   if (locked && entry.source && !sourceDifferences(locked, entry.source).length && verifiedCommit(locked.ref, locked.commit)) return locked.commit;
 }
 
-export async function prepareSources(office: Office, selection: ReturnType<typeof resolvePackages>, folder: string, previous: string, lock: PackageLock, commits: ReadonlyMap<string, string>, lines: Change[]) {
+/**
+ * Stages each selected Git and built-in package's copy in `folder`, under the package application
+ * lease: a package that fails is rejected with its FAILED line, and the rest still stage. Copies
+ * deselected packages' folders to `withdrawals`, for their panels' files.
+ */
+export const prepareSources = Effect.fn("publication.prepareSources")(function* (office: Office, selection: ReturnType<typeof resolvePackages>, folder: string, previous: string, lock: PackageLock, commits: ReadonlyMap<string, string>, lines: Change[]) {
+  const fs = yield* FileSystem.FileSystem;
   const packages = join(folder, "packages");
-  mkdirSync(packages);
+  yield* fs.makeDirectory(packages);
   const validate: string[] = [];
   const rejected: string[] = [];
 
-  using deliveries = applicationLease(office.dir);
+  yield* Effect.scoped(Effect.gen(function* () {
+    yield* applicationLease(office.dir);
 
-  for (const item of selection.packages) {
-    if (item.kind === "local") continue;
-    const old = join(previous, "packages", item.entry.name);
-    const dir = join(packages, item.entry.name);
+    for (const item of selection.packages) {
+      if (item.kind === "local") continue;
+      const old = join(previous, "packages", item.entry.name);
+      const dir = join(packages, item.entry.name);
 
-    if (lstatSync(old, { throwIfNoEntry: false })?.isSymbolicLink()) throw new OfficeError(`cannot materialize redirected package ${old}`);
+      if ((yield* lstatIfAny(old))?.type === "SymbolicLink") return yield* new OfficeError(`cannot materialize redirected package ${old}`);
 
-    const locked = boundCommit(lock, item.entry);
-    const bound = commits.get(item.entry.name) ?? locked;
-    let copiedPrevious = false;
+      const locked = boundCommit(lock, item.entry);
+      const bound = commits.get(item.entry.name) ?? locked;
+      let copiedPrevious = false;
 
-    try {
-      if (existsSync(old)) {
-        cpSync(old, dir, { recursive: true, verbatimSymlinks: true });
-        copiedPrevious = true;
-      }
+      yield* anyFailure(Effect.gen(function* () {
+        if (yield* fs.exists(old)) {
+          yield* copyVerbatim(old, dir);
+          copiedPrevious = true;
+        }
 
-      const materialized = await materializePackage(office, item, packages, bound);
+        const materialized = yield* plainPromise(() => materializePackage(office, item, packages, bound));
 
-      lines.push(...materialized.changes);
+        lines.push(...materialized.changes);
 
-      if (materialized.changes.some(isFailure)) {
-        rejected.push(item.entry.name);
-      } else if (materialized.changes.length) {
-        validate.push(item.entry.name);
+        if (materialized.changes.some(isFailure)) {
+          rejected.push(item.entry.name);
+        } else if (materialized.changes.length) {
+          validate.push(item.entry.name);
 
-        if (locked && locked === bound && !existsSync(old)) {
-          // Exact repair of a lost copy at its locked commit, independently of whether new
-          // registrations are admitted. Never at an update's override or a floating tag.
-          const record = readRecord(dir);
+          if (locked && locked === bound && !(yield* fs.exists(old))) {
+            // Exact repair of a lost copy at its locked commit, independently of whether new
+            // registrations are admitted. Never at an update's override or a floating tag.
+            const record = yield* plain(() => readRecord(dir));
 
-          if (record && "repo" in record && record.commit === bound) {
-            const repair = join(folder, `repair-${item.entry.name}`);
-            cpSync(dir, repair, { recursive: true, verbatimSymlinks: true });
-            mkdirSync(join(previous, "packages"), { recursive: true });
-            renameNoReplace(repair, old);
+            if (record && "repo" in record && record.commit === bound) {
+              const repair = join(folder, `repair-${item.entry.name}`);
+              yield* copyVerbatim(dir, repair);
+              yield* fs.makeDirectory(join(previous, "packages"), { recursive: true });
+              yield* plain(() => renameNoReplace(repair, old));
+            }
           }
         }
+      })).pipe(Effect.catch(error => Effect.gen(function* () {
+        rejected.push(item.entry.name);
+        lines.push(failure(`FAILED package ${item.entry.name}: ${String(error)}`));
+
+        if (!copiedPrevious) yield* fs.remove(dir, { force: true, recursive: true });
+      })));
+
+      item.dir = dir;
+    }
+
+    // A deferred or incomplete application still needs removed packages' panel files.
+    const withdrawals = join(folder, "withdrawals");
+    yield* fs.makeDirectory(withdrawals);
+    const selected = new Set(selection.packages.map(pkg => pkg.entry.name));
+
+    for (const source of ["withdrawals", "packages"]) {
+      const parent = join(previous, source);
+
+      if (!(yield* fs.exists(parent))) continue;
+
+      for (const entry of yield* fs.readDirectoryEntries(parent)) {
+        if (entry.type !== "Directory" || selected.has(entry.name)) continue;
+        const old = join(parent, entry.name);
+
+        if (source === "packages" && (yield* plain(() => readRecord(old))) === undefined) continue;
+        yield* copyVerbatim(old, join(withdrawals, entry.name));
       }
-    } catch (error) {
-      rejected.push(item.entry.name);
-      lines.push(failure(`FAILED package ${item.entry.name}: ${String(error)}`));
-
-      if (!copiedPrevious) rmSync(dir, { force: true, recursive: true });
     }
-
-    item.dir = dir;
-  }
-
-  // A deferred or incomplete application still needs removed packages' panel files.
-  const withdrawals = join(folder, "withdrawals");
-  mkdirSync(withdrawals);
-  const selected = new Set(selection.packages.map(pkg => pkg.entry.name));
-
-  for (const source of ["withdrawals", "packages"]) {
-    const parent = join(previous, source);
-
-    if (!existsSync(parent)) continue;
-
-    for (const entry of readdirSync(parent, { withFileTypes: true })) {
-      if (!entry.isDirectory() || selected.has(entry.name)) continue;
-      const old = join(parent, entry.name);
-
-      if (source === "packages" && readRecord(old) === undefined) continue;
-      cpSync(old, join(withdrawals, entry.name), { recursive: true, verbatimSymlinks: true });
-    }
-  }
+  }));
 
   return { validate, rejected };
-}
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));

@@ -5,6 +5,8 @@
 // entries become its claims. Commands, help, sync's admission and `office check` all gather this way,
 // once per evaluated package set, and each decides what a problem means. Nothing is read from an
 // earlier run, and nothing is saved for a later one.
+import { Effect, Result } from "effect";
+
 import type { Entries, RegistryRef, SettingValue } from "../sdk/index.ts";
 import { references } from "../packages/references/repositories.ts";
 import { type AssetPaths, contributedAssets } from "./features/opencode/assets.ts";
@@ -14,6 +16,7 @@ import type { AppliedReference } from "./features/references/applied-references.
 import { packageDeliveryDir } from "./bound-paths.ts";
 import { declaredCommands, nameProblems, type NameProblem, type RegisteredCommand } from "./command-table.ts";
 import type { Office } from "./office.ts";
+import { plain, plainPromise } from "./lib/plain.ts";
 import { type InstalledPackage, installedPackages, type InstalledPackages, problemLine } from "./loader/definitions/inventory.ts";
 import { registerPackages, type RegisteredRegistry } from "./loader/definitions/registration.ts";
 import { decodeEntry } from "./loader/definitions/settings.ts";
@@ -101,8 +104,8 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
  * what applies or checks the machine: a contributed recipe's bootstrap file is read for its
  * effective system setup, and a recipe whose file doesn't read is its package's problem.
  */
-export async function gatherPackages(office: Office, { skip = new Set<string>(), machine = false }: { skip?: ReadonlySet<string>; machine?: boolean } = {}): Promise<Gathered> {
-  const inventory = installedPackages(office, skip, true);
+export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (office: Office, { skip = new Set<string>(), machine = false }: { skip?: ReadonlySet<string>; machine?: boolean } = {}) {
+  const inventory = yield* plain(() => installedPackages(office, skip, true));
   const problems: GatherProblem[] = inventory.problems.map(({ packages, message }) => ({ packages, message }));
   const settings = new Map(inventory.installed.map(item => [item.entry.name, item.settings]));
   const commands = [...inventory.definitions].flatMap(([owner, manifest]) => declaredCommands(manifest).map(command => ({ owner, command, settings: settings.get(owner) })));
@@ -110,41 +113,47 @@ export async function gatherPackages(office: Office, { skip = new Set<string>(),
 
   problems.push(...committed.problems);
 
-  const setUp = await registerPackages(office, inventory, (name, error) => {
+  const setUp = yield* plainPromise(() => registerPackages(office, inventory, (name, error) => {
     problems.push({ packages: [name], message: message(error) });
-  });
+  }));
 
   const parsed = parseEntries(office, setUp);
   const packages: GatheredPackage[] = [];
 
   problems.push(...parsed.problems);
 
-  // Each package whose additions parsed gets its machine claims.
+  // Each package whose additions parsed gets its machine claims; any failure is that package's problem.
   for (const item of inventory.installed) {
     const rows = parsed.rows.get(item.entry.name);
 
     if (!rows) continue;
 
-    try {
-      const projection = project(item, rows.filter(row => machineCollection(row.id)));
+    const projected = yield* Effect.result(Effect.try({
+      try: () => {
+        const projection = project(item, rows.filter(row => machineCollection(row.id)));
 
-      if (machine && projection.claims.recipe) projection.system = recipeSystem(item, projection.claims.recipe);
-      packages.push({ ...item, ...projection });
-    } catch (error) {
-      problems.push({ packages: [item.entry.name], message: message(error) });
-    }
+        if (machine && projection.claims.recipe) projection.system = recipeSystem(item, projection.claims.recipe);
+
+        return projection;
+      },
+      catch: message,
+    }));
+
+    if (Result.isSuccess(projected)) packages.push({ ...item, ...projected.success });
+    else problems.push({ packages: [item.entry.name], message: projected.failure });
   }
 
   // Shared tools are checked across every package whose claims parsed, before anything uses them.
-  problems.push(...toolProblems(office, packages));
+  problems.push(...yield* plain(() => toolProblems(office, packages)));
 
   const added = parsed.entries;
   const failed = new Set(problems.flatMap(problem => problem.packages));
   const native = added.filter(row => parsed.rows.has(row.owner) && !failed.has(row.owner));
   const complete = !inventory.blocked && !problems.length && !inventory.unread.size;
   const incomplete = () => problems.map(problemText).join("; ") || `not loaded: ${[...inventory.unread].join(", ")}`;
+  const assets = yield* plain(() => contributedAssets(registry => readEntries(native, registry)));
 
-  return {
+  const gathered: Gathered = {
     selected: inventory.selected, unread: inventory.unread, inventory, packages, commands, problems, complete,
     blocked: inventory.blocked,
     names: nameProblems(commands),
@@ -155,9 +164,11 @@ export async function gatherPackages(office: Office, { skip = new Set<string>(),
 
       return readEntries(added, registry);
     },
-    assets: contributedAssets(registry => readEntries(native, registry)),
+    assets,
   };
-}
+
+  return gathered;
+});
 
 /** The committed folders the definitions declare, sorted, and a problem naming both packages for each folder two of them declare. */
 function committedFolders(definitions: ReadonlyMap<string, Pick<PackageManifest, "committed">>) {
@@ -274,6 +285,7 @@ function validateEntry(candidate: Candidate): void {
 
       return;
     }
+
     const problem = legacyProblem(provider.validate, entry.value);
 
     if (problem !== undefined) throw new Error(problem);

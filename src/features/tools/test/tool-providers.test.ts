@@ -8,6 +8,7 @@ import { loadOffice } from "../../../office.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { isOfficeTool } from "../../../../test/support/test-package.ts";
 import { active, apply, dir, fakeMise, office, provides, published, requires, script, select, sha, stagingOffice, write } from "./tool-staging.fixture.ts";
+import { run as runEffect } from "../../../../test/support/effect.ts";
 
 stagingOffice();
 
@@ -63,7 +64,7 @@ test("a provided release installs only when its list states a trusted publicatio
 
   const run = async (version: string, upgrade = true, mise = fakeMise()) => {
     select("alpha, settings: {version: " + version + "}", "beta, minimum_release_age: 7d");
-    const gathered = await gatherPackages(loadOffice(office), { machine: true });
+    const gathered = await runEffect(gatherPackages(loadOffice(office), { machine: true }));
 
     return { result: await applyTools(loadOffice(office), gathered.packages, { mise: ["sfw", "mise"], run: mise.run, env: process.env, upgrade, releases: liveReleases, now }), mise };
   };

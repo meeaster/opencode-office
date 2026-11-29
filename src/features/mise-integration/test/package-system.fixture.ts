@@ -10,6 +10,7 @@ import { systemPlatformVariable } from "../system.ts";
 import type { Recipe } from "../../../../packages/mise-integration/handles.ts";
 import { fragmentNotes } from "../delivery.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
+import { run } from "../../../../test/support/effect.ts";
 
 export let dir: string;
 
@@ -82,7 +83,7 @@ export const fragment = () => (existsSync(join(office, ".office/mise/demo.toml")
 
 export async function notes() {
   const loaded = loadOffice(office);
-  const item = (await gatherPackages(loaded, { machine: true })).packages.find((candidate) => candidate.entry.name === "demo");
+  const item = (await run(gatherPackages(loaded, { machine: true }))).packages.find((candidate) => candidate.entry.name === "demo");
 
   if (item === undefined) throw new Error("demo isn't installed");
 

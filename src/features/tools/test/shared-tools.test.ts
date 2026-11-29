@@ -79,7 +79,7 @@ async function published(): Promise<void> {
 
 async function loaded() {
   const config = loadOffice(office);
-  const gathered = await gatherPackages(config, { machine: true });
+  const gathered = await runEffect(gatherPackages(config, { machine: true }));
 
   return { config, gathered };
 }

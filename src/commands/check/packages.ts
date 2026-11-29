@@ -82,7 +82,7 @@ export const drift = Effect.fn("check.drift")(function* (office: Office, { loade
 
   problems.push(...yield* plain(() => orphanFragments(office, listed)), ...yield* plain(() => strayFragments(office)));
 
-  problems.push(...yield* plain(() => packageLockProblems(office)), ...staleApplied(appliedSettings, loaded.selected));
+  problems.push(...yield* packageLockProblems(office), ...staleApplied(appliedSettings, loaded.selected));
 
   return problems;
 });

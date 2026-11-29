@@ -7,7 +7,7 @@ import { gatherPackages, problemLines } from "../gather.ts";
 import { type Office, OfficeError } from "../office.ts";
 import { Console, Effect } from "effect";
 import { Command } from "effect/cli";
-import { plain, plainPromise } from "../lib/plain.ts";
+import { plain } from "../lib/plain.ts";
 import { commandOffice, exitStatus, inReader, OfficeFlag } from "./invocation.ts";
 
 /** The office's pinned mise behind its Socket Firewall; fails, asking mise nothing, when that can't run. */
@@ -21,7 +21,7 @@ const protectedMise = Effect.fnUntraced(function* (office: Office) {
 
 /** Runs the selection for the office's packages, with `mise` as the whole mise command when given; returns its lines, and whether office.lock was written. */
 export const bump = Effect.fn("bump.select")(function* (office: Office, { mise, run = spawnRun() }: { mise?: readonly string[]; run?: Run } = {}) {
-  const gathered = yield* plainPromise(() => gatherPackages(office, { machine: true }));
+  const gathered = yield* gatherPackages(office, { machine: true });
 
   if (!gathered.complete) return yield* new OfficeError({ message: `packages didn't load, so no release was selected: ${problemLines(gathered.problems).join("; ") || `not loaded: ${[...gathered.unread].join(", ")}`}; fix them and run office sync, then office bump` });
 

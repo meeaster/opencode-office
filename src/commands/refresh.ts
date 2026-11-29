@@ -38,7 +38,7 @@ const refreshSkills = Effect.fnUntraced(function* (office: Office, stage: Stage)
 /** The finishing reader's part of refresh: one gathering for office up and the health check. */
 export function finishRefresh(office: Office, verbose: boolean) {
   return withReporter("refresh", office, reporter => Effect.gen(function* () {
-    const gathered = yield* plainPromise(() => gatherPackages(office, { machine: true }));
+    const gathered = yield* gatherPackages(office, { machine: true });
     const services = reporter.stage("Services", { key: "services" });
     services.done(yield* up(office, { gathered }));
     yield* checkStage(office, reporter, verbose, gathered);

@@ -16,7 +16,7 @@ const postinstallCommand = Command.make(
   },
   ({ owner, force }) => inReader(Effect.gen(function* () {
     const office = yield* commandOffice;
-    const gathered = yield* plainPromise(() => gatherPackages(office));
+    const gathered = yield* gatherPackages(office);
 
     if (!gathered.complete) return yield* new OfficeError(`packages didn't load, so no postinstall ran: ${problemLines(gathered.problems).join("; ") || `not loaded: ${[...gathered.unread].join(", ")}`}; fix them and run office sync`);
 

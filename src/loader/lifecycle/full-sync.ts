@@ -2,8 +2,8 @@
 // that same sync admitted and applied the package set whole. The reader reports each item as a JSON
 // line on its result pipe; sync shows each as a part of its stage and turns a failed one into a
 // FAILED line, which makes it exit 1 while every other item, and reference work, still completes.
-import { closeSync, existsSync, readFileSync, writeSync } from "node:fs";
-import { Schema } from "effect";
+import { closeSync, writeSync } from "node:fs";
+import { Effect, FileSystem, Result, Schema, Stream } from "effect";
 
 import type { ItemResult } from "../../../sdk/index.ts";
 import type { SyncItem } from "../../../sdk/legacy.ts";
@@ -11,7 +11,8 @@ import { failure, type Change } from "../../lib/change.ts";
 import { resultDescriptor } from "../../command-stdout.ts";
 import { gatherPackages, problemLines } from "../../gather.ts";
 import { officeInfo } from "../../lifecycle-inputs.ts";
-import type { Office } from "../../office.ts";
+import { type Office, OfficeError } from "../../office.ts";
+import { plain } from "../../lib/plain.ts";
 import { installedSelection, selectionFile } from "../installed/paths.ts";
 import { selectionText } from "../installed/reader.ts";
 import { startReader } from "../worker.ts";
@@ -43,124 +44,114 @@ const Items = Schema.Array(Schema.Struct({ item: Schema.NonEmptyString, run: Sch
 
 type Planned = { owner: string; item: string; run: SyncItem["run"] };
 
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
+
+const messageOf = (error: unknown) => error instanceof Error ? error.message.trim() : String(error);
+
+/** What package code returned or threw, a throw as its failure. */
+const called = <A>(call: () => A | Promise<A>) => Effect.tryPromise({ try: async () => await call(), catch: error => error });
+
 /**
- * Gathers installed packages, asks each `fullSync` for its items and runs them, reporting through
- * `emit`. Runs nothing when office.yaml's selection differs from the installed set or a package doesn't load. `verbose` is
- * the sync's own, for items that can show more progress.
+ * Gathers installed packages, asks each `fullSync` for its items and runs them, up to `slots` at
+ * once in planned order, reporting through `emit`. Runs nothing when office.yaml's selection
+ * differs from the installed set or a package doesn't load. `verbose` is the sync's own, for items
+ * that can show more progress.
  */
-export async function runFullSync(office: Office, verbose: boolean, emit: (event: Event) => void) {
+export const runFullSync = Effect.fn("fullSync.run")(function* (office: Office, verbose: boolean, emit: (event: Event) => Effect.Effect<void>) {
+  const fs = yield* FileSystem.FileSystem;
   const recorded = selectionFile(office.dir);
+  const current = yield* fs.readFile(recorded).pipe(Effect.map(bytes => utf8.decode(bytes)), Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
 
-  if (!existsSync(recorded) || readFileSync(recorded, "utf8") !== selectionText(office)) {
-    emit({ type: "problem", text: "office.yaml's packages changed after this sync applied its package set, so no package's full-sync work ran; run office sync again" });
-
-    return;
+  if (current === undefined || current !== (yield* plain(() => selectionText(office)))) {
+    return yield* emit({ type: "problem", text: "office.yaml's packages changed after this sync applied its package set, so no package's full-sync work ran; run office sync again" });
   }
 
-  const gathered = await gatherPackages(office, { machine: true });
+  const gathered = yield* gatherPackages(office, { machine: true });
 
   if (!gathered.complete) {
     const problems = [...problemLines(gathered.problems), ...[...gathered.unread].map(name => `package ${name} didn't load`)];
 
-    emit({ type: "problem", text: `no package's full-sync work ran: ${problems.join("; ")}` });
-
-    return;
+    return yield* emit({ type: "problem", text: `no package's full-sync work ran: ${problems.join("; ")}` });
   }
 
   const planned: Planned[] = [];
 
   for (const { entry: { name }, manifest, settings } of gathered.packages) {
-    if (!manifest.fullSync) continue;
+    const fullSync = manifest.fullSync?.bind(manifest);
 
-    try {
-      const listed = decode(Items, await manifest.fullSync({ office: officeInfo(office), settings: structuredClone(settings), verbose }), openDecodeOptions);
+    if (!fullSync) continue;
 
-      if (!listed.ok) throw new Error("its fullSync must return a list of { item, run }");
+    const listed = yield* Effect.result(Effect.gen(function* () {
+      const listed = decode(Items, yield* called(() => fullSync({ office: officeInfo(office), settings: structuredClone(settings), verbose })), openDecodeOptions);
+
+      if (!listed.ok) return yield* Effect.fail("its fullSync must return a list of { item, run }");
       const seen = new Set<string>();
+      const items: Planned[] = [];
 
       for (const each of listed.value) {
-        if (seen.has(each.item)) throw new Error(`its fullSync lists ${each.item} twice`);
+        if (seen.has(each.item)) return yield* Effect.fail(`its fullSync lists ${each.item} twice`);
         seen.add(each.item);
-        planned.push({ owner: name, item: each.item, run: each.run });
+        items.push({ owner: name, item: each.item, run: each.run });
       }
-    } catch (error) {
-      emit({ type: "problem", text: `package ${name}: ${error instanceof Error ? error.message.trim() : String(error)}` });
-    }
+
+      return items;
+    }));
+
+    if (Result.isSuccess(listed)) planned.push(...listed.success);
+    else yield* emit({ type: "problem", text: `package ${name}: ${messageOf(listed.failure)}` });
   }
 
-  emit({ type: "planned", count: planned.length });
-  let next = 0;
+  yield* emit({ type: "planned", count: planned.length });
 
-  const work = async () => {
-    for (let id = next++; id < planned.length; id = next++) {
-      const { owner, item, run } = planned[id];
+  yield* Effect.forEach(planned, ({ owner, item, run }, id) => Effect.gen(function* () {
+    yield* emit({ type: "start", id, owner, item });
 
-      emit({ type: "start", id, owner, item });
+    // An item's output can arrive at any time while it runs, so it is sent as it comes.
+    const context = yield* Effect.context<never>();
+    const result = yield* Effect.result(called(() => run(line => Effect.runSyncWith(context)(emit({ type: "output", id, line })))));
 
-      try {
-        const returned: ItemResult | Promise<ItemResult> = run((line) => emit({ type: "output", id, line }));
-        const result = decode(ItemResult, await returned, openDecodeOptions);
+    if (Result.isFailure(result)) return yield* emit({ type: "failed", id, reason: messageOf(result.failure) || "it threw" });
+    const read = decode(ItemResult, result.success, openDecodeOptions);
 
-        if (!result.ok) emit({ type: "failed", id, reason: "its run returned something other than { ok: true } or { ok: false, reason }" });
-        else if (result.value.ok) emit({ type: "done", id, summary: result.value.summary });
-        else emit({ type: "failed", id, reason: result.value.reason });
-      } catch (error) {
-        emit({ type: "failed", id, reason: (error instanceof Error ? error.message.trim() : String(error)) || "it threw" });
-      }
-    }
-  };
-
-  await Promise.all(Array.from({ length: Math.min(slots, planned.length) }, work));
-}
+    if (!read.ok) yield* emit({ type: "failed", id, reason: "its run returned something other than { ok: true } or { ok: false, reason }" });
+    else if (read.value.ok) yield* emit({ type: "done", id, summary: read.value.summary });
+    else yield* emit({ type: "failed", id, reason: read.value.reason });
+  }), { concurrency: slots, discard: true });
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
 
 /** In the reader: writes each event as a JSON line on the result pipe, which sync reads as it runs. */
-export function emitEvent(event: Event) {
+export const emitEvent = (event: Event) => Effect.sync(() => {
+  // The pipe is a descriptor the reader inherited, which FileSystem can't open by path.
   writeSync(resultDescriptor, `${JSON.stringify(event)}\n`);
-}
-
-/** Reads JSON lines from a pipe as they arrive. */
-async function* lines(fd: number) {
-  const decoder = new TextDecoder();
-  let pending = "";
-
-  try {
-    for await (const chunk of Bun.file(fd).stream()) {
-      pending += decoder.decode(chunk, { stream: true });
-      const parts = pending.split("\n");
-
-      pending = parts.pop() ?? "";
-      yield* parts.filter(Boolean);
-    }
-
-    if (pending) yield pending;
-  } finally {
-    closeSync(fd);
-  }
-}
+});
 
 /** A line the reader wrote, as an event; undefined when it isn't one. */
 function readEvent(text: string): Event | undefined {
-  try {
-    const read = decode(Event, JSON.parse(text), openDecodeOptions);
+  const parsed = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(text);
 
-    return read.ok ? read.value : undefined;
-  } catch {
-    return undefined;
-  }
+  if (Result.isFailure(parsed)) return undefined;
+  const read = decode(Event, parsed.success, openDecodeOptions);
+
+  return read.ok ? read.value : undefined;
 }
+
+/** The reader's lines from its result pipe as they arrive. */
+const pipeLines = (fd: number) => Stream.fromReadableStream({ evaluate: () => Bun.file(fd).stream(), onError: error => new OfficeError(`the package reader's result pipe failed: ${messageOf(error)}`) }).pipe(
+  Stream.decodeText,
+  Stream.splitLines,
+  Stream.filter(line => line !== ""),
+);
 
 /**
  * Sync's step for packages' full-sync work: a reader runs it, with each item a part of `stage`
- * after the `earlier` parts. Returns
+ * after the `earlier` parts. Succeeds with
  * one line per item that reported a summary and a FAILED line per failure: an item that failed, a
  * line from the reader that isn't an event, an item the reader started but never settled, and a
  * reader that didn't exit 0. Refuses to start the reader if another sync installed a set in
  * the meantime. `verbose` asks the items for full progress.
  */
-export async function fullSyncStep(office: Office, applied: string, stage: Stage, earlier: number, verbose = false): Promise<Change[]> {
-  if (installedSelection(office.dir) !== applied) return [failure("FAILED packages' full-sync work: another sync replaced this sync's package set before it ran; run office sync again")];
-  const child = startReader(office.dir, ["--full-sync", office.dir, ...(verbose ? ["verbose"] : [])]);
-  const exited = child.exited.finally(child[Symbol.dispose]);
+export const fullSyncStep = Effect.fn("fullSync.step")(function* (office: Office, applied: string, stage: Stage, earlier: number, verbose = false) {
+  if ((yield* plain(() => installedSelection(office.dir))) !== applied) return [failure("FAILED packages' full-sync work: another sync replaced this sync's package set before it ran; run office sync again")];
   const changes: Change[] = [];
   const parts = new Map<number, { owner: string; item: string; part: ReturnType<Stage["part"]> }>();
   let unreadable = 0;
@@ -174,14 +165,7 @@ export async function fullSyncStep(office: Office, applied: string, stage: Stage
     changes.push(line);
   };
 
-  for await (const text of lines(child.pipe)) {
-    const each = readEvent(text);
-
-    if (each === undefined) {
-      unreadable++;
-      continue;
-    }
-
+  const shown = (each: Event) => {
     if (each.type === "planned") {
       planned = each.count;
 
@@ -194,7 +178,7 @@ export async function fullSyncStep(office: Office, applied: string, stage: Stage
     } else {
       const started = parts.get(each.id);
 
-      if (!started) continue;
+      if (!started) return;
 
       if (each.type === "output") started.part.output(each.line);
       else if (each.type === "done") {
@@ -208,23 +192,43 @@ export async function fullSyncStep(office: Office, applied: string, stage: Stage
         changes.push(failure(`FAILED package ${started.owner}: ${started.item}: ${each.reason}`));
       }
     }
-  }
+  };
 
-  const status = await exited;
+  // The reader forwards Ctrl+C until the scope closes, on every outcome.
+  const status = yield* Effect.scoped(Effect.gen(function* () {
+    const child = yield* Effect.acquireRelease(plain(() => startReader(office.dir, ["--full-sync", office.dir, ...(verbose ? ["verbose"] : [])])), child => Effect.sync(child[Symbol.dispose]));
 
-  if (unreadable) failed(`packages' full-sync work: the package reader sent ${unreadable === 1 ? "a line" : `${unreadable} lines`} sync can't read; run office sync again`);
+    // The pipe is a descriptor Bun gave this process, which FileSystem doesn't own.
+    yield* Effect.addFinalizer(() => Effect.sync(() => closeSync(child.pipe)));
 
-  // Each item the reader started and never settled, however it ended.
-  for (const { owner, item, part } of parts.values()) {
-    const reason = "it stopped before it finished; run office sync again";
+    yield* pipeLines(child.pipe).pipe(Stream.runForEach(text => {
+      const each = readEvent(text);
 
-    part.fail(reason);
-    changes.push(failure(`FAILED package ${owner}: ${item}: ${reason}`));
-  }
+      if (each === undefined) return Effect.sync(() => {
+        unreadable++;
+      });
 
-  if (begun < planned) failed(`packages' full-sync work: ${planned - begun} of ${planned} items never started; run office sync again`);
+      return plain(() => shown(each));
+    }));
 
-  if (status !== 0) failed(`packages' full-sync work stopped (exit ${status}); run office sync again`);
+    return yield* Effect.promise(() => child.exited);
+  }));
+
+  yield* plain(() => {
+    if (unreadable) failed(`packages' full-sync work: the package reader sent ${unreadable === 1 ? "a line" : `${unreadable} lines`} sync can't read; run office sync again`);
+
+    // Each item the reader started and never settled, however it ended.
+    for (const { owner, item, part } of parts.values()) {
+      const reason = "it stopped before it finished; run office sync again";
+
+      part.fail(reason);
+      changes.push(failure(`FAILED package ${owner}: ${item}: ${reason}`));
+    }
+
+    if (begun < planned) failed(`packages' full-sync work: ${planned - begun} of ${planned} items never started; run office sync again`);
+
+    if (status !== 0) failed(`packages' full-sync work stopped (exit ${status}); run office sync again`);
+  });
 
   return changes;
-}
+});

@@ -37,7 +37,7 @@ import { type GatheredPackage, gatherPackages, problemLines } from "../gather.ts
 import { admitTools, heldKeys } from "../features/tools/admission.ts";
 import { attestation, firewalledMise, spawnRun } from "../features/tools/host.ts";
 import { selectTools } from "../features/tools/selection.ts";
-import { plain, plainPromise } from "../lib/plain.ts";
+import { plain } from "../lib/plain.ts";
 import { up } from "./compose.ts";
 import { commandOffice, inReader, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
@@ -387,7 +387,7 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
   const report: (Move & { file: string })[] = [];
   const failures: string[] = [];
   let skipped = false;
-  const shared = yield* plainPromise(() => gatherPackages(office, { machine: true }));
+  const shared = yield* gatherPackages(office, { machine: true });
   // The owner's holds of shared tools in machine.toml, which only the owner moves.
   const held = shared.complete ? yield* plain(() => heldKeys(office, shared.packages)) : new Set<string>();
 

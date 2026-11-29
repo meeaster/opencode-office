@@ -1,5 +1,5 @@
-import { readdirSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { Effect, FileSystem, Schema } from "effect";
 import { linkForEditors } from "../installed/links.ts";
 import type { Gathered } from "../../gather.ts";
 import { runPackageHooks } from "../../lifecycle-inputs.ts";
@@ -9,7 +9,8 @@ import { machineReconciliation } from "../../features/machine/plan.ts";
 import { deliverPlugins, withPluginPlan } from "../../features/opencode/delivery.ts";
 import { type Declaration, readDeclarations } from "../../features/opencode/declarations.ts";
 import { syncTools } from "../../features/mise-integration/delivery.ts";
-import { type Office } from "../../office.ts";
+import { type Office, OfficeError } from "../../office.ts";
+import { plain, plainPromise } from "../../lib/plain.ts";
 import { removePackage } from "../sources/copies.ts";
 import { prepareAppliedSettings, publishAppliedSettings } from "../../applied-settings.ts";
 import { publishToolsLocation } from "../../features/tools/applied.ts";
@@ -22,34 +23,35 @@ import { excludeAppliedSettings, excludedPath, excludePlumbing, updateExcludedOr
  * sync couldn't fetch it), what it claims is unknown, so the applied settings aren't published, no
  * package's sync function runs and no package's tools or machine files are reconciled; the
  * others' OpenCode plugins and panels are still delivered, and the unread package's stay as the
- * last sync left them. Returns the paths the sync functions excluded from commits.
+ * last sync left them. Succeeds with the paths the sync functions excluded from commits.
  */
-export async function applyPackages(office: Office, gathered: Gathered, changes: Change[], exclude: boolean, withdrawals: string): Promise<string[]> {
+export const applyPackages = Effect.fn("publication.applyPackages")(function* (office: Office, gathered: Gathered, changes: Change[], exclude: boolean, withdrawals: string) {
+  const fs = yield* FileSystem.FileSystem;
   const installed = gathered.inventory;
 
   // Before any plugin is linked, so a plugin can watch for settings even before they're published.
-  prepareAppliedSettings(office);
+  yield* prepareAppliedSettings(office);
 
   // .office/packages/ holds only what sync pulled in, so a folder no package wants goes. Its panel
   // stays on the app's machine, where other offices may use it.
   const removedPanels: string[] = [];
   let declarations: Map<string, Declaration> | undefined;
 
-  for (const name of readdirSync(withdrawals)) {
+  for (const name of yield* fs.readDirectory(withdrawals)) {
     if (installed.unread.has(name) || installed.selected.has(name)) continue;
 
     // The last synced registration names the bundle.
-    const claim = (declarations ??= readDeclarations(office)).get(name);
+    const claim = (declarations ??= yield* plain(() => readDeclarations(office))).get(name);
     const bundle = claim?.state === "declared" ? claim.paths.panel : undefined;
 
-    if (bundle !== undefined && existsSync(join(withdrawals, name, bundle))) removedPanels.push(name);
+    if (bundle !== undefined && (yield* fs.exists(join(withdrawals, name, bundle)))) removedPanels.push(name);
 
-    changes.push(...removePackage(office, name, join(withdrawals, name)));
-    rmSync(join(withdrawals, name), { recursive: true });
+    changes.push(...yield* plain(() => removePackage(office, name, join(withdrawals, name))));
+    yield* fs.remove(join(withdrawals, name), { recursive: true });
   }
 
   // The machine is reconciled, and packages' sync functions run, only once every selected package
-  // loaded. A sync function that throws stops the rest, plugins and panels included.
+  // loaded. A sync function that fails stops the rest, plugins and panels included.
   const paths = new Set<string>();
 
   if (gathered.unread.size) {
@@ -58,69 +60,84 @@ export async function applyPackages(office: Office, gathered: Gathered, changes:
     changes.push(`not publishing the applied settings: package ${unknown} is selected but unread, so they would be incomplete`, `not running any package's sync function: what package ${unknown} registers is unknown until a sync loads it`, `not reconciling any package's tools or machine files: what package ${unknown} claims is unknown until a sync loads it`);
   } else {
     // Before any hook or delivery, so each sees the settings it is applied with. A hook that
-    // throws later leaves them published, and excluded from commits. Settings Git wouldn't
+    // fails later leaves them published, and excluded from commits. Settings Git wouldn't
     // ignore aren't published: the application stops, any earlier snapshot left as it was.
-    const exclusion = excludeAppliedSettings(office);
+    const exclusion = yield* plain(() => excludeAppliedSettings(office));
 
     changes.push(...exclusion);
 
-    if (exclusion.some(isFailure)) throw new Error(`not publishing the applied settings: ${appliedSettingsPath} isn't kept out of commits (above)`);
-    changes.push(...publishAppliedSettings(office, installed.installed));
-    changes.push(...publishToolsLocation(office));
+    if (exclusion.some(isFailure)) return yield* new OfficeError(`not publishing the applied settings: ${appliedSettingsPath} isn't kept out of commits (above)`);
+    changes.push(...yield* publishAppliedSettings(office, installed.installed));
+    changes.push(...yield* plain(() => publishToolsLocation(office)));
 
-    for await (const result of runPackageHooks(office, gathered, { phase: "sync", exclude: additions => {
+    const hooks = runPackageHooks(office, gathered, { phase: "sync", exclude: additions => {
       for (const path of additions) paths.add(excludedPath(path));
-    }, updateExcluded: change => updateExcludedOrThrow(office, change) })) {
-      if (!result.ok) throw new SyncStopped(result.problem, "hook");
+    }, updateExcluded: change => updateExcludedOrThrow(office, change) });
+
+    // One package's sync function at a time, in load order; the first that fails stops the rest.
+    while (true) {
+      const next = yield* plainPromise(() => hooks.next());
+
+      if (next.done) break;
+      const result = next.value;
+
+      if (!result.ok) {
+        yield* plainPromise(() => hooks.return(undefined));
+
+        return yield* new SyncStopped({ message: result.problem, step: "hook" });
+      }
+
       changes.push(...result.lines);
     }
 
-    changes.push(...syncTools(office, gathered.packages, [...gathered.selected]), ...syncMachine(office, machineReconciliation, gathered));
+    changes.push(...yield* plain(() => [...syncTools(office, gathered.packages, [...gathered.selected]), ...syncMachine(office, machineReconciliation, gathered)]));
   }
 
-  let plan: ReturnType<typeof withPluginPlan>;
-
-  try {
-    plan = withPluginPlan(office, { ...installed, problems: [] }, gathered.assets);
+  // Any failure while planning or delivering plugins stops the application there.
+  const plan = yield* anyFailure(Effect.gen(function* () {
+    const plan = yield* plain(() => withPluginPlan(office, { ...installed, problems: [] }, gathered.assets));
 
     changes.push(...plan.problems.map((problem) => failure(`FAILED package ${problem.packages.join(", ")}: ${problem.message}`)));
 
-    if (plan.conflict) throw new Error("a plugin destination belongs to the owner");
-    changes.push(...deliverPlugins(office, plan, path => updateExcludedOrThrow(office, { add: [path] })));
-  } catch (error) {
-    throw new SyncStopped(error instanceof Error ? error.message : String(error), "plugins", { cause: error });
-  }
+    if (plan.conflict) return yield* new OfficeError("a plugin destination belongs to the owner");
+    changes.push(...yield* plain(() => deliverPlugins(office, plan, path => updateExcludedOrThrow(office, { add: [path] }))));
 
-  changes.push(...installPanels(office, plan.panels, removedPanels));
-  changes.push(...linkForEditors(office.dir));
+    return plan;
+  })).pipe(Effect.mapError(error => new SyncStopped({ message: error instanceof Error ? error.message : String(error), step: "plugins" })));
+
+  changes.push(...yield* installPanels(office, plan.panels, removedPanels));
+  changes.push(...yield* plain(() => linkForEditors(office.dir)));
 
   const excluded = [...paths].sort();
 
-  if (exclude && !gathered.unread.size) changes.push(...excludePlumbing(office, gathered.committed, excluded));
+  if (exclude && !gathered.unread.size) changes.push(...yield* plain(() => excludePlumbing(office, gathered.committed, excluded)));
 
   return excluded;
-}
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
 
-export class SyncStopped extends Error {
-  constructor(message: string, readonly step: "hook" | "plugins", options?: ErrorOptions) {
-    super(message, options);
-  }
-}
+/** A package's sync function failed (`hook`), or plugin delivery did (`plugins`): a full sync runs none of its later steps. */
+export class SyncStopped extends Schema.TaggedError<SyncStopped>()("SyncStopped", {
+  message: Schema.String,
+  step: Schema.Literals(["hook", "plugins"]),
+}) {}
+
+/** Plain code throws Node's errors, which plain() keeps as defects: any of them stops plugin delivery, as it did. */
+const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
 
 /**
  * Installs each package's desktop app panel on the machine the app runs on, and says how to remove
  * the panel of a package that left office.yaml. The app machine is looked up only when there is a
  * panel to handle; when it can't be reached, nothing is installed.
  */
-function installPanels(office: Office, bundles: ReadonlyMap<string, string>, removed: string[]): Change[] {
+const installPanels = Effect.fnUntraced(function* (office: Office, bundles: ReadonlyMap<string, string>, removed: string[]) {
   const panels = [...bundles].map(([name, bundle]) => ({ name, bundle }));
 
   if (panels.length === 0 && removed.length === 0) return [];
 
-  const where = locate();
+  const where = yield* plain(locate);
   const names = panels.map((panel) => panelId(panel.name)).join(", ");
 
   if (where.kind === "unreachable") return panels.length === 0 ? [] : [`not installing panels (${names}): ${where.reason}`];
 
-  return [...panels.flatMap((panel) => installPanel(where.machine, office, panel)), ...removed.map((name) => removalNote(where.machine, name))];
-}
+  return yield* plain((): Change[] => [...panels.flatMap((panel) => installPanel(where.machine, office, panel)), ...removed.map((name) => removalNote(where.machine, name))]);
+});

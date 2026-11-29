@@ -8,6 +8,7 @@ import type { Plugin } from "@opencode/plugin/effect";
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
 import { officePlugin, replacePackage } from "../../../test/support/plugin-office.fixture.ts";
 import { startBrowser } from "./session.fixture.ts";
+import { run } from "../../../test/support/effect.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "browser-plugin-"));
 
@@ -90,8 +91,8 @@ test("this package's applied settings reload the skill and servers, and another 
 
   try {
     // Had another package's change reloaded, its reloads would come first, with Browse still on.
-    writeAppliedSnapshot(office, { browser: { agent_browser_tools: "core", browse: true, system_chrome: false }, design: { port: 2 } });
-    writeAppliedSnapshot(office, { browser: { agent_browser_tools: "core", browse: false, system_chrome: false }, design: { port: 2 } });
+    await run(writeAppliedSnapshot(office, { browser: { agent_browser_tools: "core", browse: true, system_chrome: false }, design: { port: 2 } }));
+    await run(writeAppliedSnapshot(office, { browser: { agent_browser_tools: "core", browse: false, system_chrome: false }, design: { port: 2 } }));
     const reloads = [await session.reloaded(), await session.reloaded()];
 
     expect(reloads.map(reload => reload.domain).sort()).toEqual(["mcp", "skill"]);
