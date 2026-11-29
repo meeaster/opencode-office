@@ -4,7 +4,7 @@ import type { Plugin, Skill } from "@opencode/plugin";
 import type { MCPEditor } from "@opencode/plugin/promise/mcp";
 import type { SkillEditor } from "@opencode/plugin/promise/skill";
 
-import type { AppliedSettings } from "../../sdk/applied-settings.ts";
+import type { AppliedSettings } from "../../sdk/applied-settings-legacy.ts";
 import { writeAppliedSnapshot } from "../../src/applied-settings.ts";
 import { bundlePlugin, toolPath } from "../../src/tool.ts";
 

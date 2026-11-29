@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { appliedSettingsPath } from "@office/sdk/applied-settings";
+import { appliedSettingsPath } from "@office/sdk/applied-settings-legacy";
 
 const { OFFICE_TOOL, OFFICE_ROOT, OFFICE_PACKAGE_DATA } = process.env;
 

@@ -22,7 +22,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { Plugin, Skill } from "@opencode/plugin";
-import { type AppliedSettings, officeRootOf, readPackageMode, watchAppliedSettings, watchPackageFolder } from "@office/sdk/applied-settings";
+import { type AppliedSettings, officeRootOf, readPackageMode, watchAppliedSettings, watchPackageFolder } from "@office/sdk/applied-settings-legacy";
 import { currentLink, readLocation, resolveTool, toolsLocationPath } from "@office/tools/applied";
 import { agentBrowser } from "../tool.ts";
 

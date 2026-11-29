@@ -3,7 +3,7 @@ import { chmodSync, existsSync, readlinkSync, realpathSync, renameSync, rmSync }
 import { join } from "node:path";
 import { git } from "../../src/git.ts";
 import { appliedReferences } from "../../src/features/references/applied-references.ts";
-import { readAppliedSettings } from "../../sdk/applied-settings.ts";
+import { readAppliedSettings } from "../../sdk/applied-settings-legacy.ts";
 import { loadOffice } from "../../src/office.ts";
 import { toolPath } from "../../src/tool.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";

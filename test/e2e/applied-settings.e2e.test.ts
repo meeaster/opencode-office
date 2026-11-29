@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, lstatSync, realpathSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AppliedSettings } from "../../sdk/applied-settings.ts";
+import type { AppliedSettings } from "../../sdk/applied-settings-legacy.ts";
 import { git } from "../../src/git.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, settingsSchema, writePackage } from "../support/test-package.ts";

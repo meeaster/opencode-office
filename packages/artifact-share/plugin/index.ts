@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Plugin, Skill } from "@opencode/plugin";
-import { officeRootOf } from "@office/sdk/applied-settings";
+import { officeRootOf } from "@office/sdk/applied-settings-legacy";
 
 const office = officeRootOf(dirname(fileURLToPath(import.meta.url)));
 const file = join(office, ".office/packages/artifact-share/skills/share-artifact/SKILL.md");

@@ -6,11 +6,12 @@ import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { dirname, join, resolve } from "node:path";
 
+import type { Schema } from "effect";
 import * as v from "valibot";
 import { isMap, isNode, isScalar, isSeq, parse, parseDocument, stringify } from "yaml";
 
-import { check, type Parsed } from "./parse.ts";
-import { type OfficeConfig, officeSchema, type ResolvedTools, resolveTools, scalarSetting, type SettingValue } from "./schema.ts";
+import { decode, type Parsed } from "./parse.ts";
+import { OfficeConfig, type ResolvedTools, resolveTools, scalarSetting, type SettingValue } from "./schema.ts";
 
 /** Where the office is mounted in the `opencode` container, and so the folder sessions start in. */
 export const containerOfficeDir = "/home/office/workspace";
@@ -85,7 +86,7 @@ function expandHome(path: string): string {
 }
 
 /** Parse office.yaml once, validating the fields needed by this reader. */
-export function readOfficeFields<S extends v.GenericSchema>(dir: string, schema: S, logLevel: "warn" | "error" = "warn"): v.InferOutput<S> {
+export function readOfficeFields<S extends Schema.ConstraintDecoder<unknown>>(dir: string, schema: S, logLevel: "warn" | "error" = "warn"): S["Type"] {
   let document;
 
   try {
@@ -94,7 +95,7 @@ export function readOfficeFields<S extends v.GenericSchema>(dir: string, schema:
     throw new OfficeError(`office.yaml: ${error instanceof Error ? error.message : String(error)}`);
   }
 
-  const result = check(v.safeParse(schema, document));
+  const result = decode(schema, document);
 
   if (!result.ok) throw new OfficeError(`office.yaml is not valid:\n${result.errors.map((line) => `  ${line}`).join("\n")}`);
 
@@ -102,7 +103,7 @@ export function readOfficeFields<S extends v.GenericSchema>(dir: string, schema:
 }
 
 export function readConfig(dir: string): OfficeConfig {
-  return readOfficeFields(dir, officeSchema);
+  return readOfficeFields(dir, OfficeConfig);
 }
 
 /**
@@ -222,7 +223,7 @@ function decodeConfig(text: string) {
 function editConfig(office: Office, edit: (text: string) => string): Office {
   const path = join(office.dir, "office.yaml");
   const text = edit(readFileSync(path, "utf8"));
-  const result = check(v.safeParse(officeSchema, decodeConfig(text)));
+  const result = decode(OfficeConfig, decodeConfig(text));
 
   if (!result.ok) throw new OfficeError(`office.yaml would not be valid:\n${result.errors.map((line) => `  ${line}`).join("\n")}`);
   writeConfig(path, text);
@@ -275,7 +276,7 @@ export function replacePackageSetting(office: Office, name: string, path: readon
   const decoded = decodeConfig(candidate);
 
   if (!isDeepStrictEqual(decoded, withDecoded(decodeConfig(text), target, value))) throw new OfficeError(`${at}: office.yaml would change more than that setting (is its value shared through an anchor?); edit it by hand`);
-  const document = check(v.safeParse(officeSchema, decoded));
+  const document = decode(OfficeConfig, decoded);
 
   if (!document.ok) throw new OfficeError(`office.yaml would not be valid:\n${document.errors.map((line) => `  ${line}`).join("\n")}`);
   const entry = document.value.packages.find(item => item.name === name);

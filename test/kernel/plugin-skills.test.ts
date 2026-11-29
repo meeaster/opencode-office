@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Location, Plugin, Skill } from "@opencode/plugin";
 import type { SkillEditor } from "@opencode/plugin/promise/skill";
 
-import type { AppliedSettings } from "../../sdk/applied-settings.ts";
+import type { AppliedSettings } from "../../sdk/applied-settings-legacy.ts";
 import { officePlugin, pluginContext, skillEditor } from "../support/plugin-office.fixture.ts";
 
 const cases: { name: string; id: string; settings: AppliedSettings }[] = [

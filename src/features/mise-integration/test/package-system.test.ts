@@ -16,7 +16,7 @@ import { project } from "../projection.ts";
 import { mise, type Recipe } from "../../../../packages/mise-integration/handles.ts";
 import { fragmentNotes } from "../delivery.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
-import { readAppliedSettings } from "../../../../sdk/applied-settings.ts";
+import { readAppliedSettings } from "../../../../sdk/applied-settings-legacy.ts";
 
 let dir: string;
 
@@ -316,7 +316,7 @@ test("a recipe applies only when office.yaml explicitly enables its setting and 
   const { loaded, item } = read();
   const projected = { ...item, ...project(item, rows) };
   expect(systemApplies(loaded, projected)).toBe(true);
-  projected.entry.settings = { system: "true" };
+  projected.entry = { ...projected.entry, settings: { system: "true" } };
   expect(systemApplies(loaded, projected)).toBe(false);
 });
 

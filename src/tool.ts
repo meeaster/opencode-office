@@ -36,7 +36,7 @@ export const assets = ["template", "LICENSE", "image", "compose.yaml", "sdk"];
 /**
  * The built-in packages whose `plugin/` an office gets as one bundled `index.js`, because the
  * plugin imports the tool's own code: the office.yaml schema and its libraries, or the applied
- * settings reader, `@office/sdk/applied-settings`.
+ * settings reader, `@office/sdk/applied-settings-legacy`.
  */
 export const bundledPlugins = ["artifact-share", "aws-emulator", "browser", "design", "knowledge", "office"];
 

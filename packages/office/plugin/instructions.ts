@@ -5,11 +5,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { officeRootAt } from "@office/sdk/applied-settings";
-import * as v from "valibot";
+import { officeRootAt } from "@office/sdk/applied-settings-legacy";
 
-import { check, type Parsed } from "../../../src/parse.ts";
-import { officeSchema, resolveTools } from "../../../src/schema.ts";
+import { decode, type Parsed } from "../../../src/parse.ts";
+import { OfficeConfig, resolveTools } from "../../../src/schema.ts";
 import { type AppliedReference, appliedReferences } from "../../../src/features/references/applied-references.ts";
 import sessionScope from "../claude/session-scope.txt" with { type: "text" };
 
@@ -18,7 +17,7 @@ type OfficeInfo = { name: string; references: AppliedReference[]; referenceNotes
 
 function readOffice(office: string): Parsed<OfficeInfo> {
   // The plugin and the compiled `office` both run on Bun, which parses YAML itself.
-  const result = check(v.safeParse(officeSchema, Bun.YAML.parse(readFileSync(join(office, "office.yaml"), "utf8"))));
+  const result = decode(OfficeConfig, Bun.YAML.parse(readFileSync(join(office, "office.yaml"), "utf8")));
 
   if (!result.ok) return result;
 

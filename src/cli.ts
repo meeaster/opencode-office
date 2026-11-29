@@ -48,7 +48,7 @@ import { onTerminal, reported, type Reporter, type Stage } from "./report/index.
 import { age } from "./schema.ts";
 import { writeContainerWrappers } from "./features/tools/sfw.ts";
 import { version } from "./tool.ts";
-import { AppliedSettingsError, canonicalJson, readAppliedSettings } from "../sdk/applied-settings.ts";
+import { AppliedSettingsError, canonicalJson, readAppliedSettings } from "../sdk/applied-settings-legacy.ts";
 
 const usage = `usage: office <command> [--office <dir>]
 

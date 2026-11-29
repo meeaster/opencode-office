@@ -2,14 +2,13 @@
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import * as v from "valibot";
 import { parse, stringify } from "yaml";
 
 import { openCheckoutLease, publicationLease } from "./checkout-lease.ts";
 import { atomicWrite } from "./lib/atomic-write.ts";
-import { type Lock, type LockedPackage, lockSchema, type PackageLock, parsePackageLock, parseToolLock, type ToolLock } from "./lock-schema.ts";
+import { Lock, type LockedPackage, type PackageLock, parsePackageLock, parseToolLock, type ToolLock } from "./lock-schema.ts";
 import { OfficeError } from "./office.ts";
-import { check } from "./parse.ts";
+import { decode } from "./parse.ts";
 import { type PinnedTool, pinnedTools } from "./schema.ts";
 
 export type Pin = Lock[PinnedTool];
@@ -120,7 +119,7 @@ export function lockSections(text: string | null): ReadSections {
     return { runtime: refused, packages: refused, tools: refused, unknown };
   }
 
-  const runtime = Object.keys(pins).length === 0 ? { ok: true as const, value: undefined } : check(v.safeParse(lockSchema, pins));
+  const runtime = Object.keys(pins).length === 0 ? { ok: true as const, value: undefined } : decode(Lock, pins);
 
   const locked = packages === undefined ? { ok: true as const, value: new Map() } : parsePackageLock(packages);
   const desired = tools === undefined ? { ok: true as const, value: new Map() } : parseToolLock(tools);
