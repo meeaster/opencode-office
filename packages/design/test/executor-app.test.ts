@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { SettingValue } from "@office/sdk";
+import type { SettingValue } from "@office/sdk/legacy";
 import { defaultOffSetting, settingProperties } from "../../../src/loader/sources/manifest-schema.ts";
 import { settings } from "../executor-app/package.ts";
 import manifest from "../office.ts";

@@ -8,7 +8,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 
-import type { ExecutorAccess } from "@office/sdk";
+import type { ExecutorAccess } from "@office/sdk/legacy";
 import { catalogPlan, type ExecutorApp, frameworkVersion, installedApps, installMissing, organizationPath, unexpected } from "./catalog.ts";
 import { withFramework } from "./framework-pin.ts";
 import { adoptionMarker, type AppFolder, readManifest } from "./inventory.ts";

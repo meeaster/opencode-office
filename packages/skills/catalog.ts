@@ -1,7 +1,7 @@
 // Every skill the declared sources offer, enabled or not, read without fetching anything.
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, posix, relative, sep } from "node:path";
-import type { Entries } from "@office/sdk";
+import type { Entries } from "@office/sdk/legacy";
 import { redactUrl } from "@office/sdk/redact-url";
 import { checkoutFolder, short } from "./git.ts";
 import { skills } from "./handles.ts";

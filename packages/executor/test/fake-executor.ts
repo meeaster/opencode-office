@@ -3,7 +3,7 @@
 import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
-import type { ExecutorAccess, OpenCodeLink } from "@office/sdk";
+import type { ExecutorAccess, OpenCodeLink } from "@office/sdk/legacy";
 import { client } from "../../../src/features/executor/executor.ts";
 import { toolPath } from "../../../src/tool.ts";
 

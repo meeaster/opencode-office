@@ -6,7 +6,7 @@
 // once per evaluated package set, and each decides what a problem means. Nothing is read from an
 // earlier run, and nothing is saved for a later one.
 import * as v from "valibot";
-import type { Entries, RegistryDefinition, RegistryEntry, SettingValue } from "../sdk/index.ts";
+import type { Entries, RegistryRef, SettingValue } from "../sdk/index.ts";
 import { references } from "../packages/references/repositories.ts";
 import { type AssetPaths, contributedAssets } from "./features/opencode/assets.ts";
 import { machineCollection, project, type ProjectedPackage, recipeSystem } from "./features/mise-integration/projection.ts";
@@ -17,6 +17,8 @@ import { declaredCommands, nameProblems, type NameProblem, type RegisteredComman
 import type { Office } from "./office.ts";
 import { type InstalledPackage, installedPackages, type InstalledPackages, problemLine } from "./loader/definitions/inventory.ts";
 import { registerPackages, type RegisteredRegistry } from "./loader/definitions/registration.ts";
+import { loadEffect } from "./loader/definitions/sdk.ts";
+import { decodeEntry } from "./loader/definitions/settings.ts";
 import type { PackageProblem } from "./loader/sources/selection.ts";
 import type { PackageManifest } from "./loader/sources/manifest-schema.ts";
 
@@ -33,7 +35,7 @@ export type GatherProblem = PackageProblem & { named?: true };
 type Contributor = { owner: string; namespace: string; settings: Record<string, SettingValue>; folder: string; root: string };
 
 /** A validated entry: its registry, its frozen value, and who added it. */
-export type Entry = Contributor & { id: string; value: RegistryEntry };
+export type Entry = Contributor & { id: string; value: unknown };
 
 /** A package whose setup ran: its name, namespace and settings, the folder its definition loaded from, its delivery folder, and what it registered. */
 export type SetUp = Awaited<ReturnType<typeof registerPackages>>[number];
@@ -103,6 +105,7 @@ const string = v.string();
  * effective system setup, and a recipe whose file doesn't read is its package's problem.
  */
 export async function gatherPackages(office: Office, { skip = new Set<string>(), machine = false }: { skip?: ReadonlySet<string>; machine?: boolean } = {}): Promise<Gathered> {
+  await loadEffect();
   const inventory = installedPackages(office, skip, true);
   const problems: GatherProblem[] = inventory.problems.map(({ packages, message }) => ({ packages, message }));
   const settings = new Map(inventory.installed.map(item => [item.entry.name, item.settings]));
@@ -151,7 +154,7 @@ export async function gatherPackages(office: Office, { skip = new Set<string>(),
     names: nameProblems(commands),
     committed: committed.folders,
     references: readEntries(added, references).map(({ value, owner }) => ({ ...value, owner })),
-    entries: <T extends RegistryEntry>(registry: RegistryDefinition<T>) => {
+    entries: <T>(registry: RegistryRef<T>) => {
       if (!complete) throw new Error(`cannot read ${registry.id}: the packages' registrations are incomplete: ${incomplete()}`);
 
       return readEntries(added, registry);
@@ -178,14 +181,14 @@ function committedFolders(definitions: ReadonlyMap<string, Pick<PackageManifest,
 }
 
 /** A registry's entries, sharing the frozen values. */
-export function readEntries<T extends RegistryEntry>(entries: readonly Entry[], registry: RegistryDefinition<T>) {
+export function readEntries<T>(entries: readonly Entry[], registry: RegistryRef<T>) {
   // SAFETY: the id selects entries validated by the provider, whose handle supplies their type.
   return entries.flatMap(({ id, value, owner, namespace, settings, folder, root }) => id === registry.id ? [{ value: value as T, owner, namespace, settings: structuredClone(settings), folder, root }] : []);
 }
 
 type EntryData = { objects: Set<object>; defined: number };
 
-function entryData(value: RegistryEntry[string], data: EntryData = { objects: new Set(), defined: 0 }, path = ""): EntryData {
+function entryData(value: unknown, data: EntryData = { objects: new Set(), defined: 0 }, path = ""): EntryData {
   if (typeof value === "number" && !Number.isFinite(value)) throw new Error(`${path || "value"} must be finite`);
 
   if (value === null || typeof value !== "object" || data.objects.has(value)) return data;
@@ -210,7 +213,7 @@ function entryData(value: RegistryEntry[string], data: EntryData = { objects: ne
   return data;
 }
 
-function freeze(value: RegistryEntry): void {
+function freeze(value: unknown): void {
   for (const object of entryData(value).objects) Object.freeze(object);
 }
 
@@ -224,8 +227,9 @@ function applyDefaults(candidates: Candidate[]): void {
     changed = false;
 
     for (const candidate of candidates) {
-      if (candidate.schemaError !== undefined) continue;
       const { provider, entry } = candidate;
+
+      if (candidate.schemaError !== undefined || provider.kind !== "legacy") continue;
 
       try {
         provider.validate(entry.value);
@@ -240,25 +244,44 @@ function applyDefaults(candidates: Candidate[]): void {
   } while (changed);
 }
 
-function validateEntry({ provider: { handle, validate }, entry: { value }, schemaError }: Candidate): void {
+/** Checks a legacy entry in place, its defaults already applied: the first problem as `<path> <reason>`. */
+function legacyProblem(validate: Extract<RegisteredRegistry, { kind: "legacy" }>["validate"], value: unknown): string | undefined {
+  if (validate(value)) return;
+  const issue = validate.errors?.[0];
+  const path = issue?.instancePath.slice(1).replaceAll("/", ".").replaceAll("~1", "/").replaceAll("~0", "~");
+  const field = issue?.params.additionalProperty ?? issue?.params.missingProperty;
+
+  const reason = issue?.keyword === "additionalProperties" ? "is not declared"
+    : issue?.keyword === "required" ? "is required"
+    : issue?.message ?? "is invalid";
+
+  return `${[path, field].filter(Boolean).join(".") || "value"} ${reason}`;
+}
+
+/** Validates and freezes a candidate's entry: a legacy one in place, an Effect one replaced by what its schema decodes. */
+function validateEntry(candidate: Candidate): void {
+  const { provider, entry, schemaError } = candidate;
+  // Its schema checked the value its key and check read.
+  const handle: RegistryRef<unknown> & { check?(entry: unknown): unknown } = provider.handle;
+
   try {
     if (schemaError !== undefined) throw new Error(schemaError);
 
-    freeze(value);
+    freeze(entry.value);
 
-    if (!validate(value)) {
-      const issue = validate.errors?.[0];
-      const path = issue?.instancePath.slice(1).replaceAll("/", ".").replaceAll("~1", "/").replaceAll("~0", "~");
-      const field = issue?.params.additionalProperty ?? issue?.params.missingProperty;
+    if (provider.kind === "effect") {
+      const decoded = decodeEntry(provider.handle.schema, entry.value);
 
-      const reason = issue?.keyword === "additionalProperties" ? "is not declared"
-        : issue?.keyword === "required" ? "is required"
-        : issue?.message ?? "is invalid";
+      if (!decoded.ok) throw new Error(decoded.error);
+      entry.value = decoded.value;
+      freeze(entry.value);
 
-      throw new Error(`${[path, field].filter(Boolean).join(".") || "value"} ${reason}`);
+      return;
     }
+    const problem = legacyProblem(provider.validate, entry.value);
 
-    const result = handle.check?.(value);
+    if (problem !== undefined) throw new Error(problem);
+    const result = handle.check?.(entry.value);
 
     if (result !== undefined) {
       void Promise.resolve(result).catch(() => undefined);
@@ -268,7 +291,7 @@ function validateEntry({ provider: { handle, validate }, entry: { value }, schem
     let key: string | undefined;
 
     try {
-      const candidate = Object.isFrozen(value) ? handle.key?.(value) : undefined;
+      const candidate = Object.isFrozen(entry.value) ? handle.key?.(entry.value) : undefined;
 
       if (v.is(string, candidate)) key = candidate;
     } catch {
@@ -350,7 +373,7 @@ function keyProblems(entries: Entry[], providers: Map<string, RegisteredRegistry
   const claimant = (owner: string) => owner === "office.yaml" ? owner : `package ${owner}`;
 
   for (const { id, value, owner } of entries) {
-    const provider: RegistryDefinition<RegistryEntry> | undefined = providers.get(id)?.handle ?? (id === references.id ? references : undefined);
+    const provider: (RegistryRef<unknown> & { readonly keyScope?: "office" | "package" }) | undefined = providers.get(id)?.handle ?? (id === references.id ? references : undefined);
 
     if (!provider?.key) continue;
     let key: unknown;

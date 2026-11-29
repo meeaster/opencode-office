@@ -65,8 +65,8 @@ function demo(system = recipe(), schema = settingsSchema({ host: true, system: f
       recipes.add(ctx, ${JSON.stringify(system)});
     },
   }`, `
-    const installs = Registry.define({ id: "mise-integration.installs", schema: { type: "object" } });
-    const recipes = Registry.define({ id: "mise-integration.recipes", schema: { type: "object" } });
+    const installs = Registry.legacy({ id: "mise-integration.installs", schema: { type: "object" } });
+    const recipes = Registry.legacy({ id: "mise-integration.recipes", schema: { type: "object" } });
   `));
   write(join(office, "packages/demo/scripts/install.ts"), "");
   write(join(office, "packages/demo/scripts/prepare.sh"), "");
@@ -171,7 +171,7 @@ test("two enabled recipes setting the same variable are named and the variable i
     setup(ctx) {
       recipes.add(ctx, ${JSON.stringify(recipe({ name: "other", prepare: undefined }))});
     },
-  }`, 'const recipes = Registry.define({ id: "mise-integration.recipes", schema: { type: "object" } });'));
+  }`, 'const recipes = Registry.legacy({ id: "mise-integration.recipes", schema: { type: "object" } });'));
   write(join(other, "system/bootstrap.toml"), "[bootstrap.packages]\n");
   write(config, `${readFileSync(config, "utf8")}  - name: other\n${on}`);
   grantConsent(loadOffice(office), "");

@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import type { OptionalIntegration } from "./integrations.ts";
 import { readPackageJson } from "../sources/manifest.ts";
-import { marked as madeWithSdk } from "../../../sdk/mark.ts";
+import { effectDefinition, marked as madeWithSdk } from "../../../sdk/mark.ts";
+import { plainDefinition } from "./effect-definition.ts";
 import { registerSdk } from "./sdk.ts";
 import { type PackageManifest, parseManifest } from "../sources/manifest-schema.ts";
 import type { Parsed } from "../../parse.ts";
@@ -27,10 +28,10 @@ export function readDefinition(dir: string, name: string, where: string, { verif
 
     registerSdk();
     // Bun loads external TypeScript synchronously in both the launcher and the executable.
-    const document = require(path).default;
+    const document: unknown = require(path).default;
 
     if (!madeWithSdk(document)) return { ok: false, errors: [`${file}: the definition must be the result of Package.define from @office/sdk`] };
-    const result = parseManifest(name, document);
+    const result = parseManifest(name, effectDefinition(document) ? plainDefinition(document) : document);
 
     if (!result.ok) return { ok: false, errors: result.errors.map((error) => `${file}: ${error}`) };
 

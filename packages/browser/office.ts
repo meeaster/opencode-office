@@ -6,7 +6,7 @@ import { agentBrowser } from "./tool.ts";
 
 const chrome = "/usr/bin/google-chrome-stable";
 
-export default Package.define({
+export default Package.legacy({
   settings: {
     type: "object",
     additionalProperties: false,

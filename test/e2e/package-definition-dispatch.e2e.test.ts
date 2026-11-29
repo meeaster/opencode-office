@@ -162,7 +162,7 @@ test("a package command runs from the packages as they are now: edits, settings,
   const module = (commands: string, body = "") => definitionText(`{
     settings:{type:"object",additionalProperties:false,properties:{label:{type:"string",default:"old"},paper:{type:"boolean",default:true}}},
     commands:{${commands}},
-    setup(ctx) {if (ctx.settings.paper) references.add(ctx, {name:"paper",url:"local"}); ${body}}}`, `import {print} from "./edition.ts"; const references = Registry.define({id:"references",schema:{type:"object"}});`);
+    setup(ctx) {if (ctx.settings.paper) references.add(ctx, {name:"paper",url:"local"}); ${body}}}`, `import {print} from "./edition.ts"; const references = Registry.legacy({id:"references",schema:{type:"object"}});`);
 
   writePackage(join(ink, "office.ts"), module(route("folio show", ["folio read"])));
   write(join(ink, "edition.ts"), 'export function print(label: string) { console.log("first:" + label) }');

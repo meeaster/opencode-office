@@ -41,8 +41,8 @@ async function register(...names: string[]) {
   return { setUp, failures };
 }
 
-const offer = `Registry.define({ id: "provider.offers", schema: { type: "object" } })`;
-const integration = (body: string) => `import { Package, Registry } from "@office/sdk";\nexport default Package.integration()(${body});\n`;
+const offer = `Registry.legacy({ id: "provider.offers", schema: { type: "object" } })`;
+const integration = (body: string) => `import { Package, Registry } from "@office/sdk";\nexport default Package.legacyIntegration()(${body});\n`;
 
 test("only selected integrations run, sequentially after their package's setup; an unread provider is a failure", async () => {
   pkg("consumer", definitionText(`{settings:{type:"object",properties:{title:{type:"string",default:"T"}}},async setup(ctx){await Promise.resolve(); ${offer}.add(ctx, { directory: "own" });}}`), { "@office/provider": "./adapters/skills.ts" });
@@ -78,7 +78,7 @@ test("integration failures name the provider and module, retain the cause, and a
     ["broken", 'import { apps } from "@office/absent-provider/apps";\nexport default apps;\n'],
     ["plain", "export default { setup() {} };\n"],
     ["getter", `import { Package, Registry } from "@office/sdk";\nlet reads = 0;
-const exported = Package.integration()({ get setup() {
+const exported = Package.legacyIntegration()({ get setup() {
   if (++reads > 1) throw new Error("read twice");
   return function (ctx) { ${offer}.add(ctx, { receiver: this === exported }); };
 } });
@@ -112,11 +112,11 @@ export default exported;\n`],
 
 test("registration checks registry ids and compiles schemas; values wait for gathering", async () => {
   pkg("foreign", definitionText(`{ setup(ctx) { ctx.registry(${offer}); } }`));
-  pkg("malformed", definitionText(`{ setup(ctx) { ctx.registry(Registry.define({ id: "malformed", schema: { type: "object", required: "title" } })); } }`));
+  pkg("malformed", definitionText(`{ setup(ctx) { ctx.registry(Registry.legacy({ id: "malformed", schema: { type: "object", required: "title" } })); } }`));
   pkg("provider", definitionText(`{ setup(ctx) { ctx.registry(${offer}); } }`));
   pkg("array", definitionText(`{ setup(ctx) { ${offer}.add(ctx, ["x"]); } }`));
   pkg("catalog", definitionText(`{ setup(ctx) {
-    const own = Registry.define({ id: "catalog", schema: { type: "object", properties: { count: { type: "integer", default: 1 } } } });
+    const own = Registry.legacy({ id: "catalog", schema: { type: "object", properties: { count: { type: "integer", default: 1 } } } });
     ctx.registry(own);
     own.add(ctx, { name: "first" });
     ${offer}.add(ctx, { title: "x" });

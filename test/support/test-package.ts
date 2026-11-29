@@ -47,11 +47,20 @@ export function settingsSchema(defaults: Record<string, string | number | boolea
 }
 
 /**
- * The source of a definition module whose default export is `Package.define(<body>)`: `body` is
+ * The source of a definition module whose default export is `Package.legacy(<body>)`: `body` is
  * the object's source, and `prelude` any statements before it (imports, a marker).
  */
 export function definitionText(body: string, prelude = "") {
-  return `import { Package, Registry } from "@office/sdk";\n${prelude}\nexport default Package.define(${body});\n`;
+  return `import { Package, Registry } from "@office/sdk";\n${prelude}\nexport default Package.legacy(${body});\n`;
+}
+
+/**
+ * The source of a definition module made with the Effect API, whose default export is
+ * `Package.define(<body>)`: it imports `effect` and `effect/process` as a package does, from the
+ * executable, and `prelude` holds any statements before it.
+ */
+export function effectDefinitionText(body: string, prelude = "") {
+  return `import { Effect, FileSystem, Schema } from "effect";\nimport { ChildProcess, ChildProcessSpawner } from "effect/process";\nimport { Package, PackageError, Registry } from "@office/sdk";\n${prelude}\nexport default Package.define(${body});\n`;
 }
 
 /**
@@ -73,7 +82,7 @@ export type TestSeed = { destination: string; source: string } | { destination: 
  * (handles match by id), so a package run from source needs no `@office/seeds` import.
  */
 export function seedingDefinition(seeds: TestSeed[]) {
-  return definitionText(`{ setup(ctx) { for (const seed of ${JSON.stringify(seeds)}) seeds.add(ctx, seed); } }`, 'const seeds = Registry.define({ id: "seeds", schema: { type: "object" } });');
+  return definitionText(`{ setup(ctx) { for (const seed of ${JSON.stringify(seeds)}) seeds.add(ctx, seed); } }`, 'const seeds = Registry.legacy({ id: "seeds", schema: { type: "object" } });');
 }
 
 /** A definition whose `sync` writes `text` to `file` in the office, so a test sees whether, and from which version, it ran. */

@@ -96,7 +96,7 @@ test("a Git package that can't be fetched doesn't stop the others, but no packag
   const repo = join(root, "unreachable-source");
   const local = join(dir, "packages/local");
   git(["init", "-qb", "main", repo]);
-  writePackage(join(repo, "remote/office.ts"), definitionText('{setup(c){c.registry(Registry.define({id:"remote.items",schema:{type:"object"}})); mise.tasks.add(c, {name:"hello",script:"hello.sh",description:"Remote hello"}); opencode.plugins.add(c, {directory: "plugin"})}}', 'import { mise } from "@office/mise-integration"; import {opencode} from "@office/opencode";'), { name: "remote", dependencies: ["mise-integration", "opencode"] });
+  writePackage(join(repo, "remote/office.ts"), definitionText('{setup(c){c.registry(Registry.legacy({id:"remote.items",schema:{type:"object"}})); mise.tasks.add(c, {name:"hello",script:"hello.sh",description:"Remote hello"}); opencode.plugins.add(c, {directory: "plugin"})}}', 'import { mise } from "@office/mise-integration"; import {opencode} from "@office/opencode";'), { name: "remote", dependencies: ["mise-integration", "opencode"] });
   write(join(repo, "remote/hello.sh"), "echo hello\n");
   write(join(repo, "remote/plugin/index.ts"), "export default { id: \"remote\", async setup() {} };\n");
   const pinned = commit(repo);
@@ -146,7 +146,7 @@ test("a Git package that can't be fetched doesn't stop the others, but no packag
 
   // The unfetched package is the only provider of a registry the local one adds to: nothing publishes.
   const published = installed();
-  writePackage(join(local, "office.ts"), definitionText('{setup(c){items.add(c, {name:"entry"})}}', 'const items = Registry.define({id:"remote.items",schema:{type:"object"}});'));
+  writePackage(join(local, "office.ts"), definitionText('{setup(c){items.add(c, {name:"entry"})}}', 'const items = Registry.legacy({id:"remote.items",schema:{type:"object"}});'));
   expect(cli(1, "sync", "--packages")).toContain("FAILED package local: no provider registered remote.items");
   expect(installed()).toBe(published);
   expect(existsSync(join(dir, ".office/mise/local.toml"))).toBe(true);

@@ -1,4 +1,5 @@
-import { type CommandInputs, type Entries, type ExecutorAccess, Package, type Problem } from "@office/sdk";
+import { Package } from "@office/sdk";
+import type { CommandInputs, Entries, ExecutorAccess, Problem } from "@office/sdk/legacy";
 
 import { executor } from "./handles.ts";
 import { adoptCatalog } from "./catalog.ts";
@@ -43,7 +44,7 @@ async function deployCommand(inputs: CommandInputs<Settings>) {
   console.log(await deploy(required(executor), inventory(inputs), settings.catalog_apps, terminal(args[0] === "--verbose")));
 }
 
-export default Package.define({
+export default Package.legacy({
   settings,
   commands: {
     "apps deploy": {

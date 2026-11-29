@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { CommandInputs, Entries, RegistryEntry, Settings, SyncInputs } from "@office/sdk";
+import type { CommandInputs, Entries, RegistryEntry, Settings, SyncInputs } from "@office/sdk/legacy";
 import { readEntries } from "../../../src/gather.ts";
 import { registryProblem } from "../../../test/support/registries.fixture.ts";
 import { checkoutFolder, ensureCheckout, resolveTrack } from "../git.ts";

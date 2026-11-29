@@ -12,7 +12,7 @@ const { root, exe, marker, write, read, commit, fixture, collector } = definitio
 const installed = (dir: string) => lstatSync(join(dir, ".office/packages/office")).ino;
 
 /** A definition declaring `jobs` to the cron registry (handles match by id, so it needs no import). */
-const handle = 'const cron = { jobs: Registry.define({id:"cron.jobs",schema:{type:"object"}}) };';
+const handle = 'const cron = { jobs: Registry.legacy({id:"cron.jobs",schema:{type:"object"}}) };';
 const declaring = (jobs: object[], extra = "") => definitionText(`{setup(c){for (const job of ${JSON.stringify(jobs)}) cron.jobs.add(c, job); ${extra}}}`, handle);
 
 /** office.yaml's cron entry, keeping the office's two default jobs off unless asked. */

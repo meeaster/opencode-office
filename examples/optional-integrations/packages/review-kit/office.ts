@@ -1,6 +1,6 @@
 import { Package } from "@office/sdk";
 
-export default Package.define({
+export default Package.legacy({
   settings: {
     type: "object",
     additionalProperties: false,

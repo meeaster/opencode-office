@@ -2,7 +2,7 @@ import { Package } from "@office/sdk";
 import { skills } from "@office/skills";
 import { tools } from "@office/tools";
 
-export default Package.define({
+export default Package.legacy({
   settings: {
     type: "object",
     additionalProperties: false,

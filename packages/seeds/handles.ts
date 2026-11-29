@@ -6,7 +6,7 @@ import { Registry } from "@office/sdk";
  */
 export type Seed = { destination: string; source: string; text?: never } | { destination: string; text: string; source?: never };
 
-export const seeds = Registry.define<Seed>({
+export const seeds = Registry.legacy<Seed>({
   id: "seeds",
   schema: {
     type: "object",

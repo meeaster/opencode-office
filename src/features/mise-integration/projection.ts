@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve, relative } from "node:path";
 import * as v from "valibot";
 import { mise, type Install, type Recipe, type Task } from "../../../packages/mise-integration/handles.ts";
-import type { RegistryDefinition, RegistryEntry } from "../../../sdk/index.ts";
+import type { RegistryRef } from "../../../sdk/index.ts";
 import { tools, type Provision, type Requirement as ToolRequirement } from "../../../packages/tools/handles.ts";
 import type { Office } from "../../office.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
@@ -36,10 +36,10 @@ function asset(item: InstalledPackage, file: string) {
 /** A recipe without its ready paths, which its bootstrap file adds to. */
 const recipeBlock = v.object(v.omit(systemBlock, ["ready"]).entries);
 
-type ClaimRow = { id: string; value: RegistryEntry };
+type ClaimRow = { id: string; value: unknown };
 
 /** Gathering already validated each value against its registry id. */
-function isClaim<Value extends RegistryEntry>(row: ClaimRow, registry: RegistryDefinition<Value>): row is { id: string; value: Value } {
+function isClaim<Value>(row: ClaimRow, registry: RegistryRef<Value>): row is { id: string; value: Value } {
   return row.id === registry.id;
 }
 

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { Entries, Host, Timer, TimerState } from "@office/sdk";
+import type { Entries, Host, Timer, TimerState } from "@office/sdk/legacy";
 import { readEntries } from "../../../src/gather.ts";
 import definition from "../office.ts";
 import { cron, type GivenSettings, type Job } from "../handles.ts";

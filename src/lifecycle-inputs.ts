@@ -3,7 +3,8 @@
 // how it reads what `sync`, `up` and `down` return.
 import * as v from "valibot";
 
-import type { Host, OfficeInfo, SyncInputs, UpInputs } from "../sdk/index.ts";
+import type { OfficeInfo } from "../sdk/index.ts";
+import type { Host, SyncInputs, UpInputs } from "../sdk/legacy.ts";
 import { executorAccess } from "./features/executor/executor.ts";
 import { updateExcludedOrThrow } from "./exclude-plumbing.ts";
 import type { Gathered } from "./gather.ts";

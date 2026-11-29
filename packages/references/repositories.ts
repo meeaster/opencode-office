@@ -2,7 +2,7 @@ import { Registry } from "@office/sdk";
 
 export type Repository = { name: string; url: string; ref?: string; description?: string };
 
-export const references = Registry.define<Repository>({
+export const references = Registry.legacy<Repository>({
   id: "references",
   schema: {
     type: "object",

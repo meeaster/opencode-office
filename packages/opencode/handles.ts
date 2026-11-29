@@ -9,7 +9,7 @@ export type DesktopPanel = { file: string };
 
 /** The plugin and panel registries, one of each per package. */
 export const opencode = {
-  plugins: Registry.define<ServerPlugin>({
+  plugins: Registry.legacy<ServerPlugin>({
     id: "opencode.plugins",
     schema: {
       type: "object",
@@ -20,7 +20,7 @@ export const opencode = {
     key: () => "server directory",
     keyScope: "package",
   }),
-  panels: Registry.define<DesktopPanel>({
+  panels: Registry.legacy<DesktopPanel>({
     id: "opencode.panels",
     schema: {
       type: "object",

@@ -2,7 +2,8 @@
 // a native systemd user unit. The unit's own text is authoritative for ExecStart, restart policy and
 // dependencies: the package either ships the file or renders it once the office's and machine's facts
 // are known, at `office up`, never during setup.
-import { type AddContext, type OfficeInfo, Registry } from "@office/sdk";
+import { Registry } from "@office/sdk";
+import type { AddContext, OfficeInfo } from "@office/sdk/legacy";
 
 /** A tool a unit runs: the handle `tools.require` or `tools.provide` returned, described by its shape. */
 export type UnitTool = { readonly name: string; readonly bin: readonly string[]; readonly minimum?: string };
@@ -42,7 +43,7 @@ export type UserUnit = { id: string; file?: string; render?: (facts: UnitFacts) 
 
 const packageFile = { type: "string", pattern: /^[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/.source };
 
-const registry = Registry.define<UserUnit>({
+const registry = Registry.legacy<UserUnit>({
   id: "systemd.user-units",
   schema: {
     type: "object",
