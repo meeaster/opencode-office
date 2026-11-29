@@ -79,7 +79,7 @@ export function project(item: InstalledPackage, rows: readonly ClaimRow[]): Proj
       if (system) throw new Error(`duplicate system setup of ${item.entry.name}`);
       const recipe = row.value;
 
-      system = { ...decoded(decode(RecipeBlock, recipe, openDecodeOptions)), ready: recipe.ready };
+      system = { ...decoded(decode(RecipeBlock, recipe, openDecodeOptions)), ready: [...recipe.ready] };
 
       if (!defaultOffSetting(item.manifest.settings, system.setting)) throw new Error(`system recipe ${recipe.name}: its setting ${system.setting} must be declared type: boolean with default: false, so it defaults to off`);
       const problem = gateDefaultProblem(item.entry, item.settings, system.setting);

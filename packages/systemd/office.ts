@@ -1,8 +1,6 @@
 import { Package } from "@office/sdk";
 import { systemd } from "./handles.ts";
 
-export default Package.legacy({
-  setup(ctx) {
-    ctx.registry(systemd.userUnits);
-  },
+export default Package.define({
+  setup: ctx => ctx.registry(systemd.userUnits),
 });

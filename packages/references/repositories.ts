@@ -1,19 +1,15 @@
+import { Schema } from "effect";
 import { Registry } from "@office/sdk";
 
-export type Repository = { name: string; url: string; ref?: string; description?: string };
+const Text = Schema.String.check(Schema.isMinLength(1));
 
-export const references = Registry.legacy<Repository>({
-  id: "references",
-  schema: {
-    type: "object",
-    additionalProperties: false,
-    required: ["name", "url"],
-    properties: {
-      name: { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$" },
-      url: { type: "string", minLength: 1 },
-      ref: { type: "string", minLength: 1 },
-      description: { type: "string", minLength: 1 },
-    },
-  },
-  key: r => r.name,
+const Repository = Schema.Struct({
+  name: Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]*$/)),
+  url: Text,
+  ref: Schema.optionalKey(Text),
+  description: Schema.optionalKey(Text),
 });
+
+export type Repository = typeof Repository.Type;
+
+export const references = Registry.define({ id: "references", schema: Repository, key: r => r.name });

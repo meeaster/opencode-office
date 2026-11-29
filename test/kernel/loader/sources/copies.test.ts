@@ -17,6 +17,8 @@ import { definitionText, markingDefinition, pluginDefinition, settingsSchema, wr
 
 let dir: string;
 
+// The office package's definition imports effect through @office/opencode; it reads only once effect is loaded, as gathering does.
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "office-packages-"));
 });
