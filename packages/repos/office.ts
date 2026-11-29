@@ -4,72 +4,73 @@
 // `office sync --packages` and `office packages update` touch none. Every session gets the
 // inventory, missing checkouts included. Withdrawing an entry, or the package, leaves its checkout.
 import { join } from "node:path";
-import { Package } from "@office/sdk";
-import type { Problem } from "@office/sdk/legacy";
-import { checkoutPath, checkoutRoot, type Found, inspect, originProblem, syncCheckout } from "./checkouts.ts";
-import { type Entry, readEntries, settingsSchema } from "./settings.ts";
+import { Effect, Result } from "effect";
+import { Package, PackageError, type Problem } from "@office/sdk";
+import { checkoutPath, checkoutRoot, inspect, originProblem, syncCheckout } from "./checkouts.ts";
+import { type Entry, settingsSchema, uniqueEntries } from "./settings.ts";
 
 /** What is at an entry's folder, as sync, check and sessions all classify it. */
-function found(office: string, entry: Entry): Found {
+function found(office: string, entry: Entry) {
   return inspect(office, entry.name, entry.url !== undefined);
 }
 
 /** The session text: every entry, in office.yaml's order, with whether its checkout is here. */
-function inventory(office: string, entries: readonly Entry[]): string {
+const inventory = Effect.fnUntraced(function* (office: string, entries: readonly Entry[]) {
   if (entries.length === 0) return "";
+  const lines = yield* Effect.forEach(entries, entry => Effect.gen(function* () {
+    const here = yield* found(office, entry);
+    const notes = [entry.url === undefined ? "local only" : "", here.kind === "missing" ? "missing here" : here.kind === "other" ? `not a checkout here: ${here.problem}` : ""].filter(Boolean);
+
+    return `- \`${checkoutPath(entry.name)}\`: ${entry.description.trim()}${notes.length ? ` (${notes.join(", ")})` : ""}`;
+  }));
 
   return [
     "# Working repositories",
     "",
     `The office's working repositories, declared under the \`repos\` package's \`settings.entries\` in \`office.yaml\`: checkouts under \`${checkoutRoot}/\` to edit, commit and push in. Paths are relative to the office root. Full \`office sync\` clones a missing one that has a URL and fetches the others without changing their branch, index or files; one without a URL is the owner's to create. A checkout's own instructions apply in sessions started inside it.`,
     "",
-    ...entries.map(entry => {
-      const here = found(office, entry);
-      const notes = [entry.url === undefined ? "local only" : "", here.kind === "missing" ? "missing here" : here.kind === "other" ? `not a checkout here: ${here.problem}` : ""].filter(Boolean);
-
-      return `- \`${checkoutPath(entry.name)}\`: ${entry.description}${notes.length ? ` (${notes.join(", ")})` : ""}`;
-    }),
+    ...lines,
   ].join("\n");
+});
+
+/** What `check` reports of one entry: a missing checkout, or one sync wouldn't fetch. */
+const entryProblems = Effect.fnUntraced(function* (office: string, entry: Entry) {
+  const here = yield* found(office, entry);
+  const where = checkoutPath(entry.name);
+
+  if (here.kind === "missing") return [{ level: "warning", message: entry.url === undefined ? `${where} is missing; it is local only, so sync doesn't create it` : `${where} is missing; office sync clones it` } satisfies Problem];
+
+  if (entry.url === undefined) return here.kind === "other" ? [{ level: "warning", message: `${where} ${here.problem}` } satisfies Problem] : [];
+  const problem = here.kind === "other" ? here.problem : yield* originProblem(office, join(office, checkoutRoot, entry.name), entry.url);
+
+  return problem === undefined ? [] : [{ level: "failed", message: `${where} ${problem}; sync won't fetch it` } satisfies Problem];
+});
+
+/** The entries, or the one named twice as the failure. */
+function listed(entries: readonly Entry[]) {
+  return Effect.fromResult(uniqueEntries(entries)).pipe(Effect.mapError(message => new PackageError({ message })));
 }
 
-export default Package.legacy({
+export default Package.define({
   settings: settingsSchema,
-  // The rule the schema can't state (each name once) fails the sync's admission, naming the entry:
+  // The rule the schema leaves out (each name once) fails the sync's admission, naming the entry:
   // no package set is published, so no checkout's Git runs and sessions keep the last inventory.
-  setup({ settings }) {
-    readEntries(settings);
-  },
-  fullSync: ({ office, settings, verbose }) => readEntries(settings).flatMap(entry => {
-    const { url } = entry;
+  setup: ({ settings }) => Effect.asVoid(listed(settings.entries)),
+  fullSync: ({ office, settings, verbose }) => Effect.gen(function* () {
+    const entries = yield* listed(settings.entries);
 
-    return url === undefined ? [] : [{ item: checkoutPath(entry.name), run: (output: (line: string) => void) => syncCheckout(office.dir, { ...entry, url }, output, verbose) }];
-  }),
-  session({ office, settings }) {
-    try {
-      return inventory(office.dir, readEntries(settings));
-    } catch (error) {
-      return `# Working repositories\n\nThe \`repos\` package's settings in \`office.yaml\` are wrong, so this session has no inventory: ${error instanceof Error ? error.message : String(error)}`;
-    }
-  },
-  check({ office, settings }) {
-    let entries: Entry[];
+    return entries.flatMap(entry => {
+      const { url } = entry;
 
-    try {
-      entries = readEntries(settings);
-    } catch (error) {
-      return [{ level: "failed", message: error instanceof Error ? error.message : String(error) }];
-    }
-
-    return entries.flatMap((entry): Problem[] => {
-      const here = found(office.dir, entry);
-      const where = checkoutPath(entry.name);
-
-      if (here.kind === "missing") return [{ level: "warning", message: entry.url === undefined ? `${where} is missing; it is local only, so sync doesn't create it` : `${where} is missing; office sync clones it` }];
-
-      if (entry.url === undefined) return here.kind === "other" ? [{ level: "warning", message: `${where} ${here.problem}` }] : [];
-      const problem = here.kind === "other" ? here.problem : originProblem(office.dir, join(office.dir, checkoutRoot, entry.name), entry.url);
-
-      return problem === undefined ? [] : [{ level: "failed", message: `${where} ${problem}; sync won't fetch it` }];
+      return url === undefined ? [] : [{ item: checkoutPath(entry.name), run: (output: (line: string) => void) => syncCheckout(office.dir, { ...entry, url }, output, verbose) }];
     });
-  },
+  }),
+  session: ({ office, settings }) => Result.match(uniqueEntries(settings.entries), {
+    onFailure: message => Effect.succeed(`# Working repositories\n\nThe \`repos\` package's settings in \`office.yaml\` are wrong, so this session has no inventory: ${message}`),
+    onSuccess: entries => inventory(office.dir, entries),
+  }),
+  check: ({ office, settings }) => Result.match(uniqueEntries(settings.entries), {
+    onFailure: message => Effect.succeed([{ level: "failed", message } satisfies Problem]),
+    onSuccess: entries => Effect.forEach(entries, entry => entryProblems(office.dir, entry)).pipe(Effect.map(problems => problems.flat())),
+  }),
 });

@@ -4,7 +4,6 @@
 // defaults that read as office's messages do. Decoding returns the checked config, or one error per
 // problem, each naming the field and what it expected.
 import { Effect, Option, Result, Schema, SchemaGetter, Struct } from "effect";
-import * as v from "valibot";
 
 import type { SettingValue as Setting } from "../sdk/index.ts";
 
@@ -24,9 +23,6 @@ export const Version = patternOf("must be a version such as 2.3.0", /^\d+\.\d+\.
 
 /** A minimum release age, as mise reads it: hours, days or weeks. */
 export const Age = patternOf("must be an age such as 1d", /^\d+[hdw]$/, "must be an age such as 36h, 1d or 2w");
-
-// kept for src/cli.ts until its unit lands
-export const age = v.custom<string>(Schema.is(Age));
 
 const trueOrFalse = "must be true or false";
 

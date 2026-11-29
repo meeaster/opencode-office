@@ -15,7 +15,18 @@ import { OfficeConfig, type ResolvedTools, resolveTools, ScalarSetting, type Set
 /** Where the office is mounted in the `opencode` container, and so the folder sessions start in. */
 export const containerOfficeDir = "/home/office/workspace";
 
-export class OfficeError extends Error {}
+/** A one-line failure the user sees: the CLI prints `office: <message>` and exits 1. */
+export class OfficeError extends Schema.TaggedError<OfficeError>()("OfficeError", { message: Schema.String }) {
+  // The migration's, which slice 08 removes: plain code still throws `new OfficeError(message)`, and
+  // still prints `String(error)` in places, which read `Error: <message>` before the class was a TaggedError.
+  constructor(props: string | { readonly message: string } = "", options?: Schema.MakeOptions) {
+    super(typeof props === "string" ? { message: props } : props, options);
+  }
+
+  static {
+    Object.defineProperty(this.prototype, "name", { value: "Error", writable: true, configurable: true });
+  }
+}
 
 export type Repository = OfficeConfig["references"][number];
 
