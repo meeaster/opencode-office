@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpath
 import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { Schema } from "effect";
 
-import { driftMessage, driftOf, readRecord, resolveIn, type AppliedRecord } from "../../../packages/tools/applied.ts";
+import { driftMessage, driftOf, readRecord, resolveIn, type AppliedRecord } from "../../../packages/tools/applied-legacy.ts";
 import type { Requirement } from "../../../packages/tools/handles.ts";
 import { canonicalJson, readAppliedSettings } from "../../../sdk/applied-settings-legacy.ts";
 import type { GatheredPackage } from "../../gather.ts";

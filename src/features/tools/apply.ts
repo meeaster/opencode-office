@@ -31,7 +31,7 @@ import { lockFile, lockSections, readLockText } from "../../versions.ts";
 import { machineFile } from "../mise-integration/delivery.ts";
 import { compareToolVersions } from "./versions.ts";
 import { admitTools, consumersThat, type Demand } from "./admission.ts";
-import { driftMessage, driftOf } from "../../../packages/tools/applied.ts";
+import { driftMessage, driftOf } from "../../../packages/tools/applied-legacy.ts";
 import { activate, type Applied, type AppliedTool, readApplied, toolsState } from "./applied.ts";
 import { officeRegistry, type ToolRegistry } from "./registry.ts";
 import { effectiveAge, packageAges } from "./selection.ts";

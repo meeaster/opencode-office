@@ -4,6 +4,7 @@
 // A version office can order: dotted numbers, optionally a `v` before them, a prerelease after a
 // `-`, and build metadata after a `+`, which doesn't count. Every package's version is one
 // (src/loader/sources/manifest-schema.ts); the office's line may be anything mise takes, such as "2" or "latest".
+// Not effect's SemVer: it orders strict versions as this does, but refuses `v1.4.4`, `1.4` and `1.2.3.4`.
 const orderable = /^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 
 /** Compares dotted identifiers, numerically where both are numbers, a missing one first. */

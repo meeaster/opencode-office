@@ -4,7 +4,7 @@ import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { activeRecord } from "../../../../packages/tools/applied.ts";
+import { activeRecord } from "../../../../packages/tools/applied-legacy.ts";
 import { activate, projectionPath, toolsState } from "../applied.ts";
 import { firewalledMise, reconcileTools } from "../host.ts";
 import { officeMise } from "../registry.ts";

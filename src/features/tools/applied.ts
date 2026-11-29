@@ -9,11 +9,11 @@
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 
-import { activeBin, type AppliedRecord, type AppliedTool, currentLink, driftMessage, driftOf, readRecord, toolsLocationPath, type ToolsLocation } from "../../../packages/tools/applied.ts";
+import { activeBin, type AppliedRecord, type AppliedTool, currentLink, driftMessage, driftOf, readRecord, toolsLocationPath, type ToolsLocation } from "../../../packages/tools/applied-legacy.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 
-export type { AppliedExecutable, AppliedTool } from "../../../packages/tools/applied.ts";
+export type { AppliedExecutable, AppliedTool } from "../../../packages/tools/applied-legacy.ts";
 
 /** The applied tools, and the highest version ever applied of each tool. */
 export type Applied = { tools: Map<string, AppliedTool>; highest: Map<string, string> };

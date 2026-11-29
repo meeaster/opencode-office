@@ -4,7 +4,8 @@
   "private": true,
   "exports": {
     ".": "./handles.ts",
-    "./applied": "./applied.ts"
+    "./applied": "./applied.ts",
+    "./applied-legacy": "./applied-legacy.ts"
   },
   "office": {
     "definition": "./office.ts"

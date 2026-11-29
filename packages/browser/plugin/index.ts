@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 
 import type { Plugin, Skill } from "@opencode/plugin";
 import { type AppliedSettings, officeRootOf, watchAppliedSettings, watchPackageFolder } from "@office/sdk/applied-settings-legacy";
-import { currentLink, readLocation, resolveTool, toolsLocationPath } from "@office/tools/applied";
+import { currentLink, readLocation, resolveTool, toolsLocationPath } from "@office/tools/applied-legacy";
 import { agentBrowser } from "../tool.ts";
 
 type Settings = { agentBrowserTools: string; browse: boolean; systemChrome: boolean };

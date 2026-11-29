@@ -4,9 +4,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { appliedSettingsPath } from "../../../../sdk/applied-settings-legacy.ts";
-import type { AddContext, RegistryEntry } from "../../../../sdk/legacy.ts";
+import { Effect } from "effect";
+import type { AddContext as EffectAddContext } from "../../../../sdk/index.ts";
+import type { AddContext } from "../../../../sdk/legacy.ts";
 import { mise } from "../../../../packages/mise-integration/handles.ts";
-import { tools } from "../../../../packages/tools/handles.ts";
+import { tools, type ToolHandle } from "../../../../packages/tools/handles.ts";
 import { withoutTools } from "../../mise-integration/delivery.ts";
 import { admitTools } from "../admission.ts";
 import { parseRegistry } from "../registry.ts";
@@ -21,6 +23,7 @@ import { machineRecordPath } from "../../machine/paths.ts";
 import { loadOffice } from "../../../office.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { registryProblem } from "../../../../test/support/registries.fixture.ts";
+import { run as runEffect } from "../../../../test/support/effect.ts";
 import { applyOfficeTools, definitionText, isOfficeTool, officePlan, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { lockSections, readLockText } from "../../../versions.ts";
 
@@ -139,35 +142,51 @@ const lockedTools = () => {
   return Object.fromEntries([...read.value].filter(([tool]) => !isOfficeTool(tool)));
 };
 
-test("a handle names its tool and executables; a requirement needs a tested exact minimum and its executables", () => {
-  const added: RegistryEntry[] = [];
-  const ctx: AddContext = { add: (_registry, value) => void added.push(value) };
+test("a handle names its tool and executables: a legacy setup records it at once, an Effect setup only when it yields it", async () => {
+  const added: unknown[] = [];
+  const legacy: AddContext = { add: (_registry, value) => void added.push(value) };
+  const current: EffectAddContext = { add: (_registry, value) => Effect.sync(() => void added.push(value)) };
+  const releases = () => [{ version: "1.0.0", published: "2026-11-01T00:00:00Z", digests: { widget: `sha256:${"a".repeat(64)}` } }];
+  const widget = { name: "widget", versionSetting: "version", install: mise.task("stage-widget"), releases, bin: ["widget", "widgetd", "widget"] };
 
-  expect(tools.require(ctx, { name: openspec, minimum: "2.1.0", bin: ["openspec", "openspec"] })).toEqual({ name: openspec, bin: ["openspec"], minimum: "2.1.0" });
-  const listed = [{ version: "1.0.0", published: "2026-11-01T00:00:00Z", digests: { widget: `sha256:${"a".repeat(64)}` } }];
+  expect(tools.require(legacy, { name: openspec, minimum: "2.1.0", bin: ["openspec", "openspec"] })).toEqual({ name: openspec, bin: ["openspec"], minimum: "2.1.0" });
+  expect(tools.provide(legacy, widget)).toEqual({ name: "widget", bin: ["widget", "widgetd"] });
+  expect(added).toEqual([{ name: openspec, minimum: "2.1.0", bin: ["openspec"] }, { name: "widget", versionSetting: "version", install: { task: "stage-widget" }, releases, bin: ["widget", "widgetd"] }]);
 
-  const releases = () => listed;
+  added.length = 0;
+  const requiring = tools.require(current, { name: "bun", minimum: "1.4.4", bin: "bun", postinstall: "scripts/after.ts" });
+  const providing = tools.provide(current, widget);
+  // @ts-expect-error In an Effect setup it is the Effect to yield, not the handle.
+  const forgotten: ToolHandle = requiring;
 
-  expect(tools.provide(ctx, { name: "widget", versionSetting: "version", install: mise.task("stage-widget"), releases, bin: ["widget", "widgetd", "widget"] })).toEqual({ name: "widget", bin: ["widget", "widgetd"] });
-  const [requirement, provision] = added;
+  expect(forgotten).not.toHaveProperty("name");
+  expect(added).toEqual([]);
+  expect(await runEffect(Effect.all([requiring, providing]))).toEqual([{ name: "bun", bin: ["bun"], minimum: "1.4.4" }, { name: "widget", bin: ["widget", "widgetd"] }]);
+  expect(added).toEqual([{ name: "bun", minimum: "1.4.4", bin: ["bun"], postinstall: "scripts/after.ts" }, { name: "widget", versionSetting: "version", install: { task: "stage-widget" }, releases, bin: ["widget", "widgetd"] }]);
+});
 
-  expect(requirement).toEqual({ name: openspec, minimum: "2.1.0", bin: ["openspec"] });
-  expect(provision).toEqual({ name: "widget", versionSetting: "version", install: { task: "stage-widget" }, releases, bin: ["widget", "widgetd"] });
+test("a requirement needs a tested exact minimum and its executables; a provision a release list function", () => {
+  const requirement = { name: openspec, minimum: "2.1.0", bin: ["openspec"] };
+  const provision = { name: "widget", versionSetting: "version", install: { task: "stage-widget" }, releases: () => [], bin: ["widget"] };
+  const pattern = "Expected a string matching the RegExp";
+
+  expect(registryProblem(tools.requirements, requirement)).toBe("");
   expect(registryProblem(tools.providers, provision)).toBe("");
-  expect(registryProblem(tools.providers, { ...provision, releases: "forged" })).toContain("tools.providers widget: releases must be a function");
-  expect(registryProblem(tools.providers, { ...provision, install: "stage-widget" })).toContain("tools.providers widget: install must be object");
+  expect(registryProblem(tools.providers, { ...provision, releases: "forged" })).toBe("package demo: tools.providers widget: releases must be a function");
+  expect(registryProblem(tools.providers, { ...provision, install: "stage-widget" })).toBe("package demo: tools.providers widget: install: Expected object");
 
-  const invalid: [RegistryEntry, string][] = [
-    [{ ...requirement, minimum: "latest" }, "minimum must match pattern"],
-    [{ ...requirement, minimum: "2" }, "minimum must match pattern"],
-    [{ ...requirement, bin: [] }, "bin must NOT have fewer than 1 items"],
-    [{ ...requirement, bin: "openspec" }, "bin must be array"],
-    [{ ...requirement, bin: ["../openspec"] }, "bin.0 must match pattern"],
-    [{ ...requirement, bin: ["openspec", "openspec"] }, "bin must NOT have duplicate items"],
+  const invalid = [
+    [{ ...requirement, minimum: "latest" }, `minimum: ${pattern}`],
+    [{ ...requirement, minimum: "2" }, `minimum: ${pattern}`],
+    [{ ...requirement, bin: [] }, "bin: Expected a value with a length of at least 1"],
+    [{ ...requirement, bin: "openspec" }, "bin: Expected array"],
+    [{ ...requirement, bin: ["../openspec"] }, `bin.0: ${pattern}`],
+    [{ ...requirement, bin: ["openspec", "openspec"] }, "bin: Expected an array with unique items"],
     [{ ...requirement, releases: "npm" }, "releases is not declared"],
-  ];
+    [{ ...requirement, hostOnly: true }, "hostOnly is not declared"],
+  ] as const;
 
-  for (const [entry, message] of invalid) expect(registryProblem(tools.requirements, entry)).toContain(message);
+  for (const [entry, message] of invalid) expect(registryProblem(tools.requirements, entry)).toContain(`tools.requirements ${openspec}: ${message}`);
 });
 
 test("mise's registry names a short name's or an alias's first backend; a backend-qualified name stands for itself", () => {
