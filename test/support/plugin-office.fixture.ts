@@ -1,22 +1,14 @@
 import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Plugin, Skill } from "@opencode/plugin";
-import type { Plugin as EffectPlugin } from "@opencode/plugin/effect";
-import type { MCPEditor } from "@opencode/plugin/promise/mcp";
-import type { SkillEditor } from "@opencode/plugin/promise/skill";
+import type { Plugin as EffectPlugin, Skill } from "@opencode/plugin/effect";
+import type { MCPEditor } from "@opencode/plugin/effect/mcp";
+import type { SkillEditor } from "@opencode/plugin/effect/skill";
 import { ensurePluginRuntime } from "@opencode/plugin/runtime";
 import { Effect, Exit, Scope } from "effect";
 
 import type { AppliedSettings } from "../../sdk/applied-settings-legacy.ts";
 import { writeAppliedSnapshot } from "../../src/applied-settings.ts";
 import { bundlePlugin, toolPath } from "../../src/tool.ts";
-
-type Domains = Pick<Plugin.Context, "location" | "skill" | "mcp" | "session" | "tool">;
-
-export function pluginContext(domains: { [Key in keyof Domains]?: Partial<Domains[Key]> }): Plugin.Context {
-  // SAFETY: These fixtures supply just the context methods their chosen plugin calls.
-  return domains as Plugin.Context;
-}
 
 type EffectDomains = Pick<EffectPlugin.Context, "location" | "skill" | "mcp" | "session" | "tool">;
 

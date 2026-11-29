@@ -2,9 +2,11 @@
 // its sessions don't get, such as the one a desktop app syncs account skills into. The plugin
 // removes each loaded skill whose file is inside one of them; `ignoredSkills` reads the same
 // folders to say which those are. Nothing here lists skill IDs by hand, so a skill that appears in
-// a folder later is covered.
+// a folder later is covered. `office check` calls the folder readers (`ignoredSkills`,
+// `describeIgnoredSkills`) from plain code, so they stay plain until it converts.
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { Effect } from "effect";
 
 /** Where the Claude desktop app syncs account skills, which `ignore_claude_synced_skills` covers. */
 const claudeSyncedSkills = "~/.claude/skills/synced";
@@ -50,15 +52,17 @@ function contains(parent: string, child: string): boolean {
 /**
  * Whether a loaded skill's file is inside one of `folders`. OpenCode reports a skill from a
  * compatibility folder by its resolved path and one from a configured folder as written, so both
- * forms of each side are compared.
+ * forms of each side are compared; a path that can't be resolved is compared as written.
  */
-export function inFolders(folders: string[], skillPath: string): boolean {
+export const inFolders = Effect.fn("office.inFolders")(function* (folders: readonly string[], skillPath: string) {
   if (skillPath.includes("://")) return false;
 
-  const paths = [skillPath, join(real(dirname(skillPath)), basename(skillPath))];
+  return yield* Effect.sync(() => {
+    const paths = [skillPath, join(real(dirname(skillPath)), basename(skillPath))];
 
-  return folders.some((folder) => [folder, real(folder)].some((parent) => paths.some((path) => contains(parent, path))));
-}
+    return folders.some((folder) => [folder, real(folder)].some((parent) => paths.some((path) => contains(parent, path))));
+  });
+});
 
 type Entry = { name: string; path: string; type: "file" | "dir" | "other" };
 

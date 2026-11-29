@@ -1,168 +1,183 @@
 // Executor's installed apps and its catalog: which catalog apps to install, installing them, and
 // adopting one's source into the office as `executor-apps/<id>/`.
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import type { ExecutorAccess } from "@office/sdk/legacy";
-import { adoptionMarker, type AppFolder, rootFolder } from "./inventory.ts";
+import { Effect, FileSystem, Schema } from "effect";
+import { type ExecutorAccess, PackageError } from "@office/sdk";
+import { adoptionMarker, type AppFolder, openDecodeOptions, rootFolder } from "./inventory.ts";
 
-export type ExecutorApp = {
-  id: string;
-  slug: string;
-  copiedFrom?: { name?: string | null } | null;
-  activeVersion?: string | null;
-  requirements?: { accounts?: Record<string, { scope?: string; provider?: string }> | null } | null;
-};
+const Optional = <S extends Schema.Top>(schema: S) => Schema.optionalKey(Schema.NullOr(schema));
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+/** An installed app, with the fields office reads. */
+export const ExecutorApp = Schema.Struct({
+  id: Schema.String,
+  slug: Schema.String,
+  copiedFrom: Optional(Schema.Struct({ name: Optional(Schema.String) })),
+  activeVersion: Optional(Schema.String),
+  requirements: Optional(Schema.Struct({
+    accounts: Optional(Schema.Record(Schema.String, Schema.Struct({ scope: Optional(Schema.String), provider: Optional(Schema.String) }))),
+  })),
+});
+
+export type ExecutorApp = typeof ExecutorApp.Type;
+
+/** A file of an app's source as Executor returns it: its text, its base64 bytes, or a Git blob's ID and size. */
+export const SourceFile = Schema.Struct({
+  path: Schema.String,
+  content: Optional(Schema.String),
+  encoding: Optional(Schema.String),
+  object: Optional(Schema.String),
+  size: Optional(Schema.Number),
+});
+
+export type SourceFile = typeof SourceFile.Type;
 
 /** A response that isn't what Executor's API documents, named by its request. */
-export const unexpected = (what: string) => new Error(`Executor: unexpected response for ${what}`);
+export const unexpected = (what: string) => new PackageError({ message: `Executor: unexpected response for ${what}` });
 
-function isApp(value: unknown): value is ExecutorApp {
-  return isObject(value) && typeof value.id === "string" && typeof value.slug === "string";
-}
+/**
+ * Executor's answer to `method path`, decoded with `schema`: an answer that doesn't fit fails as
+ * unexpected, a field office doesn't read is dropped.
+ */
+export const requestAs = <S extends Schema.Decoder<unknown>>(schema: S) =>
+  (executor: ExecutorAccess, method: string, path: string, body?: Parameters<ExecutorAccess["request"]>[2]) =>
+    executor.request<unknown>(method, path, body).pipe(
+      Effect.flatMap(answer => Schema.decodeUnknownEffect(schema)(answer, openDecodeOptions).pipe(Effect.mapError(() => unexpected(path)))),
+    );
 
-type CatalogEntry = { id: string; package: string };
+const Apps = Schema.Array(ExecutorApp);
 
-function isCatalogEntry(value: unknown): value is CatalogEntry {
-  return isObject(value) && typeof value.id === "string" && typeof value.package === "string";
-}
+const getApps = requestAs(Apps);
+
+const getApp = requestAs(ExecutorApp);
+
+const getRelease = requestAs(Schema.Struct({ version: Schema.String }));
+
+const getContext = requestAs(Schema.Struct({ organization: Schema.String }));
+
+const getCatalog = requestAs(Schema.Array(Schema.Struct({ id: Schema.String, package: Schema.String })));
+
+const getSource = requestAs(Schema.Struct({ files: Schema.Array(Schema.Unknown) }));
 
 /** The `apps` framework version Executor serves. */
-export async function frameworkVersion(executor: ExecutorAccess, base: string): Promise<string> {
-  const release = await executor.request<unknown>("GET", `${base}/framework/release`);
-
-  if (!isObject(release) || typeof release.version !== "string") throw unexpected(`${base}/framework/release`);
-
-  return release.version;
-}
+export const frameworkVersion = Effect.fn("executor.frameworkVersion")(function* (executor: ExecutorAccess, base: string) {
+  return (yield* getRelease(executor, "GET", `${base}/framework/release`)).version;
+});
 
 /** The organization path every app request is under. */
-export async function organizationPath(executor: ExecutorAccess): Promise<string> {
-  const context = await executor.request<unknown>("GET", "/api/context");
+export const organizationPath = Effect.fn("executor.organizationPath")(function* (executor: ExecutorAccess) {
+  return `/api/organizations/${(yield* getContext(executor, "GET", "/api/context")).organization}`;
+});
 
-  if (!isObject(context) || typeof context.organization !== "string") throw unexpected("/api/context");
-
-  return `/api/organizations/${context.organization}`;
-}
-
-export async function installedApps(executor: ExecutorAccess, base: string): Promise<ExecutorApp[]> {
-  const apps = await executor.request<unknown>("GET", `${base}/apps`);
-
-  if (!Array.isArray(apps) || !apps.every(isApp)) throw unexpected(`${base}/apps`);
-
-  return apps;
-}
+export const installedApps = Effect.fn("executor.installedApps")(function* (executor: ExecutorAccess, base: string) {
+  return [...yield* getApps(executor, "GET", `${base}/apps`)];
+});
 
 export type CatalogItem = { id: string; pkg: string; existing: ExecutorApp | undefined };
 
 /** Plans every listed catalog app before installing any; a same-name app isn't proof of its origin. */
-export async function catalogPlan(executor: ExecutorAccess, base: string, ids: readonly string[], apps: readonly ExecutorApp[], folders: readonly AppFolder[]): Promise<CatalogItem[]> {
-  return Promise.all(ids.map(async id => {
-    const local = folders.filter(folder => folder.slug === id);
+export const catalogPlan = Effect.fn("executor.catalogPlan")(function* (executor: ExecutorAccess, base: string, ids: readonly string[], apps: readonly ExecutorApp[], folders: readonly AppFolder[]) {
+  for (const id of ids) {
+    if (folders.some(folder => folder.slug === id && !folder.adopted)) return yield* new PackageError({ message: `catalog app ${id} conflicts with a local app folder; rename one of them` });
+  }
 
-    if (local.some(folder => !folder.adopted)) throw new Error(`catalog app ${id} conflicts with a local app folder; rename one of them`);
-
-    const path = `${base}/catalog?search=${encodeURIComponent(id)}&limit=100`;
-    const entries = await executor.request<unknown>("GET", path);
-
-    if (!Array.isArray(entries) || !entries.every(isCatalogEntry)) throw unexpected(path);
+  return yield* Effect.forEach(ids, id => Effect.gen(function* () {
+    const entries = yield* getCatalog(executor, "GET", `${base}/catalog?search=${encodeURIComponent(id)}&limit=100`);
     const item = entries.find(candidate => candidate.id === id);
 
-    if (!item) throw new Error(`Executor catalog has no exact entry ${id}; check the ID and that the catalog is enabled`);
+    if (!item) return yield* new PackageError({ message: `Executor catalog has no exact entry ${id}; check the ID and that the catalog is enabled` });
 
     const existing = apps.find(app => app.slug === id);
 
-    if (existing && existing.copiedFrom?.name !== item.package) throw new Error(`Executor app ${id} exists but is not from ${item.package}`);
+    if (existing && existing.copiedFrom?.name !== item.package) return yield* new PackageError({ message: `Executor app ${id} exists but is not from ${item.package}` });
 
-    return { id, pkg: item.package, existing };
-  }));
-}
+    const planned: CatalogItem = { id, pkg: item.package, existing };
 
-/** Installs each planned app that isn't there yet, adding it to `apps`; returns what it did. */
-export async function installMissing(executor: ExecutorAccess, base: string, plan: readonly CatalogItem[], apps: ExecutorApp[]): Promise<string[]> {
+    return planned;
+  }), { concurrency: "unbounded" });
+});
+
+/** Installs each planned app that isn't there yet, adding it to `apps`; succeeds with what it did. */
+export const installMissing = Effect.fn("executor.installMissing")(function* (executor: ExecutorAccess, base: string, plan: readonly CatalogItem[], apps: ExecutorApp[]) {
   const lines: string[] = [];
 
   for (const { id, pkg, existing } of plan) {
     if (existing) continue;
-    const app = await executor.request<unknown>("POST", `${base}/apps/install`, { entry: id, name: id });
+    const app = yield* getApp(executor, "POST", `${base}/apps/install`, { entry: id, name: id });
 
-    if (!isApp(app)) throw unexpected(`${base}/apps/install`);
-
-    if (app.slug !== id || app.copiedFrom?.name !== pkg) throw new Error(`Executor installed ${app.slug} instead of the expected ${id} from ${pkg}; inspect the apps before retrying`);
+    if (app.slug !== id || app.copiedFrom?.name !== pkg) return yield* new PackageError({ message: `Executor installed ${app.slug} instead of the expected ${id} from ${pkg}; inspect the apps before retrying` });
 
     apps.push(app);
     lines.push(`installed catalog app ${id} (${app.id})`);
   }
 
   return lines;
-}
+});
 
 const reservedParts = new Set(["", ".", "..", ".git", "node_modules", adoptionMarker]);
 
 type WorkspaceFile = { path: string; content: string; encoding?: "base64" };
 
 /** One file of an app's source as adoption writes it: a plain relative path, and its bytes. */
-function workspaceFile(id: string, file: unknown): WorkspaceFile {
-  if (!isObject(file)) throw unexpected(`${id}'s source`);
-  const { path, content, encoding } = file;
+function workspaceFile(id: string, file: unknown): Effect.Effect<WorkspaceFile, PackageError> {
+  if (!(file instanceof Object) || Array.isArray(file)) return Effect.fail(unexpected(`${id}'s source`));
+  const path = "path" in file ? file.path : undefined;
+  const content = "content" in file ? file.content : undefined;
+  const encoding = "encoding" in file ? file.encoding : undefined;
 
-  if (typeof path !== "string" || path.includes("\\") || path.includes("\0") || path.split("/").some(part => reservedParts.has(part))) throw new Error(`${id}: invalid app source path ${JSON.stringify(path)}`);
+  if (typeof path !== "string" || path.includes("\\") || path.includes("\0") || path.split("/").some(part => reservedParts.has(part))) return Effect.fail(new PackageError({ message: `${id}: invalid app source path ${JSON.stringify(path)}` }));
 
-  if (typeof content !== "string") throw new Error(`${id}: source bytes unavailable; clone the app from Executor instead`);
+  if (typeof content !== "string") return Effect.fail(new PackageError({ message: `${id}: source bytes unavailable; clone the app from Executor instead` }));
 
-  if (encoding === undefined) return { path, content };
+  if (encoding === undefined) return Effect.succeed({ path, content });
 
-  if (encoding !== "base64") throw new Error(`${id}: unknown encoding for ${path}`);
+  if (encoding !== "base64") return Effect.fail(new PackageError({ message: `${id}: unknown encoding for ${path}` }));
 
-  return { path, content, encoding };
+  return Effect.succeed({ path, content, encoding });
 }
 
 /**
  * Copies installed catalog app `id`'s source into `executor-apps/<id>/` with the adoption marker,
- * never over an existing folder and never leaving a partial copy. Returns what it did.
+ * never over an existing folder and never leaving a partial copy. Succeeds with what it did.
  */
-export async function adoptCatalog(officeDir: string, catalogApps: readonly string[], id: string, executor: ExecutorAccess, folders: readonly AppFolder[]): Promise<string> {
-  if (!catalogApps.includes(id)) throw new Error(`list ${id} in the executor package's catalog_apps setting in office.yaml first`);
+export const adoptCatalog = Effect.fn("executor.adoptCatalog")(function* (officeDir: string, catalogApps: readonly string[], id: string, executor: ExecutorAccess, folders: readonly AppFolder[]) {
+  const fs = yield* FileSystem.FileSystem;
 
-  const base = await organizationPath(executor);
-  const [item] = await catalogPlan(executor, base, [id], await installedApps(executor, base), folders);
+  if (!catalogApps.includes(id)) return yield* new PackageError({ message: `list ${id} in the executor package's catalog_apps setting in office.yaml first` });
+
+  const base = yield* organizationPath(executor);
+  const [item] = yield* catalogPlan(executor, base, [id], yield* installedApps(executor, base), folders);
   const app = item.existing;
 
-  if (!app) throw new Error(`catalog app ${id} isn't installed; run office apps deploy first`);
+  if (!app) return yield* new PackageError({ message: `catalog app ${id} isn't installed; run office apps deploy first` });
 
   const parent = join(officeDir, rootFolder);
   const dir = join(parent, id);
 
-  if (existsSync(dir)) throw new Error(`${dir} already exists; adoption will not overwrite it`);
+  if (yield* fs.exists(dir)) return yield* new PackageError({ message: `${dir} already exists; adoption will not overwrite it` });
 
-  const path = `${base}/apps/${app.id}/source`;
-  const source = await executor.request<unknown>("GET", path);
+  const source = yield* getSource(executor, "GET", `${base}/apps/${app.id}/source`);
+  const files = yield* Effect.forEach(source.files, file => workspaceFile(id, file));
 
-  if (!isObject(source) || !Array.isArray(source.files)) throw unexpected(path);
-  const files = source.files.map(file => workspaceFile(id, file));
+  if (!["package.json", "index.ts"].every(name => files.some(file => file.path === name))) return yield* new PackageError({ message: `${id}: source needs package.json and index.ts` });
 
-  if (!["package.json", "index.ts"].every(name => files.some(file => file.path === name))) throw new Error(`${id}: source needs package.json and index.ts`);
+  yield* fs.makeDirectory(parent, { recursive: true });
 
-  mkdirSync(parent, { recursive: true });
+  if ((yield* fs.realPath(parent)) !== join(yield* fs.realPath(officeDir), rootFolder)) return yield* new PackageError({ message: `${parent} must not be a symlink` });
+  yield* fs.makeDirectory(dir);
 
-  if (realpathSync(parent) !== join(realpathSync(officeDir), rootFolder)) throw new Error(`${parent} must not be a symlink`);
-  mkdirSync(dir);
-
-  try {
+  yield* Effect.gen(function* () {
     for (const file of files) {
       const target = join(dir, file.path);
 
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, file.content, { encoding: file.encoding ?? "utf8", flag: "wx" });
+      yield* fs.makeDirectory(dirname(target), { recursive: true });
+
+      if (file.encoding === "base64") yield* fs.writeFile(target, Buffer.from(file.content, "base64"), { flag: "wx" });
+      else yield* fs.writeFileString(target, file.content, { flag: "wx" });
     }
 
-    writeFileSync(join(dir, adoptionMarker), `${id}\n`);
-  } catch (error) {
-    rmSync(dir, { recursive: true, force: true });
-    throw error;
-  }
+    yield* fs.writeFileString(join(dir, adoptionMarker), `${id}\n`);
+  }).pipe(Effect.onError(() => Effect.ignore(fs.remove(dir, { recursive: true, force: true }))));
 
   return `adopted ${id} (${app.id}) into ${rootFolder}/${id}; commit its source and use office apps deploy after editing`;
-}
+});

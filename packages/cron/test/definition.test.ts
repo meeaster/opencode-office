@@ -3,10 +3,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { Entries, Host, Timer, TimerState } from "@office/sdk/legacy";
+import { Effect } from "effect";
+import { type Entries, type Host, PackageError, type Run, type Timer, type TimerState } from "@office/sdk";
 import { readEntries } from "../../../src/gather.ts";
+import { run } from "../../../test/support/effect.ts";
 import definition from "../office.ts";
-import { cron, type GivenSettings, type Job } from "../handles.ts";
+import { cron, type Job } from "../handles.ts";
+
+type Settings = NonNullable<typeof definition.settings>["Type"];
 
 let root: string;
 
@@ -33,23 +37,27 @@ function fakeHost(installed: TimerState[] = []) {
   const calls: (readonly Timer[] | "clear")[] = [];
 
   const host: Host = { timers: {
-    set(timers) { calls.push(timers);
+    set: timers => Effect.sync(() => {
+      calls.push(timers);
 
- return ["set"]; },
-    clear() { calls.push("clear");
+      return ["set"];
+    }),
+    clear: () => Effect.sync(() => {
+      calls.push("clear");
 
- return ["cleared"]; },
-    status: () => installed,
+      return ["cleared"];
+    }),
+    status: () => Effect.succeed(installed),
   } };
 
   return { host, calls };
 }
 
 /** The inputs of package demo's jobs in an office of `mode`, with `settings` for the cron package. */
-function inputs(mode: Mode, list: Job[], settings: GivenSettings = {}, args: string[] = []) {
+function inputs(mode: Mode, list: Job[], settings: Settings = {}, args: string[] = []) {
   const rows = list.map(value => ({ id: cron.jobs.id, value, owner: "demo", namespace: "demo", settings: {}, folder: join(root, "packages/demo"), root: join(root, "packages/demo") }));
   const entries: Entries = registry => readEntries(rows, registry);
-  const refuse = () => { throw new Error("not in these tests"); };
+  const refuse = () => Effect.die("not in these tests");
 
   return { office: { dir: root, name: "test", mode, launcher: "/bin/false" }, entries, settings, args, replaceSetting: refuse, exclude: refuse, updateExcluded: refuse, ...fakeHost() };
 }
@@ -58,13 +66,14 @@ const digest: Job = { name: "digest", schedule: "15 6 * * *", script: "digest.sh
 
 const managedOnly: Job = { name: "box", schedule: "@hourly", script: "digest.sh", when: "managed-host" };
 
+/** The lines a run command printed. */
 async function command(name: string, given: ReturnType<typeof inputs>): Promise<string[]> {
   const out = spyOn(console, "log").mockImplementation(() => undefined);
-  const run = definition.commands?.[name]?.run;
+  const handler = definition.commands?.[name]?.run;
 
   try {
-    if (run === undefined) throw new Error(`no command ${name}`);
-    await run(given);
+    if (handler === undefined) throw new Error(`no command ${name}`);
+    await run(handler(given));
 
     return out.mock.calls.map(call => String(call[0]));
   } finally {
@@ -73,34 +82,44 @@ async function command(name: string, given: ReturnType<typeof inputs>): Promise<
 }
 
 /** A result command's returned text. */
-async function text(name: string, given: ReturnType<typeof inputs>): Promise<string> {
+function text(name: string, given: ReturnType<typeof inputs>): Promise<string> {
   const result = definition.commands?.[name]?.result;
 
   if (result === undefined) throw new Error(`no result command ${name}`);
 
-  return result(given);
+  return run(result(given));
+}
+
+/** The message of the PackageError `effect` fails with. */
+async function failure(effect: Run<unknown> | undefined): Promise<string> {
+  if (effect === undefined) throw new Error("no such function");
+  const error = await run(Effect.flip(effect));
+
+  expect(error).toBeInstanceOf(PackageError);
+
+  return error.message;
 }
 
 test("up sets one timer per job that applies, running cron run <id>; down clears", async () => {
   write("packages/demo/digest.sh", "true");
   const host = inputs("host", [digest, managedOnly]);
 
-  expect(await definition.up?.(host)).toEqual(["set"]);
+  expect(await run(definition.up!(host))).toEqual(["set"]);
   expect(host.calls).toEqual([[{ id: "package.demo.digest", calendar: "*-*-* 06:15:00 UTC", run: ["cron", "run", "package.demo.digest"] }]]);
-  expect(await definition.down?.(host)).toEqual(["cleared"]);
+  expect(await run(definition.down!(host))).toEqual(["cleared"]);
   expect(host.calls.at(-1)).toEqual("clear");
 });
 
-test("sync checks every job and returns nothing; a missing script throws naming the job", async () => {
+test("sync checks every job and returns nothing; a missing script fails naming the job", async () => {
   write("packages/demo/digest.sh", "true");
-  expect(await definition.sync?.(inputs("host", [digest]))).toBeUndefined();
-  expect(() => definition.sync?.(inputs("host", [{ ...digest, script: "absent.sh" }]))).toThrow("cron package.demo.digest: absent.sh must be an existing regular script");
+  expect(await run(definition.sync!(inputs("host", [digest])))).toBeUndefined();
+  expect(await failure(definition.sync!(inputs("host", [{ ...digest, script: "absent.sh" }])))).toContain("cron package.demo.digest: absent.sh must be an existing regular script");
 });
 
 test("check names a timer missing, inactive, with another schedule or no longer wanted, and reports nothing when they match", async () => {
   write("packages/demo/digest.sh", "true");
   const timer = (id: string, change: Partial<TimerState> = {}): TimerState => ({ id, files: "pair", active: true, calendar: "*-*-* 06:15:00 UTC", persistent: true, ...change });
-  const checked = (installed: TimerState[], settings: GivenSettings = {}) => definition.check?.({ ...inputs("host", [digest], settings), host: fakeHost(installed).host });
+  const checked = (installed: TimerState[], settings: Settings = {}) => run(definition.check!({ ...inputs("host", [digest], settings), host: fakeHost(installed).host }));
 
   expect(await checked([timer("package.demo.digest")])).toEqual([]);
   expect(await checked([])).toEqual([{ level: "failed", message: "office-test-cron-package.demo.digest.timer is missing (run office up)" }]);
@@ -127,7 +146,7 @@ test("list returns the ids of the jobs that apply, nothing with no job, and refu
   expect(await text("cron list", inputs("host", [digest, managedOnly]))).toBe("package.demo.digest");
   expect(await text("cron list", inputs("managed-host", [digest, managedOnly]))).toBe("package.demo.digest\npackage.demo.box");
   expect(await text("cron list", inputs("host", []))).toBe("");
-  expect(text("cron list", inputs("host", [digest], {}, ["extra"]))).rejects.toThrow("usage: office cron list");
+  expect(await failure(definition.commands?.["cron list"]?.result?.(inputs("host", [digest], {}, ["extra"])))).toBe("usage: office cron list");
 });
 
 test("run exits with the script's status, and refuses an id not declared, disabled or for another mode, running nothing", async () => {
@@ -135,13 +154,15 @@ test("run exits with the script's status, and refuses an id not declared, disabl
   expect(await command("cron run", inputs("host", [digest], {}, ["package.demo.digest"]))).toEqual(["office cron: package.demo.digest exited 23"]);
   expect(process.exitCode).toBe(23);
 
+  const runCommand = definition.commands?.["cron run"]?.run;
+
   for (const [settings, id] of [
     [{}, "package.demo.nope"],
     [{ overrides: { "package.demo.digest": { enabled: false } } }, "package.demo.digest"],
     [{}, "package.demo.box"],
   ] as const) {
-    expect(command("cron run", inputs("host", [digest, managedOnly], settings, [id]))).rejects.toThrow(`cron ${id}: not enabled for this office`);
+    expect(await failure(runCommand?.(inputs("host", [digest, managedOnly], settings, [id])))).toBe(`cron ${id}: not enabled for this office; see office cron list`);
   }
 
-  expect(command("cron run", inputs("host", [digest], {}, []))).rejects.toThrow("usage: office cron run <job-id>");
+  expect(await failure(runCommand?.(inputs("host", [digest], {}, [])))).toBe("usage: office cron run <job-id>");
 });

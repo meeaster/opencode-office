@@ -99,12 +99,12 @@ test("cron: the office's own jobs and overrides of packages' jobs; a wrong shape
 
   for (const [wrong, message] of [
     [{ jobs: { heartbeat: { schedule: "@hourly" } } }, "packages.cron.settings.jobs.heartbeat.script: is required"],
-    [{ jobs: { heartbeat: { schedule: "@hourly", script: "../outside.sh" } } }, "packages.cron.settings.jobs.heartbeat.script: must match pattern"],
-    [{ jobs: { heartbeat: { schedule: "@hourly\n* * * * *", script: "a.sh" } } }, "packages.cron.settings.jobs.heartbeat.schedule: must match pattern"],
-    [{ jobs: { Heartbeat: { schedule: "@hourly", script: "a.sh" } } }, "packages.cron.settings.jobs: property name must be valid"],
-    [{ jobs: { constructor: { schedule: "@hourly", script: "a.sh" } } }, "packages.cron.settings.jobs: property name must be valid"],
+    [{ jobs: { heartbeat: { schedule: "@hourly", script: "../outside.sh" } } }, "packages.cron.settings.jobs.heartbeat.script: Expected a string matching the RegExp"],
+    [{ jobs: { heartbeat: { schedule: "@hourly\n* * * * *", script: "a.sh" } } }, "packages.cron.settings.jobs.heartbeat.schedule: Expected a string matching the RegExp"],
+    [{ jobs: { Heartbeat: { schedule: "@hourly", script: "a.sh" } } }, "packages.cron.settings.jobs.Heartbeat: Expected a string matching the RegExp ^[a-z0-9][a-z0-9-]*$"],
+    [{ jobs: { constructor: { schedule: "@hourly", script: "a.sh" } } }, "packages.cron.settings.jobs.constructor: must not be constructor, prototype or __proto__"],
     [{ overrides: { "package.office.upgrade-tools": { when: "host" } } }, "packages.cron.settings.overrides.package.office.upgrade-tools.when: the package declares no such setting"],
-    [{ overrides: { "package.office.upgrade-tools": { enabled: "no" } } }, "packages.cron.settings.overrides.package.office.upgrade-tools.enabled: must be boolean"],
+    [{ overrides: { "package.office.upgrade-tools": { enabled: "no" } } }, "packages.cron.settings.overrides.package.office.upgrade-tools.enabled: Expected boolean"],
     [{ heartbeat: {} }, "packages.cron.settings.heartbeat: the package declares no such setting"],
   ] as const) {
     expect(() => read("cron", wrong)).toThrow(message);

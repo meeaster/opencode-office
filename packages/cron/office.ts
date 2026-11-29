@@ -1,79 +1,80 @@
-import { Package } from "@office/sdk";
-import type { CommandInputs, Lifecycle, Problem } from "@office/sdk/legacy";
-import { effectiveJobs, type EffectiveJob, timerUnit } from "./effective.ts";
+import { Effect, Result, Schema } from "effect";
+import { type CommandInputs, type Lifecycle, Package, PackageError, type Problem } from "@office/sdk";
+import { effectiveJobs, timerUnit } from "./effective.ts";
 import { cron } from "./handles.ts";
-import { type GivenSettings, jobName, jobNameLength, scriptPath } from "./rules.ts";
+import { JobName, ScriptPath } from "./rules.ts";
 import { runJob } from "./runner.ts";
 import { scheduleCharacters } from "./schedule.ts";
 
-const schedule = { type: "string", pattern: scheduleCharacters } as const;
+const ScheduleText = Schema.String.check(Schema.isPattern(new RegExp(scheduleCharacters)));
 
-const script = { type: "string", pattern: scriptPath.source } as const;
+/**
+ * A mapping whose keys decode by `key`, a bad one reported at that key: a record's own key schema
+ * would report it as an undeclared key.
+ */
+function mappingBy<V extends Schema.Top>(key: Schema.ConstraintDecoder<string>, value: V) {
+  return Schema.Record(Schema.String, value).check(Schema.makeFilter((record, _ast, options) =>
+    Object.keys(record).flatMap((entry) => {
+      const result = Schema.decodeUnknownResult(key, options)(entry);
 
-const settings = {
-  type: "object",
-  additionalProperties: false,
-  properties: {
-    jobs: {
-      description: "The office's own jobs, by name: each a schedule and a script in the office folder. Their ids are office.<name>.",
-      type: "object",
-      propertyNames: { pattern: jobName.source, maxLength: jobNameLength, not: { enum: ["constructor", "prototype"] } },
-      additionalProperties: { type: "object", additionalProperties: false, required: ["schedule", "script"], properties: { schedule, script } },
-    },
-    overrides: {
-      description: "Changes to packages' jobs, by id (package.<package>.<job>, as office cron list prints): a new schedule, or enabled: false.",
-      type: "object",
-      propertyNames: { pattern: "^[a-z0-9][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*){1,2}$" },
-      additionalProperties: { type: "object", additionalProperties: false, properties: { schedule, enabled: { type: "boolean" } } },
-    },
-  },
-} as const;
+      return Result.isFailure(result) ? [{ path: [entry], issue: result.failure.issue }] : [];
+    })));
+}
+
+const settings = Schema.Struct({
+  jobs: Schema.optionalKey(mappingBy(JobName, Schema.Struct({ schedule: ScheduleText, script: ScriptPath })).annotate({
+    description: "The office's own jobs, by name: each a schedule and a script in the office folder. Their ids are office.<name>.",
+  })),
+  overrides: Schema.optionalKey(mappingBy(
+    Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*){1,2}$/)),
+    Schema.Struct({ schedule: Schema.optionalKey(ScheduleText), enabled: Schema.optionalKey(Schema.Boolean) }),
+  ).annotate({
+    description: "Changes to packages' jobs, by id (package.<package>.<job>, as office cron list prints): a new schedule, or enabled: false.",
+  })),
+});
+
+type Settings = typeof settings.Type;
 
 /** The jobs that apply now. */
-function current({ office, entries, settings }: Lifecycle<GivenSettings>): EffectiveJob[] {
-  return effectiveJobs(office, entries(cron.jobs), settings);
-}
+const current = ({ office, entries, settings }: Lifecycle<Settings>) => effectiveJobs(office, entries(cron.jobs), settings);
 
 /** Refuses extra words. */
-function requireArgs({ args }: CommandInputs<object>, words: number, usage: string): void {
-  if (args.length !== words) throw new Error(`usage: office ${usage}`);
-}
+const requireArgs = ({ args }: CommandInputs<Settings>, words: number, usage: string) => args.length === words ? Effect.void : Effect.fail(new PackageError({ message: `usage: office ${usage}` }));
 
-export default Package.legacy({
+export default Package.define({
   settings,
   commands: {
     "cron list": {
       summary: "List the jobs that apply in this office, by id",
-      result(inputs) {
-        requireArgs(inputs, 0, "cron list");
+      result: inputs => Effect.gen(function* () {
+        yield* requireArgs(inputs, 0, "cron list");
 
-        return current(inputs).map(job => job.id).join("\n");
-      },
+        return (yield* current(inputs)).map(job => job.id).join("\n");
+      }),
     },
     "cron run": {
       summary: "Run a job now, by its id, as its timer does; exits with its script's status",
       usage: "<job-id>",
-      async run(inputs) {
-        requireArgs(inputs, 1, "cron run <job-id>");
+      run: inputs => Effect.gen(function* () {
+        yield* requireArgs(inputs, 1, "cron run <job-id>");
         const [id] = inputs.args;
-        const job = current(inputs).find(each => each.id === id);
+        const job = (yield* current(inputs)).find(each => each.id === id);
 
-        if (job === undefined) throw new Error(`cron ${id}: not enabled for this office; see office cron list`);
+        if (job === undefined) return yield* new PackageError({ message: `cron ${id}: not enabled for this office; see office cron list` });
 
-        process.exitCode = await runJob(inputs.office, job);
-      },
+        const code = yield* runJob(inputs.office, job);
+
+        // A command has no status of its own to return: the script's is the process's.
+        yield* Effect.sync(() => { process.exitCode = code; });
+      }),
     },
   },
-  setup(ctx) {
-    ctx.registry(cron.jobs);
-  },
-  sync(inputs) {
-    current(inputs);
-  },
-  check(inputs) {
+  setup: ctx => ctx.registry(cron.jobs),
+  sync: inputs => Effect.asVoid(current(inputs)),
+  check: inputs => Effect.gen(function* () {
     const { office, host } = inputs;
-    const wanted = new Map(current(inputs).map(job => [job.id, job]));
-    const installed = new Map(host.timers.status().map(timer => [timer.id, timer]));
+    const wanted = new Map((yield* current(inputs)).map(job => [job.id, job]));
+    const installed = new Map((yield* host.timers.status()).map(timer => [timer.id, timer]));
     const problems: Problem[] = [];
 
     for (const [id, job] of wanted) {
@@ -96,13 +97,11 @@ export default Package.legacy({
     }
 
     return problems;
-  },
-  up(inputs) {
-    const { host } = inputs;
+  }),
+  up: inputs => Effect.gen(function* () {
+    const jobs = yield* current(inputs);
 
-    return host.timers.set(current(inputs).map(job => ({ id: job.id, calendar: job.calendar, run: ["cron", "run", job.id] })));
-  },
-  down({ host }) {
-    return host.timers.clear();
-  },
+    return yield* inputs.host.timers.set(jobs.map(job => ({ id: job.id, calendar: job.calendar, run: ["cron", "run", job.id] })));
+  }),
+  down: ({ host }) => host.timers.clear(),
 });

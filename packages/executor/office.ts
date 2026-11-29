@@ -1,5 +1,5 @@
-import { Package } from "@office/sdk";
-import type { CommandInputs, Entries, ExecutorAccess, Problem } from "@office/sdk/legacy";
+import { Console, Effect, Schema } from "effect";
+import { type Entries, type ExecutorAccess, Package, PackageError, type Problem } from "@office/sdk";
 
 import { executor } from "./handles.ts";
 import { adoptCatalog } from "./catalog.ts";
@@ -8,93 +8,78 @@ import { appFolders } from "./inventory.ts";
 import { ready } from "./ready.ts";
 import { recordContributed, sessionText } from "./session.ts";
 
-const settings = {
-  type: "object",
-  additionalProperties: false,
-  properties: {
-    catalog_apps: {
-      type: "array",
-      items: { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$" },
-      uniqueItems: true,
-      default: [],
-      description: "Official Executor catalog apps, by catalog ID, that office apps deploy and office up install when missing",
-    },
-  },
-} as const;
+const settings = Schema.Struct({
+  catalog_apps: Schema.Array(Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]*$/))).check(Schema.isUnique()).annotate({
+    description: "Official Executor catalog apps, by catalog ID, that office apps deploy and office up install when missing",
+  }).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+});
 
-/** The office's Executor, or a plain failure naming what is missing. */
-function required(executor: ExecutorAccess | undefined): ExecutorAccess {
-  if (executor === undefined) throw new Error("the office has no Executor token, so the executor package can't reach Executor; office setup saves the office's key");
+type Settings = typeof settings.Type;
 
-  return executor;
-}
-
-type Settings = { readonly catalog_apps: readonly string[] };
+/** The office's Executor, or a failure naming what is missing. */
+const required = (access: ExecutorAccess | undefined) => access === undefined
+  ? Effect.fail(new PackageError({ message: "the office has no Executor token, so the executor package can't reach Executor; office setup saves the office's key" }))
+  : Effect.succeed(access);
 
 /** Every app source of the office, checked from files alone before any request. */
 const inventory = ({ office, settings, entries }: { office: { dir: string }; settings: Settings; entries: Entries }) => appFolders(office.dir, settings.catalog_apps, entries(executor.apps));
 
-const terminal = (verbose: boolean): Reporting => ({ line: text => console.log(text), progress: text => verbose && console.error(text), verbose });
+const terminal = (verbose: boolean): Reporting => ({ line: text => Console.log(text), progress: text => verbose ? Console.error(text) : Effect.void, verbose });
 
-async function deployCommand(inputs: CommandInputs<Settings>) {
-  const { settings, args, executor } = inputs;
+const usage = (command: string) => new PackageError({ message: `usage: office ${command}` });
 
-  if (args.length > 1 || (args.length === 1 && args[0] !== "--verbose")) throw new Error("usage: office apps deploy [--verbose]");
-
-  console.log(await deploy(required(executor), inventory(inputs), settings.catalog_apps, terminal(args[0] === "--verbose")));
-}
-
-export default Package.legacy({
+export default Package.define({
   settings,
   commands: {
     "apps deploy": {
       summary: "Install missing catalog apps and deploy changed Executor apps: the office's executor-apps/ and those packages offer",
       usage: "[--verbose]",
-      run: deployCommand,
+      run: inputs => Effect.gen(function* () {
+        const { settings, args } = inputs;
+
+        if (args.length > 1 || (args.length === 1 && args[0] !== "--verbose")) return yield* usage("apps deploy [--verbose]");
+
+        const access = yield* required(inputs.executor);
+
+        yield* Console.log(yield* deploy(access, yield* inventory(inputs), settings.catalog_apps, terminal(args[0] === "--verbose")));
+      }),
     },
     "apps adopt": {
       summary: "Copy an installed catalog app's source into executor-apps/<catalog-id>",
       usage: "<catalog-id>",
-      async run(inputs) {
-        const { office, settings, args, executor } = inputs;
+      run: inputs => Effect.gen(function* () {
+        const { office, settings, args } = inputs;
 
-        if (args.length !== 1) throw new Error("usage: office apps adopt <catalog-id>");
+        if (args.length !== 1) return yield* usage("apps adopt <catalog-id>");
 
-        console.log(await adoptCatalog(office.dir, settings.catalog_apps, args[0], required(executor), inventory(inputs)));
-      },
+        const access = yield* required(inputs.executor);
+
+        yield* Console.log(yield* adoptCatalog(office.dir, settings.catalog_apps, args[0], access, yield* inventory(inputs)));
+      }),
     },
   },
-  setup(ctx) {
-    ctx.registry(executor.apps);
-  },
-  sync({ office, entries }) {
-    recordContributed(office.dir, entries(executor.apps));
-  },
-  session({ office, settings }) {
-    return sessionText(office.dir, settings.catalog_apps);
-  },
-  async up(inputs) {
-    const folders = inventory(inputs);
-    const access = required(inputs.executor);
+  setup: ctx => ctx.registry(executor.apps),
+  sync: ({ office, entries }) => recordContributed(office.dir, entries(executor.apps)),
+  session: ({ office, settings }) => sessionText(office.dir, settings.catalog_apps),
+  up: inputs => Effect.gen(function* () {
+    const folders = yield* inventory(inputs);
+    const access = yield* required(inputs.executor);
     const lines: string[] = [];
 
-    await ready(access);
-    lines.push(await deploy(access, folders, inputs.settings.catalog_apps, { line: text => lines.push(text), progress: () => {}, verbose: false }));
+    yield* ready(access);
+    lines.push(yield* deploy(access, folders, inputs.settings.catalog_apps, { line: text => Effect.sync(() => { lines.push(text); }), progress: () => Effect.void, verbose: false }));
 
     return lines;
-  },
-  async check(inputs): Promise<Problem[]> {
-    const { settings, executor } = inputs;
-
+  }),
+  check: inputs => Effect.gen(function* () {
     // Without a token there is nothing to compare: office check reports the missing token itself.
-    if (executor === undefined) return [];
+    if (inputs.executor === undefined) return [];
+    const access = inputs.executor;
 
-    try {
-      const { version, problems } = await frameworkProblems(executor, inventory(inputs), settings.catalog_apps);
-
-      return problems.length === 0 ? [] : [{ level: "failed", message: `Executor serves apps@${version}: ${problems.join("; ")}; run office apps deploy` }];
-    } catch (error) {
-      return [{ level: "failed", message: `Executor apps: ${error instanceof Error ? error.message : String(error)}` }];
-    }
-  },
+    return yield* inventory(inputs).pipe(
+      Effect.flatMap(folders => frameworkProblems(access, folders, inputs.settings.catalog_apps)),
+      Effect.map(({ version, problems }): Problem[] => problems.length === 0 ? [] : [{ level: "failed", message: `Executor serves apps@${version}: ${problems.join("; ")}; run office apps deploy` }]),
+      Effect.catch(error => Effect.succeed<Problem[]>([{ level: "failed", message: `Executor apps: ${error.message}` }])),
+    );
+  }),
 });

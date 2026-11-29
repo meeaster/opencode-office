@@ -5,10 +5,11 @@ import { afterAll, beforeAll, expect, setDefaultTimeout } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Location } from "@opencode/plugin";
-import type { SessionHooks } from "@opencode/plugin/promise/session";
+import type { Location } from "@opencode/plugin/effect";
+import type { SessionHooks } from "@opencode/plugin/effect/session";
+import { Effect } from "effect";
 import { fixtureExecutable } from "./compiled.fixture.ts";
-import { importPlugin, pluginContext } from "./plugin-office.fixture.ts";
+import { effectPluginContext, importPlugin, startPlugin } from "./plugin-office.fixture.ts";
 import { git } from "../../src/git.ts";
 import { definitionText, pinnedMise, sharedToolsLock, writePackage } from "./test-package.ts";
 import type officePlugin from "../../packages/office/plugin/index.ts";
@@ -99,11 +100,8 @@ export function definitionFixture({ second = true } = {}) {
   /** Runs the office's installed OpenCode plugin bundle's prompt hooks for one session in `folder`, returning every entry it attaches. */
   async function promptEntries(dir: string, folder: string) {
     const plugin = await importPlugin<typeof officePlugin>(join(dir, ".opencode/plugins/office/index.js"));
-
-    type Prompt = SessionHooks["prompt"];
-
-    const hooks: ((event: Prompt) => void | Promise<void>)[] = [];
-    const registration = { dispose: async () => {} };
+    const hooks: ((event: SessionHooks["prompt"]) => Effect.Effect<void>)[] = [];
+    const registered = { dispose: Effect.void };
     const entries: Record<string, string> = {};
     const path = process.env.PATH;
 
@@ -113,40 +111,40 @@ export function definitionFixture({ second = true } = {}) {
     // SAFETY: The fixture passes an absolute directory, the only location field the plugin uses.
     const location = { directory: folder } as Location.Info;
 
-    const close = await plugin.setup(pluginContext({
+    const close = await startPlugin(plugin, effectPluginContext({
       location,
       session: {
-        async hook(name, handler) {
+        hook: (name, handler) => Effect.sync(() => {
           expect(String(name)).toBe("prompt");
           // SAFETY: Only prompt handlers are accepted by the assertion above.
-          hooks.push(handler as (event: Prompt) => void | Promise<void>);
+          hooks.push(handler as (event: SessionHooks["prompt"]) => Effect.Effect<void>);
 
-          return registration;
-        },
+          return registered;
+        }),
         instructions: { entry: {
-          async list() { return []; },
-          async put(entry) {
+          list: () => Effect.succeed([]),
+          put: (entry) => Effect.sync(() => {
             expect(entry.value).toEqual(expect.any(String));
             entries[entry.key] = String(entry.value);
-          },
-          async remove() {},
+          }),
+          remove: () => Effect.void,
         } },
       },
-      skill: { transform: async () => registration, list: async () => ({ data: [], location }), reload: async () => {} },
-      mcp: { transform: async () => registration },
-      tool: { transform: async () => registration },
+      skill: { transform: () => Effect.succeed(registered), list: () => Effect.succeed({ data: [], location }), reload: () => Effect.void },
+      mcp: { transform: () => Effect.succeed(registered) },
+      tool: { transform: () => Effect.succeed(registered) },
     }));
 
     try {
       // SAFETY: These prompt handlers only read the session ID.
-      const event = { sessionID: "fixture" } as Prompt;
+      const event = { sessionID: "fixture" } as SessionHooks["prompt"];
 
-      for (const hook of hooks) await hook(event);
+      for (const hook of hooks) await Effect.runPromise(hook(event));
 
       return entries;
     } finally {
       process.env.PATH = path;
-      close?.();
+      await close();
     }
   }
 

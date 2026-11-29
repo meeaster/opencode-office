@@ -12,8 +12,8 @@ When the docs run out, read the OpenCode source ([anomalyco/opencode](https://gi
 | Question | Start at |
 |---|---|
 | The docs pages at that version | `services/site/src/docs/content/build/plugins/` |
-| What a context method or hook really does | `packages/plugin/src/promise/adapter.ts`, `packages/plugin/src/effect/session.ts` |
-| When a hook fires | `packages/core/src/plugin/host.ts`, `packages/core/src/session/model-request.ts` |
+| What a context method or hook really does | `packages/plugin/src/effect/` (the context's types), `packages/core/src/plugin/host.ts` (what each method does) |
+| When a hook fires, when a transform runs | `packages/core/src/plugin/hooks.ts`, `packages/core/src/session/model-request.ts`, `packages/core/src/state.ts` |
 | How a plugin is found, loaded and watched | `packages/core/src/plugin/module.ts` |
 | A GUI API's exact behaviour, and built-in panels to copy | `packages/plugin/src/gui/`, `packages/gui-plugins/` (its `README.md` is the authors' guide) |
 | How the desktop app lists and reloads panels | `packages/desktop/src/main/plugin/host.ts` |
@@ -21,21 +21,24 @@ When the docs run out, read the OpenCode source ([anomalyco/opencode](https://gi
 ## How a package becomes a plugin
 
 - **Loading.** `office sync` delivers the registered server directory as `.opencode/plugins/<name>`: a copy for a built-in or Git package, a link for a local package. OpenCode loads it in every location below the office. Entries come from `package.json` exports or conventional `server` and `index` files. OpenCode reloads changed entrypoints and their relative imports in a running server; sync leaves unchanged files untouched.
-- **Imports.** Keep relative imports inside the registered directory. Use Node's and Bun's built-ins and OpenCode's `@opencode/plugin` and `effect`, or ship a bundle for other runtime dependencies.
-- **Package assets and settings.** Find the office with `officeRootOf(dirname(fileURLToPath(import.meta.url)))` from `@office/sdk/applied-settings` (bundle it into the plugin; it leaves `effect` to OpenCode). Read assets from `.office/packages/<name>/` for a managed package or `packages/<name>/` for a local package. Use `readAppliedSettingsAs(office, name, Settings)` on demand or `watchAppliedSettingsAs(office, name, Settings)` to reload when sync applies new settings. Each read is an Effect and the watch a Stream that closes with the scope it runs in.
-- **What it registers**, each from `setup(ctx)`, or from `effect(ctx)` for a plugin made with `Plugin.define` from `@opencode/plugin/effect`, whose context methods return Effects:
+- **Imports.** Keep relative imports inside the registered directory. Use Node's and Bun's built-ins, and `effect` and `@opencode/plugin`, every subpath, which OpenCode supplies to a plugin at runtime: a bundle leaves both out (office's `bundlePlugin` does). Bundle any other runtime dependency.
+- **Package assets and settings.** Find the office with `yield* Effect.orDie(officeRootOf(dirname(fileURLToPath(import.meta.url))))` from `@office/sdk/applied-settings` (bundle it into the plugin; it leaves `effect` to OpenCode): a plugin with no office above it can't run, and dying fails its load. Read assets from `.office/packages/<name>/` for a managed package or `packages/<name>/` for a local package. Decode settings with the plugin's own `Schema.Struct`: `readAppliedSettingsAs(office, name, Settings)` once, or `watchAppliedSettingsAs(office, name, Settings)` to follow syncs. The watch is a Stream whose first element is the read at its start and each element a `Result`: log a failure and keep the last good settings in a `Ref`. Fork it with `Effect.forkScoped({ startImmediately: true })`; a plain `forkScoped` hasn't started when the plugin's effect returns and misses a change made right after the load.
+- **What it registers.** A plugin is `export default Plugin.define({ id, effect: ctx => Effect.gen(function* () { … }) })` from `@opencode/plugin/effect`. Every context method returns an Effect to `yield*`, and every registration belongs to the plugin's `Scope`, which OpenCode closes when it unloads the plugin: fork long-lived work into it and acquire with `Effect.acquireRelease`, never return a stop function.
   - skills: `ctx.skill.transform((editor) => editor.add({ id, name, description, path, content }))`, with `path` the absolute `SKILL.md` so its references resolve;
   - MCP servers: `ctx.mcp.transform((editor) => editor.set(name, config))`;
-  - commands: `ctx.command.transform((editor) => editor.add({ name, description, execute }))`;
-  - RPC for a panel: `ctx.rpc.register(Definition, handlers)`, whose result emits the definition's events.
+  - commands: `ctx.command.transform((editor) => editor.add({ name, description, execute }))`, `execute` returning an Effect;
+  - tools: `ctx.tool.transform((editor) => editor.add({ name, description, input, execute }))`, `input` a JSON Schema or an Effect Schema and `execute` an Effect failing with `Tool.Error`;
+  - session text: `ctx.session.hook("prompt", ({ sessionID }) => ctx.session.instructions.entry.put({ sessionID, key, value }))`, an instruction entry every provider gets;
+  - RPC for a panel: `ctx.rpc.register(Definition, handlers)`, handlers returning Effects, whose result emits the definition's events.
 - **The panel.** `gui/` holds `src/`, a `package.json` with the build's pinned dependencies (`@opencode/plugin` at the office's OpenCode version) and the committed bundle `gui/dist/gui-experimental.cjs`, typically built by Vite with `@opencode/plugin/gui/vite`. The package's `setup` registers the bundle with `opencode.panels.add(ctx, { file })` and the plugin folder with `opencode.plugins.add(ctx, { directory })`, from `@office/opencode`: nothing is found by folder name. `office sync` on the host installs the registered bundle on the machine the desktop app runs on; `office gui dev <name>` installs each build while the package's watch build runs.
 - **One RPC definition for both halves.** Keep it in `plugin/rpc.ts`, importing nothing (its schemas are plain Standard Schema objects); the plugin registers it and the panel imports it as `../../plugin/rpc.ts`. The panel calls `props.session.server.client.rpc(Definition)`, the session's own server; `ctx.client` is the app's sidecar, where the package's plugin doesn't run.
 
 ## Gotchas
 
-- **A transform that throws disables the plugin.** Catch and log failures and keep serving the last good value.
+- **A transform that throws disables the plugin, and a hook can't fail.** Catch every failure, log it with `Effect.logError` and keep serving the last good value. A plugin's log lines go to OpenCode's log file (`~/.local/share/opencode/log/opencode.log` for a host server), not to its standard error or the journal.
+- **A transform runs synchronously and the plugin has no platform services.** OpenCode calls a transform's callback inside a read of its list, so read files there with `Effect.runSyncWith(yield* Effect.context<never>())`, taken in the plugin's effect, which keeps its logs on OpenCode's logger. `FileSystem` and `ChildProcess` aren't provided: use `node:fs` and `node:child_process` inside small named Effects with a tagged error, and decode what they read with Schema.
 - **Omit absent optional fields.** Registries reject a contribution (skill, agent, command, tool) with a key present as `undefined`, and one rejection can abort the whole plugin reload; the symptom shows elsewhere, such as the model list timing out.
-- **One instance per location.** Each open folder gets its own plugin instance, so an RPC registration or watcher in `setup` (or `effect`) exists once per location, and every instance's RPC event reaches every subscriber. Filter received events on `event.location.directory`, and pass `{ location }` on calls.
+- **One instance per location.** Each open folder gets its own plugin instance, so an RPC registration or watcher in `effect` exists once per location, and every instance's RPC event reaches every subscriber. Filter received events on `event.location.directory`, and pass `{ location }` on calls.
 - **A plugin's own work re-enters the event stream.** Sessions it creates and messages it sends arrive as events. Remember the IDs of sessions the plugin owns and skip them; a `parentID` check misses top-level ones.
 - **It runs inside the `opencode` binary.** `process.execPath` is `opencode`, so start a script with `bun` or `node` by name.
 - **Mirror prompt changes into `generate`.** When a `context` hook adds messages or system text, register the same handler for `generate` (and `compaction` when it matters), or `ctx.session.generate` calls miss the session's prompt cache. `session.generate` returns text only: it runs no tool loop and reports no usage.
@@ -47,7 +50,7 @@ When the docs run out, read the OpenCode source ([anomalyco/opencode](https://gi
 
 A plugin is done when a fresh server lists it active and what it registers works when used. A panel is done when it has been seen rendering, with data from its RPC, and a rebuild changes what is seen. Typechecks, a build and a listing prove none of that.
 
-1. **Server part.** `office check` shows, per folder, the package's plugin active and its skills. Use what it registers: load the skill, run the command, call the RPC from the panel.
+1. **Server part.** `office check` shows, per folder, the package's plugin active and its skills. Use what it registers: load the skill, run the command, call the RPC from the panel. Read OpenCode's log for the plugin's `Effect.logError` lines.
 2. **Panel, every change.** Run the headless Linux desktop app, isolated under `/tmp`, from WSL or inside a container: [references/headless-desktop.md](references/headless-desktop.md). It needs `agent-browser` on PATH (`command -v agent-browser`), which the office's `browser` package provides. Without it, stop at the sidecar's listing and report: "agent-browser isn't on PATH, so the panel wasn't seen rendering; the office needs the browser package (`- name: browser` under `packages:`, then `office sync` and `mise install`)"; leave adding it to the user.
 3. **Panel, before calling it done for a Windows user.** Check the installed copy in their Windows app: [references/windows-desktop.md](references/windows-desktop.md).
 
