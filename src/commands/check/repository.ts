@@ -63,7 +63,7 @@ export const gitChecks = Effect.fn("check.gitChecks")(function* (office: Office,
       : `${office.git.name} <${office.git.email}>, the default for the office's cron jobs (a host server's agents use the host's own git config)`,
   );
 
-  const hook = hookNote(yield* plain(() => hookState(office)));
+  const hook = hookNote(yield* hookState(office));
 
   report(hook.warn ? "warn" : true, "pre-commit hook", hook.detail);
 

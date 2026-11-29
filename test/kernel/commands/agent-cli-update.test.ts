@@ -194,7 +194,7 @@ test.skipIf(process.platform !== "linux")("a manual update screens the native up
   fixture();
   expect((await cronJobs()).find(job => job.id === agentUpdateJob)?.calendar).toBe("*-*-* 07:30:00 UTC");
   const office = loadOffice(root);
-  const vars = Object.fromEntries(hostEnvironment(office, []).environment.variables);
+  const vars = Object.fromEntries((await run(hostEnvironment(office, []))).environment.variables);
 
   expect(vars).toMatchObject({ DISABLE_AUTOUPDATER: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", NPM_CONFIG_MIN_RELEASE_AGE: "3" });
   write("claude-next", "");
@@ -219,7 +219,7 @@ test.skipIf(process.platform !== "linux")("the package schedule can change, but 
   expect((await cronJobs()).find(job => job.id === agentUpdateJob)?.calendar).toBe("*-*-* 09:15:00 UTC");
   write("office.yaml", yaml.replace(", managed: true", "") + override);
   expect((await cronJobs()).map(job => job.id).sort()).toEqual(["package.office.update-references", "package.office.upgrade-tools"]);
-  expect(Object.fromEntries(hostEnvironment(loadOffice(root), []).environment.variables)).not.toHaveProperty("DISABLE_AUTOUPDATER");
+  expect(Object.fromEntries((await run(hostEnvironment(loadOffice(root), []))).environment.variables)).not.toHaveProperty("DISABLE_AUTOUPDATER");
   expect(calls()).toEqual([]);
 });
 

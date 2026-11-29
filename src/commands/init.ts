@@ -58,7 +58,7 @@ export const init = Effect.fn("init.init")(function* (target: string, name: stri
   // The gitleaks hook guards the first commit too, when this machine already has the office's
   // pre-commit; otherwise office setup installs both.
   const created = yield* plain(() => loadOffice(dir));
-  const hook = yield* plain(() => installHook(created));
+  const hook = yield* installHook(created);
 
   return { dir, changes: hook === undefined ? changes.map(changeText) : [...changes.map(changeText), hook] };
 });

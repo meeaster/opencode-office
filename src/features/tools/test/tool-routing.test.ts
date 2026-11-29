@@ -116,7 +116,7 @@ async function published(): Promise<void> {
   select();
   write(join(office, "office.lock"), sharedToolsLock());
   applyOfficeTools(loadOffice(office).state);
-  grantConsent(loadOffice(office), "");
+  await runEffect(grantConsent(loadOffice(office), ""));
   await run();
 }
 
@@ -255,15 +255,16 @@ test("the CLI's lookups, the environment file and native tasks take the applied 
   const projection = projectionPath(config);
 
   // machine.toml stays the owner's; mise loads it without the hold.
-  const loaded = join(globalConfD(), linkName(config, join(office, "machine.toml")));
+  const confD = await runEffect(globalConfD());
+  const loaded = join(confD, linkName(config, join(office, "machine.toml")));
 
   expect(readFileSync(join(office, "machine.toml"), "utf8")).toBe(owner);
   expect(lstatSync(loaded).isSymbolicLink()).toBe(false);
   expect(readFileSync(loaded, "utf8")).toBe(`# office: machine.toml as mise loads it, without the shared tools the office's packages require (bun), which office installs from office.lock. Written by office sync from machine.toml; edit that file instead.\n${owner.replace('bun = "1.4.4" # the owner\'s hold\n', "")}`);
-  expect(readdirSync(globalConfD()).some(name => readFileSync(join(globalConfD(), name), "utf8").includes('bun = "'))).toBe(false);
+  expect(readdirSync(confD).some(name => readFileSync(join(confD, name), "utf8").includes('bun = "'))).toBe(false);
 
   // The environment file and the package's task put the applied tools before mise's shims.
-  const { environment } = hostEnvironment(config, (await runEffect(gatherPackages(config))).packages);
+  const { environment } = await runEffect(hostEnvironment(config, (await runEffect(gatherPackages(config))).packages));
 
   expect(environment.path.indexOf(projection)).toBeLessThan(environment.path.findIndex(entry => entry.endsWith("/shims")));
   expect(readFileSync(join(office, ".office/mise/beta.toml"), "utf8")).toContain(`run = "PATH='${projection}':\\"$PATH\\" bash \\"$OFFICE_ROOT/packages/beta/audit.sh\\""`);

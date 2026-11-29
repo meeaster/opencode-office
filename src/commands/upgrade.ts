@@ -381,7 +381,7 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
   // The office's own files only: never one inside a working repository or under references/. The
   // versions of the packages' tools are the office's too, with the same ages.
   const officeToml = join(office.dir, "mise.toml");
-  const files = [...((yield* fs.exists(officeToml)) ? [officeToml] : []), ...(yield* plain(() => pinnedMachineFiles(office)))];
+  const files = [...((yield* fs.exists(officeToml)) ? [officeToml] : []), ...(yield* pinnedMachineFiles(office))];
   const executable = yield* plain(() => miseExecutable());
 
   const changed: string[] = [];

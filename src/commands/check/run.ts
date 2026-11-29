@@ -64,7 +64,7 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
 
   yield* firewallChecks(office, report);
 
-  for (const line of yield* plain(() => machineReport(office, machineReconciliation, run.claims))) report(line.ok, line.name, line.detail);
+  for (const line of yield* machineReport(office, machineReconciliation, run.claims)) report(line.ok, line.name, line.detail);
 
   if (office.opencode.managed !== undefined) {
     yield* anyFailure(Effect.gen(function* () {

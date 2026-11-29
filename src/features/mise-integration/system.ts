@@ -10,11 +10,11 @@
 // the cron jobs never do, and office never runs sudo. `office check` looks for the paths the block
 // lists as `ready`. Turning it off removes it from the fragment
 // and the environment file; what it installed stays on the machine, as mise removes no packages.
-import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { Config, ConfigProvider, Effect, FileSystem, Option, type PlatformError } from "effect";
 
 import { packageDeliveryDir } from "../../bound-paths.ts";
-import type { Office, PackageEntry } from "../../office.ts";
+import { type Office, OfficeError, type PackageEntry } from "../../office.ts";
 import type { ResolvedPackage } from "../../loader/sources/selection.ts";
 import type { Parsed } from "../../parse.ts";
 import type { SettingValue } from "../../schema.ts";
@@ -39,37 +39,39 @@ function osRelease(text: string, key: string): string | undefined {
   return line?.slice(key.length + 1).trim().replace(/^(["'])(.*)\1$/, "$2");
 }
 
-function readText(path: string): string {
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return "";
-  }
-}
+const readText = (path: string) => FileSystem.FileSystem.pipe(Effect.flatMap(fs => fs.readFileString(path)), Effect.orElseSucceed(() => ""));
+
+const exists = (path: string) => FileSystem.FileSystem.pipe(Effect.flatMap(fs => fs.exists(path)), Effect.orElseSucceed(() => false));
+
+// Set but empty is a value here (an empty override is a platform no block names, as the test
+// preload sets it), which the default environment provider reads as unset.
+const variable = (name: string) => Effect.suspend(() => Effect.gen(function* () {
+  return yield* Config.option(Config.String(name));
+}).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ preserveEmptyStrings: true })), Effect.orDie));
 
 /**
  * This machine as a system recipe names platforms: `<ID>-<VERSION_ID>-<dpkg architecture>` from
  * /etc/os-release, with `-wsl` under WSL (its kernel names Microsoft), such as
  * `ubuntu-24.04-amd64-wsl`. Undefined where it can't tell.
  */
-export function machinePlatform(): string | undefined {
-  const override = process.env[systemPlatformVariable];
+export const machinePlatform = Effect.fn("mise.machinePlatform")(function* () {
+  const override = yield* variable(systemPlatformVariable);
 
-  if (override !== undefined) return override === "" ? undefined : override;
+  if (Option.isSome(override)) return override.value === "" ? undefined : override.value;
 
   if (process.platform !== "linux") return undefined;
 
-  const release = readText("/etc/os-release");
+  const release = yield* readText("/etc/os-release");
   const id = osRelease(release, "ID");
   const version = osRelease(release, "VERSION_ID");
   const arch = process.arch === "x64" ? "amd64" : process.arch === "arm64" ? "arm64" : undefined;
 
   if (id === undefined || version === undefined || arch === undefined) return undefined;
 
-  const wsl = /microsoft/i.test(readText("/proc/sys/kernel/osrelease")) || process.env.WSL_DISTRO_NAME !== undefined;
+  const wsl = /microsoft/i.test(yield* readText("/proc/sys/kernel/osrelease")) || Option.isSome(yield* variable("WSL_DISTRO_NAME"));
 
   return `${id}-${version}-${arch}${wsl ? "-wsl" : ""}`;
-}
+});
 
 /** Whether a block's platform covers the machine: the same, or without `-wsl` for the same machine under WSL. */
 function covers(platform: string, machine: string): boolean {
@@ -89,7 +91,7 @@ export function gateDefaultProblem(entry: Pick<PackageEntry, "name" | "settings"
   return `packages.${entry.name}.settings.${setting}: resolves to true though office.yaml doesn't set it; the setting of a system setup must default to off, so an office opts in`;
 }
 
-export function systemState(office: Office, item: WithSystem): SystemState | undefined {
+export const systemState = Effect.fn("mise.systemState")(function* (_office: Office, item: WithSystem) {
   const system = item.system;
 
   if (system === undefined) return undefined;
@@ -97,20 +99,20 @@ export function systemState(office: Office, item: WithSystem): SystemState | und
   // Only the office's own `true` opts in, whatever the schema resolved.
   const opted = item.entry.settings?.[system.setting] === true;
 
-  if (!opted) return { applies: false, reason: `its ${system.setting} setting is off`, opted };
+  if (!opted) return { applies: false as const, reason: `its ${system.setting} setting is off`, opted };
 
-  const machine = machinePlatform();
+  const machine = yield* machinePlatform();
 
   if (machine === undefined || !system.platforms.some((platform) => covers(platform, machine))) {
-    return { applies: false, reason: `this machine is ${machine ?? "a platform office can't identify"}, not ${system.platforms.join(" or ")}`, opted };
+    return { applies: false as const, reason: `this machine is ${machine ?? "a platform office can't identify"}, not ${system.platforms.join(" or ")}`, opted };
   }
 
-  return { applies: true };
-}
+  return { applies: true as const };
+});
 
-export function systemApplies(office: Office, item: WithSystem): boolean {
-  return systemState(office, item)?.applies === true;
-}
+export const systemApplies = Effect.fn("mise.systemApplies")(function* (office: Office, item: WithSystem) {
+  return (yield* systemState(office, item))?.applies === true;
+});
 
 /** The first line of a system section in a fragment, which tells sync's messages it is there. */
 export function systemMarker(item: { entry: Pick<PackageEntry, "name"> }): string {
@@ -121,12 +123,13 @@ export function systemMarker(item: { entry: Pick<PackageEntry, "name"> }): strin
  * The package's bootstrap file: only `[bootstrap.…]` tables, and no hooks, which are sync's to
  * write. Read as text, as office reads every mise file, so its comments reach the fragment.
  */
-function bootstrapText(item: Pick<ResolvedPackage, "dir">, file: string): Parsed<string> {
+const bootstrapText = Effect.fnUntraced(function* (item: Pick<ResolvedPackage, "dir">, file: string) {
+  const fs = yield* FileSystem.FileSystem;
   const path = join(item.dir, file);
 
-  if (!existsSync(path)) return { ok: false, errors: [`${file}, the system recipe's bootstrap file, is missing from the package`] };
+  if (!(yield* exists(path))) return { ok: false as const, errors: [`${file}, the system recipe's bootstrap file, is missing from the package`] };
 
-  const lines = readFileSync(path, "utf8").replace(/\s+$/, "").split("\n");
+  const lines = (yield* fs.readFileString(path)).replace(/\s+$/, "").split("\n");
   const first = lines.findIndex((line) => /^\s*\[/.test(line));
   const before = first === -1 ? lines : lines.slice(0, first);
   const errors: string[] = [];
@@ -142,20 +145,20 @@ function bootstrapText(item: Pick<ResolvedPackage, "dir">, file: string): Parsed
     else if (/^bootstrap\.hooks(?:\.|$)/.test(table)) errors.push(`${file}: [${table}]: hooks are sync's, from the system recipe's prepare script`);
   }
 
-  return errors.length > 0 ? { ok: false, errors } : { ok: true, value: lines.join("\n") };
-}
+  return errors.length > 0 ? { ok: false as const, errors } : { ok: true as const, value: lines.join("\n") };
+});
 
 /**
  * The part of the package's fragment that sets it up, when it applies: the `pre-packages` hook that
  * runs its prepare script, found from the fragment's own path as the host install's hook is, then
  * its bootstrap file's tables.
  */
-export function systemSection(office: Office, item: WithSystem): Parsed<string | undefined> {
+export const systemSection = Effect.fn("mise.systemSection")(function* (office: Office, item: WithSystem) {
   const system = item.system;
 
-  if (system === undefined || !systemApplies(office, item)) return { ok: true, value: undefined };
+  if (system === undefined || !(yield* systemApplies(office, item))) return { ok: true as const, value: undefined };
 
-  const tables = bootstrapText(item, system.bootstrap);
+  const tables = yield* bootstrapText(item, system.bootstrap);
 
   if (!tables.ok) return tables;
 
@@ -177,7 +180,7 @@ export function systemSection(office: Office, item: WithSystem): Parsed<string |
         ];
 
   return {
-    ok: true,
+    ok: true as const,
     value: [
       `${systemMarker(item)}: ${system.description}. ${systemApplyCommand} offers to apply it on this machine, from your terminal (mise asks for sudo); nothing else does, and what it installs stays when it is turned off.`,
       ...hook,
@@ -185,29 +188,31 @@ export function systemSection(office: Office, item: WithSystem): Parsed<string |
       "",
     ].join("\n"),
   };
-}
+}, Effect.catchTag("PlatformError", (error: PlatformError.PlatformError) => Effect.fail(new OfficeError(error.message))));
 
 /** The variables the block adds to the office's environment file while it applies. */
-export function systemVariables(office: Office, item: WithSystem): [string, string][] {
+export const systemVariables = Effect.fn("mise.systemVariables")(function* (office: Office, item: WithSystem) {
   const system = item.system;
 
-  return system === undefined || !systemApplies(office, item) ? [] : Object.entries(system.env);
-}
+  return system === undefined || !(yield* systemApplies(office, item)) ? [] : Object.entries(system.env);
+});
 
 /** What `office check` says of a package's system recipe, and whether it is set up where it applies. */
 export type SystemReport = { ok: boolean; notes: string[] };
 
-export function systemNotes(office: Office, item: WithSystem): SystemReport {
+export const systemNotes = Effect.fn("mise.systemNotes")(function* (office: Office, item: WithSystem) {
   const system = item.system;
-  const state = systemState(office, item);
+  const state = yield* systemState(office, item);
 
   if (system === undefined || state === undefined) return { ok: true, notes: [] };
 
   if (!state.applies) return { ok: true, notes: state.opted ? [`${system.description} isn't set up: ${state.reason}`] : [] };
 
-  const missing = system.ready.filter((path) => !existsSync(path));
+  const missing: string[] = [];
+
+  for (const path of system.ready) if (!(yield* exists(path))) missing.push(path);
 
   if (missing.length === 0) return { ok: true, notes: [`${system.description} is set up on this machine`] };
 
   return { ok: false, notes: [`${system.description} isn't set up on this machine yet (missing ${missing.join(", ")}): run ${systemApplyCommand} in a terminal, which offers to apply it (mise asks for sudo)`] };
-}
+});

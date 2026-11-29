@@ -1,8 +1,9 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
-import { Schema, SchemaGetter } from "effect";
+import { Clock, Effect, Schema, SchemaGetter, Semaphore } from "effect";
 
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { sha256 } from "../../lib/hash.ts";
+import { plain } from "../../lib/plain.ts";
 import { type Office, OfficeError, readConfig } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { looseStruct } from "../../schema.ts";
@@ -72,53 +73,55 @@ function parseRecord(text: string, path: string): MachineRecord {
   return result.value;
 }
 
-// These bytes authorize a shell at unit startup. Check the open file, not a prior stat
-// of its pathname. O_NONBLOCK lets us refuse a FIFO without hanging the unit.
-function readLaunchFile(path: string): Buffer | undefined {
-  let fd: number;
-
-  try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
-
-    throw new OfficeError(`cannot open ${path} as a regular host service file (symlinks are not followed); check ownership and permissions`);
-  }
-
-  try {
+// These bytes authorize a shell at unit startup. Check the open file, not a prior stat of its
+// pathname. Not FileSystem: its open takes no O_NONBLOCK, which lets us refuse a FIFO without
+// hanging the unit.
+const readLaunchFile = (path: string): Effect.Effect<Buffer | undefined, OfficeError> => Effect.acquireUseRelease(
+  Effect.try({
+    try: () => openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK),
+    catch: (error) => error instanceof Error && "code" in error && error.code === "ENOENT" ? undefined : new OfficeError(`cannot open ${path} as a regular host service file (symlinks are not followed); check ownership and permissions`),
+  }).pipe(Effect.catch((error) => error === undefined ? Effect.succeed(undefined) : Effect.fail(error))),
+  (fd) => fd === undefined ? Effect.succeed(undefined) : Effect.gen(function* () {
     const stat = fstatSync(fd);
 
     if (!stat.isFile() || stat.uid !== process.geteuid?.() || !(stat.mode & 0o400) || (stat.mode & 0o022)) {
-      throw new OfficeError(`unsafe host service file ${path}: expected a user-owned readable regular file without group or other write permission`);
+      return yield* new OfficeError(`unsafe host service file ${path}: expected a user-owned readable regular file without group or other write permission`);
     }
 
     return readFileSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-}
+  }),
+  (fd) => fd === undefined ? Effect.void : Effect.sync(() => closeSync(fd)),
+);
 
 /** Compare the installed identity, even after a rename or release. Never discover an office here. */
-export function serviceEnvironment(office: MachineRecord["office"]): string {
-  const recordPath = machineRecordPath();
-  const text = readLaunchFile(recordPath);
+export const serviceEnvironment = Effect.fn("machine.serviceEnvironment")(function* (office: MachineRecord["office"]) {
+  const recordPath = yield* plain(() => machineRecordPath());
+  const text = yield* readLaunchFile(recordPath);
 
   if (!text) return "";
-  const record = parseRecord(text.toString("utf8"), recordPath);
+  const record = yield* plain(() => parseRecord(text.toString("utf8"), recordPath));
 
   if (record.office.dir !== office.dir || record.office.name !== office.name) return "";
-  const path = envFilePath();
+  const path = yield* plain(() => envFilePath());
   const matches = record.files.filter(entry => entry.path === path);
   const [file] = matches;
 
   if (matches.length === 1 && file?.kind === "file" && file.package === null && file.service === undefined) {
-    const bytes = readLaunchFile(path);
+    const bytes = yield* readLaunchFile(path);
 
     if (bytes && sha256(bytes) === file.sha256) return bytes.toString("utf8");
   }
 
-  throw new OfficeError(`the claimed host environment ${path} is missing, changed or unrecorded; check machine ownership and run office sync`);
-}
+  return yield* new OfficeError(`the claimed host environment ${path} is missing, changed or unrecorded; check machine ownership and run office sync`);
+});
+
+// One read-modify-write of the record at a time among this process's fibers: an operation that
+// checks the record, changes the machine and writes the record back holds it throughout. Plain
+// writers (replaceReceipt, removeReceipt) are synchronous, so nothing interleaves inside them.
+const recordLock = Semaphore.makeUnsafe(1);
+
+/** Runs `effect`, which reads the record and writes it back, with no other such effect of this process in between. */
+export const holdingRecord = recordLock.withPermits(1);
 
 /** This record authorizes host launches; don't make it group-writable even under umask 002. */
 export function writeMachine(record: MachineRecord): void {
@@ -166,17 +169,19 @@ export const consentCommand = "office setup (unattended: office setup --manage-m
  * Records the user's yes: this office now manages the machine. Refuses when another office does;
  * a moved office keeps its entries, which the next sync relinks.
  */
-export function grantConsent(office: Office, grantedMessage: string): string {
-  const current = claim(office);
+export const grantConsent = Effect.fn("machine.grantConsent")(function* (office: Office, grantedMessage: string) {
+  const current = yield* plain(() => claim(office));
 
-  if (current.kind === "other") throw new OfficeError(ownedElsewhere(current.record));
+  if (current.kind === "other") return yield* new OfficeError(yield* plain(() => ownedElsewhere(current.record)));
 
-  if (current.kind === "ours") return `office ${office.name} already manages this machine (${machineRecordPath()})`;
+  if (current.kind === "ours") return `office ${office.name} already manages this machine (${yield* plain(() => machineRecordPath())})`;
 
-  writeMachine({ office: { name: office.name, dir: office.dir }, consented: new Date().toISOString(), files: [] });
+  const consented = new Date(yield* Clock.currentTimeMillis).toISOString();
+
+  yield* plain(() => writeMachine({ office: { name: office.name, dir: office.dir }, consented, files: [] }));
 
   return grantedMessage;
-}
+}, holdingRecord);
 
 /** Replaces the previous receipt (all entries at this path when no receipt was selected), appending the new one. */
 export function replaceReceipt(record: MachineRecord, file: MachineFile, previous?: MachineFile): void {

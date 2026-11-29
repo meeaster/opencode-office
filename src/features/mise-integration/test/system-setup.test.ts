@@ -9,9 +9,10 @@ import { gatherPackages } from "../../../gather.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { loadOffice } from "../../../office.ts";
 import { releaseMachine } from "../../../commands/compose.ts";
-import { run as runEffect } from "../../../../test/support/effect.ts";
+import { failureOf, run as runEffect } from "../../../../test/support/effect.ts";
 import { systemPlatformVariable } from "../system.ts";
 import { offerRestart, type Run, type RunResult, systemStep, verifySystems } from "../system-setup.ts";
+import { Effect } from "effect";
 import { definitionText, settingsSchema, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 
 let dir: string;
@@ -68,7 +69,7 @@ function makeOffice({ demo = true, machine = "" } = {}): void {
 }
 
 async function prepare(consent = true) {
-  if (consent) grantConsent(loadOffice(office), "");
+  if (consent) await runEffect(grantConsent(loadOffice(office), ""));
 
   await runEffect(sync(loadOffice(office)));
 
@@ -90,7 +91,7 @@ function machine(state: { check: RunResult; plan: RunResult }, after?: { check: 
   const calls: Call[] = [];
   let current = state;
 
-  const run: Run = (command, { env, cwd, terminal }) => {
+  const run: Run = (command, { env, cwd, terminal }) => Effect.sync(() => {
     const conf = env?.MISE_CONFIG_DIR === undefined ? undefined : join(env.MISE_CONFIG_DIR, "conf.d");
 
     calls.push({ command, cwd, terminal, links: conf === undefined ? [] : readdirSync(conf).sort().map((name) => readlinkSync(join(conf, name))) });
@@ -106,7 +107,7 @@ function machine(state: { check: RunResult; plan: RunResult }, after?: { check: 
     }
 
     return { status: 0, stdout: "verified it\n", stderr: "" };
-  };
+  });
 
   return { run, calls };
 }
@@ -156,7 +157,7 @@ describe("in a synced office whose demo system recipe is on", () => {
     const { run, calls } = machine({ check: ok(), plan: ok(plan({ "apt:demo-browser": "noop" })) });
     const ask = () => Promise.reject(new Error("asked"));
 
-    expect(await systemStep(loaded, installed, { mise: "mise", ask, run })).toBe("ready");
+    expect(await runEffect(systemStep(loaded, installed, { mise: "mise", ask, run }))).toBe("ready");
     expect(calls.some((call) => call.command.includes("--only"))).toBe(false);
     expect(printed).toContain("System setup: nothing to do; the 1 packages and files this office declares are in place");
   });
@@ -166,20 +167,20 @@ describe("in a synced office whose demo system recipe is on", () => {
     const withHook = JSON.stringify({ resources: [{ id: { kind: "hook", name: "pre-packages:1" }, action: "run", current: "not run" }, { id: { kind: "package", name: "apt:demo-browser" }, action: "noop" }], summary: { unchanged: 1 } });
     const { run } = machine({ check: ok(), plan: ok(withHook) });
 
-    expect(await systemStep(loaded, installed, { mise: "mise", ask: undefined, run })).toBe("deferred");
+    expect(await runEffect(systemStep(loaded, installed, { mise: "mise", ask: undefined, run }))).toBe("deferred");
     expect(printed[0]).toBe(`System setup: the office's packages and machine.toml declare system packages and files this machine lacks:\n  - package demo: ${ready()} is missing, though mise has nothing left to install`);
 
     write(ready(), "");
 
-    expect(await systemStep(loaded, installed, { mise: "mise", ask: undefined, run })).toBe("ready");
+    expect(await runEffect(systemStep(loaded, installed, { mise: "mise", ask: undefined, run }))).toBe("ready");
   });
 
   test("declined, or without a terminal, setup applies nothing, even though the machine record holds unattended consent", async () => {
     const { loaded, installed } = synced;
     const { run, calls } = machine({ check: pendingCheck, plan: ok(plan({ "apt:demo-browser": "create" })) });
 
-    expect(await systemStep(loaded, installed, { mise: "mise", ask: () => Promise.resolve("no"), run })).toBe("deferred");
-    expect(await systemStep(loaded, installed, { mise: "mise", ask: undefined, run })).toBe("deferred");
+    expect(await runEffect(systemStep(loaded, installed, { mise: "mise", ask: () => Promise.resolve("no"), run }))).toBe("deferred");
+    expect(await runEffect(systemStep(loaded, installed, { mise: "mise", ask: undefined, run }))).toBe("deferred");
     expect(calls.some((call) => call.command.includes("--only"))).toBe(false);
     expect(printed).toContain("System setup: not applied without a terminal, as it needs sudo; rerun office setup in a terminal to apply it. Tools that build against these packages can fail to install until then");
   });
@@ -188,11 +189,11 @@ describe("in a synced office whose demo system recipe is on", () => {
     const { loaded, installed } = synced;
     const stuck = machine({ check: ok(), plan: ok(plan({ "apt:demo-browser": "create" })) });
 
-    await expect(systemStep(loaded, installed, { mise: "mise", ask: () => Promise.resolve("yes"), run: stuck.run })).rejects.toThrow("System setup: applied, but these are still pending:");
+    expect((await failureOf(systemStep(loaded, installed, { mise: "mise", ask: () => Promise.resolve("yes"), run: stuck.run }))).message).toContain("System setup: applied, but these are still pending:");
 
     const broken = machine({ check: { status: 1, stdout: "", stderr: "not an apt machine" }, plan: ok(plan({})) });
 
-    await expect(systemStep(loaded, installed, { mise: "mise", ask: () => Promise.resolve("yes"), run: broken.run })).rejects.toThrow("package demo's scripts/prepare.sh --check failed: not an apt machine");
+    expect((await failureOf(systemStep(loaded, installed, { mise: "mise", ask: () => Promise.resolve("yes"), run: broken.run }))).message).toContain("package demo's scripts/prepare.sh --check failed: not an apt machine");
     expect(broken.calls.some((call) => call.command.includes("--only"))).toBe(false);
   });
 
@@ -200,11 +201,11 @@ describe("in a synced office whose demo system recipe is on", () => {
     const { loaded, installed } = synced;
     const { run, calls } = machine({ check: ok(), plan: ok(plan({})) });
 
-    expect(verifySystems(loaded, installed, run)).toEqual({ ok: true, lines: ["package demo: not verified, as its system setup isn't applied"] });
+    expect(await runEffect(verifySystems(loaded, installed, run))).toEqual({ ok: true, lines: ["package demo: not verified, as its system setup isn't applied"] });
 
     write(ready(), "");
 
-    expect(verifySystems(loaded, installed, run)).toEqual({ ok: true, lines: ["package demo: verified: verified it"] });
+    expect(await runEffect(verifySystems(loaded, installed, run))).toEqual({ ok: true, lines: ["package demo: verified: verified it"] });
 
     const command = calls.at(-1)?.command ?? [];
 
@@ -212,9 +213,9 @@ describe("in a synced office whose demo system recipe is on", () => {
     expect(command).toContain("PATH=/usr/bin:/bin");
     expect(command.slice(-5)).toEqual(["-c", '. "$1" && exec bash "$2"', "sh", envFilePath(), join(office, "packages/demo/scripts/verify.sh")]);
 
-    const failing: Run = () => ({ status: 1, stdout: "", stderr: "launched something else\n" });
+    const failing: Run = () => Effect.succeed({ status: 1, stdout: "", stderr: "launched something else\n" });
 
-    expect(verifySystems(loaded, installed, failing)).toEqual({ ok: false, lines: ["package demo: FAILED: launched something else"] });
+    expect(await runEffect(verifySystems(loaded, installed, failing))).toEqual({ ok: false, lines: ["package demo: FAILED: launched something else"] });
   });
 });
 
@@ -233,7 +234,7 @@ test("a fresh machine: setup lists what is pending, applies it in the office's s
     return run(command, options);
   };
 
-  expect(await systemStep(loaded, installed, { mise: "/opt/mise", ask: (text) => (questions.push(text), Promise.resolve("yes")), run: applying })).toBe("applied");
+  expect(await runEffect(systemStep(loaded, installed, { mise: "/opt/mise", ask: (text) => (questions.push(text), Promise.resolve("yes")), run: applying }))).toBe("applied");
   expect(printed[0]).toBe(`System setup: the office's packages and machine.toml declare system packages and files this machine lacks:\n  - package demo: add Google's repository\n  - package apt:demo-browser: create (now missing)\n  - package apt:libclang-dev: create (now missing)`);
   expect(questions).toHaveLength(1);
 
@@ -252,7 +253,7 @@ test("machine.toml's packages alone are offered, without any package recipe", as
   const { loaded, installed } = await prepare();
   const { run, calls } = machine({ check: ok(), plan: ok(plan({ "apt:nasm": "create" })) });
 
-  expect(await systemStep(loaded, installed, { mise: "mise", ask: undefined, run })).toBe("deferred");
+  expect(await runEffect(systemStep(loaded, installed, { mise: "mise", ask: undefined, run }))).toBe("deferred");
   expect(calls.map((call) => call.command[0])).toEqual(["mise"]);
 });
 
@@ -264,12 +265,12 @@ test("setup leaves the machine alone without consent, or with nothing declared",
   await runEffect(releaseMachine(loadOffice(office)));
   let state = await prepare(false);
 
-  expect(await systemStep(state.loaded, state.installed, { mise: "mise", ask: undefined, run })).toBe("skipped");
+  expect(await runEffect(systemStep(state.loaded, state.installed, { mise: "mise", ask: undefined, run }))).toBe("skipped");
 
   makeOffice({ demo: false });
   state = await prepare();
 
-  expect(await systemStep(state.loaded, state.installed, { mise: "mise", ask: undefined, run })).toBe("skipped");
+  expect(await runEffect(systemStep(state.loaded, state.installed, { mise: "mise", ask: undefined, run }))).toBe("skipped");
   expect(calls).toEqual([]);
   expect(printed).toEqual(["System setup: none here (this office doesn't manage this machine)", "System setup: none here (the office declares none)"]);
 });
@@ -277,22 +278,22 @@ test("setup leaves the machine alone without consent, or with nothing declared",
 test("a stale managed server is offered a restart: accepted outside it restarts, inside it queues, declined or unattended it keeps serving", async () => {
   const stale = { unit: "office-t-opencode.service", pid: 42, inside: false };
   const restarted: number[] = [];
-  const ops = (inside: boolean) => ({ stale: () => Promise.resolve({ ...stale, inside }), restart: (server: typeof stale) => (restarted.push(server.pid), Promise.resolve(43)) });
+  const ops = (inside: boolean) => ({ stale: () => Effect.succeed({ ...stale, inside }), restart: (server: typeof stale) => Effect.sync(() => (restarted.push(server.pid), 43)) });
 
-  expect(await offerRestart(() => Promise.reject(new Error("asked")), { stale: () => Promise.resolve(undefined), restart: () => Promise.reject(new Error("restarted")) })).toBeUndefined();
+  expect(await runEffect(offerRestart(() => Promise.reject(new Error("asked")), { stale: () => Effect.succeed(undefined), restart: () => Effect.die(new Error("restarted")) }))).toBeUndefined();
 
-  expect(await offerRestart(undefined, ops(false))).toBeUndefined();
-  expect(await offerRestart(() => Promise.resolve("no"), ops(false))).toBeUndefined();
+  expect(await runEffect(offerRestart(undefined, ops(false)))).toBeUndefined();
+  expect(await runEffect(offerRestart(() => Promise.resolve("no"), ops(false)))).toBeUndefined();
   expect(restarted).toEqual([]);
   expect(printed.at(-1)).toBe("OpenCode: restart deferred; rerun office setup to restart it; until then it keeps serving as before (office check shows the restart as pending, not as a failure)");
 
-  expect(await offerRestart(() => Promise.resolve("yes"), ops(false))).toBeUndefined();
+  expect(await runEffect(offerRestart(() => Promise.resolve("yes"), ops(false)))).toBeUndefined();
   expect(restarted).toEqual([42]);
   expect(printed.at(-1)).toBe("OpenCode: restarted; PID 43 serves with the current settings");
 
   const questions: string[] = [];
 
-  expect(await offerRestart((text) => (questions.push(text), Promise.resolve("yes")), ops(true))).toBe("queue");
+  expect(await runEffect(offerRestart((text) => (questions.push(text), Promise.resolve("yes")), ops(true)))).toBe("queue");
   expect(restarted).toEqual([42]);
   expect(questions[0]).toContain("This terminal runs inside it, so the restart is queued as setup's last step");
 });

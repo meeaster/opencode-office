@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { envFilePath } from "../../machine/paths.ts";
 import { grantConsent } from "../../machine/record.ts";
+import { run } from "../../../../test/support/effect.ts";
 import { loadOffice } from "../../../office.ts";
 import { systemPlatformVariable } from "../system.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
@@ -32,7 +33,7 @@ content = "on\\n"
 test("an office that opts in on a supported host gets the setup in the fragment and the variable in the environment file, and check looks for what it installs", async () => {
   demo();
   mode(on);
-  grantConsent(loadOffice(office), "");
+  await run(grantConsent(loadOffice(office), ""));
 
   const changes = await sync(loadOffice(office));
 
@@ -70,7 +71,7 @@ test("two enabled recipes setting the same variable are named and the variable i
   }`, 'const recipes = Registry.legacy({ id: "mise-integration.recipes", schema: { type: "object" } });'));
   write(join(other, "system/bootstrap.toml"), "[bootstrap.packages]\n");
   write(config, `${readFileSync(config, "utf8")}  - name: other\n${on}`);
-  grantConsent(loadOffice(office), "");
+  await run(grantConsent(loadOffice(office), ""));
 
   expect(await sync(loadOffice(office))).toContain(`FAILED packages demo and other both set DEMO_BROWSER in their system recipes, so ${envFilePath()} sets neither; remove it from one`);
   expect(readFileSync(envFilePath(), "utf8")).not.toContain("DEMO_BROWSER");
@@ -128,7 +129,7 @@ test("the built-in browser package leaves agent-browser's own Chromium alone by 
   const text = () => readFileSync(join(office, ".office/mise/browser.toml"), "utf8");
 
   browser("");
-  grantConsent(loadOffice(office), "");
+  await run(grantConsent(loadOffice(office), ""));
   await sync(loadOffice(office));
 
   expect(text()).not.toContain("bootstrap");

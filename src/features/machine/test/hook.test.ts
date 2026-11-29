@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { git } from "../../../git.ts";
 import { hookNote, hookState, installHook } from "../hook.ts";
 import { loadOffice } from "../../../office.ts";
+import { run } from "../../../../test/support/effect.ts";
 
 let dir: string;
 let office: string;
@@ -43,43 +44,43 @@ fs.writeFileSync(".git/hooks/pre-commit", "#!/usr/bin/env bash\\n# File generate
 
 const installs = () => readFileSync(join(dir, "installs"), "utf8").split("\n").filter((line) => line !== "").length;
 
-test("the hook is installed once, in an office that is a repository with a pre-commit config", () => {
+test("the hook is installed once, in an office that is a repository with a pre-commit config", async () => {
   fakePreCommit();
 
-  expect(hookState(loadOffice(office))).toEqual({ kind: "no-repository" });
-  expect(installHook(loadOffice(office))).toBeUndefined();
+  expect((await run(hookState(loadOffice(office))))).toEqual({ kind: "no-repository" });
+  expect((await run(installHook(loadOffice(office))))).toBeUndefined();
 
   git(["init", "--quiet", office]);
 
-  expect(hookState(loadOffice(office))).toEqual({ kind: "no-config" });
+  expect((await run(hookState(loadOffice(office))))).toEqual({ kind: "no-config" });
 
   writeFileSync(join(office, ".pre-commit-config.yaml"), "repos: []\n");
 
-  expect(hookNote(hookState(loadOffice(office))).warn).toBe(true);
-  expect(installHook(loadOffice(office))).toBe(`pre-commit hook: installed in ${join(office, ".git/hooks/pre-commit")} with pre-commit 4.7.0, so commits run the hooks in .pre-commit-config.yaml`);
-  expect(installHook(loadOffice(office))).toBeUndefined();
+  expect(hookNote((await run(hookState(loadOffice(office))))).warn).toBe(true);
+  expect((await run(installHook(loadOffice(office))))).toBe(`pre-commit hook: installed in ${join(office, ".git/hooks/pre-commit")} with pre-commit 4.7.0, so commits run the hooks in .pre-commit-config.yaml`);
+  expect((await run(installHook(loadOffice(office))))).toBeUndefined();
   expect(installs()).toBe(1);
-  expect(hookState(loadOffice(office)).kind).toBe("installed");
+  expect((await run(hookState(loadOffice(office)))).kind).toBe("installed");
 });
 
-test("a hook of the user's own, or core.hooksPath, is left alone and reported", () => {
+test("a hook of the user's own, or core.hooksPath, is left alone and reported", async () => {
   fakePreCommit();
   git(["init", "--quiet", office]);
   writeFileSync(join(office, ".pre-commit-config.yaml"), "repos: []\n");
   writeFileSync(join(office, ".git/hooks/pre-commit"), "#!/bin/sh\necho mine\n", { mode: 0o755 });
 
-  expect(installHook(loadOffice(office))).toStartWith(`pre-commit hook: ${join(office, ".git/hooks/pre-commit")} is a hook of your own`);
+  expect((await run(installHook(loadOffice(office))))).toStartWith(`pre-commit hook: ${join(office, ".git/hooks/pre-commit")} is a hook of your own`);
   expect(readFileSync(join(office, ".git/hooks/pre-commit"), "utf8")).toBe("#!/bin/sh\necho mine\n");
 
   git(["config", "core.hooksPath", ".githooks"], office);
 
-  expect(installHook(loadOffice(office))).toStartWith("pre-commit hook: core.hooksPath is .githooks, where pre-commit won't install its hook");
+  expect((await run(installHook(loadOffice(office))))).toStartWith("pre-commit hook: core.hooksPath is .githooks, where pre-commit won't install its hook");
   expect(() => readFileSync(join(dir, "installs"))).toThrow();
 });
 
-test("without pre-commit, the hook waits for office setup", () => {
+test("without pre-commit, the hook waits for office setup", async () => {
   git(["init", "--quiet", office]);
   writeFileSync(join(office, ".pre-commit-config.yaml"), "repos: []\n");
 
-  expect(installHook(loadOffice(office))).toBe("pre-commit hook: not installed, as pre-commit isn't installed yet; office setup installs both");
+  expect((await run(installHook(loadOffice(office))))).toBe("pre-commit hook: not installed, as pre-commit isn't installed yet; office setup installs both");
 });

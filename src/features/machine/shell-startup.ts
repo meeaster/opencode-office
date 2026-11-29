@@ -1,31 +1,28 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { Config, Effect, FileSystem, type PlatformError } from "effect";
 
-import { envFilePath } from "./paths.ts";
+import { plain, plainPromise } from "../../lib/plain.ts";
+import { OfficeError } from "../../office.ts";
+import { envFilePath, home as homeFolder } from "./paths.ts";
 import { sourceLine } from "./host-env.ts";
 import { shellQuote } from "../tools/sfw.ts";
 
 type Shell = "bash" | "zsh";
 
-export function interactiveShell(): Shell | undefined {
-  let name = basename(process.env.SHELL ?? "");
-
-  try {
-    const parent = readFileSync(`/proc/${process.ppid}/comm`, "utf8").trim();
-
-    if (["bash", "zsh", "fish", "dash", "csh", "tcsh", "sh", "ksh"].includes(parent)) name = parent;
-  } catch {
-    // Outside Linux, use the user's configured shell.
-  }
+export const interactiveShell = Effect.fn("machine.interactiveShell")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  // Outside Linux there is no /proc, so the user's configured shell decides.
+  const parent = (yield* fs.readFileString(`/proc/${process.ppid}/comm`).pipe(Effect.orElseSucceed(() => ""))).trim();
+  const name = ["bash", "zsh", "fish", "dash", "csh", "tcsh", "sh", "ksh"].includes(parent) ? parent : basename(yield* Config.String("SHELL").pipe(Config.withDefault(""), Effect.orDie));
 
   return name === "bash" || name === "zsh" ? name : undefined;
-}
+});
 
 type Hit = { kind: "mise" | "office"; index: number; direct: boolean };
 
 /** Follow literal source commands without executing the user's startup code. */
-function inspect(lines: string[], shell: Shell, home: string, seen: Set<string>): Hit[] {
+const inspect = (lines: string[], shell: Shell, home: string, envFile: string, seen: Set<string>): Effect.Effect<Hit[], PlatformError.PlatformError, FileSystem.FileSystem> => Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
   const hits: Hit[] = [];
 
   for (const [index, raw] of lines.entries()) {
@@ -41,61 +38,70 @@ function inspect(lines: string[], shell: Shell, home: string, seen: Set<string>)
 
     const path = (source[1] ?? source[2] ?? source[3]).replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/)/, () => home);
 
-    if (path === envFilePath()) hits.push({ kind: "office", index, direct: true });
-    else if (isAbsolute(path) && existsSync(path) && statSync(path).isFile()) {
-      const key = realpathSync(path);
+    if (path === envFile) hits.push({ kind: "office", index, direct: true });
+    else if (isAbsolute(path) && (yield* fs.stat(path).pipe(Effect.map(info => info.type === "File"), Effect.orElseSucceed(() => false)))) {
+      const key = yield* fs.realPath(path);
 
       if (seen.has(key)) continue;
 
       seen.add(key);
 
-      for (const hit of inspect(readFileSync(key, "utf8").split("\n"), shell, home, seen)) hits.push({ ...hit, index, direct: false });
+      for (const hit of yield* inspect((yield* fs.readFileString(key)).split("\n"), shell, home, envFile, seen)) hits.push({ ...hit, index, direct: false });
       seen.delete(key);
     }
   }
 
   return hits;
-}
+});
 
 /** Returns whether setup still needs to show manual instructions. */
-export async function configureStartup(shell: Shell, mise: string, ask?: (question: string) => Promise<string>): Promise<boolean> {
-  const home = process.env.HOME || homedir();
-  const file = shell === "bash" ? join(home, ".bashrc") : join(process.env.ZDOTDIR || home, ".zshrc");
-  const read = () => existsSync(file) ? readFileSync(file, "utf8") : "";
-  const before = read();
+export const configureStartup = Effect.fn("machine.configureStartup")(function* (shell: Shell, mise: string, ask?: (question: string) => Promise<string>) {
+  const fs = yield* FileSystem.FileSystem;
+  const home = yield* plain(() => homeFolder());
+  const zdotdir = yield* Config.String("ZDOTDIR").pipe(Config.withDefault(""), Effect.orDie);
+  const file = shell === "bash" ? join(home, ".bashrc") : join(zdotdir || home, ".zshrc");
+
+  // Bytes, so a byte order mark the user's file starts with stays when office rewrites it.
+  const read = Effect.gen(function* () {
+    return (yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false))) ? new TextDecoder("utf-8", { ignoreBOM: true }).decode(yield* fs.readFile(file)) : "";
+  });
+
+  const before = yield* read;
   const newline = before.includes("\r\n") ? "\r\n" : "\n";
   const lines = before.split(newline);
 
   if (lines.at(-1) === "") lines.pop();
 
-  const hits = inspect(lines, shell, home, new Set(existsSync(file) ? [realpathSync(file)] : []));
+  const seen = new Set((yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false))) ? [yield* fs.realPath(file)] : []);
+  const hits = yield* inspect(lines, shell, home, yield* plain(() => envFilePath()), seen);
   const office = hits.find((hit) => hit.kind === "office");
   const activation = hits.findLast((hit) => hit.kind === "mise");
   const activate = `eval "$(${mise === "mise" ? mise : shellQuote(mise)} activate ${shell})"`;
+  const source = yield* sourceLine();
   let change: string;
 
   if (office && activation) {
     if (hits.indexOf(office) > hits.indexOf(activation)) return false;
 
     // Never move a user's conditional, or a source command that loads other settings.
-    if (!office.direct || lines[office.index] !== sourceLine()) return true;
+    if (!office.direct || lines[office.index] !== source) return true;
     lines.splice(office.index, 1);
-    lines.push(sourceLine());
+    lines.push(source);
     change = "move the office environment after mise activation";
   } else if (office) {
     lines.splice(office.index, 0, activate);
     change = "add mise activation before the existing office environment";
   } else {
     if (!activation) lines.push(activate);
-    lines.push(sourceLine());
+    lines.push(source);
     change = activation ? "add the office environment after mise activation" : "add mise activation and then the office environment";
   }
 
-  if (!ask || await ask(`Detected ${shell}. Update ${file} to ${change}? [yes/no]`) !== "yes") return true;
+  if (!ask || (yield* plainPromise(() => ask(`Detected ${shell}. Update ${file} to ${change}? [yes/no]`))) !== "yes") return true;
 
-  if (read() !== before) throw new Error(`${file} changed during setup; rerun setup to use the new contents`);
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, lines.join(newline) + newline);
+  if ((yield* read) !== before) return yield* new OfficeError(`${file} changed during setup; rerun setup to use the new contents`);
+  yield* fs.makeDirectory(dirname(file), { recursive: true });
+  yield* fs.writeFileString(file, lines.join(newline) + newline);
 
   return false;
-}
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));

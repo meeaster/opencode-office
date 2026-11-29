@@ -73,7 +73,7 @@ async function published(): Promise<void> {
   select();
   write(join(office, "office.lock"), sharedToolsLock());
   applyOfficeTools(loadOffice(office).state);
-  grantConsent(loadOffice(office), "");
+  await runEffect(grantConsent(loadOffice(office), ""));
   await run();
 }
 
@@ -89,8 +89,8 @@ function readIf(path: string): string | undefined {
 }
 
 /** What a rejected sync or a selection must leave alone: the active generation, applied settings, machine files and the global mise links; office.lock unless `lock` is false. */
-function snapshot({ lock = true } = {}) {
-  const conf = globalConfD();
+async function snapshot({ lock = true } = {}) {
+  const conf = await runEffect(globalConfD());
 
   return {
     installed: lstatSync(join(office, ".office/packages/office")).ino,
@@ -241,7 +241,7 @@ async function refused(cases: [() => void, string[], string][]) {
   requires("alpha", "bun", "1.4.4", "bun");
   select("alpha");
   expect((await run()).join("\n")).not.toContain("FAILED");
-  const before = snapshot();
+  const before = await snapshot();
 
   for (const [arrange, selected, message] of cases) {
     arrange();
@@ -250,7 +250,7 @@ async function refused(cases: [() => void, string[], string][]) {
 
     expect(output).toContain(message);
     expect(output).toContain("no package set was published");
-    expect(snapshot()).toEqual({ ...before, machine: readIf(join(office, "machine.toml")) });
+    expect(await snapshot()).toEqual({ ...before, machine: readIf(join(office, "machine.toml")) });
     // up gathers first and starts nothing while gathering has a problem (src/commands/compose.ts).
     const { gathered } = await loaded();
     expect(gathered.complete).toBe(false);
@@ -350,7 +350,7 @@ test("office bump runs one isolated dry run with office.yaml's ages, ignoring am
   expect((await run()).join("\n")).not.toContain("FAILED");
   // Ambient config the plan must not see: the office's own mise.toml and mise variables.
   write(join(office, "mise.toml"), '[settings]\nminimum_release_age = "0d"\n[tools]\nbun = "1.0.0"\n');
-  const before = snapshot({ lock: false });
+  const before = await snapshot({ lock: false });
   const warning = "mise WARN  newer bun release 1.4.5 (released 2026-11-19, eligible 2026-11-26 08:47 UTC) ignored by minimum_release_age (7d); latest eligible release is 1.4.4";
 
   const mise = fakeMise(["Would install aqua:aws/aws-cli@2.42.1", "Would install bun@1.4.4", `Would install ${openspec}@2.1.1`, "Would schedule bat@0.25.0 for pruning after 24h", "Would bump core:bun@1.4.4 in /tmp/x/mise.toml", ""].join("\n"), { stderr: `${warning}\nmise DEBUG ignored\n` });
@@ -393,7 +393,7 @@ test("office bump runs one isolated dry run with office.yaml's ages, ignoring am
   expect(env.MISE_MINIMUM_RELEASE_AGE).toBeUndefined();
   expect(env.PATH?.split(":")).not.toContain(miseShims());
   expect(existsSync(root)).toBe(false);
-  expect(snapshot({ lock: false })).toEqual(before);
+  expect(await snapshot({ lock: false })).toEqual(before);
 });
 
 test("machine.toml's exact pin is held outside the batch once mise lists it; a selection never lowers office.lock; a release below a minimum or a missing one records nothing", async () => {

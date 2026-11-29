@@ -151,12 +151,12 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
   // This machine: consent to write outside the office folder.
   stage = reporter.stage("This machine", { key: "machine" });
   let shell = yield* machineConsent(configured, options.manageMachine === true, ask);
-  const detected = yield* plain(() => interactiveShell());
+  const detected = yield* interactiveShell();
 
   if (shell && detected) {
     const mise = yield* hostTool("mise");
 
-    shell = yield* plainPromise(() => configureStartup(detected, mise, ask));
+    shell = yield* configureStartup(detected, mise, ask);
   }
 
   stage.done((yield* plain(() => claim(configured))).kind === "ours" ? `managed by office ${configured.name}` : "not managed by this office");
@@ -183,7 +183,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
 
   stage.detail("installing the pre-commit hook");
 
-  const hook = yield* plain(() => installHook(configured));
+  const hook = yield* installHook(configured);
 
   if (hook !== undefined) stage.note(hook);
 
@@ -225,7 +225,7 @@ export const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Off
   let stage = reporter.stage("System packages", { key: "system" });
 
   const mise = yield* hostTool("mise");
-  const outcome = yield* plainPromise(() => systemStep(office, gathered.packages, { mise, ask }));
+  const outcome = yield* systemStep(office, gathered.packages, { mise, ask });
 
   stage.done(outcome === "applied" ? "applied" : outcome === "deferred" ? "not applied" : undefined);
 
@@ -248,19 +248,17 @@ export const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Off
   stage = reporter.stage("Checks", { key: "checks" });
   stage.detail("running the packages' system checks");
 
-  const verified = yield* plain(() => verifySystems(office, gathered.packages));
+  const verified = yield* verifySystems(office, gathered.packages);
 
   for (const line of verified.lines) stage.note(`System check: ${line}`);
 
   const managed = office.opencode.managed !== undefined;
   const plan = managed ? yield* planServer(office) : undefined;
-  // offerRestart is still plain and takes promises: its steps run with this command's services.
-  const runStep = Effect.runPromiseWith(yield* Effect.context<Effect.Services<ReturnType<typeof restartStaleServer>>>());
   // An accepted restart applies the unit definition plain up held first, as office up --upgrade would.
-  const restart = plan === undefined ? undefined : yield* plainPromise(() => offerRestart(ask, {
-    stale: () => runStep(staleServer(office, plan)),
-    restart: (stale) => runStep(plain(() => writeServerUnit(office, plan, { upgrade: true })).pipe(Effect.andThen(restartStaleServer(office, plan, stale)))),
-  }));
+  const restart = plan === undefined ? undefined : yield* offerRestart(ask, {
+    stale: () => staleServer(office, plan),
+    restart: stale => plain(() => writeServerUnit(office, plan, { upgrade: true })).pipe(Effect.andThen(restartStaleServer(office, plan, stale))),
+  });
 
   // Last, even when setup stops: from a terminal inside the server, the restart closes this terminal.
   if (restart === "queue" && plan !== undefined) {
@@ -312,7 +310,7 @@ const nextSteps = Effect.fnUntraced(function* (office: Office, shell: boolean) {
 
   if (shell) {
     const envFile = yield* plain(() => envFilePath());
-    const line = yield* plain(() => sourceLine());
+    const line = yield* sourceLine();
 
     steps.push({
       title: "Your shell",
@@ -329,7 +327,7 @@ const nextSteps = Effect.fnUntraced(function* (office: Office, shell: boolean) {
 const consentQuestion = Effect.fnUntraced(function* (office: Office) {
   const firewall = office.socketFirewall ? `, Socket Firewall (sfw) and its wrappers for npm, pnpm, pip, uv, cargo and mise in ${(yield* plain(() => hostLayout(""))).root}` : "";
   const server = office.opencode.managed === undefined ? "" : ` It also enables ${yield* plain(() => serverUnit(office))} for OpenCode.`;
-  const confD = yield* plain(() => globalConfD());
+  const confD = yield* globalConfD();
   const envFile = yield* plain(() => envFilePath());
   const record = yield* plain(() => machineRecordPath());
 
@@ -352,10 +350,10 @@ const machineConsent = Effect.fnUntraced(function* (office: Office, granted: boo
     return false;
   }
 
-  const message = `office ${office.name} now manages this machine; office sync links its tools into ${yield* plain(() => globalConfD())} and records them in ${yield* plain(() => machineRecordPath())}`;
+  const message = `office ${office.name} now manages this machine; office sync links its tools into ${yield* globalConfD()} and records them in ${yield* plain(() => machineRecordPath())}`;
 
   if (current.kind === "ours" || granted) {
-    const said = yield* plain(() => grantConsent(office, message));
+    const said = yield* grantConsent(office, message);
 
     yield* plain(() => say(said, "Machine: "));
 
@@ -365,7 +363,7 @@ const machineConsent = Effect.fnUntraced(function* (office: Office, granted: boo
   const answer = ask === undefined ? "unattended" : yield* question(ask, yield* consentQuestion(office));
 
   if (answer === "yes") {
-    const said = yield* plain(() => grantConsent(office, message));
+    const said = yield* grantConsent(office, message);
 
     yield* plain(() => say(said, "Machine: "));
 

@@ -18,7 +18,7 @@ import { compareToolVersions } from "../versions.ts";
 import { definitionText, pluginDefinition, settingsSchema, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { projectionPath } from "../applied.ts";
 import { admitTools } from "../admission.ts";
-import { run } from "../../../../test/support/effect.ts";
+import { run, run as runEffect } from "../../../../test/support/effect.ts";
 
 let dir: string;
 
@@ -57,7 +57,7 @@ async function notes(name = "demo") {
 
   if (item === undefined) throw new Error(`${name} isn't installed`);
 
-  return fragmentNotes(config, item);
+  return run(fragmentNotes(config, item));
 }
 
 test("versions order SemVer-like, and office doesn't guess one it can't read", () => {
@@ -82,12 +82,12 @@ test("sync deletes the fragment of a package office.yaml no longer lists, and le
   write(join(office, "machine.toml"), '[tools]\njq = "1.7.1"\n');
   await sync(loadOffice(office));
 
-  expect(machineFiles(loadOffice(office)).map((path) => path.slice(office.length + 1))).toEqual([".office/mise/demo.toml", "machine.toml"]);
-  expect(strayFragments(loadOffice(office))).toEqual([".office/mise/own.toml isn't a fragment office sync wrote, and .office/ is the tool's, so nothing links it; move its tools to machine.toml"]);
+  expect((await run(machineFiles(loadOffice(office)))).map((path) => path.slice(office.length + 1))).toEqual([".office/mise/demo.toml", "machine.toml"]);
+  expect(await run(strayFragments(loadOffice(office)))).toEqual([".office/mise/own.toml isn't a fragment office sync wrote, and .office/ is the tool's, so nothing links it; move its tools to machine.toml"]);
 
   write(join(office, "office.yaml"), "name: t\nopencode:\n  mode: host\n  url: http://127.0.0.1:49999\n");
 
-  expect(orphanFragments(loadOffice(office), ["office"])).toEqual([".office/mise/demo.toml holds the mise setup of package demo, which office.yaml no longer lists (office sync deletes it)"]);
+  expect(await run(orphanFragments(loadOffice(office), ["office"]))).toEqual([".office/mise/demo.toml holds the mise setup of package demo, which office.yaml no longer lists (office sync deletes it)"]);
 
   const changes = await sync(loadOffice(office));
 
@@ -302,9 +302,9 @@ test("a rejected candidate applies nothing: it keeps the machine record, the glo
   writePackage(join(office, "packages/editor/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
   write(join(office, "packages/editor/plugin/index.ts"), "// fixture");
   writeConfig("editor");
-  grantConsent(loadOffice(office), "");
+  await runEffect(grantConsent(loadOffice(office), ""));
   expect((await run()).join("\n")).not.toContain("FAILED");
-  const link = join(globalConfD(), "office-test-1-browser.toml");
+  const link = join(await runEffect(globalConfD()), "office-test-1-browser.toml");
   const plugin = join(office, ".opencode/plugins/editor");
   const generation = join(office, ".office/resolved/references.json");
   const before = readFileSync(generation);
