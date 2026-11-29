@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import * as v from "valibot";
+import { Schema } from "effect";
 import { command, gitAt, launcher, repoConfig, rootConfig, scopeFixture, write } from "./opencode-scope.fixture.ts";
 import { pluginDefinition, writePackage } from "../../../../test/support/test-package.ts";
 
@@ -263,7 +263,7 @@ test.skipIf(!launcher)("OpenCode sees the shared command in every working reposi
         return response.json();
       };
 
-      const listing = async () => v.parse(v.object({ data: v.array(v.object({ name: v.string(), description: v.optional(v.string()) })) }), await get("command")).data;
+      const listing = async () => Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.optionalKey(Schema.String) })) }))(await get("command")).data;
       const deadline = Date.now() + 8_000;
       const expected = ["scope-setting", ...(shared ? ["shared-command", "cloned-command"] : []), ...(inBuilder ? ["builder-command", "native-command"] : [])];
       let entries = await listing();
@@ -293,7 +293,7 @@ test.skipIf(!launcher)("OpenCode sees the shared command in every working reposi
       const deadline = Date.now() + 8_000;
 
       for (;;) {
-        const listed = v.parse(v.object({ data: v.array(v.object({ name: v.string() })) }), await (await fetch(`${url}/api/command`, { headers, signal: AbortSignal.timeout(10_000) })).json()).data.map(item => item.name);
+        const listed = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Array(Schema.Struct({ name: Schema.String })) }))(await (await fetch(`${url}/api/command`, { headers, signal: AbortSignal.timeout(10_000) })).json()).data.map(item => item.name);
 
         if (names.every(name => listed.includes(name)) || Date.now() > deadline) return names.filter(name => listed.includes(name));
         await Bun.sleep(200);

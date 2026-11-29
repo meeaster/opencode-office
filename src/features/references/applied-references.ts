@@ -4,23 +4,24 @@
 // resolved, not what each package registered. Shared by the CLI and the installed office plugin.
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import * as v from "valibot";
-import { check, type Parsed } from "../../parse.ts";
-import { type OfficeConfig, repository } from "../../schema.ts";
+import { Schema } from "effect";
+import { decode, type Parsed } from "../../parse.ts";
+import { Name, type OfficeConfig, Repository, Text } from "../../schema.ts";
 
 const referenceFile = ".office/resolved/references.json";
 
 /** A reference and who resolved it: `office.yaml`, or the name of the package that added it. */
-export type AppliedReference = v.InferOutput<typeof repository> & { owner: string };
+export type AppliedReference = typeof Repository.Type & { owner: string };
 
-const schema = v.pipe(
-  v.strictObject({ references: v.array(v.strictObject({ ...repository.entries, owner: v.pipe(v.string(), v.minLength(1)) })) }),
-  v.rawCheck(({ dataset, addIssue }) => {
-    if (!dataset.typed) return;
-    const names = dataset.value.references.map(reference => reference.name);
+// Repository's fields, without the messages its mapping gives a wrong shape or a missing key.
+const AppliedReferences = Schema.Struct({
+  references: Schema.mutable(Schema.Array(Schema.Struct({ name: Name, url: Text, ref: Schema.optionalKey(Text), description: Schema.optionalKey(Text), owner: Schema.String.check(Schema.isMinLength(1)) }))),
+}).check(
+  Schema.makeFilter(({ references }) => {
+    const names = references.map(reference => reference.name);
     const twice = [...new Set(names.filter((name, index) => names.indexOf(name) !== index))];
 
-    if (twice.length) addIssue({ message: `lists ${twice.map(name => `reference ${name}`).join(", ")} more than once` });
+    return twice.length === 0 || `lists ${twice.map(name => `reference ${name}`).join(", ")} more than once`;
   }),
 );
 
@@ -30,10 +31,10 @@ const schema = v.pipe(
  */
 export function appliedReferences(dir: string, config: Pick<OfficeConfig, "references">): Parsed<AppliedReference[]> {
   const path = join(dir, referenceFile);
-  let read: Parsed<v.InferOutput<typeof schema>>;
+  let read: Parsed<typeof AppliedReferences.Type>;
 
   try {
-    read = check(v.safeParse(schema, JSON.parse(readFileSync(path, "utf8"))));
+    read = decode(AppliedReferences, JSON.parse(readFileSync(path, "utf8")));
   } catch (error) {
     const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
 

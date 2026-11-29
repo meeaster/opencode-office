@@ -77,11 +77,14 @@ export function mappingOf<const Fields extends Schema.Struct.Fields>(fields: Fie
 
 /**
  * `schema`, or `fallback` where the key is absent or null (as YAML reads an empty value); `message`
- * is what any other value reads. Not `withDecodingDefaultKey`, which first decodes the value's
- * encoded form without its checks, so one item's wrong type would hide another item's failed check.
+ * is what any other value reads (without one, `schema`'s own issue). Not `withDecodingDefaultKey`,
+ * which first decodes the value's encoded form without its checks, so one item's wrong type would
+ * hide another item's failed check.
  */
-export function orDefault<S extends Schema.Top>(schema: S, fallback: () => S["Type"], message: string) {
-  return Schema.optionalKey(Schema.NullOr(schema).annotate({ message })).pipe(
+export function orDefault<S extends Schema.Top>(schema: S, fallback: () => S["Type"], message?: string) {
+  const nullable = Schema.NullOr(schema);
+
+  return Schema.optionalKey(message === undefined ? nullable : nullable.annotate({ message })).pipe(
     Schema.decodeTo(Schema.toType(schema), {
       decode: SchemaGetter.transformOptional((value) => Option.some(Option.getOrNull(value) ?? fallback())),
       encode: SchemaGetter.transform((value) => value),
@@ -105,6 +108,32 @@ export function keysAre<Value>(key: Schema.ConstraintDecoder<string>) {
       return Result.isFailure(result) ? [{ path: [entry], issue: result.failure.issue }] : [];
     }),
   );
+}
+
+/**
+ * A mapping whose keys decode by `key` and values by `value`; `message` is what a value that isn't
+ * a mapping reads. A bad key and a bad value are both reported, each at its entry, as valibot's
+ * record did; `keysAre` reports keys only once every value decodes.
+ */
+export function recordOf<V extends Schema.Decoder<unknown, never>>(key: Schema.ConstraintDecoder<string>, value: V, message: string) {
+  const entries = Schema.Record(Schema.String, Schema.Unknown)
+    .annotate({ message })
+    .check(
+      Schema.makeFilter((record, _ast, options) =>
+        Object.entries(record).flatMap(([entry, item]) => {
+          const at = (result: Result.Result<unknown, Schema.SchemaError>) => (Result.isFailure(result) ? [{ path: [entry], issue: result.failure.issue }] : []);
+
+          return [...at(Schema.decodeUnknownResult(key, options)(entry)), ...at(Schema.decodeUnknownResult(value, options)(item))];
+        }),
+      ),
+    );
+
+  return entries.pipe(Schema.decodeTo(Schema.Record(Schema.String, value)));
+}
+
+/** A mapping with `fields` that keeps the keys it doesn't declare, whatever the decode options. */
+export function looseStruct<const Fields extends Schema.Struct.Fields>(fields: Fields) {
+  return Schema.StructWithRest(Schema.Struct(fields), [Schema.Record(Schema.String, Schema.Unknown)]);
 }
 
 export const repository = v.strictObject(
@@ -391,13 +420,15 @@ const PackageEntry = PackageEntryFields.pipe(
   ),
 );
 
+/** valibot's email pattern, which office's email fields have always used. */
+export const emailPattern = /^[\w+-]+(?:\.[\w+-]+)*@[\da-zA-Z]+(?:[.-][\da-zA-Z]+)*\.[a-zA-Z]{2,}$/u;
+
 // The office's commit identity, set as git defaults where the office runs git (repository config
 // still overrides), and how HTTPS remotes authenticate: `gh` shares the host's gh login.
 const Git = mappingOf(
   {
     name: Schema.optionalKey(Text),
-    // valibot's email pattern, which this field has always used.
-    email: Schema.optionalKey(Text.check(Schema.isPattern(/^[\w+-]+(?:\.[\w+-]+)*@[\da-zA-Z]+(?:[.-][\da-zA-Z]+)*\.[a-zA-Z]{2,}$/u, { message: "must be an email address" }))),
+    email: Schema.optionalKey(Text.check(Schema.isPattern(emailPattern, { message: "must be an email address" }))),
     credentials: Schema.optionalKey(Schema.Literal("gh").annotate({ message: "must be gh, the host's GitHub CLI login" })),
   },
   "must be a mapping of name, email and credentials",

@@ -5,11 +5,12 @@ import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpat
 import { homedir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 
-import * as v from "valibot";
+import { Effect, Schema, SchemaGetter } from "effect";
 
 import { containerOfficeDir, type Office } from "../../office.ts";
-import { check } from "../../parse.ts";
-import { pluginSource } from "./native.ts";
+import { decode } from "../../parse.ts";
+import { looseStruct } from "../../schema.ts";
+import { PluginSource } from "./native.ts";
 
 type OutsideKind = "config" | "instructions" | "skill" | "plugin" | "agent" | "command" | "MCP server";
 
@@ -201,28 +202,32 @@ function markdown(kind: OutsideKind, dir: string, nested: boolean, prefix = "", 
   });
 }
 
+/** `from` read as `to` through `read`: the listing never writes a config back. */
+function readAs<From extends Schema.Top, To extends Schema.Top>(from: From, to: To, read: (value: From["Type"]) => To["Encoded"]) {
+  return from.pipe(Schema.decodeTo(to, { decode: SchemaGetter.transform(read), encode: SchemaGetter.forbidden(() => "an outside config is only read") }));
+}
+
 // Only the names the listing reads; OpenCode checks the rest, and nothing else is printed. An
 // entry that isn't what OpenCode reads names nothing.
-const nothing = v.pipe(v.unknown(), v.transform((): string[] => []));
+const Names = Schema.Array(Schema.String);
 
 // A plugin entry: a package or path, { package, options }, or V1's [package, options].
-const pluginName = v.union([v.pipe(pluginSource, v.transform(name => [name])), nothing]);
+const PluginName = readAs(PluginSource, Names, name => [name]).pipe(Schema.catchDecoding(() => Effect.succeedSome([])));
 
 // A server has a type, a command or a url; V1 puts servers directly under `mcp`, V2 under `mcp.servers`.
-const server = v.union([v.looseObject({ type: v.string() }), v.looseObject({ command: v.array(v.string()) }), v.looseObject({ url: v.string() })]);
+const Server = Schema.Union([looseStruct({ type: Schema.String }), looseStruct({ command: Schema.Array(Schema.String) }), looseStruct({ url: Schema.String })]);
 
-type McpEntry = { server: boolean; names: string[] };
+const McpEntry = Schema.Struct({ server: Schema.Boolean, names: Names });
 
-const mcpEntry = v.union([
-  v.pipe(server, v.transform((): McpEntry => ({ server: true, names: [] }))),
-  v.pipe(v.looseObject({}), v.transform((entry): McpEntry => ({ server: false, names: Object.keys(entry) }))),
-  v.pipe(v.unknown(), v.transform((): McpEntry => ({ server: false, names: [] }))),
-]);
+const McpEntryRead = Schema.Union([
+  readAs(Server, McpEntry, () => ({ server: true, names: [] })),
+  readAs(Schema.Record(Schema.String, Schema.Unknown), McpEntry, entry => ({ server: false, names: Object.keys(entry) })),
+]).pipe(Schema.catchDecoding(() => Effect.succeedSome({ server: false, names: [] })));
 
-const configSchema = v.looseObject({
-  plugin: v.optional(v.array(pluginName), []),
-  plugins: v.optional(v.array(pluginName), []),
-  mcp: v.optional(v.record(v.string(), mcpEntry), {}),
+const Config = looseStruct({
+  plugin: Schema.Array(PluginName).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))),
+  plugins: Schema.Array(PluginName).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))),
+  mcp: Schema.Record(Schema.String, McpEntryRead).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({}))),
 });
 
 /** The config file, and the plugins and MCP servers it names. Only names are read from it: it can hold credentials. */
@@ -236,7 +241,7 @@ function configFile(path: string): OutsideItem[] {
     return [{ ...file, notes: ["isn't valid JSON, so its plugins and MCP servers aren't listed"] }];
   }
 
-  const read = check(v.safeParse(configSchema, document));
+  const read = decode(Config, document);
 
   if (!read.ok) return [{ ...file, notes: ["doesn't have the shape OpenCode reads, so its plugins and MCP servers aren't listed"] }];
 
@@ -299,8 +304,8 @@ function instructionFile(dir: string): OutsideItem[] {
 
 // The skills installer's record: skill names and the source each came from.
 // Only a plain owner/repo source is shown; anything else in the record isn't printed.
-const skillLockSchema = v.looseObject({
-  skills: v.record(v.string(), v.looseObject({ source: v.fallback(v.optional(v.pipe(v.string(), v.regex(/^[\w.-]+\/[\w.-]+$/))), undefined) })),
+const SkillLock = looseStruct({
+  skills: Schema.Record(Schema.String, looseStruct({ source: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w.-]+\/[\w.-]+$/)).pipe(Schema.catchDecoding(() => Effect.succeedNone))) })),
 });
 
 /** The skills `~/.agents/.skill-lock.json` records, with each one's source when it is a plain owner/repo name. */
@@ -314,7 +319,7 @@ function skillLock(home: string): Map<string, string | undefined> {
     return new Map();
   }
 
-  const read = check(v.safeParse(skillLockSchema, document));
+  const read = decode(SkillLock, document);
 
   if (!read.ok) return new Map();
 

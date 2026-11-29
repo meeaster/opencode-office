@@ -1,4 +1,4 @@
-import { BunServices } from "@effect/platform-bun";
+import * as BunServices from "@effect/platform-bun/BunServices";
 import { Effect, type Exit } from "effect";
 
 /** Runs `effect` with the platform services the CLI provides. */

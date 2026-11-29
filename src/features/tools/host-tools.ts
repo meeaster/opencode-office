@@ -18,7 +18,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import { toolPins } from "../mise-integration/mise-toml.ts";
 import { type Office, OfficeError } from "../../office.ts";
@@ -27,7 +27,7 @@ import { packagesFile, packagesPath } from "../mise-integration/delivery.ts";
 import { newestRelease, type Candidate } from "./releases.ts";
 import { hostToolsRoot, installMise, type InstalledTool, miseExecutable, reported, requireHostPlatform } from "./mise-bootstrap.ts";
 import { appliedExecutable } from "./applied.ts";
-import { check } from "../../parse.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
 import { compareVersions } from "../../versions.ts";
 import { currentReporter, progress, say, stream, warn } from "../../report/index.ts";
 import { displayLines } from "../../report/reporter.ts";
@@ -113,14 +113,14 @@ function miseCopy(mise: string, command: OfficeCommand, version: string): Instal
   return found?.version === version ? found : undefined;
 }
 
-const installsSchema = v.array(v.object({ version: v.string(), installed: v.optional(v.boolean()) }));
+const Installs = Schema.Array(Schema.Struct({ version: Schema.String, installed: Schema.optionalKey(Schema.Boolean) }));
 
 /** The newest version of `tool` mise has installed, whichever config selects it or none. */
 function newestMiseInstall(mise: string, command: OfficeCommand): InstalledTool | undefined {
   let versions;
 
   try {
-    versions = check(v.safeParse(installsSchema, JSON.parse(runMise(mise, ["ls", "--installed", "--json", packageTool[command]]))));
+    versions = decode(Installs, JSON.parse(runMise(mise, ["ls", "--installed", "--json", packageTool[command]])), openDecodeOptions);
   } catch {
     return undefined;
   }

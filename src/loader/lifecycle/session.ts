@@ -6,7 +6,7 @@
 // nothing (and blocks no other's text), and a deselected one's text is gone after the sync that
 // withdraws it. What a package says of files is read as the session starts.
 import { existsSync, readFileSync } from "node:fs";
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import { readAppliedSnapshot } from "../../../sdk/applied-settings-legacy.ts";
 import { installedPackages, problemLine } from "../definitions/inventory.ts";
@@ -16,7 +16,8 @@ import type { Office } from "../../office.ts";
 import { selectionFile } from "../installed/paths.ts";
 import { importEdges, readPackageJson } from "../sources/manifest.ts";
 import { type PackageProblem, type ResolvedPackage, resolvePackages } from "../sources/selection.ts";
-import { packageEntries } from "../../schema.ts";
+import { decode } from "../../parse.ts";
+import { PackageEntries } from "../../schema.ts";
 
 /**
  * The packages `blocked` names and every package that imports one of them, directly or through
@@ -58,7 +59,10 @@ function withImporters(blocked: readonly PackageProblem[], packages: readonly Re
  */
 export async function packageSessionText(office: Office): Promise<string> {
   await loadEffect();
-  const selection = v.parse(packageEntries, JSON.parse(readFileSync(selectionFile(office.dir), "utf8")));
+  const selected = decode(PackageEntries, JSON.parse(readFileSync(selectionFile(office.dir), "utf8")));
+
+  if (!selected.ok) throw new Error(selected.errors[0]);
+  const selection = selected.value;
   const view = { ...office, packages: selection };
   let installed = installedPackages(view);
 
@@ -101,7 +105,7 @@ export async function packageSessionText(office: Office): Promise<string> {
     if (settings === undefined || !manifest.session) continue;
 
     try {
-      const text = v.parse(v.string(), await manifest.session({ office: officeInfo(office), settings }));
+      const text = Schema.decodeUnknownSync(Schema.String)(await manifest.session({ office: officeInfo(office), settings }));
 
       if (text.trim()) texts.push(text.trim());
     } catch (error) {

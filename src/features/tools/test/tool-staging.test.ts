@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import { applyTools, liveReleases } from "../apply.ts";
 import { reconcileTools } from "../host.ts";
@@ -112,7 +112,7 @@ function fakeMise({ broken = {}, failing = [], foreign = false, wrong = [] }: { 
       return { status: 0, stdout: "", stderr: "" };
     }
 
-    const wanted = v.parse(v.object({ tools: v.record(v.string(), v.string()) }), Bun.TOML.parse(readFileSync(join(cwd, "mise.toml"), "utf8"))).tools;
+    const wanted = Schema.decodeUnknownSync(Schema.Struct({ tools: Schema.Record(Schema.String, Schema.String) }))(Bun.TOML.parse(readFileSync(join(cwd, "mise.toml"), "utf8"))).tools;
 
     if (command === "install") {
       for (const [tool, version] of Object.entries(wanted)) {

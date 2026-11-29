@@ -1,12 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import * as v from "valibot";
+import { Schema } from "effect";
 
-import { type HostPlatform, type Lock, lockSchema } from "../../lock-schema.ts";
+import { type HostPlatform, Lock } from "../../lock-schema.ts";
 import { type Office, OfficeError } from "../../office.ts";
-import { check } from "../../parse.ts";
-import { type PinnedTool, pinnedTools, version } from "../../schema.ts";
+import { decode } from "../../parse.ts";
+import { type PinnedTool, pinnedTools, Version } from "../../schema.ts";
 import { compareVersions, defaultPins, lockFile, type Pin, readLock } from "../../versions.ts";
 
 /**
@@ -55,13 +55,14 @@ export function wantedPins(office: Office): Lock {
  * What `office up` last applied, the highest OpenCode and Executor this office has run, and when
  * the opencode image last took current Debian packages (container mode; `office up --refresh`).
  */
-const appliedSchema = v.strictObject({
-  pins: lockSchema,
-  highest: v.strictObject({ opencode: version, executor: version }),
-  refreshed: v.optional(v.pipe(v.string(), v.isoTimestamp())),
+const Applied = Schema.Struct({
+  pins: Lock,
+  highest: Schema.Struct({ opencode: Version, executor: Version }),
+  // valibot's ISO timestamp pattern, which this field has always used.
+  refreshed: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\d{4}-(?:0[1-9]|1[0-2])-(?:[12]\d|0[1-9]|3[01])[T ](?:0\d|1\d|2[0-3])(?::[0-5]\d){2}(?:\.\d{1,9})?(?:Z| ?[+-](?:0\d|1\d|2[0-3])(?::?[0-5]\d)?)$/u, { expected: "an ISO timestamp" }))),
 });
 
-export type Applied = Omit<v.InferOutput<typeof appliedSchema>, "pins"> & { pins: Lock };
+export type Applied = typeof Applied.Type;
 
 function appliedPath(office: Office): string {
   return join(office.state, "applied.json");
@@ -72,7 +73,7 @@ export function readApplied(office: Office): Applied | undefined {
 
   if (!existsSync(path)) return undefined;
 
-  const result = check(v.safeParse(appliedSchema, JSON.parse(readFileSync(path, "utf8"))));
+  const result = decode(Applied, JSON.parse(readFileSync(path, "utf8")));
 
   if (!result.ok) throw new OfficeError(`${path} is not valid: ${result.errors.join("; ")}`);
 

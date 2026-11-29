@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import * as v from "valibot";
 
 import { appliedSettingsPath } from "../../../../sdk/applied-settings-legacy.ts";
 import type { AddContext, RegistryEntry } from "../../../../sdk/legacy.ts";
