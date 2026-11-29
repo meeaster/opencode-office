@@ -8,6 +8,7 @@
       "default": "./disk.js"
     },
     "./applied-settings": "./applied-settings.ts",
+    "./applied-settings-legacy": "./applied-settings-legacy.ts",
     "./copy-tree": "./copy-tree.ts",
     "./git-tags": "./git-tags.ts",
     "./redact-url": "./redact-url.ts"

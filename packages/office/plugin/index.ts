@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 import type { Mcp, Plugin, Skill } from "@opencode/plugin";
 import type { Registration } from "@opencode/plugin/promise/registration";
-import { type AppliedSettings, officeRootAt, officeRootOf, watchAppliedSettings, watchPackageFolder } from "@office/sdk/applied-settings";
+import { type AppliedSettings, officeRootAt, officeRootOf, watchAppliedSettings, watchPackageFolder } from "@office/sdk/applied-settings-legacy";
 import { compactSessionTool } from "./compact-session.ts";
 import { expandFolder, ignoredFolders, inFolders } from "./ignored-skills.ts";
 import { officeInstructions } from "./instructions.ts";

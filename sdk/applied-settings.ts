@@ -1,60 +1,78 @@
 // The settings an office last applied, read from disk. `office sync` publishes every selected
 // package's resolved settings in one snapshot per office; a plugin, script or bridge reads its own
 // package's entry here, without loading package definitions, parsing office.yaml or reading secrets.
-// It imports only Node built-ins and uses only erasable TypeScript, so Bun runs it as it is and a
-// bundler takes it whole: `@office/sdk/applied-settings`. Node won't strip types under
+// It imports only `effect` and Node built-ins and uses only erasable TypeScript, so Bun runs it as
+// it is and a bundler takes it whole, leaving `effect` to the runtime that supplies it:
+// `@office/sdk/applied-settings`. OpenCode gives a plugin a Scope and no platform services, so its
+// file work is Node's, inside named Effects that need no services. Node won't strip types under
 // node_modules, so a plain Node reader bundles it or runs `office settings get`.
-import { existsSync, type FSWatcher, lstatSync, readFileSync, realpathSync, watch } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, watch, type WatchEventType } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import type { SettingValue } from "./index.ts";
+import { Cause, Effect, Option, Queue, Result, Schema, Stream } from "effect";
 
 /** Where an office keeps its applied settings, relative to the office's folder. Never committed. */
 export const appliedSettingsPath = ".office/runtime/settings.json";
 
 /** One package's applied settings: its office.yaml settings checked against its schema, with defaults applied. */
-export type AppliedSettings = { [key: string]: SettingValue };
+export type AppliedSettings = Schema.JsonObject;
 
 /**
- * Why a read failed: no snapshot yet, a snapshot that isn't one, no entry for the package, or a
+ * Why a read failed: no snapshot yet, a snapshot that isn't one, no entry for the package, a
  * snapshot reached through a link (`.office`, `.office/runtime` or the file itself), which could
- * be another office's.
+ * be another office's, or a snapshot the system won't let it read.
  */
-export type AppliedSettingsProblem = "missing-snapshot" | "malformed-snapshot" | "missing-package" | "redirected-snapshot";
+export const AppliedSettingsProblem = Schema.Literals(["missing-snapshot", "malformed-snapshot", "missing-package", "redirected-snapshot", "unreadable-snapshot"]);
 
-export class AppliedSettingsError extends Error {
-  readonly problem: AppliedSettingsProblem;
+export type AppliedSettingsProblem = typeof AppliedSettingsProblem.Type;
+
+export class AppliedSettingsError extends Schema.TaggedError<AppliedSettingsError>()("AppliedSettingsError", {
+  problem: AppliedSettingsProblem,
   /** The snapshot's absolute path. */
-  readonly path: string;
+  path: Schema.String,
+  message: Schema.String,
+}) {}
 
-  constructor(problem: AppliedSettingsProblem, path: string, message: string) {
-    super(message);
-    this.name = "AppliedSettingsError";
-    this.problem = problem;
-    this.path = path;
-  }
-}
+/** A watch that ended: its folder couldn't be watched, or the watcher failed. */
+export class AppliedSettingsWatchError extends Schema.TaggedError<AppliedSettingsWatchError>()("AppliedSettingsWatchError", {
+  /** The watched folder's path. */
+  path: Schema.String,
+  message: Schema.String,
+}) {}
+
+/** A package folder that doesn't tell a plugin what it needs: no office above it, or no declared OpenCode mode. */
+export class PackageFolderError extends Schema.TaggedError<PackageFolderError>()("PackageFolderError", {
+  /** The path that was read. */
+  path: Schema.String,
+  message: Schema.String,
+}) {}
+
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+const errorCode = (error: unknown) => error instanceof Error && "code" in error ? error.code : undefined;
+
+const unreadable = (path: string, error: unknown) => new AppliedSettingsError({ problem: "unreadable-snapshot", path, message: `${path} can't be read: ${errorMessage(error)}` });
 
 /**
- * The snapshot of the office in `officeRoot`, absolute. Throws `redirected-snapshot` when
+ * The snapshot of the office in `officeRoot`, absolute. Fails with `redirected-snapshot` when
  * `.office` or `.office/runtime` is there but isn't a real folder, or the snapshot isn't a regular
  * file: the snapshot is only ever read or written in the office's own folders.
  */
-export function appliedSettingsFile(officeRoot: string): string {
+export const appliedSettingsFile = Effect.fn("AppliedSettings.appliedSettingsFile")(function* (officeRoot: string) {
   const root = resolve(officeRoot);
   const file = join(root, appliedSettingsPath);
 
   for (const [path, wanted] of [[join(root, ".office"), "folder"], [dirname(file), "folder"], [file, "file"]] as const) {
-    const info = lstatSync(path, { throwIfNoEntry: false });
+    const info = yield* Effect.try({ try: () => lstatSync(path, { throwIfNoEntry: false }), catch: error => unreadable(file, error) });
 
     if (info !== undefined && !(wanted === "folder" ? info.isDirectory() : info.isFile())) {
-      throw new AppliedSettingsError("redirected-snapshot", file, `${path} is a link or not a ${wanted === "folder" ? "folder" : "regular file"}, so the office's applied settings aren't read or written through it; move it aside and run office sync`);
+      return yield* new AppliedSettingsError({ problem: "redirected-snapshot", path: file, message: `${path} is a link or not a ${wanted === "folder" ? "folder" : "regular file"}, so the office's applied settings aren't read or written through it; move it aside and run office sync` });
     }
   }
 
   return file;
-}
+});
 
-function isObject(value: unknown): value is AppliedSettings {
+function isObject(value: unknown): value is { [key: string]: unknown } {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -63,7 +81,7 @@ function isObject(value: unknown): value is AppliedSettings {
  * whatever order their keys were in; arrays keep their order, and numbers are compared as JSON
  * writes them (`-0` is `0`). Throws for a number JSON can't hold. Never changes `value`.
  */
-export function canonicalJson(value: SettingValue, indent?: number): string {
+export function canonicalJson(value: Schema.Json, indent?: number): string {
   return JSON.stringify(value, (_key, item: unknown) => {
     if (typeof item === "number" && !Number.isFinite(item)) throw new RangeError("a number JSON can't hold");
 
@@ -71,184 +89,191 @@ export function canonicalJson(value: SettingValue, indent?: number): string {
   }, indent);
 }
 
-/** Every package's entry in a snapshot's text; throws `malformed-snapshot` for text that isn't one. */
-export function parseAppliedSnapshot(text: string, path: string): Map<string, AppliedSettings> {
-  const malformed = (why: string) => new AppliedSettingsError("malformed-snapshot", path, `${path} is malformed: ${why}; run office sync to publish it again`);
-  let document: unknown;
+const decodeJson = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Unknown));
+const decodeDocument = Schema.decodeUnknownResult(Schema.Struct({ packages: Schema.Record(Schema.String, Schema.Unknown) }));
+const isEntry = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
+const decodeEntry = Schema.decodeUnknownResult(Schema.Record(Schema.String, Schema.Json));
 
+/** Every package's entry in a snapshot's text, or `malformed-snapshot` for text that isn't one. */
+export function parseAppliedSnapshot(text: string, path: string): Result.Result<Map<string, AppliedSettings>, AppliedSettingsError> {
+  const malformed = (why: string) => Result.fail(new AppliedSettingsError({ problem: "malformed-snapshot", path, message: `${path} is malformed: ${why}; run office sync to publish it again` }));
   // The parser's message quotes the text, which holds other packages' settings: it isn't repeated.
-  try {
-    document = JSON.parse(text);
-  } catch {
-    throw malformed("it isn't JSON");
-  }
+  const json = decodeJson(text);
 
-  if (!isObject(document) || !isObject(document.packages)) throw malformed(`it must be an object with a "packages" object`);
+  if (Result.isFailure(json)) return malformed("it isn't JSON");
+  const document = decodeDocument(json.success);
+
+  if (Result.isFailure(document)) return malformed(`it must be an object with a "packages" object`);
   const packages = new Map<string, AppliedSettings>();
 
-  for (const [name, settings] of Object.entries(document.packages)) {
-    if (!isObject(settings)) throw malformed(`package ${name}'s settings must be an object`);
+  for (const [name, settings] of Object.entries(document.success.packages)) {
+    if (!isEntry(settings)) return malformed(`package ${name}'s settings must be an object`);
+    // Parsed JSON can only fail as JSON by a number too large for it, such as 1e999.
+    const entry = decodeEntry(settings);
 
-    try {
-      canonicalJson(settings);
-    } catch {
-      throw malformed(`package ${name}'s settings hold a number too large for JSON`);
-    }
-
-    packages.set(name, settings);
+    if (Result.isFailure(entry)) return malformed(`package ${name}'s settings hold a number too large for JSON`);
+    packages.set(name, entry.success);
   }
 
-  return packages;
+  return Result.succeed(packages);
 }
 
-/** Every package's applied settings in the office in `officeRoot`. Throws `missing-snapshot` before the office's first complete sync. */
-export function readAppliedSnapshot(officeRoot: string): Map<string, AppliedSettings> {
-  const path = appliedSettingsFile(officeRoot);
-  let text: string;
+const readSnapshot = Effect.fnUntraced(function* (officeRoot: string) {
+  const path = yield* appliedSettingsFile(officeRoot);
 
-  try {
-    text = readFileSync(path, "utf8");
-  } catch (error) {
-    const code = error instanceof Error && "code" in error ? error.code : undefined;
+  const text = yield* Effect.try({
+    try: () => readFileSync(path, "utf8"),
+    catch: error => errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR"
+      ? new AppliedSettingsError({ problem: "missing-snapshot", path, message: `no applied settings at ${path}; office sync publishes them once every selected package loads` })
+      : unreadable(path, error),
+  });
 
-    if (code === "ENOENT" || code === "ENOTDIR") throw new AppliedSettingsError("missing-snapshot", path, `no applied settings at ${path}; office sync publishes them once every selected package loads`);
-    throw error;
-  }
+  return { path, packages: yield* Effect.fromResult(parseAppliedSnapshot(text, path)) };
+});
 
-  return parseAppliedSnapshot(text, path);
-}
+/** Every package's applied settings in the office in `officeRoot`. Fails with `missing-snapshot` before the office's first complete sync. */
+export const readAppliedSnapshot = Effect.fn("AppliedSettings.readAppliedSnapshot")(function* (officeRoot: string) {
+  return (yield* readSnapshot(officeRoot)).packages;
+});
 
-/** One package's applied settings in the office in `officeRoot`. Throws `missing-package` when the last complete sync didn't select it. */
-export function readAppliedSettings(officeRoot: string, packageName: string): AppliedSettings {
-  const settings = readAppliedSnapshot(officeRoot).get(packageName);
+/** One package's applied settings in the office in `officeRoot`. Fails with `missing-package` when the last complete sync didn't select it. */
+export const readAppliedSettings = Effect.fn("AppliedSettings.readAppliedSettings")(function* (officeRoot: string, packageName: string) {
+  const { path, packages } = yield* readSnapshot(officeRoot);
+  const settings = packages.get(packageName);
 
-  if (settings === undefined) throw new AppliedSettingsError("missing-package", appliedSettingsFile(officeRoot), `${appliedSettingsFile(officeRoot)} has no settings for package ${packageName}: the office's last complete sync didn't select it`);
+  if (settings === undefined) return yield* new AppliedSettingsError({ problem: "missing-package", path, message: `${path} has no settings for package ${packageName}: the office's last complete sync didn't select it` });
 
   return settings;
-}
+});
+
+/**
+ * One package's applied settings decoded with `schema`, such as the plugin's own
+ * `Schema.Struct` of the settings it uses: keys it doesn't name are ignored, and settings that
+ * don't match it fail with the `Schema.SchemaError` naming every mismatch.
+ */
+export const readAppliedSettingsAs = <A>(officeRoot: string, packageName: string, schema: Schema.Decoder<A>): Effect.Effect<A, AppliedSettingsError | Schema.SchemaError> =>
+  readAppliedSettings(officeRoot, packageName).pipe(
+    Effect.flatMap(settings => Schema.decodeUnknownEffect(schema)(settings, { errors: "all" })),
+    Effect.withSpan("AppliedSettings.readAppliedSettingsAs"),
+  );
+
+const PackageMode = Schema.fromJsonString(Schema.Struct({ opencode: Schema.Literals(["host", "container"]) }));
 
 /** The OpenCode mode last published in this package's `.office.json`. */
-export function readPackageMode(packageDir: string): "host" | "container" {
+export const readPackageMode = Effect.fn("AppliedSettings.readPackageMode")(function* (packageDir: string) {
   const path = join(packageDir, ".office.json");
-  const read: unknown = JSON.parse(readFileSync(path, "utf8"));
+  const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new PackageFolderError({ path, message: `${path} can't be read: ${errorMessage(error)}` }) });
 
-  if (isObject(read) && (read.opencode === "host" || read.opencode === "container")) return read.opencode;
-  throw new Error(`${path} does not declare an OpenCode mode; run office sync`);
-}
+  const { opencode } = yield* Schema.decodeUnknownEffect(PackageMode)(text).pipe(
+    Effect.mapError(() => new PackageFolderError({ path, message: `${path} does not declare an OpenCode mode; run office sync` })),
+  );
+
+  return opencode;
+});
 
 /**
  * The office a package belongs to: the nearest folder above the package folder's real location
  * that holds an office.yaml, which isn't read. Pass a plugin or script its own folder, never the
  * process's working folder, which can be in another office or a repository nested in this one.
  */
-export function officeRootOf(packageDir: string): string {
-  const start = realpathSync(packageDir);
-  const office = officeRootAt(start);
+export const officeRootOf = Effect.fn("AppliedSettings.officeRootOf")(function* (packageDir: string) {
+  const start = yield* Effect.try({ try: () => realpathSync(packageDir), catch: error => new PackageFolderError({ path: packageDir, message: `${packageDir} can't be resolved: ${errorMessage(error)}` }) });
+  const office = yield* officeRootAt(start);
 
-  if (office === undefined) throw new Error(`no office.yaml above ${start}`);
+  if (Option.isNone(office)) return yield* new PackageFolderError({ path: start, message: `no office.yaml above ${start}` });
 
-  return office;
-}
+  return office.value;
+});
 
 /** The office containing a caller's location, retaining the path through any linked checkout. */
-export function officeRootAt(location: string): string | undefined {
+export const officeRootAt = Effect.fn("AppliedSettings.officeRootAt")(function* (location: string) {
   for (let dir = resolve(location); ; dir = dirname(dir)) {
-    if (existsSync(join(dir, "office.yaml"))) return dir;
+    if (existsSync(join(dir, "office.yaml"))) return Option.some(dir);
 
-    if (dirname(dir) === dir) return undefined;
+    if (dirname(dir) === dir) return Option.none<string>();
   }
+});
+
+/**
+ * One element when the watch starts, then one for each event in `folder` that `wanted` keeps.
+ * The watcher is opened when the stream starts and closed with its scope; it fails, ending the
+ * stream, when the folder can't be watched or the watcher fails.
+ */
+function folderEvents(folder: string, purpose: string, wanted: (event: WatchEventType, name: string | null) => boolean): Stream.Stream<void, AppliedSettingsWatchError> {
+  return Stream.callback<void, AppliedSettingsWatchError>(queue =>
+    Effect.acquireRelease(
+      Effect.try({
+        try: () => {
+          const watcher = watch(folder, (event, name) => {
+            if (wanted(event, name)) Queue.offerUnsafe(queue, undefined);
+          });
+
+          watcher.on("error", error => Queue.failCauseUnsafe(queue, Cause.fail(new AppliedSettingsWatchError({ path: folder, message: `the watch of ${folder} for ${purpose} failed: ${error.message}` }))));
+          Queue.offerUnsafe(queue, undefined);
+
+          return watcher;
+        },
+        catch: error => new AppliedSettingsWatchError({ path: folder, message: `can't watch ${folder} for ${purpose}: ${errorMessage(error)}; office sync makes it` }),
+      }),
+      watcher => Effect.sync(() => watcher.close()),
+    ));
 }
 
-export type AppliedSettingsWatch = {
-  /** The package's settings when the watch started; undefined when they couldn't be read then, as before a sync applied any. */
-  readonly settings: AppliedSettings | undefined;
-  close(): void;
-};
-
-function asError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
-}
-
-/** Watches the parent so the watch survives replacement of the package folder. */
-export function watchPackageFolder(officeRoot: string, packageName: string, onReplace: () => void, onError: (error: Error) => void): FSWatcher {
+/**
+ * Replacements of a package's folder, `.office/packages/<name>`, which sync swaps by rename: one
+ * element each time a different folder is there. Watches the parent so the watch survives the
+ * replacement; the watcher closes with the stream's scope.
+ */
+export function watchPackageFolder(officeRoot: string, packageName: string): Stream.Stream<void, AppliedSettingsWatchError> {
   const parent = join(officeRoot, ".office/packages");
   const path = join(parent, packageName);
 
-  const identity = () => {
+  const identity = Effect.sync(() => {
     const entry = lstatSync(path, { throwIfNoEntry: false });
 
     return entry?.isDirectory() ? entry.ino : undefined;
-  };
-
-  let last = identity();
-
-  const watcher = watch(parent, (event, name) => {
-    if (event !== "rename" || (name !== null && name !== packageName)) return;
-    const next = identity();
-
-    if (next === undefined || next === last) return;
-    last = next;
-    onReplace();
   });
 
-  return watcher.on("error", onError);
+  // The folder there before the watch starts is the one replacements are told from; the element
+  // the watch starts with checks it again, so a replacement while it starts isn't missed.
+  return Stream.unwrap(Effect.map(identity, start =>
+    folderEvents(parent, `package ${packageName}'s replacement`, (event, name) => event === "rename" && (name === null || name === packageName)).pipe(
+      Stream.mapEffect(() => identity),
+      Stream.mapAccum(() => start, (last, next): readonly [number | undefined, ReadonlyArray<void>] => next === undefined || next === last ? [last, []] : [next, [undefined]]),
+    )));
 }
 
 /**
  * Watches one package's applied settings: the snapshot's folder, `.office/runtime/`, which sync
  * makes before it links any plugin, so a replacement by rename is seen. It starts watching before
- * it reads, so no sync is missed between the two. `onChange` gets the package's entry each time it
- * differs from the last one read: a sync that applies it for the first time, or changes it.
- * Another package's change, or the same values written again, calls nothing. A failed read, at
- * the start too, goes to `onError` and keeps the last settings, so an entry that comes back
- * unchanged calls nothing either. It never throws, and never writes: when the folder can't be
- * watched, or is reached through a link, `onError` says why and nothing more is reported.
+ * it reads, so no sync is missed between the two. Its first element is that read; then one each
+ * time the entry differs from the last one read: a sync that applies it for the first time, or
+ * changes it. Another package's change, or the same values written again, emits nothing.
+ *
+ * A failed read, at the start too, is an element, a `Result` failure, and doesn't end the watch
+ * or replace the last settings, so an entry that comes back unchanged emits nothing either: a
+ * plugin keeps serving its last good value. The stream fails, and ends, only when the folder
+ * can't be watched, or is reached through a link (refused before watching, since it would report
+ * another office's writes). It never writes. Its watcher closes with the stream's scope.
+ *
+ * Decode each entry with the plugin's own schema with
+ * `Stream.map(Result.flatMap(Schema.decodeUnknownResult(Settings)))`.
  */
-export function watchAppliedSettings(officeRoot: string, packageName: string, onChange: (settings: AppliedSettings) => void, onError: (error: Error) => void = () => {}): AppliedSettingsWatch {
+export function watchAppliedSettings(officeRoot: string, packageName: string): Stream.Stream<Result.Result<AppliedSettings, AppliedSettingsError>, AppliedSettingsError | AppliedSettingsWatchError> {
   const folder = dirname(join(resolve(officeRoot), appliedSettingsPath));
-  let last: string | undefined;
+  const read = Effect.result(readAppliedSettings(officeRoot, packageName));
 
-  const read = (): AppliedSettings | undefined => {
-    try {
-      return readAppliedSettings(officeRoot, packageName);
-    } catch (error) {
-      onError(asError(error));
-    }
-  };
+  return Stream.unwrap(Effect.gen(function* () {
+    yield* appliedSettingsFile(officeRoot);
 
-  let watcher: FSWatcher;
+    return folderEvents(folder, `package ${packageName}'s applied settings`, (_event, name) => name === null || name === basename(appliedSettingsPath)).pipe(
+      Stream.mapEffect(() => read),
+      Stream.mapAccum((): string | undefined => undefined, (last, result): readonly [string | undefined, ReadonlyArray<Result.Result<AppliedSettings, AppliedSettingsError>>] => {
+        if (Result.isFailure(result)) return [last, [result]];
+        const text = canonicalJson(result.success);
 
-  try {
-    // Refused before watching: a redirected folder would report another office's writes.
-    appliedSettingsFile(officeRoot);
-  } catch (error) {
-    onError(asError(error));
-
-    return { settings: undefined, close: () => {} };
-  }
-
-  try {
-    watcher = watch(folder, (_event, name) => {
-      if (name !== null && name !== basename(appliedSettingsPath)) return;
-      const next = read();
-
-      if (next === undefined) return;
-      const text = canonicalJson(next);
-
-      if (text === last) return;
-      last = text;
-      onChange(next);
-    });
-  } catch (error) {
-    onError(new Error(`can't watch ${folder} for package ${packageName}'s applied settings: ${asError(error).message}; office sync makes it`));
-
-    return { settings: undefined, close: () => {} };
-  }
-
-  watcher.on("error", onError);
-  const settings = read();
-
-  if (settings !== undefined) last = canonicalJson(settings);
-
-  return { settings, close: () => watcher.close() };
+        return text === last ? [last, []] : [text, [result]];
+      }),
+    );
+  }));
 }

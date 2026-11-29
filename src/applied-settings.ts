@@ -2,7 +2,7 @@
 // runtimes through `@office/sdk/applied-settings` and `office settings get`, compared by check.
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { type AppliedSettings, AppliedSettingsError, appliedSettingsFile, appliedSettingsPath, canonicalJson, readAppliedSnapshot } from "../sdk/applied-settings.ts";
+import { type AppliedSettings, AppliedSettingsError, appliedSettingsFile, appliedSettingsPath, canonicalJson, readAppliedSnapshot } from "../sdk/applied-settings-legacy.ts";
 import { type Office, OfficeError } from "./office.ts";
 import { atomicWrite } from "./lib/atomic-write.ts";
 

@@ -4,7 +4,8 @@
   "compilerOptions": {
     "paths": {
       "@office/sdk": ["../../sdk/index.ts"],
-      "@office/sdk/applied-settings": ["../../sdk/applied-settings.ts"]
+      "@office/sdk/applied-settings": ["../../sdk/applied-settings.ts"],
+      "@office/sdk/applied-settings-legacy": ["../../sdk/applied-settings-legacy.ts"]
     }
   },
   "include": ["packages"],

@@ -13,7 +13,7 @@ import { editLock, readLockSection } from "../../../src/versions.ts";
 import { updatePackages } from "../../../src/commands/pins.ts";
 import { syncLines as sync } from "../../support/sync.fixture.ts";
 import { definitionText, markingDefinition, packageJsonText, settingsSchema } from "../../support/test-package.ts";
-import { readAppliedSettings } from "../../../sdk/applied-settings.ts";
+import { readAppliedSettings } from "../../../sdk/applied-settings-legacy.ts";
 import { toolPath } from "../../../src/tool.ts";
 
 /** office.lock's `packages:` section in the office at `dir`, as an object. */

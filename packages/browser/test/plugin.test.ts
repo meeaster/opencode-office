@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Skill } from "@opencode/plugin";
 import type { SkillEditor } from "@opencode/plugin/promise/skill";
 
-import type { AppliedSettings } from "../../../sdk/applied-settings.ts";
+import type { AppliedSettings } from "../../../sdk/applied-settings-legacy.ts";
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
 import { officePlugin, pluginContext, replacePackage, settle, skillEditor } from "../../../test/support/plugin-office.fixture.ts";
 import type browserPlugin from "../plugin/index.ts";

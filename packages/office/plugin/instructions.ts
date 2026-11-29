@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { officeRootAt } from "@office/sdk/applied-settings";
+import { officeRootAt } from "@office/sdk/applied-settings-legacy";
 import * as v from "valibot";
 
 import { check, type Parsed } from "../../../src/parse.ts";

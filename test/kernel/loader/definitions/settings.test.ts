@@ -7,7 +7,7 @@ import { loadOffice } from "../../../../src/office.ts";
 import { installedPackages } from "../../../../src/loader/definitions/inventory.ts";
 import { requiredPackages } from "../../../../src/loader/sources/selection.ts";
 import { publishAppliedSettings } from "../../../../src/applied-settings.ts";
-import { readAppliedSettings } from "../../../../sdk/applied-settings.ts";
+import { readAppliedSettings } from "../../../../sdk/applied-settings-legacy.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../support/test-package.ts";
 
 let dir: string;
