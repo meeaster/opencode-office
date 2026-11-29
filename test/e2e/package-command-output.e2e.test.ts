@@ -280,7 +280,7 @@ const report = definitionText(`{
     references.add(c, { name: "zeta", url: "https://example.invalid/zeta.git", ref: "main" });
     references.add(c, { name: "alpha", url: "https://example.invalid/alpha.git" });
   },
-}`, 'const jobs = Registry.define({ id: "cron.jobs", schema: { type: "object" } });\nconst references = Registry.define({ id: "references", schema: { type: "object" } });');
+}`, 'const jobs = Registry.legacy({ id: "cron.jobs", schema: { type: "object" } });\nconst references = Registry.legacy({ id: "references", schema: { type: "object" } });');
 
 for (const launcher of ["compiled", "source"] as const) {
   test(`${launcher}: cron list, cron supercronic and references list print only their text beside a noisy package`, () => {

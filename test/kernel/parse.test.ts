@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 import { Result, Schema } from "effect";
 
-import { decode, decodeOptions, issueLines } from "../../src/parse.ts";
+import { decode, decodeOptions, issueLines, openDecodeOptions } from "../../src/parse.ts";
 import { parsePackageLock, parseToolLock } from "../../src/lock-schema.ts";
 import { mappingOf } from "../../src/schema.ts";
 
@@ -19,6 +19,10 @@ test("decode gives the value, or every issue as `<field>: <message>`, a list pos
 
   expect(decode(Document, { references: [{}] })).toEqual({ ok: false, errors: ["name: Missing key", "references[0].url: Missing key"] });
   expect(decode(Document, [])).toEqual({ ok: false, errors: ["the file: Expected object"] });
+});
+
+test("decoding another program's output drops the keys the schema doesn't declare", () => {
+  expect(decode(Document, { name: "t", references: [{ url: "u", id: 1 }], extra: true }, openDecodeOptions)).toEqual({ ok: true, value: { name: "t", references: [{ url: "u" }] } });
 });
 
 test("a mapping's own message reads for the wrong type, an unknown key and a missing key", () => {

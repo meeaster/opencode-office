@@ -203,7 +203,7 @@ export function definitionFixture({ second = true } = {}) {
   }
 
   /** A handle with the references registry's id: handles match by id. */
-  const references = 'const references = Registry.define({id: "references", schema: {type: "object"}});';
+  const references = 'const references = Registry.legacy({id: "references", schema: {type: "object"}});';
 
   function collector(url: string, ref = "main", after = "") {
     const value = JSON.stringify({ name: "docs", url, ref });

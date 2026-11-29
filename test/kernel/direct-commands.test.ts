@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Registry, type RegistryDefinition, type RegistryEntry } from "../../sdk/index.ts";
+import { Registry } from "../../sdk/index.ts";
+import type { RegistryDefinition, RegistryEntry } from "../../sdk/legacy.ts";
 import { references } from "../../packages/references/repositories.ts";
 import { opencode } from "../../packages/opencode/handles.ts";
 import { contributedAssets } from "../../src/features/opencode/assets.ts";
@@ -250,11 +251,11 @@ test("a selected built-in whose ownership is in conflict loads nothing: no other
 });
 
 test("a command reads a contributed system recipe without its bootstrap file; only a gathering for the machine reads that file", async () => {
-  writePackage(join(dir, ".office/packages/mise-integration/office.ts"), definitionText('{setup(c){c.registry(recipes)}}', 'const recipes = Registry.define({id: "mise-integration.recipes", schema: {type: "object"}});'));
+  writePackage(join(dir, ".office/packages/mise-integration/office.ts"), definitionText('{setup(c){c.registry(recipes)}}', 'const recipes = Registry.legacy({id: "mise-integration.recipes", schema: {type: "object"}});'));
   const recipe = { name: "giver", setting: "system", description: "Giver", platforms: ["ubuntu-24.04-amd64-wsl"], bootstrap: "system/bootstrap.toml", ready: ["/opt/giver"], env: {} };
   const settings = '{type:"object",additionalProperties:false,properties:{system:{type:"boolean",default:false}}}';
 
-  office({ giver: { body: `{settings:${settings},setup(c){recipes.add(c, ${JSON.stringify(recipe)})},commands:{"giver show":{summary:"Show",run({entries}){for (const e of entries(recipes)) console.log(e.value.name, e.value.bootstrap)}}}}`, prelude: 'const recipes = Registry.define({id: "mise-integration.recipes", schema: {type: "object"}});' } });
+  office({ giver: { body: `{settings:${settings},setup(c){recipes.add(c, ${JSON.stringify(recipe)})},commands:{"giver show":{summary:"Show",run({entries}){for (const e of entries(recipes)) console.log(e.value.name, e.value.bootstrap)}}}}`, prelude: 'const recipes = Registry.legacy({id: "mise-integration.recipes", schema: {type: "object"}});' } });
 
   expect(await printed(["giver", "show"])).toEqual(["giver system/bootstrap.toml"]);
   expect((await gatherPackages(loadOffice(dir), { machine: true })).problems).toEqual([{ packages: ["giver"], message: "system/bootstrap.toml must be a file inside package giver" }]);
@@ -270,10 +271,10 @@ test("a command claimed twice is reported with the packages that failed", async 
 });
 
 test("every setup finishes before validation, even when the consumer adds first through a different handle with the same id", async () => {
-  write(join(dir, "packages/provider/items.ts"), 'import {Registry} from "@office/sdk"; export const finished = {count: 0}; export const items = Registry.define({id: "provider.items", schema: {type: "object", properties: {seen: {type:"number",default:2}}}, check(entry) { if (entry.seen !== finished.count) throw Error("setup not finished"); }});');
+  write(join(dir, "packages/provider/items.ts"), 'import {Registry} from "@office/sdk"; export const finished = {count: 0}; export const items = Registry.legacy({id: "provider.items", schema: {type: "object", properties: {seen: {type:"number",default:2}}}, check(entry) { if (entry.seen !== finished.count) throw Error("setup not finished"); }});');
   office({
     // The consumer is set up first and adds through its own handle object with the provider's id.
-    consumer: { body: '{setup(c){finished.count++; items.add(c, {name: "entry"})}}', prelude: 'import {finished} from "../provider/items.ts"; const items = Registry.define({id: "provider.items", schema: {type: "object", additionalProperties: false}});' },
+    consumer: { body: '{setup(c){finished.count++; items.add(c, {name: "entry"})}}', prelude: 'import {finished} from "../provider/items.ts"; const items = Registry.legacy({id: "provider.items", schema: {type: "object", additionalProperties: false}});' },
     provider: { body: '{setup(c){finished.count++; c.registry(items)},commands:{"provider show":{summary:"Show",run({entries}){for (const e of entries(items)) console.log(JSON.stringify([e.value, e.owner]))}}}}', prelude: 'import {finished, items} from "./items.ts";' },
   });
 
@@ -307,16 +308,16 @@ test("adding to a registry no selected package registered fails, naming the adde
   const gathered = await gatherPackages(loadOffice(dir));
 
   expect(gathered.complete).toBe(false);
-  expect(() => gathered.entries(Registry.define({ id: "nobody.items", schema: { type: "object" } }))).toThrow("cannot read nobody.items: the packages' registrations are incomplete: package adder: no provider registered nobody.items");
+  expect(() => gathered.entries(Registry.legacy({ id: "nobody.items", schema: { type: "object" } }))).toThrow("cannot read nobody.items: the packages' registrations are incomplete: package adder: no provider registered nobody.items");
 });
 
 test("invalid entries fail a command with the owner, registry, usable key and invalid field", async () => {
   office({
     catalog: {
       body: '{setup(c){c.registry(items); c.registry(asyncItems)},commands:{"catalog show":{summary:"Show",run(){throw Error("must not run")}}}}',
-      prelude: `const items = Registry.define({ id: "catalog.items", schema: {type: "object", additionalProperties: false, required: ["name", "run"], properties: {name: {type: "string"}, run: {}, score: {type: "number"}}},
+      prelude: `const items = Registry.legacy({ id: "catalog.items", schema: {type: "object", additionalProperties: false, required: ["name", "run"], properties: {name: {type: "string"}, run: {}, score: {type: "number"}}},
         key: e => e.name, check(e) {if (typeof e.run !== "function") throw Error("run must be a function")} });
-        const asyncItems = Registry.define({ id: "catalog.async-items", schema: {type: "object"}, async check() { throw Error("async rejection") } });`,
+        const asyncItems = Registry.legacy({ id: "catalog.async-items", schema: {type: "object"}, async check() { throw Error("async rejection") } });`,
     },
     extra: { body: '{setup(c){c.add({id:"catalog.items"}, {name:"x", extra:true, run(){}})}}' },
     wrong: { body: '{setup(c){c.add({id:"catalog.items"}, {name:42, run(){}})}}' },
@@ -381,7 +382,7 @@ test("reads share the original deeply frozen values with schema defaults and liv
   const run = Object.assign(() => "ran", { data: { calls: 0 } });
   const value = { name: "first", details: { counts: [1] }, run };
 
-  const items = Registry.define<{ name: string; details: { counts: number[]; selected?: boolean; label?: string }; run: typeof run }>({
+  const items = Registry.legacy<{ name: string; details: { counts: number[]; selected?: boolean; label?: string }; run: typeof run }>({
     id: "catalog.items",
     schema: {
       type: "object", required: ["name", "details", "run"],
@@ -394,7 +395,7 @@ test("reads share the original deeply frozen values with schema defaults and liv
     },
   });
 
-  const otherItems = Registry.define({
+  const otherItems = Registry.legacy({
     id: "catalog.other-items",
     schema: { type: "object", properties: { details: { type: "object", properties: { label: { type: "string", default: "shared" } } } } },
   });
@@ -430,7 +431,7 @@ test("reads share the original deeply frozen values with schema defaults and liv
   expect(Object.isFrozen(first.value.details)).toBe(true);
   expect(() => first.value.details.counts.push(99)).toThrow(TypeError);
   Object.assign(first.settings, { title: "changed" });
-  const other = Registry.define({ id: items.id, schema, check() { throw Error("reader check ran"); } });
+  const other = Registry.legacy({ id: items.id, schema, check() { throw Error("reader check ran"); } });
 
   expect(readEntries(load.entries, other)[0]).toEqual({ value, ...alpha });
   expect(checked).toBe(2);
@@ -439,12 +440,12 @@ test("reads share the original deeply frozen values with schema defaults and liv
 test("a shared object's nested defaults apply even when another registry defaults the parent later", () => {
   const value = {};
 
-  const child = Registry.define({
+  const child = Registry.legacy({
     id: "catalog.child",
     schema: { type: "object", properties: { nested: { type: "object", properties: { enabled: { type: "boolean", default: true } } } } },
   });
 
-  const parent = Registry.define({
+  const parent = Registry.legacy({
     id: "catalog.parent",
     schema: { type: "object", properties: { nested: { type: "object", default: {} } } },
   });
@@ -472,9 +473,9 @@ test("package references must have a name and can be read back from the applied 
 });
 
 test("a registry's key: two owners clash, office.yaml counts as one, a package scope keeps keys per package, and no key accepts equal entries", () => {
-  const notes = Registry.define<{ name: string }>({ id: "catalog.notes", schema, key: entry => entry.name, keyScope: "package" });
-  const plain = Registry.define({ id: "catalog.plain", schema });
-  const shared = Registry.define<{ name: string }>({ id: "catalog.shared", schema, key: entry => entry.name });
+  const notes = Registry.legacy<{ name: string }>({ id: "catalog.notes", schema, key: entry => entry.name, keyScope: "package" });
+  const plain = Registry.legacy({ id: "catalog.plain", schema });
+  const shared = Registry.legacy<{ name: string }>({ id: "catalog.shared", schema, key: entry => entry.name });
 
   const load = parseEntries(own([{ name: "floci", url: "u" }]), [
     setUp("references", provider(references)),
@@ -495,7 +496,7 @@ test("a registry's key: two owners clash, office.yaml counts as one, a package s
 test("a key that isn't text, a key that throws, and a key two packages add each fail the run, naming the registry", async () => {
   // Plain JavaScript, as a package can write it: no type stops these.
   office({
-    catalog: { body: '{setup(c){c.registry(numbered);c.registry(throwing);c.registry(shared)},commands:{"catalog show":{summary:"Show",run(){}}}}', prelude: 'const schema = {type: "object"}; const numbered = Registry.define({id: "catalog.numbered", schema, key: e => e.count}); const throwing = Registry.define({id: "catalog.throwing", schema, key() { throw Error("no key"); }}); const shared = Registry.define({id: "catalog.shared", schema, key: e => e.name});' },
+    catalog: { body: '{setup(c){c.registry(numbered);c.registry(throwing);c.registry(shared)},commands:{"catalog show":{summary:"Show",run(){}}}}', prelude: 'const schema = {type: "object"}; const numbered = Registry.legacy({id: "catalog.numbered", schema, key: e => e.count}); const throwing = Registry.legacy({id: "catalog.throwing", schema, key() { throw Error("no key"); }}); const shared = Registry.legacy({id: "catalog.shared", schema, key: e => e.name});' },
     alpha: { body: '{setup(c){c.add({id: "catalog.numbered"}, {count: 1}); c.add({id: "catalog.shared"}, {name: "docs"})}}' },
     beta: { body: '{setup(c){c.add({id: "catalog.throwing"}, {name: "x"}); c.add({id: "catalog.shared"}, {name: "docs"})}}' },
   });
@@ -510,10 +511,10 @@ test("a mutating key fails on the frozen entry, and a result that isn't text is 
   // A BigInt can't be serialized, and a proxy throws when anything inspects it. Object() types
   // them as anything, as plain JavaScript would.
   const hostile = new Proxy({}, { get() { throw new Error("result inspected"); } });
-  const big = Registry.define({ id: "catalog.big", schema, key: (): string => Object(1n).valueOf() });
-  const trap = Registry.define({ id: "catalog.trap", schema, key: (): string => Object(hostile) });
+  const big = Registry.legacy({ id: "catalog.big", schema, key: (): string => Object(1n).valueOf() });
+  const trap = Registry.legacy({ id: "catalog.trap", schema, key: (): string => Object(hostile) });
 
-  const editing = Registry.define<{ name: string }>({
+  const editing = Registry.legacy<{ name: string }>({
     id: "catalog.editing",
     schema,
     key(entry) {

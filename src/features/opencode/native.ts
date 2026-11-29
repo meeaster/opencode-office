@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Effect, Schema, SchemaGetter } from "effect";
 import { OfficeError } from "../../office.ts";
-import { decode, partialOptions } from "../../parse.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
 import { looseStruct } from "../../schema.ts";
 
 /** A plugin entry as its source: the source itself, `{ package, options }`, or V1's `[source, options]`. */
@@ -64,7 +64,7 @@ export function configSources(root: string, path: string, origin: string): Sourc
   try {
     if (!within(root, realpathSync(path)) || !statSync(path).isFile()) return [{ origin, description: "native config (not inspected)" }];
 
-    const read = decode(Declaration, Bun.JSONC.parse(readFileSync(path, "utf8")), partialOptions);
+    const read = decode(Declaration, Bun.JSONC.parse(readFileSync(path, "utf8")), openDecodeOptions);
 
     if (read.ok) return [
       { origin, description: "native config" },

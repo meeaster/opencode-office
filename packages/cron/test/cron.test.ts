@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { RegistryEntry } from "@office/sdk";
+import type { RegistryEntry } from "@office/sdk/legacy";
 import { registryProblem } from "../../../test/support/registries.fixture.ts";
 import { crontab, effectiveJobs } from "../effective.ts";
 import { cron, type GivenSettings, type Job } from "../handles.ts";

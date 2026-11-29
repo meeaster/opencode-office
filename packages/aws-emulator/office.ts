@@ -3,7 +3,7 @@ import { Package } from "@office/sdk";
 import { references } from "@office/references";
 import { tools } from "@office/tools";
 
-export default Package.define({
+export default Package.legacy({
   namespace: "floci",
   spawns: { label: "floci_namespace=office-${OFFICE_NAME}-floci" },
   settings: {

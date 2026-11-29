@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 
-import type { CommandInputs, Entry } from "@office/sdk";
+import type { CommandInputs, Entry } from "@office/sdk/legacy";
 import { type Seed, seeds } from "./handles.ts";
 import { blockedReason, type DesiredSeeds, inspectSeed, resolveSeeds, type SeededPath } from "./seeds.ts";
 import { byPath, keepSeedAttributes, message, readReceipts, receiptsFile, seedsCommand, seedStore, sha256, storeSeed, writeReceipts } from "./store.ts";

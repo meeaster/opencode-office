@@ -1,4 +1,4 @@
-import type { ExecutorAccess } from "@office/sdk";
+import type { ExecutorAccess } from "@office/sdk/legacy";
 
 /**
  * Waits for Executor while it starts, as after `office up` replaced its container: an unreachable

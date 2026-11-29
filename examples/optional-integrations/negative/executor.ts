@@ -4,7 +4,7 @@ import { Package } from "@office/sdk";
 import { skills } from "@office/skills";
 import type definition from "../packages/chatgpt-routing/office.ts";
 
-export default Package.integration<typeof definition>()({
+export default Package.legacyIntegration<typeof definition>()({
   setup(ctx) {
     mockExecutor.apps.add(ctx, { app: ctx.settings.executor.name, tools: [{ name: "gmail.search", readOnly: "yes" }] });
     mockExecutor.apps.add(ctx, { app: ctx.settings.rotues.gmail, tools: [] });
@@ -13,7 +13,7 @@ export default Package.integration<typeof definition>()({
   },
 });
 
-export const exclusive = Package.define({
+export const exclusive = Package.legacy({
   settings: { type: "object", additionalProperties: false, properties: { executor: { type: "object", default: {}, properties: { app: { type: "boolean", default: false } } } } },
   setup(ctx) {
     if (ctx.settings.executer.app) ctx.providers.require("mock-executor", "executor.app");

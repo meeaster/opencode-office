@@ -1,7 +1,8 @@
 // What other packages import: `tools.require` for a tool mise installs by its own backends, and
 // `tools.provide` for one a package installs itself. Each returns a handle that names the tool; the
 // office resolves one exact release per tool, which every handle of that tool shares.
-import { type AddContext, Registry } from "@office/sdk";
+import { Registry } from "@office/sdk";
+import type { AddContext } from "@office/sdk/legacy";
 
 /**
  * A tool a package needs: a mise registry short name such as `bun`, or a backend-qualified name
@@ -46,7 +47,7 @@ const executables = {
   items: { type: "string", pattern: /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.source },
 };
 
-const requirements = Registry.define<Requirement>({
+const requirements = Registry.legacy<Requirement>({
   id: "tools.requirements",
   schema: {
     type: "object",
@@ -64,7 +65,7 @@ const requirements = Registry.define<Requirement>({
   keyScope: "package",
 });
 
-const providers = Registry.define<Provision>({
+const providers = Registry.legacy<Provision>({
   id: "tools.providers",
   schema: {
     type: "object",

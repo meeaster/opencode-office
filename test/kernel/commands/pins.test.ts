@@ -325,7 +325,7 @@ test("packages update retries without a provider whose newer commit fails setup 
 
   const first = commit(repo, {
     "provider/package.json": packageJsonText("provider", "office.ts", { exports: { "./items": "./items.ts" } }),
-    "provider/items.ts": 'import {Registry} from "@office/sdk"; export const items = Registry.define({id: "provider.items", schema: {type: "object"}});',
+    "provider/items.ts": 'import {Registry} from "@office/sdk"; export const items = Registry.legacy({id: "provider.items", schema: {type: "object"}});',
     "provider/office.ts": provider(""),
     "consumer/package.json": packageJsonText("consumer", "office.ts", { dependencies: ["provider"] }),
     "consumer/office.ts": consumer("one"),

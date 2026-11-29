@@ -1,7 +1,7 @@
 import { Package } from "@office/sdk";
 import { directConnectors } from "./routes.ts";
 
-export default Package.define({
+export default Package.legacy({
   settings: {
     type: "object",
     additionalProperties: false,

@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { Schema } from "effect";
-import { decode, partialOptions } from "../../parse.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
 
 const LocalManifest = Schema.Struct({ name: Schema.String, exports: Schema.Unknown });
 
@@ -16,7 +16,7 @@ export function pluginEntrypoints(source: string): ReadonlySet<string> {
     if (!(error instanceof SyntaxError) && !(error instanceof Error && "code" in error && ["ENOENT", "EISDIR"].includes(String(error.code)))) throw error;
   }
 
-  const read = decode(LocalManifest, manifest, partialOptions);
+  const read = decode(LocalManifest, manifest, openDecodeOptions);
   const name = read.ok && read.value.exports !== undefined ? read.value.name : undefined;
   const parts = [["server", ""], ["tui"], ["rpc"], name ? ["gui-experimental"] : ["gui-experimental.cjs", "gui-experimental.js"]];
 

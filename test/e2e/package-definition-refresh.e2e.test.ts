@@ -6,7 +6,7 @@ import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 
 const { root, bin, exe, variant, marker, write, read, commit, prompt, fixture, collector, pausedRefresh, published } = definitionFixture();
-const handle = 'const references = Registry.define({id:"references",schema:{type:"object"}});';
+const handle = 'const references = Registry.legacy({id:"references",schema:{type:"object"}});';
 
 test("a compiled office records the references it resolved, in the gathering's order, and refreshes from that record", async () => {
   const { dir, home, probe, cli } = fixture("references");

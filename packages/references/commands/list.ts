@@ -1,4 +1,4 @@
-import type { CommandInputs } from "@office/sdk";
+import type { CommandInputs } from "@office/sdk/legacy";
 import { redactUrl } from "@office/sdk/redact-url";
 import { references } from "../repositories.ts";
 

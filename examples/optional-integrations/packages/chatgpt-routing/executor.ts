@@ -2,7 +2,7 @@ import { mockExecutor } from "@office/mock-executor";
 import { Package } from "@office/sdk";
 import type definition from "./office.ts";
 
-export default Package.integration<typeof definition>()({
+export default Package.legacyIntegration<typeof definition>()({
   setup(ctx) {
     const { routes, executor } = ctx.settings;
 

@@ -1,7 +1,7 @@
 import { Package } from "@office/sdk";
 import { mise } from "./handles.ts";
 
-export default Package.define({
+export default Package.legacy({
   setup(ctx) {
     ctx.registry(mise.tasks);
     ctx.registry(mise.installs);

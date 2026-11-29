@@ -5,7 +5,7 @@ export type Tool = { name: string; readOnly: boolean };
 export type App = { app: string; tools: Tool[] };
 
 export const mockExecutor = {
-  apps: Registry.define<App>({
+  apps: Registry.legacy<App>({
     id: "mock-executor.apps",
     schema: {
       type: "object",

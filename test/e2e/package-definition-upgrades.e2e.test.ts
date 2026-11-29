@@ -19,7 +19,7 @@ test("tracked updates validate the consuming settings and staged assets before p
   git(["init", "-q", "-b", "main", repo]);
   // Its seeds are a folder: a file added there would be laid down by any revision that publishes.
   const seeded = 'setup(c){seeds.add(c,{destination:"seeded",source:"seed"});opencode.plugins.add(c,{directory:"plugin"})},';
-  const withSeeds = (body: string) => definitionText(body, 'import {seeds} from "@office/seeds"; import {opencode} from "@office/opencode"; const jobs = Registry.define({id:"cron.jobs",schema:{type:"object"}});');
+  const withSeeds = (body: string) => definitionText(body, 'import {seeds} from "@office/seeds"; import {opencode} from "@office/opencode"; const jobs = Registry.legacy({id:"cron.jobs",schema:{type:"object"}});');
   const definition = withSeeds(`{${seeded}commands:{edition:{summary:"Current edition",run(){console.log("original edition")}}},settings:{type:"object",additionalProperties:false,required:["title"],properties:{title:{type:"string"}}}}`);
   const uses = { dependencies: ["seeds", "opencode"] };
   writePackage(join(source, "office.ts"), definition, uses);

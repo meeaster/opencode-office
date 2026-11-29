@@ -40,6 +40,8 @@ export async function compile(outfile: string, version = manifest.version): Prom
 
     const result = await Bun.build({
       entrypoints: [join(root, "src/cli.ts")],
+      // Keeps what a process imports only when it needs it, such as definitions' effect, out of every start.
+      splitting: true,
       compile: { outfile, ...runtime, assets: [...assets.map((path) => join(root, path)), staged] },
       define: { OFFICE_COMMIT: JSON.stringify(checkoutCommit()), OFFICE_VERSION: JSON.stringify(version) },
     });

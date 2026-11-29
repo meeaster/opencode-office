@@ -13,7 +13,7 @@ import { envFilePath, home, miseShims, opencodeBin, xdgHome } from "../machine/p
 import { claim } from "../machine/record.ts";
 import { officeTool, requireOfficeTool } from "../tools/host-tools.ts";
 import { type Office, OfficeError, readEnvFile } from "../../office.ts";
-import { decode, partialOptions, type Parsed } from "../../parse.ts";
+import { decode, openDecodeOptions, type Parsed } from "../../parse.ts";
 import { looseStruct, Version } from "../../schema.ts";
 import { requireHostIdentity, source, validateServerSecrets } from "../secrets/secrets.ts";
 import { shellQuote } from "../tools/sfw.ts";
@@ -91,7 +91,7 @@ const ServiceConfig = looseStruct({
 
 function readServiceFile<S extends Schema.ConstraintDecoder<unknown>>(path: string, schema: S): Parsed<S["Type"]> {
   try {
-    return decode(schema, existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}, partialOptions);
+    return decode(schema, existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}, openDecodeOptions);
   } catch {
     return { ok: false, errors: ["invalid OpenCode service JSON (contents withheld)"] };
   }
@@ -261,7 +261,7 @@ async function serverInfo(office: Office): Promise<ServerInfo | undefined> {
 
     if (!response.ok) return;
 
-    const info = decode(ServerInfo, await response.json(), partialOptions);
+    const info = decode(ServerInfo, await response.json(), openDecodeOptions);
 
     return info.ok ? info.value : undefined;
   } catch {

@@ -18,7 +18,7 @@ import { pathToFileURL } from "node:url";
 
 import { Effect, Schema, SchemaGetter } from "effect";
 
-import { decode, partialOptions } from "../../parse.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
 import { looseStruct } from "../../schema.ts";
 import { PluginSource as NativePluginSource } from "./native.ts";
 
@@ -311,7 +311,7 @@ export function isRegistered(machine: AppMachine, url: string): boolean | undefi
   try {
     if (!statSync(path).isFile()) return undefined;
 
-    const read = decode(Registration, Bun.JSONC.parse(readFileSync(path, "utf8")), partialOptions);
+    const read = decode(Registration, Bun.JSONC.parse(readFileSync(path, "utf8")), openDecodeOptions);
 
     return read.ok ? read.value.plugins.includes(url) : undefined;
   } catch {
@@ -387,7 +387,7 @@ export function readPanelRecord(machine: AppMachine, name: string): PanelRecord 
   try {
     if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return undefined;
 
-    const read = decode(PanelRecord, JSON.parse(readFileSync(path, "utf8")), partialOptions);
+    const read = decode(PanelRecord, JSON.parse(readFileSync(path, "utf8")), openDecodeOptions);
 
     return read.ok ? read.value : undefined;
   } catch {

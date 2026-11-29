@@ -5,7 +5,7 @@ export type { GivenSettings, Job, When } from "./rules.ts";
 
 export const cron = {
   /** Declares a job whose id is `package.<package>.<name>`. */
-  jobs: Registry.define<Job>({
+  jobs: Registry.legacy<Job>({
     id: "cron.jobs",
     schema: {
       type: "object",

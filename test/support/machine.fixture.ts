@@ -68,7 +68,7 @@ export function makeOffice(at: string, { name = "t", opencode = host, packages =
     setup(ctx) {
       installs.add(ctx, { name: "install", description: "Demo", destination: "~/.local/bin/demo", ready: "~/.local/bin/demo", script: "scripts/install.ts", executable: true });
     },
-  }`, 'const installs = Registry.define({ id: "mise-integration.installs", schema: { type: "object" } });'));
+  }`, 'const installs = Registry.legacy({ id: "mise-integration.installs", schema: { type: "object" } });'));
   write(join(at, "packages/demo/scripts/install.ts"), "");
   write(join(at, "machine.toml"), '# The office\'s own.\n[tools]\njq = "1.8.0"\n');
   write(join(at, "office.lock"), sharedToolsLock());

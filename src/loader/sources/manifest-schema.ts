@@ -1,6 +1,9 @@
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as v from "valibot";
 
-import type { CheckInputs, CommandInputs, DownInputs, FullSyncInputs, JsonValue, PackageInputs, Problem, SetupContext, SyncInputs, SyncItem, UpInputs } from "../../../sdk/index.ts";
+import type { FullSyncInputs, JsonValue, PackageInputs, Problem, SettingsSchema } from "../../../sdk/index.ts";
+import type { CheckInputs, CommandInputs, DownInputs, SetupContext, SyncInputs, SyncItem, UpInputs } from "../../../sdk/legacy.ts";
 import { check } from "../../parse.ts";
 import { jsonValue, managedAgentEnvironment, mapping, name, type SettingValue, text } from "../../schema.ts";
 
@@ -135,11 +138,46 @@ type SchemaSource = { readonly [keyword: string]: JsonValue };
  * still read; reading the settings reports `problem` and stops every setup.
  */
 export class MalformedSettings {
-  readonly problem = "must be a JSON Schema object";
+  constructor(readonly problem = "must be a JSON Schema object") {}
 }
 
-/** A definition's settings schema as read: a mapping, or what stands for one that isn't. */
-export type DeclaredSettings = SchemaSource | MalformedSettings;
+/**
+ * The settings of a definition made with `Package.define`: its `Schema.Struct`, and the JSON Schema
+ * Effect derives from it, which says which settings it declares and of which type.
+ */
+export class EffectSettings {
+  readonly properties: SchemaSource;
+
+  constructor(readonly schema: SettingsSchema) {
+    this.properties = derivedProperties(schema);
+  }
+
+  /** Decoding the setting `name` alone, absent, gives false: its default is off. */
+  defaultsOff(name: string): boolean {
+    const field = Object.hasOwn(this.schema.fields, name) ? this.schema.fields[name] : undefined;
+
+    if (field === undefined) return false;
+    const decoded = Schema.decodeUnknownResult(Schema.Struct({ [name]: field }))({});
+
+    return Result.isSuccess(decoded) && decoded.success[name] === false;
+  }
+}
+
+/** The top-level properties of `schema`'s derived JSON Schema; each declared field, untyped, when Effect can't derive one. */
+function derivedProperties(schema: SettingsSchema): SchemaSource {
+  try {
+    const { properties } = Schema.toJsonSchemaDocument(schema).schema;
+
+    if (jsonValue(properties) && isMapping(properties)) return properties;
+  } catch {
+    // A field Effect can't describe, such as a declared one, has no JSON Schema.
+  }
+
+  return Object.fromEntries(Object.keys(schema.fields).map(key => [key, {}]));
+}
+
+/** A definition's settings schema as read: a mapping, an Effect struct, or what stands for one that isn't either. */
+export type DeclaredSettings = SchemaSource | EffectSettings | MalformedSettings;
 
 function isMapping(value: JsonValue | undefined): value is SchemaSource {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -147,6 +185,8 @@ function isMapping(value: JsonValue | undefined): value is SchemaSource {
 
 /** The top-level properties a settings schema declares, by name; a malformed one declares none. */
 export function settingProperties(schema: DeclaredSettings): SchemaSource {
+  if (schema instanceof EffectSettings) return schema.properties;
+
   return !(schema instanceof MalformedSettings) && isMapping(schema.properties) ? schema.properties : {};
 }
 
@@ -159,7 +199,9 @@ function booleanProperty(schema: DeclaredSettings, name: string): SchemaSource |
 
 /** Whether `name` is a top-level boolean setting whose default is false: what gates a machine's system setup, so an office opts in. */
 export function defaultOffSetting(schema: DeclaredSettings, name: string): boolean {
-  return booleanProperty(schema, name)?.default === false;
+  const property = booleanProperty(schema, name);
+
+  return property !== undefined && (schema instanceof EffectSettings ? schema.defaultsOff(name) : property.default === false);
 }
 
 /** A package command's name or alias: lowercase words separated by spaces. */
@@ -214,6 +256,8 @@ function shadowedSettings(manifest: { namespace: string; settings: DeclaredSetti
 // read (loader/definitions/settings.ts), so the rest of the definition, its commands included, still reads. An absent
 // `settings` is the package declaring none; an explicit null is malformed.
 const settingsSchema = v.union([
+  v.instance(EffectSettings),
+  v.instance(MalformedSettings),
   v.custom<SchemaSource>(value => jsonValue(value) && isMapping(value)),
   v.pipe(v.unknown(), v.transform(() => new MalformedSettings())),
 ]);

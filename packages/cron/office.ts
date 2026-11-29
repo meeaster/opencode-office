@@ -1,4 +1,5 @@
-import { type CommandInputs, type Lifecycle, Package, type Problem } from "@office/sdk";
+import { Package } from "@office/sdk";
+import type { CommandInputs, Lifecycle, Problem } from "@office/sdk/legacy";
 import { timerUnit } from "./effective.ts";
 import { crontab, effectiveJobs, type EffectiveJob } from "./effective.ts";
 import { cron } from "./handles.ts";
@@ -41,7 +42,7 @@ function requireArgs({ office, args }: CommandInputs<object>, words: number, usa
   if (container && office.mode !== "container") throw new Error(`office ${usage.split(" ").slice(0, 2).join(" ")} runs only in the OpenCode container`);
 }
 
-export default Package.define({
+export default Package.legacy({
   settings,
   commands: {
     "cron list": {

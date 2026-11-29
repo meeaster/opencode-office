@@ -1,19 +1,30 @@
 import * as v from "valibot";
-import type { Integration, RegistryDefinition, RegistryEntry, SettingValue, SetupContext } from "../../../sdk/index.ts";
+import type { EntrySchema, RegistryDefinition, SettingValue } from "../../../sdk/index.ts";
+import type { RegistryDefinition as LegacyDefinition, RegistryEntry } from "../../../sdk/legacy.ts";
+import { effectRegistry } from "../../../sdk/mark.ts";
 import { definitionRoot, packageDeliveryDir } from "../../bound-paths.ts";
 import type { Office } from "../../office.ts";
 import type { PackageManifest } from "../sources/manifest-schema.ts";
-import { loadIntegrations, selectedIntegrations } from "./integrations.ts";
+import type { PlainSetupContext, RegistryHandle } from "./effect-definition.ts";
+import { type Integration, loadIntegrations, selectedIntegrations } from "./integrations.ts";
 import type { InstalledPackages } from "./inventory.ts";
 import { compileSchema } from "./settings.ts";
 
-export type RegisteredRegistry = { handle: RegistryDefinition<RegistryEntry>; validate: ReturnType<typeof compileSchema> };
+/** A registry a package registered: one made with `Registry.define` decodes its entries with its Effect Schema; a legacy one validates them in place with Ajv. */
+export type RegisteredRegistry =
+  | { kind: "effect"; handle: RegistryDefinition<EntrySchema> }
+  | { kind: "legacy"; handle: LegacyDefinition<RegistryEntry>; validate: ReturnType<typeof compileSchema> };
+
+/** How gathering checks the entries of registry `handle`: by the API that made it. */
+export function registeredRegistry(handle: RegistryHandle): RegisteredRegistry {
+  return effectRegistry(handle) ? { kind: "effect", handle } : { kind: "legacy", handle, validate: compileSchema(handle.schema) };
+}
 
 export type Registered = {
   /** The registries this package provides, by ID. */
   registries: Map<string, RegisteredRegistry>;
   /** What it added to any registry, not yet validated. */
-  additions: { id: string; value: RegistryEntry }[];
+  additions: { id: string; value: unknown }[];
 };
 
 type SetUp = { name: string; namespace: string; settings: Record<string, SettingValue>; folder: string; root: string; registered: Registered };
@@ -66,7 +77,7 @@ async function registerPackage({ name, manifest, settings, integrations, selecte
     return selected.has(provider);
   }
 
-  const ctx: SetupContext = {
+  const ctx: PlainSetupContext = {
     settings: structuredClone(settings),
     registry(handle) {
       const { id } = handle;
@@ -74,7 +85,7 @@ async function registerPackage({ name, manifest, settings, integrations, selecte
       if ((id !== name && !(id.startsWith(`${name}.`) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id.slice(name.length + 1)))) || registries.has(id)) throw new Error(`invalid or duplicate registry ${id}`);
 
       try {
-        registries.set(id, { handle, validate: compileSchema(handle.schema) });
+        registries.set(id, registeredRegistry(handle));
       } catch (error) {
         throw new Error(`registry ${id}: ${error instanceof Error ? error.message : String(error)}`);
       }

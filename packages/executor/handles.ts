@@ -4,7 +4,7 @@ import { Registry } from "@office/sdk";
 export type App = { directory: string };
 
 export const executor = {
-  apps: Registry.define<App>({
+  apps: Registry.legacy<App>({
     id: "executor.apps",
     schema: {
       type: "object",
