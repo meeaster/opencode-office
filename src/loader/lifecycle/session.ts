@@ -8,7 +8,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import * as v from "valibot";
 
-import { readAppliedSnapshot } from "../../../sdk/applied-settings.ts";
+import { readAppliedSnapshot } from "../../../sdk/applied-settings-legacy.ts";
 import { installedPackages, problemLine } from "../definitions/inventory.ts";
 import { officeInfo } from "../../lifecycle-inputs.ts";
 import type { Office } from "../../office.ts";

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as v from "valibot";
 
-import { appliedSettingsPath } from "../../../../sdk/applied-settings.ts";
+import { appliedSettingsPath } from "../../../../sdk/applied-settings-legacy.ts";
 import type { AddContext, RegistryEntry } from "../../../../sdk/index.ts";
 import { mise } from "../../../../packages/mise-integration/handles.ts";
 import { tools } from "../../../../packages/tools/handles.ts";

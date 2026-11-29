@@ -8,7 +8,7 @@ import { atomicWrite } from "./lib/atomic-write.ts";
 import { type Office, OfficeError } from "./office.ts";
 import { changeText, failure, isFailure, type Change } from "./lib/change.ts";
 import * as v from "valibot";
-import { appliedSettingsPath } from "../sdk/applied-settings.ts";
+import { appliedSettingsPath } from "../sdk/applied-settings-legacy.ts";
 
 // A package's code gives the path: its type is checked here, not trusted.
 const excludable = v.pipe(v.string(), v.check(path => {

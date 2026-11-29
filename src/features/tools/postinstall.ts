@@ -5,7 +5,7 @@ import * as v from "valibot";
 
 import { driftMessage, driftOf, readRecord, resolveIn, type AppliedRecord } from "../../../packages/tools/applied.ts";
 import type { Requirement } from "../../../packages/tools/handles.ts";
-import { canonicalJson, readAppliedSettings } from "../../../sdk/applied-settings.ts";
+import { canonicalJson, readAppliedSettings } from "../../../sdk/applied-settings-legacy.ts";
 import type { GatheredPackage } from "../../gather.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { type Office, OfficeError } from "../../office.ts";

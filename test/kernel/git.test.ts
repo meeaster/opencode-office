@@ -14,7 +14,7 @@ import { readReceipts, sha256 } from "../../packages/seeds/store.ts";
 import { PlainReporter } from "../../src/report/plain.ts";
 import { silentStage } from "../../src/report/reporter.ts";
 import { pluginDefinition, seedingDefinition, writePackage } from "../support/test-package.ts";
-import { readAppliedSettings } from "../../sdk/applied-settings.ts";
+import { readAppliedSettings } from "../../sdk/applied-settings-legacy.ts";
 
 let dir: string;
 

@@ -6,6 +6,7 @@
     "paths": {
       "@office/sdk": ["./sdk/index.ts"],
       "@office/sdk/applied-settings": ["./sdk/applied-settings.ts"],
+      "@office/sdk/applied-settings-legacy": ["./sdk/applied-settings-legacy.ts"],
       "@office/sdk/copy-tree": ["./sdk/copy-tree.ts"],
       "@office/sdk/git-tags": ["./sdk/git-tags.ts"],
       "@office/sdk/redact-url": ["./sdk/redact-url.ts"],

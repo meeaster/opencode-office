@@ -792,29 +792,41 @@ Sync publishes every selected package's resolved settings, defaults included and
   port=$(office settings get aws-emulator --office "$office" | jq -r .port)
   ```
 
-- **Code.** `@office/sdk/applied-settings` is TypeScript that imports only Node's built-ins: Bun runs it as it is and a bundle can include it, but Node doesn't strip types under `node_modules`, so a plain Node reader bundles it or runs `office settings get`. `readAppliedSettings(officeRoot, name)` returns the entry or throws an `AppliedSettingsError` whose `problem` is `missing-snapshot`, `malformed-snapshot`, `missing-package` or `redirected-snapshot`. `watchAppliedSettings(officeRoot, name, onChange, onError)` starts watching `.office/runtime/`, so a replacement by rename is seen, then reads the entry: its `settings` are undefined when that read failed, as before a sync has applied the package. It calls `onChange` each time the entry differs from the last one read, by value, whatever the order of its keys: the first sync that applies it, then each change; another package's change calls nothing. A failed read goes to `onError` and keeps the last value. It never throws and never writes. `canonicalJson(value)` is the text it compares: keys sorted, arrays in order. A package's Bun script imports it from the package set sync installed (run it with `bun --no-install`, so a missing module fails rather than being fetched), as `artifact-share`'s renderer does; a plugin bundles it, as the built-in plugins do.
+- **Code.** `@office/sdk/applied-settings` is TypeScript on `effect` and Node's built-ins, and needs no Effect services: OpenCode supplies `effect` to a plugin, which leaves it out of its bundle, and a Bun script resolves the office's own installed `effect`. Node doesn't strip types under `node_modules`, so a plain Node reader bundles it or runs `office settings get`. `readAppliedSettings(officeRoot, name)` is an `Effect` of the entry, failing with an `AppliedSettingsError` whose `problem` is `missing-snapshot`, `malformed-snapshot`, `missing-package`, `redirected-snapshot` or `unreadable-snapshot`; `readAppliedSettingsAs(officeRoot, name, schema)` decodes it with the package's own Effect Schema, failing with a `SchemaError` that names every mismatch. `watchAppliedSettings(officeRoot, name)` is a `Stream` whose watcher of `.office/runtime/` (so a replacement by rename is seen) opens when the stream starts and closes with its scope. Its first element is the entry read once the watch is on, then one each time the entry differs from the last one read, by value, whatever the order of its keys: the first sync that applies it, then each change; another package's change emits nothing. Each element is a `Result`: a failed read is a failure element that keeps the last value and the watch, so a plugin keeps serving its last good settings. The stream fails only when `.office/runtime/` can't be watched or is reached through a link. It never writes. `canonicalJson(value)` is the text it compares: keys sorted, arrays in order. `officeRootOf`, `readPackageMode` and `watchPackageFolder` (a stream of the package folder's replacements) are Effects and streams the same way. A package's Bun script imports it from the package set sync installed (run it with `bun --no-install`, so a missing module fails rather than being fetched). Until the built-in packages move to it, they read through `@office/sdk/applied-settings-legacy`, the earlier plain functions that throw and take callbacks, as `artifact-share`'s renderer and the built-in plugins do.
 
   A script in a local package, `packages/notes/scripts/settings.ts`, run from anywhere with `bun --no-install packages/notes/scripts/settings.ts`:
 
   ```ts
   import { dirname } from "node:path";
+  import { Effect } from "effect";
   import { officeRootOf, readAppliedSettings } from "@office/sdk/applied-settings";
 
-  const packageDir = dirname(import.meta.dir);
+  const settings = Effect.gen(function* () {
+    return yield* readAppliedSettings(yield* officeRootOf(dirname(import.meta.dir)), "notes");
+  });
 
-  console.log(readAppliedSettings(officeRootOf(packageDir), "notes"));
+  console.log(await Effect.runPromise(settings));
   ```
 
   The same package following its settings until interrupted, as a plugin does:
 
   ```ts
   import { dirname } from "node:path";
+  import { Effect, Result, Stream } from "effect";
   import { officeRootOf, watchAppliedSettings } from "@office/sdk/applied-settings";
 
-  const watch = watchAppliedSettings(officeRootOf(dirname(import.meta.dir)), "notes", settings => console.log("applied", settings), console.error);
+  const follow = Effect.gen(function* () {
+    const office = yield* officeRootOf(dirname(import.meta.dir));
 
-  console.log("now", watch.settings);
-  process.on("SIGINT", () => watch.close());
+    yield* watchAppliedSettings(office, "notes").pipe(
+      Stream.runForEach(Result.match({
+        onSuccess: settings => Effect.log("applied", settings),
+        onFailure: error => Effect.logWarning(error.message),
+      })),
+    );
+  });
+
+  await Effect.runPromise(follow);
   ```
 
 `office check` reads the file once and compares each package's settings with its entry, reporting a missing, malformed or redirected file, an entry that differs and one for a package `office.yaml` no longer selects; what it says sessions hide (the `office` package's skill folders) is from the file too, as the plugin sees it. Package `check` functions and commands still get the settings `office.yaml` has now. Check never writes the file: run `office sync` to publish it.

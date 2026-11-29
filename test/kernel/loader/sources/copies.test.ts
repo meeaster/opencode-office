@@ -9,7 +9,7 @@ import { requiredPackages, resolvePackages } from "../../../../src/loader/source
 import { syncLines as sync } from "../../../support/sync.fixture.ts";
 import { git } from "../../../../src/git.ts";
 import { materializePackage, writeOfficeDeclaration } from "../../../../src/loader/sources/copies.ts";
-import { readAppliedSettings } from "../../../../sdk/applied-settings.ts";
+import { readAppliedSettings } from "../../../../sdk/applied-settings-legacy.ts";
 import { readLockSection } from "../../../../src/versions.ts";
 import { readReceipts } from "../../../../packages/seeds/store.ts";
 import { definitionText, markingDefinition, pluginDefinition, settingsSchema, writePackage } from "../../../support/test-package.ts";

@@ -1,7 +1,7 @@
 // A stand-in for the package's runtime, such as a bridge: it reads the settings the last sync
 // applied, never office.yaml, and prints what it would serve. Run it with `bun --no-install`.
 import { dirname } from "node:path";
-import { officeRootOf, readAppliedSettings } from "@office/sdk/applied-settings";
+import { officeRootOf, readAppliedSettings } from "@office/sdk/applied-settings-legacy";
 import { directConnectors } from "./routes.ts";
 
 const settings = readAppliedSettings(officeRootOf(dirname(import.meta.path)), "chatgpt-routing");

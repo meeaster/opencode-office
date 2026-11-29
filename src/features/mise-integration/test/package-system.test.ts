@@ -16,7 +16,7 @@ import { project } from "../projection.ts";
 import { mise, type Recipe } from "../../../../packages/mise-integration/handles.ts";
 import { fragmentNotes } from "../delivery.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
-import { readAppliedSettings } from "../../../../sdk/applied-settings.ts";
+import { readAppliedSettings } from "../../../../sdk/applied-settings-legacy.ts";
 
 let dir: string;
 

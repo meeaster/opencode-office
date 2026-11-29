@@ -10,12 +10,12 @@
 // <site>/artifacts. Files already in <output> are overwritten, never removed.
 //
 // Its settings are the package's entry in the office's applied settings, which `office sync`
-// publishes; `@office/sdk/applied-settings` resolves from the package set sync installed.
+// publishes; `@office/sdk/applied-settings-legacy` resolves from the package set sync installed.
 // --no-install keeps Bun from fetching it from a registry should that ever fail.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
-import { type AppliedSettings, AppliedSettingsError, officeRootOf, readAppliedSettings } from "@office/sdk/applied-settings";
+import { type AppliedSettings, AppliedSettingsError, officeRootOf, readAppliedSettings } from "@office/sdk/applied-settings-legacy";
 import { renderBlocks } from "./blocks.ts";
 import { safeLinks } from "./links.ts";
 import { coverTones, parseTheme, themeCss, type Theme } from "./theme.ts";

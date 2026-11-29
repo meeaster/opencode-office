@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Plugin, Skill } from "@opencode/plugin";
-import { officeRootOf } from "@office/sdk/applied-settings";
+import { officeRootOf } from "@office/sdk/applied-settings-legacy";
 
 function description(header: string): string | undefined {
   const meta = Bun.YAML.parse(header);
