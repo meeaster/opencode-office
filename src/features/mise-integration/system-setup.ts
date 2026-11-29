@@ -28,7 +28,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync }
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
-import * as v from "valibot";
+import { Effect, Schema } from "effect";
 
 import type { StaleServer } from "../opencode/host-server.ts";
 import { envFilePath } from "../machine/paths.ts";
@@ -38,7 +38,7 @@ import { systemApplies } from "./system.ts";
 import { destinationProblems } from "./projection.ts";
 import { machineFiles } from "./delivery.ts";
 import type { GatheredPackage } from "../../gather.ts";
-import { check } from "../../parse.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
 import { inherit, progress, say, warn } from "../../report/index.ts";
 
 /** A command's outcome: its exit status and what it printed, when it didn't print to the terminal. */
@@ -91,9 +91,9 @@ function inScope<Result>(office: Office, body: (env: NodeJS.ProcessEnv) => Resul
   }
 }
 
-const planSchema = v.object({
-  resources: v.array(v.object({ id: v.object({ kind: v.string(), name: v.string() }), action: v.string(), current: v.nullish(v.string()) })),
-  summary: v.object({ unchanged: v.optional(v.number(), 0) }),
+const Plan = Schema.Struct({
+  resources: Schema.Array(Schema.Struct({ id: Schema.Struct({ kind: Schema.String, name: Schema.String }), action: Schema.String, current: Schema.optionalKey(Schema.NullOr(Schema.String)) })),
+  summary: Schema.Struct({ unchanged: Schema.Number.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))) }),
 });
 
 /** Where the office's system setup stands on this machine. */
@@ -157,7 +157,7 @@ function systemStatus(office: Office, installed: GatheredPackage[], mise: string
       document = undefined;
     }
 
-    const plan = check(v.safeParse(planSchema, document));
+    const plan = decode(Plan, document, openDecodeOptions);
 
     if (!plan.ok) problems.push(`mise bootstrap plan printed no plan office reads: ${plan.errors.join("; ")}`);
     else {

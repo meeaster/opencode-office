@@ -11,15 +11,15 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import * as v from "valibot";
+import { Schema } from "effect";
 import { parse, stringify } from "yaml";
 
 import { settingVariable, spawnsOfficeName } from "../../loader/sources/manifest-schema.ts";
 import { OfficeError, readEnvFile } from "../../office.ts";
-import { check, type Parsed } from "../../parse.ts";
+import { decode, type Parsed } from "../../parse.ts";
 import { say } from "../../report/index.ts";
-import { scalarSetting, type SettingValue } from "../../schema.ts";
-import { type ComposeFile, composeFileSchema } from "./compose-schema.ts";
+import { ScalarSetting, type SettingValue } from "../../schema.ts";
+import { ComposeFile } from "./compose-schema.ts";
 
 type Project = { name: string; state: string };
 
@@ -78,7 +78,7 @@ export function parseCompose(text: string): Parsed<ComposeFile> {
     return { ok: false, errors: [error instanceof Error ? error.message : String(error)] };
   }
 
-  return check(v.safeParse(composeFileSchema, document));
+  return decode(ComposeFile, document);
 }
 
 /**
@@ -112,11 +112,13 @@ export function composeProblems(namespace: string, text: string): string[] {
   return problems;
 }
 
+const isScalarSetting = Schema.is(ScalarSetting);
+
 /** A package's settings as an env file for its compose file, each value single-quoted so Compose takes it literally. */
 export function settingsEnv(installed: ComposeSource): string {
   return Object.entries(installed.settings)
     .map(([key, value]) => {
-      if (!v.is(scalarSetting, value)) return "";
+      if (!isScalarSetting(value)) return "";
 
       const text = String(value);
 

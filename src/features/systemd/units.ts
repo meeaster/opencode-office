@@ -25,7 +25,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import { systemd, type UnitFacts, type UnitToolClaim, type UserUnit } from "../../../packages/systemd/handles.ts";
 import { activeBin, readRecord, resolveIn, type AppliedRecord } from "../../../packages/tools/applied.ts";
@@ -34,7 +34,7 @@ import type { MachineClaims } from "../mise-integration/projection.ts";
 import { officeInfo } from "../../lifecycle-inputs.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { packageLaunch } from "./package-launch.ts";
-import { check } from "../../parse.ts";
+import { decode } from "../../parse.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { unitDir } from "./systemd.ts";
 import { activationProblem, enableUnit, installProblem, ownershipProblem, removeUnit, running, type UnitManager, unitPresent, unitSha256, type UnitState, userManager, writeUnit } from "./user-units.ts";
@@ -43,8 +43,8 @@ import { toolsState } from "../tools/applied.ts";
 /** A destination's receipt: who owns it, the bytes office wrote, and the revision last verified ready, with the invocation that served it. */
 export type Receipt = { owner: string; sha256: string; applied?: string; invocation?: string };
 
-const sha256Text = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/));
-const receiptSchema = v.strictObject({ owner: v.string(), sha256: sha256Text, applied: v.optional(sha256Text), invocation: v.optional(v.pipe(v.string(), v.nonEmpty())) });
+const Sha256Text = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+const ReceiptFile = Schema.Struct({ owner: Schema.String, sha256: Sha256Text, applied: Schema.optionalKey(Sha256Text), invocation: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1))) });
 
 /** How long a started unit gets to serve. */
 type Patience = { attempts: number; interval: number };
@@ -119,7 +119,7 @@ export function readReceipts(office: Pick<Office, "name" | "state">): Map<string
     let parsed;
 
     try {
-      parsed = check(v.safeParse(receiptSchema, JSON.parse(readFileSync(path, "utf8"))));
+      parsed = decode(ReceiptFile, JSON.parse(readFileSync(path, "utf8")));
     } catch {
       parsed = undefined;
     }

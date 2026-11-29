@@ -16,10 +16,11 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import type { Timer, TimerState } from "../../../sdk/index.ts";
 import { type Office, OfficeError } from "../../office.ts";
+import { decode } from "../../parse.ts";
 import { argument, quoted, requireLocalUnit, systemctl, unitDir, unitDirVariable } from "./systemd.ts";
 import { officeCommand } from "../../tool.ts";
 import { ports } from "../../lib/ports.ts";
@@ -393,7 +394,7 @@ export function refreshTimer(office: Pick<Office, "name">): UnitTimer {
 export const refreshOwner: TimerOwner = { reserved: "refresh-image" };
 
 /** A package's timer as `host.timers.set` takes it. */
-const packageTimers = v.array(v.strictObject({ id: v.string(), calendar: v.string(), run: v.pipe(v.array(v.string()), v.minLength(1)) }));
+const PackageTimers = Schema.Array(Schema.Struct({ id: Schema.String, calendar: Schema.String, run: Schema.Array(Schema.String).check(Schema.isMinLength(1)) }));
 
 /** `host.timers` for the package `name`: its own timers only. Setting them needs host mode. */
 export function hostTimers(office: Office, name: string) {
@@ -403,11 +404,11 @@ export function hostTimers(office: Office, name: string) {
     set(timers: readonly Timer[]): readonly string[] {
       if (office.opencode.mode === "container") throw new OfficeError(`package ${name}: host timers can't be set in container mode`);
       // A package's code is plain JavaScript at run time, whatever its types said.
-      const parsed = v.safeParse(packageTimers, timers);
+      const parsed = decode(PackageTimers, timers);
 
-      if (!parsed.success) throw new OfficeError(`package ${name}: host.timers.set takes a list of { id, calendar, run }`);
+      if (!parsed.ok) throw new OfficeError(`package ${name}: host.timers.set takes a list of { id, calendar, run }`);
 
-      return writeTimers(office, owner, parsed.output.map(timer => ({ unit: packageTimerUnit(office, name, timer.id), calendar: timer.calendar, description: timer.id, args: timer.run })));
+      return writeTimers(office, owner, parsed.value.map(timer => ({ unit: packageTimerUnit(office, name, timer.id), calendar: timer.calendar, description: timer.id, args: timer.run })));
     },
     clear: (): readonly string[] => removeTimers(office, owner),
     status: (): readonly TimerState[] => timerStatus(office, owner),

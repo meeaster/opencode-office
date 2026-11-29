@@ -239,9 +239,9 @@ test("a recipe refuses bootstrap files with hooks or tables outside bootstrap", 
   mode("host", on);
   const bootstrap = join(office, "packages/demo/system/bootstrap.toml");
 
-  for (const [table, key] of [["bootstrap.hooks", "hooks"], ["tools", "tools"]]) {
+  for (const table of ["bootstrap.hooks", "tools"]) {
     write(bootstrap, `[bootstrap.packages]\n[${table}]\n`);
-    expect((await sync(loadOffice(office))).join("\n")).toContain(`FAILED package demo: Invalid key: Expected never but received "${key}"`);
+    expect((await sync(loadOffice(office))).join("\n")).toContain(`FAILED package demo: ${table}: Expected no excess property`);
     expect(fragment()).toBe("");
   }
 });
