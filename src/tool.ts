@@ -36,13 +36,17 @@ export const assets = ["template", "LICENSE", "image", "compose.yaml", "sdk"];
 /**
  * The built-in packages whose `plugin/` an office gets as one bundled `index.js`, because the
  * plugin imports the tool's own code: the office.yaml schema and its libraries, or the applied
- * settings reader, `@office/sdk/applied-settings-legacy`.
+ * settings reader, `@office/sdk/applied-settings` (or its `-legacy` predecessor).
  */
 export const bundledPlugins = ["artifact-share", "aws-emulator", "browser", "design", "knowledge", "office"];
 
+/** What OpenCode supplies to every plugin at runtime, so a bundle leaves it out. */
+const pluginRuntime = ["effect", "effect/*", "@opencode/plugin", "@opencode/plugin/*"];
+
 /**
- * A built-in package's plugin bundled into one `index.js` with what it imports, so an office's
- * copy needs no packages. The header says where it comes from.
+ * A built-in package's plugin bundled into one `index.js` with what it imports but what OpenCode
+ * supplies (`effect` and `@opencode/plugin`), so an office's copy needs no packages. The header
+ * says where it comes from.
  */
 export async function bundlePlugin(name: string): Promise<string> {
   // Bun names each bundled module in a comment, relative to the current folder; building from the
@@ -54,6 +58,7 @@ export async function bundlePlugin(name: string): Promise<string> {
   const result = await Bun.build({
     entrypoints: [toolPath(`packages/${name}/plugin/index.ts`)],
     target: "bun",
+    external: pluginRuntime,
     banner: `// The ${name} package's plugin, bundled by the office tool from its packages/${name}/plugin/. \`office sync\` restores this copy; change the tool's.`,
   }).finally(() => process.chdir(previous));
 
