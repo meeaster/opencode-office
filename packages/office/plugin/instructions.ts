@@ -2,9 +2,10 @@
 // package's plugin adds it to each session; `office instructions [folder]` runs this same code to print it, so the
 // text is never hidden. Every folder of the office gets the same text: a session started inside a
 // working repository also loads that repository's own instructions, natively.
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
+import { officeRootAt } from "@office/sdk/applied-settings";
 import * as v from "valibot";
 
 import { check, type Parsed } from "../../../src/parse.ts";
@@ -46,15 +47,6 @@ function invalidText(errors: string[]): string {
     "",
     ...errors.map((error) => `- ${error}`),
   ].join("\n");
-}
-
-/** The nearest folder at or above `folder` holding office.yaml. */
-export function findOffice(folder: string): string | undefined {
-  for (let dir = folder; ; dir = dirname(dir)) {
-    if (existsSync(join(dir, "office.yaml"))) return dir;
-
-    if (dirname(dir) === dir) return undefined;
-  }
 }
 
 function entry(path: string, description: string | undefined): string {
@@ -110,7 +102,7 @@ function officeText(office: OfficeInfo): string {
 
 /** What a session started in `folder` is told about its office, or "" outside an office. */
 export function officeInstructions(folder: string): string {
-  const dir = findOffice(folder);
+  const dir = officeRootAt(folder);
 
   if (dir === undefined) return "";
 

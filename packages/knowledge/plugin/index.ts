@@ -1,37 +1,27 @@
 // Discovers maintained articles and registers this package's authoring skill. Legacy free-form
 // articles stay discoverable until the office explicitly migrates them. No knowledge is written.
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Plugin, Skill } from "@opencode/plugin";
+import { officeRootOf } from "@office/sdk/applied-settings";
 
-type Skill = { id: string; name: string; description: string; path: string; content: string };
+function description(header: string): string | undefined {
+  const meta = Bun.YAML.parse(header);
 
-type Context = {
-  skill: { transform(callback: (editor: { add(skill: Skill): void }) => void): Promise<{ dispose(): Promise<void> }> };
-  session: {
-    hook(kind: "prompt", handler: (event: { sessionID: string }) => Promise<void>): Promise<{ dispose(): Promise<void> }>;
-    instructions: { entry: { put(input: { sessionID: string; key: string; value: string }): Promise<void> } };
-  };
-};
-
-const packageDir = dirname(realpathSync(dirname(fileURLToPath(import.meta.url))));
-
-/**
- * The office this plugin belongs to: the nearest folder above its copy holding office.yaml.
- */
-function findOffice(): string {
-  for (let dir = packageDir; ; dir = dirname(dir)) {
-    if (existsSync(join(dir, "office.yaml"))) return dir;
-
-    if (dirname(dir) === dir) throw new Error(`the knowledge plugin at ${fileURLToPath(import.meta.url)} is in no office: no office.yaml above it`);
-  }
+  if (meta && typeof meta === "object" && "description" in meta && typeof meta.description === "string" && meta.description.trim()) return meta.description;
 }
 
-function description(markdown: string): string | undefined {
-  const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(markdown)?.[1];
-  const line = frontMatter?.split(/\r?\n/).find((entry) => entry.startsWith("description:"));
+function articleDescription(markdown: string): string | undefined {
+  const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown);
 
-  return line?.slice("description:".length).trim().replace(/^(["'])(.*)\1$/, "$2");
+  if (!header) return;
+
+  try {
+    return description(header[1]);
+  } catch {
+    // Legacy files with invalid front matter are still listed by path.
+  }
 }
 
 function listing(office: string, knowledge: string): string {
@@ -46,7 +36,7 @@ function listing(office: string, knowledge: string): string {
 
     if (parts.some((part) => part.startsWith(".")) || ["references", "sources", "evidence"].includes(parts[0])) continue;
 
-    const about = description(readFileSync(join(knowledge, path), "utf8"));
+    const about = articleDescription(readFileSync(join(knowledge, path), "utf8"));
     const location = relative(office, join(knowledge, path));
     const line = about === undefined ? `- \`${location}\`` : `- \`${location}\`: ${about}`;
 
@@ -70,19 +60,27 @@ function listing(office: string, knowledge: string): string {
 
 export default {
   id: "knowledge",
-  async setup(ctx: Context) {
-    const office = findOffice();
+  async setup(ctx) {
+    const office = officeRootOf(dirname(fileURLToPath(import.meta.url)));
     const knowledge = join(office, "knowledge");
+    const path = join(office, ".office/packages/knowledge/skills/knowledge-base/SKILL.md");
+    let last: Skill.Info | undefined;
 
     await ctx.skill.transform((editor) => {
-      const path = join(office, ".office/packages/knowledge/skills/knowledge-base/SKILL.md");
-      const text = readFileSync(path, "utf8");
-      const frontMatter = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/.exec(text);
-      const about = description(text);
+      try {
+        const text = readFileSync(path, "utf8");
+        const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+        const about = header && description(header[1]);
 
-      if (frontMatter === null || about === undefined) throw new Error(`${path} needs front matter with a description`);
+        if (!header || !about) throw new Error(`${path} needs front matter with a description`);
 
-      editor.add({ id: "knowledge-base", name: "knowledge-base", description: about, path, content: text.slice(frontMatter[0].length) });
+        // SAFETY: The fixed id and name and the absolute path satisfy OpenCode's string brands.
+        last = { id: "knowledge-base", name: "knowledge-base", description: about, path, content: text.slice(header[0].length) } as Skill.Info;
+      } catch (error) {
+        console.error("knowledge plugin: cannot read knowledge-base:", error);
+      }
+
+      if (last) editor.add(last);
     });
 
     // The text last attached to each session, so an unchanged list isn't announced again.
@@ -97,4 +95,4 @@ export default {
       attached.set(sessionID, text);
     });
   },
-};
+} satisfies Plugin.Plugin;

@@ -22,7 +22,7 @@ When the docs run out, read the OpenCode source ([anomalyco/opencode](https://gi
 
 - **Loading.** `office sync` delivers the registered server directory as `.opencode/plugins/<name>`: a copy for a built-in or Git package, a link for a local package. OpenCode loads it in every location below the office. Entries come from `package.json` exports or conventional `server` and `index` files. OpenCode reloads changed entrypoints and their relative imports in a running server; sync leaves unchanged files untouched.
 - **Imports.** Keep relative imports inside the registered directory. Use Node's and Bun's built-ins and OpenCode's `@opencode/plugin` and `effect`, or ship a bundle for other runtime dependencies.
-- **Package assets and settings.** Find the office with `officeRootOf(dirname(fileURLToPath(import.meta.url)))` from `@office/sdk/applied-settings` (bundle it into the plugin). Read other assets and `.office.json` from `.office/packages/<name>/` for a managed package or `packages/<name>/` for a local package. Use `readAppliedSettings(office, name)` on demand or `watchAppliedSettings` to reload when sync applies new settings.
+- **Package assets and settings.** Find the office with `officeRootOf(dirname(fileURLToPath(import.meta.url)))` from `@office/sdk/applied-settings` (bundle it into the plugin). Read assets from `.office/packages/<name>/` for a managed package or `packages/<name>/` for a local package. Use `readPackageMode(packageDir)` for the declared OpenCode mode, `readAppliedSettings(office, name)` on demand or `watchAppliedSettings` to reload when sync applies new settings.
 - **What it registers**, each from `setup(ctx)`:
   - skills: `ctx.skill.transform((editor) => editor.add({ id, name, description, path, content }))`, with `path` the absolute `SKILL.md` so its references resolve;
   - MCP servers: `ctx.mcp.transform((editor) => editor.set(name, config))`;
@@ -33,6 +33,7 @@ When the docs run out, read the OpenCode source ([anomalyco/opencode](https://gi
 
 ## Gotchas
 
+- **A transform that throws disables the plugin.** Catch and log failures and keep serving the last good value.
 - **Omit absent optional fields.** Registries reject a contribution (skill, agent, command, tool) with a key present as `undefined`, and one rejection can abort the whole plugin reload; the symptom shows elsewhere, such as the model list timing out.
 - **One instance per location.** Each open folder gets its own plugin instance, so an RPC registration or watcher in `setup` exists once per location, and every instance's RPC event reaches every subscriber. Filter received events on `event.location.directory`, and pass `{ location }` on calls.
 - **A plugin's own work re-enters the event stream.** Sessions it creates and messages it sends arrive as events. Remember the IDs of sessions the plugin owns and skip them; a `parentID` check misses top-level ones.

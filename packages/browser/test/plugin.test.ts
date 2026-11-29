@@ -3,13 +3,13 @@ import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Skill } from "@opencode/plugin";
+import type { SkillEditor } from "@opencode/plugin/promise/skill";
 
 import type { AppliedSettings } from "../../../sdk/applied-settings.ts";
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
-import { officePlugin, replacePackage, settle } from "../../../test/support/plugin-office.fixture.ts";
+import { officePlugin, pluginContext, replacePackage, settle, skillEditor } from "../../../test/support/plugin-office.fixture.ts";
 import type browserPlugin from "../plugin/index.ts";
-
-type Skill = { id: string; content: string };
 
 type Plugin = typeof browserPlugin;
 
@@ -31,6 +31,7 @@ test("a host session takes only the activated agent-browser, ignoring a misleadi
   const sha256 = `sha256:${createHash("sha256").update(contents).digest("hex")}`;
 
   await officePlugin<Plugin>("browser", office, { browser: { agent_browser_tools: "core", browse: false, system_chrome: false } });
+  writeFileSync(join(office, ".office/packages/browser/.office.json"), '{"opencode":"host"}');
   mkdirSync(generation, { recursive: true });
   writeFileSync(path, contents, { mode: 0o755 });
   writeFileSync(join(generation, "applied.json"), JSON.stringify({
@@ -72,20 +73,20 @@ test("the container session omits agent-browser when the container lacks it", as
 /** Sets the plugin up in an office in host mode, returning its skill on each load and a count of its reloads. */
 async function started(office: string, packages: Record<string, AppliedSettings>) {
   const plugin = await officePlugin<Plugin>("browser", office, packages);
-  let transform: ((editor: { add(skill: Skill): void }) => void) | undefined;
+  let transform: ((editor: SkillEditor) => void) | undefined;
   let reloads = 0;
 
-  writeFileSync(join(office, ".office/packages/browser/.office.json"), JSON.stringify({ opencode: "host" }));
+  writeFileSync(join(office, ".office/packages/browser/.office.json"), '{"opencode":"host"}');
 
-  const close = await plugin.setup({
-    skill: { transform: async (callback: typeof transform) => ((transform = callback), { dispose: async () => {} }), reload: async () => void reloads++ },
+  const close = await plugin.setup(pluginContext({
+    skill: { transform: async (callback) => ((transform = callback), { dispose: async () => {} }), reload: async () => void reloads++ },
     mcp: { transform: async () => ({ dispose: async () => {} }), reload: async () => {} },
-  });
+  }));
 
   const skill = () => {
-    let added: Skill | undefined;
+    let added: Skill.Info | undefined;
 
-    transform?.({ add: (item) => (added = item) });
+    transform?.(skillEditor(item => (added = item)));
 
     return added?.content ?? "";
   };
@@ -108,6 +109,22 @@ test("the skill follows the settings the office applied, and the package's defau
   unpublished.close();
 });
 
+test("an unreadable applied settings snapshot does not undo explicit opt-outs", async () => {
+  const office = join(scratch, "unreadable");
+  const session = await started(office, { browser: { agent_browser_tools: "", browse: false } });
+
+  try {
+    const original = session.skill();
+
+    expect(original).toContain("`agent-browser`: turned off");
+    expect(original).toContain("`browse`: turned off");
+    writeFileSync(join(office, ".office/runtime/settings.json"), "{");
+    expect(session.skill()).toBe(original);
+  } finally {
+    session.close();
+  }
+});
+
 test("a published mode or this package's applied settings reload the skill", async () => {
   const office = join(scratch, "mode");
   const session = await started(office, { browser: { agent_browser_tools: "core", browse: true, system_chrome: false }, design: { port: 1 } });
@@ -117,7 +134,7 @@ test("a published mode or this package's applied settings reload the skill", asy
     await settle(() => session.reloads() > 0);
     expect(session.reloads()).toBe(0);
 
-    replacePackage(office, "browser", folder => writeFileSync(join(folder, ".office.json"), JSON.stringify({ opencode: "container" })));
+    replacePackage(office, "browser", folder => writeFileSync(join(folder, ".office.json"), '{"opencode":"container"}'));
     await settle(() => session.reloads() > 0);
     expect(session.reloads()).toBe(1);
     expect(session.skill()).toContain("`browse`: not in this office");

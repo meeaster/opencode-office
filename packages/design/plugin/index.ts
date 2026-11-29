@@ -15,22 +15,8 @@ import { existsSync, readFileSync, watch } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { Mcp, Plugin, Skill } from "@opencode/plugin";
 import { type AppliedSettings, officeRootOf, watchAppliedSettings, watchPackageFolder } from "@office/sdk/applied-settings";
-
-type Skill = { id: string; name: string; description: string; path: string; content: string };
-
-type RemoteServer = { type: "remote"; url: string; oauth: false; headers: Record<string, string> };
-
-type Context = {
-  skill: {
-    transform(callback: (editor: { add(skill: Skill): void }) => void): Promise<{ dispose(): Promise<void> }>;
-    reload(): Promise<void>;
-  };
-  mcp: {
-    transform(callback: (editor: { set(name: string, config: RemoteServer): void }) => void): Promise<{ dispose(): Promise<void> }>;
-    reload(): Promise<void>;
-  };
-};
 
 type Settings = { port: number; url: string; executorApp: boolean; oauth: boolean };
 
@@ -69,28 +55,29 @@ const executorConnection =
 const keyFileConnection = "Sessions reach it as the `doop` MCP server, with the agent key file, as described under \"With the agent key file\".";
 
 /** The skill as OpenCode registers it, with where this office's Doop opens. */
-function doopSkill(settings: Settings): Skill {
+function doopSkill(settings: Settings): Skill.Info {
   const text = readFileSync(skillFile, "utf8");
-  const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
+  const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
 
   if (frontMatter === null) throw new Error(`${skillFile} has no front matter`);
 
-  const line = frontMatter[1].split(/\r?\n/).find((entry) => entry.startsWith("description:"));
+  const meta = Bun.YAML.parse(frontMatter[1]);
 
-  if (line === undefined) throw new Error(`${skillFile} has no description`);
+  if (!meta || typeof meta !== "object" || !("description" in meta) || typeof meta.description !== "string" || !meta.description.trim()) throw new Error(`${skillFile} has no description`);
 
+  // SAFETY: The fixed id and name and the absolute path satisfy OpenCode's string brands.
   return {
     id: "doop",
     name: "doop",
-    description: line.slice("description:".length).trim().replace(/^(["'])(.*)\1$/, "$2"),
+    description: meta.description,
     path: skillFile,
     content: `${text.slice(frontMatter[0].length)}\n## This office's Doop\n\nThe user opens it at ${browserAddress(settings)}. ${settings.executorApp ? executorConnection : keyFileConnection}\n`,
-  };
+  } as Skill.Info;
 }
 
 export default {
   id: "design",
-  async setup(ctx: Context) {
+  async setup(ctx) {
     const reload = () => {
       void ctx.skill.reload().catch(console.error);
       void ctx.mcp.reload().catch(console.error);
@@ -116,8 +103,18 @@ export default {
 
     // Without applied settings there is no address to give yet: the skill and server are
     // registered once a sync applies them.
+    let lastSkill: Skill.Info | undefined;
+
     await ctx.skill.transform((editor) => {
-      if (applied !== undefined) editor.add(doopSkill(settingsOf(applied)));
+      if (applied === undefined) return;
+
+      try {
+        lastSkill = doopSkill(settingsOf(applied));
+      } catch (error) {
+        console.error("design plugin: cannot read doop:", error);
+      }
+
+      if (lastSkill) editor.add(lastSkill);
     });
 
     const keyDir = join(packageOffice, ".opencode/doop");
@@ -125,12 +122,21 @@ export default {
 
     // Read on each load of the MCP servers. Without a key there is nothing to connect with yet; the
     // skill tells the agent how the user creates one.
+    let lastServer: Mcp.ServerConfig | undefined;
+
     await ctx.mcp.transform((editor) => {
       if (applied === undefined) return;
-      const settings = settingsOf(applied);
-      const key = !settings.executorApp && existsSync(keyFile) ? readFileSync(keyFile, "utf8").trim() : "";
 
-      if (key !== "") editor.set("doop", { type: "remote", url: `${serverAddress(settings)}/mcp`, oauth: false, headers: { Authorization: `Bearer ${key}` } });
+      try {
+        const settings = settingsOf(applied);
+        const key = !settings.executorApp && existsSync(keyFile) ? readFileSync(keyFile, "utf8").trim() : "";
+
+        lastServer = key === "" ? undefined : { type: "remote", url: `${serverAddress(settings)}/mcp`, oauth: false, headers: { Authorization: `Bearer ${key}` } };
+      } catch {
+        console.error("design plugin: cannot read the Doop agent key:", keyFile);
+      }
+
+      if (lastServer) editor.set("doop", lastServer);
     });
 
     // OpenCode doesn't load its MCP servers again by itself when the key is saved, replaced or
@@ -146,4 +152,4 @@ export default {
       watcher.close();
     };
   },
-};
+} satisfies Plugin.Plugin;

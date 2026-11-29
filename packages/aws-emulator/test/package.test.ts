@@ -2,11 +2,13 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Skill } from "@opencode/plugin";
+import type { SkillEditor } from "@opencode/plugin/promise/skill";
 
 import { parse } from "yaml";
 
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
-import { officePlugin, replacePackage, settle } from "../../../test/support/plugin-office.fixture.ts";
+import { officePlugin, pluginContext, replacePackage, settle, skillEditor } from "../../../test/support/plugin-office.fixture.ts";
 import { composeProblems, spawnsLabel } from "../../../src/features/compose/services.ts";
 import { parseManifest, settingProperties, settingVariable } from "../../../src/loader/sources/manifest-schema.ts";
 import definition from "../office.ts";
@@ -57,16 +59,16 @@ type Plugin = typeof awsPlugin;
 /** The skill as the plugin registers it, delivered to an office that applied these settings. */
 async function registeredSkill(settings: Settings, container: boolean, office: string) {
   const plugin = await officePlugin<Plugin>("aws-emulator", office, { "aws-emulator": settings });
-  const added: { id: string; name: string; description: string; path: string; content: string }[] = [];
+  const added: Skill.Info[] = [];
   const before = process.env.OFFICE_CONTAINER;
 
   if (container) process.env.OFFICE_CONTAINER = "1";
   else delete process.env.OFFICE_CONTAINER;
 
   try {
-    const close = await plugin.setup({
-      skill: { transform: async (callback: (editor: { add(skill: (typeof added)[number]): void }) => void) => (callback({ add: (skill) => added.push(skill) }), { dispose: async () => {} }), reload: async () => {} },
-    });
+    const close = await plugin.setup(pluginContext({
+      skill: { transform: async (callback) => (callback(skillEditor(skill => added.push(skill))), { dispose: async () => {} }), reload: async () => {} },
+    }));
 
     close();
   } finally {
@@ -85,10 +87,10 @@ function composeEndpoint(port: number | string): string {
 test("the plugin registers the floci skill with this office's addresses on the host", async () => {
   const skills = await registeredSkill({ port: 4566, ui_port: 4500, storage: "memory" }, false, join(scratch, "host"));
 
-  expect(skills.map((skill) => skill.id)).toEqual(["floci"]);
-  expect(skills[0].name).toBe("floci");
+  expect(skills.map((skill) => String(skill.id))).toEqual(["floci"]);
+  expect(String(skills[0].name)).toBe("floci");
   expect(skills[0].description).toStartWith("Run AWS CLI and SDK calls against the office's local AWS emulator");
-  expect(skills[0].path).toBe(join(scratch, "host/.office/packages/aws-emulator/skills/floci/SKILL.md"));
+  expect(String(skills[0].path)).toBe(join(scratch, "host/.office/packages/aws-emulator/skills/floci/SKILL.md"));
   expect(skills[0].content).toContain("- Endpoint: http://localhost.floci.io:4566\n");
   expect(skills[0].content).toContain("- Console: http://floci.localhost:4500\n");
   expect(skills[0].content).toContain("a restart of Floci starts empty");
@@ -115,7 +117,7 @@ test("the skill reloads when sync applies new settings for the package, not for 
   const plugin = await officePlugin<Plugin>("aws-emulator", office, { "aws-emulator": settings, design: { port: 41441 } });
   let reloads = 0;
 
-  const close = await plugin.setup({ skill: { transform: async () => ({ dispose: async () => {} }), reload: async () => void reloads++ } });
+  const close = await plugin.setup(pluginContext({ skill: { transform: async () => ({ dispose: async () => {} }), reload: async () => void reloads++ } }));
 
   try {
     // As sync publishes: a whole new file renamed over the old one.
@@ -135,18 +137,18 @@ test("a plugin linked before its settings are applied registers the skill once a
   const office = join(scratch, "unapplied");
   // As a sync that couldn't fetch another package leaves a newly selected one: linked, with no entry.
   const plugin = await officePlugin<Plugin>("aws-emulator", office, { office: {} });
-  let transform: ((editor: { add(skill: { content: string }): void }) => void) | undefined;
+  let transform: ((editor: SkillEditor) => void) | undefined;
   let reloads = 0;
 
   const skill = () => {
     let content: string | undefined;
 
-    transform?.({ add: (added) => (content = added.content) });
+    transform?.(skillEditor(added => (content = added.content)));
 
     return content;
   };
 
-  const close = await plugin.setup({ skill: { transform: async (callback: typeof transform) => ((transform = callback), { dispose: async () => {} }), reload: async () => void reloads++ } });
+  const close = await plugin.setup(pluginContext({ skill: { transform: async (callback) => ((transform = callback), { dispose: async () => {} }), reload: async () => void reloads++ } }));
 
   try {
     expect(skill()).toBeUndefined();

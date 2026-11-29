@@ -7,9 +7,8 @@
 //   AGENT_BROWSER_EXECUTABLE_PATH when that is set:
 //   the container's Chromium, or Google Chrome from apt on a host that opted in (system_chrome),
 //   which the office's environment file sets and the server has from its start.
-// - Browse drives the user's own Chrome through its relay and extension. It is host-mode only, as the
-//   office declares (`.office.json`, which `office sync` writes from office.yaml's `opencode`): in a
-//   container-mode office it is never registered, even for a host session opened in the office.
+// - Browse drives the user's own Chrome through its relay and extension. It is host-mode only:
+//   in a container-mode office it is never registered, even for a host session opened there.
 //   The package's install script puts the binary in ~/.local/bin, as Browse's installer does (or
 //   $XDG_BIN_HOME, or $OPENCODE_BROWSER_HOME/bin), and those are the only places this looks:
 //   xdg-utils ships an unrelated `browse` on the PATH.
@@ -22,24 +21,10 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { officeRootOf, readAppliedSettings, watchAppliedSettings, watchPackageFolder } from "@office/sdk/applied-settings";
+import type { Plugin, Skill } from "@opencode/plugin";
+import { type AppliedSettings, officeRootOf, readPackageMode, watchAppliedSettings, watchPackageFolder } from "@office/sdk/applied-settings";
 import { currentLink, readLocation, resolveTool, toolsLocationPath } from "@office/tools/applied";
 import { agentBrowser } from "../tool.ts";
-
-type Skill = { id: string; name: string; description: string; path: string; content: string };
-
-type LocalServer = { type: "local"; command: string[] };
-
-type Context = {
-  skill: {
-    transform(callback: (editor: { add(skill: Skill): void }) => void): Promise<{ dispose(): Promise<void> }>;
-    reload(): Promise<void>;
-  };
-  mcp: {
-    transform(callback: (editor: { set(name: string, config: LocalServer): void }) => void): Promise<{ dispose(): Promise<void> }>;
-    reload(): Promise<void>;
-  };
-};
 
 type Settings = { agentBrowserTools: string; browse: boolean; systemChrome: boolean };
 
@@ -53,23 +38,12 @@ const skillFile = join(packageDir, "skills/browser-automation/SKILL.md");
 
 const defaults: Settings = { agentBrowserTools: "core", browse: true, systemChrome: false };
 
-/**
- * The settings `office sync` last applied in the office that holds the package, which it checked
- * against the package's schema; the package's defaults when they can't be read. office.yaml may
- * give either as text.
- */
-function readSettings(): Settings {
-  try {
-    const read = readAppliedSettings(office, "browser");
-
-    return {
-      agentBrowserTools: String(read.agent_browser_tools ?? defaults.agentBrowserTools).replaceAll(/\s+/g, ""),
-      browse: String(read.browse ?? defaults.browse) !== "false",
-      systemChrome: String(read.system_chrome ?? defaults.systemChrome) === "true",
-    };
-  } catch {
-    return defaults;
-  }
+function settingsOf(read: AppliedSettings): Settings {
+  return {
+    agentBrowserTools: String(read.agent_browser_tools ?? defaults.agentBrowserTools).replaceAll(/\s+/g, ""),
+    browse: String(read.browse ?? defaults.browse) !== "false",
+    systemChrome: String(read.system_chrome ?? defaults.systemChrome) === "true",
+  };
 }
 
 function executable(path: string): boolean {
@@ -116,17 +90,6 @@ function findBrowse(): string | undefined {
   ];
 
   return dirs.map((dir) => join(dir, "browse")).find(executable);
-}
-
-/** The office's mode from the package's `.office.json`, which `office sync` writes. */
-function readMode(): Mode {
-  try {
-    const read: { opencode?: string } = JSON.parse(readFileSync(join(packageDir, ".office.json"), "utf8"));
-
-    return read.opencode === "host" || read.opencode === "container" ? read.opencode : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /** Each server this session gets, by name, with its command; why each other one is absent; and notes on what they drive. */
@@ -177,7 +140,7 @@ function servers(settings: Settings, mode: Mode): Servers {
     absent.push(
       "`browse`: not in this office. Browse, the user's own Chrome, is host-mode only, and this office runs OpenCode in its container (`opencode: container`), even when a host session opens it. Use `agent-browser`, or OpenCode's in-app browser (`tools.browser.*`) when the desktop app is attached",
     );
-  } else if (mode === undefined) absent.push("`browse`: the office's mode is unknown until `office sync` writes the package's `.office.json`");
+  } else if (mode === undefined) absent.push("`browse`: the office's mode is unknown until `office sync` records it");
   else if (!settings.browse) absent.push("`browse`: turned off (the package's `browse` setting is false)");
   else if (browse === undefined) {
     absent.push("`browse`: not installed yet. `office up` installs it once (or `mise install`, or `mise run browser:install`); it updates itself after that, and the user pairs Chrome once with `~/.local/bin/browse pair`");
@@ -187,52 +150,88 @@ function servers(settings: Settings, mode: Mode): Servers {
 }
 
 /** The skill as OpenCode registers it, with which servers this session has. */
-function browserSkill(settings: Settings): Skill {
+function browserSkill(settings: Settings, mode: Mode): Skill.Info {
   const text = readFileSync(skillFile, "utf8");
-  const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
+  const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
 
   if (frontMatter === null) throw new Error(`${skillFile} has no front matter`);
 
-  const line = frontMatter[1].split(/\r?\n/).find((entry) => entry.startsWith("description:"));
+  const meta = Bun.YAML.parse(frontMatter[1]);
 
-  if (line === undefined) throw new Error(`${skillFile} has no description`);
+  if (!meta || typeof meta !== "object" || !("description" in meta) || typeof meta.description !== "string" || !meta.description.trim()) throw new Error(`${skillFile} has no description`);
 
-  const { present, absent, notes } = servers(settings, readMode());
+  const { present, absent, notes } = servers(settings, mode);
 
   const available = [...[...present].map(([name, command]) => `- \`${name}\`: registered, running \`${command.join(" ")}\``), ...absent.map((reason) => `- ${reason}`), ...notes.map((note) => `- ${note}`)];
 
+  // SAFETY: The fixed id and name and the absolute path satisfy OpenCode's string brands.
   return {
     id: "browser-automation",
     name: "browser-automation",
-    description: line.slice("description:".length).trim().replace(/^(["'])(.*)\1$/, "$2"),
+    description: meta.description,
     path: skillFile,
     content: `${text.slice(frontMatter[0].length)}\n## This session's servers\n\n${available.join("\n")}\n`,
-  };
+  } as Skill.Info;
 }
 
 export default {
   id: "browser",
-  async setup(ctx: Context) {
-    await ctx.skill.transform((editor) => {
-      try {
-        editor.add(browserSkill(readSettings()));
-      } catch (error) {
-        console.error("browser plugin: the browser-automation skill isn't registered:", error);
-      }
-    });
-
-    await ctx.mcp.transform((editor) => {
-      try {
-        for (const [name, command] of servers(readSettings(), readMode()).present) editor.set(name, { type: "local", command });
-      } catch (error) {
-        console.error("browser plugin: no browser MCP servers registered:", error);
-      }
-    });
-
+  async setup(ctx) {
     const reload = () => {
       void ctx.skill.reload().catch(console.error);
       void ctx.mcp.reload().catch(console.error);
     };
+
+    let settings = defaults;
+    let mode: Mode;
+
+    const apply = (next: AppliedSettings) => {
+      try {
+        settings = settingsOf(next);
+      } catch (error) {
+        console.error("browser plugin: cannot read applied settings:", error);
+      }
+    };
+
+    const settingsWatcher = watchAppliedSettings(office, "browser", next => {
+      apply(next);
+      reload();
+    }, console.error);
+
+    if (settingsWatcher.settings) apply(settingsWatcher.settings);
+
+    const readMode = () => {
+      try {
+        mode = readPackageMode(packageDir);
+      } catch (error) {
+        console.error("browser plugin: cannot read the applied mode:", error);
+      }
+
+      return mode;
+    };
+
+    let lastSkill: Skill.Info | undefined;
+    let lastServers = new Map<string, string[]>();
+
+    await ctx.skill.transform((editor) => {
+      try {
+        lastSkill = browserSkill(settings, readMode());
+      } catch (error) {
+        console.error("browser plugin: cannot read browser-automation:", error);
+      }
+
+      if (lastSkill) editor.add(lastSkill);
+    });
+
+    await ctx.mcp.transform((editor) => {
+      try {
+        lastServers = servers(settings, readMode()).present;
+      } catch (error) {
+        console.error("browser plugin: cannot read browser MCP servers:", error);
+      }
+
+      for (const [name, command] of lastServers) editor.set(name, { type: "local", command });
+    });
 
     let stopWatchingCurrent: (() => void) | undefined;
 
@@ -259,21 +258,11 @@ export default {
     // A new package set can bring new skill text or a new mode.
     const packageWatcher = watchPackageFolder(office, "browser", reload, console.error);
 
-    // Only a change to this package's settings reloads, not another package's. Until a sync
-    // applies them, the session has the defaults.
-    let settingsWatcher: { close(): void } | undefined;
-
-    try {
-      settingsWatcher = watchAppliedSettings(office, "browser", reload, console.error);
-    } catch (error) {
-      console.error("browser plugin: its settings aren't watched:", error);
-    }
-
     return () => {
       stopWatchingLocation();
       stopWatchingCurrent?.();
       packageWatcher.close();
-      settingsWatcher?.close();
+      settingsWatcher.close();
     };
   },
-};
+} satisfies Plugin.Plugin;

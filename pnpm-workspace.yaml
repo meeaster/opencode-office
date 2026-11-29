@@ -1,3 +1,4 @@
 # Only install packages published at least three days ago (in minutes), and pin exact versions.
 minimumReleaseAge: 4320
 saveExact: true
+autoInstallPeers: false

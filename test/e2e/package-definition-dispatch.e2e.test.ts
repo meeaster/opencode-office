@@ -107,7 +107,7 @@ test("checking out a tracked package tree blocks writers; switching back restore
   write(yaml, "name: history\npackages: [{name: knowledge}]\n");
   cli(0, "sync", "--packages");
   expect(statSync(packages).isDirectory()).toBe(true);
-  expect(read(join(dir, ".opencode/plugins/knowledge/index.ts"))).toBe(read(join(packages, "knowledge/plugin/index.ts")));
+  expect(read(join(dir, ".opencode/plugins/knowledge/index.js"))).toBe(read(join(packages, "knowledge/plugin/index.js")));
 });
 
 test("a symlinked office resolves public imports after it moves, and a definition reads assets beside it", () => {

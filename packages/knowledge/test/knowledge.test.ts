@@ -69,7 +69,7 @@ test("distributed plugin registers its installed skill and discovers only articl
 
   symlinkSync(join(installed, "plugin"), link);
 
-  const plugin = (await import(join(link, "index.ts"))).default;
+  const plugin = (await import(join(link, "index.js"))).default;
   const prompts: ((event: { sessionID: string }) => Promise<void>)[] = [];
   const entries: string[] = [];
   const skills: { id: string; path: string; content: string }[] = [];

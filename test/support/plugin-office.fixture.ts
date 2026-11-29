@@ -1,9 +1,27 @@
 import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Plugin, Skill } from "@opencode/plugin";
+import type { MCPEditor } from "@opencode/plugin/promise/mcp";
+import type { SkillEditor } from "@opencode/plugin/promise/skill";
 
 import type { AppliedSettings } from "../../sdk/applied-settings.ts";
 import { writeAppliedSnapshot } from "../../src/applied-settings.ts";
 import { bundlePlugin, toolPath } from "../../src/tool.ts";
+
+type Domains = Pick<Plugin.Context, "location" | "skill" | "mcp" | "session" | "tool">;
+
+export function pluginContext(domains: { [Key in keyof Domains]?: Partial<Domains[Key]> }): Plugin.Context {
+  // SAFETY: These fixtures supply just the context methods their chosen plugin calls.
+  return domains as Plugin.Context;
+}
+
+export function skillEditor(add: (skill: Skill.Info) => void): SkillEditor {
+  return { add, get: () => undefined, list: () => [], update: () => {}, remove: () => {} };
+}
+
+export function mcpEditor(set: MCPEditor["set"]): MCPEditor {
+  return { set, get: () => undefined, list: () => [], update: () => {}, remove: () => {} };
+}
 
 /** A delivered plugin copy and a separate published package set holding its assets. */
 export async function officePlugin<Plugin>(name: string, office: string, packages: Record<string, AppliedSettings>): Promise<Plugin> {

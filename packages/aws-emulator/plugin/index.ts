@@ -6,16 +6,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { Plugin, Skill } from "@opencode/plugin";
 import { type AppliedSettings, officeRootOf, watchAppliedSettings, watchPackageFolder } from "@office/sdk/applied-settings";
-
-type Skill = { id: string; name: string; description: string; path: string; content: string };
-
-type Context = {
-  skill: {
-    transform(callback: (editor: { add(skill: Skill): void }) => void): Promise<{ dispose(): Promise<void> }>;
-    reload(): Promise<void>;
-  };
-};
 
 type Settings = { port: number; uiPort: number; storage: string };
 
@@ -46,30 +38,31 @@ function consoleAddress(settings: Settings, container: boolean): string {
 }
 
 /** The skill as OpenCode registers it, with this office's addresses. */
-function flociSkill(settings: Settings, container: boolean): Skill {
+function flociSkill(settings: Settings, container: boolean): Skill.Info {
   const text = readFileSync(skillFile, "utf8");
-  const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
+  const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
 
   if (frontMatter === null) throw new Error(`${skillFile} has no front matter`);
 
-  const line = frontMatter[1].split(/\r?\n/).find((entry) => entry.startsWith("description:"));
+  const meta = Bun.YAML.parse(frontMatter[1]);
 
-  if (line === undefined) throw new Error(`${skillFile} has no description`);
+  if (!meta || typeof meta !== "object" || !("description" in meta) || typeof meta.description !== "string" || !meta.description.trim()) throw new Error(`${skillFile} has no description`);
 
   const kept = settings.storage === "memory" ? "State lives in memory: a restart of Floci starts empty." : `State is kept across restarts (storage mode ${settings.storage}).`;
 
+  // SAFETY: The fixed id and name and the absolute path satisfy OpenCode's string brands.
   return {
     id: "floci",
     name: "floci",
-    description: line.slice("description:".length).trim().replace(/^(["'])(.*)\1$/, "$2"),
+    description: meta.description,
     path: skillFile,
     content: `${text.slice(frontMatter[0].length)}\n## This office's Floci\n\n- Endpoint: ${endpoint(settings)}\n- Console: ${consoleAddress(settings, container)}${container ? `, which the user opens on their machine as http://floci.localhost:${settings.uiPort}` : ""}\n- ${kept}\n`,
-  };
+  } as Skill.Info;
 }
 
 export default {
   id: "aws-emulator",
-  async setup(ctx: Context) {
+  async setup(ctx) {
     const reload = () => void ctx.skill.reload().catch(console.error);
 
     // The settings `office sync` last applied in the office holding the package. Only a change to
@@ -85,8 +78,18 @@ export default {
 
     // Without applied settings there is no address to give yet: the skill is registered once a
     // sync applies them.
+    let last: Skill.Info | undefined;
+
     await ctx.skill.transform((editor) => {
-      if (applied !== undefined) editor.add(flociSkill(settingsOf(applied), process.env.OFFICE_CONTAINER === "1"));
+      if (applied === undefined) return;
+
+      try {
+        last = flociSkill(settingsOf(applied), process.env.OFFICE_CONTAINER === "1");
+      } catch (error) {
+        console.error("aws-emulator plugin: cannot read floci:", error);
+      }
+
+      if (last) editor.add(last);
     });
 
     return () => {
@@ -94,4 +97,4 @@ export default {
       packageWatcher.close();
     };
   },
-};
+} satisfies Plugin.Plugin;

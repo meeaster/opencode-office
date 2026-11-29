@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AppliedSettings, AppliedSettingsError, appliedSettingsFile, canonicalJson, officeRootOf, readAppliedSettings, watchAppliedSettings } from "../../sdk/applied-settings.ts";
+import { type AppliedSettings, AppliedSettingsError, appliedSettingsFile, canonicalJson, officeRootAt, officeRootOf, readAppliedSettings, readPackageMode, watchAppliedSettings } from "../../sdk/applied-settings.ts";
 import { publishAppliedSettings, writeAppliedSnapshot } from "../../src/applied-settings.ts";
 
 let dir: string;
@@ -139,6 +139,21 @@ test("the office of a package is found from its real folder, not the working fol
   symlinkSync(pkg, join(dir, "elsewhere/demo"));
 
   expect(officeRootOf(join(dir, "elsewhere/demo"))).toBe(office);
+  expect(officeRootAt(join(dir, "elsewhere/demo"))).toBe(join(dir, "elsewhere"));
+  expect(officeRootAt(join(dir, "elsewhere/demo/not-yet-created"))).toBe(join(dir, "elsewhere"));
+});
+
+test("the package's applied mode is available before the shared settings or tools records", () => {
+  const file = join(dir, ".office.json");
+
+  writeFileSync(file, '{"opencode":"host"}');
+  expect(readPackageMode(dir)).toBe("host");
+
+  writeFileSync(file, '{"opencode":"container"}');
+  expect(readPackageMode(dir)).toBe("container");
+
+  writeFileSync(file, '{"opencode":"unknown"}');
+  expect(() => readPackageMode(dir)).toThrow("does not declare an OpenCode mode");
 });
 
 /** Waits until `done` holds, for a file watcher's events. */

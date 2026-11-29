@@ -16,52 +16,31 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { type AppliedSettings, officeRootOf, watchAppliedSettings, watchPackageFolder } from "@office/sdk/applied-settings";
+import type { Mcp, Plugin, Skill } from "@opencode/plugin";
+import type { Registration } from "@opencode/plugin/promise/registration";
+import { type AppliedSettings, officeRootAt, officeRootOf, watchAppliedSettings, watchPackageFolder } from "@office/sdk/applied-settings";
 import { compactSessionTool } from "./compact-session.ts";
 import { expandFolder, ignoredFolders, inFolders } from "./ignored-skills.ts";
-import { findOffice, officeInstructions } from "./instructions.ts";
+import { officeInstructions } from "./instructions.ts";
 import { packageText } from "./package-text.ts";
-
-type Skill = { id: string; name: string; description: string; path: string; content: string };
-
-type Registration = { dispose(): Promise<void> };
-
-type SkillEditor = { add(skill: Skill): void; list(): readonly { id: string; path: string }[]; remove(id: string): void };
-
-type RemoteServer = { type: "remote"; url: string; oauth: false; headers: Record<string, string> };
-
-type Context = {
-  location: { directory: string };
-  session: {
-    hook(kind: "prompt", handler: (event: { sessionID: string }) => Promise<void>): Promise<Registration>;
-    instructions: { entry: { put(input: { sessionID: string; key: string; value: string }): Promise<void> } };
-    compact(input: { sessionID: string; delivery: "queue" }): Promise<unknown>;
-  };
-  tool: { transform(callback: (editor: { add(tool: ReturnType<typeof compactSessionTool>): void }) => void): Promise<Registration> };
-  skill: {
-    transform(callback: (editor: SkillEditor) => void): Promise<Registration>;
-    list(): Promise<{ data: readonly { id: string; path: string }[] }>;
-    reload(): Promise<void>;
-  };
-  mcp: { transform(callback: (editor: { set(name: string, config: RemoteServer): void }) => void): Promise<Registration> };
-};
 
 const settingsOffice = officeRootOf(dirname(fileURLToPath(import.meta.url)));
 const skillsDir = join(settingsOffice, ".office/packages/office/skills");
 
 /** A skill as OpenCode registers it: the description from its front matter and the body after it. */
-function packageSkill(id: string): Skill {
+function packageSkill(id: string): Skill.Info {
   const skillFile = join(skillsDir, id, "SKILL.md");
   const text = readFileSync(skillFile, "utf8");
-  const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
+  const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
 
   if (frontMatter === null) throw new Error(`${skillFile} has no front matter`);
 
-  const line = frontMatter[1].split(/\r?\n/).find((entry) => entry.startsWith("description:"));
+  const meta = Bun.YAML.parse(frontMatter[1]);
 
-  if (line === undefined) throw new Error(`${skillFile} has no description`);
+  if (!meta || typeof meta !== "object" || !("description" in meta) || typeof meta.description !== "string" || !meta.description.trim()) throw new Error(`${skillFile} has no description`);
 
-  return { id, name: id, description: line.slice("description:".length).trim().replace(/^(["'])(.*)\1$/, "$2"), path: skillFile, content: text.slice(frontMatter[0].length) };
+  // SAFETY: The package uses skill ids as directory names, and the path is absolute.
+  return { id, name: id, description: meta.description, path: skillFile, content: text.slice(frontMatter[0].length) } as Skill.Info;
 }
 
 /**
@@ -80,8 +59,8 @@ function executorValue(office: string, variable: string, file: string): string |
   return existsSync(path) ? readFileSync(path, "utf8").trim() || undefined : undefined;
 }
 
-async function register(ctx: Context) {
-  const office = findOffice(ctx.location.directory);
+async function register(ctx: Plugin.Context) {
+  const office = officeRootAt(ctx.location.directory);
   const reload = () => void ctx.skill.reload().catch(console.error);
 
   // The setting as the next `office sync` applies it takes effect at once, a folder taken out of
@@ -126,6 +105,7 @@ async function register(ctx: Context) {
   // have removed is still listed: once after startup, and again should a later registration ever
   // follow it. From then on it runs on each load, which OpenCode starts when a folder changes.
   let removal: Registration | undefined;
+  let lastHidden: string[] = [];
   let stopped = false;
 
   const removeIgnored = async (): Promise<void> => {
@@ -134,7 +114,13 @@ async function register(ctx: Context) {
     const earlier = removal;
 
     removal = await ctx.skill.transform((editor) => {
-      for (const id of hidden(editor.list())) editor.remove(id);
+      try {
+        lastHidden = hidden(editor.list());
+      } catch (error) {
+        console.error("office plugin: cannot find skills in ignored folders:", error);
+      }
+
+      for (const id of lastHidden) editor.remove(id);
     });
     await earlier?.dispose();
   };
@@ -150,13 +136,36 @@ async function register(ctx: Context) {
   };
 
   // Read on each load of the skills, so a restored copy's text arrives without a restart.
+  let lastSkills = new Map<string, Skill.Info>();
+
   await ctx.skill.transform((editor) => {
-    for (const id of readdirSync(skillsDir)) editor.add(packageSkill(id));
+    try {
+      const next = new Map<string, Skill.Info>();
+
+      for (const id of readdirSync(skillsDir)) {
+        try {
+          next.set(id, packageSkill(id));
+        } catch (error) {
+          console.error(`office plugin: cannot read ${id}:`, error);
+          const earlier = lastSkills.get(id);
+
+          if (earlier) next.set(id, earlier);
+        }
+      }
+
+      lastSkills = next;
+    } catch (error) {
+      console.error("office plugin: cannot list skills:", error);
+    }
+
+    for (const skill of lastSkills.values()) editor.add(skill);
 
     checkAfterLoad();
   });
 
-  await ctx.tool.transform((editor) => editor.add(compactSessionTool((input) => ctx.session.compact(input))));
+  await ctx.tool.transform((editor) => editor.add(compactSessionTool(async (input) => {
+    await ctx.session.compact(input);
+  })));
 
   if (office === undefined) return;
 
@@ -178,12 +187,20 @@ async function register(ctx: Context) {
 
   // Read on each load of the MCP servers. Without an address there is nothing to connect to
   // yet; `office check` says what is missing.
-  await ctx.mcp.transform((editor) => {
-    const url = executorValue(office, "OFFICE_EXECUTOR_URL", "office-executor.url");
-    const token = executorValue(office, "OFFICE_EXECUTOR_TOKEN", "office-executor.token") ?? "";
+  let lastServer: Mcp.ServerConfig | undefined;
 
-    // Browser elicitation turns approvals into links for the user.
-    if (url !== undefined) editor.set("office-executor", { type: "remote", url: `${url}/mcp?elicitation_mode=browser`, oauth: false, headers: { Authorization: `Bearer ${token}` } });
+  await ctx.mcp.transform((editor) => {
+    try {
+      const url = executorValue(office, "OFFICE_EXECUTOR_URL", "office-executor.url");
+      const token = executorValue(office, "OFFICE_EXECUTOR_TOKEN", "office-executor.token") ?? "";
+
+      // Browser elicitation turns approvals into links for the user.
+      lastServer = url === undefined ? undefined : { type: "remote", url: `${url}/mcp?elicitation_mode=browser`, oauth: false, headers: { Authorization: `Bearer ${token}` } };
+    } catch {
+      console.error("office plugin: cannot read the Executor connection files");
+    }
+
+    if (lastServer) editor.set("office-executor", lastServer);
   });
 
   return () => {
@@ -197,4 +214,4 @@ async function register(ctx: Context) {
 export default {
   id: "office",
   setup: register,
-};
+} satisfies Plugin.Plugin;

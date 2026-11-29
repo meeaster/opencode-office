@@ -3,7 +3,7 @@ import { symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type browserPlugin from "../plugin/index.ts";
-import { settle } from "../../../test/support/plugin-office.fixture.ts";
+import { mcpEditor, pluginContext, settle, skillEditor } from "../../../test/support/plugin-office.fixture.ts";
 
 type Plugin = typeof browserPlugin;
 
@@ -24,7 +24,7 @@ let mcpReloads = 0;
 let skillReloads = 0;
 const registration = { dispose: async () => {} };
 
-const close = await plugin.setup({
+const close = await plugin.setup(pluginContext({
   mcp: {
     async transform(callback) {
       mcp = callback;
@@ -41,12 +41,14 @@ const close = await plugin.setup({
     },
     async reload() { skillReloads++; },
   },
-});
+}));
 
 function registeredCommand(): string[] | undefined {
   let command: string[] | undefined;
 
-  mcp?.({ set(name, server) { if (name === "agent-browser") command = server.command; } });
+  mcp?.(mcpEditor((name, server) => {
+    if (name === "agent-browser" && server.type === "local") command = [...server.command];
+  }));
 
   return command;
 }
@@ -54,7 +56,7 @@ function registeredCommand(): string[] | undefined {
 function guidance(): string {
   let text = "";
 
-  skill?.({ add(item) { text = item.content; } });
+  skill?.(skillEditor(item => { text = item.content; }));
 
   return text;
 }

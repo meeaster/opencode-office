@@ -127,6 +127,15 @@ export function readAppliedSettings(officeRoot: string, packageName: string): Ap
   return settings;
 }
 
+/** The OpenCode mode last published in this package's `.office.json`. */
+export function readPackageMode(packageDir: string): "host" | "container" {
+  const path = join(packageDir, ".office.json");
+  const read: unknown = JSON.parse(readFileSync(path, "utf8"));
+
+  if (isObject(read) && (read.opencode === "host" || read.opencode === "container")) return read.opencode;
+  throw new Error(`${path} does not declare an OpenCode mode; run office sync`);
+}
+
 /**
  * The office a package belongs to: the nearest folder above the package folder's real location
  * that holds an office.yaml, which isn't read. Pass a plugin or script its own folder, never the
@@ -134,11 +143,19 @@ export function readAppliedSettings(officeRoot: string, packageName: string): Ap
  */
 export function officeRootOf(packageDir: string): string {
   const start = realpathSync(packageDir);
+  const office = officeRootAt(start);
 
-  for (let dir = start; ; dir = dirname(dir)) {
+  if (office === undefined) throw new Error(`no office.yaml above ${start}`);
+
+  return office;
+}
+
+/** The office containing a caller's location, retaining the path through any linked checkout. */
+export function officeRootAt(location: string): string | undefined {
+  for (let dir = resolve(location); ; dir = dirname(dir)) {
     if (existsSync(join(dir, "office.yaml"))) return dir;
 
-    if (dirname(dir) === dir) throw new Error(`no office.yaml above ${start}`);
+    if (dirname(dir) === dir) return undefined;
   }
 }
 

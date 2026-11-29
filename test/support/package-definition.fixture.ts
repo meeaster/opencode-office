@@ -5,7 +5,10 @@ import { afterAll, beforeAll, expect, setDefaultTimeout } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { Location } from "@opencode/plugin";
+import type { SessionHooks } from "@opencode/plugin/promise/session";
 import { fixtureExecutable } from "./compiled.fixture.ts";
+import { pluginContext } from "./plugin-office.fixture.ts";
 import { git } from "../../src/git.ts";
 import { definitionText, pinnedMise, sharedToolsLock, writePackage } from "./test-package.ts";
 import type officePlugin from "../../packages/office/plugin/index.ts";
@@ -84,43 +87,18 @@ export function definitionFixture({ second = true } = {}) {
 
   // Exercise the installed bundle through the same prompt hook that writes the session entry.
   async function prompt(dir: string, folder: string) {
-    const plugin: typeof officePlugin = (await import(join(dir, ".opencode/plugins/office/index.js"))).default;
-    const hooks: ((event: { sessionID: string }) => Promise<void>)[] = [];
-    const registration = { dispose: async () => {} };
-    let text = "";
+    const entries = await promptEntries(dir, folder);
 
-    const close = await plugin.setup({
-      location: { directory: folder },
-      session: {
-        async hook(_, handler) {
-          hooks.push(handler);
-
-          return registration;
-        },
-        instructions: { entry: { async put(entry) {
-          expect(entry.key).toBe("office");
-          text = entry.value;
-        } } },
-        compact: async () => ({}),
-      },
-      skill: { transform: async () => registration, list: async () => ({ data: [] }), reload: async () => {} },
-      mcp: { transform: async () => registration },
-      tool: { transform: async () => registration },
-    });
-
-    try {
-      for (const hook of hooks) await hook({ sessionID: "fixture" });
-
-      return text;
-    } finally {
-      close?.();
-    }
+    return entries.office ?? "";
   }
 
   /** Runs the office's installed OpenCode plugin bundle's prompt hooks for one session in `folder`, returning every entry it attaches. */
   async function promptEntries(dir: string, folder: string) {
     const plugin: typeof officePlugin = (await import(join(dir, ".opencode/plugins/office/index.js"))).default;
-    const hooks: ((event: { sessionID: string }) => Promise<void>)[] = [];
+
+    type Prompt = SessionHooks["prompt"];
+
+    const hooks: ((event: Prompt) => void | Promise<void>)[] = [];
     const registration = { dispose: async () => {} };
     const entries: Record<string, string> = {};
     const path = process.env.PATH;
@@ -128,24 +106,38 @@ export function definitionFixture({ second = true } = {}) {
     // The plugin asks the `office` on the server's PATH: here, the compiled one.
     process.env.PATH = `${bin}:${path}`;
 
-    const close = await plugin.setup({
-      location: { directory: folder },
+    // SAFETY: The fixture passes an absolute directory, the only location field the plugin uses.
+    const location = { directory: folder } as Location.Info;
+
+    const close = await plugin.setup(pluginContext({
+      location,
       session: {
-        async hook(_, handler) {
-          hooks.push(handler);
+        async hook(name, handler) {
+          expect(String(name)).toBe("prompt");
+          // SAFETY: Only prompt handlers are accepted by the assertion above.
+          hooks.push(handler as (event: Prompt) => void | Promise<void>);
 
           return registration;
         },
-        instructions: { entry: { async put(entry) { entries[entry.key] = entry.value; } } },
-        compact: async () => ({}),
+        instructions: { entry: {
+          async list() { return []; },
+          async put(entry) {
+            expect(entry.value).toEqual(expect.any(String));
+            entries[entry.key] = String(entry.value);
+          },
+          async remove() {},
+        } },
       },
-      skill: { transform: async () => registration, list: async () => ({ data: [] }), reload: async () => {} },
+      skill: { transform: async () => registration, list: async () => ({ data: [], location }), reload: async () => {} },
       mcp: { transform: async () => registration },
       tool: { transform: async () => registration },
-    });
+    }));
 
     try {
-      for (const hook of hooks) await hook({ sessionID: "fixture" });
+      // SAFETY: These prompt handlers only read the session ID.
+      const event = { sessionID: "fixture" } as Prompt;
+
+      for (const hook of hooks) await hook(event);
 
       return entries;
     } finally {

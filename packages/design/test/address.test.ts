@@ -3,11 +3,14 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Location } from "@opencode/plugin";
+import type { MCPEditor } from "@opencode/plugin/promise/mcp";
+import type { SkillEditor } from "@opencode/plugin/promise/skill";
 
 import { parse } from "yaml";
 
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
-import { officePlugin, settle } from "../../../test/support/plugin-office.fixture.ts";
+import { mcpEditor, officePlugin, pluginContext, settle, skillEditor } from "../../../test/support/plugin-office.fixture.ts";
 import { type AddressSettings, browserAddress } from "../executor-app/address.ts";
 import type designPlugin from "../plugin/index.ts";
 
@@ -45,10 +48,10 @@ async function pluginAddress(settings: AddressSettings, office: string): Promise
   const plugin = await officePlugin<Plugin>("design", office, { design: settings });
   let content = "";
 
-  const close = await plugin.setup({
-    skill: { transform: async (add: (editor: { add(skill: { content: string }): void }) => void) => (add({ add: (skill) => (content = skill.content) }), { dispose: async () => {} }), reload: async () => {} },
+  const close = await plugin.setup(pluginContext({
+    skill: { transform: async (add) => (add(skillEditor(skill => (content = skill.content))), { dispose: async () => {} }), reload: async () => {} },
     mcp: { transform: async () => ({ dispose: async () => {} }), reload: async () => {} },
-  });
+  }));
 
   close();
 
@@ -70,23 +73,23 @@ test("the doop service answers to doop.localhost on the compose network", () => 
 test("before its settings are applied the plugin registers neither skill nor server, and does once a sync applies them", async () => {
   const office = join(scratch, "unapplied");
   const plugin = await officePlugin<Plugin>("design", office, { other: {} });
-  let skill: ((editor: { add(skill: { content: string }): void }) => void) | undefined;
-  let mcp: ((editor: { set(name: string, server: { type: "remote"; url: string }): void }) => void) | undefined;
+  let skill: ((editor: SkillEditor) => void) | undefined;
+  let mcp: ((editor: MCPEditor) => void) | undefined;
   let reloads = 0;
 
   mkdirSync(join(office, ".opencode/doop"), { recursive: true });
   writeFileSync(join(office, ".opencode/doop/agent-key"), "key\n");
 
-  const close = await plugin.setup({
-    skill: { transform: async (callback: typeof skill) => ((skill = callback), { dispose: async () => {} }), reload: async () => void reloads++ },
-    mcp: { transform: async (callback: typeof mcp) => ((mcp = callback), { dispose: async () => {} }), reload: async () => {} },
-  });
+  const close = await plugin.setup(pluginContext({
+    skill: { transform: async (callback) => ((skill = callback), { dispose: async () => {} }), reload: async () => void reloads++ },
+    mcp: { transform: async (callback) => ((mcp = callback), { dispose: async () => {} }), reload: async () => {} },
+  }));
 
   const registered = () => {
     const names: string[] = [];
 
-    skill?.({ add: () => names.push("skill") });
-    mcp?.({ set: (name) => names.push(name) });
+    skill?.(skillEditor(() => names.push("skill")));
+    mcp?.(mcpEditor(name => names.push(name)));
 
     return names;
   };
@@ -104,7 +107,6 @@ test("before its settings are applied the plugin registers neither skill nor ser
 test("the outer plugin ignores the nested office's key and uses its own", async () => {
   const outer = join(scratch, "outer");
   const nested = join(outer, "nested");
-  const location = { directory: nested };
   const plugin = await officePlugin<Plugin>("design", outer, { design: { port: 41441, url: "", executor_app: false, oauth: false } });
   const registration = { dispose: async () => {} };
 
@@ -117,18 +119,21 @@ test("the outer plugin ignores the nested office's key and uses its own", async 
   writeFileSync(join(nested, ".opencode/doop/agent-key"), "nested-fixture\n");
   mkdirSync(join(outer, ".opencode/doop"));
 
-  const context = {
-    location,
+  const context = pluginContext({
+    // SAFETY: The nested office's fixture directory is absolute.
+    location: { directory: nested as Location.Info["directory"] },
     skill: { transform: async () => registration, reload: async () => {} },
     mcp: { transform: async (callback: Transform) => ((transform = callback), registration), reload: async () => {} },
-  };
+  });
 
   const close = await plugin.setup(context);
 
   const credentials = () => {
     const found: string[] = [];
 
-    transform?.({ set(name, server) { if (name === "doop") found.push(server.headers.Authorization); } });
+    transform?.(mcpEditor((name, server) => {
+      if (name === "doop" && server.type === "remote" && server.headers?.Authorization) found.push(server.headers.Authorization);
+    }));
 
     return found;
   };
