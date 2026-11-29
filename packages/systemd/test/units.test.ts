@@ -4,13 +4,16 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { Effect } from "effect";
+import type { AddContext as EffectAddContext } from "@office/sdk";
 import type { AddContext, Entries } from "@office/sdk/legacy";
 
 import { type Office, loadOffice } from "../../../src/office.ts";
 import { parseEntries, problemLines, readEntries, type SetUp } from "../../../src/gather.ts";
-import { registryProviders } from "../../../test/support/registries.fixture.ts";
+import { registryProblem, registryProviders } from "../../../test/support/registries.fixture.ts";
 import { unitDir } from "../../../src/features/systemd/systemd.ts";
 import { fakeManager } from "../../../test/support/user-units.fixture.ts";
+import { run } from "../../../test/support/effect.ts";
 import type { UnitManager, UnitState } from "../../../src/features/systemd/user-units.ts";
 import { precheckUnits, readReceipts, reconcileUnits, removeUnits, type UnitInputs, type UnitPackage, unitStatus } from "../../../src/features/systemd/units.ts";
 import { systemd, type UnitFacts, type UserUnitOptions } from "../handles.ts";
@@ -350,11 +353,30 @@ test("declarations office can't use are named", () => {
     const declared = inputs(root, { demo: [{ id: "bridge", file: "units/bridge.service", restartWhenChanged: greeter }] });
 
     expect(() => precheckUnits(office, declared, { manager: fake.manager })).toThrow("restarts with tool npm:greeter, which the package doesn't require or provide");
-    expect(() => inputs(root, { demo: [{ id: "Bad", file: "x.service" }] })).toThrow("package demo: systemd.user-units Bad: id must match pattern");
-    expect(() => inputs(root, { demo: [{ id: "up", file: "../x.service" }] })).toThrow("package demo: systemd.user-units up: file must match pattern");
+    expect(() => inputs(root, { demo: [{ id: "Bad", file: "x.service" }] })).toThrow("package demo: systemd.user-units Bad: id: Expected a string matching the RegExp");
+    expect(() => inputs(root, { demo: [{ id: "up", file: "../x.service" }] })).toThrow("package demo: systemd.user-units up: file: Expected a string matching the RegExp");
+    // Plain JavaScript, as a package can write it: no type stops these.
+    expect(registryProblem(systemd.userUnits, { id: "both", file: "x.service", render: () => "", files: [], tools: [] })).toBe("package demo: systemd.user-units both: file or render: give exactly one");
+    expect(registryProblem(systemd.userUnits, { id: "text", render: "[Unit]", files: [], tools: [] })).toBe("package demo: systemd.user-units text: render: must be a function");
+    expect(registryProblem(systemd.userUnits, { id: "probe", file: "x.service", ready: true, files: [], tools: [] })).toBe("package demo: systemd.user-units probe: ready: must be a function");
   } finally {
     done();
   }
+});
+
+test("add normalizes restartWhenChanged: a legacy package's unit is recorded at once, an Effect package's when its Effect runs", async () => {
+  const added: unknown[] = [];
+  const legacy: AddContext = { add: (_handle, value) => void added.push(value) };
+  const current: EffectAddContext = { add: (_handle, value) => Effect.sync(() => void added.push(value)) };
+
+  systemd.userUnits.add(legacy, { id: "plain", file: "units/plain.service", restartWhenChanged: [greeter, "start.sh"] });
+  expect(added).toEqual([{ id: "plain", file: "units/plain.service", tools: [{ name: greeter.name, bin: ["greeter"], minimum: "1.0.0" }], files: ["start.sh"] }]);
+
+  const adding = systemd.userUnits.add(current, { id: "rendered", render: () => "[Unit]\n" });
+
+  expect(added).toHaveLength(1);
+  await run(adding);
+  expect(added[1]).toEqual({ id: "rendered", render: expect.any(Function), tools: [], files: [] });
 });
 
 test("units go when no package wants them and on down", async () => {

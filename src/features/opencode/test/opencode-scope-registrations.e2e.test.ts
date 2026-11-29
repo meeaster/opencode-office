@@ -48,7 +48,7 @@ test("explicit registrations: one owned link and an isolated panel; nothing by f
   expect(setups()).toBe(before + 1);
 
   // A second server directory or an escaping panel fails the gathering: nothing is published or applied.
-  for (const [mode, message] of [["duplicate", "opencode.plugins server directory added twice by package common"], ["escape", "opencode.panels desktop panel: file must match pattern"]]) {
+  for (const [mode, message] of [["duplicate", "opencode.plugins server directory added twice by package common"], ["escape", "opencode.panels desktop panel: file: Expected a string matching the RegExp"]]) {
     change(mode);
     expect(await f.run(sync, 1)).toContain(message);
     expect(readlinkSync(link)).toBe("../../packages/common/extensions/server");

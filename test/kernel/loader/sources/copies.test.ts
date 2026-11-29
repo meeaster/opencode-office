@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { loadOffice } from "../../../../src/office.ts";
 import { installedPackages } from "../../../../src/loader/definitions/inventory.ts";
+import { loadEffect } from "../../../../src/loader/definitions/sdk.ts";
 import { requiredPackages, resolvePackages } from "../../../../src/loader/sources/selection.ts";
 import { syncLines as sync } from "../../../support/sync.fixture.ts";
 import { git } from "../../../../src/git.ts";
@@ -16,6 +17,9 @@ import { run } from "../../../support/effect.ts";
 import { definitionText, markingDefinition, pluginDefinition, settingsSchema, writePackage } from "../../../support/test-package.ts";
 
 let dir: string;
+
+// The office package's definition imports effect through @office/opencode; it reads only once effect is loaded, as gathering does.
+beforeAll(() => loadEffect());
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "office-packages-"));
