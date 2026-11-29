@@ -107,6 +107,27 @@ export function keysAre<Value>(key: Schema.ConstraintDecoder<string>) {
   );
 }
 
+/**
+ * A mapping whose keys decode by `key` and values by `value`; `message` is what a value that isn't
+ * a mapping reads. A bad key and a bad value are both reported, each at its entry, as valibot's
+ * record did; `keysAre` reports keys only once every value decodes.
+ */
+export function recordOf<V extends Schema.Decoder<unknown, never>>(key: Schema.ConstraintDecoder<string>, value: V, message: string) {
+  const entries = Schema.Record(Schema.String, Schema.Unknown)
+    .annotate({ message })
+    .check(
+      Schema.makeFilter((record, _ast, options) =>
+        Object.entries(record).flatMap(([entry, item]) => {
+          const at = (result: Result.Result<unknown, Schema.SchemaError>) => (Result.isFailure(result) ? [{ path: [entry], issue: result.failure.issue }] : []);
+
+          return [...at(Schema.decodeUnknownResult(key, options)(entry)), ...at(Schema.decodeUnknownResult(value, options)(item))];
+        }),
+      ),
+    );
+
+  return entries.pipe(Schema.decodeTo(Schema.Record(Schema.String, value)));
+}
+
 /** A mapping with `fields` that keeps the keys it doesn't declare, whatever the decode options. */
 export function looseStruct<const Fields extends Schema.Struct.Fields>(fields: Fields) {
   return Schema.StructWithRest(Schema.Struct(fields), [Schema.Record(Schema.String, Schema.Unknown)]);

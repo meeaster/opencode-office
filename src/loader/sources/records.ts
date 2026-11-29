@@ -1,10 +1,10 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
-import * as v from "valibot";
+import { Schema } from "effect";
 import { redactUrl } from "../../../sdk/redact-url.ts";
 import type { Office } from "../../office.ts";
 import { sha256 } from "../../lib/hash.ts";
-import { check, type Parsed } from "../../parse.ts";
+import { decode, openDecodeOptions, type Parsed } from "../../parse.ts";
 import { builtinFiles } from "../../tool.ts";
 
 /** Where a pulled-in package records where it came from and the hash of each of its files. */
@@ -21,17 +21,17 @@ export const officeFile = ".office.json";
 /** The office's own records in a package folder, left out of its file hashes. */
 export const records = [sourceFile, officeFile];
 
-const files = v.record(v.string(), v.string());
+const Files = Schema.Record(Schema.String, Schema.String);
 
 /** A copy from a repository: where it came from, and when it was copied. */
-const remoteRecord = v.object({ repo: v.string(), path: v.string(), ref: v.string(), commit: v.string(), files, copied: v.optional(v.string()) });
+const RemoteRecord = Schema.Struct({ repo: Schema.String, path: Schema.String, ref: Schema.String, commit: Schema.String, files: Files, copied: Schema.optionalKey(Schema.String) });
 
 /** A built-in copy: the `office` version and commit that wrote it. */
-const builtinRecord = v.object({ office: v.string(), commit: v.string(), files });
+const BuiltinRecord = Schema.Struct({ office: Schema.String, commit: Schema.String, files: Files });
 
-const recordSchema = v.union([remoteRecord, builtinRecord]);
+const PackageRecord = Schema.Union([RemoteRecord, BuiltinRecord]);
 
-export type PackageRecord = v.InferOutput<typeof recordSchema>;
+export type PackageRecord = typeof PackageRecord.Type;
 
 /** Every file under `dir` as a path relative to it, sorted. */
 function filesIn(dir: string): string[] {
@@ -45,7 +45,7 @@ function filesIn(dir: string): string[] {
 
 /** The SHA-256 of each package file, leaving out the office's own records. */
 export function fileHashes(dir: string): PackageRecord["files"] {
-  const hashes: PackageRecord["files"] = {};
+  const hashes: Record<string, string> = {};
 
   for (const file of filesIn(dir)) {
     if (!records.includes(file)) hashes[file] = sha256(readFileSync(join(dir, file)));
@@ -54,8 +54,8 @@ export function fileHashes(dir: string): PackageRecord["files"] {
   return hashes;
 }
 
-/** A JSON file checked against `schema`; a file that doesn't parse is an error too. */
-function readJson<Schema extends v.GenericSchema>(path: string, schema: Schema): Parsed<v.InferOutput<Schema>> {
+/** A JSON file checked against `schema`, keys it doesn't declare dropped; a file that doesn't parse is an error too. */
+function readJson<S extends Schema.ConstraintDecoder<unknown>>(path: string, schema: S): Parsed<S["Type"]> {
   let document;
 
   try {
@@ -64,7 +64,7 @@ function readJson<Schema extends v.GenericSchema>(path: string, schema: Schema):
     return { ok: false, errors: [error instanceof Error ? error.message : String(error)] };
   }
 
-  return check(v.safeParse(schema, document));
+  return decode(schema, document, openDecodeOptions);
 }
 
 /** The record of a pulled-in package, or undefined for a folder without a readable one. */
@@ -73,7 +73,7 @@ export function readRecord(dir: string): PackageRecord | undefined {
 
   if (!existsSync(path)) return undefined;
 
-  const result = readJson(path, recordSchema);
+  const result = readJson(path, PackageRecord);
 
   return result.ok ? result.value : undefined;
 }

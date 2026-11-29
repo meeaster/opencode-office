@@ -4,7 +4,6 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as v from "valibot";
 import { project } from "../../src/features/mise-integration/projection.ts";
 import { loadOffice } from "../../src/office.ts";
 import { installedDefinition, type InstalledPackage, type InstalledPackages } from "../../src/loader/definitions/inventory.ts";
@@ -46,10 +45,11 @@ test("aws-emulator: ports, a storage mode and no source reference", async () => 
   expect(item.settings).toEqual({ port: 4600, ui_port: 4501, storage: "persistent", source_reference: false });
   expect(read("aws-emulator", {}).settings).toEqual({ port: 4566, ui_port: 4500, storage: "memory", source_reference: true });
   // Turned off, it adds no reference; on by default, it adds Floci's.
-  const ids = async (pkg: InstalledPackage) => (await additions(pkg)).flatMap(row => row.id === "opencode.plugins" ? [] : [v.parse(v.object({ name: v.string() }), row.value).name]);
+  const added = async (pkg: InstalledPackage) => (await additions(pkg)).flatMap(row => row.id === "opencode.plugins" ? [] : [row.value]);
+  const named = (name: string) => expect.objectContaining({ name });
 
-  expect(await ids(item)).toEqual(["aws-cli"]);
-  expect(await ids(read("aws-emulator", {}))).toEqual(["aws-cli", "floci"]);
+  expect(await added(item)).toEqual([named("aws-cli")]);
+  expect(await added(read("aws-emulator", {}))).toEqual([named("aws-cli"), named("floci")]);
 });
 
 test("browser: tool profiles, Browse off and system Chrome on; its recipe's setting defaults to off", async () => {
