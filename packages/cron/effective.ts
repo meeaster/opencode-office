@@ -1,9 +1,10 @@
 // The jobs that apply to an office now, from the packages' declarations and the cron package's
 // settings. Every reader goes through `effectiveJobs`: sync and check, up and each command. Its
 // inputs are plain data.
-import { lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
+import { Effect, FileSystem } from "effect";
+import { PackageError } from "@office/sdk";
 import { type Given, type GivenSettings, type Job, jobProblem, nameProblem } from "./rules.ts";
 import { calendar, type ScheduleFields, scheduleFields, validSchedule } from "./schedule.ts";
 
@@ -99,15 +100,13 @@ function overrides(settings: GivenSettings, errors: string[]): Map<string, Overr
 }
 
 /** The file a script names under `folder`: a regular file, reached through no symlink below the folder. */
-function scriptFile(folder: string, script: string): string | undefined {
-  try {
-    const path = join(realpathSync(folder), script);
+const scriptFile = Effect.fnUntraced(function* (folder: string, script: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = join(yield* fs.realPath(folder), script);
+  const regular = (yield* fs.lstat(path)).type === "File" && (yield* fs.realPath(path)) === path;
 
-    if (lstatSync(path).isFile() && realpathSync(path) === path) return path;
-  } catch {
-    return undefined;
-  }
-}
+  return regular ? path : undefined;
+}, Effect.orElseSucceed(() => undefined));
 
 /** The unit name, without its suffix, of the host timer `host.timers` writes for the job: the cron package's timer `id`. */
 export function timerUnit(office: Pick<JobOffice, "name">, id: string): string {
@@ -134,9 +133,9 @@ function fieldsOf(expression: string): ScheduleFields | undefined {
  * script that is a regular file in its folder. An override names a package's job by id; one naming
  * no declared job, or one of the office's own, is an error. A schedule restricting both day fields
  * is refused, since a timer can't express cron's either-day rule, as is an id too long for a unit
- * name. Throws naming every problem.
+ * name. Fails naming every problem.
  */
-export function effectiveJobs(office: JobOffice, entries: readonly DeclaredJob[], settings: GivenSettings): EffectiveJob[] {
+export const effectiveJobs = Effect.fn("cron.effectiveJobs")(function* (office: JobOffice, entries: readonly DeclaredJob[], settings: GivenSettings) {
   const errors: string[] = [];
   const changes = overrides(settings, errors);
   const candidates = officeJobs(office, settings, errors);
@@ -164,7 +163,7 @@ export function effectiveJobs(office: JobOffice, entries: readonly DeclaredJob[]
   const applying: EffectiveJob[] = [];
 
   for (const job of candidates) {
-    const script = scriptFile(job.folder, job.script);
+    const script = yield* scriptFile(job.folder, job.script);
     const fields = fieldsOf(job.schedule);
 
     if (script === undefined) errors.push(`cron ${job.id}: ${job.script} must be an existing regular script inside ${job.owner === "office" ? "the office folder" : `package ${job.owner}'s folder`}, with no symlink`);
@@ -182,7 +181,7 @@ export function effectiveJobs(office: JobOffice, entries: readonly DeclaredJob[]
     }
   }
 
-  if (errors.length) throw new Error(errors.join("\n"));
+  if (errors.length) return yield* new PackageError({ message: errors.join("\n") });
 
   return applying;
-}
+});

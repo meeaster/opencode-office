@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 
+import { Effect, Schema } from "effect";
+
 import { effectiveJobs } from "../../../packages/cron/effective.ts";
 import { cron as cronRegistry } from "@office/cron";
 import cron from "../../../packages/cron/office.ts";
@@ -15,6 +17,7 @@ import { shellQuote } from "../../../src/features/tools/sfw.ts";
 import { recordRequiredFixtures } from "../../support/test-builtin-record.ts";
 import { agentUpdateJob } from "../../../src/commands/agent-cli-update.ts";
 import { toolPath } from "../../../src/tool.ts";
+import { run } from "../../support/effect.ts";
 
 let root: string;
 let server: ReturnType<typeof Bun.serve>;
@@ -178,7 +181,7 @@ async function cronJobs() {
   const gathered = await gatherPackages(office);
   const settings = gathered.packages.find(item => item.entry.name === "cron")?.settings ?? {};
 
-  return effectiveJobs(officeInfo(office), gathered.entries(cronRegistry.jobs), settings);
+  return run(effectiveJobs(officeInfo(office), gathered.entries(cronRegistry.jobs), settings));
 }
 
 function calls(): string[] {
@@ -273,11 +276,14 @@ test.skipIf(process.platform !== "linux")("with its job disabled, the scheduled 
   write("office.yaml", `${yaml}packages: [{name: cron, settings: {overrides: {${agentUpdateJob}: {enabled: false}}}}]\n`);
   const office = loadOffice(root);
   const gathered = await gatherPackages(office);
-  const settings = gathered.packages.find(item => item.entry.name === "cron")?.settings ?? {};
-  const run = cron.commands?.["cron run"]?.run;
+  const settings = Schema.decodeUnknownSync(cron.settings!)(gathered.packages.find(item => item.entry.name === "cron")?.settings ?? {});
+  const runJob = cron.commands?.["cron run"]?.run;
+  const refuse = () => Effect.die("not in this test");
 
   // What the job's timer runs: `office cron run <id>`, which reads the job's eligibility now.
-  expect(run?.({ office: officeInfo(office), entries: gathered.entries, settings, args: [agentUpdateJob], replaceSetting: () => { throw new Error("not in this test"); }, updateExcluded: () => { throw new Error("not in this test"); } })).rejects.toThrow(`cron ${agentUpdateJob}: not enabled for this office`);
+  const failure = await run(Effect.flip(runJob!({ office: officeInfo(office), entries: gathered.entries, settings, args: [agentUpdateJob], replaceSetting: refuse, updateExcluded: refuse })));
+
+  expect(failure.message).toStartWith(`cron ${agentUpdateJob}: not enabled for this office`);
   expect(calls()).toEqual([]);
 
   expect(await result()).toMatchObject({ code: 0, out: expect.stringContaining("already current at PID 2200") });

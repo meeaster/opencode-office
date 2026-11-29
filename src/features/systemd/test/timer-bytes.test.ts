@@ -4,7 +4,9 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, s
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { Entries } from "../../../../sdk/index.ts";
+import { Effect } from "effect";
+import type { Entries, Host } from "../../../../sdk/index.ts";
+import { run } from "../../../../test/support/effect.ts";
 import cron from "../../../../packages/cron/office.ts";
 import { officeInfo, packageHost } from "../../../lifecycle-inputs.ts";
 import { loadOffice } from "../../../office.ts";
@@ -73,7 +75,9 @@ test("a host cron job keeps the same units and Git identity across caller paths 
   const data = join(home, ".local/share/office");
   const packageBin = join(dir, "packages/demo/bin");
 
-  const install = () => cron.up?.({ office: officeInfo(office), entries, settings: { jobs: { digest: { schedule: "15 6 * * 1", script: "run.sh" } } }, host: packageHost(office, "cron"), updateExcluded: () => [] });
+  const { timers } = packageHost(office, "cron");
+  const host: Host = { timers: { set: wanted => Effect.sync(() => timers.set(wanted)), clear: () => Effect.sync(() => timers.clear()), status: () => Effect.sync(() => timers.status()) } };
+  const install = () => run(cron.up!({ office: officeInfo(office), entries, settings: { jobs: { digest: { schedule: "15 6 * * 1", script: "run.sh" } } }, host, updateExcluded: () => Effect.succeed([]) }));
 
   writeMachine({
     office: { name: office.name, dir: office.dir },

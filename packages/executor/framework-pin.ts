@@ -1,3 +1,5 @@
+import { Result } from "effect";
+
 // Locate the JSON value in the source so changing the pin keeps all other bytes.
 function propertyOffset(source: string, start: number, key: string): number | undefined {
   const tokens = /("(?:[^"\\]|\\.)*")(\s*:\s*)?|[[\]{}]/g;
@@ -20,9 +22,17 @@ function propertyOffset(source: string, start: number, key: string): number | un
   return undefined;
 }
 
-/** Edits only the string value at `dependencies.apps`; a correct pin keeps its original spelling. */
-export function withFramework(source: string, version: string, path: string) {
-  JSON.parse(source);
+/**
+ * Edits only the string value at `dependencies.apps`; a correct pin keeps its original spelling.
+ * Fails with the message for a source that isn't JSON or has no such string.
+ */
+export function withFramework(source: string, version: string, path: string): Result.Result<{ text: string; previous: string }, string> {
+  try {
+    JSON.parse(source);
+  } catch (error) {
+    return Result.fail(error instanceof Error ? error.message : String(error));
+  }
+
   const root = source.search(/\S/);
   const dependencies = source[root] === "{" ? propertyOffset(source, root, "dependencies") : undefined;
   const offset = dependencies !== undefined && source[dependencies] === "{" ? propertyOffset(source, dependencies, "apps") : undefined;
@@ -30,10 +40,10 @@ export function withFramework(source: string, version: string, path: string) {
   value.lastIndex = offset ?? 0;
   const token = offset === undefined ? null : value.exec(source);
 
-  if (token === null) throw new Error(`${path} must declare dependencies.apps as a version string`);
+  if (token === null) return Result.fail(`${path} must declare dependencies.apps as a version string`);
 
   const previous: string = JSON.parse(token[0]);
   const text = previous === version ? source : source.slice(0, token.index) + JSON.stringify(version) + source.slice(value.lastIndex);
 
-  return { text, previous };
+  return Result.succeed({ text, previous });
 }

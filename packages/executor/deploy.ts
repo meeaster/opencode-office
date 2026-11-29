@@ -3,13 +3,19 @@
 // `apps` framework Executor serves, and writes nothing (no manifest edit, catalog install, create,
 // deploy or link) unless every one passes. Then it links OpenCode accounts and asks for the
 // contributed apps' own accounts.
+//
+// The upload's bytes decide whether an app redeploys, so they stay exactly what earlier releases
+// sent: text is decoded keeping a byte-order mark, as Node's utf8 reading did (Effect's
+// `readFileString` drops it), base64 comes from `Buffer`, and a Git blob's ID from `node:crypto`,
+// since Effect's `Digest` is a service a package isn't given.
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 
-import type { ExecutorAccess } from "@office/sdk/legacy";
-import { catalogPlan, type ExecutorApp, frameworkVersion, installedApps, installMissing, organizationPath, unexpected } from "./catalog.ts";
+import { Config, Console, Effect, FileSystem, type PlatformError, Result, Schema, Stream } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { type ExecutorAccess, PackageError } from "@office/sdk";
+import { catalogPlan, ExecutorApp, frameworkVersion, installedApps, installMissing, organizationPath, requestAs, SourceFile, unexpected } from "./catalog.ts";
 import { withFramework } from "./framework-pin.ts";
 import { adoptionMarker, type AppFolder, readManifest } from "./inventory.ts";
 
@@ -44,15 +50,30 @@ export const settings = ${JSON.stringify(contributor.settings, null, 2)};
 `;
 }
 
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
+
+/** A file's text as UTF-8, a byte-order mark kept. */
+const readText = Effect.fnUntraced(function* (path: string) {
+  const fs = yield* FileSystem.FileSystem;
+
+  return utf8.decode(yield* fs.readFile(path));
+});
+
+/** `source` with `dependencies.apps` set to `version`, or the failure naming why it can't be. */
+const pinned = (source: string, version: string, path: string) => Result.match(withFramework(source, version, path), {
+  onSuccess: Effect.succeed,
+  onFailure: message => Effect.fail(new PackageError({ message })),
+});
+
 /**
  * The text deploy sends for a file of a folder, which differs from the disk for generated files and
  * for a manifest naming another `apps` version.
  */
-function deployedText(opencode: OpenCode, folder: AppFolder, path: string, version: string): string {
-  const disk = readFileSync(join(folder.dir, path), "utf8");
+const deployedText = Effect.fnUntraced(function* (opencode: OpenCode, folder: AppFolder, path: string, version: string) {
+  const disk = yield* readText(join(folder.dir, path));
 
   if (path === "package.json") {
-    const { text } = withFramework(disk, version, `${folder.where}/package.json`);
+    const { text } = yield* pinned(disk, version, `${folder.where}/package.json`);
 
     return folder.adopted ? disk : text;
   }
@@ -62,31 +83,31 @@ function deployedText(opencode: OpenCode, folder: AppFolder, path: string, versi
   if (folder.contributor !== undefined) return path === packageModulePath ? packageModule(folder.contributor) : disk;
 
   return path === "office.ts" ? officeModule(opencode) : disk;
-}
+});
 
 type UploadFile = { path: string; content: string; encoding?: "base64" };
 
-function sourceFiles(opencode: OpenCode, folder: AppFolder, version: string): UploadFile[] {
-  return readdirSync(folder.dir, { recursive: true, withFileTypes: true })
-    .flatMap((entry): UploadFile[] => {
-      const path = relative(folder.dir, join(entry.parentPath, entry.name));
+const sourceFiles = Effect.fnUntraced(function* (opencode: OpenCode, folder: AppFolder, version: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const files: UploadFile[] = [];
 
-      if (!entry.isFile() || path.split("/").some(part => part === "node_modules" || part === ".git") || path === adoptionMarker) return [];
+  for (const path of yield* fs.readDirectory(folder.dir, { recursive: true })) {
+    if (path.split("/").some(part => part === "node_modules" || part === ".git") || path === adoptionMarker) continue;
 
-      if (path.startsWith("ui/public/")) return [{ path, content: readFileSync(join(folder.dir, path), "base64"), encoding: "base64" }];
+    if ((yield* fs.lstat(join(folder.dir, path))).type !== "File") continue;
 
-      return [{ path, content: deployedText(opencode, folder, path, version) }];
-    });
-}
+    if (path.startsWith("ui/public/")) files.push({ path, content: Buffer.from(yield* fs.readFile(join(folder.dir, path))).toString("base64"), encoding: "base64" });
+    else files.push({ path, content: yield* deployedText(opencode, folder, path, version) });
+  }
 
-type RunningFile = { path: string; content?: string; encoding?: string; object?: string; size?: number };
+  return files;
+});
+
+const getRunning = requestAs(Schema.Struct({ files: Schema.Array(SourceFile) }));
 
 /** Compares the upload with the running files. Public assets can come back as Git blob IDs. */
-async function matchesActiveSource(executor: ExecutorAccess, appPath: string, version: string, files: UploadFile[]): Promise<boolean> {
-  const path = `${appPath}/source?version=${encodeURIComponent(version)}`;
-  const source = await executor.request<{ files?: RunningFile[] } | null>("GET", path);
-
-  if (typeof source !== "object" || source === null || !Array.isArray(source.files)) throw unexpected(path);
+const matchesActiveSource = Effect.fnUntraced(function* (executor: ExecutorAccess, appPath: string, version: string, files: readonly UploadFile[]) {
+  const source = yield* getRunning(executor, "GET", `${appPath}/source?version=${encodeURIComponent(version)}`);
   const running = new Map(source.files.map(file => [file.path, file]));
 
   return running.size === files.length && files.every(file => {
@@ -102,125 +123,156 @@ async function matchesActiveSource(executor: ExecutorAccess, appPath: string, ve
 
     return other.size === bytes.length && other.object === createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
   });
-}
+});
 
 /** The TypeScript the apps are checked with, as the template's apps are. */
 const typescriptVersion = "7.0.2";
 
 /** What deploy reports while it works and whether it shows the type-checker's output as it runs. */
-export type Reporting = { line(text: string): void; progress(text: string): void; verbose: boolean };
+export type Reporting = { line(text: string): Effect.Effect<void>; progress(text: string): Effect.Effect<void>; verbose: boolean };
 
 /**
  * Runs Bun: the process running this package, which is the office executable acting as Bun
  * (`BUN_BE_BUN`), or Bun itself from a checkout. Its output streams to standard error with
- * `--verbose`; otherwise it is kept and shown only when Bun fails. Throws unless Bun succeeds.
+ * `--verbose`; otherwise it is kept and shown only when Bun fails. Fails unless Bun succeeds.
  */
-async function bun(args: string[], cwd: string, reporting: Reporting): Promise<void> {
-  const child = Bun.spawn([process.execPath, ...args], { cwd, env: { ...process.env, BUN_BE_BUN: "1" }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+const bun = Effect.fnUntraced(function* (args: readonly string[], cwd: string, reporting: Reporting) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const kept: string[] = [];
+  const command = ChildProcess.make(process.execPath, args, { cwd, env: { BUN_BE_BUN: "1" }, extendEnv: true, detached: false, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
 
-  const emit = (line: string) => reporting.verbose ? console.error(line) : kept.push(line);
+  const status = yield* Effect.scoped(Effect.gen(function* () {
+    const child = yield* spawner.spawn(command);
+    const lines = (output: Stream.Stream<Uint8Array, PlatformError.PlatformError>) => output.pipe(Stream.decodeText(), Stream.splitLines);
 
-  const drain = async (stream: ReadableStream<Uint8Array>) => {
-    const decoder = new TextDecoder();
-    let rest = "";
+    yield* Stream.merge(lines(child.stdout), lines(child.stderr)).pipe(Stream.runForEach(line => reporting.verbose ? Console.error(line) : Effect.sync(() => kept.push(line))));
 
-    for await (const chunk of stream) {
-      const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+    return yield* child.exitCode;
+  }));
 
-      rest = lines.pop() ?? "";
-      lines.forEach(emit);
+  if (status === 0) return;
+
+  for (const line of kept.slice(-60)) yield* Console.error(line);
+
+  return yield* new PackageError({ message: `${["bun", ...args].join(" ")} exited with status ${status}` });
+});
+
+/** Where Office caches what it installs to type-check apps: `$XDG_CACHE_HOME/office`, by default under the home folder. */
+const cacheHome = Config.String("XDG_CACHE_HOME").pipe(
+  Config.orElse(() => Config.String("HOME").pipe(Config.withDefault(homedir()), Config.map(home => join(home, ".cache")))),
+  Config.map(cache => join(cache, "office")),
+);
+
+/** Copies a folder's tree, leaving out every node_modules folder; a link is copied as a link to the same absolute target, as `cp` does. */
+const copyTree: (from: string, to: string) => Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem> = Effect.fnUntraced(function* (from: string, to: string) {
+  const fs = yield* FileSystem.FileSystem;
+
+  for (const entry of yield* fs.readDirectoryEntries(from)) {
+    const source = join(from, entry.name);
+    const target = join(to, entry.name);
+
+    if (entry.name === "node_modules") continue;
+
+    if (entry.type === "Directory") {
+      yield* fs.makeDirectory(target);
+      yield* copyTree(source, target);
+    } else if (entry.type === "SymbolicLink") {
+      yield* fs.symlink(resolve(from, yield* fs.readLink(source)), target);
+    } else {
+      yield* fs.copyFile(source, target);
     }
-
-    if (rest !== "") emit(rest);
-  };
-
-  const [status] = await Promise.all([child.exited, drain(child.stdout), drain(child.stderr)]);
-
-  if (status !== 0) {
-    for (const line of kept.slice(-60)) console.error(line);
-
-    throw new Error(`${["bun", ...args].join(" ")} exited with status ${status}`);
   }
-}
+});
+
+/** A temporary copy of `folder` set up to type-check against the cache's packages, removed with its scope. */
+const checkingCopy = Effect.fnUntraced(function* (folder: AppFolder, cache: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const copy = yield* fs.makeTempDirectoryScoped({ prefix: "office-app-" });
+
+  yield* copyTree(folder.dir, copy);
+
+  // A contributed app is checked with the settings it will be deployed with.
+  if (folder.contributor !== undefined) yield* fs.writeFileString(join(copy, packageModulePath), packageModule(folder.contributor));
+
+  if (!folder.adopted) {
+    yield* fs.symlink(join(cache, "node_modules"), join(copy, "node_modules"));
+
+    return copy;
+  }
+
+  const modules = join(copy, "node_modules");
+
+  yield* fs.makeDirectory(modules);
+  yield* fs.symlink(join(cache, "node_modules/apps"), join(modules, "apps"));
+
+  for (const dep of Object.keys((yield* readManifest(folder.dir)).dependencies ?? {})) {
+    if (dep === "apps" || !/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(dep)) continue;
+    const path = join(folder.dir, "node_modules", dep);
+
+    if (!(yield* fs.exists(path))) continue;
+    yield* fs.makeDirectory(dirname(join(modules, dep)), { recursive: true });
+    yield* fs.symlink(path, join(modules, dep));
+  }
+
+  return copy;
+});
 
 /**
  * Type-checks each folder against `apps@version`, with the packages installed once per version under
- * ~/.cache/office/. Throws naming every folder that fails, after trying them all.
+ * ~/.cache/office/. Fails naming every folder that fails, after trying them all.
  */
-async function typecheck(opencode: OpenCode, folders: readonly AppFolder[], version: string, reporting: Reporting): Promise<void> {
-  const cache = join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "office", `apps-${version}`);
+const typecheck = Effect.fnUntraced(function* (folders: readonly AppFolder[], version: string, reporting: Reporting) {
+  const fs = yield* FileSystem.FileSystem;
+  const cache = join(yield* cacheHome, `apps-${version}`);
   const tsc = join(cache, "node_modules/typescript/bin/tsc");
   const failed: AppFolder[] = [];
 
-  if (!existsSync(tsc)) {
-    mkdirSync(cache, { recursive: true });
-    writeFileSync(join(cache, "package.json"), `${JSON.stringify({ private: true, dependencies: { apps: version, typescript: typescriptVersion } }, null, 2)}\n`);
-    reporting.progress(`installing apps@${version} and TypeScript to type-check the apps`);
-    await bun(["install", "--silent"], cache, reporting);
+  if (!(yield* fs.exists(tsc))) {
+    yield* fs.makeDirectory(cache, { recursive: true });
+    yield* fs.writeFileString(join(cache, "package.json"), `${JSON.stringify({ private: true, dependencies: { apps: version, typescript: typescriptVersion } }, null, 2)}\n`);
+    yield* reporting.progress(`installing apps@${version} and TypeScript to type-check the apps`);
+    yield* bun(["install", "--silent"], cache, reporting);
   }
 
   for (const folder of folders) {
-    const copy = mkdtempSync(join(tmpdir(), "office-app-"));
+    const passed = yield* Effect.scoped(Effect.gen(function* () {
+      const copy = yield* checkingCopy(folder, cache);
 
-    try {
-      cpSync(folder.dir, copy, { recursive: true, filter: (source) => !relative(folder.dir, source).split("/").includes("node_modules") });
+      yield* reporting.progress(`type-checking ${folder.where}`);
+      yield* bun([tsc, "--ignoreConfig", "--noEmit", "--strict", "--skipLibCheck", "--module", "nodenext", "--moduleResolution", "nodenext", "--target", "es2022", "index.ts"], copy, reporting);
+    })).pipe(Effect.as(true), Effect.orElseSucceed(() => false));
 
-      // A contributed app is checked with the settings it will be deployed with.
-      if (folder.contributor !== undefined) writeFileSync(join(copy, packageModulePath), packageModule(folder.contributor));
-
-      if (folder.adopted) {
-        const modules = join(copy, "node_modules");
-
-        mkdirSync(modules);
-        symlinkSync(join(cache, "node_modules/apps"), join(modules, "apps"));
-
-        for (const dep of Object.keys(readManifest(folder.dir).dependencies ?? {})) {
-          if (dep === "apps" || !/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(dep)) continue;
-          const path = join(folder.dir, "node_modules", dep);
-
-          if (!existsSync(path)) continue;
-          mkdirSync(dirname(join(modules, dep)), { recursive: true });
-          symlinkSync(path, join(modules, dep));
-        }
-      } else {
-        symlinkSync(join(cache, "node_modules"), join(copy, "node_modules"));
-      }
-
-      reporting.progress(`type-checking ${folder.where}`);
-      await bun([tsc, "--ignoreConfig", "--noEmit", "--strict", "--skipLibCheck", "--module", "nodenext", "--moduleResolution", "nodenext", "--target", "es2022", "index.ts"], copy, reporting);
-    } catch {
-      failed.push(folder);
-    } finally {
-      rmSync(copy, { recursive: true, force: true });
-    }
+    if (!passed) failed.push(folder);
   }
 
   if (failed.length === 0) return;
   const adopted = failed.some(folder => folder.adopted) ? "; install any extra dependencies in an adopted app's folder before deploying" : "";
 
-  throw new Error(`${failed.map(folder => folder.where).join(", ")} ${failed.length === 1 ? "doesn't" : "don't"} type-check against apps@${version}; nothing was deployed${adopted}`);
-}
+  return yield* new PackageError({ message: `${failed.map(folder => folder.where).join(", ")} ${failed.length === 1 ? "doesn't" : "don't"} type-check against apps@${version}; nothing was deployed${adopted}` });
+});
 
 /** Sets each office app's `apps` dependency to the version Executor serves, editing only that value. */
-function matchFramework(folders: readonly AppFolder[], version: string): string[] {
+const matchFramework = Effect.fnUntraced(function* (folders: readonly AppFolder[], version: string) {
+  const fs = yield* FileSystem.FileSystem;
   const lines: string[] = [];
 
   for (const folder of folders) {
     const path = join(folder.dir, "package.json");
-    const disk = readFileSync(path, "utf8");
-    const { text, previous } = withFramework(disk, version, `${folder.where}/package.json`);
+    const disk = yield* readText(path);
+    const { text, previous } = yield* pinned(disk, version, `${folder.where}/package.json`);
 
     if (text === disk) continue;
 
-    writeFileSync(path, text);
+    yield* fs.writeFileString(path, text);
     lines.push(`updated ${folder.where}/package.json: apps ${previous} → ${version}`);
   }
 
   return lines;
-}
+});
 
-type AccountLink = { requirement: string; account: { id: string; label: string; provider?: string } };
+const getLinks = requestAs(Schema.Array(Schema.Struct({ requirement: Schema.String, account: Schema.Struct({ provider: Schema.optionalKey(Schema.NullOr(Schema.String)) }) })));
+
+const startConnection = requestAs(Schema.Struct({ url: Schema.optionalKey(Schema.NullOr(Schema.String)) }));
 
 /**
  * For each contributed app with an account of its own (scope `app`, other than OpenCode's) that has
@@ -229,13 +281,13 @@ type AccountLink = { requirement: string; account: { id: string; label: string; 
  * left from before a settings change gave the requirement another provider doesn't count. The
  * request expires after thirty minutes; the next deploy asks again while nothing fits.
  */
-async function accountsToConnect(executor: ExecutorAccess, base: string, apps: readonly ExecutorApp[], folders: readonly AppFolder[]): Promise<string[]> {
+const accountsToConnect = Effect.fnUntraced(function* (executor: ExecutorAccess, base: string, apps: readonly ExecutorApp[], folders: readonly AppFolder[]) {
   const lines: string[] = [];
 
   for (const app of apps) {
     if (!folders.some((folder) => folder.slug === app.slug && folder.contributor !== undefined)) continue;
 
-    const links = await executor.request<AccountLink[]>("GET", `${base}/apps/${app.id}/accounts/app`);
+    const links = yield* getLinks(executor, "GET", `${base}/apps/${app.id}/accounts/app`);
 
     for (const [requirement, declared] of Object.entries(app.requirements?.accounts ?? {})) {
       if (requirement === "opencode" || declared.scope !== "app") continue;
@@ -244,7 +296,7 @@ async function accountsToConnect(executor: ExecutorAccess, base: string, apps: r
 
       if (linked.some((link) => link.account.provider === declared.provider)) continue;
 
-      const started = await executor.request<{ id: string; url?: string }>("POST", `${base}/apps/${app.id}/accounts/app/${requirement}/connections`, {});
+      const started = yield* startConnection(executor, "POST", `${base}/apps/${app.id}/accounts/app/${requirement}/connections`, {});
       const again = linked.length === 0 ? "" : " again: its settings changed how it connects";
 
       lines.push(`${app.slug}: connect its ${requirement} account${again}. Open ${started.url ?? `the ${app.slug} app in Executor's dashboard`} (the link expires in thirty minutes; office apps deploy makes a new one)`);
@@ -252,29 +304,33 @@ async function accountsToConnect(executor: ExecutorAccess, base: string, apps: r
   }
 
   return lines;
-}
+});
 
 /** What deploy and check start from: the organization path, the served `apps` version, the installed apps and the catalog plan. */
-async function served(executor: ExecutorAccess, folders: readonly AppFolder[], catalogApps: readonly string[]) {
-  const base = await organizationPath(executor);
-  const version = await frameworkVersion(executor, base);
-  const existing = await installedApps(executor, base);
+const served = Effect.fnUntraced(function* (executor: ExecutorAccess, folders: readonly AppFolder[], catalogApps: readonly string[]) {
+  const base = yield* organizationPath(executor);
+  const version = yield* frameworkVersion(executor, base);
+  const existing = yield* installedApps(executor, base);
 
-  return { base, version, existing, plan: await catalogPlan(executor, base, catalogApps, existing, folders) };
-}
+  return { base, version, existing, plan: yield* catalogPlan(executor, base, catalogApps, existing, folders) };
+});
+
+const createApp = requestAs(ExecutorApp);
+
+const deployApp = requestAs(Schema.Struct({ app: ExecutorApp }));
 
 /**
- * Deploys `folders` and installs the catalog apps `catalogApps` lists. Returns the summary;
+ * Deploys `folders` and installs the catalog apps `catalogApps` lists. Succeeds with the summary;
  * `reporting.line` gets what it did, as it does it.
  */
-export async function deploy(executor: ExecutorAccess, folders: readonly AppFolder[], catalogApps: readonly string[], reporting: Reporting): Promise<string> {
-  reporting.progress("connecting to Executor");
-  const { base, version, existing, plan } = await served(executor, folders, catalogApps);
+export const deploy = Effect.fn("executor.deploy")(function* (executor: ExecutorAccess, folders: readonly AppFolder[], catalogApps: readonly string[], reporting: Reporting) {
+  yield* reporting.progress("connecting to Executor");
+  const { base, version, existing, plan } = yield* served(executor, folders, catalogApps);
   const authored = folders.filter(folder => !folder.adopted);
 
   for (const folder of authored) {
     if (existing.find(app => app.slug === folder.slug)?.copiedFrom?.name?.startsWith("@executor.sh/")) {
-      throw new Error(`${folder.slug}: local app would overwrite an installed catalog app; adopt it or rename the local folder`);
+      return yield* new PackageError({ message: `${folder.slug}: local app would overwrite an installed catalog app; adopt it or rename the local folder` });
     }
   }
 
@@ -282,22 +338,22 @@ export async function deploy(executor: ExecutorAccess, folders: readonly AppFold
   const compared: { folder: AppFolder; files: UploadFile[]; app: ExecutorApp | undefined; changed: boolean }[] = [];
 
   for (const folder of folders) {
-    const files = sourceFiles(executor.opencode, folder, version);
+    const files = yield* sourceFiles(executor.opencode, folder, version);
     const app = existing.find((entry) => entry.slug === folder.slug);
 
-    reporting.progress(`checking ${folder.where}`);
-    const same = app?.activeVersion ? await matchesActiveSource(executor, `${base}/apps/${app.id}`, app.activeVersion, files) : false;
+    yield* reporting.progress(`checking ${folder.where}`);
+    const same = app?.activeVersion ? yield* matchesActiveSource(executor, `${base}/apps/${app.id}`, app.activeVersion, files) : false;
 
     compared.push({ folder, files, app, changed: !same });
   }
 
   const changed = compared.flatMap(item => item.changed ? [item.folder] : []);
 
-  if (changed.length) await typecheck(executor.opencode, changed, version, reporting);
+  if (changed.length) yield* typecheck(changed, version, reporting);
 
-  for (const line of matchFramework(authored.filter(folder => folder.contributor === undefined), version)) reporting.line(line);
+  for (const line of yield* matchFramework(authored.filter(folder => folder.contributor === undefined), version)) yield* reporting.line(line);
 
-  for (const line of await installMissing(executor, base, plan, existing)) reporting.line(line);
+  for (const line of yield* installMissing(executor, base, plan, existing)) yield* reporting.line(line);
   const active: ExecutorApp[] = [];
   let deployed = 0;
 
@@ -310,68 +366,77 @@ export async function deploy(executor: ExecutorAccess, folders: readonly AppFold
       app = existing.find(entry => entry.slug === folder.slug);
 
       if (app === undefined) {
-        app = await executor.request<ExecutorApp>("POST", `${base}/apps`, { name: folder.slug, files });
-        reporting.line(`created ${app.slug} (${app.id})`);
+        app = yield* createApp(executor, "POST", `${base}/apps`, { name: folder.slug, files });
+        yield* reporting.line(`created ${app.slug} (${app.id})`);
       }
 
       // Installing or creating can already make the upload the active version.
-      differs = !(app.activeVersion && await matchesActiveSource(executor, `${base}/apps/${app.id}`, app.activeVersion, files));
+      differs = !(app.activeVersion && (yield* matchesActiveSource(executor, `${base}/apps/${app.id}`, app.activeVersion, files)));
     }
 
     if (!differs) {
-      reporting.line(`unchanged ${folder.where} → ${app.slug} (${app.id}) version ${app.activeVersion}`);
+      yield* reporting.line(`unchanged ${folder.where} → ${app.slug} (${app.id}) version ${app.activeVersion}`);
     } else {
-      reporting.progress(`deploying ${folder.where}`);
-      const result = await executor.request<{ app: ExecutorApp }>("POST", `${base}/apps/${app.id}/deploy`, { files });
-
-      app = result.app;
-      reporting.line(`deployed ${folder.where} → ${app.slug} (${app.id}) version ${app.activeVersion}`);
+      yield* reporting.progress(`deploying ${folder.where}`);
+      app = (yield* deployApp(executor, "POST", `${base}/apps/${app.id}/deploy`, { files })).app;
+      yield* reporting.line(`deployed ${folder.where} → ${app.slug} (${app.id}) version ${app.activeVersion}`);
       deployed++;
     }
 
     if (!folder.adopted) active.push(app);
   }
 
-  reporting.progress("checking account links");
+  yield* reporting.progress("checking account links");
 
   for (const app of active) {
     if (app.requirements?.accounts?.opencode?.scope !== "app") continue;
-    const link = await executor.linkOpenCode(app.slug);
+    const link = yield* executor.linkOpenCode(app.slug);
 
-    if (link.outcome === "connected") reporting.line(`connected the OpenCode account ${link.account} to ${app.slug}`);
-    else if (link.outcome === "linked") reporting.line(`linked the OpenCode account ${link.account} to ${app.slug}`);
+    if (link.outcome === "connected") yield* reporting.line(`connected the OpenCode account ${link.account} to ${app.slug}`);
+    else if (link.outcome === "linked") yield* reporting.line(`linked the OpenCode account ${link.account} to ${app.slug}`);
   }
 
-  for (const line of await accountsToConnect(executor, base, active, folders)) reporting.line(line);
+  for (const line of yield* accountsToConnect(executor, base, active, folders)) yield* reporting.line(line);
 
   return folders.length ? `${deployed} deployed, ${folders.length - deployed} unchanged` : "no local apps to deploy";
-}
+});
+
+const DeployedManifest = Schema.fromJsonString(Schema.Struct({ dependencies: Schema.optionalKey(Schema.Struct({ apps: Schema.optionalKey(Schema.String) })) }));
+
+const getSource = requestAs(Schema.Struct({ files: Schema.Array(SourceFile) }));
 
 /**
  * What `office check` reports, with nothing written: a listed catalog app that isn't installed, an
  * office app whose package.json names another `apps` version than Executor serves, and an authored
  * app that isn't deployed or whose deployed source names another version.
  */
-export async function frameworkProblems(executor: ExecutorAccess, folders: readonly AppFolder[], catalogApps: readonly string[]): Promise<{ version: string; problems: string[] }> {
-  const { base, version, existing, plan } = await served(executor, folders, catalogApps);
+export const frameworkProblems = Effect.fn("executor.frameworkProblems")(function* (executor: ExecutorAccess, folders: readonly AppFolder[], catalogApps: readonly string[]) {
+  const { base, version, existing, plan } = yield* served(executor, folders, catalogApps);
   const authored = folders.filter(folder => !folder.adopted);
   const deployed: { slug: string; apps: string | undefined }[] = [];
 
   for (const app of existing.filter(entry => authored.some(folder => folder.slug === entry.slug))) {
-    const source = await executor.request<{ files: { path: string; content?: string }[] }>("GET", `${base}/apps/${app.id}/source`);
-    const manifest = source.files.find((file) => file.path === "package.json")?.content;
+    const path = `${base}/apps/${app.id}/source`;
+    const manifest = (yield* getSource(executor, "GET", path)).files.find((file) => file.path === "package.json")?.content;
+    const apps = typeof manifest === "string" ? (yield* Schema.decodeUnknownEffect(DeployedManifest)(manifest).pipe(Effect.mapError(() => unexpected(path)))).dependencies?.apps : undefined;
 
-    deployed.push({ slug: app.slug, apps: manifest === undefined ? undefined : JSON.parse(manifest).dependencies?.apps });
+    deployed.push({ slug: app.slug, apps });
+  }
+
+  const pinnedElsewhere: string[] = [];
+
+  // A package's own folder is read-only: deploy sends its manifest with the served version.
+  for (const folder of authored) {
+    if (folder.contributor === undefined && (yield* readManifest(folder.dir)).dependencies?.apps !== version) pinnedElsewhere.push(`${folder.where} names another apps version`);
   }
 
   return {
     version,
     problems: [
       ...plan.filter(item => !item.existing).map(item => `catalog app ${item.id} is missing`),
-      // A package's own folder is read-only: deploy sends its manifest with the served version.
-      ...authored.filter(folder => folder.contributor === undefined && readManifest(folder.dir).dependencies?.apps !== version).map(folder => `${folder.where} names another apps version`),
+      ...pinnedElsewhere,
       ...deployed.filter(app => app.apps !== version).map(app => `${app.slug} is deployed with apps@${app.apps ?? "?"}`),
       ...authored.filter(folder => !deployed.some(app => app.slug === folder.slug)).map(folder => `${folder.slug} isn't deployed`),
     ],
   };
-}
+});
