@@ -168,7 +168,7 @@ for (const launcher of ["compiled", "source"] as const) {
 
     expect({ status: unknown.status, stdout: unknown.stdout }).toEqual({ status: 2, stdout: "" });
     expect(unknown.stderr).toStartWith(noise);
-    expect(unknown.stderr).toContain("Unknown command or options: probe nope");
+    expect(unknown.stderr).toContain('office: Unknown subcommand "probe nope" for "office"');
     expect(f.setups()).toBe(++count);
 
     const help = f.streams(launcher, ["--help"], missing);

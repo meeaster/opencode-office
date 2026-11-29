@@ -6,12 +6,15 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { Schema } from "effect";
+import { Console, Effect, Schema } from "effect";
+import { Command, Flag } from "effect/cli";
 
 import { type Office, OfficeError } from "../office.ts";
 import { requestOpenCode } from "../features/opencode/opencode-request.ts";
 import { decode, openDecodeOptions, type Parsed } from "../parse.ts";
 import { looseStruct } from "../schema.ts";
+import { plainPromise } from "../lib/plain.ts";
+import { commandOffice, exitStatus, inReader, OfficeFlag } from "./invocation.ts";
 
 /** Every probe session's title. A run first deletes sessions with exactly this title, left by a crashed run. */
 export const probeTitle = "office context probe";
@@ -243,3 +246,27 @@ export async function contextReport(office: Office, folder: string, models: stri
 
   return { text: lines.join("\n"), failed };
 }
+
+export const contextCommand = Command.make(
+  "context",
+  {
+    models: Flag.String("model").pipe(
+      Flag.withMetavar("provider/model#variant"),
+      Flag.withSchema(ModelReference),
+      Flag.withDescription("a model to measure with; repeat it to compare models"),
+      Flag.atLeast(1),
+    ),
+  },
+  ({ models }) => inReader(Effect.gen(function* () {
+    const office = yield* commandOffice;
+    const report = yield* plainPromise(() => contextReport(office, process.cwd(), [...models]));
+
+    yield* Console.log(report.text);
+
+    if (report.failed) yield* exitStatus(1);
+  })),
+).pipe(
+  Command.withDescription("measure the tokens the office adds to the first request of a session in the current folder, against an empty folder, on the running OpenCode server. Repeat --model to compare models"),
+  Command.withShortDescription("measure the tokens the office adds to the first request of a session in the current folder"),
+  Command.withGlobalFlags([OfficeFlag]),
+);

@@ -10,7 +10,12 @@ import { createHash } from "node:crypto";
 import { accessSync, constants, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
+import { Effect, Option } from "effect";
+import { CliError, Command, Flag } from "effect/cli";
+
 import { fetchBytes } from "../lib/download.ts";
+import { plainPromise } from "../lib/plain.ts";
+import { Age, Version } from "../schema.ts";
 import { OfficeError } from "../office.ts";
 import { ageMs, type Release, releaseByTag, releases } from "../features/tools/releases.ts";
 import { type Build, build, toolPath, toolRepository, version } from "../tool.ts";
@@ -250,3 +255,19 @@ export async function update({ check, age, version: wanted }: UpdateOptions): Pr
   await replaceExecutable(executable, download);
   console.log(`installed office ${download.tag} at ${executable}\n\n${nextSteps}`);
 }
+
+// `office update`'s --version names a release; the global --version prints this one's.
+export const updateCommand = Command.make(
+  "update",
+  {
+    check: Flag.Boolean("check").pipe(Flag.withoutNegation, Flag.withDescription("only report the release it would install"), Flag.withDefault(false)),
+    age: Flag.String("minimum-release-age").pipe(Flag.withMetavar("age"), Flag.withSchema(Age), Flag.withDescription("how old a release must be, such as 36h, 1d or 2w (0d by default)"), Flag.optional),
+    release: Flag.String("version").pipe(Flag.withMetavar("release"), Flag.withSchema(Version), Flag.withDescription("install exactly this release, whatever its age"), Flag.optional),
+  },
+  ({ check, age, release }) => plainPromise(() => update({ check, age: Option.getOrElse(age, () => "0d"), version: Option.getOrUndefined(release) })),
+).pipe(
+  Command.validate(({ age, release }) =>
+    Option.isSome(age) && Option.isSome(release) ? Effect.fail(new CliError.ValidationError({ message: "--version installs that exact release, whatever its age, so it takes no --minimum-release-age" })) : Effect.void),
+  Command.withDescription("replace this office executable with the newest eligible release (minimum age: 0d by default), or exactly <release>; --check only reports. Offices pick it up with office sync and office up; it never changes office.yaml's tools"),
+  Command.withShortDescription("replace this office executable with the newest eligible release, or exactly one"),
+);

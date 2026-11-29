@@ -13,7 +13,8 @@
 // desired releases in office.lock are bumped as `office bump` bumps them, installing nothing.
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
+import { Command, Flag } from "effect/cli";
 
 import { git } from "../git.ts";
 import { entryPattern, toolPins } from "../features/mise-integration/mise-toml.ts";
@@ -35,6 +36,9 @@ import { type GatheredPackage, gatherPackages, problemLines } from "../gather.ts
 import { admitTools, heldKeys } from "../features/tools/admission.ts";
 import { attestation, firewalledMise, spawnRun } from "../features/tools/host.ts";
 import { selectTools } from "../features/tools/selection.ts";
+import { plainPromise } from "../lib/plain.ts";
+import { up } from "./compose.ts";
+import { commandOffice, inReader, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
 /**
  * How old a release must be before the job takes it: a runtime's own age under `tools`, else the
@@ -465,3 +469,30 @@ export async function upgradeTools(office: Office, stage: Stage, { commit }: { c
 
   stage.done(`${report.length} ${report.length === 1 ? "pin" : "pins"} updated${commit ? " and committed" : "; changes left uncommitted"}`);
 }
+
+export const upgradeToolsCommand = Command.make(
+  "upgrade-tools",
+  {
+    commit: Flag.Boolean("commit").pipe(Flag.withoutNegation, Flag.withDescription("commit the changes"), Flag.withDefault(false)),
+    apply: Flag.Boolean("apply").pipe(Flag.withoutNegation, Flag.withDescription("run up --upgrade afterwards, even when the pins were already current"), Flag.withDefault(false)),
+  },
+  ({ commit, apply }) => inReader(Effect.gen(function* () {
+    const office = yield* commandOffice;
+
+    yield* withReporter("upgrade-tools", office, reporter => Effect.gen(function* () {
+      yield* plainPromise(() => upgradeTools(office, reporter.stage("Tool pins", { key: "tools" }), { commit }));
+
+      if (apply) {
+        const stage = reporter.stage("Services", { key: "services" });
+        const updated = yield* commandOffice;
+
+        stage.done(yield* plainPromise(() => up(updated, { upgrade: true })));
+      }
+
+      reporter.finish([]);
+    }), { verbose: yield* VerboseFlag });
+  })),
+).pipe(
+  Command.withDescription("bump exact pins in mise.toml files, machine.toml and office.yaml's tools to releases at least minimum_release_age old (or a runtime's own)"),
+  Command.withGlobalFlags([OfficeFlag, VerboseFlag]),
+);

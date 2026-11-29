@@ -1,11 +1,16 @@
+import { Effect } from "effect";
+import { Command } from "effect/cli";
+
 import { machineReport } from "../../features/machine/owned-files.ts";
 import { machineReconciliation } from "../../features/machine/plan.ts";
 import { matchesServerUnit, requireServerConsent } from "../../features/opencode/server-units.ts";
 import { planServer, serverReport } from "../../features/opencode/host-server.ts";
 import { unitStatus } from "../../features/systemd/units.ts";
 import { type Gathered, gatherPackages } from "../../gather.ts";
-import type { Office } from "../../office.ts";
-import type { Stage } from "../../report/index.ts";
+import { plainPromise } from "../../lib/plain.ts";
+import { type Office, OfficeError } from "../../office.ts";
+import { onTerminal, type Reporter, type Stage } from "../../report/index.ts";
+import { commandOffice, exitStatus, inReader, OfficeFlag, VerboseFlag, withReporter } from "../invocation.ts";
 import { context, type Report } from "./context.ts";
 import { firewallChecks, officeToolChecks, shellCheck, toolsNotes } from "./host.ts";
 import { drift, packageChecks, panelChecks, withdrawnClones } from "./packages.ts";
@@ -94,3 +99,32 @@ export async function check(office: Office, stage?: Stage, verbose = false, gath
 
   return failed === 0;
 }
+
+/** The health check as a reporter's stage, failing the command when it finds problems. */
+export const checkStage = Effect.fnUntraced(function* (office: Office, reporter: Reporter, verbose: boolean, gathered?: Gathered) {
+  const stage = reporter.stage("Health check", { key: "check" });
+  const ok = yield* plainPromise(() => check(office, reporter.interactive ? stage : undefined, verbose, gathered));
+
+  if (!reporter.interactive) {
+    if (ok) stage.done("office check passed");
+    else stage.fail("office check found problems");
+  }
+
+  if (!ok) return yield* new OfficeError("Fix the reported checks and run office check again");
+});
+
+export const checkCommand = Command.make("check", {}, () => inReader(Effect.gen(function* () {
+  const office = yield* commandOffice;
+  const verbose = yield* VerboseFlag;
+
+  if (onTerminal()) {
+    yield* withReporter("check", office, reporter => Effect.gen(function* () {
+      yield* checkStage(office, reporter, verbose);
+      reporter.finish([]);
+    }), { verbose });
+  } else if (!(yield* plainPromise(() => check(office)))) yield* exitStatus(1);
+}))).pipe(
+  Command.withDescription("report drift from office.yaml and the tool, the running containers and opted-in managed OpenCode, the applied settings included; it writes nothing (office sync publishes them)"),
+  Command.withShortDescription("report drift from office.yaml and the tool, the running services and managed OpenCode; writes nothing"),
+  Command.withGlobalFlags([OfficeFlag, VerboseFlag]),
+);

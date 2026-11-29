@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
+import { Command, Flag } from "effect/cli";
 
 import { executorEnvFile, type Office, OfficeError, readEnvFile } from "../office.ts";
 import { openDecodeOptions } from "../parse.ts";
@@ -10,6 +11,8 @@ import { ownerRecord, parsed, saveOwner, source } from "../features/secrets/secr
 import { atomicWrite } from "../lib/atomic-write.ts";
 import { ports } from "../lib/ports.ts";
 import { currentReporter, progress, say } from "../report/index.ts";
+import { plain } from "../lib/plain.ts";
+import { commandOffice, inReader, OfficeFlag } from "./invocation.ts";
 
 export function executorUrl(): string {
   return `http://localhost:${ports().executor}`;
@@ -143,3 +146,19 @@ export function credentials(office: Office, passwordOnly: boolean): void {
   if (passwordOnly) process.stdout.write(owner.password);
   else console.log(`Executor URL: ${executorUrl()}\nEmail: ${owner.email}\nPassword: ${owner.password}\nStored credentials; not a live password verification.`);
 }
+
+const credentialsCommand = Command.make(
+  "credentials",
+  { passwordOnly: Flag.Boolean("password-only").pipe(Flag.withoutNegation, Flag.withDescription("write exactly the password's bytes, without a newline, for a clipboard pipe"), Flag.withDefault(false)) },
+  ({ passwordOnly }) => inReader(Effect.gen(function* () {
+    const office = yield* commandOffice;
+
+    yield* plain(() => credentials(office, passwordOnly));
+  })),
+).pipe(Command.withDescription("deliberately reveal the stored encrypted owner login, even offline"));
+
+export const executorCommand = Command.make("executor").pipe(
+  Command.withDescription("the office's Executor"),
+  Command.withSubcommands([credentialsCommand]),
+  Command.withGlobalFlags([OfficeFlag]),
+);

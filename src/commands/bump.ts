@@ -5,6 +5,10 @@ import { attestation, firewalledMise, spawnRun, type ToolsRun } from "../feature
 import { selectTools, type Run } from "../features/tools/selection.ts";
 import { gatherPackages, problemLines } from "../gather.ts";
 import { type Office, OfficeError } from "../office.ts";
+import { Console, Effect } from "effect";
+import { Command } from "effect/cli";
+import { plainPromise } from "../lib/plain.ts";
+import { commandOffice, exitStatus, inReader, OfficeFlag } from "./invocation.ts";
 
 /** The office's pinned mise behind its Socket Firewall; throws, asking mise nothing, when that can't run. */
 function protectedMise(office: Office): ToolsRun {
@@ -27,3 +31,16 @@ export async function bump(office: Office, { mise, run = spawnRun() }: { mise?: 
 
   return { ok: selection.ok, lines: [attestation(tools), ...selection.lines] };
 }
+
+export const bumpCommand = Command.make("bump", {}, () => inReader(Effect.gen(function* () {
+  const office = yield* commandOffice;
+  const result = yield* plainPromise(() => bump(office));
+
+  for (const line of result.lines) yield* Console.log(line);
+
+  if (!result.ok) yield* exitStatus(1);
+}))).pipe(
+  Command.withDescription("select a release of each mise tool the packages require, at least minimum_release_age old (or a package entry's own), and record it in office.lock; installs nothing. machine.toml's exact pins are held"),
+  Command.withShortDescription("select a release of each mise tool the packages require and record it in office.lock; installs nothing"),
+  Command.withGlobalFlags([OfficeFlag]),
+);

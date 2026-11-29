@@ -6,6 +6,8 @@
 // `office up` runs the versions it last applied (the state folder's applied.json) and says what
 // office.yaml has moved to since; `office up --upgrade` applies those, after backing up what the
 // upgrade migrates. Neither ever runs an older Executor than the office has run.
+import { Cause, Console, Effect, Exit } from "effect";
+import { Command, Flag } from "effect/cli";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -37,6 +39,9 @@ import { connection } from "../features/executor/executor.ts";
 import { precheckTools, reconcileTools } from "../features/tools/host.ts";
 import { runToolPostinstalls } from "../features/tools/postinstall.ts";
 import { ports } from "../lib/ports.ts";
+import { plain, plainPromise } from "../lib/plain.ts";
+import { runReader } from "../loader/installed/reader.ts";
+import { commandOffice, exitStatus, inReader, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
 /** The pins the containers run: the last applied, else what office.yaml asks for, else the tool's defaults. */
 export function runningPins(office: Office): Lock {
@@ -475,3 +480,63 @@ export function down(office: Office): void {
 
   removeExecutorFiles(office);
 }
+
+export const upCommand = Command.make(
+  "up",
+  { upgrade: Flag.Boolean("upgrade").pipe(Flag.withoutNegation, Flag.withDescription("apply office.yaml's newer versions; with managed host OpenCode, queue a restart or takeover"), Flag.withDefault(false)) },
+  ({ upgrade }) => inReader(Effect.gen(function* () {
+    const office = yield* commandOffice;
+
+    yield* withReporter("up", office, reporter => Effect.gen(function* () {
+      reporter.stage("Services", { key: "services" }).done(yield* plainPromise(() => up(office, { upgrade })));
+      reporter.finish([]);
+    }), { verbose: yield* VerboseFlag });
+  })),
+).pipe(
+  Command.withDescription("start this office's containers, at the versions it last applied. With managed host OpenCode, up starts it"),
+  Command.withGlobalFlags([OfficeFlag, VerboseFlag]),
+);
+
+function messageOf(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Runs each package's `down` in a shutdown reader bound to the published package set; returns
+ * whether every package took part. Neither a reader that can't start nor one that fails stops the
+ * caller, which runs the office's own shutdown next.
+ */
+const packageShutdown = Effect.fnUntraced(function* (office: Office) {
+  // Down skips discovery so a broken package set can't stop it; still never pin or import through a redirected folder.
+  const started = yield* Effect.exit(plainPromise(() => runReader(office.dir, ["--shutdown", office.dir])));
+
+  if (Exit.isFailure(started)) {
+    yield* Console.error(`office: the packages' shutdown couldn't start: ${messageOf(Cause.squash(started.cause))}`);
+
+    return false;
+  }
+
+  if (started.value === undefined) {
+    yield* Console.log("office: no package set is published, so no package took part in the shutdown");
+
+    return true;
+  }
+
+  return started.value === 0;
+});
+
+// Down's own shutdown can't depend on the package set: its reader is started on its own.
+export const downCommand = Command.make("down", {}, () => Effect.gen(function* () {
+  const office = yield* commandOffice;
+  const packaged = yield* packageShutdown(office);
+
+  yield* plain(() => down(office));
+
+  if (!packaged) {
+    yield* Console.error("office: the office's own shutdown completed, but not every package's (above)");
+    yield* exitStatus(1);
+  }
+})).pipe(
+  Command.withDescription("stop this office's containers; with managed host OpenCode, down stops it"),
+  Command.withGlobalFlags([OfficeFlag]),
+);

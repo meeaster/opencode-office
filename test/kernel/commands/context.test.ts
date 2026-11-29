@@ -202,11 +202,11 @@ test("context requires --model, rejects a folder argument and measures the worki
   const cwd = join(office.dir, "repos/notes");
   const command = [process.execPath, toolPath("src/cli.ts"), "--office", office.dir, "context"];
 
-  for (const args of [[], [office.dir, "--model", "provider/one"]]) {
+  for (const [args, message] of [[[], "Missing required flag: --model"], [[office.dir, "--model", "provider/one"], "Unexpected positional argument"], [["--model", "one"], "must be a model such as openai/gpt-6-luna#low"]] as const) {
     const invalid = Bun.spawnSync([...command, ...args], { cwd });
 
     expect(invalid.exitCode).toBe(1);
-    expect(invalid.stderr.toString()).toContain("usage: office context --model");
+    expect(invalid.stderr.toString()).toContain(message);
   }
 
   expect(requests).toHaveLength(0);

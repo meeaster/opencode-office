@@ -2,6 +2,10 @@
 // the desktop app's machine each time the build writes it, so the app reloads the panel within
 // seconds. Building is the package's own script (such as a `vite build --watch` in its gui/).
 import { changeText } from "../lib/change.ts";
+import { Effect } from "effect";
+import { Argument, Command } from "effect/cli";
+import { plainPromise } from "../lib/plain.ts";
+import { commandOffice, inReader, OfficeFlag } from "./invocation.ts";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, watch } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 
@@ -109,3 +113,15 @@ export async function guiDev(office: Office, name: string): Promise<void> {
     console.log(`watching ${relative(office.dir, bundle)}; build the panel with the package's own script. Ctrl-C stops.`);
   });
 }
+
+const devCommand = Command.make("dev", { name: Argument.String("package") }, ({ name }) => inReader(Effect.gen(function* () {
+  const office = yield* commandOffice;
+
+  yield* plainPromise(() => guiDev(office, name));
+}))).pipe(Command.withDescription("install a local package's panel on the desktop app's machine each time its build writes the bundle"));
+
+export const guiCommand = Command.make("gui").pipe(
+  Command.withDescription("package panels in the OpenCode desktop app"),
+  Command.withSubcommands([devCommand]),
+  Command.withGlobalFlags([OfficeFlag]),
+);

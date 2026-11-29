@@ -7,6 +7,10 @@ import { machineDir, opencodeBin } from "../features/machine/paths.ts";
 import { applyAgentServerVersion, inManagedServer, updatePeer } from "../features/opencode/host-server.ts";
 import { recordedAgentUpdate } from "../features/opencode/server-units.ts";
 import { type Office, OfficeError } from "../office.ts";
+import { Effect } from "effect";
+import { Command } from "effect/cli";
+import { plainPromise } from "../lib/plain.ts";
+import { commandOffice, exitStatus, inReader, OfficeFlag } from "./invocation.ts";
 import { managedAgentEnvironment } from "../schema.ts";
 import { behindSfwVariable } from "../features/tools/sfw.ts";
 import { compareVersions } from "../versions.ts";
@@ -177,3 +181,10 @@ export async function updateAgentClis(office: Office): Promise<number> {
     return failed ? 1 : 0;
   });
 }
+
+/** The managed server's agent CLI update job, which the job's unit runs; not for people, so not in help. */
+export const agentCliUpdateCommand = Command.make("host-agent-cli-update", {}, () => inReader(Effect.gen(function* () {
+  const office = yield* commandOffice;
+
+  yield* exitStatus(yield* plainPromise(() => updateAgentClis(office)));
+}))).pipe(Command.unlisted, Command.withGlobalFlags([OfficeFlag]));

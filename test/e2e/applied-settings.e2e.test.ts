@@ -137,7 +137,7 @@ test("office settings get reads one package's applied settings from --office alo
   };
 
   failed(get(root, "absent", "--office", dir), "has no settings for package absent");
-  failed(get(dir, "notes"), "usage: office settings get <package> --office <dir>");
+  failed(get(dir, "notes"), "Missing required flag: --office");
 
   // The established leading form, with a space or =, reads the same way, before any discovery.
   for (const leading of [["--office", dir], [`--office=${dir}`]]) {

@@ -63,7 +63,8 @@ test("compiled offline inventory distinguishes scoped declarations, links, clone
     expect((await f.run(["opencode", "inspect", ".opencode"])).match(/native config: \.opencode\/opencode\.jsonc/g)).toHaveLength(1);
     const failed = await f.run(["opencode", "inspect", join(f.home, "hidden-lookup\nINJECTED")], 1);
     expect(failed).not.toMatch(/hidden-lookup|INJECTED/);
-    expect(await f.run(["opencode", "inspect", "--hidden-flag\nINJECTED"], 1)).not.toMatch(/hidden-flag|INJECTED/);
+    // The parser names a flag it refuses, its control characters written out, so it starts no line of its own.
+    expect(await f.run(["opencode", "inspect", "--hidden-flag\nINJECTED"], 1)).toContain("Unrecognized flag: --hidden-flag\\x0aINJECTED in command office opencode inspect");
 
     f.select(selected);
     await f.run(sync, 1);

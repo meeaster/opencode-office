@@ -1,7 +1,10 @@
-// The terminal renderer: Clack owns prompts and permanent output; stages own their live rows.
+// The terminal renderer: Clack owns permanent output and effect/cli's Prompt asks questions; stages
+// own their live rows.
 import { styleText } from "node:util";
 
 import * as clack from "@clack/prompts";
+import * as BunServices from "@effect/platform-bun/BunServices";
+import { Effect, Match } from "effect";
 
 import { type Answer, Cancelled, elapsed, partFailure, type NextStep, type Part, type Question, type Reporter, type Stage } from "./reporter.ts";
 
@@ -85,13 +88,27 @@ export class ClackReporter implements Reporter {
 
   async ask<Q extends Question>(question: Q): Promise<Answer<Q>> {
     const resume = this.active?.pause();
-    let answer: unknown;
+    // Loaded with the first question, so a run that asks none doesn't load the prompts.
+    const prompts = (await import("effect/cli")).Prompt;
+    const message = wrap(question.message);
 
-    if (question.kind === "confirm") answer = await clack.confirm({ message: wrap(question.message), initialValue: question.initial ?? true });
-    else if (question.kind === "select") answer = await clack.select({ message: wrap(question.message), options: question.options });
-    else answer = await clack.text({ message: wrap(question.message), placeholder: question.placeholder, validate: question.validate && ((value) => question.validate?.(value ?? "")) });
+    const prompt = Match.value<Question>(question).pipe(Match.discriminatorsExhaustive("kind")({
+      confirm: ({ initial }) => prompts.Confirm({ message, initial: initial ?? true }),
+      select: ({ options }) => prompts.Select({ message, choices: options.map(option => ({ title: option.label, value: option.value, description: option.hint })) }),
+      text: ({ validate }) => prompts.String({
+        message,
+        validate: value => {
+          const problem = validate?.(value);
 
-    if (clack.isCancel(answer)) {
+          return problem === undefined ? Effect.succeed(value) : Effect.fail(problem);
+        },
+      }),
+    }));
+
+    // Esc, Ctrl+C and Ctrl+D quit a prompt.
+    const answer = await Effect.runPromise(prompt.pipe(Effect.catchTag("QuitError", () => Effect.succeed(undefined)), Effect.provide(BunServices.layer)));
+
+    if (answer === undefined) {
       this.active?.abandon();
       clack.cancel(`Stopped at your request. ${this.rerun}.`);
       throw new Cancelled();
@@ -99,7 +116,7 @@ export class ClackReporter implements Reporter {
 
     resume?.();
 
-    // SAFETY: not a cancel, so confirm answered a boolean and select and text a string, as Answer<Q> maps each kind.
+    // SAFETY: confirm answered a boolean and select and text a string, as Answer<Q> maps each kind.
     return answer as Answer<Q>;
   }
 

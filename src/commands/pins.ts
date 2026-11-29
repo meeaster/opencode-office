@@ -4,6 +4,8 @@
 // sync. A package whose track can't be resolved, or whose copy can't be applied, keeps its pin.
 // It also moves the office.lock commit of each untracked package whose ref is a tag or branch to
 // where that ref points now, leaving office.yaml as it is.
+import { Effect } from "effect";
+import { Command } from "effect/cli";
 import { type Office, OfficeError, withScalar } from "../office.ts";
 import { failure, isFailure, type Change } from "../lib/change.ts";
 import { fullCommit, sourceDifferences } from "../loader/sources/copies.ts";
@@ -12,6 +14,8 @@ import type { Stage } from "../report/index.ts";
 import { resolveRef, resolveTrack, type Resolved, short } from "../track.ts";
 import { publishPackages } from "../loader/publication/publish.ts";
 import { readLockSection } from "../versions.ts";
+import { plainPromise } from "../lib/plain.ts";
+import { commandOffice, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
 type Resolution = ({ ok: true } & Resolved) | { ok: false; reason: string };
 
@@ -165,3 +169,21 @@ export async function updatePackages(loaded: Office, stage: Stage, { apply = tru
   if (tracked.length === 0) lines.push("office.yaml lists no packages from other repositories to update");
   lines.finish();
 }
+
+const updateCommand = Command.make("update", {}, () => Effect.gen(function* () {
+  const office = yield* commandOffice;
+
+  yield* withReporter("packages update", office, reporter => Effect.gen(function* () {
+    yield* plainPromise(() => updatePackages(office, reporter.stage("Remote packages", { key: "packages" })));
+    reporter.finish([]);
+  }), { verbose: yield* VerboseFlag });
+})).pipe(
+  Command.withDescription("move each package from another repository with a track to the newest commit of its branch, or of its highest stable SemVer tag matching a pattern such as v2.*, and record the commit as its ref; move the office.lock commit of each untracked tag or branch ref to where it points now, then apply them as sync does. It syncs nothing else, and office sync applies pins without moving them"),
+  Command.withShortDescription("move tracked packages to their newest commit and untracked tag or branch refs' office.lock commits, then apply them"),
+);
+
+export const packagesCommand = Command.make("packages").pipe(
+  Command.withDescription("the office's packages"),
+  Command.withSubcommands([updateCommand]),
+  Command.withGlobalFlags([OfficeFlag, VerboseFlag]),
+);
