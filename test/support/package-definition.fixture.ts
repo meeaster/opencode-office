@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import type { Location } from "@opencode/plugin";
 import type { SessionHooks } from "@opencode/plugin/promise/session";
 import { fixtureExecutable } from "./compiled.fixture.ts";
-import { pluginContext } from "./plugin-office.fixture.ts";
+import { importPlugin, pluginContext } from "./plugin-office.fixture.ts";
 import { git } from "../../src/git.ts";
 import { definitionText, pinnedMise, sharedToolsLock, writePackage } from "./test-package.ts";
 import type officePlugin from "../../packages/office/plugin/index.ts";
@@ -94,7 +94,7 @@ export function definitionFixture({ second = true } = {}) {
 
   /** Runs the office's installed OpenCode plugin bundle's prompt hooks for one session in `folder`, returning every entry it attaches. */
   async function promptEntries(dir: string, folder: string) {
-    const plugin: typeof officePlugin = (await import(join(dir, ".opencode/plugins/office/index.js"))).default;
+    const plugin = await importPlugin<typeof officePlugin>(join(dir, ".opencode/plugins/office/index.js"));
 
     type Prompt = SessionHooks["prompt"];
 

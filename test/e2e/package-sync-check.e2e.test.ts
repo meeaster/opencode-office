@@ -122,14 +122,16 @@ esac
 }, 60_000);
 
 // The plugin's guidance reads the references registry's handle, made with Registry.define: the
-// bundle carries its own SDK, so a process that registers nothing, outside the office, loads it.
+// bundle carries its own SDK, so a process that registers only what OpenCode supplies, outside the office, loads it.
 test("the office plugin's bundle loads in a fresh process and gives the guidance office instructions prints, references with their owners", () => {
   const { dir, env, cli } = fixture("bundle");
   write(join(dir, "office.yaml"), "name: bundle\npackages:\n  - name: aws-emulator\n");
   cli(0, "sync", "--packages");
   expect(read(join(dir, ".opencode/plugins/office/index.js"))).not.toContain("@office/sdk");
 
+  // OpenCode supplies effect and @opencode/plugin to a plugin by name; so does this process.
   const script = `
+    (await import(${JSON.stringify(Bun.resolveSync("@opencode/plugin/runtime", import.meta.dir))})).ensurePluginRuntime();
     const plugin = (await import(${JSON.stringify(join(dir, ".opencode/plugins/office/index.js"))})).default;
     const hooks = [];
     let text = "";
