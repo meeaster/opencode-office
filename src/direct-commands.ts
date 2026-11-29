@@ -11,7 +11,7 @@ import { updateExcludedOrThrow } from "./exclude-plumbing.ts";
 import { loadOffice, OfficeError, replacePackageSetting } from "./office.ts";
 import { schemaSettings } from "./loader/definitions/settings.ts";
 import { relative } from "node:path";
-import * as v from "valibot";
+import { Result, Schema } from "effect";
 
 /** A reader process: the office it is bound to (`bindReader` recorded the set's rejected packages). */
 export type Reader = { dir: string };
@@ -105,10 +105,10 @@ export async function dispatchCommand({ dir }: Reader, words: string[]): Promise
 
   if (command.result) {
     // An untyped definition's handler can return anything.
-    const text = v.safeParse(v.string(), result);
+    const text = Schema.decodeUnknownResult(Schema.String)(result);
 
-    if (!text.success) throw new OfficeError(`${match.name}: its result must be text: ${text.issues[0].message}`);
-    writeResult(text.output);
+    if (Result.isFailure(text)) throw new OfficeError(`${match.name}: its result must be text: ${text.failure.message}`);
+    writeResult(text.success);
   }
 
   return { found: true };

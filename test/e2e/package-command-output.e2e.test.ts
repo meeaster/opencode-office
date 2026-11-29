@@ -146,7 +146,7 @@ for (const launcher of ["compiled", "source"] as const) {
     expect(f.streams(launcher, ["probe", "text", "large"], missing)).toEqual({ status: 0, stdout: large, stderr: `${noise}handler log\n` });
     expect(f.setups()).toBe(++count);
 
-    for (const [kind, message] of [["fail", "result failed"], ["number", "probe text: its result must be text: Invalid type: Expected string but received 7"]]) {
+    for (const [kind, message] of [["fail", "result failed"], ["number", "probe text: its result must be text: Expected string"]]) {
       const failed = f.streams(launcher, ["probe", "text", kind]);
 
       expect({ status: failed.status, stdout: failed.stdout }).toEqual({ status: 1, stdout: "" });

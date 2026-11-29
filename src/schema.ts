@@ -1,12 +1,8 @@
 // The shape of office.yaml, shared by the CLI and the office plugin (which is bundled with it, so
-// an office needs no packages). Parsing returns the checked config, or one error per problem,
-// each naming the field and what it expected.
-//
-// While valibot gives way to Effect Schema, each piece other files compose has an Effect Schema
-// twin named in PascalCase after the value it decodes (`name` → `Name`, `packageEntries` →
-// `PackageEntries`), beside the valibot original, which keeps its camelCase name until its last
-// user converts. Then the valibot original goes and the twin keeps its name. Both are built from
-// one rule (pattern, check, message) wherever they could drift.
+// an office needs no packages), and the Effect Schema pieces other files compose: the scalars
+// office's files share (`Name`, `Text`, `Version`, `Age`, …) and helpers for mappings, records and
+// defaults that read as office's messages do. Decoding returns the checked config, or one error per
+// problem, each naming the field and what it expected.
 import { Effect, Option, Result, Schema, SchemaGetter, Struct } from "effect";
 import * as v from "valibot";
 
@@ -14,52 +10,25 @@ import type { SettingValue as Setting } from "../sdk/index.ts";
 
 export type SettingValue = Setting;
 
-/** A string rule: what a non-string reads, the pattern a string must match, and what a mismatch reads. */
-type Pattern = { type: string; pattern: RegExp; message: string };
-
-function patternValibot(rule: Pattern) {
-  return v.pipe(v.string(rule.type), v.regex(rule.pattern, rule.message));
+/** A string: `type` is what a non-string reads, and `message` what one that doesn't match `pattern` reads. */
+function patternOf(type: string, pattern: RegExp, message: string) {
+  return Schema.String.annotate({ message: type }).check(Schema.isPattern(pattern, { message }));
 }
 
-function patternSchema(rule: Pattern) {
-  return Schema.String.annotate({ message: rule.type }).check(Schema.isPattern(rule.pattern, { message: rule.message }));
-}
+export const Name = patternOf("must be a name", /^[a-z0-9][a-z0-9-]*$/, "must be lowercase letters, digits and dashes");
 
-const nameRule: Pattern = { type: "must be a name", pattern: /^[a-z0-9][a-z0-9-]*$/, message: "must be lowercase letters, digits and dashes" };
-
-export const name = patternValibot(nameRule);
-
-export const Name = patternSchema(nameRule);
-
-const textRule = { type: "must be text", empty: "must not be empty" };
-
-export const text = v.pipe(v.string(textRule.type), v.nonEmpty(textRule.empty));
-
-export const Text = Schema.String.annotate({ message: textRule.type }).check(Schema.isMinLength(1, { message: textRule.empty }));
-
-const versionRule: Pattern = { type: "must be a version such as 2.3.0", pattern: /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/, message: "must be a version such as 2.3.0" };
+export const Text = Schema.String.annotate({ message: "must be text" }).check(Schema.isMinLength(1, { message: "must not be empty" }));
 
 /** A release version such as 2.3.0 or 2.0.0-beta.49. YAML reads 2.3 as a number, so quote such a version. */
-export const version = patternValibot(versionRule);
-
-/** A release version such as 2.3.0 or 2.0.0-beta.49. YAML reads 2.3 as a number, so quote such a version. */
-export const Version = patternSchema(versionRule);
-
-const ageRule: Pattern = { type: "must be an age such as 1d", pattern: /^\d+[hdw]$/, message: "must be an age such as 36h, 1d or 2w" };
+export const Version = patternOf("must be a version such as 2.3.0", /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/, "must be a version such as 2.3.0");
 
 /** A minimum release age, as mise reads it: hours, days or weeks. */
-export const age = patternValibot(ageRule);
+export const Age = patternOf("must be an age such as 1d", /^\d+[hdw]$/, "must be an age such as 36h, 1d or 2w");
 
-/** A minimum release age, as mise reads it: hours, days or weeks. */
-export const Age = patternSchema(ageRule);
+// kept for src/cli.ts until its unit lands
+export const age = v.custom<string>(Schema.is(Age));
 
 const trueOrFalse = "must be true or false";
-
-function uniqueNames(items: readonly { name: string }[]): boolean {
-  return new Set(items.map((item) => item.name)).size === items.length;
-}
-
-const listRule = { type: "must be a list", unique: "lists a name twice" };
 
 export const mapping = "must be a mapping of the fields this schema knows";
 
@@ -94,9 +63,10 @@ export function orDefault<S extends Schema.Top>(schema: S, fallback: () => S["Ty
 
 /** A list of `item` with no name twice, empty where office.yaml gives none. */
 function namedList<S extends Schema.Top & { readonly Type: { readonly name: string } }>(item: S) {
-  const list = Schema.mutable(Schema.Array(item)).annotate({ message: listRule.type }).check(Schema.makeFilter(uniqueNames, { message: listRule.unique }));
+  const message = "must be a list";
+  const list = Schema.mutable(Schema.Array(item)).annotate({ message }).check(Schema.makeFilter((items) => new Set(items.map((each) => each.name)).size === items.length, { message: "lists a name twice" }));
 
-  return orDefault(list, () => [], listRule.type);
+  return orDefault(list, () => [], message);
 }
 
 /** Each key of a record decoded by `key`, its issues reported at that key. */
@@ -112,8 +82,8 @@ export function keysAre<Value>(key: Schema.ConstraintDecoder<string>) {
 
 /**
  * A mapping whose keys decode by `key` and values by `value`; `message` is what a value that isn't
- * a mapping reads. A bad key and a bad value are both reported, each at its entry, as valibot's
- * record did; `keysAre` reports keys only once every value decodes.
+ * a mapping reads. A bad key and a bad value are both reported, each at its entry; `keysAre`
+ * reports keys only once every value decodes.
  */
 export function recordOf<V extends Schema.Decoder<unknown, never>>(key: Schema.ConstraintDecoder<string>, value: V, message: string) {
   const entries = Schema.Record(Schema.String, Schema.Unknown)
@@ -136,16 +106,6 @@ export function looseStruct<const Fields extends Schema.Struct.Fields>(fields: F
   return Schema.StructWithRest(Schema.Struct(fields), [Schema.Record(Schema.String, Schema.Unknown)]);
 }
 
-export const repository = v.strictObject(
-  {
-    name,
-    url: text,
-    ref: v.optional(text),
-    description: v.optional(text),
-  },
-  mapping,
-);
-
 export const Repository = mappingOf({
   name: Name,
   url: Text,
@@ -166,16 +126,10 @@ export const managedAgentEnvironment = { OPENCODE_DISABLE_AUTOUPDATE: "1", DISAB
 
 const reservedServerVariables = new Set(["PATH", "HOME", "SHELL", "ENV", "BASH_ENV", "ZDOTDIR", "IFS", "TMPDIR", "OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD", "OPENCODE_PTY_HANDOFF", ...Object.keys(managedAgentEnvironment)]);
 
-const serverVariableRule = {
-  pattern: /^[A-Za-z_][A-Za-z0-9_]*$/,
-  message: "must be an environment variable name",
-  free: (key: string) => !reservedServerVariables.has(key) && !/^(OFFICE_|XDG_|SOPS_|LD_)/.test(key),
-  reserved: "is reserved for server startup",
-};
-
-export const serverVariable = v.pipe(v.string(), v.regex(serverVariableRule.pattern, serverVariableRule.message), v.check(serverVariableRule.free, serverVariableRule.reserved));
-
-export const ServerVariable = Schema.String.check(Schema.isPattern(serverVariableRule.pattern, { message: serverVariableRule.message }), Schema.makeFilter(serverVariableRule.free, { message: serverVariableRule.reserved }));
+export const ServerVariable = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/, { message: "must be an environment variable name" }),
+  Schema.makeFilter((key) => !reservedServerVariables.has(key) && !/^(OFFICE_|XDG_|SOPS_|LD_)/.test(key), { message: "is reserved for server startup" }),
+);
 
 const managedOrigin = "a managed server needs a loopback HTTP origin, such as http://127.0.0.1:49374";
 
@@ -267,21 +221,14 @@ const Tools = Schema.NullOr(
  * branch name, or a pattern of stable SemVer tags with `*`, such as `v2.*`, of which the highest
  * version wins.
  */
-const trackRule = {
-  pattern: /^[A-Za-z0-9._\/*+-]+$/,
-  contained: (value: string) => !value.split("/").includes("..") && !value.startsWith("/") && !value.endsWith("/"),
-  message: "must be a branch such as main, or a tag pattern such as v2.*",
-};
+const trackMessage = "must be a branch such as main, or a tag pattern such as v2.*";
 
-const track = v.pipe(text, v.regex(trackRule.pattern, trackRule.message), v.check(trackRule.contained, trackRule.message));
+const Track = Text.check(
+  Schema.isPattern(/^[A-Za-z0-9._\/*+-]+$/, { message: trackMessage }),
+  Schema.makeFilter((value) => !value.split("/").includes("..") && !value.startsWith("/") && !value.endsWith("/"), { message: trackMessage }),
+);
 
-const Track = Text.check(Schema.isPattern(trackRule.pattern, { message: trackRule.message }), Schema.makeFilter(trackRule.contained, { message: trackRule.message }));
-
-const scalarSettingMessage = "must be text, a number or true/false";
-
-export const scalarSetting = v.union([v.string(), v.pipe(v.number(), v.finite()), v.boolean()], scalarSettingMessage);
-
-export const ScalarSetting = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]).annotate({ message: scalarSettingMessage });
+export const ScalarSetting = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]).annotate({ message: "must be text, a number or true/false" });
 
 const isScalarSetting = Schema.is(ScalarSetting);
 
@@ -302,38 +249,14 @@ export function jsonValue(value: unknown, ancestors = new Set<object>()): value 
   return valid;
 }
 
-const settingValueMessage = "must be JSON-compatible YAML";
-
-export const settingValue = v.custom<SettingValue>((value) => jsonValue(value), settingValueMessage);
-
-export const SettingValue = Schema.declare((value): value is SettingValue => jsonValue(value), { message: settingValueMessage });
+export const SettingValue = Schema.declare((value): value is SettingValue => jsonValue(value), { message: "must be JSON-compatible YAML" });
 
 const settingsMessage = "must map setting names to values";
 
 /** Names no package may have, for the mise fragment sync writes as `.office/mise/<name>.toml`. */
 const reservedPackageNames = ["machine", "config", "mise"];
 
-const reservedPackageName = {
-  free: (value: string) => !reservedPackageNames.includes(value),
-  message: "is reserved: machine.toml at the office root is the office's own machine-wide mise file, and mise would load .office/mise/config.toml or mise.toml by itself",
-};
-
 type PackageFields = { name: string; repo?: string; path?: string; ref?: string; track?: string };
-
-type PackageRule = { holds: (entry: PackageFields) => boolean; message: string };
-
-const sourceRule: PackageRule = {
-  holds: (entry) => (entry.repo === undefined ? entry.path === undefined && entry.ref === undefined : entry.path !== undefined && entry.ref !== undefined),
-  message: "needs repo, path and ref together, or none of them for a built-in package or one in packages/<name>/",
-};
-
-const trackSourceRule: PackageRule = { holds: (entry) => entry.track === undefined || entry.repo !== undefined, message: "track needs repo, path and ref: only a package from another repository follows a branch or tags" };
-
-const officePackageRule: PackageRule = { holds: (entry) => entry.name !== "office" || entry.repo === undefined, message: "the required office package is built in: its entry can only configure settings" };
-
-function packageFilter(rule: PackageRule) {
-  return Schema.makeFilter(rule.holds, { message: rule.message });
-}
 
 type Settings = { readonly [key: string]: SettingValue };
 
@@ -371,39 +294,30 @@ function packageEntryFields({ name: packageName, settings, source, minimumReleas
 
 // A package copied from a folder of another repository at a ref, or, without `repo`, one of the
 // tool's built-in packages or a package authored in the office under packages/<name>/.
-const packageEntry = v.pipe(
-  v.strictObject(
-    {
-      // A package's mise setup goes in .office/mise/<name>.toml. mise loads mise/config.toml and mise.toml
-      // in place below .office/, which would make config and mise project config there, and machine
-      // would be read as the office's own machine.toml.
-      name: v.pipe(name, v.check(reservedPackageName.free, reservedPackageName.message)),
-      repo: v.optional(text),
-      path: v.optional(text),
-      ref: v.optional(text),
-      // What `office packages update` moves ref to; without it, ref stays where it is.
-      track: v.optional(track),
-      settings: v.pipe(v.nullish(v.record(v.string(), settingValue, settingsMessage)), v.transform((settings) => settings ?? {})),
-      // The owner's release age for the tools this package requires, in place of the office's.
-      minimum_release_age: v.optional(age),
-    },
-    mapping,
-  ),
-  v.check((entry) => sourceRule.holds(entry), sourceRule.message),
-  v.check((entry) => trackSourceRule.holds(entry), trackSourceRule.message),
-  v.check((entry) => officePackageRule.holds(entry), officePackageRule.message),
-  v.transform(packageEntryValue),
-);
-
 const PackageEntryFields = mappingOf({
-  name: Name.check(Schema.makeFilter(reservedPackageName.free, { message: reservedPackageName.message })),
+  // A package's mise setup goes in .office/mise/<name>.toml. mise loads mise/config.toml and mise.toml
+  // in place below .office/, which would make config and mise project config there, and machine
+  // would be read as the office's own machine.toml.
+  name: Name.check(
+    Schema.makeFilter((value) => !reservedPackageNames.includes(value), {
+      message: "is reserved: machine.toml at the office root is the office's own machine-wide mise file, and mise would load .office/mise/config.toml or mise.toml by itself",
+    }),
+  ),
   repo: Schema.optionalKey(Text),
   path: Schema.optionalKey(Text),
   ref: Schema.optionalKey(Text),
+  // What `office packages update` moves ref to; without it, ref stays where it is.
   track: Schema.optionalKey(Track),
   settings: orDefault(Schema.Record(Schema.String, SettingValue).annotate({ message: settingsMessage }), () => ({}), settingsMessage),
+  // The owner's release age for the tools this package requires, in place of the office's.
   minimum_release_age: Schema.optionalKey(Age),
-}).check(packageFilter(sourceRule), packageFilter(trackSourceRule), packageFilter(officePackageRule));
+}).check(
+  Schema.makeFilter((entry) => (entry.repo === undefined ? entry.path === undefined && entry.ref === undefined : entry.path !== undefined && entry.ref !== undefined), {
+    message: "needs repo, path and ref together, or none of them for a built-in package or one in packages/<name>/",
+  }),
+  Schema.makeFilter((entry) => entry.track === undefined || entry.repo !== undefined, { message: "track needs repo, path and ref: only a package from another repository follows a branch or tags" }),
+  Schema.makeFilter((entry) => entry.name !== "office" || entry.repo === undefined, { message: "the required office package is built in: its entry can only configure settings" }),
+);
 
 const PackageEntry = PackageEntryFields.pipe(
   Schema.decodeTo(
@@ -433,8 +347,6 @@ const Git = mappingOf(
   },
   "must be a mapping of name, email and credentials",
 ).check(Schema.makeFilter((value) => (value.name === undefined) === (value.email === undefined), { message: "needs both name and email, or neither" }));
-
-export const packageEntries = v.pipe(v.nullish(v.array(packageEntry, listRule.type), []), v.check((entries) => uniqueNames(entries), listRule.unique));
 
 export const PackageEntries = namedList(PackageEntry);
 

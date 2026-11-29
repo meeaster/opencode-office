@@ -5,12 +5,13 @@ import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync, type BigIntStats } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import * as v from "valibot";
+
+import { Schema } from "effect";
 
 import type { ReferenceGit } from "../packages/references/tasks/refresh.ts";
 import { RenameError, renameNoReplace } from "./lib/no-replace.ts";
 import { streamChecked } from "./report/index.ts";
-import { check } from "./parse.ts";
+import { decode } from "./parse.ts";
 
 function gitOutput(args: string[], cwd?: string, checkoutFd?: number): string {
   // Explicit POSIX stdio mapping: child fd 3 duplicates the ALREADY locked
@@ -63,7 +64,7 @@ export function referenceOriginProblem(dir: string, wanted: string): string | un
 // Stored with the checkout, only after a successful fetch and checkout. A package-only
 // sync can publish a new desired ref without ever applying it to an existing clone.
 const appliedReference = "office.appliedReference";
-const appliedPair = v.strictObject({ origin: v.string(), ref: v.string(), commit: v.string() });
+const AppliedPair = Schema.Struct({ origin: Schema.String, ref: Schema.String, commit: Schema.String });
 
 function recordReference(dir: string, origin: string, ref: string, commit: string, checkoutFd?: number): void {
   if (head(dir) !== commit) throw new Error(`reference ${dir}: HEAD is not the fetched commit ${commit}; not recording success`);
@@ -75,7 +76,7 @@ export function appliedReferenceProblem(dir: string, origin: string, ref = "HEAD
   const missing = `desired ${origin} @ ${ref}, no unambiguous applied origin and ref with a verified commit; run a healthy reference sync`;
 
   try {
-    const read = check(v.safeParse(appliedPair, JSON.parse(git(["config", "--local", "--get-all", appliedReference], dir))));
+    const read = decode(AppliedPair, JSON.parse(git(["config", "--local", "--get-all", appliedReference], dir)));
 
     if (!read.ok) return missing;
     const pair = read.value;

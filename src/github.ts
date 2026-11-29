@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
-import * as v from "valibot";
+import { Schema } from "effect";
 import { parse } from "yaml";
 
 import { redactUrl } from "../sdk/redact-url.ts";
@@ -18,7 +18,8 @@ import { type InstalledTool } from "./features/tools/mise-bootstrap.ts";
 import { clones } from "./layout.ts";
 import type { DeclaredAccess } from "./loader/access.ts";
 import { type Office, OfficeError, type Repository, updateConfig } from "./office.ts";
-import { check } from "./parse.ts";
+import { decode, openDecodeOptions } from "./parse.ts";
+import { looseStruct } from "./schema.ts";
 import { compareVersions } from "./versions.ts";
 import { inherit, progress, say, stream, warn } from "./report/index.ts";
 
@@ -43,7 +44,7 @@ export function ghConfigDir(): string {
   return process.env.GH_CONFIG_DIR ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "gh");
 }
 
-const hostsSchema = v.nullish(v.record(v.string(), v.nullish(v.looseObject({}))), {});
+const Hosts = Schema.NullishOr(Schema.Record(Schema.String, Schema.NullishOr(looseStruct({}))));
 
 /** The hosts the host's gh has an account for, from the names in its hosts.yml. */
 export function ghHosts(): string[] {
@@ -59,9 +60,9 @@ export function ghHosts(): string[] {
     return [];
   }
 
-  const result = check(v.safeParse(hostsSchema, document));
+  const result = decode(Hosts, document);
 
-  return result.ok ? Object.keys(result.value) : [];
+  return result.ok ? Object.keys(result.value ?? {}) : [];
 }
 
 /** The host of an HTTPS URL; undefined for SSH, local paths and other schemes. */
@@ -136,10 +137,10 @@ export async function planGithub(office: Office, references: readonly Repository
   return { hosts: githubHosts(office, references, declared), private: unreadable, pushes: onGithub.filter((source) => source.pushes), needed: office.git?.credentials === "gh" || unreadable.length > 0 };
 }
 
-const statusSchema = v.object({
-  hosts: v.record(
-    v.string(),
-    v.array(v.object({ state: v.string(), error: v.optional(v.string()), active: v.boolean(), login: v.optional(v.string()), tokenSource: v.string(), refreshable: v.optional(v.boolean()) })),
+const Status = Schema.Struct({
+  hosts: Schema.Record(
+    Schema.String,
+    Schema.Array(Schema.Struct({ state: Schema.String, error: Schema.optionalKey(Schema.String), active: Schema.Boolean, login: Schema.optionalKey(Schema.String), tokenSource: Schema.String, refreshable: Schema.optionalKey(Schema.Boolean) })),
   ),
 });
 
@@ -178,7 +179,7 @@ export function ghLogin(gh: InstalledTool, host: string): Login | undefined {
     return undefined;
   }
 
-  const result = check(v.safeParse(statusSchema, document));
+  const result = decode(Status, document, openDecodeOptions);
   const entry = result.ok ? result.value.hosts[host]?.find((candidate) => candidate.active) : undefined;
 
   return entry === undefined ? undefined : { state: entry.state, error: entry.error, account: entry.login, tokenSource: entry.tokenSource, refreshable: entry.refreshable === true };

@@ -6,12 +6,11 @@ import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { dirname, join, resolve } from "node:path";
 
-import type { Schema } from "effect";
-import * as v from "valibot";
+import { Schema } from "effect";
 import { isMap, isNode, isScalar, isSeq, parse, parseDocument, stringify } from "yaml";
 
 import { decode, type Parsed } from "./parse.ts";
-import { OfficeConfig, type ResolvedTools, resolveTools, scalarSetting, type SettingValue } from "./schema.ts";
+import { OfficeConfig, type ResolvedTools, resolveTools, ScalarSetting, type SettingValue } from "./schema.ts";
 
 /** Where the office is mounted in the `opencode` container, and so the folder sessions start in. */
 export const containerOfficeDir = "/home/office/workspace";
@@ -232,7 +231,9 @@ function editConfig(office: Office, edit: (text: string) => string): Office {
 }
 
 /** A path inside a package's settings: keys and list positions, at least one. */
-const settingPath = v.pipe(v.array(v.union([v.pipe(v.string(), v.nonEmpty()), v.pipe(v.number(), v.integer(), v.minValue(0))])), v.minLength(1));
+const isSettingPath = Schema.is(Schema.Array(Schema.Union([Schema.NonEmptyString, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))])).check(Schema.isMinLength(1)));
+
+const isScalarSetting = Schema.is(ScalarSetting);
 
 type Decoded = string | number | boolean | null | Decoded[] | { [key: string]: Decoded };
 
@@ -260,9 +261,9 @@ export function replacePackageSetting(office: Office, name: string, path: readon
   const at = `packages.${name}.settings${path.map(part => `.${part}`).join("")}`;
 
   // A package's code calls this: its arguments are checked here, not trusted to their types.
-  if (!v.is(settingPath, path)) throw new OfficeError(`${at}: a setting path is one or more keys and list positions`);
+  if (!isSettingPath(path)) throw new OfficeError(`${at}: a setting path is one or more keys and list positions`);
 
-  if (!v.is(scalarSetting, value)) throw new OfficeError(`${at}: the new value must be text, a number or true/false`);
+  if (!isScalarSetting(value)) throw new OfficeError(`${at}: the new value must be text, a number or true/false`);
   const file = join(office.dir, "office.yaml");
   const text = readFileSync(file, "utf8");
   const packages = parseDocument(text).get("packages", true);
