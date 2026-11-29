@@ -29,9 +29,26 @@ Run `office sync`, then commit the changed `office.lock` (host mode) or `machine
 |---|---|
 | `agent_browser_tools` | The tool profiles the agent-browser MCP server starts with, as `agent-browser mcp --tools` takes them: `core` by default (navigation, snapshots, interaction, screenshots), a comma-separated list such as `core,network,debug`, or `all`. `agent-browser mcp --help` lists the profiles. Empty for no agent-browser server |
 | `browse` | `true` by default: a host-mode office installs Browse and sessions get the `browse` server. `false` for neither. No effect in container mode |
+| `deadbolt` | `false` by default. In WSL host mode, manage the Deadbolt CLI and Windows Chrome native extension, independently of Browse. No effect in container mode. |
 | `system_chrome` | `false` by default. `true` in a host-mode office on Ubuntu 24.04 or 26.04 amd64 under WSL: agent-browser launches Google Chrome Stable from Google's apt repository, which the user installs once (see "System Chrome"). Independent of `browse`. No effect in container mode or on another machine |
 
 A change reaches sessions when `office sync` writes the resolved settings, without restarting OpenCode.
+
+### Deadbolt in Windows Chrome
+
+Set `deadbolt: true` under the browser package settings, then run `office sync` and `office up`.
+On Ubuntu WSL with Windows interop, Python 3.11+ and the Windows .NET Framework 4 compiler,
+`up` reuses `~/.local/bin/deadbolt` or installs it with Deadbolt's official dev-channel installer.
+It registers `%LOCALAPPDATA%\Deadbolt\extension-native` with Deadbolt's updater and connects
+Windows Chrome to that WSL user's CLI via a current-user native messaging host.
+In `chrome://extensions`, enable Developer mode and **Load unpacked** from the printed folder.
+Create or unlock your vault using Deadbolt itself. `office check` checks the registered bridge's
+native messaging handshake; a locked or not-yet-created vault is valid. Loading the extension in
+Chrome and granting any access to an agent are separate user actions.
+
+Run `deadbolt update --check` to check for releases, then `deadbolt update` and click **Reload**
+in Chrome to update the CLI and extension together. `office up` refreshes the bridge when its
+package changes. Turning the setting off leaves the installation and vault intact.
 
 ## agent-browser
 
