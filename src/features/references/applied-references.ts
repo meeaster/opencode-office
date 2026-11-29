@@ -2,9 +2,9 @@
 // plugin's guidance and `office instructions`, the GitHub access planner before the first sync, and
 // reference refresh. Sync writes the file after each switch of the package set; it records what was
 // resolved, not what each package registered. Shared by the CLI and the installed office plugin.
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Schema } from "effect";
+import { Effect, FileSystem, Schema } from "effect";
 import { decode, type Parsed } from "../../parse.ts";
 import { Name, type OfficeConfig, Repository, Text } from "../../schema.ts";
 
@@ -47,16 +47,20 @@ export function appliedReferences(dir: string, config: Pick<OfficeConfig, "refer
   return read.ok ? { ok: true, value: read.value.references } : { ok: false, errors: read.errors.map(message => `${referenceFile}: ${message}`) };
 }
 
-/** Writes the applied references whole, by rename: whatever was at the path is replaced, never written through. */
-export function writeAppliedReferences(dir: string, references: readonly AppliedReference[]) {
+/**
+ * Writes the applied references whole, by rename: whatever was at the path is replaced, never
+ * written through. Fails with the platform's error, not OfficeError, which would bring office.ts
+ * into the office plugin's bundle; its one caller reports any failure as a line.
+ */
+export const writeAppliedReferences = Effect.fn("references.writeAppliedReferences")(function* (dir: string, references: readonly AppliedReference[]) {
+  const fs = yield* FileSystem.FileSystem;
   const path = join(dir, referenceFile);
   const staging = `${path}.${process.pid}.tmp`;
-  mkdirSync(dirname(path), { recursive: true });
+  const text = `${JSON.stringify({ references: references.map(({ name, url, ref, description, owner }) => ({ name, url, ref, description, owner })) }, null, 2)}\n`;
 
-  try {
-    writeFileSync(staging, `${JSON.stringify({ references: references.map(({ name, url, ref, description, owner }) => ({ name, url, ref, description, owner })) }, null, 2)}\n`, { flag: "wx" });
-    renameSync(staging, path);
-  } finally {
-    rmSync(staging, { force: true });
-  }
-}
+  yield* fs.makeDirectory(dirname(path), { recursive: true });
+  yield* fs.writeFileString(staging, text, { flag: "wx" }).pipe(
+    Effect.andThen(fs.rename(staging, path)),
+    Effect.ensuring(fs.remove(staging, { force: true }).pipe(Effect.ignore)),
+  );
+});

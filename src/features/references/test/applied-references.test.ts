@@ -22,7 +22,7 @@ const own = { references: [{ name: "docs", url: "https://example.com/docs.git" }
 const referenceFile = ".office/resolved/references.json";
 const file = () => join(dir, referenceFile);
 
-test("the applied references are read back with their owners, in the order written; without a file, office.yaml's own", () => {
+test("the applied references are read back with their owners, in the order written; without a file, office.yaml's own", async () => {
   expect(appliedReferences(dir, own)).toEqual({ ok: true, value: [{ name: "docs", url: "https://example.com/docs.git", owner: "office.yaml" }] });
 
   const written = [
@@ -31,7 +31,7 @@ test("the applied references are read back with their owners, in the order writt
     { name: "alpha", url: "https://example.com/alpha.git", owner: "alpha" },
   ];
 
-  writeAppliedReferences(dir, written);
+  await run(writeAppliedReferences(dir, written));
   expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({ references: written });
   expect(appliedReferences(dir, own)).toEqual({ ok: true, value: written });
 });
@@ -53,14 +53,14 @@ test("a file that isn't JSON, has another shape or lists a name twice is a probl
   }
 });
 
-test("a link to nothing is an invalid file, not a missing one; a write replaces a link at the path without writing through it", () => {
+test("a link to nothing is an invalid file, not a missing one; a write replaces a link at the path without writing through it", async () => {
   const target = join(dir, "elsewhere.json");
   mkdirSync(join(dir, ".office/resolved"), { recursive: true });
   symlinkSync(target, file());
 
   expect(appliedReferences(dir, own)).toEqual({ ok: false, errors: [`${referenceFile}: is a link to ${target}, which doesn't exist`] });
   writeFileSync(target, "kept\n");
-  writeAppliedReferences(dir, [{ name: "docs", url: "u", owner: "office.yaml" }]);
+  await run(writeAppliedReferences(dir, [{ name: "docs", url: "u", owner: "office.yaml" }]));
   expect(lstatSync(file()).isFile()).toBe(true);
   expect(readFileSync(target, "utf8")).toBe("kept\n");
 });

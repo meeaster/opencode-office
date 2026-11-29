@@ -1,7 +1,7 @@
 // Waiting for Executor before `up` deploys: a starting Executor is waited for, a refusal is not.
 import { afterEach, expect, test } from "bun:test";
 
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import { client } from "../../../src/features/executor/executor.ts";
 import { run } from "../../../test/support/effect.ts";
 import { ready } from "../ready.ts";
@@ -24,7 +24,7 @@ function executor(statuses: number[]) {
     },
   });
 
-  const access = { request: effectRequest(client({ url: server.url.origin, token: "fixture" })), opencode, linkOpenCode: () => Effect.die("unused") };
+  const access = { request: effectRequest(client({ url: server.url.origin, token: Redacted.make("fixture") })), opencode, linkOpenCode: () => Effect.die("unused") };
 
   return { access, seen };
 }

@@ -99,9 +99,7 @@ const ownerLogin = Effect.fnUntraced(function* (office: Office, file: string, fr
   const stored = yield* plain(() => source(office, file));
 
   if (yield* fs.exists(stored).pipe(Effect.orElseSucceed(() => false))) {
-    const record = yield* plain(() => ownerRecord(office));
-
-    return { ...record, password: Redacted.make(record.password) } satisfies OwnerLogin;
+    return yield* ownerRecord(office);
   }
 
   if (!fresh) return yield* new OfficeError({ message: `Executor already has accounts. Preserve them: use sops to create ${file} with the existing owner's email, password, name and organization, or save an existing organization-bound EXECUTOR_TOKEN in the local office-executor.env. No account was reset` });
@@ -110,7 +108,7 @@ const ownerLogin = Effect.fnUntraced(function* (office: Office, file: string, fr
 
   const created = { email, password: yield* newPassword, name: `${office.name} owner`, organization: office.name } satisfies OwnerLogin;
 
-  yield* plain(() => saveOwner(office, file, { ...created, password: Redacted.value(created.password) }));
+  yield* saveOwner(office, file, created);
   yield* plain(() => say(`Encrypted owner credentials saved to ${file}; review and commit this file with .sops.yaml and office.yaml`));
 
   // Deliberate terminal-only reveal; never send it to redirected logs or an agent transcript.
@@ -171,8 +169,8 @@ export const bootstrapExecutor = Effect.fn("executor.bootstrap")(function* (offi
 });
 
 export const credentials = Effect.fn("executor.credentials")(function* (office: Office, passwordOnly: boolean) {
-  const owner = yield* plain(() => ownerRecord(office));
-  const password = Redacted.make(owner.password);
+  const owner = yield* ownerRecord(office);
+  const password = owner.password;
 
   if (passwordOnly) return yield* write(Redacted.value(password));
 

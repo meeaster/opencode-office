@@ -126,7 +126,7 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
     lines.push(...tools.lines);
     published = true;
 
-    yield* anyFailure(plain(() => writeAppliedReferences(office.dir, gathered.references))).pipe(Effect.match({
+    yield* writeAppliedReferences(office.dir, gathered.references).pipe(Effect.match({
       onSuccess: () => {
         recorded = true;
       },

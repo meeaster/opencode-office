@@ -13,7 +13,7 @@ import { parseEntries, problemLines, readEntries, type SetUp } from "../../../sr
 import { registryProblem, registryProviders } from "../../../test/support/registries.fixture.ts";
 import { unitDir } from "../../../src/features/systemd/systemd.ts";
 import { fakeManager } from "../../../test/support/user-units.fixture.ts";
-import { run } from "../../../test/support/effect.ts";
+import { failureOf, run } from "../../../test/support/effect.ts";
 import type { UnitManager, UnitState } from "../../../src/features/systemd/user-units.ts";
 import { precheckUnits, readReceipts, reconcileUnits, removeUnits, type UnitInputs, type UnitPackage, unitStatus } from "../../../src/features/systemd/units.ts";
 import { systemd, type UnitFacts, type UserUnitOptions } from "../handles.ts";
@@ -107,29 +107,29 @@ test("a shipped unit is installed byte for byte, held while running, and an unch
     write(join(root, "packages/demo/units/greeter.service"), shipped);
     const declared = inputs(root, { demo: [{ id: "greeter", file: "units/greeter.service" }] });
 
-    expect((await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick })).lines).toEqual([`${name}: started with its new definition, ready as PID 101`]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }))).lines).toEqual([`${name}: started with its new definition, ready as PID 101`]);
     expect(readFileSync(join(unitDir(), name), "utf8")).toBe(shipped);
     expect(fake.calls).toEqual([`enable --no-reload ${name}`, "daemon-reload", `start ${name}`]);
     expect(fake.manager.state(name).stale).toBe(false);
     expect(fake.units.get(name)?.ran).toBe(shipped);
-    expect(readReceipts(office).get(name)?.owner).toBe("demo");
+    expect((await run(readReceipts(office))).get(name)?.owner).toBe("demo");
 
     fake.reset();
-    expect((await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick })).lines).toEqual([`${name}: unchanged, ready as PID 101`]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }))).lines).toEqual([`${name}: unchanged, ready as PID 101`]);
     expect(fake.calls).toEqual([]);
 
     // A changed definition waits for --upgrade, which installs and reloads it before the restart.
     write(join(root, "packages/demo/units/greeter.service"), shipped.replace("RestartSec=3", "RestartSec=5"));
-    expect((await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick })).pending).toEqual([`${name}: its definition changed while it runs as PID 101; office up --upgrade applies them`]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }))).pending).toEqual([`${name}: its definition changed while it runs as PID 101; office up --upgrade applies them`]);
     expect(fake.calls).toEqual([]);
     expect(readFileSync(join(unitDir(), name), "utf8")).toBe(shipped);
 
-    expect((await reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick })).lines).toEqual([`${name}: restarted with its new definition, ready as PID 102`]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick }))).lines).toEqual([`${name}: restarted with its new definition, ready as PID 102`]);
     expect(fake.calls).toEqual(["daemon-reload", `restart ${name}`]);
     expect(fake.units.get(name)?.ran).toContain("RestartSec=5");
 
     fake.reset();
-    await reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick });
+    await run(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick }));
     expect(fake.calls).toEqual([]);
     expect(fake.units.get(name)?.pid).toBe(102);
   } finally {
@@ -150,7 +150,7 @@ test("a tool change restarts only the dependent unit, without rewriting or reloa
     const render = (facts: UnitFacts) => `[Unit]\nDescription=Worker\n\n[Service]\nType=exec\nExecStart=${facts.executable(greeter)} --serve\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n`;
     const declared = inputs(root, { demo: [{ id: "worker", render, restartWhenChanged: greeter }, { id: "other", file: "units/other.service" }] }, { demo: { claims: { required: [{ ...greeter, bin: [...greeter.bin] }], provided: [] } } });
 
-    await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick });
+    await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }));
     const bytes = readFileSync(join(unitDir(), worker), "utf8");
 
     expect(bytes).toContain(`ExecStart=${join(office.state, "tools/current/bin/greeter")} --serve`);
@@ -158,10 +158,10 @@ test("a tool change restarts only the dependent unit, without rewriting or reloa
 
     activate(office, "1.1.0");
     fake.reset();
-    expect(await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick })).toEqual({ lines: [`${other}: unchanged, ready as PID 102`], pending: [`${worker}: its launch inputs changed while it runs as PID 101; office up --upgrade applies them`], failed: [] });
+    expect(await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }))).toEqual({ lines: [`${other}: unchanged, ready as PID 102`], pending: [`${worker}: its launch inputs changed while it runs as PID 101; office up --upgrade applies them`], failed: [] });
     expect(fake.calls).toEqual([]);
 
-    expect((await reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick })).lines).toEqual([`${worker}: restarted, ready as PID 103`, `${other}: unchanged, ready as PID 102`]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick }))).lines).toEqual([`${worker}: restarted, ready as PID 103`, `${other}: unchanged, ready as PID 102`]);
     expect(fake.calls).toEqual([`restart ${worker}`]);
     expect(readFileSync(join(unitDir(), worker), "utf8")).toBe(bytes);
     expect(fake.units.get(other)?.pid).toBe(102);
@@ -169,7 +169,7 @@ test("a tool change restarts only the dependent unit, without rewriting or reloa
     // A tool that isn't the verified applied release leaves the running unit alone.
     writeFileSync(join(office.state, "tools/generations/g-1.1.0/bin/greeter"), "#!/bin/sh\necho tampered\n");
     fake.reset();
-    const held = await reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick });
+    const held = await run(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick }));
 
     expect(held.pending[0]).toContain(`${worker}: held at its running process, as user unit worker of package demo: tool npm:greeter 1.1.0`);
     expect(fake.calls).toEqual([]);
@@ -177,7 +177,7 @@ test("a tool change restarts only the dependent unit, without rewriting or reloa
 
     // Stopped, it can't start on a tool office didn't verify.
     fake.units.set(worker, { active: "inactive", enabled: "enabled", pid: 0, invocation: "" });
-    expect((await reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick })).failed[0]).toContain("tool npm:greeter 1.1.0");
+    expect((await run(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick }))).failed[0]).toContain("tool npm:greeter 1.1.0");
     expect(fake.calls).toEqual([]);
   } finally {
     done();
@@ -208,7 +208,7 @@ test("launch inputs alone restart a rendered launcher unit, and a unit that does
 
     const declared = inputs(root, { bridge: [{ id: "bridge", render, restartWhenChanged: ["start.sh", "dist/main.js"], ready }] });
 
-    await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick });
+    await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }));
     const bytes = readFileSync(join(unitDir(), name), "utf8");
 
     expect(bytes).toContain('cd -- \\"$$5\\"');
@@ -216,51 +216,51 @@ test("launch inputs alone restart a rendered launcher unit, and a unit that does
 
     write(join(root, "packages/bridge/dist/main.js"), "console.log(2)\n");
     fake.reset();
-    expect((await reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick })).lines).toEqual([`${name}: restarted, ready as PID 102`]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick }))).lines).toEqual([`${name}: restarted, ready as PID 102`]);
     expect(fake.calls).toEqual([`restart ${name}`]);
     expect(readFileSync(join(unitDir(), name), "utf8")).toBe(bytes);
 
     fake.reset();
-    await reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick });
+    await run(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick }));
     expect(fake.calls).toEqual([]);
 
     // Systemd says active, but the probe never answers: not ready, and the receipt no longer vouches for any process.
     serving = false;
     write(join(root, "packages/bridge/dist/main.js"), "console.log(3)\n");
-    const result = await reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick });
+    const result = await run(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick }));
 
     expect(result).toEqual({ lines: [], pending: [], failed: [`${name} is active as PID 103 but not ready; its change stays pending; see journalctl --user -u ${name}`] });
     expect(fake.units.get(name)?.active).toBe("active");
-    expect(readReceipts(office).get(name)).toEqual({ owner: "bridge", sha256: createHash("sha256").update(bytes).digest("hex") });
+    expect((await run(readReceipts(office))).get(name)).toEqual({ owner: "bridge", sha256: createHash("sha256").update(bytes).digest("hex") });
     const reports: [boolean | "warn", string, string][] = [];
     const unverified = (pid: number) => `it runs as PID ${pid}, a process office didn't start and verify; office up --upgrade restarts and verifies it`;
 
-    await unitStatus(office, declared, (...line) => void reports.push(line), { manager: fake.manager });
+    await run(unitStatus(office, declared, (...line) => void reports.push(line), { manager: fake.manager }));
     expect(reports).toEqual([["warn", name, unverified(103)]]);
 
     // The unverified process is pending on a plain up, and a retry with the same inputs isn't healthy either.
     fake.reset();
-    expect((await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick })).pending).toEqual([`${name}: ${unverified(103)}`]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }))).pending).toEqual([`${name}: ${unverified(103)}`]);
     expect(fake.calls).toEqual([]);
-    expect((await reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick })).failed).toEqual([`${name} is active as PID 104 but not ready; its change stays pending; see journalctl --user -u ${name}`]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick }))).failed).toEqual([`${name} is active as PID 104 but not ready; its change stays pending; see journalctl --user -u ${name}`]);
 
     // Back to the last verified inputs, PID 104 still runs bundle 3: it is never blessed as bundle 2, even once its probe answers.
     write(join(root, "packages/bridge/dist/main.js"), "console.log(2)\n");
     serving = true;
     fake.reset();
-    expect((await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick })).pending).toEqual([`${name}: ${unverified(104)}`]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }))).pending).toEqual([`${name}: ${unverified(104)}`]);
     reports.splice(0);
-    await unitStatus(office, declared, (...line) => void reports.push(line), { manager: fake.manager });
+    await run(unitStatus(office, declared, (...line) => void reports.push(line), { manager: fake.manager }));
     expect(reports).toEqual([["warn", name, unverified(104)]]);
     expect(fake.calls).toEqual([]);
-    expect((await reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick })).lines).toEqual([`${name}: restarted, ready as PID 105`]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick }))).lines).toEqual([`${name}: restarted, ready as PID 105`]);
     expect(fake.calls).toEqual([`restart ${name}`]);
-    expect(readReceipts(office).get(name)?.invocation).toBe("run-105");
+    expect((await run(readReceipts(office))).get(name)?.invocation).toBe("run-105");
 
     // Restarted outside office (systemd's Restart=, a reboot, a manual restart): the same inputs, but not a process office verified.
     fake.units.set(name, { active: "active", enabled: "enabled", pid: 200, invocation: "run-200" });
     fake.reset();
-    expect((await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick })).pending).toEqual([`${name}: ${unverified(200)}`]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }))).pending).toEqual([`${name}: ${unverified(200)}`]);
     expect(fake.calls).toEqual([]);
   } finally {
     done();
@@ -288,12 +288,12 @@ test("check takes up's look: the recorded fragment, no pending reload, and the s
 
     const look = async () => {
       reports.splice(0);
-      await unitStatus(office, declared, (...line) => void reports.push(line), { manager: fake.manager });
+      await run(unitStatus(office, declared, (...line) => void reports.push(line), { manager: fake.manager }));
 
       return reports;
     };
 
-    await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick });
+    await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }));
     expect(await look()).toEqual([[true, name, "active and ready as PID 101"]]);
 
     fake.overrides.set(name, { stale: true });
@@ -319,25 +319,25 @@ test("a destination office doesn't own is refused before anything changes", asyn
 
     const foreign = "[Service]\nExecStart=/bin/true\n";
     write(path, foreign);
-    expect(() => precheckUnits(office, declared, { manager: fake.manager })).toThrow(`${path} exists and office didn't write it`);
-    expect((await reconcileUnits(office, declared, { upgrade: true, manager: fake.manager }).catch((error: Error) => error)).toString()).toContain("office leaves it alone");
+    expect((await failureOf(precheckUnits(office, declared, { manager: fake.manager }))).message).toContain(`${path} exists and office didn't write it`);
+    expect((await run(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager })).catch((error: Error) => error)).toString()).toContain("office leaves it alone");
     expect(readFileSync(path, "utf8")).toBe(foreign);
 
     rmSync(path);
-    await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick });
+    await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }));
     fake.reset();
 
     // A unit loaded from a file that shadows the destination, or with a drop-in.
     fake.overrides.set(name, { fragment: join(root, "elsewhere", name) });
-    expect(() => precheckUnits(office, declared, { manager: fake.manager })).toThrow(`is loaded from ${join(root, "elsewhere", name)}`);
+    expect((await failureOf(precheckUnits(office, declared, { manager: fake.manager }))).message).toContain(`is loaded from ${join(root, "elsewhere", name)}`);
     fake.overrides.set(name, { dropIns: `${path}.d/override.conf` });
-    expect(() => precheckUnits(office, declared, { manager: fake.manager })).toThrow("has drop-ins");
+    expect((await failureOf(precheckUnits(office, declared, { manager: fake.manager }))).message).toContain("has drop-ins");
     fake.overrides.clear();
 
     // An edited file stays as edited, even when no package wants it any more.
     writeFileSync(path, `${shipped}# edited\n`);
-    expect(() => precheckUnits(office, declared, { manager: fake.manager })).toThrow(`${path} changed since office wrote it`);
-    expect(() => removeUnits(office, { manager: fake.manager })).toThrow("changed since office wrote it");
+    expect((await failureOf(precheckUnits(office, declared, { manager: fake.manager }))).message).toContain(`${path} changed since office wrote it`);
+    expect((await failureOf(removeUnits(office, { manager: fake.manager }))).message).toContain("changed since office wrote it");
     expect(fake.calls).toEqual([]);
     expect(readFileSync(path, "utf8")).toEndWith("# edited\n");
   } finally {
@@ -345,14 +345,14 @@ test("a destination office doesn't own is refused before anything changes", asyn
   }
 });
 
-test("declarations office can't use are named", () => {
+test("declarations office can't use are named", async () => {
   const { root, office, done } = scratchOffice();
   const fake = fakeManager();
 
   try {
     const declared = inputs(root, { demo: [{ id: "bridge", file: "units/bridge.service", restartWhenChanged: greeter }] });
 
-    expect(() => precheckUnits(office, declared, { manager: fake.manager })).toThrow("restarts with tool npm:greeter, which the package doesn't require or provide");
+    expect((await failureOf(precheckUnits(office, declared, { manager: fake.manager }))).message).toContain("restarts with tool npm:greeter, which the package doesn't require or provide");
     expect(() => inputs(root, { demo: [{ id: "Bad", file: "x.service" }] })).toThrow("package demo: systemd.user-units Bad: id: Expected a string matching the RegExp");
     expect(() => inputs(root, { demo: [{ id: "up", file: "../x.service" }] })).toThrow("package demo: systemd.user-units up: file: Expected a string matching the RegExp");
     // Plain JavaScript, as a package can write it: no type stops these.
@@ -389,20 +389,20 @@ test("units go when no package wants them and on down", async () => {
     write(join(root, "packages/demo/units/greeter.service"), shipped);
     const declared = inputs(root, { demo: [{ id: "greeter", file: "units/greeter.service" }] });
 
-    await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick });
+    await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }));
 
     fake.reset();
-    expect((await reconcileUnits(office, inputs(root, {}), { upgrade: false, manager: fake.manager })).lines).toEqual([`${name}: removed, as no package wants it`]);
+    expect((await run(reconcileUnits(office, inputs(root, {}), { upgrade: false, manager: fake.manager }))).lines).toEqual([`${name}: removed, as no package wants it`]);
     expect(fake.calls).toEqual([`disable --now ${name}`, "daemon-reload"]);
     expect(existsSync(path)).toBe(false);
-    expect(readReceipts(office).size).toBe(0);
+    expect((await run(readReceipts(office))).size).toBe(0);
 
-    await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick });
+    await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }));
     fake.reset();
-    expect(removeUnits(office, { manager: fake.manager })).toEqual([`${name}: removed`]);
+    expect(await run(removeUnits(office, { manager: fake.manager }))).toEqual([`${name}: removed`]);
     expect(fake.calls).toEqual([`disable --now ${name}`, "daemon-reload"]);
     expect(existsSync(path)).toBe(false);
-    expect(removeUnits(office, { manager: fake.manager })).toEqual([]);
+    expect(await run(removeUnits(office, { manager: fake.manager }))).toEqual([]);
   } finally {
     done();
   }
@@ -417,7 +417,7 @@ test("a receipt outside the office's package namespace, or not a regular file, s
     write(join(root, "packages/demo/units/greeter.service"), shipped);
     const declared = inputs(root, { demo: [{ id: "greeter", file: "units/greeter.service" }] });
 
-    await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick });
+    await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }));
     const valid = readFileSync(join(receipts, "office-test-pkg-demo.greeter.service.json"), "utf8");
 
     for (const [file, make] of [
@@ -428,9 +428,9 @@ test("a receipt outside the office's package namespace, or not a regular file, s
     ] as const) {
       make();
       fake.reset();
-      expect(() => precheckUnits(office, declared, { manager: fake.manager })).toThrow(join(receipts, file));
-      await expect(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager })).rejects.toThrow(join(receipts, file));
-      expect(() => removeUnits(office, { manager: fake.manager })).toThrow(join(receipts, file));
+      expect((await failureOf(precheckUnits(office, declared, { manager: fake.manager }))).message).toContain(join(receipts, file));
+      expect((await failureOf(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager }))).message).toContain(join(receipts, file));
+      expect((await failureOf(removeUnits(office, { manager: fake.manager }))).message).toContain(join(receipts, file));
       expect(fake.calls).toEqual([]);
       rmSync(join(receipts, file));
     }
@@ -462,43 +462,43 @@ test("enabling is followed by one reload, so no unit is left needing one, and a 
 
     // The enablement after a first write fails: the receipt already names the bytes, so nothing is foreign next time.
     refuse = `enable --no-reload ${name}`;
-    expect((await reconcileUnits(office, declared, { upgrade: false, manager: failing, patience: quick })).failed).toEqual([`systemctl --user ${refuse} failed`]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: false, manager: failing, patience: quick }))).failed).toEqual([`systemctl --user ${refuse} failed`]);
     expect(fake.calls).toEqual([`failed ${refuse}`]);
-    expect(readReceipts(office).get(name)).toEqual({ owner: "demo", sha256: createHash("sha256").update(shipped).digest("hex") });
+    expect((await run(readReceipts(office))).get(name)).toEqual({ owner: "demo", sha256: createHash("sha256").update(shipped).digest("hex") });
     refuse = "";
     fake.reset();
-    expect((await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick })).lines).toEqual([`${name}: started, ready as PID 101`]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }))).lines).toEqual([`${name}: started, ready as PID 101`]);
     expect(fake.calls).toEqual([`enable --no-reload ${name}`, "daemon-reload", `start ${name}`]);
     expect(fake.manager.state(name).stale).toBe(false);
 
     // Disabled behind office's back while running: re-enabled and reloaded once, not restarted.
     fake.units.set(name, { active: "active", enabled: "disabled", pid: 101, invocation: "run-101" });
     fake.reset();
-    expect((await reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick })).lines).toEqual([`${name}: unchanged, ready as PID 101`]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick }))).lines).toEqual([`${name}: unchanged, ready as PID 101`]);
     expect(fake.calls).toEqual([`enable --no-reload ${name}`, "daemon-reload"]);
     expect(fake.manager.state(name).stale).toBe(false);
 
     // Stopped and disabled with an unchanged definition: enabled, reloaded once, started.
     fake.units.set(name, { active: "inactive", enabled: "disabled", pid: 0, invocation: "" });
     fake.reset();
-    await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick });
+    await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }));
     expect(fake.calls).toEqual([`enable --no-reload ${name}`, "daemon-reload", `start ${name}`]);
 
     // A unit still needing a reload isn't reported ready, and nothing restarts it.
     fake.overrides.set(name, { stale: true });
     fake.reset();
-    expect((await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick })).pending).toEqual([`${name}: systemd needs a reload of its unchanged definition while it runs as PID 102; office up --upgrade reloads it and checks it again`]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }))).pending).toEqual([`${name}: systemd needs a reload of its unchanged definition while it runs as PID 102; office up --upgrade reloads it and checks it again`]);
     expect(fake.calls).toEqual([]);
     fake.overrides.clear();
 
     // The reload after a written definition fails: the retry, with the bytes already in place, reloads before it restarts.
     write(join(root, "packages/demo/units/greeter.service"), shipped.replace("RestartSec=3", "RestartSec=7"));
     refuse = "daemon-reload";
-    expect((await reconcileUnits(office, declared, { upgrade: true, manager: failing, patience: quick })).failed).toEqual(["systemctl --user daemon-reload failed"]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: true, manager: failing, patience: quick }))).failed).toEqual(["systemctl --user daemon-reload failed"]);
     expect(fake.manager.state(name).stale).toBe(true);
     refuse = "";
     fake.reset();
-    expect((await reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick })).lines).toEqual([`${name}: restarted, ready as PID 103`]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick }))).lines).toEqual([`${name}: restarted, ready as PID 103`]);
     expect(fake.calls).toEqual(["daemon-reload", `restart ${name}`]);
     expect(fake.units.get(name)?.ran).toContain("RestartSec=7");
   } finally {
@@ -515,12 +515,12 @@ test("a unit whose install section reaches other units is refused, running or no
     write(join(root, "packages/demo/units/greeter.service"), shipped);
     const declared = inputs(root, { demo: [{ id: "greeter", file: "units/greeter.service" }] });
 
-    await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick });
+    await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }));
 
     for (const line of ["Also=unrelated.service", "  Alias = other.service"]) {
       write(join(root, "packages/demo/units/greeter.service"), `${shipped}${line}\n`);
       fake.reset();
-      const result = await reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick });
+      const result = await run(reconcileUnits(office, declared, { upgrade: true, manager: fake.manager, patience: quick }));
 
       expect(result.failed).toEqual([expect.stringContaining(`its [Install] ${line.trim().split(/ *=/)[0]}= would enable or link units beyond its own`)]);
       expect(result.pending).toEqual([]);
@@ -529,7 +529,7 @@ test("a unit whose install section reaches other units is refused, running or no
     }
 
     fake.units.set(name, { active: "inactive", enabled: "enabled", pid: 0, invocation: "" });
-    expect((await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick })).failed[0]).toContain("Alias=");
+    expect((await run(reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick }))).failed[0]).toContain("Alias=");
     expect(fake.calls).toEqual([]);
   } finally {
     done();
@@ -557,13 +557,13 @@ test("a drop-in or shadowing file that only the reload brings in stops the activ
     write(join(root, "packages/demo/units/greeter.service"), shipped);
     const declared = inputs(root, { demo: [{ id: "greeter", file: "units/greeter.service" }] });
 
-    await reconcileUnits(office, declared, { upgrade: false, manager, patience: quick });
+    await run(reconcileUnits(office, declared, { upgrade: false, manager, patience: quick }));
 
     for (const [found, override] of [["has drop-ins", { dropIns: `${join(unitDir(), name)}.d/override.conf` }], ["is loaded from /etc/systemd/user/", { fragment: `/etc/systemd/user/${name}` }]] as const) {
       write(join(root, "packages/demo/units/greeter.service"), shipped.replace("RestartSec=3", `RestartSec=${found.length}`));
       latent = override;
       fake.reset();
-      expect((await reconcileUnits(office, declared, { upgrade: true, manager, patience: quick })).failed).toEqual([expect.stringContaining(found)]);
+      expect((await run(reconcileUnits(office, declared, { upgrade: true, manager, patience: quick }))).failed).toEqual([expect.stringContaining(found)]);
       expect(fake.calls).toEqual(["daemon-reload"]);
       expect(fake.units.get(name)?.pid).toBe(101);
       latent = undefined;
@@ -582,14 +582,14 @@ test("a unit whose file is gone while systemd still runs it keeps its receipt, o
 
   try {
     write(join(root, "packages/demo/units/greeter.service"), shipped);
-    await reconcileUnits(office, inputs(root, { demo: [{ id: "greeter", file: "units/greeter.service" }] }), { upgrade: false, manager: fake.manager, patience: quick });
+    await run(reconcileUnits(office, inputs(root, { demo: [{ id: "greeter", file: "units/greeter.service" }] }), { upgrade: false, manager: fake.manager, patience: quick }));
     rmSync(join(unitDir(), name));
     fake.reset();
 
-    expect((await reconcileUnits(office, inputs(root, {}), { upgrade: false, manager: fake.manager })).failed).toEqual([expect.stringContaining(`is gone, but systemd still has ${name} running as PID 101; office keeps its record`)]);
-    expect(() => removeUnits(office, { manager: fake.manager })).toThrow("office keeps its record");
+    expect((await run(reconcileUnits(office, inputs(root, {}), { upgrade: false, manager: fake.manager }))).failed).toEqual([expect.stringContaining(`is gone, but systemd still has ${name} running as PID 101; office keeps its record`)]);
+    expect((await failureOf(removeUnits(office, { manager: fake.manager }))).message).toContain("office keeps its record");
     expect(fake.calls).toEqual([]);
-    expect(readReceipts(office).has(name)).toBe(true);
+    expect((await run(readReceipts(office))).has(name)).toBe(true);
 
     // Stopped and unloaded, its enablement link is all that's left: a link systemctl didn't make for it stops the removal.
     fake.manager.run(["stop", name]);
@@ -599,16 +599,16 @@ test("a unit whose file is gone while systemd still runs it keeps its receipt, o
     mkdirSync(dirname(link), { recursive: true });
     symlinkSync(join(root, "elsewhere", name), link);
     fake.reset();
-    expect(() => removeUnits(office, { manager: fake.manager })).toThrow(`${link} isn't the link systemctl enable made for it; office keeps its record`);
-    expect(readReceipts(office).has(name)).toBe(true);
+    expect((await failureOf(removeUnits(office, { manager: fake.manager }))).message).toContain(`${link} isn't the link systemctl enable made for it; office keeps its record`);
+    expect((await run(readReceipts(office))).has(name)).toBe(true);
     expect(fake.calls).toEqual([]);
 
     rmSync(link);
     symlinkSync(join(unitDir(), name), link);
-    expect(removeUnits(office, { manager: fake.manager })).toEqual([`${name}: removed`]);
+    expect(await run(removeUnits(office, { manager: fake.manager }))).toEqual([`${name}: removed`]);
     expect(fake.calls).toEqual(["daemon-reload"]);
     expect(lstatSync(link, { throwIfNoEntry: false })).toBeUndefined();
-    expect(readReceipts(office).size).toBe(0);
+    expect((await run(readReceipts(office))).size).toBe(0);
   } finally {
     done();
   }
@@ -642,18 +642,18 @@ test("a verified unit whose only change is systemd's stale view is pending on pl
     const declared = inputs(root, { demo: [{ id: "greeter", file: "units/greeter.service" }] });
     const pending = `${name}: systemd needs a reload of its unchanged definition while it runs as PID 101; office up --upgrade reloads it and checks it again`;
 
-    await reconcileUnits(office, declared, { upgrade: false, manager, patience: quick });
+    await run(reconcileUnits(office, declared, { upgrade: false, manager, patience: quick }));
 
     // The file touched with the same bytes, or a refused drop-in the user since removed that systemd still lists.
     for (const stale of [{ stale: true }, { stale: true, dropIns: dropIn }]) {
       fake.overrides.set(name, stale);
       fake.reset();
-      expect(await reconcileUnits(office, declared, { upgrade: false, manager, patience: quick })).toEqual({ lines: [], pending: [pending], failed: [] });
+      expect(await run(reconcileUnits(office, declared, { upgrade: false, manager, patience: quick }))).toEqual({ lines: [], pending: [pending], failed: [] });
       expect(fake.calls).toEqual([]);
-      expect((await reconcileUnits(office, declared, { upgrade: true, manager, patience: quick })).lines).toEqual([`${name}: unchanged, ready as PID 101`]);
+      expect((await run(reconcileUnits(office, declared, { upgrade: true, manager, patience: quick }))).lines).toEqual([`${name}: unchanged, ready as PID 101`]);
       expect(fake.calls).toEqual(["daemon-reload"]);
       fake.reset();
-      await reconcileUnits(office, declared, { upgrade: true, manager, patience: quick });
+      await run(reconcileUnits(office, declared, { upgrade: true, manager, patience: quick }));
       expect(fake.calls).toEqual([]);
     }
 
@@ -661,10 +661,10 @@ test("a verified unit whose only change is systemd's stale view is pending on pl
     write(dropIn, "[Service]\nEnvironment=X=1\n");
     fake.overrides.set(name, { stale: true, dropIns: dropIn });
     fake.reset();
-    await expect(reconcileUnits(office, declared, { upgrade: true, manager, patience: quick })).rejects.toThrow("has drop-ins");
+    expect((await failureOf(reconcileUnits(office, declared, { upgrade: true, manager, patience: quick }))).message).toContain("has drop-ins");
     fake.overrides.set(name, { stale: true });
     onReload = { dropIns: dropIn };
-    expect((await reconcileUnits(office, declared, { upgrade: true, manager, patience: quick })).failed).toEqual([expect.stringContaining("has drop-ins")]);
+    expect((await run(reconcileUnits(office, declared, { upgrade: true, manager, patience: quick }))).failed).toEqual([expect.stringContaining("has drop-ins")]);
     expect(fake.calls).toEqual(["daemon-reload"]);
     expect(fake.units.get(name)?.pid).toBe(101);
   } finally {

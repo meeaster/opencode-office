@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { Effect, FileSystem, Schema } from "effect";
+import { Effect, FileSystem, Schema, Stream } from "effect";
 import { linkForEditors } from "../installed/links.ts";
 import type { Gathered } from "../../gather.ts";
 import { runPackageHooks } from "../../lifecycle-inputs.ts";
@@ -10,7 +10,7 @@ import { deliverPlugins, withPluginPlan } from "../../features/opencode/delivery
 import { type Declaration, readDeclarations } from "../../features/opencode/declarations.ts";
 import { syncTools } from "../../features/mise-integration/delivery.ts";
 import { type Office, OfficeError } from "../../office.ts";
-import { plain, plainPromise } from "../../lib/plain.ts";
+import { plain } from "../../lib/plain.ts";
 import { removePackage } from "../sources/copies.ts";
 import { prepareAppliedSettings, publishAppliedSettings } from "../../applied-settings.ts";
 import { publishToolsLocation } from "../../features/tools/applied.ts";
@@ -75,20 +75,7 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
     }, updateExcluded: change => updateExcludedOrThrow(office, change) });
 
     // One package's sync function at a time, in load order; the first that fails stops the rest.
-    while (true) {
-      const next = yield* plainPromise(() => hooks.next());
-
-      if (next.done) break;
-      const result = next.value;
-
-      if (!result.ok) {
-        yield* plainPromise(() => hooks.return(undefined));
-
-        return yield* new SyncStopped({ message: result.problem, step: "hook" });
-      }
-
-      changes.push(...result.lines);
-    }
+    yield* Stream.runForEach(hooks, result => result.ok ? Effect.sync(() => changes.push(...result.lines)) : Effect.fail(new SyncStopped({ message: result.problem, step: "hook" })));
 
     changes.push(...yield* plain(() => [...syncTools(office, gathered.packages, [...gathered.selected]), ...syncMachine(office, machineReconciliation, gathered)]));
   }
