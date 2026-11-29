@@ -2,3 +2,7 @@
 minimumReleaseAge: 4320
 saveExact: true
 autoInstallPeers: false
+# One Effect version across the CLI, the package SDK and the plugin types: the one the pinned
+# @opencode/plugin depends on, which OpenCode supplies to plugins at runtime.
+overrides:
+  "@effect/platform-node-shared": 4.1.0
