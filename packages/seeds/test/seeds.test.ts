@@ -4,7 +4,8 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { Entry, SetupContext } from "@office/sdk";
+import type { AddContext, Entry } from "@office/sdk";
+import { registryProblem } from "../../../test/support/registries.fixture.ts";
 import { type Seed, seeds } from "../handles.ts";
 import definition from "../office.ts";
 import { applySeeds, classifySeed, type OfficeFile, type SeedClass, seedProblems } from "../seeds.ts";
@@ -66,23 +67,21 @@ function files(folder = office, found: Record<string, string> = {}): Record<stri
 
 const stored = () => (existsSync(join(office, ".office/seeds")) ? readdirSync(join(office, ".office/seeds")).filter(name => /^[0-9a-f]{64}$/.test(name)).sort() : []);
 
-test("seeds.add declares one seed; the parser refuses both or neither of source and text, an unknown key and a value that isn't text, naming the destination", () => {
+test("seeds.add declares one seed; gathering requires a destination and exactly one of source and text", () => {
   const added: unknown[] = [];
-  const ctx: Pick<SetupContext, "add"> = { add: (_registry, value) => void added.push(value) };
+  const ctx: AddContext = { add: (_registry, value) => void added.push(value) };
 
   seeds.add(ctx, { destination: "notes/AGENTS.md", source: "guidance/notes.md" });
   seeds.add(ctx, { destination: "previews/.gitignore", text: "*\n" });
   expect(added).toEqual([{ destination: "notes/AGENTS.md", source: "guidance/notes.md" }, { destination: "previews/.gitignore", text: "*\n" }]);
-  expect(seeds.id).toBe("seeds.seed");
-
-  expect(seeds.parse({ destination: "a.md", source: "a.md" })).toEqual({ destination: "a.md", source: "a.md" });
-  expect(seeds.parse({ destination: "a.md", text: "" })).toEqual({ destination: "a.md", text: "" });
-  expect(() => seeds.parse({ destination: "a.md", source: "a.md", text: "x" })).toThrow("seed a.md: give exactly one of source and text");
-  expect(() => seeds.parse({ destination: "a.md" })).toThrow("seed a.md: give exactly one of source and text");
-  expect(() => seeds.parse({ destination: "a.md", source: "a.md", mode: "x" })).toThrow("seed a.md: unknown key mode");
-  expect(() => seeds.parse({ destination: "a.md", text: 3 })).toThrow("seed a.md: text must be text");
-  expect(() => seeds.parse({ destination: "a.md", source: "" })).toThrow("seed a.md: source must be a path in the package");
-  expect(() => seeds.parse({ source: "a.md" })).toThrow("a seed: destination must be a path relative to the office");
+  expect(registryProblem(seeds, { destination: "a.md", source: "a.md" })).toBe("");
+  expect(registryProblem(seeds, { destination: "a.md", text: "" })).toBe("");
+  expect(registryProblem(seeds, { destination: "a.md", source: "a.md", text: "x" })).toContain("seeds: source or text: give exactly one");
+  expect(registryProblem(seeds, { destination: "a.md" })).toContain("source or text: give exactly one");
+  expect(registryProblem(seeds, { destination: "a.md", source: "a.md", mode: "x" })).toContain("mode is not declared");
+  expect(registryProblem(seeds, { destination: "a.md", text: 3 })).toContain("text must be string");
+  expect(registryProblem(seeds, { destination: "a.md", source: "" })).toContain("source must NOT have fewer than 1 characters");
+  expect(registryProblem(seeds, { source: "a.md" })).toContain("destination is required");
 
   if (false) {
     // @ts-expect-error both source and text
@@ -97,8 +96,8 @@ test("the definition registers the registry, commits the store and declares the 
   expect(Object.entries(definition.commands ?? {}).map(([name, { usage }]) => [name, usage])).toEqual([["seeds diff", "[<path>]"], ["seeds settle", "<path>"]]);
   const registered: string[] = [];
 
-  definition.setup?.({ settings: {}, registry: handle => void registered.push(handle.id), add: () => undefined, providers: { selected: () => false } });
-  expect(registered).toEqual(["seeds.seed"]);
+  definition.setup?.({ settings: {}, registry: handle => void registered.push(handle.id), add: () => undefined, providers: { selected: () => false, require: () => undefined } });
+  expect(registered).toEqual(["seeds"]);
 });
 
 test("a file keeps its bytes and mode, a folder lays down every file under it, hidden ones too, and text is written 0644 whatever the umask, each with its receipt and stored seed", () => {

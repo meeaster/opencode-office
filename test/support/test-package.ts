@@ -51,7 +51,7 @@ export function settingsSchema(defaults: Record<string, string | number | boolea
  * the object's source, and `prelude` any statements before it (imports, a marker).
  */
 export function definitionText(body: string, prelude = "") {
-  return `import { Package } from "@office/sdk";\n${prelude}\nexport default Package.define(${body});\n`;
+  return `import { Package, Registry } from "@office/sdk";\n${prelude}\nexport default Package.define(${body});\n`;
 }
 
 /**
@@ -73,7 +73,7 @@ export type TestSeed = { destination: string; source: string } | { destination: 
  * (handles match by id), so a package run from source needs no `@office/seeds` import.
  */
 export function seedingDefinition(seeds: TestSeed[]) {
-  return definitionText(`{ setup(ctx) { for (const seed of ${JSON.stringify(seeds)}) ctx.add({ id: "seeds.seed", parse: value => value }, seed); } }`);
+  return definitionText(`{ setup(ctx) { for (const seed of ${JSON.stringify(seeds)}) seeds.add(ctx, seed); } }`, 'const seeds = Registry.define({ id: "seeds", schema: { type: "object" } });');
 }
 
 /** A definition whose `sync` writes `text` to `file` in the office, so a test sees whether, and from which version, it ran. */

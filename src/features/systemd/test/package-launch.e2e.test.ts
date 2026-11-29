@@ -72,13 +72,13 @@ esac
     const profile = (value: string, extra = "") => definitionText(`{
       settings: ${settingsSchema({ recipe: false })},
       setup(ctx) {
-        ctx.add(recipes, {
+        mise.recipes.add(ctx, {
           name: "profile", setting: "recipe", description: "Profile", platforms: ["ubuntu-24.04-amd64"],
           bootstrap: "bootstrap.toml", ready: [${JSON.stringify(exe)}], env: { FROM_CLAIM: ${JSON.stringify(value)} },
         });
         ${extra}
       },
-    }`, 'import { recipes } from "@office/mise-integration/claims";' + (extra ? '\nimport { systemd } from "@office/systemd";' : ""));
+    }`, 'import { mise } from "@office/mise-integration";' + (extra ? '\nimport { systemd } from "@office/systemd";' : ""));
 
     writePackage(join(pkg, "office.ts"), profile("visible", `
       systemd.userUnits.add(ctx, { id: "observe", render: facts => "[Service]\\n" + facts.launch("start.sh") + "\\n[Install]\\nWantedBy=default.target\\n" });

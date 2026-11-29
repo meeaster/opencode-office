@@ -23,7 +23,7 @@ test("a refusal office sees in its own files stops up before any service; a tool
   mode(f, write, hostMode);
   writePackage(join(f.dir, "packages/needsbat/office.ts"), definitionText('{setup(ctx){tools.require(ctx,{name:"aqua:sharkdp/bat",minimum:"0.26.1",bin:"bat"})}, up(){ writeFileSync(process.env.HOME + "/up-ran", ""); return [] }}', 'import { tools } from "@office/tools";\nimport { writeFileSync } from "node:fs";'), { dependencies: ["tools"] });
   // A provider whose own list doesn't have the version its setting asks for.
-  writePackage(join(f.dir, "packages/widget/office.ts"), definitionText(`{settings:${settings},setup(ctx){tools.provide(ctx,{name:"widget",versionSetting:"version",install:mise.task("stage"),releases:()=>[],bin:"widget"})}}`, 'import { tools } from "@office/tools";\nimport { mise } from "@office/mise-integration/claims";'), { dependencies: ["tools", "mise-integration"] });
+  writePackage(join(f.dir, "packages/widget/office.ts"), definitionText(`{settings:${settings},setup(ctx){tools.provide(ctx,{name:"widget",versionSetting:"version",install:mise.task("stage"),releases:()=>[],bin:"widget"})}}`, 'import { tools } from "@office/tools";\nimport { mise } from "@office/mise-integration";'), { dependencies: ["tools", "mise-integration"] });
   write(join(f.dir, "packages/widget/mise.toml"), '[tasks.stage]\nrun = "true"\n');
   write(join(f.dir, "office.lock"), `${read(join(f.dir, "office.lock"))}  aqua:sharkdp/bat: { version: 0.26.1 }\n`);
   // mise logs each call, so the test can tell that it installed nothing.

@@ -215,9 +215,9 @@ test("a pending peer setting and duplicate requirements reject the staged tree; 
   const names = ["alpha", "bravo"];
 
   const installer = (destination: string, extra = "") => definitionText(`{setup(c){
-    c.add(installs,{name:"install",description:"Install",script:"run.ts",destination:"${destination}",ready:"${destination}",executable:false});
+    mise.installs.add(c, {name:"install",description:"Install",script:"run.ts",destination:"${destination}",ready:"${destination}",executable:false});
     ${extra}
-  }}`, `import {installs} from "@office/mise-integration/claims"; import {tools} from "@office/tools";`);
+  }}`, `import { mise } from "@office/mise-integration"; import {tools} from "@office/tools";`);
 
   const alpha = installer("~/.local/alpha");
   const dependencies = ["mise-integration", "tools"];
@@ -321,11 +321,11 @@ test("packages update retries without a provider whose newer commit fails setup 
   const yaml = join(dir, "office", "office.yaml");
   const names = ["provider", "consumer", "healthy"];
   const provider = (extra: string) => definitionText(`{setup(c){c.registry(items);${extra}},commands:{"provider show":{summary:"show",run({entries}){console.log("entries:" + entries(items).map(e => e.value.name).join(","))}}}}`, 'import {items} from "./items.ts";');
-  const consumer = (name: string) => definitionText(`{setup(c){c.add(items,{name:"${name}"})}}`, 'import {items} from "@office/provider/items";');
+  const consumer = (name: string) => definitionText(`{setup(c){items.add(c, {name:"${name}"})}}`, 'import {items} from "@office/provider/items";');
 
   const first = commit(repo, {
     "provider/package.json": packageJsonText("provider", "office.ts", { exports: { "./items": "./items.ts" } }),
-    "provider/items.ts": 'export const items = {id: "provider.items", parse: i => i};',
+    "provider/items.ts": 'import {Registry} from "@office/sdk"; export const items = Registry.define({id: "provider.items", schema: {type: "object"}});',
     "provider/office.ts": provider(""),
     "consumer/package.json": packageJsonText("consumer", "office.ts", { dependencies: ["provider"] }),
     "consumer/office.ts": consumer("one"),
@@ -358,7 +358,7 @@ test("packages update retries without a provider whose newer commit fails setup 
 test("an update that doesn't apply still records the references its switch resolved, and publishes no settings", async () => {
   const repo = join(dir, "recorded");
   const yaml = join(dir, "office", "office.yaml");
-  const docs = (name: string) => definitionText(`{settings:{type:"object",properties:{edition:{type:"string",default:"${name}"}}},setup(c){c.add(repositories,{name:"${name}",url:"https://example.invalid/${name}.git"})}}`, 'import {repositories} from "@office/references/repositories";');
+  const docs = (name: string) => definitionText(`{settings:{type:"object",properties:{edition:{type:"string",default:"${name}"}}},setup(c){references.add(c, {name:"${name}",url:"https://example.invalid/${name}.git"})}}`, 'import { references } from "@office/references";');
   const first = commit(repo, { "docs/package.json": packageJsonText("docs", "office.ts", { dependencies: ["references"] }), "docs/office.ts": docs("old-docs") });
   write(yaml, `name: test\npackages:\n  - {name: docs, repo: ${repo}, ref: ${first}, track: main, path: docs}\n`);
   await synced("packages");

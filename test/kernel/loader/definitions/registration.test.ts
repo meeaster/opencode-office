@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { parseEntries, problemLines } from "../../../../src/gather.ts";
 import { installedPackages } from "../../../../src/loader/definitions/inventory.ts";
 import { registerPackages } from "../../../../src/loader/definitions/registration.ts";
 import { requiredPackages } from "../../../../src/loader/sources/selection.ts";
@@ -40,12 +41,12 @@ async function register(...names: string[]) {
   return { setUp, failures };
 }
 
-const offer = `{ id: "provider.offers", parse: entry => entry }`;
-const integration = (body: string) => `import { Package } from "@office/sdk";\nexport default Package.integration()(${body});\n`;
+const offer = `Registry.define({ id: "provider.offers", schema: { type: "object" } })`;
+const integration = (body: string) => `import { Package, Registry } from "@office/sdk";\nexport default Package.integration()(${body});\n`;
 
 test("only selected integrations run, sequentially after their package's setup; an unread provider is a failure", async () => {
-  pkg("consumer", definitionText(`{settings:{type:"object",properties:{title:{type:"string",default:"T"}}},async setup(ctx){await Promise.resolve(); ctx.add(${offer}, { directory: "own" });}}`), { "@office/provider": "./adapters/skills.ts" });
-  write("packages/consumer/adapters/skills.ts", integration(`{ setup(ctx) { ctx.add(${offer}, { directory: "skills/review", title: ctx.settings.title }); } }`));
+  pkg("consumer", definitionText(`{settings:{type:"object",properties:{title:{type:"string",default:"T"}}},async setup(ctx){await Promise.resolve(); ${offer}.add(ctx, { directory: "own" });}}`), { "@office/provider": "./adapters/skills.ts" });
+  write("packages/consumer/adapters/skills.ts", integration(`{ setup(ctx) { ${offer}.add(ctx, { directory: "skills/review", title: ctx.settings.title }); } }`));
   pkg("provider", definitionText(`{ setup(ctx) { ctx.registry(${offer}); } }`));
 
   const absent = await register("consumer");
@@ -76,10 +77,10 @@ test("integration failures name the provider and module, retain the cause, and a
     ["failing", integration('{ setup() { throw new Error("no app name"); } }')],
     ["broken", 'import { apps } from "@office/absent-provider/apps";\nexport default apps;\n'],
     ["plain", "export default { setup() {} };\n"],
-    ["getter", `import { Package } from "@office/sdk";\nlet reads = 0;
+    ["getter", `import { Package, Registry } from "@office/sdk";\nlet reads = 0;
 const exported = Package.integration()({ get setup() {
   if (++reads > 1) throw new Error("read twice");
-  return function (ctx) { ctx.add(${offer}, { receiver: this === exported }); };
+  return function (ctx) { ${offer}.add(ctx, { receiver: this === exported }); };
 } });
 export default exported;\n`],
     ["unreadable", integration('{ get setup() { throw new Error("no setup yet"); } }')],
@@ -109,26 +110,32 @@ export default exported;\n`],
   expect(thrownUndefined).toHaveProperty("cause", undefined);
 });
 
-test("registration validates what setup adds and keeps a valid package's unparsed entries", async () => {
+test("registration checks registry ids and compiles schemas; values wait for gathering", async () => {
   pkg("foreign", definitionText(`{ setup(ctx) { ctx.registry(${offer}); } }`));
-  pkg("array", definitionText(`{ setup(ctx) { ctx.add(${offer}, ["x"]); } }`));
+  pkg("malformed", definitionText(`{ setup(ctx) { ctx.registry(Registry.define({ id: "malformed", schema: { type: "object", required: "title" } })); } }`));
+  pkg("provider", definitionText(`{ setup(ctx) { ctx.registry(${offer}); } }`));
+  pkg("array", definitionText(`{ setup(ctx) { ${offer}.add(ctx, ["x"]); } }`));
   pkg("catalog", definitionText(`{ setup(ctx) {
-    const own = { id: "catalog.items", parse() { throw new Error("parsed too early"); } };
+    const own = Registry.define({ id: "catalog", schema: { type: "object", properties: { count: { type: "integer", default: 1 } } } });
     ctx.registry(own);
-    ctx.add(own, { name: "first" });
-    ctx.add(${offer}, { title: "x" });
+    own.add(ctx, { name: "first" });
+    ${offer}.add(ctx, { title: "x" });
   } }`));
 
-  const { setUp, failures } = await register("foreign", "array", "catalog");
+  const { setUp, failures } = await register("foreign", "malformed", "array", "catalog", "provider");
 
   expect(failures.map(({ name, cause }) => [name, cause instanceof Error ? cause.message : cause])).toEqual([
     ["foreign", "invalid or duplicate registry provider.offers"],
-    ["array", "provider.offers: an entry must be a JSON object"],
+    ["malformed", expect.stringContaining("registry malformed: schema is invalid")],
   ]);
-  expect(setUp.map(pkg => pkg.name)).toEqual(["catalog"]);
-  expect([...setUp[0].registered.registries.keys()]).toEqual(["catalog.items"]);
-  expect(setUp[0].registered.additions).toEqual([
-    { id: "catalog.items", value: { name: "first" } },
+  expect(setUp.map(pkg => pkg.name)).toEqual(["array", "catalog", "provider"]);
+  expect([...setUp[1].registered.registries.keys()]).toEqual(["catalog"]);
+  expect(setUp[1].registered.additions).toEqual([
+    { id: "catalog", value: { name: "first" } },
     { id: "provider.offers", value: { title: "x" } },
   ]);
+  const gathered = parseEntries({ dir, references: [] }, setUp);
+
+  expect(problemLines(gathered.problems)).toEqual(["package array: provider.offers: value must be object"]);
+  expect(gathered.rows.get("catalog")?.[0]?.value).toEqual({ name: "first", count: 1 });
 });

@@ -48,42 +48,45 @@ for (const kind of ["local", "tracked"]) {
   }, 60_000);
 }
 
-test("reads return the provider's parsed values, a copy each; sync admits no batch whose registration failed", () => {
+test("reads return the provider's defaulted, frozen values; sync admits no batch whose registration failed", () => {
   const { dir, cli, select } = fixture("collections");
   const path = (name: string) => join(dir, "packages", name, "office.ts");
   const contract = join(dir, "packages/catalog/items.ts");
   const installed = () => lstatSync(join(dir, ".office/packages/office")).ino;
-  const author = definitionText('{setup(c){c.add(items,{name:"first",count:1})}}', 'import {items} from "@office/catalog/items";');
-  const shares = { exports: { "./items": "./items.ts" } };
+  const author = definitionText('{setup(c){catalog.items.add(c, {name:"first",count:1})}}', 'import {catalog} from "@office/catalog";');
+  const shares = { exports: { ".": "./items.ts" } };
   const uses = { dependencies: ["catalog"] };
-  const provider = definitionText('{setup(c){c.registry(items);}}', 'import {items} from "./items.ts";');
+  const provider = definitionText('{setup(c){c.registry(catalog.items);}}', 'import {catalog} from "./items.ts";');
   select("  - {name: alpha}\n  - {name: beta}\n  - {name: catalog}\n");
   writePackage(path("alpha"), author, uses);
   writePackage(path("catalog"), provider, shares);
-  write(contract, 'export const items={id:"catalog.items",parse(i){if(!Number.isFinite(i.count))throw Error("expected count");return {...i,count:i.count+1}}}');
+  write(contract, 'import {Registry} from "@office/sdk"; export const catalog={items: Registry.define({id:"catalog.items",schema:{type:"object",properties:{count:{type:"integer"},step:{type:"integer",default:2}}}})};');
   writePackage(path("beta"), definitionText(`{commands:{items:{summary:"items",run(i){
-    const handle={id:"catalog.items",parse(){throw Error("reader parser ran")}};
-    const first=i.entries(handle); if(first.length)first[0].value.count=99;console.log(JSON.stringify(i.entries(handle)));
+    const handle=Registry.define({id:"catalog.items",schema:{type:"object"},check(){throw Error("reader check ran")}});
+    const [first]=i.entries(handle);
+    if (first) {
+      try { first.value.count=99; } catch (error) { if (!(error instanceof TypeError)) throw error; }
+      console.log(Object.isFrozen(first.value), first.value === i.entries(handle)[0].value, first.value.count, first.value.step);
+    }
   }}}}`));
   cli(0, "sync", "--packages");
-  // Normalized once by the provider, not by the reader's handle; changing one read leaves the next alone.
-  expect(cli(0, "items")).toContain('"count":2');
+  expect(cli(0, "items")).toContain("true true 1 2");
   const synced = installed();
 
   writePackage(path("alpha"), 'throw Error("failed author")');
   expect(cli(1, "sync", "--packages")).toContain("FAILED package alpha: packages/alpha/office.ts: failed author");
   expect(installed()).toBe(synced);
   expect(cli(1, "items")).toContain("package alpha: packages/alpha/office.ts: failed author");
-  // A provider whose parser now refuses an author's entry stops sync, naming the author.
+  // A provider whose schema now refuses an author's entry stops sync, naming the author.
   writePackage(path("alpha"), author, uses);
-  write(contract, 'export const items={id:"catalog.items",parse(i){if(typeof i.count!=="string")throw Error("expected text");return i}}');
-  expect(cli(1, "sync", "--packages")).toContain("FAILED package alpha: expected text");
+  write(contract, 'import {Registry} from "@office/sdk"; export const catalog={items: Registry.define({id:"catalog.items",schema:{type:"object",properties:{count:{type:"string"}}}})};');
+  expect(cli(1, "sync", "--packages")).toContain("FAILED package alpha: catalog.items: count must be string");
   expect(installed()).toBe(synced);
   writePackage(path("alpha"), author.replace("count:1", 'count:"valid"'), uses);
-  writePackage(path("catalog"), provider.replace("c.registry(items);", 'c.registry(items);c.add(items,{name:"bad",count:1});'), shares);
-  expect(cli(1, "sync", "--packages")).toContain("FAILED package catalog: expected text");
+  writePackage(path("catalog"), provider.replace("c.registry(catalog.items);", 'c.registry(catalog.items);catalog.items.add(c, {name:"bad",count:1});'), shares);
+  expect(cli(1, "sync", "--packages")).toContain("FAILED package catalog: catalog.items: count must be string");
   expect(installed()).toBe(synced);
-  expect(cli(1, "items")).toContain("package catalog: expected text");
+  expect(cli(1, "items")).toContain("package catalog: catalog.items: count must be string");
 });
 
 test("a reader uses the provider as it is now; a writer that fails stops sync and leaves the applied references", () => {
@@ -91,21 +94,21 @@ test("a reader uses the provider as it is now; a writer that fails stops sync an
   const packages = join(dir, "packages");
   const contract = join(packages, "catalog/items.ts");
   const writer = join(packages, "alpha/office.ts");
-  const add = 'c.add(items,{name:"x",value:12});';
+  const add = 'catalog.items.add(c, {name:"x",value:12});';
   const uses = { dependencies: ["catalog"] };
-  const author = (body: string) => definitionText(`{setup(c){${body}}}`, `import {items} from "@office/catalog/items";`);
+  const author = (body: string) => definitionText(`{setup(c){${body}}}`, `import {catalog} from "@office/catalog";`);
   select("  - name: alpha\n  - name: catalog\n  - name: beta\n");
-  write(contract, 'export const items={id:"catalog.items",parse:i=>i};export const display=i=>i.value.toFixed(0)');
-  writePackage(join(packages, "catalog/office.ts"), definitionText('{setup(c){c.registry(items)}}', 'import {items} from "./items.ts";'), { exports: { "./items": "./items.ts" } });
-  writePackage(join(packages, "beta/office.ts"), definitionText(`{commands:{display:{summary:"display",run(i){console.log(i.entries(items).map(row=>display(row.value)).join(",") || "empty")}}}}`, `import {items,display} from "@office/catalog/items";`), uses);
+  write(contract, 'import {Registry} from "@office/sdk"; export const catalog={items: Registry.define({id:"catalog.items",schema:{type:"object"}}), display: e=>e.value.toFixed(0)};');
+  writePackage(join(packages, "catalog/office.ts"), definitionText('{setup(c){c.registry(catalog.items)}}', 'import {catalog} from "./items.ts";'), { exports: { ".": "./items.ts" } });
+  writePackage(join(packages, "beta/office.ts"), definitionText(`{commands:{display:{summary:"display",run(i){console.log(i.entries(catalog.items).map(row=>catalog.display(row.value)).join(",") || "empty")}}}}`, `import {catalog} from "@office/catalog";`), uses);
   writePackage(writer, author(add), uses);
   cli(0, "sync", "--packages");
   expect(cli(0, "display")).toContain("12");
   const snapshot = join(dir, ".office/resolved/references.json");
   const previous = read(snapshot);
 
-  // An unsynced provider edit parses this run's additions: no old row meets the new reader.
-  write(contract, 'export const items={id:"catalog.items",parse:i=>({...i,value:"v"+i.value})};export const display=i=>i.value.toUpperCase()');
+  // An unsynced provider edit changes this run's defaults: no old row meets the new reader.
+  write(contract, 'import {Registry} from "@office/sdk"; export const catalog={items: Registry.define({id:"catalog.items",schema:{type:"object",properties:{prefix:{type:"string",default:"v"}}}}), display: e=>e.prefix.toUpperCase()+e.value};');
   expect(cli(0, "display")).toContain("V12");
   // A registry without a key accepts equal entries.
   writePackage(writer, author(add + add), uses);
@@ -120,13 +123,13 @@ test("a reader uses the provider as it is now; a writer that fails stops sync an
 });
 
 for (const order of [["alpha", "catalog"], ["catalog", "alpha"]]) {
-  test(`tracked ${order.join(" then ")} publishes the final parser on the first update`, () => {
+  test(`tracked ${order.join(" then ")} publishes the final registry schema on the first update`, () => {
     const { dir, cli, select } = fixture(`pair-${order[0]}`);
     const repo = join(root, `source-${order[0]}`);
     git(["init", "-qb", "main", repo]);
 
     const contract = (unit: string) => {
-      write(join(repo, "catalog/exports/items.ts"), `import {readFileSync} from "node:fs";export const unit=readFileSync(new URL("../unit.txt",import.meta.url),"utf8");export const items={id:"catalog.items",parse:i=>({...i,unit})}`);
+      write(join(repo, "catalog/exports/items.ts"), `import {Registry} from "@office/sdk"; import {readFileSync} from "node:fs"; const unit=readFileSync(new URL("../unit.txt",import.meta.url),"utf8"); export const catalog={unit, items: Registry.define({id:"catalog.items",schema:{type:"object",properties:{unit:{type:"string",default:unit}}}})};`);
       write(join(repo, "catalog/unit.txt"), unit);
     };
 
@@ -134,11 +137,11 @@ for (const order of [["alpha", "catalog"], ["catalog", "alpha"]]) {
     write(join(repo, "alpha/compose.yaml"), "services: {alpha: {image: example/alpha}}\n");
     write(join(repo, "alpha/exports/expected.ts"), `export const expected="metres"`);
     writePackage(consumer, definitionText(`{settings:{type:"object",additionalProperties:false,properties:{enabled:{type:"boolean",default:false}}},setup(c){if(c.settings.enabled){
-      c.add(items,{name:"sample"});}}}`, `import {items,unit} from "@office/catalog/items";import {expected} from "./exports/expected.ts";
-      if(unit!==expected)throw Error("incompatible revisions");`), { exports: { "./expected": "./exports/expected.ts" }, dependencies: ["catalog"] });
-    writePackage(join(repo, "catalog/office.ts"), definitionText(`{setup(c){c.registry(items)},
-      commands:{measure:{summary:"measure",run(i){console.log(i.entries(items)[0].value.unit)}}}}`, `import {items,unit} from "./exports/items.ts";import {expected} from "@office/alpha/expected";
-      if(expected!==unit)throw Error("incompatible revisions");`), { exports: { "./items": "./exports/items.ts" }, dependencies: ["alpha"] });
+      catalog.items.add(c, {name:"sample"});}}}`, `import {catalog} from "@office/catalog";import {expected} from "./exports/expected.ts";
+      if(catalog.unit!==expected)throw Error("incompatible revisions");`), { exports: { "./expected": "./exports/expected.ts" }, dependencies: ["catalog"] });
+    writePackage(join(repo, "catalog/office.ts"), definitionText(`{setup(c){c.registry(catalog.items)},
+      commands:{measure:{summary:"measure",run(i){console.log(i.entries(catalog.items)[0].value.unit)}}}}`, `import {catalog} from "./exports/items.ts";import {expected} from "@office/alpha/expected";
+      if(expected!==catalog.unit)throw Error("incompatible revisions");`), { exports: { ".": "./exports/items.ts" }, dependencies: ["alpha"] });
     contract("metres");
     const first = commit(repo);
     select(order.map(name => `  - {name: ${name}, repo: ${repo}, ref: ${first}, path: ${name}, track: main${name === "alpha" ? ", settings: {enabled: true}" : ""}}\n`).join(""));

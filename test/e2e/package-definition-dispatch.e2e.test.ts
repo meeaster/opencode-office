@@ -162,7 +162,7 @@ test("a package command runs from the packages as they are now: edits, settings,
   const module = (commands: string, body = "") => definitionText(`{
     settings:{type:"object",additionalProperties:false,properties:{label:{type:"string",default:"old"},paper:{type:"boolean",default:true}}},
     commands:{${commands}},
-    setup(ctx) {if (ctx.settings.paper) ctx.add({id:"references.repository",parse:e=>e},{name:"paper",url:"local"}); ${body}}}`, `import {print} from "./edition.ts";`);
+    setup(ctx) {if (ctx.settings.paper) references.add(ctx, {name:"paper",url:"local"}); ${body}}}`, `import {print} from "./edition.ts"; const references = Registry.define({id:"references",schema:{type:"object"}});`);
 
   writePackage(join(ink, "office.ts"), module(route("folio show", ["folio read"])));
   write(join(ink, "edition.ts"), 'export function print(label: string) { console.log("first:" + label) }');
@@ -184,7 +184,7 @@ test("a package command runs from the packages as they are now: edits, settings,
 
   // A renamed command, a new alias and a new entry; the old name is gone.
   select(`${press}  - {name: ink, settings: {label: new}}\n`);
-  writePackage(join(ink, "office.ts"), module(route("folio print", ["folio out"]), 'ctx.add({id:"references.repository",parse:e=>e},{name:"ink-new",url:"added"});'));
+  writePackage(join(ink, "office.ts"), module(route("folio print", ["folio out"]), 'references.add(ctx, {name:"ink-new",url:"added"});'));
   expect(cli(0, "references", "list")).toContain("ink-new\tadded\tpackage ink");
   expect(cli(0, "folio", "print")).toContain("edited:new");
   expect(cli(0, "folio", "out")).toContain("edited:new");

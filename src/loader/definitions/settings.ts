@@ -1,4 +1,5 @@
 import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
+import type { JsonValue } from "../../../sdk/index.ts";
 import { MalformedSettings, type PackageManifest } from "../sources/manifest-schema.ts";
 import type { SettingValue } from "../../schema.ts";
 import type { Parsed } from "../../parse.ts";
@@ -30,26 +31,29 @@ export function schemaSettings({ entry }: Pick<ResolvedPackage, "entry">, manife
   }) };
 }
 
-// One Ajv for every package's settings schema. It registers no schema under its `$id`, so two
+// One Ajv for all package schemas. It registers no schema under its `$id`, so two
 // packages can use the same one, and a `$ref` reaches only within its own schema, as with an Ajv
 // of its own. Compiled validators are kept by schema text, so reading a package again reuses one.
-const settingsAjv = new Ajv2020({ useDefaults: true, allErrors: true, ownProperties: true, strict: false, validateFormats: false, addUsedSchema: false });
-const settingsValidators = new Map<string, ValidateFunction>();
+const ajv = new Ajv2020({ useDefaults: true, allErrors: true, ownProperties: true, strict: false, validateFormats: false, addUsedSchema: false });
+const validators = new Map<string, ValidateFunction>();
+
+export function compileSchema(schema: { readonly [keyword: string]: JsonValue }): ValidateFunction {
+  if (schema?.type !== "object") throw new Error('its root must have type: "object"');
+  const text = JSON.stringify(schema);
+  const validate = validators.get(text) ?? ajv.compile(schema);
+
+  if ("$async" in validate) throw new Error("must be a synchronous schema");
+  validators.set(text, validate);
+
+  return validate;
+}
 
 /** The validator of a package's settings schema, or the problem, naming the file, with a root that isn't an object or an invalid schema. */
 function settingsValidator(manifest: PackageManifest, file: string): Parsed<ValidateFunction> {
   if (manifest.settings instanceof MalformedSettings) return { ok: false, errors: [`${file}: settings: ${manifest.settings.problem}`] };
 
-  if (manifest.settings.type !== "object") return { ok: false, errors: [`${file}: settings: its root must have type: "object"`] };
-  const text = JSON.stringify(manifest.settings);
-
   try {
-    const validate = settingsValidators.get(text) ?? settingsAjv.compile(manifest.settings);
-
-    if ("$async" in validate) throw new Error("must be a synchronous schema");
-    settingsValidators.set(text, validate);
-
-    return { ok: true, value: validate };
+    return { ok: true, value: compileSchema(manifest.settings) };
   } catch (error) {
     return { ok: false, errors: [`${file}: settings: ${error instanceof Error ? error.message : String(error)}`] };
   }

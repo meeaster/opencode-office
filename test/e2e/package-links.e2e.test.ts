@@ -13,9 +13,9 @@ const { root, write, read, commit, fixture, published } = definitionFixture();
 /** A consumer that adds a reference named after what it imports, and prints it from a command. */
 function consumer(imports: string, value: string) {
   return definitionText(`{setup(ctx){
-      ctx.add(repositories,{name:${value},url:"https://example.invalid/r.git"});
+      references.add(ctx, {name:${value},url:"https://example.invalid/r.git"});
     },
-    commands:{"consumer show":{summary:"show",run(){console.log("value", ${value})}}}}`, `import {repositories} from "@office/references/repositories"; ${imports}`);
+    commands:{"consumer show":{summary:"show",run(){console.log("value", ${value})}}}}`, `import { references } from "@office/references"; ${imports}`);
 }
 
 const dependencies = ["provider", "references"];
@@ -136,7 +136,7 @@ test("the editor link stays out of Git without a node_modules rule, and check re
 
   // The template's tsconfig.json follows the same imports through the editor link, and leaves working repositories out.
   // A local package's typed definition: Package from @office/sdk, a handle from another package.
-  write(join(dir, "packages/consumer/typed.ts"), 'import { Package } from "@office/sdk"; import { repositories } from "@office/references/repositories"; import { value } from "@office/provider";\nexport default Package.define({ settings: { type: "object", additionalProperties: false, properties: { url: { type: "string", default: "u" } } }, setup(ctx) { ctx.add(repositories, { name: value, url: ctx.settings.url }); } });\n');
+  write(join(dir, "packages/consumer/typed.ts"), 'import { Package } from "@office/sdk"; import { references } from "@office/references"; import { value } from "@office/provider";\nexport default Package.define({ settings: { type: "object", additionalProperties: false, properties: { url: { type: "string", default: "u" } } }, setup(ctx) { references.add(ctx, { name: value, url: ctx.settings.url }); } });\n');
   write(join(dir, "repos/example/broken.ts"), 'const broken: number = "not a number";');
   const checkout = toolPath(".");
   // With the template's own strict settings, nothing relaxed.

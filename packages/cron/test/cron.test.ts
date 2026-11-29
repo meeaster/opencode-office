@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import type { RegistryEntry } from "@office/sdk";
-import { crontab, effectiveJobs, type GivenSettings, type Job, jobs } from "../handles.ts";
+import { registryProblem } from "../../../test/support/registries.fixture.ts";
+import { crontab, effectiveJobs } from "../effective.ts";
+import { cron, type GivenSettings, type Job } from "../handles.ts";
 import { catchUp, catchUpJob, missedRun, runJob } from "../runner.ts";
 
 let root: string;
@@ -33,9 +35,9 @@ type Mode = "host" | "managed-host" | "container";
 
 const office = (mode: Mode = "host", dir = root) => ({ dir, name: "test", mode, launcher: join(root, "bin/office") });
 
-/** Entries as `entries(jobs)` returns them: each parsed by the registry, owned by `owner` in packages/<owner>. */
+/** Entries as `entries(cron.jobs)` returns them, owned by `owner` in packages/<owner>. */
 function declared(owner: string, ...list: Job[]) {
-  return list.map(job => ({ value: jobs.parse(job), owner, folder: join(root, "packages", owner) }));
+  return list.map(value => ({ value, owner, folder: join(root, "packages", owner) }));
 }
 
 /** Packages demo and office with their scripts, and the office's own script. */
@@ -56,38 +58,35 @@ const own = { jobs: { digest: { schedule: "0 6 * * *", script: "cron/office.sh" 
 
 const ids = (list: { id: string }[]) => list.map(job => job.id);
 
-test("the registry's parser keeps every check of a declared job, on plain values, and names the job", () => {
+test("the registry validates declared jobs and names the job and rejected field", () => {
   const job = { name: "digest", schedule: "@daily", script: "scripts/digest.sh" };
 
-  expect(jobs.parse(job)).toEqual(job);
-  expect(jobs.parse({ ...job, when: "managed-host" })).toEqual({ ...job, when: "managed-host" });
+  expect(registryProblem(cron.jobs, job)).toBe("");
+  expect(registryProblem(cron.jobs, { ...job, when: "managed-host" })).toBe("");
 
   const refused: [RegistryEntry, string][] = [
-    [{ ...job, schedule: "every tuesday" }, "cron job digest: schedule must be"],
+    [{ ...job, schedule: "every tuesday" }, "cron.jobs digest: schedule must be"],
     [{ ...job, schedule: "*/0 * * * *" }, "schedule must be"],
     [{ ...job, schedule: "0 99 * * *" }, "schedule must be"],
     [{ ...job, schedule: "@reboot" }, "schedule must be"],
     [{ ...job, schedule: "0 0 * * *\n* * * * * touch x" }, "schedule must be"],
     [{ ...job, schedule: 6 }, "schedule must be"],
-    [{ ...job, script: "../outside.sh" }, "cron job digest: script must be a relative .sh path"],
-    [{ ...job, script: "/tmp/run.sh" }, "script must be a relative .sh path"],
-    [{ ...job, script: "run.sh; id" }, "script must be a relative .sh path"],
-    [{ ...job, script: "scripts/./run.sh" }, "script must be a relative .sh path"],
-    [{ ...job, script: "run.txt" }, "script must be a relative .sh path"],
-    [{ ...job, name: "a".repeat(49) }, "must be at most 48 lowercase letters"],
-    [{ ...job, name: "constructor" }, "must be at most 48"],
-    [{ ...job, name: "Digest" }, "must be at most 48"],
-    [{ ...job, name: 7 }, "must be at most 48"],
-    [{ ...job, when: "external" }, "cron job digest: when must be host, managed-host or container"],
-    [{ ...job, enabled: false }, "cron job digest: unknown key enabled"],
+    [{ ...job, script: "../outside.sh" }, "cron.jobs digest: script must match pattern"],
+    [{ ...job, script: "/tmp/run.sh" }, "script must match pattern"],
+    [{ ...job, script: "run.sh; id" }, "script must match pattern"],
+    [{ ...job, script: "scripts/./run.sh" }, "script must match pattern"],
+    [{ ...job, script: "run.txt" }, "script must match pattern"],
+    [{ ...job, name: "a".repeat(49) }, "name must NOT have more than 48 characters"],
+    [{ ...job, name: "constructor" }, "name must NOT be valid"],
+    [{ ...job, name: "Digest" }, "name must match pattern"],
+    [{ ...job, name: 7 }, "cron.jobs: name must be string"],
+    [{ ...job, when: "external" }, "cron.jobs digest: when must be equal to one of the allowed values"],
+    [{ ...job, enabled: false }, "cron.jobs digest: enabled is not declared"],
   ];
 
-  expect(jobs.parse({ ...job, name: "a".repeat(48) }).name).toBe("a".repeat(48));
+  expect(registryProblem(cron.jobs, { ...job, name: "a".repeat(48) })).toBe("");
 
-  for (const [input, message] of refused) expect(() => jobs.parse(input)).toThrow(message);
-  // A name is unique within the package that adds it, not across packages.
-  expect(jobs.key?.(job)).toBe("digest");
-  expect(jobs.keyScope).toBe("package");
+  for (const [input, message] of refused) expect(registryProblem(cron.jobs, input)).toContain(message);
 });
 
 test("effective jobs: the office's own first, then packages'; when decides by mode, and host covers a managed host", () => {

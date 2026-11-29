@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import type { Entry } from "@office/sdk";
-import type { App } from "../apps.ts";
+import type { App } from "../handles.ts";
 import { appFolders } from "../inventory.ts";
 import { recordContributed, sessionText } from "../session.ts";
 

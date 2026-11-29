@@ -38,7 +38,7 @@ export function catalog(office: string, settings: SkillSettings, entries: Entrie
   for (const { owner, root, value } of entries(skills)) {
     const source = `package ${owner}`;
 
-    if ("folder" in value) {
+    if (value.folder !== undefined) {
       const { folder } = value;
       const label = `folder ${folder} (${source})`;
       const dir = join(office, folder);

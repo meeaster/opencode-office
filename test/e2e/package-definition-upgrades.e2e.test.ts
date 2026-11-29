@@ -19,7 +19,7 @@ test("tracked updates validate the consuming settings and staged assets before p
   git(["init", "-q", "-b", "main", repo]);
   // Its seeds are a folder: a file added there would be laid down by any revision that publishes.
   const seeded = 'setup(c){seeds.add(c,{destination:"seeded",source:"seed"});opencode.plugins.add(c,{directory:"plugin"})},';
-  const withSeeds = (body: string) => definitionText(body, 'import {seeds} from "@office/seeds"; import {opencode} from "@office/opencode";');
+  const withSeeds = (body: string) => definitionText(body, 'import {seeds} from "@office/seeds"; import {opencode} from "@office/opencode"; const jobs = Registry.define({id:"cron.jobs",schema:{type:"object"}});');
   const definition = withSeeds(`{${seeded}commands:{edition:{summary:"Current edition",run(){console.log("original edition")}}},settings:{type:"object",additionalProperties:false,required:["title"],properties:{title:{type:"string"}}}}`);
   const uses = { dependencies: ["seeds", "opencode"] };
   writePackage(join(source, "office.ts"), definition, uses);
@@ -52,8 +52,8 @@ test("tracked updates validate the consuming settings and staged assets before p
     // The ways jobs were declared before cron was a package are unknown keys.
     [definition.replace("settings:", 'cron:{job:{script:"job.sh",schedule:"@daily"}},settings:'), "office.ts: cron: must be a mapping of"],
     [definition.replace("settings:", 'registerCron(){},settings:'), "office.ts: registerCron: must be a mapping of"],
-    // A job the cron registry's parser refuses (handles match by id, so no import is needed).
-    [definition.replace(seeded, `setup(c){seeds.add(c,{destination:"seeded",source:"seed"});opencode.plugins.add(c,{directory:"plugin"});c.add({id:"cron.jobs",parse:v=>v},{name:"job",schedule:"every tuesday",script:"job.sh"})},`), "cron job job: schedule must be"],
+    // A job the cron registry refuses (handles match by id, so no import is needed).
+    [definition.replace(seeded, `setup(c){seeds.add(c,{destination:"seeded",source:"seed"});opencode.plugins.add(c,{directory:"plugin"});jobs.add(c, {name:"job",schedule:"every tuesday",script:"job.sh"})},`), "cron.jobs job: schedule must be"],
     [definition.replace(seeded, `setup(c){seeds.add(c,{destination:"seeded",source:"seed"});opencode.plugins.add(c,{directory:"plugin"});throw Error("interrupted replacement")},`), "interrupted replacement"],
   ]) {
     writePackage(join(source, "office.ts"), candidate, uses);
@@ -70,8 +70,8 @@ test("tracked updates validate the consuming settings and staged assets before p
   writePackage(join(source, "office.ts"), withSeeds(`{settings:{type:"object",additionalProperties:false,properties:{enabled:{type:"boolean",default:false}}},async setup(c){
     seeds.add(c,{destination:"seeded",source:"seed"});
     if(c.settings.enabled){
-      const {repositories}=await import("@office/references/repositories");
-      c.add(repositories,{name:"enabled",url:"new-revision"});
+      const {references}=await import("@office/references");
+      references.add(c, {name:"enabled",url:"new-revision"});
     }
   }}`), uses);
   // The new revision also changes both seeds' source files: the unchanged file is replaced, the edited one offered, each against the new bytes.
@@ -97,11 +97,11 @@ test("tracked updates validate the consuming settings and staged assets before p
   expect(read(join(dir, "seeded/edited.md"))).toBe("the owner's edit\n");
   expect(cli(0, "--help")).toContain("seeds settle <path>");
 
-  // A job whose script the new commit lacks passes the parser: the set is published, then the cron
+  // A job whose script the new commit lacks passes registry validation: the set is published, then the cron
   // package's sync, and every command after it, names the job.
   writePackage(join(source, "office.ts"), withSeeds(`{settings:{type:"object",additionalProperties:false,properties:{enabled:{type:"boolean",default:false}}},setup(c){
     seeds.add(c,{destination:"seeded",source:"seed"});
-    c.add({id:"cron.jobs",parse:v=>v},{name:"digest",schedule:"@daily",script:"digest.sh"});
+    jobs.add(c, {name:"digest",schedule:"@daily",script:"digest.sh"});
   }}`), uses);
   const lacking = commit(repo);
   const missing = "cron package.shared.digest: digest.sh must be an existing regular script inside package shared's folder";

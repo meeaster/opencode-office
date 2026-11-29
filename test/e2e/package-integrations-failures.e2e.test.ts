@@ -24,7 +24,7 @@ test("a selected provider whose public export breaks fails the command and admis
   f.cli(0, "sync", "--packages");
   const published = installed(f.dir);
 
-  write(manifest, read(manifest).replace('"exports": { "./apps": "./apps.ts" }', '"exports": {}'));
+  write(manifest, read(manifest).replace('"exports": { ".": "./handles.ts" }', '"exports": {}'));
   evaluated(f);
   const failure = "package chatgpt-routing: integration @office/mock-executor (executor.ts): its module failed to load: Cannot find package '@office/mock-executor' imported from ";
 

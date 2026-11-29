@@ -13,7 +13,7 @@ import { machinePlatform, systemApplies, systemPlatformVariable } from "../syste
 import { installedPackages } from "../../../loader/definitions/inventory.ts";
 import { requiredPackages } from "../../../loader/sources/selection.ts";
 import { project } from "../projection.ts";
-import { recipes, type Recipe } from "../../../../packages/mise-integration/claims.ts";
+import { mise, type Recipe } from "../../../../packages/mise-integration/handles.ts";
 import { fragmentNotes } from "../delivery.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
 import { readAppliedSettings } from "../../../../sdk/applied-settings.ts";
@@ -61,12 +61,12 @@ function demo(system = recipe(), schema = settingsSchema({ host: true, system: f
   writePackage(join(office, "packages/demo/office.ts"), definitionText(`{
     settings: ${schema},
     setup(ctx) {
-      if (ctx.settings.host) ctx.add(installs, { name: "install", description: "Demo", destination: "~/.local/bin/demo", ready: "~/.local/bin/demo", script: "scripts/install.ts", executable: true });
-      ctx.add(recipes, ${JSON.stringify(system)});
+      if (ctx.settings.host) installs.add(ctx, { name: "install", description: "Demo", destination: "~/.local/bin/demo", ready: "~/.local/bin/demo", script: "scripts/install.ts", executable: true });
+      recipes.add(ctx, ${JSON.stringify(system)});
     },
   }`, `
-    const installs = { id: "mise-integration.installs", parse: value => value };
-    const recipes = { id: "mise-integration.recipes", parse: value => value };
+    const installs = Registry.define({ id: "mise-integration.installs", schema: { type: "object" } });
+    const recipes = Registry.define({ id: "mise-integration.recipes", schema: { type: "object" } });
   `));
   write(join(office, "packages/demo/scripts/install.ts"), "");
   write(join(office, "packages/demo/scripts/prepare.sh"), "");
@@ -169,9 +169,9 @@ test("two enabled recipes setting the same variable are named and the variable i
   writePackage(join(other, "office.ts"), definitionText(`{
     settings: ${settingsSchema({ system: false })},
     setup(ctx) {
-      ctx.add(recipes, ${JSON.stringify(recipe({ name: "other", prepare: undefined }))});
+      recipes.add(ctx, ${JSON.stringify(recipe({ name: "other", prepare: undefined }))});
     },
-  }`, 'const recipes = { id: "mise-integration.recipes", parse: value => value };'));
+  }`, 'const recipes = Registry.define({ id: "mise-integration.recipes", schema: { type: "object" } });'));
   write(join(other, "system/bootstrap.toml"), "[bootstrap.packages]\n");
   write(config, `${readFileSync(config, "utf8")}  - name: other\n${on}`);
   grantConsent(loadOffice(office), "");
@@ -307,7 +307,7 @@ test("a recipe applies only when office.yaml explicitly enables its setting and 
 
   demo(recipe(), `{type:"object",properties:{system:{type:"boolean",default:false}},allOf:[{properties:{system:{default:true}}}]}`);
   mode("host");
-  const rows = [{ id: recipes.id, value: recipe() }];
+  const rows = [{ id: mise.recipes.id, value: recipe() }];
   const problem = "packages.demo.settings.system: resolves to true though office.yaml doesn't set it; the setting of a system setup must default to off, so an office opts in";
 
   expect(() => project(read().item, rows)).toThrow(`system recipe demo: ${problem}`);

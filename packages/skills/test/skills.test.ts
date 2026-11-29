@@ -4,7 +4,9 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { CommandInputs, Entries, Registry, RegistryEntry, Settings, SyncInputs } from "@office/sdk";
+import type { CommandInputs, Entries, RegistryEntry, Settings, SyncInputs } from "@office/sdk";
+import { readEntries } from "../../../src/gather.ts";
+import { registryProblem } from "../../../test/support/registries.fixture.ts";
 import { checkoutFolder, ensureCheckout, resolveTrack } from "../git.ts";
 import { skills } from "../handles.ts";
 import { receiptFile } from "../links.ts";
@@ -62,7 +64,9 @@ type Offered = { owner: string; root: string; directory: string };
 
 /** Entries holding the skill offers `offered`, whatever else is asked for. */
 function entriesOf(offered: Offered[] = []): Entries {
-  return <Value extends RegistryEntry>(registry: Registry<Value>) => offered.flatMap(({ owner, root: at, directory }) => registry.id === skills.id ? [{ value: registry.parse({ directory }), owner, namespace: owner, settings: {}, folder: at, root: at }] : []);
+  const rows = offered.map(({ owner, root: at, directory }) => ({ id: skills.id, value: { directory }, owner, namespace: owner, settings: {}, folder: at, root: at }));
+
+  return registry => readEntries(rows, registry);
 }
 
 const office_ = () => ({ dir: office, name: "test", mode: "container" as const, launcher: "office" });
@@ -123,14 +127,20 @@ const link = (id: string) => join(office, ".agents/skills", id);
 const host = { timers: { set: () => [], clear: () => [], status: () => [] } };
 
 test("skills.add takes a package-relative skill directory or an office-relative folder of skills", () => {
-  expect(skills.parse({ directory: "skills/review" })).toEqual({ directory: "skills/review" });
-  expect(() => skills.parse({ directory: "../review" })).toThrow("directory must be a relative path inside the package");
-  expect(() => skills.parse({ directory: "skills/Review" })).toThrow("must end in a skill ID");
-  expect(() => skills.parse({ directory: "skills/review", name: "x" })).toThrow("unknown key name");
-  expect(skills.parse({ folder: ".office/data/demo/skills/" })).toEqual({ folder: ".office/data/demo/skills" });
-  expect(() => skills.parse({ folder: "/outside" })).toThrow("folder must be a path relative to the office root");
-  expect(() => skills.parse({ folder: "x\n/../../outside" })).toThrow("folder must be a path relative to the office root");
-  expect(() => skills.parse({ directory: "skills/review", folder: "skills" })).toThrow("must have either directory or folder");
+  expect(registryProblem(skills, { directory: "skills/review" })).toBe("");
+  expect(registryProblem(skills, { directory: "../review" })).toContain("directory must match pattern");
+  expect(registryProblem(skills, { directory: "skills/Review" })).toContain("directory must match pattern");
+  expect(registryProblem(skills, { directory: "skills/review", name: "x" })).toContain("name is not declared");
+  skills.add({ add: (handle, value) => {
+    expect<RegistryEntry>(value).toEqual({ folder: ".office/data/demo/skills" });
+    expect(registryProblem(handle, value)).toBe("");
+  } }, { folder: ".office/data/demo/./skills/" });
+  expect(registryProblem(skills, { folder: ".office/data/demo/skills/" })).toContain("folder must match pattern");
+  expect(registryProblem(skills, { folder: "/outside" })).toContain("folder must match pattern");
+  expect(registryProblem(skills, { folder: "x\n/../../outside" })).toContain("folder must match pattern");
+  expect(registryProblem(skills, { folder: "x\u2028/../../outside" })).toContain("folder must match pattern");
+  expect(registryProblem(skills, { directory: "skills/review", folder: "skills" })).toContain("directory or folder: give exactly one");
+  expect(registryProblem(skills, {})).toContain("directory or folder: give exactly one");
 });
 
 test("list gives every offer's ID, source and status, sorted, from packages, a folder and a Git source, without fetching or writing", async () => {

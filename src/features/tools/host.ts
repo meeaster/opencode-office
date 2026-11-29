@@ -136,20 +136,19 @@ export function planUnmet(office: Office, packages: readonly GatheredPackage[], 
 }
 
 /** Up's checks before any service starts: what applying would refuse from this machine's files alone (checkTools). */
-export async function precheckTools(office: Office, gathered: Pick<Gathered, "packages" | "registries">, { upgrade }: { upgrade: boolean }): Promise<Application> {
+export async function precheckTools(office: Office, gathered: Pick<Gathered, "packages">, { upgrade }: { upgrade: boolean }): Promise<Application> {
   if (office.opencode.mode !== "host") return { ok: true, lines: [] };
 
-  return checkTools(office, gathered.packages, { upgrade, releases: liveReleases(gathered) });
+  return checkTools(office, gathered.packages, { upgrade, releases: liveReleases });
 }
 
 /** Up's part: records what is still missing, then installs, and with `upgrade` switches, the shared tools. */
-export async function reconcileTools(office: Office, gathered: Pick<Gathered, "packages" | "registries">, { upgrade, run = spawnRun(), env = process.env }: { upgrade: boolean; run?: Run; env?: Readonly<Record<string, string | undefined>> }): Promise<Application> {
+export async function reconcileTools(office: Office, gathered: Pick<Gathered, "packages">, { upgrade, run = spawnRun(), env = process.env }: { upgrade: boolean; run?: Run; env?: Readonly<Record<string, string | undefined>> }): Promise<Application> {
   if (office.opencode.mode !== "host") return { ok: true, lines: [] };
   const firewalled = firewalledMise(office, env);
 
   if (!firewalled.ok) {
-    const releases = liveReleases(gathered);
-    const idle = unmetTools(office, gathered.packages).length === 0 && !(await stagingNeeded(office, gathered.packages, { upgrade, releases }));
+    const idle = unmetTools(office, gathered.packages).length === 0 && !(await stagingNeeded(office, gathered.packages, { upgrade, releases: liveReleases }));
 
     return idle ? { ok: true, lines: [] } : { ok: false, lines: [`FAILED ${firewalled.reason}; no shared tool was selected, installed or switched`] };
   }
@@ -157,7 +156,7 @@ export async function reconcileTools(office: Office, gathered: Pick<Gathered, "p
   const { tools } = firewalled;
   const calls = counted(run);
   const recorded = selectTools(office, gathered.packages, { ...tools.inputs, run: calls.run, env, unmet: true });
-  const applied = recorded.ok ? await applyTools(office, gathered.packages, { ...tools.inputs, run: calls.run, env, upgrade, releases: liveReleases(gathered) }) : recorded;
+  const applied = recorded.ok ? await applyTools(office, gathered.packages, { ...tools.inputs, run: calls.run, env, upgrade, releases: liveReleases }) : recorded;
   const lines = recorded.ok ? [...recorded.lines, ...applied.lines] : recorded.lines;
 
   return { ok: applied.ok, lines: calls.used() ? [attestation(tools), ...lines] : lines };

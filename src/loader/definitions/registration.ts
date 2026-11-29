@@ -1,20 +1,18 @@
 import * as v from "valibot";
-import type { Integration, Registry, RegistryEntry, SettingValue, SetupContext } from "../../../sdk/index.ts";
+import type { Integration, RegistryDefinition, RegistryEntry, SettingValue, SetupContext } from "../../../sdk/index.ts";
 import { definitionRoot, packageDeliveryDir } from "../../bound-paths.ts";
 import type { Office } from "../../office.ts";
 import type { PackageManifest } from "../sources/manifest-schema.ts";
-import { settingValue } from "../../schema.ts";
 import { loadIntegrations, selectedIntegrations } from "./integrations.ts";
 import type { InstalledPackages } from "./inventory.ts";
+import { compileSchema } from "./settings.ts";
 
-/** A registry entry: a JSON object, which sync and commands can copy and compare. */
-const mapping = v.object({});
-export const jsonObject = v.pipe(settingValue, v.check(value => !Array.isArray(value) && v.is(mapping, value)));
+export type RegisteredRegistry = { handle: RegistryDefinition<RegistryEntry>; validate: ReturnType<typeof compileSchema> };
 
 export type Registered = {
   /** The registries this package provides, by ID. */
-  registries: Map<string, Registry<RegistryEntry>>;
-  /** What it added to any registry, not yet parsed by the provider. */
+  registries: Map<string, RegisteredRegistry>;
+  /** What it added to any registry, not yet validated. */
   additions: { id: string; value: RegistryEntry }[];
 };
 
@@ -59,24 +57,37 @@ type SetupInput = {
  * or a registration call throws.
  */
 async function registerPackage({ name, manifest, settings, integrations, selected }: SetupInput): Promise<Registered> {
-  const registries = new Map<string, Registry<RegistryEntry>>();
+  const registries = new Map<string, RegisteredRegistry>();
   const additions: Registered["additions"] = [];
+
+  function isSelected(provider: string, method: "selected" | "require"): boolean {
+    if (!v.is(v.string(), provider) || provider.startsWith("@")) throw new Error(`providers.${method}: name a package as office.yaml does, such as executor, not ${JSON.stringify(provider)}`);
+
+    return selected.has(provider);
+  }
 
   const ctx: SetupContext = {
     settings: structuredClone(settings),
     registry(handle) {
-      if (!handle.id.startsWith(`${name}.`) || !/^[a-z0-9-]+\.[a-z0-9-]+$/.test(handle.id) || !v.is(v.function(), handle.parse) || registries.has(handle.id)) throw new Error(`invalid or duplicate registry ${handle.id}`);
-      registries.set(handle.id, handle);
+      const { id } = handle;
+
+      if ((id !== name && !(id.startsWith(`${name}.`) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id.slice(name.length + 1)))) || registries.has(id)) throw new Error(`invalid or duplicate registry ${id}`);
+
+      try {
+        registries.set(id, { handle, validate: compileSchema(handle.schema) });
+      } catch (error) {
+        throw new Error(`registry ${id}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     },
     add(handle, value) {
-      if (!v.is(jsonObject, value)) throw new Error(`${handle.id}: an entry must be a JSON object`);
-      additions.push({ id: handle.id, value: structuredClone(value) });
+      additions.push({ id: handle.id, value });
     },
     providers: {
       selected(provider) {
-        if (!v.is(v.string(), provider) || provider.startsWith("@")) throw new Error(`providers.selected: name a package as office.yaml does, such as executor, not ${JSON.stringify(provider)}`);
-
-        return selected.has(provider);
+        return isSelected(provider, "selected");
+      },
+      require(provider, what) {
+        if (!isSelected(provider, "require")) throw new Error(`${what} needs package ${provider}, which office.yaml doesn't select; add ${provider} to office.yaml, or turn it off`);
       },
     },
   };

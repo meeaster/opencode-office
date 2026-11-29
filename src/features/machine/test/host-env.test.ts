@@ -112,9 +112,9 @@ test("a package that fails to read stops sync: a deselected package's machine in
   const host = (name: string) => definitionText(`{
     host: { path: ["${name}-bin"] },
     setup(ctx) {
-      ctx.add(installs, { name: "install", description: "Install", destination: "~/.local/bin/${name}", ready: "~/.local/bin/${name}", script: "install.ts", executable: true });
+      installs.add(ctx, { name: "install", description: "Install", destination: "~/.local/bin/${name}", ready: "~/.local/bin/${name}", script: "install.ts", executable: true });
     },
-  }`, 'const installs = { id: "mise-integration.installs", parse: value => value };');
+  }`, 'const installs = Registry.define({ id: "mise-integration.installs", schema: { type: "object" } });');
 
   makeOffice(office, { firewall: false });
   const config = join(office, "office.yaml");

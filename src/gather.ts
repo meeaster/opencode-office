@@ -1,13 +1,13 @@
 // The one gathering of what packages register: every selected package's definition is read and its
 // settings checked; when every package's settings are valid, every setup runs, each followed by its
 // integrations whose provider this selection selects (never decided from links); then every entry is
-// parsed by its registry's parser and checked against the registry's key, and each package's machine
+// validated against its registry and checked against the registry's key, and each package's machine
 // entries become its claims. Commands, help, sync's admission and `office check` all gather this way,
 // once per evaluated package set, and each decides what a problem means. Nothing is read from an
 // earlier run, and nothing is saved for a later one.
 import * as v from "valibot";
-import type { Entries, Registry, RegistryEntry, SettingValue } from "../sdk/index.ts";
-import { isRepository, repositories } from "../packages/references/repositories.ts";
+import type { Entries, RegistryDefinition, RegistryEntry, SettingValue } from "../sdk/index.ts";
+import { references } from "../packages/references/repositories.ts";
 import { type AssetPaths, contributedAssets } from "./features/opencode/assets.ts";
 import { machineCollection, project, type ProjectedPackage, recipeSystem } from "./features/mise-integration/projection.ts";
 import { toolProblems } from "./features/tools/admission.ts";
@@ -16,7 +16,7 @@ import { packageDeliveryDir } from "./bound-paths.ts";
 import { declaredCommands, nameProblems, type NameProblem, type RegisteredCommand } from "./command-table.ts";
 import type { Office } from "./office.ts";
 import { type InstalledPackage, installedPackages, type InstalledPackages, problemLine } from "./loader/definitions/inventory.ts";
-import { jsonObject, registerPackages } from "./loader/definitions/registration.ts";
+import { registerPackages, type RegisteredRegistry } from "./loader/definitions/registration.ts";
 import type { PackageProblem } from "./loader/sources/selection.ts";
 import type { PackageManifest } from "./loader/sources/manifest-schema.ts";
 
@@ -32,7 +32,7 @@ export type GatherProblem = PackageProblem & { named?: true };
 /** Who added an entry, as the loader knows it, never from the entry: the package, its namespace and settings in this run, the folder it loaded from and its delivery folder. */
 type Contributor = { owner: string; namespace: string; settings: Record<string, SettingValue>; folder: string; root: string };
 
-/** A parsed entry: its registry, the provider's parser output, and who added it. */
+/** A validated entry: its registry, its frozen value, and who added it. */
 export type Entry = Contributor & { id: string; value: RegistryEntry };
 
 /** A package whose setup ran: its name, namespace and settings, the folder its definition loaded from, its delivery folder, and what it registered. */
@@ -69,11 +69,6 @@ export type Gathered = {
    * and its admission only, never handed to package code.
    */
   assets: ReadonlyMap<string, AssetPaths>;
-  /**
-   * The registry handles the packages registered in this process, by id: what the office reads a
-   * provider's own live functions through, such as a tool provider's release list.
-   */
-  registries: ReadonlyMap<string, Registry<RegistryEntry>>;
 };
 
 export function publishedView(office: Office, gathered: Gathered): Gathered {
@@ -99,6 +94,7 @@ export function problemLines(problems: readonly GatherProblem[]) {
 }
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+const string = v.string();
 
 /**
  * Gathers every package office.yaml selects. `skip` is for sync's admission only: the packages this
@@ -154,14 +150,13 @@ export async function gatherPackages(office: Office, { skip = new Set<string>(),
     blocked: inventory.blocked,
     names: nameProblems(commands),
     committed: committed.folders,
-    references: added.flatMap(({ id, value, owner }) => id === repositories.id && isRepository(value) ? [{ ...structuredClone(value), owner }] : []),
-    entries: <T extends RegistryEntry>(registry: Registry<T>) => {
+    references: readEntries(added, references).map(({ value, owner }) => ({ ...value, owner })),
+    entries: <T extends RegistryEntry>(registry: RegistryDefinition<T>) => {
       if (!complete) throw new Error(`cannot read ${registry.id}: the packages' registrations are incomplete: ${incomplete()}`);
 
       return readEntries(added, registry);
     },
     assets: contributedAssets(registry => readEntries(native, registry)),
-    registries: new Map(setUp.flatMap(item => [...item.registered.registries])),
   };
 }
 
@@ -182,37 +177,158 @@ function committedFolders(definitions: ReadonlyMap<string, Pick<PackageManifest,
   return { folders: [...owners.keys()].sort(), problems };
 }
 
-/** A registry's entries, each a copy of its provider's parser output. */
-export function readEntries<T extends RegistryEntry>(entries: readonly Entry[], registry: Registry<T>) {
-  // SAFETY: the caller's handle has the id its provider registered; the entry is that provider's parser output.
-  return entries.flatMap(({ id, value, owner, namespace, settings, folder, root }) => id === registry.id ? [{ value: structuredClone(value) as T, owner, namespace, settings: structuredClone(settings), folder, root }] : []);
+/** A registry's entries, sharing the frozen values. */
+export function readEntries<T extends RegistryEntry>(entries: readonly Entry[], registry: RegistryDefinition<T>) {
+  // SAFETY: the id selects entries validated by the provider, whose handle supplies their type.
+  return entries.flatMap(({ id, value, owner, namespace, settings, folder, root }) => id === registry.id ? [{ value: value as T, owner, namespace, settings: structuredClone(settings), folder, root }] : []);
+}
+
+type EntryData = { objects: Set<object>; defined: number };
+
+function entryData(value: RegistryEntry[string], data: EntryData = { objects: new Set(), defined: 0 }, path = ""): EntryData {
+  if (typeof value === "number" && !Number.isFinite(value)) throw new Error(`${path || "value"} must be finite`);
+
+  if (value === null || typeof value !== "object" || data.objects.has(value)) return data;
+  const prototype = Object.getPrototypeOf(value);
+
+  if (prototype !== null && prototype !== Object.prototype && prototype !== Array.prototype) throw new Error(`${path || "value"} must be a data object or array`);
+  data.objects.add(value);
+
+  for (const property of Reflect.ownKeys(value)) {
+    if (property === "length" && Array.isArray(value)) continue;
+    const descriptor = Object.getOwnPropertyDescriptor(value, property);
+    const field = path ? `${path}.${String(property)}` : String(property);
+
+    if (!descriptor || !Object.hasOwn(descriptor, "value")) throw new Error(`${field} must be a data property`);
+
+    if (!descriptor.enumerable || typeof property === "symbol") throw new Error(`${field} must be an enumerable string property`);
+
+    if (descriptor.value !== undefined) data.defined++;
+    entryData(descriptor.value, data, field);
+  }
+
+  return data;
+}
+
+function freeze(value: RegistryEntry): void {
+  for (const object of entryData(value).objects) Object.freeze(object);
+}
+
+type Candidate = { provider: RegisteredRegistry; entry: Entry; defined: number; schemaError?: string };
+
+/** Ajv only fills undefined fields. Repeat until no entry gains a field, even through a shared object. */
+function applyDefaults(candidates: Candidate[]): void {
+  let changed: boolean;
+
+  do {
+    changed = false;
+
+    for (const candidate of candidates) {
+      if (candidate.schemaError !== undefined) continue;
+      const { provider, entry } = candidate;
+
+      try {
+        provider.validate(entry.value);
+        const { defined } = entryData(entry.value);
+
+        if (defined !== candidate.defined) changed = true;
+        candidate.defined = defined;
+      } catch (error) {
+        candidate.schemaError = message(error);
+      }
+    }
+  } while (changed);
+}
+
+function validateEntry({ provider: { handle, validate }, entry: { value }, schemaError }: Candidate): void {
+  try {
+    if (schemaError !== undefined) throw new Error(schemaError);
+
+    freeze(value);
+
+    if (!validate(value)) {
+      const issue = validate.errors?.[0];
+      const path = issue?.instancePath.slice(1).replaceAll("/", ".").replaceAll("~1", "/").replaceAll("~0", "~");
+      const field = issue?.params.additionalProperty ?? issue?.params.missingProperty;
+
+      const reason = issue?.keyword === "additionalProperties" ? "is not declared"
+        : issue?.keyword === "required" ? "is required"
+        : issue?.message ?? "is invalid";
+
+      throw new Error(`${[path, field].filter(Boolean).join(".") || "value"} ${reason}`);
+    }
+
+    const result = handle.check?.(value);
+
+    if (result !== undefined) {
+      void Promise.resolve(result).catch(() => undefined);
+      throw new Error("check must be synchronous and return nothing");
+    }
+  } catch (error) {
+    let key: string | undefined;
+
+    try {
+      const candidate = Object.isFrozen(value) ? handle.key?.(value) : undefined;
+
+      if (v.is(string, candidate)) key = candidate;
+    } catch {
+      // An invalid entry may not have the fields its key needs.
+    }
+
+    throw new Error(`${handle.id}${key === undefined ? "" : ` ${key}`}: ${message(error)}`);
+  }
 }
 
 /**
- * Parses each package's additions with their provider, once every setup has run, then checks each
+ * Validates each package's additions with their provider, once every setup has run, then checks each
  * registry's key. The office's own references come first, owned by office.yaml, whose namespace is
  * `office.yaml` and whose settings are empty. A problem names the
- * package it belongs to; `rows` holds the entries of each package whose additions all parsed.
+ * package it belongs to; `rows` holds the entries of each package whose additions all passed.
  */
 export function parseEntries(office: Pick<Office, "dir" | "references">, setUp: SetUp[]) {
-  const providers = new Map<string, Registry<RegistryEntry>>();
+  const providers = new Map<string, RegisteredRegistry>();
   const problems: GatherProblem[] = [];
   const rows = new Map<string, Entry[]>();
+  const prepared = new Map<string, Candidate[]>();
 
   for (const { registered } of setUp) for (const [id, handle] of registered.registries) providers.set(id, handle);
-  const entries: Entry[] = office.references.map(value => ({ id: repositories.id, value: structuredClone(value), owner: "office.yaml", namespace: "office.yaml", settings: {}, folder: office.dir, root: office.dir }));
+
+  const entries: Entry[] = office.references.map(reference => {
+    const value = structuredClone(reference);
+
+    freeze(value);
+
+    return { id: references.id, value, owner: "office.yaml", namespace: "office.yaml", settings: {}, folder: office.dir, root: office.dir };
+  });
 
   for (const { name, namespace, settings, folder, root, registered } of setUp) {
     try {
-      const own = registered.additions.map(({ id, value }) => {
+      const additions = registered.additions.map(({ id, value }) => {
         const provider = providers.get(id);
 
         if (!provider) throw new Error(`no provider registered ${id}`);
-        const entry = provider.parse(structuredClone(value));
 
-        if (!v.is(jsonObject, entry)) throw new Error(`${id}: its parser returned something other than a JSON object`);
+        try {
+          return { provider, entry: { id, value, owner: name, namespace, settings, folder, root }, defined: entryData(value).defined };
+        } catch (error) {
+          throw new Error(`${id}: ${message(error)}`);
+        }
+      });
 
-        return { id, value: structuredClone(entry), owner: name, namespace, settings, folder, root };
+      prepared.set(name, additions);
+    } catch (error) {
+      problems.push({ packages: [name], message: message(error) });
+    }
+  }
+
+  applyDefaults([...prepared.values()].flat());
+
+  for (const [name, additions] of prepared) {
+    try {
+      const own = additions.map(candidate => {
+        validateEntry(candidate);
+
+        return candidate.entry;
       });
 
       entries.push(...own);
@@ -228,26 +344,25 @@ export function parseEntries(office: Pick<Office, "dir" | "references">, setUp: 
 }
 
 /** Two entries of one registry with the same key, each registry's `key` and `keyScope` deciding. */
-function keyProblems(entries: Entry[], providers: Map<string, Registry<RegistryEntry>>): GatherProblem[] {
+function keyProblems(entries: Entry[], providers: Map<string, RegisteredRegistry>): GatherProblem[] {
   const problems: GatherProblem[] = [];
   const claimed = new Map<string, string>();
   const claimant = (owner: string) => owner === "office.yaml" ? owner : `package ${owner}`;
 
   for (const { id, value, owner } of entries) {
-    const provider: Registry<RegistryEntry> | undefined = providers.get(id) ?? (id === repositories.id ? repositories : undefined);
+    const provider: RegistryDefinition<RegistryEntry> | undefined = providers.get(id)?.handle ?? (id === references.id ? references : undefined);
 
     if (!provider?.key) continue;
     let key: unknown;
 
-    // On a copy, so a key can't change the entry; a result that isn't text is refused unread.
     try {
-      key = provider.key(structuredClone(value));
+      key = provider.key(value);
     } catch (error) {
       problems.push({ packages: [owner], message: `${id}: its key failed: ${message(error)}` });
       continue;
     }
 
-    if (!v.is(v.string(), key)) {
+    if (!v.is(string, key)) {
       problems.push({ packages: [owner], message: `${id}: its key returned something other than text` });
       continue;
     }

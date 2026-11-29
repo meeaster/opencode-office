@@ -2,8 +2,8 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve, relative } from "node:path";
 import * as v from "valibot";
-import { installs, recipes, tasks, type Install, type Recipe, type Task } from "../../../packages/mise-integration/claims.ts";
-import type { RegistryEntry } from "../../../sdk/index.ts";
+import { mise, type Install, type Recipe, type Task } from "../../../packages/mise-integration/handles.ts";
+import type { RegistryDefinition, RegistryEntry } from "../../../sdk/index.ts";
 import { tools, type Provision, type Requirement as ToolRequirement } from "../../../packages/tools/handles.ts";
 import type { Office } from "../../office.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
@@ -13,11 +13,11 @@ import { settingValue, type SettingValue } from "../../schema.ts";
 
 /** Whether a registry holds machine claims: tools, tasks, host installs or system recipes. */
 export function machineCollection(id: string) {
-  return [tools.requirements.id, tools.providers.id, installs.id, recipes.id, tasks.id].includes(id);
+  return [tools.requirements.id, tools.providers.id, mise.installs.id, mise.recipes.id, mise.tasks.id].includes(id);
 }
 
 /**
- * What a package claims on the machine in this run, as their parsers returned them.
+ * What a package claims on the machine in this run.
  */
 export type MachineClaims = { required: ToolRequirement[]; provided: Provision[]; tasks: Task[]; install?: Install; recipe?: Recipe };
 
@@ -36,33 +36,40 @@ function asset(item: InstalledPackage, file: string) {
 /** A recipe without its ready paths, which its bootstrap file adds to. */
 const recipeBlock = v.object(v.omit(systemBlock, ["ready"]).entries);
 
+type ClaimRow = { id: string; value: RegistryEntry };
+
+/** Gathering already validated each value against its registry id. */
+function isClaim<Value extends RegistryEntry>(row: ClaimRow, registry: RegistryDefinition<Value>): row is { id: string; value: Value } {
+  return row.id === registry.id;
+}
+
 /**
- * Decode one package's parsed machine entries without reading a file; throws naming what is wrong.
+ * Project a package's machine entries without reading a file; throws naming what is wrong.
  * A recipe holds only the ready paths it names: `recipeSystem` adds its
  * bootstrap file's. The manifest is not changed.
  */
-export function project(item: InstalledPackage, rows: readonly { id: string; value: RegistryEntry }[]): Projection {
+export function project(item: InstalledPackage, rows: readonly ClaimRow[]): Projection {
   const claims: MachineClaims = { required: [], provided: [], tasks: [] };
   const names = new Set<string>();
   let system: SystemBlock | undefined;
 
-  for (const { id, value } of rows) {
-    if (id === tools.requirements.id) claims.required.push(tools.requirements.parse(value));
-    else if (id === tools.providers.id) claims.provided.push(tools.providers.parse(value));
-    else if (id === tasks.id || id === installs.id) {
-      const task = tasks.parse(value);
+  for (const row of rows) {
+    if (isClaim(row, tools.requirements)) claims.required.push(row.value);
+    else if (isClaim(row, tools.providers)) claims.provided.push(row.value);
+    else if (isClaim(row, mise.tasks) || isClaim(row, mise.installs)) {
+      const task = row.value;
 
       if (names.has(task.name)) throw new Error(`duplicate task ${item.entry.name}:${task.name}`);
       names.add(task.name);
 
-      if (id === tasks.id) claims.tasks.push(task);
-      else {
+      if (isClaim(row, mise.installs)) {
         if (claims.install) throw new Error(`duplicate host install of ${item.entry.name}`);
-        claims.install = installs.parse(value);
-      }
-    } else if (id === recipes.id) {
+
+        claims.install = row.value;
+      } else claims.tasks.push(task);
+    } else if (isClaim(row, mise.recipes)) {
       if (system) throw new Error(`duplicate system setup of ${item.entry.name}`);
-      const recipe = recipes.parse(value);
+      const recipe = row.value;
 
       system = { ...v.parse(recipeBlock, recipe), ready: recipe.ready };
 

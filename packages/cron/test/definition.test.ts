@@ -3,9 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { Entries, Host, Registry, RegistryEntry, Timer, TimerState } from "@office/sdk";
+import type { Entries, Host, Timer, TimerState } from "@office/sdk";
+import { readEntries } from "../../../src/gather.ts";
 import definition from "../office.ts";
-import { type GivenSettings, type Job, jobs } from "../handles.ts";
+import { cron, type GivenSettings, type Job } from "../handles.ts";
 
 let root: string;
 let cwd: string;
@@ -55,7 +56,8 @@ function fakeHost(installed: TimerState[] = []) {
 
 /** The inputs of package demo's jobs in an office of `mode`, with `settings` for the cron package. */
 function inputs(mode: Mode, list: Job[], settings: GivenSettings = {}, args: string[] = []) {
-  const entries: Entries = <Value extends RegistryEntry>(registry: Registry<Value>) => list.flatMap(job => (registry.id === jobs.id ? [{ value: registry.parse(job), owner: "demo", namespace: "demo", settings: {}, folder: join(root, "packages/demo"), root: join(root, "packages/demo") }] : []));
+  const rows = list.map(value => ({ id: cron.jobs.id, value, owner: "demo", namespace: "demo", settings: {}, folder: join(root, "packages/demo"), root: join(root, "packages/demo") }));
+  const entries: Entries = registry => readEntries(rows, registry);
   const refuse = () => { throw new Error("not in these tests"); };
 
   return { office: { dir: root, name: "test", mode, launcher: "/bin/false" }, entries, settings, args, replaceSetting: refuse, exclude: refuse, updateExcluded: refuse, ...fakeHost() };

@@ -275,12 +275,12 @@ test("an ordinary command keeps its SIGINT handler while a descendant still hold
 const report = definitionText(`{
   setup(c) {
     if (!process.env.REPORT_FULL) return;
-    c.add(jobs, { name: "digest", schedule: "@daily", script: "scripts/job.sh" });
-    c.add(jobs, { name: "hourly", schedule: "@hourly", script: "scripts/job.sh" });
-    c.add(repositories, { name: "zeta", url: "https://example.invalid/zeta.git", ref: "main" });
-    c.add(repositories, { name: "alpha", url: "https://example.invalid/alpha.git" });
+    jobs.add(c, { name: "digest", schedule: "@daily", script: "scripts/job.sh" });
+    jobs.add(c, { name: "hourly", schedule: "@hourly", script: "scripts/job.sh" });
+    references.add(c, { name: "zeta", url: "https://example.invalid/zeta.git", ref: "main" });
+    references.add(c, { name: "alpha", url: "https://example.invalid/alpha.git" });
   },
-}`, 'const jobs = { id: "cron.jobs", parse: value => value };\nconst repositories = { id: "references.repository", parse: value => value };');
+}`, 'const jobs = Registry.define({ id: "cron.jobs", schema: { type: "object" } });\nconst references = Registry.define({ id: "references", schema: { type: "object" } });');
 
 for (const launcher of ["compiled", "source"] as const) {
   test(`${launcher}: cron list, cron supercronic and references list print only their text beside a noisy package`, () => {

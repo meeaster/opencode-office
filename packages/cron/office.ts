@@ -1,6 +1,7 @@
 import { type CommandInputs, type Lifecycle, Package, type Problem } from "@office/sdk";
 import { timerUnit } from "./effective.ts";
-import { crontab, effectiveJobs, type EffectiveJob, jobs } from "./handles.ts";
+import { crontab, effectiveJobs, type EffectiveJob } from "./effective.ts";
+import { cron } from "./handles.ts";
 import { type GivenSettings, jobName, jobNameLength, scriptPath } from "./rules.ts";
 import { catchUp, catchUpJob, runJob } from "./runner.ts";
 import { scheduleCharacters } from "./schedule.ts";
@@ -30,7 +31,7 @@ const settings = {
 
 /** The jobs that apply now. */
 function current({ office, entries, settings }: Lifecycle<GivenSettings>): EffectiveJob[] {
-  return effectiveJobs(office, entries(jobs), settings);
+  return effectiveJobs(office, entries(cron.jobs), settings);
 }
 
 /** Refuses extra words, and outside the OpenCode container a command only it runs. */
@@ -94,7 +95,7 @@ export default Package.define({
     },
   },
   setup(ctx) {
-    ctx.registry(jobs);
+    ctx.registry(cron.jobs);
   },
   sync(inputs) {
     current(inputs);

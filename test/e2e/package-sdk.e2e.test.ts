@@ -92,9 +92,9 @@ test("with one package's setting made invalid after a sync, no setup runs: its c
 test("an entry comes with its owner's name and the folder its definition was loaded from", () => {
   const { dir, cli, select } = fixture("sdk-folder");
 
-  write(join(dir, "packages/provider/items.ts"), 'import {Registry} from "@office/sdk"; export const items = Registry.define({id: "provider.items", parse: entry => entry});');
-  writePackage(join(dir, "packages/provider/office.ts"), definitionText('{setup(c){c.registry(items)},commands:{"provider show":{summary:"Show",run({entries}){for (const e of entries(items)) console.log([e.owner, e.folder, existsSync(join(e.folder, e.value.path))].join("|"))}}}}', 'import {existsSync} from "node:fs"; import {join} from "node:path"; import {items} from "./items.ts";'), { exports: { "./items": "./items.ts" } });
-  writePackage(join(dir, "packages/consumer/office.ts"), definitionText('{setup(c){c.add(items,{name:"doc",path:"data/doc.txt"})}}', 'import {items} from "@office/provider/items";'), { dependencies: ["provider"] });
+  write(join(dir, "packages/provider/items.ts"), 'import {Registry} from "@office/sdk"; export const provider = {items: Registry.define({id: "provider.items", schema: {type: "object"}})};');
+  writePackage(join(dir, "packages/provider/office.ts"), definitionText('{setup(c){c.registry(provider.items)},commands:{"provider show":{summary:"Show",run({entries}){for (const e of entries(provider.items)) console.log([e.owner, e.folder, existsSync(join(e.folder, e.value.path))].join("|"))}}}}', 'import {existsSync} from "node:fs"; import {join} from "node:path"; import {provider} from "./items.ts";'), { exports: { ".": "./items.ts" } });
+  writePackage(join(dir, "packages/consumer/office.ts"), definitionText('{setup(c){provider.items.add(c, {name:"doc",path:"data/doc.txt"})}}', 'import {provider} from "@office/provider";'), { dependencies: ["provider"] });
   write(join(dir, "packages/consumer/data/doc.txt"), "doc\n");
   select("  - name: provider\n  - name: consumer\n");
   cli(0, "sync");

@@ -38,13 +38,13 @@ function widgets(f: DefinitionFixture) {
 export default Package.define({
   namespace: "widget",
   settings: { type: "object", additionalProperties: false, properties: { app: { type: "boolean", default: false }, directory: { type: "string", default: "executor-app" } } },
-  setup(ctx) { if (ctx.settings.app && !ctx.providers.selected("executor")) throw new Error("app needs package executor, which office.yaml doesn't select"); },
+  setup(ctx) { if (ctx.settings.app) ctx.providers.require("executor", "app"); },
 });
 `);
-  write(join(dir, "executor.ts"), `import { apps } from "@office/executor/apps";
+  write(join(dir, "executor.ts"), `import { executor } from "@office/executor";
 import { Package } from "@office/sdk";
 import type definition from "./office.ts";
-export default Package.integration<typeof definition>()({ setup(ctx) { if (ctx.settings.app) apps.add(ctx, { directory: ctx.settings.directory }); } });
+export default Package.integration<typeof definition>()({ setup(ctx) { if (ctx.settings.app) executor.apps.add(ctx, { directory: ctx.settings.directory }); } });
 `);
   write(join(dir, "executor-app/package.json"), '{ "description": "Widgets for the office.", "dependencies": { "apps": "0.0.1" } }\n');
   write(join(dir, "executor-app/package.ts"), "export const settings = { app: false, directory: \"executor-app\" };\nexport const opencode = \"container\";\n");

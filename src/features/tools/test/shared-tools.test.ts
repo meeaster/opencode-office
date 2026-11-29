@@ -5,8 +5,8 @@ import { dirname, join } from "node:path";
 import * as v from "valibot";
 
 import { appliedSettingsPath } from "../../../../sdk/applied-settings.ts";
-import type { Registry, RegistryEntry } from "../../../../sdk/index.ts";
-import { mise } from "../../../../packages/mise-integration/claims.ts";
+import type { AddContext, RegistryEntry } from "../../../../sdk/index.ts";
+import { mise } from "../../../../packages/mise-integration/handles.ts";
 import { tools } from "../../../../packages/tools/handles.ts";
 import { withoutTools } from "../../mise-integration/delivery.ts";
 import { admitTools } from "../admission.ts";
@@ -21,6 +21,7 @@ import { grantConsent } from "../../machine/record.ts";
 import { machineRecordPath } from "../../machine/paths.ts";
 import { loadOffice } from "../../../office.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
+import { registryProblem } from "../../../../test/support/registries.fixture.ts";
 import { applyOfficeTools, definitionText, isOfficeTool, officePlan, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { lockSections, readLockText } from "../../../versions.ts";
 
@@ -142,30 +143,33 @@ const lockedTools = () => {
 
 test("a handle names its tool and executables; a requirement needs a tested exact minimum and its executables", () => {
   const added: RegistryEntry[] = [];
-  const ctx = { add: (_registry: Registry<RegistryEntry>, value: RegistryEntry) => added.push(value) };
+  const ctx: AddContext = { add: (_registry, value) => void added.push(value) };
 
-  expect(tools.require(ctx, { name: openspec, minimum: "2.1.0", bin: "openspec" })).toEqual({ name: openspec, bin: ["openspec"], minimum: "2.1.0" });
+  expect(tools.require(ctx, { name: openspec, minimum: "2.1.0", bin: ["openspec", "openspec"], hostOnly: false })).toEqual({ name: openspec, bin: ["openspec"], minimum: "2.1.0" });
   const listed = [{ version: "1.0.0", published: "2026-11-01T00:00:00Z", digests: { widget: `sha256:${"a".repeat(64)}` } }];
 
-  expect(tools.provide(ctx, { name: "widget", versionSetting: "version", install: mise.task("stage-widget"), releases: () => listed, bin: ["widget", "widgetd"] })).toEqual({ name: "widget", bin: ["widget", "widgetd"] });
-  const [, provision] = added;
+  const releases = () => listed;
 
-  // The release list stays in this process: the entry holds only its token, which the providers handle reads back.
-  expect(provision).toEqual({ name: "widget", versionSetting: "version", install: { task: "stage-widget" }, releases: expect.any(String), bin: ["widget", "widgetd"] });
-  expect(tools.providers.parse(provision).install).toEqual({ task: "stage-widget" });
-  expect(tools.providers.releases(String(provision.releases))?.()).toBe(listed);
-  expect(() => tools.providers.parse({ ...provision, releases: "forged" })).toThrow("releases must be the function that lists its releases");
-  expect(() => tools.providers.parse({ ...provision, install: "stage-widget" })).toThrow('install must be mise.task("<name>")');
+  expect(tools.provide(ctx, { name: "widget", versionSetting: "version", install: mise.task("stage-widget"), releases, bin: ["widget", "widgetd", "widget"] })).toEqual({ name: "widget", bin: ["widget", "widgetd"] });
+  const [requirement, provision] = added;
+
+  expect(requirement).toEqual({ name: openspec, minimum: "2.1.0", bin: ["openspec"], hostOnly: false });
+  expect(provision).toEqual({ name: "widget", versionSetting: "version", install: { task: "stage-widget" }, releases, bin: ["widget", "widgetd"] });
+  expect(registryProblem(tools.providers, provision)).toBe("");
+  expect(registryProblem(tools.providers, { ...provision, releases: "forged" })).toContain("tools.providers widget: releases must be a function");
+  expect(registryProblem(tools.providers, { ...provision, install: "stage-widget" })).toContain("tools.providers widget: install must be object");
 
   const invalid: [RegistryEntry, string][] = [
-    [{ name: openspec, minimum: "latest", bin: ["openspec"] }, "minimum must be the exact version"],
-    [{ name: openspec, minimum: "2", bin: ["openspec"] }, "minimum must be the exact version"],
-    [{ name: openspec, minimum: "2.1.0", bin: [] }, "bin must name each executable"],
-    [{ name: openspec, minimum: "2.1.0", bin: ["../openspec"] }, "bin must name each executable"],
-    [{ name: openspec, minimum: "2.1.0", bin: ["openspec"], releases: "npm" }, "unknown key releases"],
+    [{ ...requirement, minimum: "latest" }, "minimum must match pattern"],
+    [{ ...requirement, minimum: "2" }, "minimum must match pattern"],
+    [{ ...requirement, bin: [] }, "bin must NOT have fewer than 1 items"],
+    [{ ...requirement, bin: "openspec" }, "bin must be array"],
+    [{ ...requirement, bin: ["../openspec"] }, "bin.0 must match pattern"],
+    [{ ...requirement, bin: ["openspec", "openspec"] }, "bin must NOT have duplicate items"],
+    [{ ...requirement, releases: "npm" }, "releases is not declared"],
   ];
 
-  for (const [entry, message] of invalid) expect(() => tools.requirements.parse(entry)).toThrow(message);
+  for (const [entry, message] of invalid) expect(registryProblem(tools.requirements, entry)).toContain(message);
 });
 
 test("mise's registry names a short name's or an alias's first backend; a backend-qualified name stands for itself", () => {

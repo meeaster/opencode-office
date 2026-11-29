@@ -147,7 +147,7 @@ export function resolveSeeds(dir: string, declarations: readonly Entry<Seed>[]):
 
     if (refused !== undefined) problems.push(`${declared}: ${value.destination}: ${refused}`);
 
-    if ("text" in value) files.push({ path: value.destination, owner, bytes: Buffer.from(value.text), mode: 0o644 });
+    if (value.text !== undefined) files.push({ path: value.destination, owner, bytes: Buffer.from(value.text), mode: 0o644 });
     else {
       const found = sourceFiles(folder, value.source);
 

@@ -27,7 +27,7 @@ import { join, relative } from "node:path";
 
 import * as v from "valibot";
 
-import { type UnitFacts, type UnitToolClaim, type UserUnit, userUnits } from "../../../packages/systemd/handles.ts";
+import { systemd, type UnitFacts, type UnitToolClaim, type UserUnit } from "../../../packages/systemd/handles.ts";
 import { activeBin, readRecord, resolveIn, type AppliedRecord } from "../../../packages/tools/applied.ts";
 import type { Entries } from "../../../sdk/index.ts";
 import type { MachineClaims } from "../mise-integration/projection.ts";
@@ -166,7 +166,7 @@ function declaredUnits(office: Office, gathered: UnitInputs): Declarations {
 
   if (office.opencode.mode !== "host") return { units, problems };
 
-  for (const { value, owner } of gathered.entries(userUnits)) {
+  for (const { value, owner } of gathered.entries(systemd.userUnits)) {
     const item = gathered.packages.find(found => found.entry.name === owner);
     const name = unitName(office, owner, value.id);
 
@@ -234,10 +234,8 @@ async function render(office: Office, declared: Declared): Promise<{ ok: true; d
 
     for (const file of unit.files) inputs.push(["file", file, unitSha256(readFileSync(packageFile(dir, file, what)))]);
     const known = facts(office, declared);
-    const renderer = unit.render === undefined ? undefined : userUnits.functions(unit.render)?.render;
-
-    if (unit.render !== undefined && renderer === undefined) return { ok: false, problem: `${what}: its renderer isn't in this process; declare it with systemd.userUnits.add` };
-    const text = renderer === undefined ? readFileSync(packageFile(dir, unit.file ?? "", what), "utf8") : renderer(known);
+    const { render } = unit;
+    const text = render === undefined ? readFileSync(packageFile(dir, unit.file ?? "", what), "utf8") : render(known);
 
     if (text.trim() === "" || text.includes("\0")) return { ok: false, problem: `${what}: its unit text must be the unit file's contents` };
     const broadens = installProblem(text);
@@ -295,12 +293,12 @@ export function precheckUnits(office: Office, gathered: UnitInputs, { manager = 
 
 /** Whether the package's probe, if any, says the unit's main process `pid` serves; a probe that throws says no. */
 async function serves(unit: UserUnit, pid: number, known: UnitFacts): Promise<boolean> {
-  const probe = unit.ready === undefined ? undefined : userUnits.functions(unit.ready)?.ready;
+  const { ready } = unit;
 
-  if (probe === undefined) return unit.ready === undefined;
+  if (ready === undefined) return true;
 
   try {
-    return await probe({ pid, facts: known }) === true;
+    return await ready({ pid, facts: known }) === true;
   } catch {
     return false;
   }

@@ -88,7 +88,7 @@ test("a tampered provider, or one whose definition doesn't import, is left out w
   const shutdown = rig(f);
   const repo = join(root, "tampered-source");
   git(["init", "-qb", "main", repo]);
-  write(join(repo, "provider/items.ts"), 'export const items = {id: "provider.items", parse: (entry: unknown) => entry};');
+  write(join(repo, "provider/items.ts"), 'export const items = {id: "provider.items"};');
   writePackage(join(repo, "provider/office.ts"), definitionText("{}"), { name: "provider", exports: { "./items": "./items.ts" } });
   const pinned = commit(repo);
   writePackage(join(f.dir, "packages/consumer/office.ts"), removing("consumer"), { dependencies: ["provider"] });

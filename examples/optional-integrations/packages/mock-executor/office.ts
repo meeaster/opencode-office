@@ -1,11 +1,11 @@
 import { Package } from "@office/sdk";
-import { apps } from "./apps.ts";
+import { mockExecutor } from "./handles.ts";
 
 export default Package.define({
   setup(ctx) {
-    ctx.registry(apps);
+    ctx.registry(mockExecutor.apps);
   },
   commands: {
-    "mock-executor apps": { summary: "List the apps packages add, as JSON", result: ({ entries }) => JSON.stringify(entries(apps).map(entry => ({ owner: entry.owner, namespace: entry.namespace, ...entry.value }))) },
+    "mock-executor apps": { summary: "List the apps packages add, as JSON", result: ({ entries }) => JSON.stringify(entries(mockExecutor.apps).map(entry => ({ owner: entry.owner, namespace: entry.namespace, ...entry.value }))) },
   },
 });

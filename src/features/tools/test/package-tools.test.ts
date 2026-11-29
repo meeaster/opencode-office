@@ -43,13 +43,13 @@ function write(path: string, content: string): void {
 }
 
 function pkg(name: string, tools: Record<string, string>): void {
-  const required = Object.entries(tools).map(([name, minimum]) => ({ name, minimum, bin: name.split(":").at(-1) }));
+  const required = Object.entries(tools).map(([name, minimum]) => ({ name, minimum, bin: [name.split(":").at(-1)] }));
 
   writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{
     setup(ctx) {
-      for (const requirement of ${JSON.stringify(required)}) ctx.add(requirements, requirement);
+      for (const requirement of ${JSON.stringify(required)}) requirements.add(ctx, requirement);
     },
-  }`, 'const requirements = { id: "tools.requirements", parse: value => value };'));
+  }`, 'const requirements = Registry.define({ id: "tools.requirements", schema: { type: "object" } });'));
 }
 
 /** A local package `demo` declaring `tools`, listed in office.yaml. */
@@ -201,7 +201,7 @@ test("a package with an invalid tool requirement leaves the machine file as it w
   setVersion("jq", "1.8.0");
   pkg("demo", { jq: "latest" });
 
-  expect((await sync(loadOffice(office))).join("\n")).toContain("tool requirement jq: minimum must be the exact version");
+  expect((await sync(loadOffice(office))).join("\n")).toContain("tools.requirements jq: minimum must match pattern");
   expect(lines()).toEqual(['"jq" = "1.8.0" # demo']);
   expect(await problems()).toEqual([]);
 });
@@ -279,9 +279,9 @@ function installDemo({ executable = true, ready = "~/.local/bin/demo" } = {}) {
   writePackage(join(office, "packages/demo/office.ts"), definitionText(`{
     settings: ${settingsSchema({ extra: true })},
     setup(ctx) {
-      if (ctx.settings.extra) ctx.add(installs, ${JSON.stringify(install)});
+      if (ctx.settings.extra) installs.add(ctx, ${JSON.stringify(install)});
     },
-  }`, 'const installs = { id: "mise-integration.installs", parse: value => value };'));
+  }`, 'const installs = Registry.define({ id: "mise-integration.installs", schema: { type: "object" } });'));
   write(join(office, "packages/demo/scripts/install.ts"), "");
 }
 
@@ -465,8 +465,8 @@ test("exclusive install roots are independent of task and readiness names", asyn
 
   for (const name of ["first", "second"]) {
     writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{setup(ctx){
-      ctx.add(installs,{name:"${name}", description:"Install", script:"run.ts", destination:"~/.local/share/release", ready:"~/.local/share/${name}.json", executable:false});
-    }}`, `import { installs } from "@office/mise-integration/claims";`), { dependencies: ["mise-integration"] });
+      mise.installs.add(ctx, {name:"${name}", description:"Install", script:"run.ts", destination:"~/.local/share/release", ready:"~/.local/share/${name}.json", executable:false});
+    }}`, `import { mise } from "@office/mise-integration";`), { dependencies: ["mise-integration"] });
     write(join(office, `packages/${name}/run.ts`), 'throw Error("setup must not execute me")');
   }
 
@@ -492,8 +492,8 @@ test("a rejected candidate applies nothing: switching to container mode keeps th
 
   for (const name of ["first", "second"]) {
     writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{setup(c){
-      c.add(repositories,{name:"guide",url:"https://example.invalid/guide"})
-    }}`, `import {repositories} from "@office/references/repositories";`), { dependencies: ["references"] });
+      references.add(c, {name:"guide",url:"https://example.invalid/guide"})
+    }}`, `import { references } from "@office/references";`), { dependencies: ["references"] });
   }
 
   // From source, a local package resolves its @office imports through the published set.

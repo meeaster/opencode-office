@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 
-import { effectiveJobs, jobs } from "@office/cron";
+import { effectiveJobs } from "../../../packages/cron/effective.ts";
+import { cron as cronRegistry } from "@office/cron";
 import cron from "../../../packages/cron/office.ts";
 import { gatherPackages } from "../../../src/gather.ts";
 import { hostEnvironment } from "../../../src/features/machine/host-env.ts";
@@ -175,7 +176,7 @@ async function cronJobs() {
   const gathered = await gatherPackages(office);
   const settings = gathered.packages.find(item => item.entry.name === "cron")?.settings ?? {};
 
-  return effectiveJobs(officeInfo(office), gathered.entries(jobs), settings);
+  return effectiveJobs(officeInfo(office), gathered.entries(cronRegistry.jobs), settings);
 }
 
 function calls(): string[] {

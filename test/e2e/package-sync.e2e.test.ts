@@ -10,7 +10,7 @@ import { definitionText, pluginDefinition, writePackage } from "../support/test-
 
 const { root, write, read, commit, fixture } = definitionFixture({ second: false });
 
-const imports = 'import {opencode} from "@office/opencode"; import {repositories} from "@office/references/repositories"; import {tools} from "@office/tools"; import {tasks} from "@office/mise-integration/claims"; import {mkdirSync, writeFileSync} from "node:fs"; import {join} from "node:path";';
+const imports = 'import {opencode} from "@office/opencode"; import { references } from "@office/references"; import {tools} from "@office/tools"; import { mise } from "@office/mise-integration"; import {mkdirSync, writeFileSync} from "node:fs"; import {join} from "node:path";';
 const dependencies = ["opencode", "references", "tools", "mise-integration"];
 
 /**
@@ -23,8 +23,8 @@ function claims({ tool, task, reference, extra = "", file, mark }: { tool: strin
 
   return definitionText(`{setup(c){
     tools.require(c,{name:"${name}",minimum:"${version}",bin:["${name}"]});
-    c.add(tasks,{name:"hello",script:"hello.sh",description:"${task}"});
-    c.add(repositories,{name:"${reference}",url:"https://example.invalid/${reference}.git"});
+    mise.tasks.add(c, {name:"hello",script:"hello.sh",description:"${task}"});
+    references.add(c, {name:"${reference}",url:"https://example.invalid/${reference}.git"});
     ${extra}
   }${sync}}`, imports);
 }
@@ -84,7 +84,7 @@ test("a setup that throws stops package sync and changes nothing it applies; fix
   expect(lstatSync(join(dir, ".opencode/plugins/third"), { throwIfNoEntry: false })).toBeUndefined();
 
   // Still selected, first stops requiring its tool and drops its task: both outputs follow.
-  writePackage(join(first, "office.ts"), definitionText('{setup(c){c.add(repositories,{name:"first-guide",url:"https://example.invalid/first-guide.git"})}}', imports), { dependencies });
+  writePackage(join(first, "office.ts"), definitionText('{setup(c){references.add(c, {name:"first-guide",url:"https://example.invalid/first-guide.git"})}}', imports), { dependencies });
   cli(0, "sync", "--packages");
   expect(outputs.tools()).not.toContain('"jq"');
   expect(existsSync(join(dir, ".office/mise/first.toml"))).toBe(false);
@@ -96,7 +96,7 @@ test("a Git package that can't be fetched doesn't stop the others, but no packag
   const repo = join(root, "unreachable-source");
   const local = join(dir, "packages/local");
   git(["init", "-qb", "main", repo]);
-  writePackage(join(repo, "remote/office.ts"), definitionText('{setup(c){c.registry({id:"remote.items",parse:i=>i}); c.add(tasks,{name:"hello",script:"hello.sh",description:"Remote hello"}); opencode.plugins.add(c, {directory: "plugin"})}}', 'import {tasks} from "@office/mise-integration/claims"; import {opencode} from "@office/opencode";'), { name: "remote", dependencies: ["mise-integration", "opencode"] });
+  writePackage(join(repo, "remote/office.ts"), definitionText('{setup(c){c.registry(Registry.define({id:"remote.items",schema:{type:"object"}})); mise.tasks.add(c, {name:"hello",script:"hello.sh",description:"Remote hello"}); opencode.plugins.add(c, {directory: "plugin"})}}', 'import { mise } from "@office/mise-integration"; import {opencode} from "@office/opencode";'), { name: "remote", dependencies: ["mise-integration", "opencode"] });
   write(join(repo, "remote/hello.sh"), "echo hello\n");
   write(join(repo, "remote/plugin/index.ts"), "export default { id: \"remote\", async setup() {} };\n");
   const pinned = commit(repo);
@@ -119,9 +119,9 @@ test("a Git package that can't be fetched doesn't stop the others, but no packag
   renameSync(repo, `${repo}-gone`);
   rmSync(join(dir, ".office/packages/remote"), { recursive: true });
   writePackage(join(local, "office.ts"), claims({ tool: "jq@1.7.1", task: "Local hello", reference: "local-docs", extra: `
-    c.add(repositories,{name:"local-guide",url:"https://example.invalid/guide.git"});
+    references.add(c, {name:"local-guide",url:"https://example.invalid/guide.git"});
     tools.require(c,{name:"yq",minimum:"4.44.1",bin:["yq"]});
-    c.add(tasks,{name:"more",script:"hello.sh",description:"Local more"});
+    mise.tasks.add(c, {name:"more",script:"hello.sh",description:"Local more"});
     opencode.plugins.add(c, {directory: "plugin"});`, file: "local.md", mark: "v2\n" }), { dependencies });
   write(join(local, "plugin/index.ts"), "export default { id: \"local\", async setup() {} };\n");
   // Leaving stops registering its plugin.
@@ -146,7 +146,7 @@ test("a Git package that can't be fetched doesn't stop the others, but no packag
 
   // The unfetched package is the only provider of a registry the local one adds to: nothing publishes.
   const published = installed();
-  writePackage(join(local, "office.ts"), definitionText('{setup(c){c.add({id:"remote.items"},{name:"entry"})}}'));
+  writePackage(join(local, "office.ts"), definitionText('{setup(c){items.add(c, {name:"entry"})}}', 'const items = Registry.define({id:"remote.items",schema:{type:"object"}});'));
   expect(cli(1, "sync", "--packages")).toContain("FAILED package local: no provider registered remote.items");
   expect(installed()).toBe(published);
   expect(existsSync(join(dir, ".office/mise/local.toml"))).toBe(true);

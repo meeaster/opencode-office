@@ -19,24 +19,32 @@ export type SettingsSchema = { readonly type: "object"; readonly [keyword: strin
 /** The settings of a package that declares none. */
 type NoSettings = { readonly type: "object"; readonly additionalProperties: false };
 
-/** A registry entry as a package adds it: any JSON object. */
-export type RegistryEntry = { [field: string]: SettingValue };
+type EntryValue = null | boolean | number | string | readonly EntryValue[] | RegistryEntry | ((...args: never[]) => unknown);
+
+/** A registry entry as a package adds it: an object that can also hold live functions. */
+export type RegistryEntry = { [field: string]: EntryValue | undefined };
 
 /**
- * A registry handle: its id, which starts with the owning package's name and a dot, and the parser
- * that checks and normalizes every entry added to it. Handles match by id.
+ * A registry declaration: its id (the owning package's name, or that name and a kebab-case suffix)
+ * and the schema for stored entries. Handles match by id.
  */
-export type Registry<Value extends RegistryEntry> = {
+export type RegistryDefinition<Value extends RegistryEntry> = {
   readonly id: string;
-  /** What makes a parsed entry unique: two entries with one key fail the run. Without it, equal entries are accepted. */
+  /** JSON Schema with an object root. Describe a function field with `{}` and check its type in `check`. */
+  readonly schema: SettingsSchema;
+  /** Synchronously throws to reject an entry after schema validation and defaults. */
+  check?(entry: Value): undefined;
+  /** What makes an entry unique: two entries with one key fail the run. Without it, equal entries are accepted. */
   key?(entry: Value): string;
   /** Where keys must be unique: across the registry (the default), or within each adding package's own entries. */
   readonly keyScope?: "office" | "package";
-  parse(input: RegistryEntry): Value;
 };
 
+/** A registry declaration with its generated `add`. */
+export type Registry<Value extends RegistryEntry> = RegistryDefinition<Value> & { add(ctx: AddContext, value: Value): void };
+
 /**
- * An entry a command reads: the provider's parsed value, who added it, and where that package is.
+ * An entry a command reads: the validated, frozen value, who added it, and where that package is.
  * Office supplies every field but `value` from the adding package, never from what it added.
  */
 export type Entry<Value> = {
@@ -133,8 +141,8 @@ export type ExecutorInputs = {
   readonly executor?: ExecutorAccess;
 };
 
-/** Returns a registry's entries, each with its owner and folder; every call returns its own copy. */
-export type Entries = <Value extends RegistryEntry>(registry: Registry<Value>) => readonly Entry<Value>[];
+/** Returns a registry's entries, each with its owner and folder. The frozen values are shared. */
+export type Entries = <Value extends RegistryEntry>(registry: RegistryDefinition<Value>) => readonly Entry<Value>[];
 
 /** What a package's `sync` and `check` get: the office, the registries to read, and its settings. */
 export type Lifecycle<Settings = Readonly<Record<string, SettingValue>>> = {
@@ -266,9 +274,9 @@ export type Command<Settings = Readonly<Record<string, SettingValue>>> = {
 export type SetupContext<Settings = Readonly<Record<string, SettingValue>>> = {
   readonly settings: Settings;
   /** Registers a registry this package owns; its id starts with the package's name. */
-  registry<Value extends RegistryEntry>(registry: Registry<Value>): void;
-  /** Adds an entry to a registry, this package's or another's. */
-  add<Value extends RegistryEntry>(registry: Registry<Value>, value: NoInfer<Value>): void;
+  registry<Value extends RegistryEntry>(registry: RegistryDefinition<Value>): void;
+  /** Adds an entry to a registry. Use the handle's `add` in package code. Gathering validates and freezes the value in place. */
+  add<Value extends RegistryEntry>(registry: RegistryDefinition<Value>, value: NoInfer<Value>): void;
   /** Which packages the office selects, without loading any of them. */
   readonly providers: {
     /**
@@ -277,8 +285,13 @@ export type SetupContext<Settings = Readonly<Record<string, SettingValue>>> = {
      * still is: that is its own failure, never absence.
      */
     selected(name: string): boolean;
+    /** Throws if the office doesn't select `name`, naming what requires it and how to resolve it. */
+    require(name: string, what: string): void;
   };
 };
+
+/** The part of a setup or integration context a registry's `add` needs. */
+export type AddContext = Pick<SetupContext, "add">;
 
 // `ctx.settings` from the schema. The keywords below are left to the validator: a property using
 // one is loosely typed, and a root using one makes the whole object loose. A loose object's keys
@@ -413,7 +426,14 @@ export const Package = {
 /** Makes registry handles. */
 export const Registry = {
   /** A registry handle, for the owner to register in `setup` and for any package to add to. */
-  define<Value extends RegistryEntry>(registry: Registry<Value>): Registry<Value> {
+  define<Value extends RegistryEntry>(definition: RegistryDefinition<Value>): Registry<Value> {
+    const registry: Registry<Value> = {
+      ...definition,
+      add(ctx, value) {
+        ctx.add(registry, value);
+      },
+    };
+
     return registry;
   },
 };

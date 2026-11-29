@@ -1,4 +1,4 @@
-// What makes a job well formed, shared by the registry's parser and the office's own jobs in the
+// What makes a job well formed, shared by the registry and the office's own jobs in the
 // cron package's settings.
 import { validSchedule } from "./schedule.ts";
 
@@ -23,13 +23,19 @@ export const jobNameLength = 48;
 /** A relative `.sh` path with no `..`, `.` or empty part, and nothing a shell would read. */
 export const scriptPath = /^[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*\.sh$/;
 
-const reservedNames = ["constructor", "prototype", "__proto__"];
+export const reservedNames = ["constructor", "prototype", "__proto__"];
 
-const whens: readonly string[] = ["host", "managed-host", "container"] satisfies When[];
+export const whens: readonly When[] = ["host", "managed-host", "container"];
+
+export function scheduleProblem(schedule: Given): string | undefined {
+  if (typeof schedule !== "string" || !validSchedule(schedule)) return `schedule must be five UTC cron fields or a macro such as @daily, not ${JSON.stringify(schedule)}`;
+}
 
 /** The problem with a job's name, schedule and script as written, or undefined; `what` names it. */
 export function jobProblem(what: string, schedule: Given, script: Given): string | undefined {
-  if (typeof schedule !== "string" || !validSchedule(schedule)) return `${what}: schedule must be five UTC cron fields or a macro such as @daily, not ${JSON.stringify(schedule)}`;
+  const problem = scheduleProblem(schedule);
+
+  if (problem) return `${what}: ${problem}`;
 
   if (typeof script !== "string" || !scriptPath.test(script)) return `${what}: script must be a relative .sh path inside its folder, such as scripts/digest.sh, not ${JSON.stringify(script)}`;
 }
@@ -43,5 +49,5 @@ export function nameProblem(name: Given): string | undefined {
 
 /** Whether `value` is one of the modes a job can be for. */
 export function isWhen(value: Given): value is When {
-  return typeof value === "string" && whens.includes(value);
+  return whens.some(mode => mode === value);
 }

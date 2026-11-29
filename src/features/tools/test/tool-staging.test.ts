@@ -59,7 +59,7 @@ function provides(name: string, tool: string, version: string, listed: readonly 
 
   write(join(office, `packages/${name}/mise.toml`), '[tasks.stage]\nrun = "true"\n');
 
-  toolPackage(name, `tools.provide(ctx,{name:${JSON.stringify(tool)},versionSetting:"version",install:mise.task("stage"),releases:()=>${JSON.stringify(releases)},bin:${JSON.stringify(bin)}})`, `{type:"object",additionalProperties:false,properties:{version:{type:"string",default:${JSON.stringify(version)}}}}`, 'import { tools } from "@office/tools";\nimport { mise } from "@office/mise-integration/claims";');
+  toolPackage(name, `tools.provide(ctx,{name:${JSON.stringify(tool)},versionSetting:"version",install:mise.task("stage"),releases:function(){if (this !== undefined) throw Error("unexpected receiver"); return ${JSON.stringify(releases)}},bin:${JSON.stringify(bin)}})`, `{type:"object",additionalProperties:false,properties:{version:{type:"string",default:${JSON.stringify(version)}}}}`, 'import { tools } from "@office/tools";\nimport { mise } from "@office/mise-integration";');
 }
 
 function select(...entries: string[]): void {
@@ -151,7 +151,7 @@ async function apply(mise: ReturnType<typeof fakeMise>, upgrade = false) {
 
   expect(gathered.problems).toEqual([]);
 
-  return applyTools(config, gathered.packages, { mise: ["sfw", "mise"], run: mise.run, env: process.env, upgrade, releases: liveReleases(gathered) });
+  return applyTools(config, gathered.packages, { mise: ["sfw", "mise"], run: mise.run, env: process.env, upgrade, releases: liveReleases });
 }
 
 /** What activation owns: the applied record and the generation the current link names. */
@@ -340,7 +340,7 @@ test("a provided release installs only when its list states a trusted publicatio
     select("alpha, settings: {version: " + version + "}", "beta, minimum_release_age: 7d");
     const gathered = await gatherPackages(loadOffice(office), { machine: true });
 
-    return { result: await applyTools(loadOffice(office), gathered.packages, { mise: ["sfw", "mise"], run: mise.run, env: process.env, upgrade, releases: liveReleases(gathered), now }), mise };
+    return { result: await applyTools(loadOffice(office), gathered.packages, { mise: ["sfw", "mise"], run: mise.run, env: process.env, upgrade, releases: liveReleases, now }), mise };
   };
 
   expect((await run("1.0.0")).result.ok).toBe(true);
@@ -529,7 +529,7 @@ test("a managed install is fresh and contained: mise naming a file outside its n
   const redirected: Run = (argv, options) => argv[2] === "which" ? { status: 0, stdout: `${outside}\n`, stderr: "" } : mise.run(argv, options);
   const config = loadOffice(office);
   const gathered = await gatherPackages(config, { machine: true });
-  const result = await applyTools(config, gathered.packages, { mise: ["sfw", "mise"], run: redirected, env: process.env, upgrade: false, releases: liveReleases(gathered) });
+  const result = await applyTools(config, gathered.packages, { mise: ["sfw", "mise"], run: redirected, env: process.env, upgrade: false, releases: liveReleases });
 
   expect(result.lines[0]).toBe(`FAILED tool core:bun@1.4.4: mise names ${outside} for executable bun, which isn't inside its fresh install in ${mise.calls[0].env.MISE_DATA_DIR}`);
   expect(active()).toEqual(before);

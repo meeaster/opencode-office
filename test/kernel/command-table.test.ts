@@ -123,7 +123,7 @@ test("sync reports a reserved name, or one claimed twice, by command-only packag
   try {
     write("office.yaml", "name: t\npackages:\n  - name: notes\n  - name: pages\n  - name: quill\n  - name: alpha\n  - name: beta\n");
     // Any registry with a key, not only the built-ins': both packages add docs.
-    writePackage(join(office, "packages/alpha/office.ts"), definitionText('{setup(c){c.registry(shared); c.add(shared, {name: "docs"})}}', 'const shared = {id: "alpha.shared", key: e => e.name, parse: i => i};'));
+    writePackage(join(office, "packages/alpha/office.ts"), definitionText('{setup(c){c.registry(shared); shared.add(c, {name: "docs"})}}', 'const shared = Registry.define({id: "alpha.shared", key: e => e.name, schema: {type: "object"}});'));
     writePackage(join(office, "packages/beta/office.ts"), definitionText('{setup(c){c.add({id: "alpha.shared"}, {name: "docs"})}}'));
     // Neither has a setup: their commands are still checked.
     writePackage(join(office, "packages/notes/office.ts"), definitionText('{commands:{"sync extra":{summary:"Extra",run(){}},"shared show":{summary:"Show",run(){}}}}'));

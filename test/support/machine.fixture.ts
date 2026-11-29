@@ -66,9 +66,9 @@ export function makeOffice(at: string, { name = "t", opencode = host, packages =
   write(join(at, "office.yaml"), `name: ${name}\n${opencode}${firewall ? "" : "tools:\n  sfw: { enabled: false }\n"}${packages}`);
   writePackage(join(at, "packages/demo/office.ts"), definitionText(`{
     setup(ctx) {
-      ctx.add(installs, { name: "install", description: "Demo", destination: "~/.local/bin/demo", ready: "~/.local/bin/demo", script: "scripts/install.ts", executable: true });
+      installs.add(ctx, { name: "install", description: "Demo", destination: "~/.local/bin/demo", ready: "~/.local/bin/demo", script: "scripts/install.ts", executable: true });
     },
-  }`, 'const installs = { id: "mise-integration.installs", parse: value => value };'));
+  }`, 'const installs = Registry.define({ id: "mise-integration.installs", schema: { type: "object" } });'));
   write(join(at, "packages/demo/scripts/install.ts"), "");
   write(join(at, "machine.toml"), '# The office\'s own.\n[tools]\njq = "1.8.0"\n');
   write(join(at, "office.lock"), sharedToolsLock());

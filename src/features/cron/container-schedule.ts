@@ -5,7 +5,8 @@
 // package's two plain functions compute it from the gathering's entries and the package's settings.
 import { createHash } from "node:crypto";
 
-import { crontab, effectiveJobs, jobs } from "@office/cron";
+import { crontab, effectiveJobs } from "../../../packages/cron/effective.ts";
+import { cron } from "../../../packages/cron/handles.ts";
 import type { Entries } from "../../../sdk/index.ts";
 import type { GatheredPackage } from "../../gather.ts";
 import { officeInfo } from "../../lifecycle-inputs.ts";
@@ -21,7 +22,7 @@ const scheduler = "cron";
  */
 export function containerSchedule(office: Office, gathered: { packages: readonly Pick<GatheredPackage, "entry" | "settings">[]; entries: Entries }) {
   const settings = gathered.packages.find(item => item.entry.name === scheduler)?.settings ?? {};
-  const applying = effectiveJobs(officeInfo(office), gathered.entries(jobs), settings);
+  const applying = effectiveJobs(officeInfo(office), gathered.entries(cron.jobs), settings);
 
   return { jobs: applying.length, revision: createHash("sha256").update(crontab(applying)).digest("hex") };
 }

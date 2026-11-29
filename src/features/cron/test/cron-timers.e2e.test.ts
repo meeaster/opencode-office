@@ -213,7 +213,7 @@ test("down with a broken package, and no temporary folder, removes cron's timers
   at(take(f), /^docker compose -p office-crondown .* down/);
 
   // Fixed and up again; then cron's own copy fails its check.
-  writePackage(report, definitionText('{setup(c){c.add({id:"cron.jobs",parse:v=>v},{name:"digest",schedule:"0 7 * * MON",script:"digest.sh"})}}'));
+  writePackage(report, definitionText('{setup(c){jobs.add(c, {name:"digest",schedule:"0 7 * * MON",script:"digest.sh"})}}', 'const jobs = Registry.define({id:"cron.jobs",schema:{type:"object"}});'));
   f.cli(0, "up");
   const installed = cronUnits(f);
   const copy = join(f.dir, ".office/packages/cron/schedule.ts");

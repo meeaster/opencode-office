@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Entry } from "@office/sdk";
-import type { App } from "./apps.ts";
+import type { App } from "./handles.ts";
 import { contributedFolder, readManifest, rootAppNames, rootFolder } from "./inventory.ts";
 
 /** Where `sync` records the contributed apps for `session`, in the office's uncommitted `.office/`. */
@@ -45,6 +45,7 @@ export function recordContributed(officeDir: string, entries: readonly Entry<App
 
     return [{ slug: entry.namespace, owner: entry.owner, description: description(dir) }];
   });
+
   const path = join(officeDir, contributedFile);
 
   mkdirSync(join(path, ".."), { recursive: true });

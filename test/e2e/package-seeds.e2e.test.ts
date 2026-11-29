@@ -124,12 +124,12 @@ test("a wrong shape is refused before the package set switches; a missing source
   writePackage(join(other, "office.ts"), seeding('seeds.add(c,{destination:"notes/o.md",text:"o v2\\n"}); seeds.add(c,{destination:"notes/new.md",text:"new\\n"})'), uses);
   const before = outputs(dir, paths);
 
-  // Plain JavaScript can give both, neither or an unknown key: the registry's parser refuses each, naming the destination.
-  for (const [entry, reason] of [['{destination:"x.md",source:"a.md",text:"b"}', "give exactly one of source and text"], ['{destination:"x.md"}', "give exactly one of source and text"], ['{destination:"x.md",source:"a.md",mode:1}', "unknown key mode"]]) {
+  // Plain JavaScript can give both, neither or an unknown key: gathering refuses each.
+  for (const [entry, reason] of [['{destination:"x.md",source:"a.md",text:"b"}', "seeds: source or text: give exactly one"], ['{destination:"x.md"}', "seeds: source or text: give exactly one"], ['{destination:"x.md",source:"a.md",mode:1}', "seeds: mode is not declared"]]) {
     const previousCopy = installed();
 
-    writePackage(join(pkg, "office.ts"), seeding(`c.add(seeds, ${entry})`), uses);
-    expect(cli(1, "sync")).toContain(`FAILED package bad: seed x.md: ${reason}`);
+    writePackage(join(pkg, "office.ts"), seeding(`seeds.add(c, ${entry})`), uses);
+    expect(cli(1, "sync")).toContain(`FAILED package bad: ${reason}`);
     expect(installed()).toBe(previousCopy);
     expect(outputs(dir, paths)).toEqual(before);
   }

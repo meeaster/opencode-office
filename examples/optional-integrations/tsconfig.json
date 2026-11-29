@@ -7,7 +7,7 @@
       "@office/sdk": ["../../sdk/index.ts"],
       "@office/sdk/applied-settings": ["../../sdk/applied-settings.ts"],
       "@office/skills": ["../../packages/skills/handles.ts"],
-      "@office/mock-executor/apps": ["./packages/mock-executor/apps.ts"]
+      "@office/mock-executor": ["./packages/mock-executor/handles.ts"]
     }
   },
   "include": ["packages"],

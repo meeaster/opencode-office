@@ -20,8 +20,7 @@ export default Package.define({
     DOOP_DB_PASSWORD: { generate: "hex", bytes: 32 },
   },
   setup(ctx) {
-    // The Executor route is an explicit request: without its provider, fail rather than fall back to the MCP server.
-    if (ctx.settings.executor_app && !ctx.providers.selected("executor")) throw new Error("executor_app needs package executor, which office.yaml doesn't select; add executor to office.yaml, or set executor_app to false");
+    if (ctx.settings.executor_app) ctx.providers.require("executor", "executor_app");
     opencode.plugins.add(ctx, { directory: "plugin" });
     seeds.add(ctx, { destination: ".opencode/doop/.gitignore", source: "seed/.opencode/doop/.gitignore" });
   },

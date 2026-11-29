@@ -1,6 +1,6 @@
 import { opencode } from "@office/opencode";
 import { Package } from "@office/sdk";
-import { repositories } from "@office/references/repositories";
+import { references } from "@office/references";
 import { tools } from "@office/tools";
 
 export default Package.define({
@@ -22,7 +22,7 @@ export default Package.define({
 
     if (!ctx.settings.source_reference) return;
 
-    ctx.add(repositories, {
+    references.add(ctx, {
       name: "floci", url: "https://github.com/floci-io/floci.git", ref: "main",
       description: "Floci's source and docs for the local AWS emulator (docs in docs/).",
     });

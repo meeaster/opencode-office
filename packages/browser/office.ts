@@ -1,6 +1,6 @@
 import { opencode } from "@office/opencode";
 import { Package } from "@office/sdk";
-import { installs, recipes } from "@office/mise-integration/claims";
+import { mise } from "@office/mise-integration";
 import { tools } from "@office/tools";
 import { agentBrowser } from "./tool.ts";
 
@@ -22,10 +22,10 @@ export default Package.define({
 
     if (ctx.settings.browse) {
       tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: "bun", hostOnly: true });
-      ctx.add(installs, { name: "install", destination: "~/.local/bin/browse", ready: "~/.local/bin/browse", executable: true, script: "scripts/install-browse.ts", description: "Browse" });
+      mise.installs.add(ctx, { name: "install", destination: "~/.local/bin/browse", ready: "~/.local/bin/browse", executable: true, script: "scripts/install-browse.ts", description: "Browse" });
     }
 
-    ctx.add(recipes, {
+    mise.recipes.add(ctx, {
       name: "chrome",
       setting: "system_chrome",
       description: "Google Chrome Stable from Google's apt repository, for agent-browser",

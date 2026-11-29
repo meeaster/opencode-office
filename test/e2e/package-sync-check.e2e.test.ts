@@ -94,7 +94,7 @@ test("the applied file is not check's input: an invalid one is its own problem, 
   write(join(home, ".gitconfig"), `[url "${mirror}"]\n\tinsteadOf = ${contributed}\n`);
   // gh knows both hosts: only the gathered reference narrows the hosts check looks at to its own.
   write(join(home, ".config/gh/hosts.yml"), "github.com: {}\nghe.example.test: {}\n");
-  writePackage(join(dir, "packages/contrib/office.ts"), definitionText(`{setup(c){c.add(repositories,{name:"contrib-docs",url:"${contributed}"})}}`, 'import {repositories} from "@office/references/repositories";'), { dependencies: ["references"] });
+  writePackage(join(dir, "packages/contrib/office.ts"), definitionText(`{setup(c){references.add(c, {name:"contrib-docs",url:"${contributed}"})}}`, 'import { references } from "@office/references";'), { dependencies: ["references"] });
   select("  - name: contrib\n");
   write(join(home, "bin/gh"), `#!/bin/sh
 case "$1" in

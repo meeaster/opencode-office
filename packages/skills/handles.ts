@@ -1,44 +1,42 @@
 import { posix } from "node:path";
-import { Registry, type RegistryEntry, type SetupContext } from "@office/sdk";
+import { type AddContext, Registry } from "@office/sdk";
 import { skillId } from "./settings.ts";
 
-/** A skill folder a package offers: a path inside the package, whose last part is the skill's ID. */
-export type SkillFolder = { directory: string } | { folder: string };
+/** A package skill directory or the office-relative parent of skill folders. */
+export type SkillFolder = { directory: string; folder?: never } | { folder: string; directory?: never };
 
-type OfferOptions = { directory: string; folder?: never } | { folder: string; directory?: never };
+const directoryPath = /^[a-zA-Z0-9_-][\w.-]*(?:\/[a-zA-Z0-9_-][\w.-]*)*$/;
+const normalizedFolder = /^(?:\.|(?!\.{1,2}(?:\/|$))[^/\\\0\r\n]+(?:\/(?!\.{1,2}(?:\/|$))[^/\\\0\r\n]+)*)$/;
 
-const portable = /^[a-zA-Z0-9_-][\w.-]*(?:\/[a-zA-Z0-9_-][\w.-]*)*$/;
-
-function parse(input: RegistryEntry): SkillFolder {
-  const unknown = Object.keys(input).filter(key => key !== "directory" && key !== "folder");
-
-  if (unknown.length) throw new Error(`a skill offer: unknown key ${unknown.join(", ")}; it has either directory or folder`);
-
-  if (("directory" in input) === ("folder" in input)) throw new Error("a skill offer must have either directory or folder");
-
-  if ("folder" in input) {
-    const { folder } = input;
-
-    if (typeof folder !== "string" || folder === "" || posix.isAbsolute(folder) || folder.split("/").includes("..") || /[\\\0\r\n]/.test(folder)) throw new Error("a skill offer: folder must be a path relative to the office root, such as .office/data/my-package/skills");
-
-    return { folder: posix.normalize(folder).replace(/\/$/, "") };
-  }
-
-  const { directory } = input;
-
-  if (typeof directory !== "string" || !portable.test(directory)) throw new Error("a skill offer: directory must be a relative path inside the package, such as skills/review");
-
-  if (!skillId.test(posix.basename(directory))) throw new Error(`a skill offer: ${directory} must end in a skill ID: lowercase letters and digits, joined by single dashes`);
-
-  return { directory };
-}
-
-const offers = Registry.define<SkillFolder>({ id: "skills.offers", parse });
+const registry = Registry.define<SkillFolder>({
+  id: "skills",
+  schema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      directory: {
+        type: "string",
+        pattern: directoryPath.source,
+        allOf: [{ pattern: `(?:^|/)${skillId.source.slice(1)}` }],
+      },
+      folder: { type: "string", pattern: normalizedFolder.source },
+    },
+  },
+  check({ directory, folder }) {
+    if ((directory === undefined) === (folder === undefined)) throw new Error("directory or folder: give exactly one");
+  },
+});
 
 /** Offers a package skill or the skill folders directly inside an office-relative folder. */
 export const skills = {
-  ...offers,
-  add(ctx: Pick<SetupContext, "add">, offer: OfferOptions): void {
-    ctx.add(offers, offer);
+  ...registry,
+  add(ctx: AddContext, offer: SkillFolder): void {
+    const { folder } = offer;
+
+    if (typeof folder === "string" && folder !== "" && !posix.isAbsolute(folder) && !folder.split("/").includes("..") && !/[\\\0\r\n]/.test(folder)) {
+      registry.add(ctx, { ...offer, folder: posix.normalize(folder).replace(/\/$/, "") });
+    } else {
+      registry.add(ctx, offer);
+    }
   },
 };

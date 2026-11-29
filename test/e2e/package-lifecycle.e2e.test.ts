@@ -19,7 +19,7 @@ const probe = (path: string) => existsSync(path) ? read(path).split("\n").filter
 test("sync functions run after every setup in loading order and print their lines under the package's name; check functions report, never sync", () => {
   const f = fixture("lifecycle");
   const provider = join(f.dir, "packages/provider");
-  write(join(provider, "items.ts"), 'import {Registry} from "@office/sdk"; export const items = Registry.define({id: "provider.items", parse: i => i});');
+  write(join(provider, "items.ts"), 'import {Registry} from "@office/sdk"; export const items = Registry.define({id: "provider.items", schema: {type: "object"}});');
 
   const definition = (check: string) => definitionText(`{setup(c){c.registry(items)},
     sync({office, entries}){mkdirSync(join(office.dir, "notes"), {recursive: true}); writeFileSync(join(office.dir, "notes/x"), "x"); return ["wrote notes/x", ...entries(items).map(e => "entry from " + e.owner)]},
@@ -27,7 +27,7 @@ test("sync functions run after every setup in loading order and print their line
 
   writePackage(join(provider, "office.ts"), definition('return [{level: "warning", message: "watch out"}]'), { exports: { "./items": "./items.ts" } });
 
-  for (const name of ["early", "late"]) writePackage(join(f.dir, `packages/${name}/office.ts`), definitionText(`{setup(c){c.add(items, {name: "${name}"})}}`, 'import {items} from "@office/provider/items";'), { dependencies: ["provider"] });
+  for (const name of ["early", "late"]) writePackage(join(f.dir, `packages/${name}/office.ts`), definitionText(`{setup(c){items.add(c, {name: "${name}"})}}`, 'import {items} from "@office/provider/items";'), { dependencies: ["provider"] });
   f.select("  - name: early\n  - name: provider\n  - name: late\n");
 
   const synced = f.cli(0, "sync");
@@ -46,7 +46,7 @@ test("sync functions run after every setup in loading order and print their line
 
   // A throw is a failed line naming the package; the next package's check still runs.
   writePackage(join(provider, "office.ts"), definition('throw Error("check boom")'), { exports: { "./items": "./items.ts" } });
-  writePackage(join(f.dir, "packages/late/office.ts"), definitionText('{setup(c){c.add(items, {name: "late"})}, check: () => [{level: "warning", message: "late warning"}]}', 'import {items} from "@office/provider/items";'), { dependencies: ["provider"] });
+  writePackage(join(f.dir, "packages/late/office.ts"), definitionText('{setup(c){items.add(c, {name: "late"})}, check: () => [{level: "warning", message: "late warning"}]}', 'import {items} from "@office/provider/items";'), { dependencies: ["provider"] });
   const thrown = f.cli(1, "check");
   expect(thrown).toMatch(/^FAIL package provider: its check failed: check boom$/m);
   expect(thrown).toMatch(/^WARN package late: late warning$/m);

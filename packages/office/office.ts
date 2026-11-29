@@ -28,8 +28,8 @@ export default Package.define({
 
     // age's package also exposes age-keygen, which the CLI runs too.
     for (const [name, minimum] of Object.entries(floors)) tools.require(ctx, { name, minimum, bin: name === "age" ? ["age", "age-keygen"] : name });
-    cron.add(ctx, { name: "update-references", schedule: "0 6 * * *", script: "scripts/update-references.sh" });
-    cron.add(ctx, { name: "upgrade-tools", schedule: "30 6 * * *", script: "scripts/upgrade-tools.sh" });
-    cron.add(ctx, { name: "update-agent-clis", schedule: "30 7 * * *", script: "scripts/update-agent-clis.sh", when: "managed-host" });
+    cron.jobs.add(ctx, { name: "update-references", schedule: "0 6 * * *", script: "scripts/update-references.sh" });
+    cron.jobs.add(ctx, { name: "upgrade-tools", schedule: "30 6 * * *", script: "scripts/upgrade-tools.sh" });
+    cron.jobs.add(ctx, { name: "update-agent-clis", schedule: "30 7 * * *", script: "scripts/update-agent-clis.sh", when: "managed-host" });
   },
 });

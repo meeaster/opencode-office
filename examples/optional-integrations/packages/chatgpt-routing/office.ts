@@ -31,7 +31,7 @@ export default Package.define({
   },
   // The app is an explicit request: without its provider, fail rather than fall back to the direct route.
   setup(ctx) {
-    if (ctx.settings.executor.app && !ctx.providers.selected("mock-executor")) throw new Error("executor.app needs package mock-executor, which office.yaml doesn't select; add mock-executor to office.yaml, or set executor.app to false");
+    if (ctx.settings.executor.app) ctx.providers.require("mock-executor", "executor.app");
   },
   commands: {
     "chatgpt-routing direct": { summary: "List the connectors routed directly to the agent, as JSON", result: ({ settings }) => JSON.stringify(directConnectors(settings.routes)) },

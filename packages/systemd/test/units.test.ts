@@ -4,9 +4,11 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { Entries, Registry, RegistryEntry, SetupContext } from "@office/sdk";
+import type { AddContext, Entries } from "@office/sdk";
 
 import { type Office, loadOffice } from "../../../src/office.ts";
+import { parseEntries, problemLines, readEntries, type SetUp } from "../../../src/gather.ts";
+import { registryProviders } from "../../../test/support/registries.fixture.ts";
 import { unitDir } from "../../../src/features/systemd/systemd.ts";
 import { fakeManager } from "../../../test/support/user-units.fixture.ts";
 import type { UnitManager, UnitState } from "../../../src/features/systemd/user-units.ts";
@@ -36,17 +38,27 @@ function scratchOffice() {
   return { root, office: loadOffice(root), done };
 }
 
-/** What a package's setup added, read back through the registry's parser as office reads it. */
+/** Gather package declarations without loading separate fixture modules. */
 function inputs(root: string, declared: Record<string, UserUnitOptions[]>, packages: Partial<Record<string, Partial<UnitPackage>>> = {}): UnitInputs {
-  const added: { owner: string; id: string; value: RegistryEntry }[] = [];
-
-  for (const [owner, units] of Object.entries(declared)) {
-    const ctx: Pick<SetupContext, "add"> = { add: (handle, value) => void added.push({ owner, id: handle.id, value: structuredClone(value) }) };
+  const setUp: SetUp[] = Object.entries(declared).map(([name, units]) => {
+    const folder = join(root, "packages", name);
+    const registered: SetUp["registered"] = { additions: [], registries: new Map() };
+    const ctx: AddContext = { add: (handle, value) => void registered.additions.push({ id: handle.id, value }) };
 
     for (const unit of units) systemd.userUnits.add(ctx, unit);
-  }
 
-  const entries: Entries = <Value extends RegistryEntry>(registry: Registry<Value>) => added.flatMap(({ owner, id, value }) => id === registry.id ? [{ value: registry.parse(value), owner, namespace: owner, settings: {}, folder: join(root, "packages", owner), root: join(root, "packages", owner) }] : []);
+    return { name, namespace: name, settings: {}, folder, root: folder, registered };
+  });
+
+  setUp.push({
+    name: "systemd", namespace: "systemd", settings: {}, folder: root, root,
+    registered: { additions: [], registries: registryProviders(systemd.userUnits) },
+  });
+  const gathered = parseEntries({ dir: root, references: [] }, setUp);
+
+  if (gathered.problems.length) throw new Error(problemLines(gathered.problems).join("; "));
+
+  const entries: Entries = registry => readEntries(gathered.entries, registry);
   const names = new Set([...Object.keys(declared), ...Object.keys(packages)]);
 
   return { entries, packages: [...names].map(name => ({ entry: { name }, dir: join(root, "packages", name), claims: { required: [], provided: [] }, ...packages[name] })) };
@@ -178,8 +190,20 @@ test("launch inputs alone restart a rendered launcher unit, and a unit that does
   try {
     write(join(root, "packages/bridge/start.sh"), "exec bun dist/main.js\n");
     write(join(root, "packages/bridge/dist/main.js"), "console.log(1)\n");
-    const render = (facts: UnitFacts) => `[Unit]\nDescription=Bridge\n\n[Service]\nType=exec\n${facts.launch("start.sh")}\nUMask=0077\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n`;
-    const declared = inputs(root, { bridge: [{ id: "bridge", render, restartWhenChanged: ["start.sh", "dist/main.js"], ready: () => serving }] });
+
+    function render(this: undefined, facts: UnitFacts) {
+      expect(this).toBeUndefined();
+
+      return `[Unit]\nDescription=Bridge\n\n[Service]\nType=exec\n${facts.launch("start.sh")}\nUMask=0077\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n`;
+    }
+
+    function ready(this: undefined) {
+      expect(this).toBeUndefined();
+
+      return serving;
+    }
+
+    const declared = inputs(root, { bridge: [{ id: "bridge", render, restartWhenChanged: ["start.sh", "dist/main.js"], ready }] });
 
     await reconcileUnits(office, declared, { upgrade: false, manager: fake.manager, patience: quick });
     const bytes = readFileSync(join(unitDir(), name), "utf8");
@@ -326,8 +350,8 @@ test("declarations office can't use are named", () => {
     const declared = inputs(root, { demo: [{ id: "bridge", file: "units/bridge.service", restartWhenChanged: greeter }] });
 
     expect(() => precheckUnits(office, declared, { manager: fake.manager })).toThrow("restarts with tool npm:greeter, which the package doesn't require or provide");
-    expect(() => inputs(root, { demo: [{ id: "Bad", file: "x.service" }] }).entries(systemd.userUnits)).toThrow("id must be lowercase");
-    expect(() => inputs(root, { demo: [{ id: "up", file: "../x.service" }] }).entries(systemd.userUnits)).toThrow("must be a relative path to a file in the package");
+    expect(() => inputs(root, { demo: [{ id: "Bad", file: "x.service" }] })).toThrow("package demo: systemd.user-units Bad: id must match pattern");
+    expect(() => inputs(root, { demo: [{ id: "up", file: "../x.service" }] })).toThrow("package demo: systemd.user-units up: file must match pattern");
   } finally {
     done();
   }

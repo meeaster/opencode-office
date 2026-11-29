@@ -4,7 +4,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { Entries, Registry, RegistryEntry } from "../../../../sdk/index.ts";
+import type { Entries } from "../../../../sdk/index.ts";
+import { cron } from "../../../../packages/cron/handles.ts";
+import { readEntries } from "../../../gather.ts";
 import { containerSchedule } from "../container-schedule.ts";
 import { loadOffice } from "../../../office.ts";
 import type { SettingValue } from "../../../schema.ts";
@@ -22,8 +24,12 @@ function gathered(dir: string, settings: Record<string, SettingValue>) {
   writeFileSync(join(dir, "mine.sh"), "true\n");
   writeFileSync(join(dir, "packages/report/digest.sh"), "true\n");
 
-  const entries: Entries = <Value extends RegistryEntry>(registry: Registry<Value>) =>
-    registry.id === "cron.jobs" ? [{ value: registry.parse({ name: "digest", schedule: "0 7 * * MON", script: "digest.sh" }), owner: "report", namespace: "report", settings: {}, folder: join(dir, "packages/report"), root: join(dir, "packages/report") }] : [];
+  const folder = join(dir, "packages/report");
+
+  const entries: Entries = registry => readEntries([{
+    id: cron.jobs.id, value: { name: "digest", schedule: "0 7 * * MON", script: "digest.sh" },
+    owner: "report", namespace: "report", settings: {}, folder, root: folder,
+  }], registry);
 
   const packages = [{ entry: { name: "cron", settings, source: undefined }, settings }];
 

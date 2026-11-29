@@ -22,8 +22,8 @@
 //   every change is activated at once, in one switch of the applied generation.
 import * as v from "valibot";
 
-import { type Provision, tools } from "../../../packages/tools/handles.ts";
-import type { Gathered, GatheredPackage } from "../../gather.ts";
+import type { Provision } from "../../../packages/tools/handles.ts";
+import type { GatheredPackage } from "../../gather.ts";
 import type { Office } from "../../office.ts";
 import { check } from "../../parse.ts";
 import { ageHours } from "./sfw.ts";
@@ -40,7 +40,7 @@ import { providedDestination, type Staged, stageManaged, stageProvided, type Sta
 /** What checking the shared tools needs: whether the run upgrades, the providers' release lists, mise's registry and the time now. */
 export type CheckInputs = { upgrade: boolean; releases: ReleaseReader; registry?: () => ToolRegistry; now?: number };
 
-/** A provider's release list, read through its live handle, as office checks it: a release's publication time is checked for the version installed. */
+/** A provider's release list as office checks it: publication time is checked for the version installed. */
 export type ReleaseReader = (provision: Provision) => Promise<readonly ListedRelease[]>;
 
 /** What applying needs: staging's inputs and checking's. */
@@ -54,22 +54,13 @@ const releaseList = v.array(v.object({ version: v.string(), published: v.optiona
 /** A release as a provider's list gives it, before its publication time is checked. */
 type ListedRelease = v.InferOutput<typeof releaseList>[number];
 
-/**
- * Reads providers' release lists through the providers registry the tools package registered in
- * this gathering: `tools.provide` kept each list there, since a registry entry holds only its token.
- */
-export function liveReleases(gathered: Pick<Gathered, "registries">): ReleaseReader {
-  return async provision => {
-    const handle = v.safeParse(v.object({ releases: v.function() }), gathered.registries.get(tools.providers.id));
-    const list = v.safeParse(v.function(), handle.success ? handle.output.releases(provision.releases) : undefined);
+export async function liveReleases(provision: Provision): Promise<readonly ListedRelease[]> {
+  const { releases } = provision;
+  const read = check(v.safeParse(releaseList, await releases()));
 
-    if (!list.success) throw new Error(`tool ${provision.name}: its provider's release list isn't in this process; declare it with tools.provide`);
-    const read = check(v.safeParse(releaseList, await list.output()));
+  if (!read.ok) throw new Error(`tool ${provision.name}: its provider's release list isn't valid: ${read.errors.join("; ")}`);
 
-    if (!read.ok) throw new Error(`tool ${provision.name}: its provider's release list isn't valid: ${read.errors.join("; ")}`);
-
-    return read.value;
-  };
+  return read.value;
 }
 
 /** A tool this run brings to its desired release: the names its consumers require it by, its executables, what refuses it before anything stages, and how it stages. */

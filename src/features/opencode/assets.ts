@@ -2,7 +2,8 @@ import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import * as v from "valibot";
 import type { Entries } from "../../../sdk/index.ts";
-import { assetPath, opencode } from "../../../packages/opencode/handles.ts";
+import { opencode } from "../../../packages/opencode/handles.ts";
+import { assetPath } from "../../../packages/opencode/paths.ts";
 
 // Portable package-relative names, so a registered path never leads outside its package.
 export const asset = v.pipe(v.string(), v.regex(assetPath));

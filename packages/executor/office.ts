@@ -1,6 +1,6 @@
 import { type CommandInputs, type Entries, type ExecutorAccess, Package, type Problem } from "@office/sdk";
 
-import { apps } from "./apps.ts";
+import { executor } from "./handles.ts";
 import { adoptCatalog } from "./catalog.ts";
 import { deploy, frameworkProblems, type Reporting } from "./deploy.ts";
 import { appFolders } from "./inventory.ts";
@@ -31,7 +31,7 @@ function required(executor: ExecutorAccess | undefined): ExecutorAccess {
 type Settings = { readonly catalog_apps: readonly string[] };
 
 /** Every app source of the office, checked from files alone before any request. */
-const inventory = ({ office, settings, entries }: { office: { dir: string }; settings: Settings; entries: Entries }) => appFolders(office.dir, settings.catalog_apps, entries(apps));
+const inventory = ({ office, settings, entries }: { office: { dir: string }; settings: Settings; entries: Entries }) => appFolders(office.dir, settings.catalog_apps, entries(executor.apps));
 
 const terminal = (verbose: boolean): Reporting => ({ line: text => console.log(text), progress: text => verbose && console.error(text), verbose });
 
@@ -64,10 +64,10 @@ export default Package.define({
     },
   },
   setup(ctx) {
-    ctx.registry(apps);
+    ctx.registry(executor.apps);
   },
   sync({ office, entries }) {
-    recordContributed(office.dir, entries(apps));
+    recordContributed(office.dir, entries(executor.apps));
   },
   session({ office, settings }) {
     return sessionText(office.dir, settings.catalog_apps);

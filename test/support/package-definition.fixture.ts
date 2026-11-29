@@ -211,12 +211,12 @@ export function definitionFixture({ second = true } = {}) {
   }
 
   /** A handle with the references registry's id: handles match by id. */
-  const references = 'const repositories = {id: "references.repository", parse: entry => entry};';
+  const references = 'const references = Registry.define({id: "references", schema: {type: "object"}});';
 
   function collector(url: string, ref = "main", after = "") {
     const value = JSON.stringify({ name: "docs", url, ref });
 
-    return definitionText(`{async setup({add}) {add(repositories,${value});${after}}}`, references);
+    return definitionText(`{async setup(ctx) {references.add(ctx, ${value});${after}}}`, references);
   }
 
   /** Pause this invocation after real Git finished each network fetch, before Office can apply. `GIT_LOG` logs every Git command of a process with its folder. */

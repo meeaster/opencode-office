@@ -12,15 +12,16 @@ const { root, exe, marker, write, read, commit, fixture, collector } = definitio
 const installed = (dir: string) => lstatSync(join(dir, ".office/packages/office")).ino;
 
 /** A definition declaring `jobs` to the cron registry (handles match by id, so it needs no import). */
-const declaring = (jobs: object[], extra = "") => definitionText(`{setup(c){for (const job of ${JSON.stringify(jobs)}) c.add({id:"cron.jobs",parse:v=>v},job); ${extra}}}`);
+const handle = 'const cron = { jobs: Registry.define({id:"cron.jobs",schema:{type:"object"}}) };';
+const declaring = (jobs: object[], extra = "") => definitionText(`{setup(c){for (const job of ${JSON.stringify(jobs)}) cron.jobs.add(c, job); ${extra}}}`, handle);
 
 /** office.yaml's cron entry, keeping the office's two default jobs off unless asked. */
 const cronEntry = (settings = "") => `  - name: cron\n    settings: {overrides: {package.office.update-references: {enabled: false}, package.office.upgrade-tools: {enabled: false}}${settings}}\n`;
 
 /** Like `declaring`, printing to standard output as the module loads and while its setup runs, awaited parts included. */
 const noisy = (jobs: object[]) => definitionText(
-  `{async setup(c){for (const job of ${JSON.stringify(jobs)}) c.add({id:"cron.jobs",parse:v=>v},job); console.log("setup log"); process.stdout.write("setup write\\n"); await Promise.resolve(); console.info("setup later");}}`,
-  'console.log("module log");',
+  `{async setup(c){for (const job of ${JSON.stringify(jobs)}) cron.jobs.add(c, job); console.log("setup log"); process.stdout.write("setup write\\n"); await Promise.resolve(); console.info("setup later");}}`,
+  `${handle}\nconsole.log("module log");`,
 );
 
 test("jobs from packages and the office's settings: listed without a sync, run with their status, and the container commands' output and guards", () => {
@@ -90,7 +91,7 @@ test("jobs from packages and the office's settings: listed without a sync, run w
   }
 }, 60_000);
 
-test("a job's mistakes: the parser's and the settings schema's before the switch, a missing script after it, with sync exiting 1 naming it", () => {
+test("a job's mistakes: registry and settings errors before the switch, a missing script after it, with sync exiting 1 naming it", () => {
   const { dir, cli, select } = fixture("cron-moments");
   const report = join(dir, "packages/report");
   const config = join(dir, "office.yaml");
@@ -102,12 +103,12 @@ test("a job's mistakes: the parser's and the settings schema's before the switch
   const before = installed(dir);
 
   writePackage(join(report, "office.ts"), declaring([{ name: "digest", schedule: "every tuesday", script: "scripts/digest.sh" }]));
-  expect(cli(1, "sync", "--packages")).toContain("cron job digest: schedule must be five UTC cron fields");
+  expect(cli(1, "sync", "--packages")).toContain("cron.jobs digest: schedule must be five UTC cron fields");
   expect(installed(dir)).toBe(before);
 
   write(join(dir, "outside.sh"), "true");
   writePackage(join(report, "office.ts"), declaring([{ name: "digest", schedule: "@daily", script: "../outside.sh" }]));
-  expect(cli(1, "sync", "--packages")).toContain("cron job digest: script must be a relative .sh path");
+  expect(cli(1, "sync", "--packages")).toContain("cron.jobs digest: script must match pattern");
   expect(installed(dir)).toBe(before);
 
   writePackage(join(report, "office.ts"), declaring([]));
@@ -200,7 +201,7 @@ packages:
   write(join(dir, "first.sh"), `set -eu\n"$OFFICE_CRON_COMMAND" sync --packages\necho ok > synced\necho 'throw Error("broken tick helper"); export const tick = {}' > packages/later/tick.ts`);
   write(join(pkg, "tick.sh"), "echo stale >> ran");
   write(join(pkg, "tick.ts"), 'export const tick = {name:"tick",script:"tick.sh",schedule:"@hourly"}');
-  writePackage(join(pkg, "office.ts"), definitionText(`{setup(c){c.add({id:"cron.jobs",parse:v=>v},tick)}}`, `import {tick} from "./tick.ts";`));
+  writePackage(join(pkg, "office.ts"), definitionText(`{setup(c){cron.jobs.add(c, tick)}}`, `import {tick} from "./tick.ts"; ${handle}`));
   cli(0, "sync", "--packages");
   const out = cli(1, "cron", "catch-up");
   expect(out).toContain("catching up office.first");

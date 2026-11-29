@@ -228,7 +228,7 @@ test("the CLI's lookups, the environment file and native tasks take the applied 
   await published();
   installSfw();
   requires("alpha", "core:bun", "1.4.4", "bun");
-  writePackage(join(office, "packages/beta/office.ts"), definitionText('{setup(ctx){ctx.add(tasks,{name:"audit",description:"Run audit",script:"audit.sh"})}}', 'import { tasks } from "@office/mise-integration/claims";'), { dependencies: ["mise-integration"] });
+  writePackage(join(office, "packages/beta/office.ts"), definitionText('{setup(ctx){mise.tasks.add(ctx, {name:"audit",description:"Run audit",script:"audit.sh"})}}', 'import { mise } from "@office/mise-integration";'), { dependencies: ["mise-integration"] });
   write(join(office, "packages/beta/audit.sh"), "true\n");
   select("alpha", "beta");
   const owner = '[settings]\nexperimental = true\n\n[tools]\nbun = "1.4.4" # the owner\'s hold\nzig = "0.15.2"\n';

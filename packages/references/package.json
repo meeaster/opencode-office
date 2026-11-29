@@ -3,7 +3,7 @@
   "description": "List the office's resolved reference checkouts and their sources.",
   "private": true,
   "exports": {
-    "./repositories": "./repositories.ts"
+    ".": "./repositories.ts"
   },
   "office": {
     "definition": "./office.ts"

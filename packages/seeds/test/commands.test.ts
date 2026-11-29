@@ -3,9 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { Entries, Entry, Registry, RegistryEntry } from "@office/sdk";
+import type { Entries, Entry } from "@office/sdk";
+import { readEntries } from "../../../src/gather.ts";
 import { diffCommand, guidance, seedsDiff, settleCommand, settleSeed } from "../commands.ts";
-import type { Seed } from "../handles.ts";
+import { seeds, type Seed } from "../handles.ts";
 import { applySeeds } from "../seeds.ts";
 import { readReceipts, receiptsFile, restoreAdvice, sha256, writeReceipts } from "../store.ts";
 
@@ -248,7 +249,8 @@ test("a folder where a stored seed belongs is unusable: diff and settle refuse n
 
 /** A command's inputs over `list`, whatever registry is asked for: the seeds commands read only the seeds registry. */
 function inputs(args: string[], list: Entry<Seed>[]) {
-  const entries: Entries = <Value extends RegistryEntry>(registry: Registry<Value>) => list.flatMap(item => (registry.id === "seeds.seed" ? [{ ...item, value: registry.parse(item.value) }] : []));
+  const rows = list.map(item => ({ ...item, id: seeds.id }));
+  const entries: Entries = registry => readEntries(rows, registry);
 
   return { office: { dir, name: "test", mode: "container" as const, launcher: "office" }, entries, settings: {}, args, replaceSetting: () => { throw new Error("not in these tests"); }, updateExcluded: () => { throw new Error("not in these tests"); } };
 }
