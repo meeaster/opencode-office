@@ -4,7 +4,6 @@
 // which links a package set holds; its module is imported then, and its setup decides from its
 // package's settings whether to add anything, as its package.
 import { join } from "node:path";
-import * as v from "valibot";
 import { scope } from "../sources/manifest.ts";
 import { markedIntegration as integrationWithSdk } from "../../../sdk/mark.ts";
 import { type PlainSetupContext, plainIntegrationSetup } from "./effect-definition.ts";
@@ -20,6 +19,10 @@ export type OptionalIntegration = { provider: string; module: string };
 type Selection = { selected: ReadonlySet<string>; unread: ReadonlySet<string> };
 
 /** An integration that can't run, or whose module is malformed: names the provider and module. */
+function isFunction(value: unknown): value is (...args: unknown[]) => unknown {
+  return typeof value === "function";
+}
+
 function problem({ provider, module }: OptionalIntegration, what: string) {
   return new Error(`integration ${scope}${provider} (${module}): ${what}`);
 }
@@ -78,7 +81,7 @@ export function loadIntegrations(folder: string, active: readonly OptionalIntegr
       throw failure(integration, "its setup failed", error);
     }
 
-    if (!v.is(v.function(), setup)) throw problem(integration, malformed);
+    if (!isFunction(setup)) throw problem(integration, malformed);
     const run = kind === "effect" ? plainIntegrationSetup(loaded, setup) : setup;
 
     return {

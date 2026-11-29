@@ -1,7 +1,8 @@
 import { closeSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import * as v from "valibot";
+import { Schema } from "effect";
 import { bindPaths } from "../../bound-paths.ts";
+import { decode } from "../../parse.ts";
 import type { Office } from "../../office.ts";
 import { startReader } from "../worker.ts";
 import { checkInstalled, hasPublishedSet, installedRoot } from "./paths.ts";
@@ -34,7 +35,10 @@ export async function runReader(dir: string, args: string[]) {
 /** Binds this process to the installed or staged set, whose rejected copies don't load. */
 export function bindReader(dir: string, folder = installedRoot(dir)) {
   const file = join(folder, "unavailable.json");
-  const unavailable = new Set(existsSync(file) ? v.parse(v.array(v.string()), JSON.parse(readFileSync(file, "utf8"))) : []);
+  const read = decode(Schema.Array(Schema.String), existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : []);
+
+  if (!read.ok) throw new Error(read.errors[0]);
+  const unavailable = new Set(read.value);
   bindPaths(dir, folder, unavailable, !Bun.isStandaloneExecutable && folder !== installedRoot(dir));
 }
 
