@@ -5,30 +5,30 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { adoptCatalog, catalogPlan, installMissing } from "../catalog.ts";
+import { ConfigProvider, Effect } from "effect";
+import type { Failure, PackageServices } from "@office/sdk";
+import { run as runEffect } from "../../../test/support/effect.ts";
+import { adoptCatalog, catalogPlan, type ExecutorApp, installMissing } from "../catalog.ts";
 import { deploy, officeModule, packageModule, type Reporting } from "../deploy.ts";
 import { type AppFolder, appFolders } from "../inventory.ts";
 import { fakeExecutor, opencode, typecheckCache } from "./fake-executor.ts";
 
 let dir: string;
 let executor: ReturnType<typeof fakeExecutor>;
-let cache: string | undefined;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "office-executor-deploy-"));
   executor = fakeExecutor();
-  cache = process.env.XDG_CACHE_HOME;
-  process.env.XDG_CACHE_HOME = join(dir, "cache");
   typecheckCache(dir);
 });
 
 afterEach(async () => {
   await executor.stop();
-
-  if (cache === undefined) delete process.env.XDG_CACHE_HOME;
-  else process.env.XDG_CACHE_HOME = cache;
   rmSync(dir, { recursive: true, force: true });
 });
+
+/** `effect` run with the test's cache folder as XDG_CACHE_HOME, where `typecheckCache` put the type-checker. */
+const withCache = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provideService(effect, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { XDG_CACHE_HOME: join(dir, "cache") } }));
 
 function write(path: string, content: string | Buffer): void {
   mkdirSync(dirname(path), { recursive: true });
@@ -53,11 +53,30 @@ function contributed(settings: Record<string, string | boolean> = { color: "blue
   return { slug: "widget", dir: app, where: "packages/demo/executor-app", adopted: false, contributor: { name: "demo", settings } };
 }
 
-function run(folders: AppFolder[] = appFolders(dir, [], []), catalog: string[] = []) {
-  const lines: string[] = [];
-  const reporting: Reporting = { line: text => lines.push(text), progress: () => {}, verbose: false };
+type Folders = AppFolder[] | Effect.Effect<AppFolder[], Failure, PackageServices>;
 
-  return { lines, done: deploy(executor.access, folders, catalog, reporting) };
+/** Deploys `folders`, the office's own by default, collecting the lines it reports. */
+function deploying(folders: Folders = appFolders(dir, [], []), catalog: string[] = []) {
+  const lines: string[] = [];
+  const reporting: Reporting = { line: text => Effect.sync(() => { lines.push(text); }), progress: () => Effect.void, verbose: false };
+  const effect = withCache(Effect.flatMap(Array.isArray(folders) ? Effect.succeed(folders) : folders, list => deploy(executor.access, list, catalog, reporting)));
+
+  return { lines, effect };
+}
+
+function run(folders?: Folders, catalog?: string[]) {
+  const { lines, effect } = deploying(folders, catalog);
+
+  return { lines, done: runEffect(effect) };
+}
+
+/** The message of the PackageError `effect` fails with. */
+async function refused(effect: Effect.Effect<unknown, Failure, PackageServices>): Promise<string> {
+  const failure = await runEffect(Effect.flip(effect));
+
+  expect(failure).toMatchObject({ _tag: "PackageError" });
+
+  return failure.message;
 }
 
 test("a repeat deploy keeps the active version, checks no type and still checks the account link; changed files deploy again", async () => {
@@ -101,7 +120,7 @@ test("when changed apps fail their type-check, the command names every one and w
   rootApp("bad", { broken: true });
   rootApp("worse", { broken: true });
   const manifest = readFileSync(join(dir, "executor-apps/good/package.json"), "utf8");
-  const error = await run(appFolders(dir, ["github"], []), ["github"]).done.catch((caught: Error) => caught.message);
+  const error = await refused(deploying(appFolders(dir, ["github"], []), ["github"]).effect);
 
   expect(error).toMatch(/^executor-apps\/(bad|worse), executor-apps\/(bad|worse) don't type-check against apps@1\.0\.0; nothing was deployed$/);
   expect(error).toContain("bad");
@@ -183,14 +202,14 @@ test("a missing dependencies.apps stops the batch before any manifest edit or Ex
   rootApp("missing");
   write(join(dir, "executor-apps/missing/package.json"), '{"devDependencies":{"apps":"1.0.0"}}');
 
-  await expect(run().done).rejects.toThrow("executor-apps/missing/package.json must declare dependencies.apps as a version string");
+  expect(await refused(deploying().effect)).toBe("executor-apps/missing/package.json must declare dependencies.apps as a version string");
   expect(executor.writes()).toEqual([]);
   expect(readFileSync(join(dir, "executor-apps/good/package.json"), "utf8")).toBe('{"dependencies":{"apps":"0.9.0"}}');
 });
 
-test.each(["my_app", "search", "test--app", "a".repeat(64)])("refuses %s before Executor can create a differently named app", (slug) => {
+test.each(["my_app", "search", "test--app", "a".repeat(64)])("refuses %s before Executor can create a differently named app", async (slug) => {
   rootApp(slug);
-  expect(() => run()).toThrow(`executor-apps/${slug}: ${slug} is not an Executor slug`);
+  expect(await refused(deploying().effect)).toStartWith(`executor-apps/${slug}: ${slug} is not an Executor slug`);
   expect(executor.requests).toEqual([]);
 });
 
@@ -200,9 +219,9 @@ test("catalog apps install once, keep the adopted app's identity, and an unadopt
   expect(executor.writes()).toEqual(["POST /api/organizations/proof/apps/install"]);
 
   // Adopted: its source is copied with the marker and deploys onto the installed app.
-  expect(await adoptCatalog(dir, ["github"], "github", executor.access, appFolders(dir, ["github"], []))).toBe("adopted github (app_1) into executor-apps/github; commit its source and use office apps deploy after editing");
+  expect(await runEffect(Effect.flatMap(appFolders(dir, ["github"], []), folders => adoptCatalog(dir, ["github"], "github", executor.access, folders)))).toBe("adopted github (app_1) into executor-apps/github; commit its source and use office apps deploy after editing");
   expect(readFileSync(join(dir, "executor-apps/github/.office-catalog"), "utf8")).toBe("github\n");
-  await expect(adoptCatalog(dir, ["github"], "github", executor.access, [])).rejects.toThrow("already exists; adoption will not overwrite it");
+  expect(await refused(adoptCatalog(dir, ["github"], "github", executor.access, []))).toEndWith("already exists; adoption will not overwrite it");
   expect(await run(appFolders(dir, ["github"], []), ["github"]).done).toBe("0 deployed, 1 unchanged");
   expect(executor.apps.map(app => app.id)).toEqual(["app_1"]);
 
@@ -210,9 +229,9 @@ test("catalog apps install once, keep the adopted app's identity, and an unadopt
   rmSync(join(dir, "executor-apps/github/.office-catalog"));
   const before = executor.writes().length;
 
-  await expect(run(appFolders(dir, [], []), []).done).rejects.toThrow("github: local app would overwrite an installed catalog app; adopt it or rename the local folder");
+  expect(await refused(deploying(appFolders(dir, [], []), []).effect)).toBe("github: local app would overwrite an installed catalog app; adopt it or rename the local folder");
   // Listed as well: the catalog plan refuses the local folder.
-  await expect(run(appFolders(dir, ["github"], []), ["github"]).done).rejects.toThrow("catalog app github conflicts with a local app folder; rename one of them");
+  expect(await refused(deploying(appFolders(dir, ["github"], []), ["github"]).effect)).toBe("catalog app github conflicts with a local app folder; rename one of them");
   expect(executor.writes().length).toBe(before);
 });
 
@@ -230,22 +249,22 @@ test("the catalog plan refuses an app of another origin and an inexact ID; adopt
   const base = "/api/organizations/proof";
   const github = { id: "app_9", slug: "github", activeVersion: null };
 
-  await expect(catalogPlan(executor.access, base, ["github"], [{ ...github, copiedFrom: null }], [])).rejects.toThrow("is not from");
-  await expect(catalogPlan(executor.access, base, ["git"], [], [])).rejects.toThrow("no exact entry");
-  await expect(adoptCatalog(dir, [], "github", executor.access, [])).rejects.toThrow("list github in the executor package's catalog_apps setting");
+  expect(await refused(catalogPlan(executor.access, base, ["github"], [{ ...github, copiedFrom: null }], []))).toBe("Executor app github exists but is not from @executor.sh/github");
+  expect(await refused(catalogPlan(executor.access, base, ["git"], [], []))).toContain("no exact entry");
+  expect(await refused(adoptCatalog(dir, [], "github", executor.access, []))).toContain("list github in the executor package's catalog_apps setting");
 
-  const apps: never[] = [];
+  const apps: ExecutorApp[] = [];
 
-  await installMissing(executor.access, base, await catalogPlan(executor.access, base, ["github"], apps, []), apps);
+  await runEffect(Effect.flatMap(catalogPlan(executor.access, base, ["github"], apps, []), plan => installMissing(executor.access, base, plan, apps)));
   executor.sources.set("app_1@v1", [{ path: "package.json", content: "{}" }, { path: "index.ts", content: "" }, { path: "../escape", content: "" }]);
-  await expect(adoptCatalog(dir, ["github"], "github", executor.access, [])).rejects.toThrow("invalid app source path");
+  expect(await refused(adoptCatalog(dir, ["github"], "github", executor.access, []))).toBe('github: invalid app source path "../escape"');
   expect(() => readFileSync(join(dir, "executor-apps/github/package.json"))).toThrow();
 });
 
 test("check reports only problems: none when deployed, a missing catalog app or undeployed app as one failure, nothing without Executor", async () => {
   const { default: definition } = await import("../office.ts");
-  const host = { timers: { set: () => [], clear: () => [], status: () => [] } };
-  const check = (catalog: string[], withExecutor = true) => definition.check!({ office: { dir, name: "proof", mode: "host", launcher: "office" }, entries: () => [], settings: { catalog_apps: catalog }, host, executor: withExecutor ? executor.access : undefined });
+  const host = { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } };
+  const check = (catalog: string[], withExecutor = true) => runEffect(definition.check!({ office: { dir, name: "proof", mode: "host", launcher: "office" }, entries: () => [], settings: { catalog_apps: catalog }, host, executor: withExecutor ? executor.access : undefined }));
 
   rootApp("demo");
   expect(await check([], false)).toEqual([]);

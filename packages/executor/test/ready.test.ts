@@ -1,9 +1,11 @@
 // Waiting for Executor before `up` deploys: a starting Executor is waited for, a refusal is not.
 import { afterEach, expect, test } from "bun:test";
 
+import { Effect } from "effect";
 import { client } from "../../../src/features/executor/executor.ts";
+import { run } from "../../../test/support/effect.ts";
 import { ready } from "../ready.ts";
-import { opencode } from "./fake-executor.ts";
+import { effectRequest, opencode } from "./fake-executor.ts";
 
 let server: ReturnType<typeof Bun.serve> | undefined;
 
@@ -22,7 +24,7 @@ function executor(statuses: number[]) {
     },
   });
 
-  const access = { request: client({ url: server.url.origin, token: "fixture" }), opencode, linkOpenCode: () => Promise.reject(new Error("unused")) };
+  const access = { request: effectRequest(client({ url: server.url.origin, token: "fixture" })), opencode, linkOpenCode: () => Effect.die("unused") };
 
   return { access, seen };
 }
@@ -30,13 +32,24 @@ function executor(statuses: number[]) {
 test("a starting Executor that answers 503 is waited for", async () => {
   const { access, seen } = executor([503, 503]);
 
-  await ready(access, { pause: 1 });
+  await run(ready(access, { pause: "1 millis" }));
   expect(seen.count).toBe(3);
 });
 
 test("a refused token fails at once, without retrying", async () => {
   const { access, seen } = executor([401]);
 
-  await expect(ready(access, { pause: 1 })).rejects.toThrow("GET /api/context: HTTP 401");
+  const failure = await run(Effect.flip(ready(access, { pause: "1 millis" })));
+
+  expect(failure).toMatchObject({ _tag: "ExecutorRequestError", status: 401 });
+  expect(failure.message).toStartWith("GET /api/context: HTTP 401");
   expect(seen.count).toBe(1);
+});
+
+test("an Executor that keeps failing is tried the given number of times, then its last error fails", async () => {
+  const { access, seen } = executor([503, 503, 503, 503]);
+  const failure = await run(Effect.flip(ready(access, { attempts: 3, pause: "1 millis" })));
+
+  expect(failure.status).toBe(503);
+  expect(seen.count).toBe(3);
 });

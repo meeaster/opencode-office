@@ -3,8 +3,9 @@
 import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
-import type { ExecutorAccess, OpenCodeLink } from "@office/sdk/legacy";
-import { client } from "../../../src/features/executor/executor.ts";
+import { Effect } from "effect";
+import { type ExecutorAccess, ExecutorRequestError, type OpenCodeLink } from "@office/sdk";
+import { type Call, client } from "../../../src/features/executor/executor.ts";
 import { toolPath } from "../../../src/tool.ts";
 
 type File = { path: string; content: string; encoding?: "base64" };
@@ -25,6 +26,18 @@ export function typecheckCache(dir: string, version = "1.0.0"): void {
 
   mkdirSync(cache, { recursive: true });
   symlinkSync(toolPath("node_modules"), join(cache, "node_modules"));
+}
+
+/** The office's request client as a package gets it: an Effect failing with `ExecutorRequestError`, its `status` kept. */
+export function effectRequest(call: Call): ExecutorAccess["request"] {
+  return <Result>(...[method, path, body, options]: Parameters<Call>) => Effect.tryPromise({
+    try: () => call<Result>(method, path, body, options),
+    catch: (error) => {
+      const message = error instanceof Error ? error.message : String(error);
+
+      return error instanceof Object && "status" in error && typeof error.status === "number" ? new ExecutorRequestError({ message, status: error.status }) : new ExecutorRequestError({ message });
+    },
+  });
 }
 
 export function fakeExecutor() {
@@ -103,13 +116,13 @@ export function fakeExecutor() {
   });
 
   const access: ExecutorAccess = {
-    request: client({ url: server.url.origin, token: "fixture" }),
+    request: effectRequest(client({ url: server.url.origin, token: "fixture" })),
     opencode,
-    async linkOpenCode(slug): Promise<OpenCodeLink> {
+    linkOpenCode: slug => Effect.sync((): OpenCodeLink => {
       linked.push(slug);
 
       return { outcome: "unchanged", account: "acct_1" };
-    },
+    }),
   };
 
   /** The requests that change Executor, which a no-write run makes none of. */

@@ -95,7 +95,7 @@ test("a job's mistakes: registry and settings errors before the switch, a missin
 
   write(join(dir, "outside.sh"), "true");
   writePackage(join(report, "office.ts"), declaring([{ name: "digest", schedule: "@daily", script: "../outside.sh" }]));
-  expect(cli(1, "sync", "--packages")).toContain("cron.jobs digest: script must match pattern");
+  expect(cli(1, "sync", "--packages")).toContain("cron.jobs digest: script: Expected a string matching the RegExp");
   expect(installed(dir)).toBe(before);
 
   writePackage(join(report, "office.ts"), declaring([]));

@@ -1,5 +1,6 @@
 // What makes a job well formed, shared by the registry and the office's own jobs in the
 // cron package's settings.
+import { Schema } from "effect";
 import { validSchedule } from "./schedule.ts";
 
 /** A settings value as the cron package's commands and functions get it, and as the office CLI passes it: plain data. */
@@ -8,11 +9,10 @@ export type Given = null | undefined | boolean | number | string | readonly Give
 /** The cron package's settings, unchecked: `jobs` and `overrides`, and anything else, which is refused. */
 export type GivenSettings = { readonly [key: string]: Given };
 
-/** Where a job runs: `host` covers a managed host too. Without `when`, in both. */
-export type When = "host" | "managed-host";
+export const whens = ["host", "managed-host"] as const;
 
-/** A job as a package declares it: `script` is a `.sh` file in the package, run from the office folder. */
-export type Job = { name: string; schedule: string; script: string; when?: When };
+/** Where a job runs: `host` covers a managed host too. Without `when`, in both. */
+export type When = (typeof whens)[number];
 
 /** A job name: it becomes part of a systemd unit's name, so it is short and plain. */
 export const jobName = /^[a-z0-9][a-z0-9-]*$/;
@@ -25,7 +25,24 @@ export const scriptPath = /^[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0
 
 export const reservedNames = ["constructor", "prototype", "__proto__"];
 
-export const whens: readonly When[] = ["host", "managed-host"];
+/** A job name as a schema checks it, in a registry entry or as a key of the office's own jobs. */
+export const JobName = Schema.String.check(
+  Schema.isPattern(jobName),
+  Schema.isMaxLength(jobNameLength),
+  Schema.makeFilter((name: string) => !reservedNames.includes(name), { message: "must not be constructor, prototype or __proto__" }),
+);
+
+export const ScriptPath = Schema.String.check(Schema.isPattern(scriptPath));
+
+/** A job as a package declares it: `script` is a `.sh` file in the package, run from the office folder. */
+export const Job = Schema.Struct({
+  name: JobName,
+  schedule: Schema.String,
+  script: ScriptPath,
+  when: Schema.optionalKey(Schema.Literals(whens)),
+}).check(Schema.makeFilter(({ schedule }) => scheduleProblem(schedule) ?? true));
+
+export type Job = typeof Job.Type;
 
 export function scheduleProblem(schedule: Given): string | undefined {
   if (typeof schedule !== "string" || !validSchedule(schedule)) return `schedule must be five UTC cron fields or a macro such as @daily, not ${JSON.stringify(schedule)}`;
