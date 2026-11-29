@@ -60,7 +60,7 @@ export const drift = Effect.fn("check.drift")(function* (office: Office, { loade
     problems.push(`${pluginFolder}/${name} links to ${target}, the plugin of no declared package or clone (office sync removes it)`);
   }
 
-  for (const clone of yield* plain(() => pluginClones(office))) {
+  for (const clone of pluginClones(office)) {
     const link = yield* plain(() => entryAt(office, clone.name, copies));
 
     if ((yield* exists(join(clone.dir, ".git"))) && !(link?.office && !link.copied && link.target === cloneTarget(clone.name))) problems.push(`plugin ${clone.name} is cloned but ${pluginFolder}/${clone.name} doesn't link to it${link && !link.office ? " (an entry of the office's own is there)" : " (office sync links it)"}`);

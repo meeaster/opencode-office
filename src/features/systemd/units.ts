@@ -35,7 +35,7 @@ import { type LaunchProfile, launchProfile, packageLaunch } from "./package-laun
 import { decode } from "../../parse.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { plain } from "../../lib/plain.ts";
-import { unitDir } from "./systemd.ts";
+import { machineFolders } from "../machine/paths.ts";
 import { activationProblem, enableUnit, installProblem, ownershipProblem, removeUnit, running, type UnitManager, unitPresent, unitSha256, type UnitState, userManager, writeUnit } from "./user-units.ts";
 import { toolsState } from "../tools/applied.ts";
 
@@ -138,14 +138,12 @@ export const readReceipts = Effect.fn("units.readReceipts")(function* (office: P
   return receipts;
 });
 
-/** Writes a receipt whole; plain, as `writeUnit` records through it at once. `receiptFolder` checks the folder first. */
-function writeReceipt(office: Pick<Office, "state">, name: string, receipt: Receipt): void {
-  atomicWrite(join(receiptsDir(office), `${name}.json`), `${JSON.stringify(receipt, null, 2)}\n`);
-}
+/** Writes a receipt whole, as `writeUnit` records through it at once. `receiptFolder` checks the folder first. */
+const writeReceipt = (office: Pick<Office, "state">, name: string, receipt: Receipt) => plain(() => atomicWrite(join(receiptsDir(office), `${name}.json`), `${JSON.stringify(receipt, null, 2)}\n`));
 
 const saveReceipt = Effect.fnUntraced(function* (office: Pick<Office, "state">, name: string, receipt: Receipt) {
   yield* receiptFolder(office);
-  yield* plain(() => writeReceipt(office, name, receipt));
+  yield* writeReceipt(office, name, receipt);
 });
 
 const dropReceipt = Effect.fnUntraced(function* (office: Pick<Office, "state">, name: string) {
@@ -282,9 +280,9 @@ const render = Effect.fnUntraced(function* (office: Office, declared: Declared) 
 /** What a run reaches: the office, the user manager and the folder its units are in. */
 type UnitsContext = { office: Office; manager: UnitManager; dir: string };
 
-const unitState = (manager: UnitManager, name: string) => plain(() => manager.state(name));
+const unitState = (manager: UnitManager, name: string) => manager.state(name);
 
-const manage = (manager: UnitManager, args: readonly string[]) => plain(() => manager.run(args));
+const manage = (manager: UnitManager, args: readonly string[]) => manager.run(args);
 
 /**
  * Refuses, before anything changes, the declarations office can't use (`problems`) and every
@@ -305,7 +303,7 @@ const refuseUnowned = Effect.fnUntraced(function* ({ manager, dir }: UnitsContex
     }
 
     const state = yield* unitState(manager, name);
-    const problem = yield* plain(() => ownershipProblem(dir, name, receipt?.sha256, state));
+    const problem = yield* ownershipProblem(dir, name, receipt?.sha256, state);
 
     if (problem !== undefined) refused.push(problem);
   }
@@ -315,7 +313,7 @@ const refuseUnowned = Effect.fnUntraced(function* ({ manager, dir }: UnitsContex
 
 /** The run's context, and the units declared and the receipts held, once `refuseUnowned` let them through. */
 const admit = Effect.fnUntraced(function* (office: Office, gathered: UnitInputs, manager: UnitManager) {
-  const context: UnitsContext = { office, manager, dir: yield* plain(() => unitDir()) };
+  const context: UnitsContext = { office, manager, dir: (yield* machineFolders).systemdUser };
   const { units, problems } = declaredUnits(office, gathered);
   const receipts = yield* readReceipts(office);
 
@@ -391,17 +389,17 @@ function staleDetail(pid: number): string {
 const apply = Effect.fnUntraced(function* (context: UnitsContext, desired: Desired, receipt: Receipt | undefined, { upgrade, wait }: { upgrade: boolean; wait: Patience }) {
   const { office, manager, dir } = context;
   const state = yield* unitState(manager, desired.name);
-  const changed = receipt === undefined || receipt.sha256 !== desired.sha256 || !(yield* plain(() => unitPresent(dir, desired.name)));
+  const changed = receipt === undefined || receipt.sha256 !== desired.sha256 || !(yield* unitPresent(dir, desired.name));
   const current = !changed && receipt.applied === desired.revision && receipt.invocation === state.invocation;
   const up = running(state);
-  const activation = Effect.flatMap(unitState(manager, desired.name), now => plain(() => activationProblem(dir, desired.name, desired.sha256, now)));
+  const activation = Effect.flatMap(unitState(manager, desired.name), now => activationProblem(dir, desired.name, desired.sha256, now));
   const unreadyNow = Effect.map(unitState(manager, desired.name), now => unready(desired.name, now));
 
   if (up && current) {
     // Systemd's view is stale though the file is office's bytes (touched, or a drop-in removed): only --upgrade reloads, then checks again.
     if (state.stale && !upgrade) return ["pending", `${desired.name}: ${staleDetail(state.pid)}`] satisfies Step;
 
-    if (state.enabled !== "enabled") yield* plain(() => enableUnit(manager, desired.name));
+    if (state.enabled !== "enabled") yield* enableUnit(manager, desired.name);
     else if (state.stale) yield* manage(manager, ["daemon-reload"]);
     const problem = yield* activation;
 
@@ -419,11 +417,11 @@ const apply = Effect.fnUntraced(function* (context: UnitsContext, desired: Desir
 
   if (changed) {
     yield* receiptFolder(office);
-    yield* plain(() => writeUnit(manager, dir, desired.name, desired.text, { enable, record: sha256 => writeReceipt(office, desired.name, { ...unverified, sha256 }) }));
+    yield* writeUnit(manager, dir, desired.name, desired.text, { enable, record: sha256 => writeReceipt(office, desired.name, { ...unverified, sha256 }) });
   } else {
     yield* saveReceipt(office, desired.name, unverified);
 
-    if (enable) yield* plain(() => enableUnit(manager, desired.name));
+    if (enable) yield* enableUnit(manager, desired.name);
     else if (state.stale) yield* manage(manager, ["daemon-reload"]);
   }
 
@@ -455,7 +453,7 @@ export const reconcileUnits = Effect.fn("units.reconcileUnits")(function* (offic
     if (units.some(unit => unit.name === name)) continue;
 
     yield* anyFailure(Effect.gen(function* () {
-      yield* plain(() => removeUnit(manager, context.dir, name));
+      yield* removeUnit(manager, context.dir, name);
       yield* dropReceipt(office, name);
     })).pipe(Effect.match({
       onSuccess: () => result.lines.push(`${name}: removed, as no package wants it`),
@@ -484,12 +482,12 @@ export const reconcileUnits = Effect.fn("units.reconcileUnits")(function* (offic
 /** `down`'s part: stops, disables and removes every unit a receipt holds. */
 export const removeUnits = Effect.fn("units.removeUnits")(function* (office: Office, { manager = userManager }: UnitsRun = {}) {
   const receipts = yield* readReceipts(office);
-  const context: UnitsContext = { office, manager, dir: yield* plain(() => unitDir()) };
+  const context: UnitsContext = { office, manager, dir: (yield* machineFolders).systemdUser };
 
   yield* refuseUnowned(context, [], receipts, []);
 
   for (const name of receipts.keys()) {
-    yield* plain(() => removeUnit(manager, context.dir, name));
+    yield* removeUnit(manager, context.dir, name);
     yield* dropReceipt(office, name);
   }
 
@@ -503,7 +501,7 @@ export const unitStatus = Effect.fn("units.unitStatus")(function* (office: Offic
   const fs = yield* FileSystem.FileSystem;
   const { units, problems } = declaredUnits(office, gathered);
   const receipts = yield* readReceipts(office);
-  const context: UnitsContext = { office, manager, dir: yield* plain(() => unitDir()) };
+  const context: UnitsContext = { office, manager, dir: (yield* machineFolders).systemdUser };
   const { dir } = context;
   const say = (ok: boolean | "warn", name: string, detail: string) => Effect.sync(() => report(ok, name, detail));
 
@@ -512,7 +510,7 @@ export const unitStatus = Effect.fn("units.unitStatus")(function* (office: Offic
   for (const declared of units) {
     const receipt = receipts.get(declared.name);
     const state = yield* unitState(manager, declared.name);
-    const problem = yield* plain(() => ownershipProblem(dir, declared.name, receipt?.sha256, state));
+    const problem = yield* ownershipProblem(dir, declared.name, receipt?.sha256, state);
     const rendered = yield* render(office, declared);
 
     if (problem !== undefined) yield* say(false, declared.name, problem);

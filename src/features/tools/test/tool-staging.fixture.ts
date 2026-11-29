@@ -74,7 +74,7 @@ export async function published(): Promise<void> {
   mkdirSync(join(office, "packages"), { recursive: true });
   select();
   write(join(office, "office.lock"), sharedToolsLock());
-  applyOfficeTools(loadOffice(office).state);
+  await applyOfficeTools(loadOffice(office).state);
   await run(grantConsent(loadOffice(office), ""));
   await sync(loadOffice(office), { scope: "packages" });
 }

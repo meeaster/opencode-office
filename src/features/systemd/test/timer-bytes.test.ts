@@ -79,11 +79,11 @@ test("a host cron job keeps the same units and Git identity across caller paths 
   const host: Host = { timers: { set: wanted => Effect.sync(() => timers.set(wanted)), clear: () => Effect.sync(() => timers.clear()), status: () => Effect.sync(() => timers.status()) } };
   const install = () => run(cron.up!({ office: officeInfo(office), entries, settings: { jobs: { digest: { schedule: "15 6 * * 1", script: "run.sh" } } }, host, updateExcluded: () => Effect.succeed([]) }));
 
-  writeMachine({
+  await run(writeMachine({
     office: { name: office.name, dir: office.dir },
     consented: "fixture",
     files: [{ kind: "file", package: null, path: join(data, "env.sh"), sha256: "0".repeat(64), contributions: [{ name: "demo", path: [packageBin], variables: [] }] }],
-  });
+  }));
 
   await install();
 

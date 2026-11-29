@@ -13,12 +13,11 @@ import { isolatedEnvironment } from "../selection.ts";
 import { git } from "../../../git.ts";
 import { hostEnvironment } from "../../machine/host-env.ts";
 import { hostLayout } from "../sfw.ts";
-import { miseShims } from "../../machine/paths.ts";
+import { hostFolders } from "../../machine/paths.ts";
 import { hostToolsRoot } from "../mise-bootstrap.ts";
 import { officeTool } from "../host-tools.ts";
 import { globalConfD, linkName } from "../../mise-integration/machine-files.ts";
 import { grantConsent, readMachine } from "../../machine/record.ts";
-import { machineRecordPath } from "../../machine/paths.ts";
 import { loadOffice } from "../../../office.ts";
 import { toolPath } from "../../../tool.ts";
 import { gatherPackages } from "../../../gather.ts";
@@ -81,14 +80,14 @@ function write(path: string, content: string): void {
 
 /** Socket Firewall where office up installs it, listed in the machine record as office up lists it. */
 function installSfw(): void {
-  const path = hostLayout("").sfw;
+  const path = hostLayout(hostFolders(), "").sfw;
   const text = '#!/bin/sh\nexec "$@"\n';
   const record = readMachine();
 
   if (record === undefined) throw new Error("installSfw lists sfw in the machine record, which needs the office's consent first");
   write(path, text);
   chmodSync(path, 0o755);
-  writeFileSync(machineRecordPath(), JSON.stringify({ ...record, files: [...record.files.filter(file => file.path !== path), { kind: "file", path, package: null, sha256: createHash("sha256").update(text).digest("hex") }] }));
+  writeFileSync(hostFolders().machineRecord, JSON.stringify({ ...record, files: [...record.files.filter(file => file.path !== path), { kind: "file", path, package: null, sha256: createHash("sha256").update(text).digest("hex") }] }));
 }
 
 /** What the fake mise's dry run plans: each tool at its version, beside the office package's tools. */
@@ -115,7 +114,7 @@ async function published(): Promise<void> {
   mkdirSync(join(office, "packages"), { recursive: true });
   select();
   write(join(office, "office.lock"), sharedToolsLock());
-  applyOfficeTools(loadOffice(office).state);
+  await applyOfficeTools(loadOffice(office).state);
   await runEffect(grantConsent(loadOffice(office), ""));
   await run();
 }
@@ -176,7 +175,7 @@ test("sync records a release for a new or raised requirement before it publishes
 });
 
 /** Why sync selects no release while Socket Firewall at its place isn't the copy office installed. */
-const sfwNotInstalled = () => `Socket Firewall at ${hostLayout("").sfw} isn't the copy office installed (missing, changed or not in the machine record), and office selects and installs shared tools only behind it; run office up, which installs it`;
+const sfwNotInstalled = () => `Socket Firewall at ${hostLayout(hostFolders(), "").sfw} isn't the copy office installed (missing, changed or not in the machine record), and office selects and installs shared tools only behind it; run office up, which installs it`;
 
 test("while Socket Firewall is missing, unrecorded or changed, sync leaves a new tool unselected and bump asks mise nothing", async () => {
   await published();
@@ -187,12 +186,12 @@ test("while Socket Firewall is missing, unrecorded or changed, sync leaves a new
   // Missing.
   expect(await run()).toContain(`not selecting releases of tool core:bun yet: ${notInstalled}`);
   // A program at sfw's place that isn't the copy the machine record lists is not Socket Firewall: it never runs.
-  write(hostLayout("").sfw, '#!/bin/sh\n# not the recorded copy\nexec "$@"\n');
-  chmodSync(hostLayout("").sfw, 0o755);
+  write(hostLayout(hostFolders(), "").sfw, '#!/bin/sh\n# not the recorded copy\nexec "$@"\n');
+  chmodSync(hostLayout(hostFolders(), "").sfw, 0o755);
   expect(await run()).toContain(`not selecting releases of tool core:bun yet: ${notInstalled}`);
   // The recorded copy, changed since office installed it.
   installSfw();
-  writeFileSync(hostLayout("").sfw, '#!/bin/sh\n# changed\nexec "$@"\n');
+  writeFileSync(hostLayout(hostFolders(), "").sfw, '#!/bin/sh\n# changed\nexec "$@"\n');
   expect(await run()).toContain(`not selecting releases of tool core:bun yet: ${notInstalled}`);
   expect(await failureOf(bump(loadOffice(office)))).toMatchObject({ _tag: "OfficeError", message: `office bump asked mise nothing: ${notInstalled}` });
   expect(readFileSync(join(fake, "calls"), "utf8")).not.toContain("upgrade");
@@ -228,7 +227,7 @@ test("while Socket Firewall can't run, sync refuses to publish against a recorde
   installSfw();
   answers({ "core:bun": "1.4.4" });
   await run();
-  rmSync(hostLayout("").sfw);
+  rmSync(hostLayout(hostFolders(), "").sfw);
   const before = { installed: installed(), lock: readLockText(office) };
 
   requires("beta", "core:bun", "1.4.5", "bun");
@@ -274,8 +273,8 @@ test("the CLI's lookups, the environment file and native tasks take the applied 
   const measured = `sha256:${createHash("sha256").update("#!/bin/sh\n").digest("hex")}`;
 
   write(sops, "#!/bin/sh\n");
-  activate(config, { tools: new Map([["aqua:getsops/sops", { version: "3.12.0", identity: checksum("1"), names: ["sops"], bin: { sops: { path: sops, sha256: measured } } }]]), highest: new Map([["aqua:getsops/sops", "3.12.0"]]) });
-  expect(officeTool(config, "sops")).toMatchObject({ path: sops, version: "3.12.0", managed: true });
+  await runEffect(activate(config, { tools: new Map([["aqua:getsops/sops", { version: "3.12.0", identity: checksum("1"), names: ["sops"], bin: { sops: { path: sops, sha256: measured } } }]]), highest: new Map([["aqua:getsops/sops", "3.12.0"]]) }));
+  expect((await runEffect(officeTool(config, "sops")))).toMatchObject({ path: sops, version: "3.12.0", managed: true });
 
   // A changed or missing applied executable is named as drift; no other sops on PATH or in mise stands in.
   const other = join(fake, "sops");
@@ -285,9 +284,9 @@ test("the CLI's lookups, the environment file and native tasks take the applied 
   write(sops, "#!/bin/sh\necho changed\n");
   const changed = `sha256:${createHash("sha256").update("#!/bin/sh\necho changed\n").digest("hex")}`;
 
-  expect(() => officeTool(config, "sops")).toThrow(`tool aqua:getsops/sops 3.12.0: its applied executable sops at ${sops} is ${changed}, not the ${measured} office activated; office neither runs a changed tool nor substitutes another copy`);
+  expect((await failureOf(officeTool(config, "sops"))).message).toContain(`tool aqua:getsops/sops 3.12.0: its applied executable sops at ${sops} is ${changed}, not the ${measured} office activated; office neither runs a changed tool nor substitutes another copy`);
   rmSync(sops);
-  expect(() => officeTool(config, "sops")).toThrow(`tool aqua:getsops/sops 3.12.0: its applied executable sops at ${sops} is missing`);
+  expect((await failureOf(officeTool(config, "sops"))).message).toContain(`tool aqua:getsops/sops 3.12.0: its applied executable sops at ${sops} is missing`);
 });
 
 test("the shared tools run only the mise the office pins, by its real path; another version is refused, never installed over or repinned", async () => {
@@ -300,7 +299,7 @@ test("the shared tools run only the mise the office pins, by its real path; anot
   process.env.FAKE_MISE_VERSION = "2026.11.99";
 
   try {
-    expect(() => officeMise(config)).toThrow(`the shared tools run only mise ${defaultPins.mise.version}, the version this office pins (office.yaml tools.mise), but ${join(fake, "mise")} reports 2026.11.99; office doesn't install, replace or repin your mise for them`);
+    expect((await failureOf(officeMise(config))).message).toContain(`the shared tools run only mise ${defaultPins.mise.version}, the version this office pins (office.yaml tools.mise), but ${join(fake, "mise")} reports 2026.11.99; office doesn't install, replace or repin your mise for them`);
     expect(await failureOf(firewalledMise(config))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining(`mise ${defaultPins.mise.version}`) });
     requires("alpha", "core:bun", "1.4.4", "bun");
     select("alpha");
@@ -315,22 +314,22 @@ test("the shared tools run only the mise the office pins, by its real path; anot
     const xdg = process.env.XDG_DATA_HOME;
 
     process.env.XDG_DATA_HOME = join(dir, "data");
-    const copy = join(hostToolsRoot(), "bin/mise");
+    const copy = join(hostToolsRoot(hostFolders()), "bin/mise");
 
     write(copy, `#!/bin/sh\necho "$* | $PWD" >> "$FAKE_MISE/calls"\n[ "$1" != --version ] || { echo ${defaultPins.mise.version}; exit 0; }\nFAKE_MISE_VERSION=${defaultPins.mise.version} exec "${join(fake, "mise")}" "$@"\n`);
     chmodSync(copy, 0o755);
 
     try {
-      expect(officeMise(config)).toEqual({ path: copy, version: defaultPins.mise.version });
+      expect((await runEffect(officeMise(config)))).toEqual({ path: copy, version: defaultPins.mise.version });
       write(join(office, "office.yaml"), yaml.replace("minimum_release_age: 3d\n", "minimum_release_age: 3d\ntools:\n  mise: 2026.11.99\n"));
-      expect(() => officeMise(loadOffice(office))).toThrow(`${copy} reports ${defaultPins.mise.version}`);
+      expect((await failureOf(officeMise(loadOffice(office)))).message).toContain(`${copy} reports ${defaultPins.mise.version}`);
     } finally {
       if (xdg === undefined) delete process.env.XDG_DATA_HOME;
       else process.env.XDG_DATA_HOME = xdg;
     }
 
     // With no managed install, the version on PATH can serve the pin.
-    expect(officeMise(loadOffice(office))).toEqual({ path: join(fake, "mise"), version: "2026.11.99" });
+    expect((await runEffect(officeMise(loadOffice(office))))).toEqual({ path: join(fake, "mise"), version: "2026.11.99" });
   } finally {
     delete process.env.FAKE_MISE_VERSION;
   }
@@ -437,14 +436,14 @@ test("one mise, by its real absolute path, runs every step of an operation, with
   process.env.PATH = `${shims}:${runtimes}:${path}`;
 
   try {
-    expect(miseShims()).toBe(shims);
+    expect(hostFolders().miseShims).toBe(shims);
     const firewalled = await runEffect(firewalledMise(loadOffice(office)));
     const tools = firewalled.ok ? firewalled.tools : undefined;
 
     expect(tools?.mise).toEqual({ path: join(fake, "mise"), version: defaultPins.mise.version });
-    expect(tools?.inputs.mise).toEqual([hostLayout(join(fake, "mise")).sfw, join(fake, "mise")]);
+    expect(tools?.inputs.mise).toEqual([hostLayout(hostFolders(), join(fake, "mise")).sfw, join(fake, "mise")]);
     expect(tools?.runtimes).toEqual([runtimes]);
-    const env = isolatedEnvironment(process.env, join(dir, "root"), join(dir, "root/plan"), tools?.runtimes);
+    const env = isolatedEnvironment(process.env, hostFolders().miseShims, join(dir, "root"), join(dir, "root/plan"), tools?.runtimes);
 
     expect(env.PATH.split(":")[0]).toBe(runtimes);
     expect(env.PATH.split(":")).not.toContain(shims);

@@ -26,7 +26,7 @@ import type { ChildProcessSpawner } from "effect/process";
 
 import type { GatheredPackage } from "../../gather.ts";
 import { plain } from "../../lib/plain.ts";
-import { miseShims } from "../machine/paths.ts";
+import { machineFolders } from "../machine/paths.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import type { ToolLock } from "../../lock-schema.ts";
 import { ageHours } from "./sfw.ts";
@@ -34,7 +34,7 @@ import { editLock, lockFile, lockSections, readLockText } from "../../versions.t
 import { machineFile } from "../mise-integration/delivery.ts";
 import { compareToolVersions } from "./versions.ts";
 import { type Admission, admitTools, type Consumer, consumersOf, consumersThat, type Demand } from "./admission.ts";
-import { officeRegistry, type ToolRegistry } from "./registry.ts";
+import { officeRegistry, type RegistryRead } from "./registry.ts";
 import type { Ran } from "./process.ts";
 
 /** The variables a planning run of mise gets. */
@@ -49,7 +49,7 @@ export type Run = (argv: readonly string[], options: { cwd: string; env: Plannin
  * registry, and the folders of the runtimes an isolated run of mise needs, such as node and pnpm
  * for npm tools, as the host's own toolchain resolves them (src/features/tools/host.ts).
  */
-export type SelectionInputs = { mise: readonly string[]; run: Run; env: Readonly<Record<string, string | undefined>>; registry?: () => ToolRegistry; runtimes?: readonly string[] };
+export type SelectionInputs = { mise: readonly string[]; run: Run; env: Readonly<Record<string, string | undefined>>; registry?: RegistryRead; runtimes?: readonly string[] };
 
 /** What a selection said, one line each; with `ok` false, office.lock is left as it was. */
 export type Selection = { ok: boolean; lines: string[] };
@@ -103,9 +103,8 @@ function plannedInstalls(stdout: string): Map<string, string> {
  * this run hides. The `runtimes` folders come first instead, so a program the run needs, such as
  * npm tools' node and pnpm, is the one the host's toolchain resolved before isolating.
  */
-export function isolatedEnvironment(base: SelectionInputs["env"], root: string, trusted: string, runtimes: readonly string[] = []) {
+export function isolatedEnvironment(base: SelectionInputs["env"], shims: string, root: string, trusted: string, runtimes: readonly string[] = []) {
   const env: Record<string, string> = {};
-  const shims = miseShims();
 
   for (const [key, value] of Object.entries(base)) {
     if (value !== undefined && !key.startsWith("MISE_")) env[key] = value;
@@ -146,8 +145,8 @@ function unmetDemands(admission: Admission, locked: ToolLock): Demand[] {
 }
 
 /** The mise-managed tools whose release office.lock records (if any) no longer serves them, each with that release; empty while admission finds a problem. */
-export const unmetTools = Effect.fn("selection.unmetTools")(function* (office: Office, packages: readonly GatheredPackage[], registry: () => ToolRegistry = () => officeRegistry(office)) {
-  const admission = yield* plain(() => admitTools(office, packages, registry));
+export const unmetTools = Effect.fn("selection.unmetTools")(function* (office: Office, packages: readonly GatheredPackage[], registry: RegistryRead = officeRegistry(office)) {
+  const admission = yield* admitTools(office, packages, registry);
   const read = (yield* plain(() => lockSections(readLockText(office.dir)))).tools;
 
   if (admission.problems.length || !read.ok) return [];
@@ -240,10 +239,10 @@ type Chosen = { demand: Demand; version: string };
  * them (none, one below a raised minimum, or not the owner's hold), asks mise nothing when there
  * are none, and leaves every other entry as it is.
  */
-export const planTools = Effect.fn("selection.planTools")(function* (office: Office, packages: readonly GatheredPackage[], { mise, run, env, registry = () => officeRegistry(office), runtimes = [], unmet = false }: SelectionInputs & { unmet?: boolean }) {
+export const planTools = Effect.fn("selection.planTools")(function* (office: Office, packages: readonly GatheredPackage[], { mise, run, env, registry = officeRegistry(office), runtimes = [], unmet = false }: SelectionInputs & { unmet?: boolean }) {
   const lines: string[] = [];
   const failed = (line: string): ToolSelection => ({ ok: false, lines: [...lines, `FAILED ${line}; ${lockFile} is left as it was`] });
-  const admission = yield* plain(() => admitTools(office, packages, registry));
+  const admission = yield* admitTools(office, packages, registry);
 
   if (admission.problems.length) return { ok: false, lines: [...admission.problems.map(problem => `FAILED ${problem.message}`), `FAILED the packages' tools don't pass admission; ${lockFile} is left as it was`] } satisfies ToolSelection;
 
@@ -266,7 +265,7 @@ export const planTools = Effect.fn("selection.planTools")(function* (office: Off
 
     yield* fs.makeDirectory(plan);
     yield* fs.makeDirectory(releases);
-    const environment = isolatedEnvironment(env, root, plan, runtimes);
+    const environment = isolatedEnvironment(env, (yield* machineFolders).miseShims, root, plan, runtimes);
     const held = yield* heldReleases(demands, admission.holds, runs, releases, environment);
 
     if (!held.ok) return failed(held.failure);

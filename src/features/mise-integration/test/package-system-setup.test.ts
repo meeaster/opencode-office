@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
-import { envFilePath } from "../../machine/paths.ts";
+import { hostFolders } from "../../machine/paths.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { run } from "../../../../test/support/effect.ts";
 import { loadOffice } from "../../../office.ts";
@@ -40,7 +40,7 @@ test("an office that opts in on a supported host gets the setup in the fragment 
   expect(changes).toContain("wrote package demo's system setup, Demo Browser from the distribution, to .office/mise/demo.toml: office setup offers to apply it on this machine (mise asks for sudo); nothing else does");
   expect(fragment()).toEndWith(`\n\n${systemPart}`);
   expect(fragment()).toContain('[tasks."demo:install"]');
-  expect(readFileSync(envFilePath(), "utf8")).toContain("export DEMO_BROWSER='/usr/bin/demo-browser'\n");
+  expect(readFileSync(hostFolders().envFile, "utf8")).toContain("export DEMO_BROWSER='/usr/bin/demo-browser'\n");
   expect(await notes()).toEqual({
     ok: false,
     notes: [
@@ -73,8 +73,8 @@ test("two enabled recipes setting the same variable are named and the variable i
   write(config, `${readFileSync(config, "utf8")}  - name: other\n${on}`);
   await run(grantConsent(loadOffice(office), ""));
 
-  expect(await sync(loadOffice(office))).toContain(`FAILED packages demo and other both set DEMO_BROWSER in their system recipes, so ${envFilePath()} sets neither; remove it from one`);
-  expect(readFileSync(envFilePath(), "utf8")).not.toContain("DEMO_BROWSER");
+  expect(await sync(loadOffice(office))).toContain(`FAILED packages demo and other both set DEMO_BROWSER in their system recipes, so ${hostFolders().envFile} sets neither; remove it from one`);
+  expect(readFileSync(hostFolders().envFile, "utf8")).not.toContain("DEMO_BROWSER");
 });
 
 test("the system recipe is independent of the install's setting, and off by default", async () => {
@@ -134,7 +134,7 @@ test("the built-in browser package leaves agent-browser's own Chromium alone by 
 
   expect(text()).not.toContain("bootstrap");
   expect(text()).toContain('[tasks."browser:install"]');
-  expect(readFileSync(envFilePath(), "utf8")).not.toContain("AGENT_BROWSER_EXECUTABLE_PATH");
+  expect(readFileSync(hostFolders().envFile, "utf8")).not.toContain("AGENT_BROWSER_EXECUTABLE_PATH");
 
   browser("    settings:\n      browse: false\n      system_chrome: true\n");
   await sync(loadOffice(office));
@@ -148,6 +148,6 @@ test("the built-in browser package leaves agent-browser's own Chromium alone by 
   for (const name of ["google-chrome-stable", "libnss3-tools", "fonts-noto-color-emoji", "fonts-noto-cjk", "unattended-upgrades"]) expect(fragmentText).toContain(`"apt:${name}" = "latest"`);
 
   expect(fragmentText).toContain('"origin=Google LLC,label=Google,codename=stable,site=dl.google.com";');
-  expect(readFileSync(envFilePath(), "utf8")).toContain("export AGENT_BROWSER_EXECUTABLE_PATH='/usr/bin/google-chrome-stable'\n");
+  expect(readFileSync(hostFolders().envFile, "utf8")).toContain("export AGENT_BROWSER_EXECUTABLE_PATH='/usr/bin/google-chrome-stable'\n");
   expect(readAppliedSettings(office, "browser")).toMatchObject({ browse: false, system_chrome: true });
 });

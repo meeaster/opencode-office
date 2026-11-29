@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { machineDir, opencodeBin } from "../features/machine/paths.ts";
+import { machineFolders } from "../features/machine/paths.ts";
 import { applyAgentServerVersion, inManagedServer, updatePeer } from "../features/opencode/host-server.ts";
 import { recordedAgentUpdate } from "../features/opencode/server-units.ts";
 import { type Office, OfficeError } from "../office.ts";
@@ -10,7 +10,6 @@ import { Command } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HttpClient from "effect/http/HttpClient";
 import { httpClient } from "../lib/http.ts";
-import { plain } from "../lib/plain.ts";
 import { commandOffice, exitStatus, inReader, OfficeFlag } from "./invocation.ts";
 import { managedAgentEnvironment } from "../schema.ts";
 import { behindSfwVariable } from "../features/tools/sfw.ts";
@@ -32,7 +31,7 @@ function attempt<A, R>(run: Effect.Effect<A, OfficeError, R>) {
 // timer is stopped, and it is machine-wide because the two installs belong to the host profile.
 const withUpdateLock = Effect.fnUntraced(function* <E, R>(run: Effect.Effect<number, E, R>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const lock = join(yield* plain(() => machineDir()), "update-agent-clis.lock");
+  const lock = join((yield* machineFolders).machineDir, "update-agent-clis.lock");
   // The lease lasts until its standard input closes.
   const release = yield* Deferred.make<void>();
 
@@ -173,7 +172,7 @@ export const updateAgentClis = Effect.fn("agent-cli-update.run")(function* (offi
     const opencode = yield* reported("OpenCode", Effect.gen(function* () {
       if (launch.sfw === undefined) return yield* new OfficeError({ message: "recorded Socket Firewall is unavailable; OpenCode is not upgraded without screening" });
 
-      if (launch.program !== join(yield* plain(() => opencodeBin()), "opencode")) return yield* new OfficeError({ message: "OpenCode needs its native ~/.opencode/bin/opencode launcher for unattended updates" });
+      if (launch.program !== join((yield* machineFolders).opencodeBin, "opencode")) return yield* new OfficeError({ message: "OpenCode needs its native ~/.opencode/bin/opencode launcher for unattended updates" });
 
       if (!(yield* attempt(updatePeer(office)))) return;
 

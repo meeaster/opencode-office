@@ -8,7 +8,7 @@ import { changeText } from "../../../lib/change.ts";
 import { loadOffice, OfficeError } from "../../../office.ts";
 import { releaseMachine, syncMachine } from "../owned-files.ts";
 import { machineReconciliation } from "../plan.ts";
-import { envFilePath, machineRecordPath } from "../paths.ts";
+import { hostFolders } from "../paths.ts";
 import { claim, grantConsent, readMachine, serviceEnvironment } from "../record.ts";
 import { failureOf, run } from "../../../../test/support/effect.ts";
 
@@ -108,8 +108,8 @@ test("a service can load only the verified environment of the office that instal
 
   makeOffice(dir);
   const office = loadOffice(dir);
-  const record = machineRecordPath();
-  const file = envFilePath();
+  const record = hostFolders().machineRecord;
+  const file = hostFolders().envFile;
 
   write(file, "echo foreign");
   expect(await run(serviceEnvironment(office))).toBe("");

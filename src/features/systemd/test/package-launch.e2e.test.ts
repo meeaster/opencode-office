@@ -66,7 +66,7 @@ esac
 `, { mode: 0o700 });
     // The office package's shared tools recorded, so sync asks mise for no release, and applied, so up installs none.
     writeFileSync(join(dir, "office.lock"), sharedToolsLock());
-    applyOfficeTools(state);
+    await applyOfficeTools(state);
     writeFileSync(join(state, "secrets.env"), "OPENCODE_PASSWORD=fixture-only\n", { mode: 0o600 });
 
     const profile = (value: string, extra = "") => definitionText(`{

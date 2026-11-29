@@ -1,87 +1,75 @@
-import { execFileSync } from "node:child_process";
-import { accessSync, closeSync, constants, openSync, readSync, statSync } from "node:fs";
+import { accessSync, constants } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 
-import { Effect, FileSystem } from "effect";
+import { Config, Effect, FileSystem, Option } from "effect";
 
-import { plain } from "../../lib/plain.ts";
 import { OfficeError } from "../../office.ts";
 import { downloadTo, fileSha256 } from "./download.ts";
-import { home, miseShims, xdgHome } from "../machine/paths.ts";
+import { machineFolders, type MachineFolders } from "../machine/paths.ts";
 import type { Candidate } from "./releases.ts";
+import { runCommand } from "./process.ts";
 import { hostWrappers } from "./sfw.ts";
 
 export type InstalledTool = { path: string; version: string };
 
-export function hostToolsRoot(): string {
-  return join(xdgHome("DATA"), "office/host-tools");
+export function hostToolsRoot(folders: Pick<MachineFolders, "xdg">): string {
+  return join(folders.xdg.DATA, "office/host-tools");
 }
 
-function isNative(path: string): boolean {
-  let fd;
+/** Whether `path` is a compiled program rather than a script: it doesn't start with `#!`. */
+const isNative = (path: string) => Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const head = yield* Effect.scoped(Effect.flatMap(fs.open(path, { flag: "r" }), file => file.readAlloc(2)));
 
-  try {
-    fd = openSync(path, "r");
-    const head = Buffer.alloc(2);
+  return Option.isSome(head) && head.value.length === 2 && new TextDecoder("latin1").decode(head.value) !== "#!";
+}).pipe(Effect.orElseSucceed(() => false));
 
-    return readSync(fd, head, 0, 2, 0) === 2 && head.toString("latin1") !== "#!";
-  } catch {
-    return false;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
+export function managedMisePath(folders: Pick<MachineFolders, "xdg">): string {
+  return join(hostToolsRoot(folders), "bin/mise");
 }
 
-export function managedMisePath(): string {
-  return join(hostToolsRoot(), "bin/mise");
-}
+// FileSystem's access checks no execute permission.
+const executable = (path: string) => Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
 
-function executable(path: string): boolean {
-  try {
-    accessSync(path, constants.X_OK);
+  yield* Effect.try(() => accessSync(path, constants.X_OK));
 
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-}
+  return (yield* fs.stat(path)).type === "File";
+}).pipe(Effect.orElseSucceed(() => false));
 
-export function miseExecutable(): string | undefined {
-  const managed = managedMisePath();
+/** The mise office runs: its private copy in host-tools, else a native mise in a usual folder or on PATH, else a script that reports a version. */
+export const miseExecutable = Effect.fn("miseBootstrap.miseExecutable")(function* () {
+  const folders = yield* machineFolders;
+  const managed = managedMisePath(folders);
 
-  if (executable(managed)) return managed;
-  const skip = [resolve(hostWrappers()), miseShims()];
-  const pathDirs = (process.env.PATH ?? "").split(":").filter(entry => isAbsolute(entry)).map(entry => resolve(entry)).sort();
-  const dirs = new Set([join(home(), ".local/bin"), "/usr/local/bin", "/usr/bin", "/bin", ...pathDirs]);
-  let script;
+  if (yield* executable(managed)) return managed;
+  const skip = [resolve(hostWrappers(folders)), folders.miseShims];
+  const pathVariable = yield* Config.String("PATH").pipe(Config.withDefault(""), Effect.orDie);
+  const pathDirs = pathVariable.split(":").filter(entry => isAbsolute(entry)).map(entry => resolve(entry)).sort();
+  const dirs = new Set([join(folders.home, ".local/bin"), "/usr/local/bin", "/usr/bin", "/bin", ...pathDirs]);
+  let script: string | undefined;
 
   for (const dir of dirs) {
     if (skip.includes(dir)) continue;
     const path = join(dir, "mise");
 
-    if (!executable(path)) continue;
+    if (!(yield* executable(path))) continue;
 
-    if (isNative(path)) return path;
+    if (yield* isNative(path)) return path;
 
-    if (script === undefined && reported("mise", path) !== undefined) script = path;
+    if (script === undefined && (yield* reported("mise", path)) !== undefined) script = path;
   }
 
   return script;
-}
+});
 
-export function reported(tool: string, path: string): InstalledTool | undefined {
-  try {
-    const env = tool === "mise" ? { ...process.env, MISE_NO_CONFIG: "1" } : process.env;
-    const text = execFileSync(path, ["--version"], { env, encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "pipe"] });
-    const version = (tool === "mise" ? /^(\d+\.\d+\.\d+(?:-[\w.-]+)?)/ : /(?:^|\s)v?(\d+\.\d+\.\d+(?:-[\w.-]+)?)/).exec(text)?.[1];
+/** The version `path` reports for `tool`; undefined for a missing, non-executable or broken installation. */
+export const reported = Effect.fn("miseBootstrap.reported")(function* (tool: string, path: string) {
+  const ran = yield* runCommand([path, "--version"], { env: tool === "mise" ? { MISE_NO_CONFIG: "1" } : {}, extendEnv: true, timeout: 30_000 });
+  const version = ran.status === 0 ? (tool === "mise" ? /^(\d+\.\d+\.\d+(?:-[\w.-]+)?)/ : /(?:^|\s)v?(\d+\.\d+\.\d+(?:-[\w.-]+)?)/).exec(ran.stdout)?.[1] : undefined;
 
-    if (version !== undefined) return { path, version };
-  } catch {
-    // Missing, non-executable and broken installations are not usable candidates.
-  }
-
-  return undefined;
-}
+  return version === undefined ? undefined : { path, version } satisfies InstalledTool;
+});
 
 /** Why office installs no host dependencies on `platform`-`arch`: only these four Unix targets are published by office. */
 export function unsupportedHost(platform: string, arch: string): OfficeError | undefined {
@@ -124,7 +112,7 @@ export const installMise = Effect.fn("miseBootstrap.installMise")(function* (can
   if (wanted === undefined) return yield* new OfficeError({ message: `${name} has no authoritative SHA-256 digest; nothing was installed` });
 
   const fs = yield* FileSystem.FileSystem;
-  const bin = join(yield* plain(() => hostToolsRoot()), "bin");
+  const bin = join(hostToolsRoot(yield* machineFolders), "bin");
 
   yield* fs.makeDirectory(bin, { recursive: true });
 
@@ -137,7 +125,7 @@ export const installMise = Effect.fn("miseBootstrap.installMise")(function* (can
 
     if ((yield* fileSha256(temporary)) !== wanted) return yield* new OfficeError({ message: `${name} failed SHA-256 verification; nothing was installed` });
 
-    if ((yield* plain(() => reported("mise", temporary)))?.version !== candidate.version) return yield* new OfficeError({ message: `downloaded mise does not report ${candidate.version}; existing mise preserved` });
+    if ((yield* reported("mise", temporary))?.version !== candidate.version) return yield* new OfficeError({ message: `downloaded mise does not report ${candidate.version}; existing mise preserved` });
 
     yield* fs.rename(temporary, join(bin, "mise"));
   }).pipe(Effect.ensuring(fs.remove(staging, { recursive: true, force: true }).pipe(Effect.ignore)));

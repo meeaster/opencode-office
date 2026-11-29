@@ -20,12 +20,12 @@ function rig(f: DefinitionFixture) {
 }
 
 /** An office ready for up: a server nothing answers at, its state in the office, the server password up needs, and the built-ins' shared tools applied. */
-function hostMode(f: DefinitionFixture, entries: string) {
+async function hostMode(f: DefinitionFixture, entries: string) {
   const initial = read(join(f.dir, "office.yaml"));
 
   write(join(f.dir, "office.yaml"), `${initial.replace(/^opencode:\n {2}mode: host\n {2}url: \S+\n/m, "opencode: { mode: host, url: 'http://127.0.0.1:1' }\n")}${entries}state: ./state\n`);
   write(join(f.dir, "state/secrets.env"), "OPENCODE_PASSWORD=fixture-only\n");
-  applyOfficeTools(join(f.dir, "state"), builtinTools);
+  await applyOfficeTools(join(f.dir, "state"), builtinTools);
 }
 
 const calls = (f: DefinitionFixture) => existsSync(join(f.home, "calls")) ? read(join(f.home, "calls")).split("\n").filter(Boolean) : [];
@@ -48,12 +48,12 @@ const notes = definitionText(`{
 
 const other = definitionText('{up({host}) { return host.timers.set([{id: "x", calendar: "Mon *-*-* 05:00:00 UTC", run: ["other"]}]) }}');
 
-test("up functions run last and set their own timers; a second up changes them; check reads them; down clears only the caller's; a command gets the mode", () => {
+test("up functions run last and set their own timers; a second up changes them; check reads them; down clears only the caller's; a command gets the mode", async () => {
   const f = fixture("timers");
   rig(f);
   writePackage(join(f.dir, "packages/notes/office.ts"), notes);
   writePackage(join(f.dir, "packages/other/office.ts"), other);
-  hostMode(f, "  - name: notes\n  - name: other\n");
+  await hostMode(f, "  - name: notes\n  - name: other\n");
   f.cli(0, "sync", "--packages");
   rmSync(join(f.home, "counter"));
 
@@ -89,14 +89,14 @@ test("up functions run last and set their own timers; a second up changes them; 
   expect(f.cli(0, "notes", "mode")).toBe("managed-host timers\n");
 }, 60_000);
 
-test("a package that doesn't load stops up before anything starts; an up that throws stops the later ones and leaves what started", () => {
+test("a package that doesn't load stops up before anything starts; an up that throws stops the later ones and leaves what started", async () => {
   const f = fixture("stops");
   rig(f);
   const marking = (name: string) => definitionText(`{up({office}) { writeFileSync(join(office.dir, "${name}-up"), "") }}`, fs);
   writePackage(join(f.dir, "packages/first/office.ts"), marking("first"));
   writePackage(join(f.dir, "packages/thrower/office.ts"), definitionText('{up() { throw Error("up boom") }}'));
   writePackage(join(f.dir, "packages/after/office.ts"), marking("after"));
-  hostMode(f, "  - name: first\n  - name: thrower\n  - name: after\n");
+  await hostMode(f, "  - name: first\n  - name: thrower\n  - name: after\n");
   f.cli(0, "sync", "--packages");
 
   const thrown = f.cli(1, "up");
@@ -124,7 +124,7 @@ test("the readers that finish setup and refresh gather once and hand that gather
   writePackage(join(f.dir, "packages/counted/office.ts"), counted);
   write(join(f.dir, "office.yaml"), read(join(f.dir, "office.yaml")).replace(/\ntools:\n(?: {2}.*\n)+/, "\ntools:\n  sfw: { enabled: false }\n") + "  - name: counted\nstate: ./state\n");
   write(join(f.dir, "state/secrets.env"), "OPENCODE_PASSWORD=fixture-only\n");
-  applyOfficeTools(join(f.dir, "state"), builtinTools);
+  await applyOfficeTools(join(f.dir, "state"), builtinTools);
   rmSync(join(f.dir, "mise.toml"), { force: true });
   f.cli(0, "sync", "--packages");
   // An Executor that answers health and accepts the saved key.

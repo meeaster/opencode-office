@@ -13,13 +13,13 @@ import { definitionText, fakeRegistry, writePackage } from "../../../../test/sup
 
 const { write, read, fixture } = definitionFixture({ second: false });
 
-test("a refusal office sees in its own files stops up before any service; a tool it can't install with Socket Firewall off stops it after the containers, before installs, timers and package up hooks", () => {
+test("a refusal office sees in its own files stops up before any service; a tool it can't install with Socket Firewall off stops it after the containers, before installs, timers and package up hooks", async () => {
   const f = fixture("toolsup");
   const config = join(f.dir, "office.yaml");
   const settings = '{type:"object",additionalProperties:false,properties:{version:{type:"string",default:"1.0.0"}}}';
 
   write(config, `${read(config)}  - name: needsbat\n  - name: widget\n`);
-  rig(f, write);
+  await rig(f, write);
   mode(f, write, hostMode);
   writePackage(join(f.dir, "packages/needsbat/office.ts"), definitionText('{setup(ctx){tools.require(ctx,{name:"aqua:sharkdp/bat",minimum:"0.26.1",bin:"bat"})}, up(){ writeFileSync(process.env.HOME + "/up-ran", ""); return [] }}', 'import { tools } from "@office/tools";\nimport { writeFileSync } from "node:fs";'), { dependencies: ["tools"] });
   // A provider whose own list doesn't have the version its setting asks for.

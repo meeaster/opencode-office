@@ -3,10 +3,9 @@ import { Config, Effect, FileSystem, type PlatformError } from "effect";
 
 import type { GatheredPackage } from "../../gather.ts";
 import { sha256 } from "../../lib/hash.ts";
-import { plain } from "../../lib/plain.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { type PlanContext, stillRecorded, type WantedFile } from "../machine/owned-files.ts";
-import { miseHome } from "../machine/paths.ts";
+import { machineFolders } from "../machine/paths.ts";
 import type { LinkFile, MachineFile } from "../machine/record.ts";
 import { heldKeys } from "../tools/admission.ts";
 import { fragmentOwner, machineFile, machineFiles, ownerProjection } from "./delivery.ts";
@@ -17,7 +16,7 @@ const platformFailure = (error: PlatformError.PlatformError) => Effect.fail(new 
 
 /** mise's global config folder: `$OFFICE_MISE_CONFIG_DIR`, else as mise finds it, `$MISE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/mise`, else `~/.config/mise`. */
 const miseConfigDir = Effect.gen(function* () {
-  return (yield* Config.String(miseConfigVariable).pipe(Config.withDefault(""), Effect.orDie)) || (yield* plain(() => miseHome("CONFIG")));
+  return (yield* Config.String(miseConfigVariable).pipe(Config.withDefault(""), Effect.orDie)) || (yield* machineFolders).mise.CONFIG;
 });
 
 /** Where the office's machine-wide files are linked: the global conf.d, which mise loads in every folder. */
@@ -62,7 +61,7 @@ const ownerFile = Effect.fnUntraced(function* (office: Office, entry: WantedFile
   const fs = yield* FileSystem.FileSystem;
 
   if (entry.file.kind !== "link" || entry.file.target !== join(office.dir, machineFile)) return entry;
-  const held = yield* plain(() => heldKeys(office, packages));
+  const held = yield* heldKeys(office, packages);
 
   if (held.size === 0) return entry;
   const text = ownerProjection(yield* fs.readFileString(entry.file.target), held);

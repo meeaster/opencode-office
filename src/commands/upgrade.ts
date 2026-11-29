@@ -293,7 +293,7 @@ const upgradeVersions = Effect.fnUntraced(function* (office: Office, stage: Stag
     return none;
   }
 
-  const wanted = yield* Effect.try({ try: () => wantedPins(office), catch: failureText }).pipe(Effect.result);
+  const wanted = yield* wantedPins(office).pipe(Effect.mapError(failureText), Effect.result);
 
   if (Result.isFailure(wanted)) return { ...none, failures: [`office.yaml's versions: ${wanted.failure}`] };
 
@@ -356,7 +356,7 @@ const bumpShared = Effect.fnUntraced(function* (office: Office, packages: readon
     return tools.ok ? tools.value : new Map<string, LockedTool>();
   });
 
-  if ((yield* plain(() => admitTools(office, packages))).managed.length === 0) return { moves: [], failures: [], notes: [] };
+  if ((yield* admitTools(office, packages)).managed.length === 0) return { moves: [], failures: [], notes: [] };
   const before = yield* read;
   const firewalled = yield* firewalledMise(office);
 
@@ -382,7 +382,7 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
   // versions of the packages' tools are the office's too, with the same ages.
   const officeToml = join(office.dir, "mise.toml");
   const files = [...((yield* fs.exists(officeToml)) ? [officeToml] : []), ...(yield* pinnedMachineFiles(office))];
-  const executable = yield* plain(() => miseExecutable());
+  const executable = yield* miseExecutable();
 
   const changed: string[] = [];
   const report: (Move & { file: string })[] = [];
@@ -390,7 +390,7 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
   let skipped = false;
   const shared = yield* gatherPackages(office, { machine: true });
   // The owner's holds of shared tools in machine.toml, which only the owner moves.
-  const held = shared.complete ? yield* plain(() => heldKeys(office, shared.packages)) : new Set<string>();
+  const held = shared.complete ? yield* heldKeys(office, shared.packages) : new Set<string>();
 
   if (!shared.complete) failures.push(`the packages didn't load (${problemLines(shared.problems).join("; ") || [...shared.unread].join(", ")}), so their shared tools aren't bumped and ${machineFile} is left as it is`);
 

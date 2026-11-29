@@ -28,6 +28,7 @@ import { decode, openDecodeOptions } from "../../parse.ts";
 import { releaseAgeVariables } from "./sfw.ts";
 import { type AppliedExecutable, ownedFolder, projectionPath, toolsState } from "./applied.ts";
 import { fileSha256 } from "./download.ts";
+import { machineFolders } from "../machine/paths.ts";
 import { isolatedEnvironment, type Run, type SelectionInputs } from "./selection.ts";
 
 /** A staged release: its identity (each executable's SHA-256 as staged), and each executable's path and SHA-256. */
@@ -58,8 +59,7 @@ const lstatIfAny = Effect.fnUntraced(function* (path: string) {
 /** Whether something is at `path`; a path through a file is nothing. */
 const present = (path: string) => FileSystem.FileSystem.use(fs => fs.exists(path)).pipe(Effect.orElseSucceed(() => false));
 
-/** `ownedFolder`, failing with its reason. */
-const owned = (path: string) => Effect.try({ try: () => ownedFolder(path), catch: error => failure(error instanceof Error ? error.message : String(error)) });
+const owned = ownedFolder;
 
 /** The last few lines of mise's error output that say what went wrong, without its version and verbosity notes. */
 function lastLines(text: string): string {
@@ -122,7 +122,7 @@ export const stageManaged = Effect.fn("staging.stageManaged")(function* (office:
     const npm = Object.fromEntries(release.tool.startsWith("npm:") ? [["MISE_NPM_PACKAGE_MANAGER", "pnpm"]] : []);
     // Nothing an earlier install downloaded or stored is reused: pnpm's store and npm's cache are this run's.
     const fresh = { pnpm_config_store_dir: join(root, "pnpm-store"), npm_config_cache: join(root, "npm-cache") };
-    const environment = { ...isolatedEnvironment(env, root, stage, runtimes), ...Object.fromEntries(releaseAgeVariables(release.age)), ...fresh, ...npm, MISE_DATA_DIR: data, MISE_YES: "1" };
+    const environment = { ...isolatedEnvironment(env, (yield* machineFolders).miseShims, root, stage, runtimes), ...Object.fromEntries(releaseAgeVariables(release.age)), ...fresh, ...npm, MISE_DATA_DIR: data, MISE_YES: "1" };
     const real = yield* fs.realPath(data);
 
     const contained = Effect.fnUntraced(function* (path: string, what: string) {
@@ -248,7 +248,7 @@ export const stageProvided = Effect.fn("staging.stageProvided")(function* (offic
     const source = yield* fs.realPath(release.folder);
     // Only the package's own folder is config: discovery stops above it, and nothing else is trusted.
     // The applied shared tools come first on PATH, so a task finds the office's bun.
-    const isolated = isolatedEnvironment(env, root, source, runtimes);
+    const isolated = isolatedEnvironment(env, (yield* machineFolders).miseShims, root, source, runtimes);
     const environment = { ...isolated, PATH: [projectionPath(office), isolated.PATH].filter(Boolean).join(":"), MISE_CEILING_PATHS: dirname(source), OFFICE_TOOL_NAME: release.tool, OFFICE_TOOL_VERSION: release.version, OFFICE_STAGE_DIR: output };
     const owner = yield* taskSource(yield* attempt(run, [...mise, "tasks", "info", release.task, "--json"], { cwd: source, env: environment }, `finding task ${release.task} of tool ${spec}'s package`));
 

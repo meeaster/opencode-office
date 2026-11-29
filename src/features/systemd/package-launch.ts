@@ -5,7 +5,7 @@ import { Config, Effect } from "effect";
 import type { Office } from "../../office.ts";
 import { plain } from "../../lib/plain.ts";
 import { officeCommand } from "../../tool.ts";
-import { home, machineDir, machineRecordPath } from "../machine/paths.ts";
+import { machineFolders } from "../machine/paths.ts";
 import { hostBinDirs, profileEnvironment } from "./host-profile.ts";
 import { argument, quoted } from "./systemd.ts";
 
@@ -14,11 +14,14 @@ export type LaunchProfile = { readonly command: string; readonly path: string; r
 
 /** This machine's launch profile, read once before a unit renders, so rendering reads nothing. */
 export const launchProfile = Effect.fn("packageLaunch.launchProfile")(function* () {
-  const { command, binDirs, homeDir, profile, record, machine } = yield* plain(() => ({
-    command: officeCommand(), binDirs: hostBinDirs(), homeDir: home(), profile: profileEnvironment({ omitDefaults: true }), record: machineRecordPath(), machine: machineDir(),
-  }));
+  const command = yield* plain(() => officeCommand());
+  const folders = yield* machineFolders;
+  const binDirs = hostBinDirs(folders);
+  const profile = profileEnvironment(folders, { omitDefaults: true });
+  const record = folders.machineRecord;
+  const machine = folders.machineDir;
 
-  const defaultCodex = join(homeDir, ".codex");
+  const defaultCodex = join(folders.home, ".codex");
   const codex = resolve((yield* Config.String("CODEX_HOME").pipe(Config.withDefault(""), Effect.orDie)) || defaultCodex);
 
   const environment = [

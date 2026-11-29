@@ -1,5 +1,5 @@
 // `office secrets`: a package's generated secret, or an office-relative SOPS file, on standard output.
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import { Argument, Command } from "effect/cli";
 
 import { packageSecret } from "../features/compose/package-services.ts";
@@ -23,7 +23,7 @@ const decryptCommand = Command.make(
   ({ file }) => inReader(Effect.gen(function* () {
     const office = yield* commandOffice;
 
-    yield* write(yield* plain(() => decrypt(office, file)));
+    yield* write(Redacted.value(yield* decrypt(office, file)));
   })),
 ).pipe(Command.withDescription("decrypt an office-relative SOPS JSON/YAML file to stdout as JSON"));
 

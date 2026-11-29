@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { runtimeFolders } from "../host.ts";
-import { miseShims } from "../../machine/paths.ts";
+import { hostFolders } from "../../machine/paths.ts";
 import { run } from "../../../../test/support/effect.ts";
 
 let dir: string;
@@ -35,8 +35,8 @@ test("on a host whose node only mise resolves, with nothing but mise's shims on 
 
   mkdirSync(office);
   executable(join(installs, "node"), "#!/bin/sh\n");
-  executable(join(miseShims(), "node"), "#!/bin/sh\nexit 1\n");
+  executable(join(hostFolders().miseShims, "node"), "#!/bin/sh\nexit 1\n");
   executable(mise, `#!/bin/sh\n[ "$1" = which ] && [ "$2" = node ] && [ "$PWD" = "${office}" ] && echo "${installs}/node" && exit 0\nexit 1\n`);
 
-  expect(await run(runtimeFolders({ dir: office }, mise, { PATH: miseShims(), HOME: dir }))).toEqual([installs]);
+  expect(await run(runtimeFolders({ dir: office }, mise, { PATH: hostFolders().miseShims, HOME: dir }))).toEqual([installs]);
 });

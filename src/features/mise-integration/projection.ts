@@ -4,9 +4,8 @@ import { Toml } from "effect/encoding";
 import { mise, type Install, type Recipe, type Task } from "../../../packages/mise-integration/handles.ts";
 import type { RegistryRef } from "../../../sdk/index.ts";
 import { tools, type Provision, type Requirement as ToolRequirement } from "../../../packages/tools/handles.ts";
-import { plain } from "../../lib/plain.ts";
 import { type Office, OfficeError } from "../../office.ts";
-import { home } from "../machine/paths.ts";
+import { machineFolders } from "../machine/paths.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
 import { gateDefaultProblem, systemApplies, systemSection } from "./system.ts";
 import { defaultOffSetting, SystemBlock } from "../../loader/sources/manifest-schema.ts";
@@ -108,7 +107,7 @@ export const recipeSystem = Effect.fn("mise.recipeSystem")(function* (item: Inst
   yield* asset(item, block.bootstrap);
 
   const files = (yield* readBootstrap(item, block.bootstrap)).files ?? {};
-  const folder = yield* plain(() => home());
+  const folder = (yield* machineFolders).home;
 
   const present = Object.entries(files).flatMap(([path, spec]) =>
     spec.state === "absent" || spec.remove_empty || spec.os !== undefined ? [] : [effectivePath(path, folder)]);
@@ -181,7 +180,7 @@ export const destinationProblems = Effect.fn("mise.destinationProblems")(functio
   const owners = new Map<string, PathClaim>();
   const packages = new Map<string, { owner: string; spec: SettingValue }>();
   const problems: string[] = [];
-  const folder = yield* plain(() => home());
+  const folder = (yield* machineFolders).home;
 
   function claim(path: string, owner: string, directory = false, absent = false) {
     const key = effectivePath(path, folder);

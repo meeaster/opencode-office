@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { Effect, FileSystem, Schema } from "effect";
@@ -30,23 +29,27 @@ export function hostPlatform(platform = process.platform, arch = process.arch): 
 
 /**
  * The pins office.yaml asks for, verified by office.lock. An office.yaml that pins no versions runs
- * the tool's defaults. Throws, naming `office pin`, when the lock is missing or doesn't match.
+ * the tool's defaults. Fails, naming `office pin`, when the lock is missing or doesn't match.
  */
-export function wantedPins(office: Office): Lock {
+export const wantedPins = Effect.fn("runtimePins.wantedPins")(function* (office: Office) {
   if (!office.tools.pinsVersions) return defaultPins;
 
-  const lock = readLock(office.dir);
+  const lock = yield* plain(() => readLock(office.dir));
 
-  if (lock === undefined) throw new OfficeError(`office.yaml pins versions but ${existsSync(join(office.dir, lockFile)) ? `${lockFile} holds no runtime pins` : `there is no ${lockFile}`}: run office pin`);
+  if (lock === undefined) {
+    const present = yield* FileSystem.FileSystem.use(fs => fs.exists(join(office.dir, lockFile))).pipe(Effect.orElseSucceed(() => false));
+
+    return yield* new OfficeError({ message: `office.yaml pins versions but ${present ? `${lockFile} holds no runtime pins` : `there is no ${lockFile}`}: run office pin` });
+  }
 
   const stale = pinnedTools.filter((tool) => lock[tool].version !== wantedVersion(office, tool));
 
   if (stale.length > 0) {
-    throw new OfficeError(`${lockFile} doesn't match office.yaml for ${stale.map((tool) => `${tool} (${lock[tool].version}, office.yaml ${wantedVersion(office, tool)})`).join(", ")}: run office pin`);
+    return yield* new OfficeError({ message: `${lockFile} doesn't match office.yaml for ${stale.map((tool) => `${tool} (${lock[tool].version}, office.yaml ${wantedVersion(office, tool)})`).join(", ")}: run office pin` });
   }
 
   return lock;
-}
+});
 
 /** What `office up` last applied, and the highest OpenCode and Executor this office has run. */
 const Applied = Schema.Struct({
@@ -62,22 +65,25 @@ function appliedPath(office: Office): string {
   return join(office.state, "applied.json");
 }
 
-export function readApplied(office: Office): Applied | undefined {
+export const readApplied = Effect.fn("runtimePins.readApplied")(function* (office: Office) {
+  const fs = yield* FileSystem.FileSystem;
   const path = appliedPath(office);
+  const text = yield* fs.readFileString(path).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
 
-  if (!existsSync(path)) return undefined;
+  if (text === undefined) return undefined;
 
-  const result = decode(Applied, JSON.parse(readFileSync(path, "utf8")));
+  const data: unknown = yield* Effect.try({ try: () => JSON.parse(text), catch: () => new OfficeError({ message: `${path} is not valid: it is not JSON` }) });
+  const result = decode(Applied, data);
 
-  if (!result.ok) throw new OfficeError(`${path} is not valid: ${result.errors.join("; ")}`);
+  if (!result.ok) return yield* new OfficeError({ message: `${path} is not valid: ${result.errors.join("; ")}` });
 
   return result.value;
-}
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Records `pins` as what `office up` applied, keeping the highest OpenCode and Executor ever applied. */
 export const writeApplied = Effect.fn("runtimePins.writeApplied")(function* (office: Office, pins: Lock) {
   const fs = yield* FileSystem.FileSystem;
-  const before = yield* plain(() => readApplied(office));
+  const before = yield* readApplied(office);
 
   const higher = (tool: "opencode" | "executor") => {
     const previous = before?.highest[tool];
@@ -100,7 +106,7 @@ export function executorImage(pin: Pin): string {
 
 /** A move as `office up` and `office check` show it, naming a downgrade `office up --upgrade` refuses. */
 export const describeMove = Effect.fn("runtimePins.describeMove")(function* (office: Office, move: { tool: PinnedTool; from: string; to: string }) {
-  const highest = (yield* plain(() => readApplied(office)))?.highest;
+  const highest = (yield* readApplied(office))?.highest;
   const ceiling = move.tool === "opencode" || move.tool === "executor" ? highest?.[move.tool] : undefined;
   const refused = ceiling !== undefined && compareVersions(move.to, ceiling) < 0;
 

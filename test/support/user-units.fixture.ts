@@ -2,6 +2,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { Effect } from "effect";
+
 import { unitDir } from "../../src/features/systemd/systemd.ts";
 import type { UnitManager, UnitState } from "../../src/features/systemd/user-units.ts";
 
@@ -49,8 +51,8 @@ export function fakeManager() {
     Object.assign(found, { active: "active", pid: next, invocation: `run-${next}`, ran: text });
   };
 
-  const manager: UnitManager = {
-    run(args) {
+  const plain = {
+    run(args: readonly string[]): string {
       calls.push(args.join(" "));
       const name = args.at(-1) ?? "";
 
@@ -69,7 +71,7 @@ export function fakeManager() {
 
       return "";
     },
-    state(name) {
+    state(name: string): UnitState {
       const found = unit(name);
       const path = join(unitDir(), name);
 
@@ -81,5 +83,8 @@ export function fakeManager() {
     },
   };
 
-  return { manager, units, calls, overrides, reset: () => void calls.splice(0) };
+  const manager: UnitManager = { run: args => Effect.sync(() => plain.run(args)), state: name => Effect.sync(() => plain.state(name)) };
+
+  /** `state` is what `manager.state` reports, read now, for assertions. */
+  return { manager, state: plain.state, units, calls, overrides, reset: () => void calls.splice(0) };
 }

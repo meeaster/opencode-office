@@ -6,7 +6,7 @@
 // before they take a new release, whether or not the firewall is on.
 import { join } from "node:path";
 
-import { machineDir } from "../machine/paths.ts";
+import type { MachineFolders } from "../machine/paths.ts";
 
 /** The package managers whose commands go through sfw, by the names their wrappers have on PATH. */
 export const wrappedCommands = ["npm", "npx", "pnpm", "pip", "pip3", "uv", "uvx", "cargo"] as const;
@@ -167,13 +167,13 @@ export function wrapperFiles(layout: SfwLayout): WrapperFiles {
 export type Environment = { path: string[]; variables: [string, string][] };
 
 /** The host's sfw layout, its mise wrapper running the real mise at `mise`. */
-export function hostLayout(mise: string): SfwLayout {
-  const root = join(machineDir(), "sfw");
+export function hostLayout(folders: Pick<MachineFolders, "machineDir">, mise: string): SfwLayout {
+  const root = join(folders.machineDir, "sfw");
 
   return sfwLayout(root, join(root, "sfw"), mise);
 }
 
 /** The folder of the host's wrappers, which the environment file puts first on PATH. */
-export function hostWrappers(): string {
-  return join(machineDir(), "sfw/bin");
+export function hostWrappers(folders: Pick<MachineFolders, "machineDir">): string {
+  return join(folders.machineDir, "sfw/bin");
 }

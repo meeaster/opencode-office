@@ -2,7 +2,7 @@ import { Effect, FileSystem, Result, Schema } from "effect";
 import * as Toml from "effect/encoding/Toml";
 import { join } from "node:path";
 
-import { envFilePath } from "../../features/machine/paths.ts";
+import { machineFolders } from "../../features/machine/paths.ts";
 import { sourceLine, sourcedBy } from "../../features/machine/host-env.ts";
 import { officeCommands, officeTool, officeToolNamed, type OfficeTool, required } from "../../features/tools/host-tools.ts";
 import { claim } from "../../features/machine/record.ts";
@@ -30,7 +30,7 @@ export const officeToolChecks = Effect.fn("check.officeToolChecks")(function* (o
   const found: string[] = [];
 
   for (const command of officeCommands) {
-    const read = yield* Effect.result(plain(() => officeTool(office, command)));
+    const read = yield* Effect.result(officeTool(office, command));
 
     if (Result.isFailure(read)) {
       report(false, `office tool ${command}`, read.failure.message);
@@ -127,8 +127,9 @@ export const firewallChecks = Effect.fn("check.firewallChecks")(function* (offic
     return;
   }
 
-  const wrappers = yield* plain(() => hostWrappers());
-  const envFile = yield* plain(() => envFilePath());
+  const folders = yield* machineFolders;
+  const wrappers = hostWrappers(folders);
+  const envFile = folders.envFile;
 
   report(true, "Socket Firewall", `on: ${wrappedCommands.join(", ")} and mise installs go through sfw, from ${wrappers} first on PATH in ${envFile} (each file is on its machine line below); ${ages}`);
 });
@@ -141,7 +142,7 @@ export const shellCheck = Effect.fn("check.shellCheck")(function* (report: Repor
   const where = yield* sourcedBy();
 
   if (where !== undefined) return report(true, "shell environment", `sourced from ${where}`);
-  const envFile = yield* plain(() => envFilePath());
+  const envFile = (yield* machineFolders).envFile;
   const line = yield* sourceLine();
 
   report("warn", "shell environment", `no shell startup file sources ${envFile} that office can see, so your terminal's package managers bypass Socket Firewall; add after mise activate in ~/.zshrc: ${line}`);

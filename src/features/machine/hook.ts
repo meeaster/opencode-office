@@ -86,7 +86,7 @@ export const installHook = Effect.fn("machine.installHook")(function* (office: O
 
   if (state.kind !== "missing") return state.kind === "hooks-path" || state.kind === "own" ? `pre-commit hook: ${hookNote(state).detail}` : undefined;
 
-  const preCommit = yield* plain(() => officeTool(office, "pre-commit"));
+  const preCommit = yield* officeTool(office, "pre-commit");
 
   if (preCommit === undefined) return `pre-commit hook: not installed, as pre-commit isn't installed yet; office setup installs both`;
 

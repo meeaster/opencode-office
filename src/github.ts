@@ -180,7 +180,7 @@ type GhEnvironment = { GH_NO_UPDATE_NOTIFIER: string; GH_PROMPT_DISABLED?: strin
 /** What gh's environment adds to this process's; prompts only for `gh auth login`, which the user answers. */
 const ghEnvironment = Effect.fnUntraced(function* (gh: InstalledTool, { prompts = false } = {}) {
   const fs = yield* FileSystem.FileSystem;
-  const link = yield* plain(() => ghLink());
+  const link = yield* ghLink;
   // GH_PATH is the program `gh auth setup-git` names in git config: the stable link office keeps to
   // the office's gh, not the versioned install behind it, which an upgrade replaces.
   const linked = yield* fs.exists(link).pipe(Effect.orElseSucceed(() => false));
@@ -285,7 +285,7 @@ export const githubStep = Effect.fn("github.githubStep")(function* (office: Offi
   }
 
   const recorded = current;
-  const gh = yield* plain(() => officeTool(recorded, "gh"));
+  const gh = yield* officeTool(recorded, "gh");
 
   if (gh === undefined) return yield* new OfficeError({ message: "office.yaml uses GitHub through gh (git.credentials: gh), but gh isn't installed on this host: rerun office setup --install-deps, which installs the office package's gh, or install gh on PATH" });
 
@@ -356,7 +356,7 @@ function cause(error: string, loggedIn: boolean | undefined): string {
  * per source that doesn't read, with the likely cause.
  */
 export const unreachableSources = Effect.fn("github.unreachableSources")(function* (office: Office, references: readonly Repository[], declared: readonly DeclaredAccess[]) {
-  const gh = yield* plain(() => officeTool(office, "gh"));
+  const gh = yield* officeTool(office, "gh");
   const all = sources(office, references, declared);
   const reads = yield* reachAll(all.map((source) => source.url));
 

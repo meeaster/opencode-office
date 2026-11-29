@@ -1,5 +1,5 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
-import { Clock, Effect, Schema, SchemaGetter, Semaphore } from "effect";
+import { Clock, Context, Effect, Schema, SchemaGetter, Semaphore } from "effect";
 
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { sha256 } from "../../lib/hash.ts";
@@ -8,7 +8,7 @@ import { type Office, OfficeError, readConfig } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { looseStruct } from "../../schema.ts";
 import { HostVariable } from "../../loader/sources/manifest-schema.ts";
-import { envFilePath, machineRecordPath } from "./paths.ts";
+import { hostFolders, machineFolders } from "./paths.ts";
 
 const Absolute = Schema.String.check(Schema.makeFilter((path) => path.startsWith("/"), { message: "must be an absolute path" }));
 
@@ -50,7 +50,7 @@ export type MachineRecord = typeof MachineRecord.Type;
 
 /** The machine record, or undefined when no office manages this machine. */
 export function readMachine(): MachineRecord | undefined {
-  const path = machineRecordPath();
+  const path = hostFolders().machineRecord;
 
   if (!existsSync(path)) return undefined;
 
@@ -95,14 +95,15 @@ const readLaunchFile = (path: string): Effect.Effect<Buffer | undefined, OfficeE
 
 /** Compare the installed identity, even after a rename or release. Never discover an office here. */
 export const serviceEnvironment = Effect.fn("machine.serviceEnvironment")(function* (office: MachineRecord["office"]) {
-  const recordPath = yield* plain(() => machineRecordPath());
+  const folders = yield* machineFolders;
+  const recordPath = folders.machineRecord;
   const text = yield* readLaunchFile(recordPath);
 
   if (!text) return "";
   const record = yield* plain(() => parseRecord(text.toString("utf8"), recordPath));
 
   if (record.office.dir !== office.dir || record.office.name !== office.name) return "";
-  const path = yield* plain(() => envFilePath());
+  const path = folders.envFile;
   const matches = record.files.filter(entry => entry.path === path);
   const [file] = matches;
 
@@ -116,17 +117,27 @@ export const serviceEnvironment = Effect.fn("machine.serviceEnvironment")(functi
 });
 
 // One read-modify-write of the record at a time among this process's fibers: an operation that
-// checks the record, changes the machine and writes the record back holds it throughout. Plain
-// writers (replaceReceipt, removeReceipt) are synchronous, so nothing interleaves inside them.
+// checks the record, changes the machine and writes the record back holds it throughout. A writer
+// it calls takes the lock again, so the lock is reentrant within the fiber that holds it.
 const recordLock = Semaphore.makeUnsafe(1);
 
+const HoldingRecord = Context.Reference<boolean>("office/machine/HoldingRecord", { defaultValue: () => false });
+
 /** Runs `effect`, which reads the record and writes it back, with no other such effect of this process in between. */
-export const holdingRecord = recordLock.withPermits(1);
+export function holdingRecord<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
+  return Effect.gen(function* () {
+    if (yield* HoldingRecord) return yield* effect;
+
+    return yield* recordLock.withPermits(1)(Effect.provideService(effect, HoldingRecord, true));
+  });
+}
 
 /** This record authorizes host launches; don't make it group-writable even under umask 002. */
-export function writeMachine(record: MachineRecord): void {
-  atomicWrite(machineRecordPath(), `${JSON.stringify(record, null, 2)}\n`);
-}
+export const writeMachine = Effect.fn("machine.writeMachine")(function* (record: MachineRecord) {
+  const { machineRecord } = yield* machineFolders;
+
+  yield* plain(() => atomicWrite(machineRecord, `${JSON.stringify(record, null, 2)}\n`));
+}, holdingRecord);
 
 /**
  * Whose machine this is, for `office`: no office's yet, this office's (possibly from the folder it
@@ -156,9 +167,9 @@ export function claim(office: Office): Claim {
   return { kind: "other", record };
 }
 
-/** Why another office's machine refuses this one, for messages. */
-export function ownedElsewhere(record: MachineRecord): string {
-  return `this machine is managed by office ${record.office.name} in ${record.office.dir} (${machineRecordPath()}), and a machine has one managing office; run office sync --release-machine in that one`;
+/** Why another office's machine refuses this one, for messages; `recordPath` is where the record is. */
+export function ownedElsewhere(record: MachineRecord, recordPath: string): string {
+  return `this machine is managed by office ${record.office.name} in ${record.office.dir} (${recordPath}), and a machine has one managing office; run office sync --release-machine in that one`;
 }
 
 /** The command that gives consent, for messages. */
@@ -171,30 +182,31 @@ export const consentCommand = "office setup (unattended: office setup --manage-m
  */
 export const grantConsent = Effect.fn("machine.grantConsent")(function* (office: Office, grantedMessage: string) {
   const current = yield* plain(() => claim(office));
+  const { machineRecord } = yield* machineFolders;
 
-  if (current.kind === "other") return yield* new OfficeError(yield* plain(() => ownedElsewhere(current.record)));
+  if (current.kind === "other") return yield* new OfficeError({ message: ownedElsewhere(current.record, machineRecord) });
 
-  if (current.kind === "ours") return `office ${office.name} already manages this machine (${yield* plain(() => machineRecordPath())})`;
+  if (current.kind === "ours") return `office ${office.name} already manages this machine (${machineRecord})`;
 
   const consented = new Date(yield* Clock.currentTimeMillis).toISOString();
 
-  yield* plain(() => writeMachine({ office: { name: office.name, dir: office.dir }, consented, files: [] }));
+  yield* writeMachine({ office: { name: office.name, dir: office.dir }, consented, files: [] });
 
   return grantedMessage;
 }, holdingRecord);
 
 /** Replaces the previous receipt (all entries at this path when no receipt was selected), appending the new one. */
-export function replaceReceipt(record: MachineRecord, file: MachineFile, previous?: MachineFile): void {
+export const replaceReceipt = Effect.fn("machine.replaceReceipt")(function* (record: MachineRecord, file: MachineFile, previous?: MachineFile) {
   const files = record.files.filter((entry) => previous === undefined ? entry.path !== file.path : entry !== previous);
 
-  writeMachine({ ...record, files: [...files, file] });
-}
+  yield* writeMachine({ ...record, files: [...files, file] });
+}, holdingRecord);
 
 /** Removes one receipt from this snapshot and returns the snapshot for the next removal. */
-export function removeReceipt(record: MachineRecord, file: MachineFile): MachineRecord {
+export const removeReceipt = Effect.fn("machine.removeReceipt")(function* (record: MachineRecord, file: MachineFile) {
   const next = { ...record, files: record.files.filter((entry) => entry !== file) };
 
-  writeMachine(next);
+  yield* writeMachine(next);
 
   return next;
-}
+}, holdingRecord);
