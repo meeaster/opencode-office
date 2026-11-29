@@ -17,7 +17,6 @@ import { declaredCommands, nameProblems, type NameProblem, type RegisteredComman
 import type { Office } from "./office.ts";
 import { type InstalledPackage, installedPackages, type InstalledPackages, problemLine } from "./loader/definitions/inventory.ts";
 import { registerPackages, type RegisteredRegistry } from "./loader/definitions/registration.ts";
-import { loadEffect } from "./loader/definitions/sdk.ts";
 import { decodeEntry } from "./loader/definitions/settings.ts";
 import type { PackageProblem } from "./loader/sources/selection.ts";
 import type { PackageManifest } from "./loader/sources/manifest-schema.ts";
@@ -105,7 +104,6 @@ const string = v.string();
  * effective system setup, and a recipe whose file doesn't read is its package's problem.
  */
 export async function gatherPackages(office: Office, { skip = new Set<string>(), machine = false }: { skip?: ReadonlySet<string>; machine?: boolean } = {}): Promise<Gathered> {
-  await loadEffect();
   const inventory = installedPackages(office, skip, true);
   const problems: GatherProblem[] = inventory.problems.map(({ packages, message }) => ({ packages, message }));
   const settings = new Map(inventory.installed.map(item => [item.entry.name, item.settings]));

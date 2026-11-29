@@ -1,7 +1,7 @@
 // A definition made with the Effect API, run by the loader through the call sites legacy ones use:
 // settings decoded with its Schema.Struct, registries of either API, and lifecycle functions,
 // commands and capabilities as Effects.
-import { afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -10,7 +10,6 @@ import { parseEntries, problemLines, readEntries } from "../../../../src/gather.
 import { packageLines } from "../../../../src/lifecycle-inputs.ts";
 import { installedPackages } from "../../../../src/loader/definitions/inventory.ts";
 import { registerPackages } from "../../../../src/loader/definitions/registration.ts";
-import { loadEffect } from "../../../../src/loader/definitions/sdk.ts";
 import { defaultOffSetting, settingProperties } from "../../../../src/loader/sources/manifest-schema.ts";
 import { requiredPackages } from "../../../../src/loader/sources/selection.ts";
 import { loadOffice, OfficeError } from "../../../../src/office.ts";
@@ -18,9 +17,6 @@ import { recordRequiredBuiltins } from "../../../support/test-builtin-record.ts"
 import { definitionText, effectDefinitionText } from "../../../support/test-package.ts";
 
 let dir: string;
-
-// A process reading definitions loads the executable's effect first, as gathering does.
-beforeAll(() => loadEffect());
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "office-effect-definition-"));
