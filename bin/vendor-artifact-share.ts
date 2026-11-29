@@ -9,16 +9,16 @@
 // as modules with its WebAssembly base64-encoded in one of them, so it is bundled into one file.
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import * as v from "valibot";
+import { Schema } from "effect";
 import { parse } from "yaml";
 
 const root = resolve(import.meta.dir, "..");
 const vendor = join(root, "packages/artifact-share/scripts/vendor");
-const lockfile = v.parse(v.object({ packages: v.record(v.string(), v.object({ resolution: v.object({ integrity: v.string() }) })) }), parse(readFileSync(join(root, "pnpm-lock.yaml"), "utf8")));
+const lockfile = Schema.decodeUnknownSync(Schema.Struct({ packages: Schema.Record(Schema.String, Schema.Struct({ resolution: Schema.Struct({ integrity: Schema.String }) })) }))(parse(readFileSync(join(root, "pnpm-lock.yaml"), "utf8")));
 
 /** The installed version of a package and its npm integrity, as pnpm locked it. */
 function pinned(name: string) {
-  const { version, license } = v.parse(v.object({ version: v.string(), license: v.string() }), JSON.parse(readFileSync(join(root, "node_modules", name, "package.json"), "utf8")));
+  const { version, license } = Schema.decodeUnknownSync(Schema.Struct({ version: Schema.String, license: Schema.String }))(JSON.parse(readFileSync(join(root, "node_modules", name, "package.json"), "utf8")));
   const integrity = lockfile.packages[`${name}@${version}`]?.resolution.integrity;
 
   if (integrity === undefined) throw new Error(`pnpm-lock.yaml has no ${name}@${version}; run pnpm install`);
@@ -81,8 +81,8 @@ async function download(url: string): Promise<string> {
   return response.text();
 }
 
-const { sha: peleCommit } = v.parse(v.object({ sha: v.string() }), JSON.parse(await download(`https://api.github.com/repos/${peleRepo}/commits/refs/tags/${pele.version}`)));
-const corpusFiles = v.parse(v.array(v.object({ name: v.string(), sha: v.string() })), JSON.parse(await download(`https://api.github.com/repos/${peleRepo}/contents/tests/corpus?ref=${peleCommit}`)));
+const { sha: peleCommit } = Schema.decodeUnknownSync(Schema.Struct({ sha: Schema.String }))(JSON.parse(await download(`https://api.github.com/repos/${peleRepo}/commits/refs/tags/${pele.version}`)));
+const corpusFiles = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ name: Schema.String, sha: Schema.String })))(JSON.parse(await download(`https://api.github.com/repos/${peleRepo}/contents/tests/corpus?ref=${peleCommit}`)));
 
 // Imported once the vendored Pele and highlighter above are in place.
 const { renderBlocks } = await import("../packages/artifact-share/scripts/blocks.ts");
@@ -125,7 +125,7 @@ for (const file of corpusFiles.toSorted((a, b) => a.name.localeCompare(b.name)))
 
   if (blob !== file.sha) throw new Error(`tests/corpus/${file.name} doesn't match its blob ${file.sha} at ${peleCommit}`);
 
-  const sources = [...new Set(v.parse(v.array(v.string()), JSON.parse(text)))].filter((source) => !setsColour.test(source));
+  const sources = [...new Set(Schema.decodeUnknownSync(Schema.Array(Schema.String))(JSON.parse(text)))].filter((source) => !setsColour.test(source));
   const blocks = sources.flatMap((source) => renderable(source) ?? []);
 
   if (blocks.length === 0) continue;

@@ -2,10 +2,10 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 
 import { Schema } from "effect";
-import * as v from "valibot";
 
 import { executorEnvFile, type Office, OfficeError, readEnvFile } from "../office.ts";
 import { openDecodeOptions } from "../parse.ts";
+import { emailPattern } from "../schema.ts";
 import { ownerRecord, parsed, saveOwner, source } from "../features/secrets/secrets.ts";
 import { atomicWrite } from "../lib/atomic-write.ts";
 import { ports } from "../lib/ports.ts";
@@ -20,6 +20,7 @@ const Context = Schema.Struct({ organization: Id });
 const Configuration = Schema.Struct({ setup: Schema.Boolean });
 const Organizations = Schema.Array(Schema.Struct({ id: Id, name: Schema.String }));
 const Token = Schema.Struct({ key: Id });
+const isEmail = Schema.is(Schema.String.check(Schema.isPattern(emailPattern)));
 
 /** Auth responses and errors are never logged: they can contain passwords, keys and cookies. */
 async function request(path: string, method = "GET", body?: string, cookie = ""): Promise<Response> {
@@ -94,12 +95,10 @@ export async function bootstrapExecutor(office: Office, email?: string): Promise
   } else {
     if (!configuration.setup) throw new OfficeError(`Executor already has accounts. Preserve them: use sops to create ${file} with the existing owner's email, password, name and organization, or save an existing organization-bound EXECUTOR_TOKEN in the local office-executor.env. No account was reset`);
 
-    const checkedEmail = v.safeParse(v.pipe(v.string(), v.email()), email);
-
-    if (!checkedEmail.success) throw new OfficeError("a fresh Executor needs --owner-email <email> (or answer the interactive prompt)");
+    if (!isEmail(email)) throw new OfficeError("a fresh Executor needs --owner-email <email> (or answer the interactive prompt)");
 
     owner = {
-      email: checkedEmail.output,
+      email,
       password: randomBytes(32).toString("base64url"),
       name: `${office.name} owner`,
       organization: office.name,

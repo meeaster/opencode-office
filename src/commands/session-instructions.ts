@@ -1,10 +1,10 @@
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import { type Office, OfficeError } from "../office.ts";
 import { requestOpenCode } from "../features/opencode/opencode-request.ts";
-import { check } from "../parse.ts";
+import { decode, openDecodeOptions } from "../parse.ts";
 
-const entries = v.object({ data: v.array(v.object({ key: v.string(), value: v.string() })) });
+const Entries = Schema.Struct({ data: Schema.Array(Schema.Struct({ key: Schema.String, value: Schema.String })) });
 
 export async function sessionInstructions(office: Office, id: string): Promise<string> {
   if (!id.startsWith("ses_")) throw new OfficeError("expected an OpenCode session ID starting with ses_");
@@ -15,7 +15,7 @@ export async function sessionInstructions(office: Office, id: string): Promise<s
 
   if (!response.ok) throw new OfficeError(`OpenCode at ${server} answered HTTP ${response.status} when reading session instructions`);
 
-  const result = check(v.safeParse(entries, await response.json().catch(() => null)));
+  const result = decode(Entries, await response.json().catch(() => null), openDecodeOptions);
 
   if (!result.ok) throw new OfficeError(`OpenCode at ${server} did not return session instruction entries`);
 

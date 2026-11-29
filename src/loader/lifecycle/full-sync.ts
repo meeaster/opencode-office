@@ -3,7 +3,7 @@
 // line on its result pipe; sync shows each as a part of its stage and turns a failed one into a
 // FAILED line, which makes it exit 1 while every other item, and reference work, still completes.
 import { closeSync, existsSync, readFileSync, writeSync } from "node:fs";
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import type { ItemResult } from "../../../sdk/index.ts";
 import type { SyncItem } from "../../../sdk/legacy.ts";
@@ -16,28 +16,30 @@ import { installedSelection, selectionFile } from "../installed/paths.ts";
 import { selectionText } from "../installed/reader.ts";
 import { startReader } from "../worker.ts";
 import type { Stage } from "../../report/index.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
 
 /** How many items run at once, across packages. */
 const slots = 8;
 
-const event = v.variant("type", [
-  v.object({ type: v.literal("planned"), count: v.number() }),
-  v.object({ type: v.literal("start"), id: v.number(), owner: v.string(), item: v.string() }),
-  v.object({ type: v.literal("output"), id: v.number(), line: v.string() }),
-  v.object({ type: v.literal("done"), id: v.number(), summary: v.optional(v.string()) }),
-  v.object({ type: v.literal("failed"), id: v.number(), reason: v.string() }),
-  v.object({ type: v.literal("problem"), text: v.string() }),
+const Event = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("planned"), count: Schema.Number }),
+  Schema.Struct({ type: Schema.Literal("start"), id: Schema.Number, owner: Schema.String, item: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("output"), id: Schema.Number, line: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("done"), id: Schema.Number, summary: Schema.optional(Schema.String) }),
+  Schema.Struct({ type: Schema.Literal("failed"), id: Schema.Number, reason: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("problem"), text: Schema.String }),
 ]);
 
-type Event = v.InferOutput<typeof event>;
+type Event = typeof Event.Type;
 
-const itemResult = v.variant("ok", [
-  v.object({ ok: v.literal(true), summary: v.optional(v.string()) }),
-  v.object({ ok: v.literal(false), reason: v.pipe(v.string(), v.nonEmpty()) }),
+// Package code returns these, so an optional field may be present and undefined.
+const ItemResult = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true), summary: Schema.optional(Schema.String) }),
+  Schema.Struct({ ok: Schema.Literal(false), reason: Schema.NonEmptyString }),
 ]);
 
 // The SDK types `run`; a package's code is checked to be a function and its result parsed.
-const items = v.array(v.object({ item: v.pipe(v.string(), v.nonEmpty()), run: v.custom<SyncItem["run"]>(value => v.is(v.function(), value)) }));
+const Items = Schema.Array(Schema.Struct({ item: Schema.NonEmptyString, run: Schema.declare((value: unknown): value is SyncItem["run"] => typeof value === "function") }));
 
 type Planned = { owner: string; item: string; run: SyncItem["run"] };
 
@@ -71,12 +73,12 @@ export async function runFullSync(office: Office, verbose: boolean, emit: (event
     if (!manifest.fullSync) continue;
 
     try {
-      const listed = v.safeParse(items, await manifest.fullSync({ office: officeInfo(office), settings: structuredClone(settings), verbose }));
+      const listed = decode(Items, await manifest.fullSync({ office: officeInfo(office), settings: structuredClone(settings), verbose }), openDecodeOptions);
 
-      if (!listed.success) throw new Error("its fullSync must return a list of { item, run }");
+      if (!listed.ok) throw new Error("its fullSync must return a list of { item, run }");
       const seen = new Set<string>();
 
-      for (const each of listed.output) {
+      for (const each of listed.value) {
         if (seen.has(each.item)) throw new Error(`its fullSync lists ${each.item} twice`);
         seen.add(each.item);
         planned.push({ owner: name, item: each.item, run: each.run });
@@ -97,11 +99,11 @@ export async function runFullSync(office: Office, verbose: boolean, emit: (event
 
       try {
         const returned: ItemResult | Promise<ItemResult> = run((line) => emit({ type: "output", id, line }));
-        const result = v.safeParse(itemResult, await returned);
+        const result = decode(ItemResult, await returned, openDecodeOptions);
 
-        if (!result.success) emit({ type: "failed", id, reason: "its run returned something other than { ok: true } or { ok: false, reason }" });
-        else if (result.output.ok) emit({ type: "done", id, summary: result.output.summary });
-        else emit({ type: "failed", id, reason: result.output.reason });
+        if (!result.ok) emit({ type: "failed", id, reason: "its run returned something other than { ok: true } or { ok: false, reason }" });
+        else if (result.value.ok) emit({ type: "done", id, summary: result.value.summary });
+        else emit({ type: "failed", id, reason: result.value.reason });
       } catch (error) {
         emit({ type: "failed", id, reason: (error instanceof Error ? error.message.trim() : String(error)) || "it threw" });
       }
@@ -139,9 +141,9 @@ async function* lines(fd: number) {
 /** A line the reader wrote, as an event; undefined when it isn't one. */
 function readEvent(text: string): Event | undefined {
   try {
-    const read = v.safeParse(event, JSON.parse(text));
+    const read = decode(Event, JSON.parse(text), openDecodeOptions);
 
-    return read.success ? read.output : undefined;
+    return read.ok ? read.value : undefined;
   } catch {
     return undefined;
   }

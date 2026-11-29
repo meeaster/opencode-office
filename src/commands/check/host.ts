@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import { envFilePath } from "../../features/machine/paths.ts";
 import { sourceLine, sourcedBy } from "../../features/machine/host-env.ts";
@@ -10,6 +10,7 @@ import { hostWrappers, wrappedCommands } from "../../features/tools/sfw.ts";
 import { machineFile, packagesFile } from "../../features/mise-integration/delivery.ts";
 import { toolPins } from "../../features/mise-integration/mise-toml.ts";
 import { type Office, OfficeError } from "../../office.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
 import type { Report } from "./context.ts";
 
 /**
@@ -72,6 +73,8 @@ function hours(age: string): number | undefined {
   return match === null ? undefined : Number(match[1]) * (match[2] === "h" ? 1 : match[2] === "d" ? 24 : 168);
 }
 
+const MiseSettings = Schema.Struct({ settings: Schema.Struct({ minimum_release_age: Schema.String }) });
+
 /**
  * Notes on office.yaml's `tools`, none a failure: a `[settings] minimum_release_age` in the office's machine.toml or mise.toml
  * other than the office's, which MISE_MINIMUM_RELEASE_AGE in the office's environment overrides.
@@ -86,9 +89,9 @@ export function toolsNotes(office: Office): string[] {
 
     try {
       if (!existsSync(path)) continue;
-      const read = v.safeParse(v.object({ settings: v.object({ minimum_release_age: v.string() }) }), Bun.TOML.parse(readFileSync(path, "utf8")));
+      const read = decode(MiseSettings, Bun.TOML.parse(readFileSync(path, "utf8")), openDecodeOptions);
 
-      if (read.success) setting = read.output.settings.minimum_release_age;
+      if (read.ok) setting = read.value.settings.minimum_release_age;
     } catch {
       continue;
     }

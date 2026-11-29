@@ -9,9 +9,6 @@ import { redactUrl } from "../../../sdk/redact-url.ts";
 
 export { markedAccess as accessWithSdk } from "../../../sdk/mark.ts";
 
-/** Kept until `cli.ts` stops calling it: registering the SDK loads `effect` itself. */
-export async function loadEffect(): Promise<void> {}
-
 let registered = false;
 
 /**

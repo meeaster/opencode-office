@@ -1,12 +1,10 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parse } from "yaml";
-import { Schema } from "effect";
-import * as v from "valibot";
 import { failure, isFailure, type Change } from "../../lib/change.ts";
 import { loadOffice, type Office, OfficeError } from "../../office.ts";
 import { OfficeConfig } from "../../schema.ts";
-import { decodeOptions } from "../../parse.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
 import type { PackageLock } from "../../lock-schema.ts";
 import { packageDeliveryDir } from "../../bound-paths.ts";
 import { lockFile, lockSections, packageLockChanges, readLockSection, readLockText } from "../../versions.ts";
@@ -19,7 +17,7 @@ import { type ResolvedPackage, resolvePackages } from "../sources/selection.ts";
 import { runEvaluator } from "../worker.ts";
 import { candidatePackageLock } from "./candidate-lock.ts";
 import { checkDestinations } from "./install.ts";
-import { type Admission, type Outcome, outcomeSchema } from "./protocol.ts";
+import { type Admission, Outcome } from "./protocol.ts";
 import { prepareSources } from "./stage.ts";
 
 /**
@@ -48,7 +46,10 @@ export async function publishPackages(office: Office, exclude: boolean, update?:
     folder = mkdtempSync(join(previous, "tmp/package-stage-"));
     const transaction = { dir: office.dir, folder, original, lock, installed: installedSelection(office.dir) };
     const yaml = update ? update.yaml(transaction.original) : transaction.original;
-    const desired = loadOffice(office.dir, Schema.decodeUnknownSync(OfficeConfig, decodeOptions)(parse(yaml, { stringKeys: true })));
+    const config = decode(OfficeConfig, parse(yaml, { stringKeys: true }));
+
+    if (!config.ok) throw new OfficeError(config.errors[0]);
+    const desired = loadOffice(office.dir, config.value);
 
     if (!Bun.deepEquals(desired, office)) throw new OfficeError("office.yaml changed while resolving packages; retry");
     const locked = reserved.value;
@@ -83,7 +84,10 @@ export async function publishPackages(office: Office, exclude: boolean, update?:
     const code = await runEvaluator(["--package-admission", folder]);
 
     if (code !== 0) throw new OfficeError(`package evaluator exited ${code}`);
-    const result = v.parse(outcomeSchema, JSON.parse(readFileSync(join(folder, "output"), "utf8")));
+    const outcome = decode(Outcome, JSON.parse(readFileSync(join(folder, "output"), "utf8")), openDecodeOptions);
+
+    if (!outcome.ok) throw new OfficeError(outcome.errors[0]);
+    const result = outcome.value;
     lines.push(...result.lines);
 
     if (result.published) lines.push(...packageLockChanges(locked, packages));

@@ -3,9 +3,9 @@
 // Bun enforces `exports` when another package imports this one; office passes it through.
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, relative, sep } from "node:path";
-import * as v from "valibot";
-import { check, type Parsed } from "../../parse.ts";
-import { ownEntries } from "./manifest-schema.ts";
+import { Schema } from "effect";
+import { decode, type Parsed } from "../../parse.ts";
+import { looseStruct, recordOf } from "../../schema.ts";
 
 export const scope = "@office/";
 
@@ -23,20 +23,29 @@ type PackageJson = {
   exports: unknown;
 };
 
-const dependency = v.pipe(v.string("must be an @office/<name> string"), v.regex(/^@office\/[a-z0-9][a-z0-9-]*$/, "must be an @office/<name> string"));
+const dependencyMessage = "must be an @office/<name> string";
+
+const Dependency = Schema.String.annotate({ message: dependencyMessage }).check(Schema.isPattern(/^@office\/[a-z0-9][a-z0-9-]*$/, { message: dependencyMessage }));
+
+/** Text that isn't empty; `message` is what anything else reads. */
+function filled(message: string) {
+  return Schema.String.annotate({ message }).check(Schema.isMinLength(1, { message }));
+}
 
 const definitionMessage = "must give the definition's path inside the package";
 
-const schema = v.looseObject({
-  name: v.string("must be a string"),
-  description: v.optional(v.string("must be a string")),
-  exports: v.optional(v.unknown()),
-  office: v.looseObject({
-    definition: v.string(definitionMessage),
-    dependencies: v.optional(v.array(dependency, "must be a list of @office/<name> strings")),
-    integrations: v.optional(v.pipe(ownEntries("must map @office/<name> strings to module paths"), v.map(dependency, v.pipe(v.string("must map @office/<name> to a module path"), v.nonEmpty("must map @office/<name> to a module path"))))),
-    access: v.optional(v.pipe(v.string("must give the access declaration's path inside the package"), v.nonEmpty("must give the access declaration's path inside the package"))),
-  }, definitionMessage),
+const integrationsMessage = "must map @office/<name> strings to module paths";
+
+const schema = looseStruct({
+  name: Schema.String.annotate({ message: "must be a string" }),
+  description: Schema.optionalKey(Schema.String.annotate({ message: "must be a string" })),
+  exports: Schema.optionalKey(Schema.Unknown),
+  office: looseStruct({
+    definition: Schema.String.annotate({ message: definitionMessage }).pipe(Schema.annotateKey({ messageMissingKey: definitionMessage })),
+    dependencies: Schema.optionalKey(Schema.Array(Dependency).annotate({ message: "must be a list of @office/<name> strings" })),
+    integrations: Schema.optionalKey(recordOf(Dependency, filled("must map @office/<name> to a module path"), integrationsMessage)),
+    access: Schema.optionalKey(filled("must give the access declaration's path inside the package")),
+  }).annotate({ message: definitionMessage }),
 });
 
 function outside(path: string) {
@@ -117,7 +126,7 @@ function readChecked(dir: string, name: string, kind: "local" | "built-in" | "re
     return fail(`package.json: ${error instanceof Error ? error.message : String(error)}`);
   }
 
-  const read = check(v.safeParse(schema, document));
+  const read = decode(schema, document);
 
   if (!read.ok) return { ok: false, errors: read.errors.map(error => `package.json: ${error}`) };
   const { name: found, description, office, exports } = read.value;
@@ -131,7 +140,7 @@ function readChecked(dir: string, name: string, kind: "local" | "built-in" | "re
   // An integration module that is also the definition or another provider's would load while its own integration is off.
   const claimed = new Map([[definition.real, "office.definition"]]);
 
-  for (const [provider, path] of office.integrations ?? []) {
+  for (const [provider, path] of Object.entries(office.integrations ?? {})) {
     const key = provider.slice(scope.length);
     const at = `office.integrations ${provider}`;
 

@@ -1,43 +1,30 @@
 import { posix } from "node:path";
+import { Schema, SchemaGetter } from "effect";
 import { Registry } from "@office/sdk";
-import type { AddContext } from "@office/sdk/legacy";
 import { skillId } from "./settings.ts";
 
 /** A package skill directory or the office-relative parent of skill folders. */
-export type SkillFolder = { directory: string; folder?: never } | { folder: string; directory?: never };
+export type SkillFolder = { readonly directory: string; readonly folder?: never } | { readonly folder: string; readonly directory?: never };
 
 const directoryPath = /^[a-zA-Z0-9_-][\w.-]*(?:\/[a-zA-Z0-9_-][\w.-]*)*$/;
 const normalizedFolder = /^(?:\.|(?!\.{1,2}(?:\/|$))[^/\\\0\r\n]+(?:\/(?!\.{1,2}(?:\/|$))[^/\\\0\r\n]+)*)$/;
 
-const registry = Registry.legacy<SkillFolder>({
-  id: "skills",
-  schema: {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-      directory: {
-        type: "string",
-        pattern: directoryPath.source,
-        allOf: [{ pattern: `(?:^|/)${skillId.source.slice(1)}` }],
-      },
-      folder: { type: "string", pattern: normalizedFolder.source },
-    },
-  },
-  check({ directory, folder }) {
-    if ((directory === undefined) === (folder === undefined)) throw new Error("directory or folder: give exactly one");
-  },
-});
+/** A folder as offered, normalized when it is a plain relative path; anything else is left for the check to name. */
+function normalize(folder: string): string {
+  if (folder === "" || posix.isAbsolute(folder) || folder.split("/").includes("..") || /[\\\0\r\n]/.test(folder)) return folder;
+
+  return posix.normalize(folder).replace(/\/$/, "");
+}
+
+const Folder = Schema.String.pipe(Schema.decodeTo(Schema.String.check(Schema.isPattern(normalizedFolder)), {
+  decode: SchemaGetter.transform(normalize),
+  encode: SchemaGetter.transform(folder => folder),
+}));
+
+const Offer = Schema.Struct({
+  directory: Schema.optionalKey(Schema.String.check(Schema.isPattern(directoryPath), Schema.isPattern(new RegExp(`(?:^|/)${skillId.source.slice(1)}`)))),
+  folder: Schema.optionalKey(Folder),
+}).pipe(Schema.refine((offer): offer is SkillFolder => (offer.directory === undefined) !== (offer.folder === undefined), { message: "directory or folder: give exactly one" }));
 
 /** Offers a package skill or the skill folders directly inside an office-relative folder. */
-export const skills = {
-  ...registry,
-  add(ctx: AddContext, offer: SkillFolder): void {
-    const { folder } = offer;
-
-    if (typeof folder === "string" && folder !== "" && !posix.isAbsolute(folder) && !folder.split("/").includes("..") && !/[\\\0\r\n]/.test(folder)) {
-      registry.add(ctx, { ...offer, folder: posix.normalize(folder).replace(/\/$/, "") });
-    } else {
-      registry.add(ctx, offer);
-    }
-  },
-};
+export const skills = Registry.define({ id: "skills", schema: Offer });

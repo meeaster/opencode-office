@@ -1,14 +1,9 @@
 import { Result, Schema, Struct } from "effect";
-import * as v from "valibot";
 
 import { decodeOptions, issueLines, type Parsed } from "./parse.ts";
-import { mappingOf, version, Version } from "./schema.ts";
+import { mappingOf, Version } from "./schema.ts";
 
-const digestRule = { pattern: /^sha256:[0-9a-f]{64}$/, message: "must be sha256:<64 hex digits>" };
-
-const digest = v.pipe(v.string(), v.regex(digestRule.pattern, digestRule.message));
-
-const Digest = Schema.String.check(Schema.isPattern(digestRule.pattern, { message: digestRule.message }));
+const Digest = Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/, { message: "must be sha256:<64 hex digits>" }));
 
 /** The machines a host-mode office installs a pinned tool on: Linux and macOS, x64 and arm64, by Node's names. */
 const hostPlatforms = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"] as const;
@@ -22,24 +17,11 @@ const platformsMessage = "must map linux-x64, linux-arm64, darwin-x64 and darwin
  * digest). A tool the office also installs on a host-mode office's machine (sfw) adds the SHA-256
  * of each platform's release file.
  */
-const lockEntry = v.strictObject({
-  version,
-  digest,
-  platforms: v.optional(v.strictObject({ "linux-x64": digest, "linux-arm64": digest, "darwin-x64": digest, "darwin-arm64": digest }, platformsMessage)),
-});
-
-/**
- * One locked pin: a version and the SHA-256 of what the image downloads (Executor: its image
- * digest). A tool the office also installs on a host-mode office's machine (sfw) adds the SHA-256
- * of each platform's release file.
- */
 const LockEntry = Schema.Struct({
   version: Version,
   digest: Digest,
   platforms: Schema.optionalKey(mappingOf({ "linux-x64": Digest, "linux-arm64": Digest, "darwin-x64": Digest, "darwin-arm64": Digest }, platformsMessage)),
 });
-
-export const lockSchema = v.strictObject({ opencode: lockEntry, claude: lockEntry, codex: lockEntry, executor: lockEntry, mise: lockEntry, sfw: lockEntry });
 
 // Mutable keys: `office pin` builds a lock tool by tool.
 export const Lock = Schema.Struct(Struct.map({ opencode: LockEntry, claude: LockEntry, codex: LockEntry, executor: LockEntry, mise: LockEntry, sfw: LockEntry }, Schema.mutableKey));

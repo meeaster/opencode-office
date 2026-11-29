@@ -3,10 +3,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Location, Plugin, Skill } from "@opencode/plugin";
+import type { Plugin as EffectPlugin } from "@opencode/plugin/effect";
 import type { SkillEditor } from "@opencode/plugin/promise/skill";
+import { Effect } from "effect";
 
 import type { AppliedSettings } from "../../sdk/applied-settings-legacy.ts";
-import { officePlugin, pluginContext, skillEditor } from "../support/plugin-office.fixture.ts";
+import { effectPluginContext, officePlugin, pluginContext, skillEditor, startPlugin } from "../support/plugin-office.fixture.ts";
 
 const cases: { name: string; id: string; settings: AppliedSettings }[] = [
   { name: "artifact-share", id: "share-artifact", settings: {} },
@@ -23,7 +25,7 @@ for (const { name, id, settings } of cases) {
     let close: Plugin.Cleanup | void = undefined;
 
     try {
-      const plugin = await officePlugin<Plugin.Plugin>(name, office, { [name]: settings });
+      const plugin = await officePlugin<Plugin.Plugin | EffectPlugin.Plugin>(name, office, { [name]: settings });
       const transforms: ((editor: SkillEditor) => void)[] = [];
       const registration = { dispose: async () => {} };
       // SAFETY: The fixture creates an absolute directory, the only location field the plugin uses.
@@ -37,21 +39,31 @@ for (const { name, id, settings } of cases) {
         return added;
       };
 
-      close = await plugin.setup(pluginContext({
-        location,
-        skill: {
-          async transform(callback) {
-            transforms.push(callback);
+      if ("effect" in plugin) {
+        const registered = { dispose: Effect.void };
 
-            return registration;
+        close = await startPlugin(plugin, effectPluginContext({
+          location,
+          skill: { transform: callback => Effect.sync(() => (transforms.push(callback), registered)), reload: () => Effect.void },
+          session: { hook: () => Effect.succeed(registered) },
+        }));
+      } else {
+        close = await plugin.setup(pluginContext({
+          location,
+          skill: {
+            async transform(callback) {
+              transforms.push(callback);
+
+              return registration;
+            },
+            list: async () => ({ data: [], location }),
+            reload: async () => {},
           },
-          list: async () => ({ data: [], location }),
-          reload: async () => {},
-        },
-        session: { hook: async () => registration },
-        mcp: { transform: async () => registration },
-        tool: { transform: async () => registration },
-      }));
+          session: { hook: async () => registration },
+          mcp: { transform: async () => registration },
+          tool: { transform: async () => registration },
+        }));
+      }
 
       const original = skills().get(id);
 

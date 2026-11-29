@@ -1,6 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import { appliedDifference, staleApplied } from "../../applied-settings.ts";
 import { claudeFiles } from "../../features/claude/claude.ts";
@@ -21,6 +21,7 @@ import { packageLockProblems } from "../../loader/publication/publish.ts";
 import { sourceDrift } from "../../loader/sources/drift.ts";
 import { localFolders, pulledFolders, resolvePackages } from "../../loader/sources/selection.ts";
 import type { Office } from "../../office.ts";
+import { decode } from "../../parse.ts";
 import { builtinPackages } from "../../tool.ts";
 import type { Context, Report } from "./context.ts";
 import { servicesRunning } from "./services.ts";
@@ -212,7 +213,7 @@ export async function packageChecks(office: Office, report: Report, { gathered, 
 }
 
 /** What a `check` function may return: a list of problems. */
-const problemList = v.array(v.strictObject({ level: v.picklist(["warning", "failed"]), message: v.string() }));
+const ProblemList = Schema.Array(Schema.Struct({ level: Schema.Literals(["warning", "failed"]), message: Schema.String }));
 
 /**
  * Each package's own `check` function, in the order packages loaded, from a complete gathering: a
@@ -234,13 +235,15 @@ async function packageCheckFunctions(office: Office, report: Report, gathered: P
       continue;
     }
 
-    if (!v.is(problemList, problems)) {
+    const listed = decode(ProblemList, problems);
+
+    if (!listed.ok) {
       report(false, name, "its check returned something other than a list of problems");
 
       continue;
     }
 
-    for (const { level, message } of problems) report(level === "warning" ? "warn" : false, name, message);
+    for (const { level, message } of listed.value) report(level === "warning" ? "warn" : false, name, message);
   }
 }
 
