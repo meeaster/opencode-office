@@ -1,27 +1,24 @@
+import { Effect, Schema } from "effect";
 import { opencode } from "@office/opencode";
 import { Package } from "@office/sdk";
 import { seeds } from "@office/seeds";
 
-export default Package.legacy({
+export default Package.define({
   namespace: "doop",
-  settings: {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-      port: { type: "integer", default: 41441, description: "The loopback port Doop is published on, and listens on inside its container, so the browser opens http://localhost:<port>" },
-      url: { type: "string", default: "", description: "The exact address the browser opens Doop at, when a reverse proxy such as a Tailscale Service fronts it, such as https://doop.<tailnet>.ts.net, without a trailing slash; empty for http://localhost:<port>" },
-      executor_app: { type: "boolean", default: false, description: "Whether sessions reach Doop through the doop Executor app, with one Doop account a person connects in Executor for the whole office, instead of the doop MCP server and the agent key file. Needs the executor package, whose office up and office apps deploy deploy the app" },
-      oauth: { type: "boolean", default: true, description: "Whether the doop Executor app offers signing in to Doop (OAuth) beside the agent key. Without url, Doop then opens at http://doop.localhost:<port>, which the browser and Executor's container both reach; with url, that address must reach Doop from Executor's container too. False offers only the agent key and keeps http://localhost:<port>" },
-    },
-  },
+  settings: Schema.Struct({
+    port: Schema.Int.annotate({ description: "The loopback port Doop is published on, and listens on inside its container, so the browser opens http://localhost:<port>" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(41441))),
+    url: Schema.String.annotate({ description: "The exact address the browser opens Doop at, when a reverse proxy such as a Tailscale Service fronts it, such as https://doop.<tailnet>.ts.net, without a trailing slash; empty for http://localhost:<port>" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
+    executor_app: Schema.Boolean.annotate({ description: "Whether sessions reach Doop through the doop Executor app, with one Doop account a person connects in Executor for the whole office, instead of the doop MCP server and the agent key file. Needs the executor package, whose office up and office apps deploy deploy the app" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+    oauth: Schema.Boolean.annotate({ description: "Whether the doop Executor app offers signing in to Doop (OAuth) beside the agent key. Without url, Doop then opens at http://doop.localhost:<port>, which the browser and Executor's container both reach; with url, that address must reach Doop from Executor's container too. False offers only the agent key and keeps http://localhost:<port>" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  }),
   secrets: {
     DOOP_BETTER_AUTH_SECRET: { generate: "hex", bytes: 32 },
     DOOP_SECRETS_ENCRYPTION_KEYS: { generate: "base64", bytes: 32, prefix: "k1:" },
     DOOP_DB_PASSWORD: { generate: "hex", bytes: 32 },
   },
-  setup(ctx) {
-    if (ctx.settings.executor_app) ctx.providers.require("executor", "executor_app");
-    opencode.plugins.add(ctx, { directory: "plugin" });
-    seeds.add(ctx, { destination: ".opencode/doop/.gitignore", source: "seed/.opencode/doop/.gitignore" });
-  },
+  setup: ctx => Effect.gen(function* () {
+    if (ctx.settings.executor_app) yield* ctx.providers.require("executor", "executor_app");
+    yield* opencode.plugins.add(ctx, { directory: "plugin" });
+    yield* seeds.add(ctx, { destination: ".opencode/doop/.gitignore", source: "seed/.opencode/doop/.gitignore" });
+  }),
 });

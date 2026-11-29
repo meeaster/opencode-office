@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Exit, Option, Queue, Result, Schema, Stream } from "effect";
-import { type AppliedSettings, AppliedSettingsError, AppliedSettingsWatchError, appliedSettingsFile, canonicalJson, officeRootAt, officeRootOf, PackageFolderError, parseAppliedSnapshot, readAppliedSettings, readAppliedSettingsAs, readAppliedSnapshot, watchAppliedSettings, watchPackageFolder } from "../../sdk/applied-settings.ts";
+import { type AppliedSettings, AppliedSettingsError, AppliedSettingsWatchError, appliedSettingsFile, canonicalJson, officeRootAt, officeRootOf, PackageFolderError, parseAppliedSnapshot, readAppliedSettings, readAppliedSettingsAs, readAppliedSnapshot, watchAppliedSettings, watchAppliedSettingsAs, watchPackageFolder } from "../../sdk/applied-settings.ts";
 import { publishAppliedSettings, writeAppliedSnapshot } from "../../src/applied-settings.ts";
 import { run, runExit } from "../support/effect.ts";
 
@@ -321,6 +321,42 @@ test("a watch ends with a failure when its folder can't be watched or is reached
   expect(redirected).toBeInstanceOf(AppliedSettingsError);
   expect(redirected).toMatchObject({ problem: "redirected-snapshot" });
   expect(watchesOn(join(b, ".office/runtime"))).toBe(0);
+});
+
+const Port = Schema.Struct({ port: Schema.Number });
+
+test("a typed watch decodes each element with the package's schema; a mismatch is an element that keeps the watch, compared before decoding", async () => {
+  publishAppliedSettings({ dir }, [entry("demo", { port: 1, unused: true }), entry("other", {})]);
+
+  await run(Effect.scoped(Effect.gen(function* () {
+    const seen = yield* Queue.unbounded<Result.Result<{ readonly port: number }, AppliedSettingsError | Schema.SchemaError>>();
+
+    yield* watchAppliedSettingsAs(dir, "demo", Port).pipe(Stream.runForEach(result => Queue.offer(seen, result)), Effect.forkScoped({ startImmediately: true }));
+    expect(yield* next(seen)).toEqual(Result.succeed({ port: 1 }));
+
+    // Undecodable, then the same undecodable entry again (nothing), then decodable again: the
+    // mismatch is decoded with every issue, and the entry back at the last good values is a change from it.
+    publishAppliedSettings({ dir }, [entry("demo", { port: "x" }), entry("other", {})]);
+    const mismatch = yield* next(seen);
+
+    expect(Result.isFailure(mismatch) && mismatch.failure._tag).toBe("SchemaError");
+    expect(Result.isFailure(mismatch) && mismatch.failure.message).toBe(`Expected number\n  at ["port"]`);
+    publishAppliedSettings({ dir }, [entry("demo", { port: "x" }), entry("other", { x: 1 })]);
+    publishAppliedSettings({ dir }, [entry("demo", { port: 1, unused: true }), entry("other", { x: 1 })]);
+    expect(yield* next(seen)).toEqual(Result.succeed({ port: 1 }));
+
+    // A failed read is an element too, and the watch goes on.
+    publishAppliedSettings({ dir }, [entry("other", {})]);
+    const withdrawn = yield* next(seen);
+
+    expect(Result.isFailure(withdrawn) && withdrawn.failure).toBeInstanceOf(AppliedSettingsError);
+    expect(Result.isFailure(withdrawn) && withdrawn.failure).toMatchObject({ problem: "missing-package" });
+    publishAppliedSettings({ dir }, [entry("demo", { port: 2 }), entry("other", {})]);
+    let element = yield* next(seen);
+
+    while (Result.isFailure(element)) element = yield* next(seen);
+    expect(element.success).toEqual({ port: 2 });
+  })));
 });
 
 test("a package folder watch emits each replacement of its folder by rename, and closes with its scope", async () => {

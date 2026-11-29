@@ -1,23 +1,28 @@
 // Registers the package's floci skill in every session, with where this office's Floci answers.
 //
 // The office bundles it with the applied settings reader into the one index.js an office holds,
-// so it runs with nothing installed.
+// leaving `effect` and `@opencode/plugin` to OpenCode, so it runs with nothing installed.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Deferred, Effect, Option, Ref, Result, Schema, Stream } from "effect";
+import { Plugin, Skill } from "@opencode/plugin/effect";
+import { officeRootOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/sdk/applied-settings";
 
-import type { Plugin, Skill } from "@opencode/plugin";
-import { type AppliedSettings, officeRootOf, watchAppliedSettings, watchPackageFolder } from "@office/sdk/applied-settings-legacy";
+class SkillFileError extends Schema.TaggedError<SkillFileError>()("SkillFileError", {
+  path: Schema.String,
+  message: Schema.String,
+}) {}
 
-type Settings = { port: number; uiPort: number; storage: string };
+const Settings = Schema.Struct({ port: Schema.Number, ui_port: Schema.Number, storage: Schema.String });
 
-const office = officeRootOf(dirname(fileURLToPath(import.meta.url)));
-const skillFile = join(office, ".office/packages/aws-emulator/skills/floci/SKILL.md");
+type Settings = typeof Settings.Type;
 
-/** The package's applied settings, defaults included. */
-function settingsOf(read: AppliedSettings): Settings {
-  return { port: Number(read.port), uiPort: Number(read.ui_port), storage: String(read.storage) };
-}
+const Header = Schema.Struct({ description: Schema.String.check(Schema.makeFilter(text => text.trim() !== "")) });
+
+const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /**
  * The AWS endpoint: localhost.floci.io resolves to loopback (the published port) in public DNS,
@@ -29,67 +34,75 @@ function endpoint(settings: Settings): string {
 
 /** The console: its loopback port under a *.localhost name, which browsers resolve themselves. */
 function consoleAddress(settings: Settings): string {
-  return `http://floci.localhost:${settings.uiPort}`;
+  return `http://floci.localhost:${settings.ui_port}`;
 }
 
 /** The skill as OpenCode registers it, with this office's addresses. */
-function flociSkill(settings: Settings): Skill.Info {
-  const text = readFileSync(skillFile, "utf8");
-  const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+const readSkill = Effect.fn("aws-emulator.readSkill")(function* (path: string, settings: Settings) {
+  const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new SkillFileError({ path, message: errorMessage(error) }) });
+  const header = frontMatter.exec(text);
 
-  if (frontMatter === null) throw new Error(`${skillFile} has no front matter`);
-
-  const meta = Bun.YAML.parse(frontMatter[1]);
-
-  if (!meta || typeof meta !== "object" || !("description" in meta) || typeof meta.description !== "string" || !meta.description.trim()) throw new Error(`${skillFile} has no description`);
-
+  if (header === null) return yield* new SkillFileError({ path, message: `${path} has no front matter` });
+  const meta = yield* Effect.try({ try: () => Bun.YAML.parse(header[1]), catch: error => new SkillFileError({ path, message: `${path}: ${errorMessage(error)}` }) }).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(Header)),
+    Effect.mapError(() => new SkillFileError({ path, message: `${path} has no description` })),
+  );
   const kept = settings.storage === "memory" ? "State lives in memory: a restart of Floci starts empty." : `State is kept across restarts (storage mode ${settings.storage}).`;
 
-  // SAFETY: The fixed id and name and the absolute path satisfy OpenCode's string brands.
-  return {
+  return yield* Schema.decodeUnknownEffect(Skill.Info)({
     id: "floci",
     name: "floci",
     description: meta.description,
-    path: skillFile,
-    content: `${text.slice(frontMatter[0].length)}\n## This office's Floci\n\n- Endpoint: ${endpoint(settings)}\n- Console: ${consoleAddress(settings)}\n- ${kept}\n`,
-  } as Skill.Info;
-}
+    path,
+    content: `${text.slice(header[0].length)}\n## This office's Floci\n\n- Endpoint: ${endpoint(settings)}\n- Console: ${consoleAddress(settings)}\n- ${kept}\n`,
+  }).pipe(Effect.mapError(error => new SkillFileError({ path, message: error.message })));
+});
 
-export default {
+export default Plugin.define({
   id: "aws-emulator",
-  async setup(ctx) {
-    const reload = () => void ctx.skill.reload().catch(console.error);
-
-    // The settings `office sync` last applied in the office holding the package. Only a change to
-    // this package's reloads the skill, not another package's.
-    const watcher = watchAppliedSettings(office, "aws-emulator", (next) => {
-      applied = next;
-      reload();
-    }, console.error);
-
-    let applied = watcher.settings;
-
-    const packageWatcher = watchPackageFolder(office, "aws-emulator", reload, console.error);
-
+  effect: ctx => Effect.gen(function* () {
+    const office = yield* Effect.orDie(officeRootOf(dirname(fileURLToPath(import.meta.url))));
+    const path = join(office, ".office/packages/aws-emulator/skills/floci/SKILL.md");
     // Without applied settings there is no address to give yet: the skill is registered once a
     // sync applies them.
-    let last: Skill.Info | undefined;
+    const settings = yield* Ref.make(Option.none<Settings>());
+    const last = yield* Ref.make(Option.none<Skill.Info>());
+    const read = yield* Deferred.make<void>();
+    const registered = yield* Deferred.make<void>();
+    // OpenCode calls a transform synchronously; its reads run there, logging through OpenCode's logger.
+    const run = Effect.runSyncWith(yield* Effect.context<never>());
+    const reload = Effect.when(ctx.skill.reload(), Deferred.isDone(registered));
 
-    await ctx.skill.transform((editor) => {
-      if (applied === undefined) return;
+    // Only a change to this package's settings reloads the skill, not another package's.
+    yield* watchAppliedSettingsAs(office, "aws-emulator", Settings).pipe(
+      Stream.runForEach(result => Result.match(result, {
+        onFailure: error => Effect.logError(`aws-emulator plugin: cannot read the applied settings: ${error.message}`),
+        onSuccess: next => Ref.set(settings, Option.some(next)).pipe(Effect.andThen(reload)),
+      }).pipe(Effect.andThen(Deferred.succeed(read, undefined)))),
+      Effect.catch(error => Effect.logError(`aws-emulator plugin: stopped following the applied settings: ${error.message}`)),
+      Effect.ensuring(Deferred.succeed(read, undefined)),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    // A new package set can bring new skill text.
+    yield* watchPackageFolder(office, "aws-emulator").pipe(
+      Stream.runForEach(() => reload),
+      Effect.catch(error => Effect.logError(`aws-emulator plugin: stopped following the package's replacement: ${error.message}`)),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* Deferred.await(read);
 
-      try {
-        last = flociSkill(settingsOf(applied));
-      } catch (error) {
-        console.error("aws-emulator plugin: cannot read floci:", error);
-      }
+    yield* ctx.skill.transform(editor => {
+      const skill = run(Effect.flatMap(Ref.get(settings), current => Option.isNone(current)
+        ? Effect.succeed(Option.none<Skill.Info>())
+        : readSkill(path, current.value).pipe(
+          Effect.flatMap(skill => Ref.set(last, Option.some(skill))),
+          Effect.catch(error => Effect.logError(`aws-emulator plugin: cannot read floci: ${error.message}`)),
+          Effect.andThen(Ref.get(last)),
+        )));
 
-      if (last) editor.add(last);
+      if (Option.isSome(skill)) editor.add(skill.value);
     });
 
-    return () => {
-      watcher.close();
-      packageWatcher.close();
-    };
-  },
-} satisfies Plugin.Plugin;
+    yield* Deferred.succeed(registered, undefined);
+  }),
+});

@@ -5,8 +5,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Plugin } from "@opencode/plugin/effect";
+import { Effect } from "effect";
 import { fakeExecutor } from "../../../../packages/executor/test/fake-executor.ts";
 import { definitionFixture, type DefinitionFixture } from "../../../../test/support/package-definition.fixture.ts";
+import { effectPluginContext, importPlugin, mcpEditor, startPlugin } from "../../../../test/support/plugin-office.fixture.ts";
 import { rig } from "../../../../test/support/office-up.fixture.ts";
 import { toolPath } from "../../../tool.ts";
 
@@ -160,19 +163,16 @@ test("up reconciles without a write or a type-check when nothing changed; withou
 async function doopServers(f: DefinitionFixture): Promise<string[]> {
   write(join(f.dir, ".opencode/doop/agent-key"), "doop_fixture_key\n");
   // Sync replaces the installed package, so import the current files.
-  const plugin = (await import(join(realpathSync(join(f.dir, ".opencode/plugins/design")), "index.js"))).default;
+  const plugin = await importPlugin<Plugin.Plugin>(join(realpathSync(join(f.dir, ".opencode/plugins/design")), "index.js"));
   const servers: string[] = [];
-  const registration = { dispose: async () => {} };
+  const registered = { dispose: Effect.void };
 
-  const close = await plugin.setup({
-    location: { directory: f.dir },
-    skill: { transform: async () => registration, reload: async () => {} },
-    mcp: { transform: async (edit: (editor: { set(name: string): void }) => void) => { edit({ set: name => servers.push(name) });
+  const close = await startPlugin(plugin, effectPluginContext({
+    skill: { transform: () => Effect.succeed(registered), reload: () => Effect.void },
+    mcp: { transform: edit => Effect.sync(() => (edit(mcpEditor(name => { servers.push(name); })), registered)), reload: () => Effect.void },
+  }));
 
- return registration; }, reload: async () => {} },
-  });
-
-  close?.();
+  await close();
 
   return servers;
 }

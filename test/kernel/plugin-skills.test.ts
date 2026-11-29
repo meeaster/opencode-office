@@ -13,7 +13,7 @@ import { effectPluginContext, officePlugin, pluginContext, skillEditor, startPlu
 const cases: { name: string; id: string; settings: AppliedSettings }[] = [
   { name: "artifact-share", id: "share-artifact", settings: {} },
   { name: "aws-emulator", id: "floci", settings: { port: 4566, ui_port: 4500, storage: "memory" } },
-  { name: "browser", id: "browser-automation", settings: { agent_browser_tools: "", browse: false } },
+  { name: "browser", id: "browser-automation", settings: { agent_browser_tools: "", browse: false, system_chrome: false } },
   { name: "design", id: "doop", settings: { port: 41441, url: "", executor_app: true, oauth: true } },
   { name: "knowledge", id: "knowledge-base", settings: {} },
   { name: "office", id: "opencode-plugin", settings: {} },
@@ -46,6 +46,7 @@ for (const { name, id, settings } of cases) {
           location,
           skill: { transform: callback => Effect.sync(() => (transforms.push(callback), registered)), reload: () => Effect.void },
           session: { hook: () => Effect.succeed(registered) },
+          mcp: { transform: () => Effect.succeed(registered), reload: () => Effect.void },
         }));
       } else {
         close = await plugin.setup(pluginContext({

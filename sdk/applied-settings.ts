@@ -242,8 +242,7 @@ export function watchPackageFolder(officeRoot: string, packageName: string): Str
  * can't be watched, or is reached through a link (refused before watching, since it would report
  * another office's writes). It never writes. Its watcher closes with the stream's scope.
  *
- * Decode each entry with the plugin's own schema with
- * `Stream.map(Result.flatMap(Schema.decodeUnknownResult(Settings)))`.
+ * `watchAppliedSettingsAs` decodes each entry with the plugin's own schema.
  */
 export function watchAppliedSettings(officeRoot: string, packageName: string): Stream.Stream<Result.Result<AppliedSettings, AppliedSettingsError>, AppliedSettingsError | AppliedSettingsWatchError> {
   const folder = dirname(join(resolve(officeRoot), appliedSettingsPath));
@@ -262,4 +261,17 @@ export function watchAppliedSettings(officeRoot: string, packageName: string): S
       }),
     );
   }));
+}
+
+/**
+ * `watchAppliedSettings` with each entry decoded with `schema`, as `readAppliedSettingsAs` decodes
+ * it: keys the schema doesn't name are ignored, and an entry that doesn't match fails with the
+ * `Schema.SchemaError` naming every mismatch. Its elements are the watch's: the read at its start,
+ * then one each time the entry differs, compared before decoding. A failed read or decode is an
+ * element, a `Result` failure, which doesn't end the watch: log it and keep the last good settings.
+ */
+export function watchAppliedSettingsAs<A>(officeRoot: string, packageName: string, schema: Schema.Decoder<A>): Stream.Stream<Result.Result<A, AppliedSettingsError | Schema.SchemaError>, AppliedSettingsError | AppliedSettingsWatchError> {
+  const decode = Schema.decodeUnknownResult(schema, { errors: "all" });
+
+  return watchAppliedSettings(officeRoot, packageName).pipe(Stream.map(Result.flatMap(settings => decode(settings))));
 }

@@ -3,16 +3,16 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Location } from "@opencode/plugin";
-import type { MCPEditor } from "@opencode/plugin/promise/mcp";
-import type { SkillEditor } from "@opencode/plugin/promise/skill";
+import type { Location, Plugin } from "@opencode/plugin/effect";
+import type { MCPEditor } from "@opencode/plugin/effect/mcp";
+import type { SkillEditor } from "@opencode/plugin/effect/skill";
+import { Effect, Queue } from "effect";
 
 import { parse } from "yaml";
 
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
-import { mcpEditor, officePlugin, pluginContext, settle, skillEditor } from "../../../test/support/plugin-office.fixture.ts";
+import { effectPluginContext, mcpEditor, officePlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import { type AddressSettings, browserAddress } from "../executor-app/address.ts";
-import type designPlugin from "../plugin/index.ts";
 
 const packageDir = join(import.meta.dir, "..");
 const scratch = mkdtempSync(join(tmpdir(), "design-address-"));
@@ -41,19 +41,24 @@ function composeAddress(settings: AddressSettings): string {
   });
 }
 
-type Plugin = typeof designPlugin;
+const registered = { dispose: Effect.void };
+
+/** The settings as sync applies them: decoded, so a port is a number and a switch a boolean. */
+function applied(settings: AddressSettings) {
+  return { port: Number(settings.port), url: settings.url, executor_app: String(settings.executor_app) === "true", oauth: String(settings.oauth) === "true" };
+}
 
 /** The address the plugin gives the doop skill, as delivered to an office that applied these settings. */
 async function pluginAddress(settings: AddressSettings, office: string): Promise<string> {
-  const plugin = await officePlugin<Plugin>("design", office, { design: settings });
+  const plugin = await officePlugin<Plugin.Plugin>("design", office, { design: applied(settings) });
   let content = "";
 
-  const close = await plugin.setup(pluginContext({
-    skill: { transform: async (add) => (add(skillEditor(skill => (content = skill.content))), { dispose: async () => {} }), reload: async () => {} },
-    mcp: { transform: async () => ({ dispose: async () => {} }), reload: async () => {} },
+  const close = await startPlugin(plugin, effectPluginContext({
+    skill: { transform: add => Effect.sync(() => (add(skillEditor(skill => { content = skill.content; })), registered)), reload: () => Effect.void },
+    mcp: { transform: () => Effect.succeed(registered), reload: () => Effect.void },
   }));
 
-  close();
+  await close();
 
   return /The user opens it at (\S+?)\.(?:\s|$)/.exec(content)?.[1] ?? "";
 }
@@ -72,20 +77,20 @@ test("the doop service answers to doop.localhost on the compose network", () => 
 
 test("before its settings are applied the plugin registers neither skill nor server, and does once a sync applies them", async () => {
   const office = join(scratch, "unapplied");
-  const plugin = await officePlugin<Plugin>("design", office, { other: {} });
+  const plugin = await officePlugin<Plugin.Plugin>("design", office, { other: {} });
+  const reloads = Effect.runSync(Queue.unbounded<string>());
   let skill: ((editor: SkillEditor) => void) | undefined;
   let mcp: ((editor: MCPEditor) => void) | undefined;
-  let reloads = 0;
 
   mkdirSync(join(office, ".opencode/doop"), { recursive: true });
   writeFileSync(join(office, ".opencode/doop/agent-key"), "key\n");
 
-  const close = await plugin.setup(pluginContext({
-    skill: { transform: async (callback) => ((skill = callback), { dispose: async () => {} }), reload: async () => void reloads++ },
-    mcp: { transform: async (callback) => ((mcp = callback), { dispose: async () => {} }), reload: async () => {} },
+  const close = await startPlugin(plugin, effectPluginContext({
+    skill: { transform: callback => Effect.sync(() => ((skill = callback), registered)), reload: () => Queue.offer(reloads, "skill").pipe(Effect.asVoid) },
+    mcp: { transform: callback => Effect.sync(() => ((mcp = callback), registered)), reload: () => Queue.offer(reloads, "mcp").pipe(Effect.asVoid) },
   }));
 
-  const registered = () => {
+  const registeredNames = () => {
     const names: string[] = [];
 
     skill?.(skillEditor(() => names.push("skill")));
@@ -95,38 +100,35 @@ test("before its settings are applied the plugin registers neither skill nor ser
   };
 
   try {
-    expect(registered()).toEqual([]);
+    expect(registeredNames()).toEqual([]);
     writeAppliedSnapshot(office, { design: { port: 41441, url: "", executor_app: false, oauth: false }, other: {} });
-    await settle(() => reloads > 0);
-    expect(registered()).toEqual(["skill", "doop"]);
+    const domains = await Effect.runPromise(Effect.all([Queue.take(reloads), Queue.take(reloads)]).pipe(Effect.timeout("3 seconds")));
+
+    expect(domains.sort()).toEqual(["mcp", "skill"]);
+    expect(registeredNames()).toEqual(["skill", "doop"]);
   } finally {
-    close?.();
+    await close();
   }
 });
 
-test("the outer plugin ignores the nested office's key and uses its own", async () => {
+test("the outer plugin ignores the nested office's key and uses its own, and a saved key reloads the servers", async () => {
   const outer = join(scratch, "outer");
   const nested = join(outer, "nested");
-  const plugin = await officePlugin<Plugin>("design", outer, { design: { port: 41441, url: "", executor_app: false, oauth: false } });
-  const registration = { dispose: async () => {} };
-
-  type Transform = Parameters<Parameters<Plugin["setup"]>[0]["mcp"]["transform"]>[0];
-
-  let transform: Transform | undefined;
+  const plugin = await officePlugin<Plugin.Plugin>("design", outer, { design: { port: 41441, url: "", executor_app: false, oauth: false } });
+  const reloads = Effect.runSync(Queue.unbounded<void>());
+  let transform: ((editor: MCPEditor) => void) | undefined;
 
   mkdirSync(join(nested, ".opencode/doop"), { recursive: true });
   writeFileSync(join(nested, "office.yaml"), "name: nested\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   writeFileSync(join(nested, ".opencode/doop/agent-key"), "nested-fixture\n");
   mkdirSync(join(outer, ".opencode/doop"));
 
-  const context = pluginContext({
+  const close = await startPlugin(plugin, effectPluginContext({
     // SAFETY: The nested office's fixture directory is absolute.
     location: { directory: nested as Location.Info["directory"] },
-    skill: { transform: async () => registration, reload: async () => {} },
-    mcp: { transform: async (callback: Transform) => ((transform = callback), registration), reload: async () => {} },
-  });
-
-  const close = await plugin.setup(context);
+    skill: { transform: () => Effect.succeed(registered), reload: () => Effect.void },
+    mcp: { transform: callback => Effect.sync(() => ((transform = callback), registered)), reload: () => Queue.offer(reloads, undefined).pipe(Effect.asVoid) },
+  }));
 
   const credentials = () => {
     const found: string[] = [];
@@ -141,8 +143,9 @@ test("the outer plugin ignores the nested office's key and uses its own", async 
   try {
     expect(credentials()).toEqual([]);
     writeFileSync(join(outer, ".opencode/doop/agent-key"), "outer-fixture\n");
+    await Effect.runPromise(Queue.take(reloads).pipe(Effect.timeout("3 seconds")));
     expect(credentials()).toEqual(["Bearer outer-fixture"]);
   } finally {
-    close();
+    await close();
   }
 });

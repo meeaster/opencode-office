@@ -1,30 +1,29 @@
+import { Effect, Schema } from "effect";
 import { opencode } from "@office/opencode";
 import { Package } from "@office/sdk";
 import { references } from "@office/references";
 import { tools } from "@office/tools";
 
-export default Package.legacy({
+const settings = Schema.Struct({
+  port: Schema.Int.annotate({ description: "The loopback port the AWS endpoint is published on, and Floci listens on inside its container, so http://localhost.floci.io:<port> answers on the host and the compose network alike" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(4566))),
+  ui_port: Schema.Int.annotate({ description: "The loopback port Floci's web console is published on, which the browser opens as http://floci.localhost:<ui_port>" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(4500))),
+  storage: Schema.Literals(["memory", "persistent", "hybrid", "wal"]).annotate({ description: "Floci's storage mode, memory, persistent, hybrid or wal; anything but memory keeps state across restarts in the floci-data volume" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed("memory"))),
+  source_reference: Schema.Boolean.annotate({ description: "Include the Floci source checkout in references/" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+});
+
+export default Package.define({
   namespace: "floci",
   spawns: { label: "floci_namespace=office-${OFFICE_NAME}-floci" },
-  settings: {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-      port: { type: "integer", default: 4566, description: "The loopback port the AWS endpoint is published on, and Floci listens on inside its container, so http://localhost.floci.io:<port> answers on the host and the compose network alike" },
-      ui_port: { type: "integer", default: 4500, description: "The loopback port Floci's web console is published on, which the browser opens as http://floci.localhost:<ui_port>" },
-      storage: { enum: ["memory", "persistent", "hybrid", "wal"], default: "memory", description: "Floci's storage mode, memory, persistent, hybrid or wal; anything but memory keeps state across restarts in the floci-data volume" },
-      source_reference: { type: "boolean", default: true, description: "Include the Floci source checkout in references/" },
-    },
-  },
-  setup(ctx) {
-    opencode.plugins.add(ctx, { directory: "plugin" });
-    tools.require(ctx, { name: "aws-cli", minimum: "2.40.4", bin: "aws" });
+  settings,
+  setup: ctx => Effect.gen(function* () {
+    yield* opencode.plugins.add(ctx, { directory: "plugin" });
+    yield* tools.require(ctx, { name: "aws-cli", minimum: "2.40.4", bin: "aws" });
 
     if (!ctx.settings.source_reference) return;
 
-    references.add(ctx, {
+    yield* references.add(ctx, {
       name: "floci", url: "https://github.com/floci-io/floci.git", ref: "main",
       description: "Floci's source and docs for the local AWS emulator (docs in docs/).",
     });
-  },
+  }),
 });
