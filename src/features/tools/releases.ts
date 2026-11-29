@@ -69,6 +69,11 @@ async function getJson(url: string, headers: Record<string, string>) {
 
 const githubHeaders = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" };
 
+/** GitHub's API, or the server that answers it in its place that OFFICE_GITHUB_API_URL names, such as a mirror. */
+function githubApi(): string {
+  return (process.env.OFFICE_GITHUB_API_URL || "https://api.github.com").replace(/\/+$/, "");
+}
+
 /** A checked answer from GitHub's API, and the URL of its next page. */
 type Answer<Value> = { value: Value; next: string | undefined };
 
@@ -94,7 +99,7 @@ function githubAnswer<S extends Schema.ConstraintDecoder<unknown>>({ status, bod
 export async function releases(repo: string, pages = 1, cacheDir?: string): Promise<Release[]> {
   const perPage = repo === sources.codex.repo ? 10 : 100;
 
-  return releasePages(`https://api.github.com/repos/${repo}/releases?per_page=${perPage}`, pages * (100 / perPage), repo, cacheDir);
+  return releasePages(`${githubApi()}/repos/${repo}/releases?per_page=${perPage}`, pages * (100 / perPage), repo, cacheDir);
 }
 
 const Page = Schema.mutable(Schema.Array(Release));
@@ -149,7 +154,7 @@ export async function releasePages(url: string, pages: number, repo: string, cac
 
 /** The release of `repo` tagged `tag`, or undefined when there is none. */
 export async function releaseByTag(repo: string, tag: string): Promise<Release | undefined> {
-  const response = await getJson(`https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`, githubHeaders);
+  const response = await getJson(`${githubApi()}/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`, githubHeaders);
 
   return githubAnswer(response, Release, `${repo}'s release ${tag}`)?.value;
 }

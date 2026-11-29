@@ -15,12 +15,27 @@ import { definitionText, pinnedMise, sharedToolsLock, writePackage } from "./tes
 import type officePlugin from "../../packages/office/plugin/index.ts";
 import { toolPath } from "../../src/tool.ts";
 
+/** mise's newest release at least three days old on the fixture's GitHub. */
+export const miseRelease = "2026.11.11";
+
+/** GitHub's answer for mise's releases, trimmed to the fields office reads. */
+const miseReleases = [{
+  tag_name: `v${miseRelease}`, target_commitish: "main", prerelease: false, draft: false, published_at: "2026-11-12T00:00:00Z",
+  assets: [{ name: `mise-v${miseRelease}-linux-x64`, state: "uploaded", digest: `sha256:${"0".repeat(64)}`, browser_download_url: `https://github.com/jdx/mise/releases/download/v${miseRelease}/mise-v${miseRelease}-linux-x64` }],
+}];
+
 /** `second: false` skips building the second distribution, for a file that never runs `variant` or `newer`. */
 export function definitionFixture({ second = true } = {}) {
   // Each test spawns the compiled office many times; under a parallel run it gets 30s, not Bun's 5s.
   setDefaultTimeout(30_000);
 
   const root = mkdtempSync(join(tmpdir(), "office-definition-"));
+  // The office's GitHub API: setup's lookup of mise's releases; any other request is a 404.
+  const github = new Worker(new URL("./github-api.worker.ts", import.meta.url));
+  const githubApi = new Promise<string>(resolve => github.addEventListener("message", event => resolve(event.data), { once: true }));
+  let githubUrl = "";
+
+  github.postMessage({ "/repos/jdx/mise/releases": miseReleases });
   const fixtureMarker = join(root, ".compiled-office-test");
 
   writeFileSync(fixtureMarker, import.meta.url);
@@ -45,6 +60,7 @@ export function definitionFixture({ second = true } = {}) {
   }
 
   beforeAll(async () => {
+    githubUrl = await githubApi;
     mkdirSync(bin);
     // An office installs `effect` for its Bun scripts, at the version office pins: the checkout's
     // copy, above every fixture office, stands for that install.
@@ -86,6 +102,7 @@ export function definitionFixture({ second = true } = {}) {
   }, 60_000);
 
   afterAll(() => {
+    github.terminate();
     if (read(fixtureMarker) !== import.meta.url) throw new Error(`refusing cleanup of unmarked fixture ${root}`);
     rmSync(root, { recursive: true, force: true });
   });
@@ -164,6 +181,8 @@ export function definitionFixture({ second = true } = {}) {
       DOCKER_HOST: `unix://${home}/absent.sock`, DBUS_SESSION_BUS_ADDRESS: `unix:path=${home}/absent-bus`,
       OFFICE_MACHINE_RECORD: join(home, "record.json"), OFFICE_MISE_CONFIG_DIR: join(home, "mise"), OFFICE_MACHINE_DIR: join(home, "machine"),
       OFFICE_APP_CONFIG_DIR: join(home, "app"), OFFICE_APP_PANELS_DIR: join(home, "panels"), OFFICE_SYSTEMD_USER_DIR: join(home, "units"), PROBE: probe,
+      // Only loopback answers: any request elsewhere fails instead of reaching a live service.
+      OFFICE_GITHUB_API_URL: githubUrl, HTTPS_PROXY: "http://127.0.0.1:1", HTTP_PROXY: "http://127.0.0.1:1", NO_PROXY: "127.0.0.1,localhost",
     };
 
     const run = (binary: string, status: number, ...args: string[]) => {

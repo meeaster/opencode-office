@@ -6,12 +6,11 @@ import { expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/git.ts";
-import { definitionFixture } from "../support/package-definition.fixture.ts";
+import { definitionFixture, miseRelease as miseVersion } from "../support/package-definition.fixture.ts";
 import { fakeRegistry } from "../support/test-package.ts";
 import { toolPath } from "../../src/tool.ts";
 
 const { root, bin, write, commit, fixture } = definitionFixture({ second: false });
-const miseVersion = "2026.11.11";
 const example = toolPath("examples/package-work/packages/mirrors");
 
 /** A bare repository with one commit. */

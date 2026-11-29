@@ -7,7 +7,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../../src/git.ts";
-import { definitionFixture } from "../../../test/support/package-definition.fixture.ts";
+import { definitionFixture, miseRelease } from "../../../test/support/package-definition.fixture.ts";
 import { fakeRegistry } from "../../../test/support/test-package.ts";
 
 const { root, bin, write, commit, fixture, promptEntries } = definitionFixture({ second: false });
@@ -280,7 +280,7 @@ test("every session gets the whole inventory, missing local checkouts included, 
 test("fresh setup plans each declared remote for pushing from office.yaml as it is, asks nothing for a local-only entry, and a wrong entry stops it before any read or clone", () => {
   const f = fixture("fresh-setup");
   const log = join(f.home, "git.log");
-  const miseVersion = "2026.11.11";
+  const miseVersion = miseRelease;
   const work = join(root, "setup-site-work");
 
   // A GitHub URL that reads from a local bare repository: offline, and still on the GitHub host for planning.
