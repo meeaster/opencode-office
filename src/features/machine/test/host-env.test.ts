@@ -101,7 +101,7 @@ test("a required package can contribute a host PATH entry without a settings ent
   const tools = packages.find(item => item.entry.name === "tools");
 
   if (!tools) throw new Error("required tools package did not load");
-  tools.manifest.host = { path: ["bin"] };
+  Object.assign(tools.manifest, { host: { path: ["bin"] } });
 
   expect(hostEnvironment(office, packages).environment.path).toContain(join(tools.dir, "bin"));
 });

@@ -5,7 +5,6 @@
 // entries become its claims. Commands, help, sync's admission and `office check` all gather this way,
 // once per evaluated package set, and each decides what a problem means. Nothing is read from an
 // earlier run, and nothing is saved for a later one.
-import * as v from "valibot";
 import type { Entries, RegistryRef, SettingValue } from "../sdk/index.ts";
 import { references } from "../packages/references/repositories.ts";
 import { type AssetPaths, contributedAssets } from "./features/opencode/assets.ts";
@@ -96,7 +95,6 @@ export function problemLines(problems: readonly GatherProblem[]) {
 }
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
-const string = v.string();
 
 /**
  * Gathers every package office.yaml selects. `skip` is for sync's admission only: the packages this
@@ -293,7 +291,7 @@ function validateEntry(candidate: Candidate): void {
     try {
       const candidate = Object.isFrozen(entry.value) ? handle.key?.(entry.value) : undefined;
 
-      if (v.is(string, candidate)) key = candidate;
+      if (typeof candidate === "string") key = candidate;
     } catch {
       // An invalid entry may not have the fields its key needs.
     }
@@ -385,7 +383,7 @@ function keyProblems(entries: Entry[], providers: Map<string, RegisteredRegistry
       continue;
     }
 
-    if (!v.is(string, key)) {
+    if (typeof key !== "string") {
       problems.push({ packages: [owner], message: `${id}: its key returned something other than text` });
       continue;
     }

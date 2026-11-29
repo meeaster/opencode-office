@@ -14,7 +14,7 @@
 // desired releases in office.lock are bumped as `office bump` bumps them, installing nothing.
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import { git } from "../git.ts";
 import { entryPattern, toolPins } from "../features/mise-integration/mise-toml.ts";
@@ -27,7 +27,7 @@ import { type Office, OfficeError } from "../office.ts";
 import { newestRelease, pinFor } from "../features/tools/releases.ts";
 import { atomicWrite } from "../lib/atomic-write.ts";
 import { type Stage, stream } from "../report/index.ts";
-import { check } from "../parse.ts";
+import { decode, openDecodeOptions } from "../parse.ts";
 import type { LockedTool } from "../lock-schema.ts";
 import { type PinnedTool, pinnedTools } from "../schema.ts";
 import { compareVersions as compareSemver, editLock, lockFile, lockSections, readLockText } from "../versions.ts";
@@ -86,7 +86,7 @@ export function withVersion(line: string, version: string): string {
   return line.replace(entryPattern, (_, indent: string, name: string, middle: string, _version: string, rest: string) => `${indent}${name}${middle}${version}${rest}`);
 }
 
-const outdatedSchema = v.record(v.string(), v.object({ requested: v.string(), current: v.nullable(v.string()), latest: v.string() }));
+const Outdated = Schema.Record(Schema.String, Schema.Struct({ requested: Schema.String, current: Schema.NullOr(Schema.String), latest: Schema.String }));
 
 /** Ask about the requests in this file, including machine pins shadowed in the active config. */
 async function upgradeFile(office: Office, path: string, stage: Stage, executable: string | undefined, held: ReadonlySet<string> = new Set()) {
@@ -110,7 +110,7 @@ async function upgradeFile(office: Office, path: string, stage: Stage, executabl
   let parsed;
 
   try {
-    parsed = check(v.safeParse(outdatedSchema, JSON.parse(batch.out)));
+    parsed = decode(Outdated, JSON.parse(batch.out), openDecodeOptions);
   } catch {
     return { moves, failures: ["mise outdated returned invalid JSON"] };
   }

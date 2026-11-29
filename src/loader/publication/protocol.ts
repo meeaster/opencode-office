@@ -1,5 +1,5 @@
-import * as v from "valibot";
-import { changeSchema } from "../../lib/change.ts";
+import { Schema } from "effect";
+import { Change } from "../../lib/change.ts";
 import type { Office } from "../../office.ts";
 import type { LockedPackage } from "../../lock-schema.ts";
 import type { Candidate } from "./install.ts";
@@ -27,15 +27,15 @@ export type Admission = {
  * function threw; without them the exclude block is left as it is, and a full sync runs no
  * packages' full-sync work.
  */
-export const outcomeSchema = v.object({
-  published: v.boolean(),
-  recorded: v.optional(v.boolean()),
-  applied: v.optional(v.string()),
-  stopped: v.optional(v.picklist(["hook", "plugins"])),
-  excluded: v.optional(v.array(v.string())),
-  committed: v.optional(v.array(v.string())),
-  lines: v.array(changeSchema),
-  rejected: v.optional(v.array(v.string())),
+export const Outcome = Schema.Struct({
+  published: Schema.Boolean,
+  recorded: Schema.optionalKey(Schema.Boolean),
+  applied: Schema.optionalKey(Schema.String),
+  stopped: Schema.optionalKey(Schema.Literals(["hook", "plugins"])),
+  excluded: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+  committed: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+  lines: Schema.mutable(Schema.Array(Change)),
+  rejected: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 });
 
-export type Outcome = v.InferOutput<typeof outcomeSchema>;
+export type Outcome = typeof Outcome.Type;

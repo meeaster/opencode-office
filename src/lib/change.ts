@@ -1,16 +1,19 @@
-import * as v from "valibot";
+import { Schema } from "effect";
 
-const failureSchema = v.object({ failure: v.string() });
-export const changeSchema = v.union([v.string(), failureSchema]);
+const Failure = Schema.Struct({ failure: Schema.String });
 
-export type Change = v.InferOutput<typeof changeSchema>;
+const isFailureLine = Schema.is(Failure);
+
+export const Change = Schema.Union([Schema.String, Failure]);
+
+export type Change = typeof Change.Type;
 
 export function failure(text: string) {
   return { failure: text };
 }
 
-export function isFailure(change: Change): change is { failure: string } {
-  return v.is(failureSchema, change);
+export function isFailure(change: Change): change is typeof Failure.Type {
+  return isFailureLine(change);
 }
 
 export function changeText(change: Change) {

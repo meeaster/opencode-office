@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import { loadOffice } from "../../../src/office.ts";
 import { contextReport, parseModel, probeTitle, removeStrayProbes } from "../../../src/commands/context.ts";
@@ -14,7 +14,7 @@ const auth = `Basic ${Buffer.from("opencode:fixture").toString("base64")}`;
 type Session = { id: string; title: string; directory: string; model?: { id: string; providerID: string; variant?: string } };
 
 /** What the command sends to create a session, checked as the real server would. */
-const createBody = v.object({ title: v.string(), location: v.object({ directory: v.string() }), model: v.object({ id: v.string(), providerID: v.string(), variant: v.optional(v.string()) }) });
+const decodeCreateBody = Schema.decodeUnknownSync(Schema.Struct({ title: Schema.String, location: Schema.Struct({ directory: Schema.String }), model: Schema.Struct({ id: Schema.String, providerID: Schema.String, variant: Schema.optionalKey(Schema.String) }) }));
 
 /** A fake OpenCode server: sessions, one answer per prompt chosen by `answer`, and a log of every request. */
 function fakeServer(answer: (session: Session, baseline: boolean) => object, existing: Session[] = []) {
@@ -42,7 +42,7 @@ function fakeServer(answer: (session: Session, baseline: boolean) => object, exi
       }
 
       if (request.method === "POST" && url.pathname === "/api/session") {
-        const body = v.parse(createBody, await request.json());
+        const body = decodeCreateBody(await request.json());
         const id = `ses_${++next}`;
 
         sessions.set(id, { id, title: body.title, directory: body.location.directory, model: body.model });

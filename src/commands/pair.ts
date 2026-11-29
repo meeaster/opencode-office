@@ -2,20 +2,20 @@
 // office's OpenCode server. It asks the running server for a pairing code (POST /api/pair with the
 // office's password) and prints the server's connect link. The same in both modes; it never
 // changes the server's settings, and nothing listens beyond 127.0.0.1.
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import { type Office, OfficeError } from "../office.ts";
 import { requestOpenCode } from "../features/opencode/opencode-request.ts";
-import { check } from "../parse.ts";
+import { decode, openDecodeOptions } from "../parse.ts";
 
-const pairingSchema = v.object({ code: v.string(), expires_in: v.number() });
+const Pairing = Schema.Struct({ code: Schema.String, expires_in: Schema.Number });
 
 export async function pair(office: Office, origin: string | undefined): Promise<string> {
   const { response, server } = await requestOpenCode(office, "POST", "/api/pair");
 
   if (!response.ok) throw new OfficeError(`OpenCode at ${server} answered HTTP ${response.status} to a pairing request`);
 
-  const pairing = check(v.safeParse(pairingSchema, await response.json()));
+  const pairing = decode(Pairing, await response.json(), openDecodeOptions);
 
   if (!pairing.ok) throw new OfficeError(`OpenCode at ${server} answered a pairing request in an unexpected shape`);
 

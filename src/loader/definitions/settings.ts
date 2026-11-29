@@ -70,15 +70,19 @@ function decodeSettings({ schema }: EffectSettings, settings: Record<string, Set
   return { ok: true, value };
 }
 
-/** An entry decoded with an Effect registry's schema, defaults applied, or the first issue as `<path> <reason>`. */
+/**
+ * An entry decoded with an Effect registry's schema, defaults applied, or the first issue as
+ * `<path> <reason>`; an issue with the whole entry, such as a check across its fields, is its message alone.
+ */
 export function decodeEntry(schema: EntrySchema, value: unknown): { ok: true; value: unknown } | { ok: false; error: string } {
   const decoded = Schema.decodeUnknownResult(schema)(value, strict);
 
   if (Result.isSuccess(decoded)) return { ok: true, value: decoded.success };
   const [{ message, at }] = issues(decoded.failure.issue);
-  const field = at || "value";
 
-  return { ok: false, error: message === unexpected ? `${field} is not declared` : message === missing ? `${field} is required` : `${field}: ${message}` };
+  if (at === "") return { ok: false, error: message };
+
+  return { ok: false, error: message === unexpected ? `${at} is not declared` : message === missing ? `${at} is required` : `${at}: ${message}` };
 }
 
 // One Ajv for all package schemas. It registers no schema under its `$id`, so two

@@ -8,14 +8,14 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import * as v from "valibot";
+import { Schema } from "effect";
 
 import type { SettingValue } from "../../sdk/index.ts";
 import { OfficeError, type Office } from "../office.ts";
 import { readPackageJson } from "./sources/manifest.ts";
 import { runEvaluator } from "./worker.ts";
 import { resolvePackages } from "./sources/selection.ts";
-import { check } from "../parse.ts";
+import { decode, openDecodeOptions } from "../parse.ts";
 import { accessWithSdk, loadEffect, registerSdk } from "./definitions/sdk.ts";
 import { builtinFiles, toolPath } from "../tool.ts";
 
@@ -24,23 +24,32 @@ export type DeclaredAccess = { owner: string; name: string; url: string; access:
 
 type Request = { owner: string; module: string; settings: Readonly<Record<string, SettingValue>> };
 
-const sourceSchema = v.strictObject({
-  name: v.pipe(v.string(), v.nonEmpty()),
-  url: v.pipe(v.string(), v.nonEmpty()),
-  access: v.picklist(["read", "read-write"]),
+const Source = Schema.Struct({
+  name: Schema.NonEmptyString,
+  url: Schema.NonEmptyString,
+  access: Schema.Literals(["read", "read-write"]),
 });
 
-const answerSchema = v.array(v.union([
-  v.object({ owner: v.string(), sources: v.array(sourceSchema) }),
-  v.object({ owner: v.string(), error: v.string() }),
-]));
+const Sources = Schema.Array(Source);
+
+// The evaluator checked each source strictly before writing its answer.
+const Answer = Schema.Union([
+  Schema.Struct({ owner: Schema.String, sources: Sources }),
+  Schema.Struct({ owner: Schema.String, error: Schema.String }),
+]);
+
+type Answer = typeof Answer.Type;
+
+const builtinDeclaration = Schema.is(Schema.Struct({ office: Schema.Struct({ access: Schema.String }) }));
+
+const accessField = Schema.is(Schema.Struct({ office: Schema.Struct({ access: Schema.Unknown }) }));
 
 /** Whether a built-in package's package.json names an access declaration, read without unpacking the package. */
 function builtinDeclares(name: string): boolean {
   try {
     const json: unknown = JSON.parse(readFileSync(toolPath(`packages/${name}/package.json`), "utf8"));
 
-    return v.is(v.object({ office: v.object({ access: v.string() }) }), json);
+    return builtinDeclaration(json);
   } catch {
     return false;
   }
@@ -51,7 +60,7 @@ function namesAccess(dir: string): boolean {
   try {
     const json: unknown = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
 
-    return v.is(v.object({ office: v.looseObject({ access: v.unknown() }) }), json) && json.office.access !== undefined;
+    return accessField(json) && json.office.access !== undefined;
   } catch {
     return false;
   }
@@ -105,7 +114,7 @@ export async function declaredAccess(office: Office): Promise<{ sources: Declare
     const status = await runEvaluator(["--package-access", temporary]);
 
     if (status !== 0) throw new OfficeError(`the access evaluator exited ${status}`);
-    const answers = check(v.safeParse(answerSchema, JSON.parse(readFileSync(join(temporary, "output"), "utf8"))));
+    const answers = decode(Schema.Array(Answer), JSON.parse(readFileSync(join(temporary, "output"), "utf8")), openDecodeOptions);
 
     if (!answers.ok) throw new OfficeError(`the access evaluator's answer doesn't read: ${answers.errors.join("; ")}`);
     const sources: DeclaredAccess[] = [];
@@ -124,7 +133,7 @@ export async function declaredAccess(office: Office): Promise<{ sources: Declare
 /** The evaluator: runs each declaration with its package's settings, writing what each returned or why it failed. */
 export async function evaluateAccess(temporary: string) {
   const requests: Request[] = JSON.parse(readFileSync(join(temporary, "input"), "utf8"));
-  const answers: v.InferOutput<typeof answerSchema> = [];
+  const answers: Answer[] = [];
 
   await loadEffect();
   registerSdk();
@@ -134,7 +143,7 @@ export async function evaluateAccess(temporary: string) {
       const declared: unknown = (await import(module)).default;
 
       if (!accessWithSdk(declared)) throw new Error("must be the result of Package.access from @office/sdk");
-      const sources = check(v.safeParse(v.array(sourceSchema), declared(structuredClone(settings))));
+      const sources = decode(Sources, declared(structuredClone(settings)));
 
       if (!sources.ok) throw new Error(`must return a list of { name, url, access: "read" | "read-write" }: ${sources.errors.join("; ")}`);
       answers.push({ owner, sources: sources.value });

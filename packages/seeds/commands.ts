@@ -1,47 +1,56 @@
 // `office seeds diff [<path>]` and `office seeds settle <path>`: what a package changed in a seed
 // and what the owner changed in their file, and the record that the owner has dealt with an update.
 // Both decide through `classifySeed` (seeds.ts), as sync and check do.
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 
-import type { CommandInputs, Entry } from "@office/sdk/legacy";
+import { Console, Effect, FileSystem, type PlatformError, Stream } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { type CommandInputs, type Entry, PackageError } from "@office/sdk";
 import { type Seed, seeds } from "./handles.ts";
 import { blockedReason, type DesiredSeeds, inspectSeed, resolveSeeds, type SeededPath } from "./seeds.ts";
-import { byPath, keepSeedAttributes, message, readReceipts, receiptsFile, seedsCommand, seedStore, sha256, storeSeed, writeReceipts } from "./store.ts";
+import { byPath, keepSeedAttributes, readReceipts, receiptsFile, seedsCommand, seedStore, sha256, storeSeed, writeReceipts } from "./store.ts";
 
 /** The guidance `seeds diff` prints after both diffs, where the owner's agent decides. */
 export const guidance = ["Keep owner deletions deleted, including package rewrites of deleted rules or sections.", "If nothing else applies, leave the file unchanged and settle."];
 
 /** Every receipt in the office at `dir`, classified against the declarations. Reads only. */
-function seededPaths(dir: string, desired: DesiredSeeds): SeededPath[] {
-  return byPath(readReceipts(dir)).map(([file, receipt]) => inspectSeed(dir, file, receipt, desired.get(file)));
-}
+const seededPaths = Effect.fnUntraced(function* (dir: string, desired: DesiredSeeds) {
+  const receipts = yield* readReceipts(dir);
 
-/** Seeded path `path`, classified from the receipts as they are now, or an Error saying why it can't be. */
-function seededPath(dir: string, desired: DesiredSeeds, path: string): SeededPath {
-  const receipt = readReceipts(dir).get(path);
+  return yield* Effect.forEach(byPath(receipts), ([file, receipt]) => inspectSeed(dir, file, receipt, desired.get(file)));
+});
 
-  if (receipt === undefined) throw new Error(`no package seeded ${path}: ${receiptsFile} has no receipt for it (give the path relative to the office's folder)`);
+/** Seeded path `path`, classified from the receipts as they are now; fails saying why it can't be. */
+const seededPath = Effect.fnUntraced(function* (dir: string, desired: DesiredSeeds, path: string) {
+  const receipt = (yield* readReceipts(dir)).get(path);
 
-  return inspectSeed(dir, path, receipt, desired.get(path));
-}
+  if (receipt === undefined) return yield* new PackageError({ message: `no package seeded ${path}: ${receiptsFile} has no receipt for it (give the path relative to the office's folder)` });
+
+  return yield* inspectSeed(dir, path, receipt, desired.get(path));
+});
+
+const text = (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>) => Stream.mkString(Stream.decodeText(stream));
 
 /** `git diff --no-index` of two files, run in the office's folder; `/dev/null` stands for a missing one. */
-function gitDiff(dir: string, from: string, to: string): string {
+const gitDiff = Effect.fnUntraced(function* (dir: string, from: string, to: string) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const name = (path: string) => (path === "/dev/null" ? path : relative(dir, path));
   const args = ["-c", "core.quotePath=false", "diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--", name(from), name(to)];
-  const result = spawnSync("git", args, { cwd: dir, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  const stderr = (result.stderr ?? "").trim();
+  const failed = (reason: string) => new PackageError({ message: `git diff --no-index failed: ${reason}` });
+
+  const [stdout, stderr, status] = yield* Effect.scoped(Effect.gen(function* () {
+    const git = yield* spawner.spawn(ChildProcess.make("git", args, { cwd: dir }));
+
+    return yield* Effect.all([text(git.stdout), text(git.stderr), git.exitCode], { concurrency: "unbounded" });
+  })).pipe(Effect.mapError(error => failed(error.message)));
 
   // Status 1 means the files differ, not a failure, unless git also complained.
-  if (result.error !== undefined || stderr !== "" || (result.status !== 0 && result.status !== 1)) throw new Error(`git diff --no-index failed: ${stderr || result.error?.message || `status ${result.status}`}`);
+  if (stderr.trim() !== "" || (status !== 0 && status !== 1)) return yield* failed(stderr.trim() || `status ${status}`);
 
-  if (result.status === 0) return "(no differences)";
+  if (status === 0) return "(no differences)";
 
-  return result.stdout.trimEnd();
-}
+  return stdout.trimEnd();
+});
 
 /** Where the office's file is for a diff: its path, `/dev/null` when deleted, or undefined when office won't read it. */
 function officeSide(dir: string, item: SeededPath): string | undefined {
@@ -54,50 +63,48 @@ function officeSide(dir: string, item: SeededPath): string | undefined {
  * Runs `use` with a file holding the package's seed: its file in the package, or, for a text seed,
  * a temporary file outside the office, removed afterwards.
  */
-function withSeedFile<T>(item: SeededPath, use: (path: string) => T): T {
+function withSeedFile<A, E, R>(item: SeededPath, use: (path: string) => Effect.Effect<A, E, R>): Effect.Effect<A, E | PlatformError.PlatformError, R | FileSystem.FileSystem> {
   if (item.seed?.origin !== undefined) return use(item.seed.origin);
-  const folder = mkdtempSync(join(tmpdir(), "office-seed-"));
 
-  try {
-    const path = join(folder, basename(item.file));
+  return Effect.scoped(Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = join(yield* fs.makeTempDirectoryScoped({ prefix: "office-seed-" }), basename(item.file));
 
-    writeFileSync(path, item.seed?.bytes ?? Buffer.alloc(0));
+    yield* fs.writeFile(path, item.seed?.bytes ?? new Uint8Array());
 
-    return use(path);
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-  }
+    return yield* use(path);
+  }));
 }
 
-const failedFor = (path: SeededPath, reason: string) => new Error(`${path.file}: ${reason}`);
+const failedFor = (path: SeededPath, reason: string) => new PackageError({ message: `${path.file}: ${reason}` });
 
 /**
  * `office seeds diff [path]`'s output. Without a path, the pending paths with their packages; with
  * one, for a pending path, what the package changed and what the owner changed, the guidance and
  * the settle command; for a file that was already there, a plain comparison for manual review.
- * Writes nothing in the office. Throws for a path without a receipt, a dropped seed or a missing
+ * Writes nothing in the office. Fails for a path without a receipt, a dropped seed or a missing
  * stored seed.
  */
-export function seedsDiff(dir: string, declarations: readonly Entry<Seed>[], path?: string): string {
-  const desired = resolveSeeds(dir, declarations);
+export const seedsDiff = Effect.fn("seeds.seedsDiff")(function* (dir: string, declarations: readonly Entry<Seed>[], path?: string) {
+  const desired = yield* resolveSeeds(dir, declarations);
 
   if (path === undefined) {
-    const pending = seededPaths(dir, desired).filter(item => item.state === "pending");
+    const pending = (yield* seededPaths(dir, desired)).filter(item => item.state === "pending");
 
     if (pending.length === 0) return "No seeds are pending.";
 
     return ["Pending seeds (the package changed its seed, and the file differs from the seed office laid down):", ...pending.map(item => `  ${item.file} (package ${item.receipt.package})`), "", "Show one with office seeds diff <path>."].join("\n");
   }
 
-  const item = seededPath(dir, desired, path);
+  const item = yield* seededPath(dir, desired, path);
   const name = item.receipt.package;
   const settle = ["When you have dealt with it:", `  ${seedsCommand("settle", path)}`];
 
   switch (item.state) {
     case "dropped":
-      throw failedFor(item, `package ${name} no longer seeds it (office sync drops its receipt and leaves the file)`);
+      return yield* failedFor(item, `package ${name} no longer seeds it (office sync drops its receipt and leaves the file)`);
     case "blocked":
-      throw failedFor(item, `package ${name} changed its seed, but ${blockedReason(dir, item.receipt)}`);
+      return yield* failedFor(item, `package ${name} changed its seed, but ${yield* blockedReason(dir, item.receipt)}`);
     case "current":
       return `${path} is current: package ${name}'s seed is the one office laid down.`;
     case "replace":
@@ -112,7 +119,7 @@ export function seedsDiff(dir: string, declarations: readonly Entry<Seed>[], pat
         "This comparison cannot tell a package addition from an owner deletion; it needs manual review.",
         "",
         `Your file → package ${name}'s seed now:`,
-        mine === undefined ? `  ${path} isn't a file office reads.` : withSeedFile(item, seed => gitDiff(dir, mine, seed)),
+        mine === undefined ? `  ${path} isn't a file office reads.` : yield* withSeedFile(item, seed => gitDiff(dir, mine, seed)),
         "",
         ...settle,
       ].join("\n");
@@ -120,16 +127,16 @@ export function seedsDiff(dir: string, declarations: readonly Entry<Seed>[], pat
 
     case "pending": {
       // Only a receipt with a hash is ever pending (classifySeed).
-      if (!("sha256" in item.receipt)) throw failedFor(item, "its receipt has no seed to compare with");
+      if (!("sha256" in item.receipt)) return yield* failedFor(item, "its receipt has no seed to compare with");
       const stored = join(dir, seedStore, item.receipt.sha256);
       const mine = officeSide(dir, item);
 
       return [
         `What package ${name} changed (the seed office laid down → package ${name}'s seed now):`,
-        withSeedFile(item, seed => gitDiff(dir, stored, seed)),
+        yield* withSeedFile(item, seed => gitDiff(dir, stored, seed)),
         "",
         "What you changed (the seed office laid down → your file):",
-        mine === undefined ? `  ${path} isn't a file office reads.` : gitDiff(dir, stored, mine),
+        mine === undefined ? `  ${path} isn't a file office reads.` : yield* gitDiff(dir, stored, mine),
         "",
         ...guidance,
         "",
@@ -137,64 +144,63 @@ export function seedsDiff(dir: string, declarations: readonly Entry<Seed>[], pat
       ].join("\n");
     }
   }
-}
+});
 
 /**
  * `office seeds settle <path>`: stores the package's current seed, ensures the store's
  * `.gitattributes`, then records its SHA-256 in the path's receipt, without touching the office's
  * file. Settling an unchanged file declines sync's replacement. A path already current is left as
- * it is. Throws, changing no receipt, for a path without a receipt, a dropped seed or a missing
- * stored seed. Returns what it did.
+ * it is. Fails, changing no receipt, for a path without a receipt, a dropped seed or a missing
+ * stored seed. Succeeds with what it did.
  */
-export function settleSeed(dir: string, declarations: readonly Entry<Seed>[], path: string): string {
-  const item = seededPath(dir, resolveSeeds(dir, declarations), path);
+export const settleSeed = Effect.fn("seeds.settleSeed")(function* (dir: string, declarations: readonly Entry<Seed>[], path: string) {
+  const item = yield* seededPath(dir, yield* resolveSeeds(dir, declarations), path);
   const name = item.receipt.package;
 
-  if (item.state === "dropped" || item.seed === undefined) throw failedFor(item, `package ${name} no longer has a seed for it, so there is nothing to settle (office sync drops its receipt and leaves the file)`);
+  if (item.state === "dropped" || item.seed === undefined) return yield* failedFor(item, `package ${name} no longer has a seed for it, so there is nothing to settle (office sync drops its receipt and leaves the file)`);
 
-  if (item.state === "blocked") throw failedFor(item, `not settled: ${blockedReason(dir, item.receipt)}`);
+  if (item.state === "blocked") return yield* failedFor(item, `not settled: ${yield* blockedReason(dir, item.receipt)}`);
 
   if (item.state === "current") return `${path} is current: package ${name}'s seed is the one its receipt names; nothing to settle.`;
-  const hash = sha256(item.seed.bytes);
+  const { bytes } = item.seed;
+  const hash = sha256(bytes);
 
-  try {
-    storeSeed(dir, hash, item.seed.bytes);
+  yield* Effect.gen(function* () {
+    yield* storeSeed(dir, hash, bytes);
     // The first seed an office stores, as when settling a file that was already there, needs the store's guard.
-    keepSeedAttributes(dir);
-  } catch (error) {
-    throw failedFor(item, `not settled: ${message(error)}`);
-  }
+    yield* keepSeedAttributes(dir);
+  }).pipe(Effect.mapError(error => failedFor(item, `not settled: ${error.message}`)));
 
   // Read again just before writing, so a receipt another run changed meanwhile is kept.
-  const receipts = readReceipts(dir);
+  const receipts = yield* readReceipts(dir);
 
   receipts.set(path, { package: name, sha256: hash });
-  writeReceipts(dir, receipts);
+  yield* writeReceipts(dir, receipts);
   const recorded = `settled ${path}: recorded package ${name}'s seed ${hash.slice(0, 12)}, stored as ${seedStore}/${hash}`;
   const commit = `Commit ${seedStore}/.`;
 
   if (item.state === "replace") return `${recorded}, declining the automatic replacement: the file stays as it is, and office sync won't replace it with this seed. ${commit}`;
 
   return `${recorded}; the file is unchanged. ${commit}`;
-}
+});
 
 /** A seeds command's words, without the `--` a printed command puts before a path that starts with a dash (`seedsCommand`). */
 const pathWords = (args: readonly string[]) => (args[0] === "--" ? args.slice(1) : args);
 
 /** `office seeds diff [<path>]`. */
-export function diffCommand({ office, entries, args }: CommandInputs): void {
+export const diffCommand = Effect.fn("seeds.diff")(function* ({ office, entries, args }: CommandInputs) {
   const words = pathWords(args);
 
-  if (words.length > 1) throw new Error(`usage: office seeds diff [<path>]: one path at most, not ${words.length}`);
+  if (words.length > 1) return yield* new PackageError({ message: `usage: office seeds diff [<path>]: one path at most, not ${words.length}` });
 
-  console.log(seedsDiff(office.dir, entries(seeds), words[0]));
-}
+  yield* Console.log(yield* seedsDiff(office.dir, entries(seeds), words[0]));
+});
 
 /** `office seeds settle <path>`. */
-export function settleCommand({ office, entries, args }: CommandInputs): void {
+export const settleCommand = Effect.fn("seeds.settle")(function* ({ office, entries, args }: CommandInputs) {
   const words = pathWords(args);
 
-  if (words.length !== 1) throw new Error(`usage: office seeds settle <path>: exactly one path, not ${words.length}`);
+  if (words.length !== 1) return yield* new PackageError({ message: `usage: office seeds settle <path>: exactly one path, not ${words.length}` });
 
-  console.log(settleSeed(office.dir, entries(seeds), words[0]));
-}
+  yield* Console.log(yield* settleSeed(office.dir, entries(seeds), words[0]));
+});

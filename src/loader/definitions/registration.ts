@@ -1,4 +1,3 @@
-import * as v from "valibot";
 import type { EntrySchema, RegistryDefinition, SettingValue } from "../../../sdk/index.ts";
 import type { RegistryDefinition as LegacyDefinition, RegistryEntry } from "../../../sdk/legacy.ts";
 import { effectRegistry } from "../../../sdk/mark.ts";
@@ -72,7 +71,7 @@ async function registerPackage({ name, manifest, settings, integrations, selecte
   const additions: Registered["additions"] = [];
 
   function isSelected(provider: string, method: "selected" | "require"): boolean {
-    if (!v.is(v.string(), provider) || provider.startsWith("@")) throw new Error(`providers.${method}: name a package as office.yaml does, such as executor, not ${JSON.stringify(provider)}`);
+    if (typeof provider !== "string" || provider.startsWith("@")) throw new Error(`providers.${method}: name a package as office.yaml does, such as executor, not ${JSON.stringify(provider)}`);
 
     return selected.has(provider);
   }
