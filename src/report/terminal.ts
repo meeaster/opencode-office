@@ -4,8 +4,9 @@
 // frame never lands in the middle of another write.
 import { styleText } from "node:util";
 
-import { Config, Effect, type FileSystem, Fiber, Match, Option, type Path, type Scope, Semaphore, Terminal } from "effect";
+import { Effect, type FileSystem, Fiber, Match, Option, type Path, type Scope, Semaphore, Terminal } from "effect";
 
+import { term } from "../lib/env.ts";
 import { type Answer, elapsed, partFailure, type NextStep, type Part, type Question, type Reporter, type Stage } from "./reporter.ts";
 
 /** Lines of output the live log shows while it runs. */
@@ -229,8 +230,7 @@ type PromptServices = FileSystem.FileSystem | Path.Path | Terminal.Terminal;
 export const terminalReporter = Effect.fnUntraced(function* (command: string, rerun: string) {
   const terminal = yield* Terminal.Terminal;
   const services = yield* Effect.context<PromptServices>();
-  const term = yield* Config.option(Config.String("TERM")).pipe(Effect.orDie);
-  const screen = new Screen(terminal, yield* Semaphore.make(1), yield* Effect.scope, symbols(Option.getOrUndefined(term) !== "linux"));
+  const screen = new Screen(terminal, yield* Semaphore.make(1), yield* Effect.scope, symbols((yield* term) !== "linux"));
   const reporter = new TerminalReporter(screen, command, rerun, services);
 
   // A command that ends without ending its stage leaves no spinner running or cursor hidden.

@@ -24,7 +24,7 @@ import { copyVerbatim, prepareSources } from "./stage.ts";
  * untracked Git packages to other commits (`commits`); either way office.lock's `packages:`
  * section is published with the package set.
  */
-export const publishPackages = Effect.fn("publication.publishPackages")(function* (office: Office, exclude: boolean, update?: { yaml: (text: string) => string; apply: boolean; names: string[]; commits?: ReadonlyMap<string, string> }) {
+export const publishPackages = Effect.fn("publication.publishPackages")(function* (office: Office, exclude: boolean, update?: { yaml: (text: string) => Result.Result<string, string>; apply: boolean; names: string[]; commits?: ReadonlyMap<string, string> }) {
   const fs = yield* FileSystem.FileSystem;
   const lines: Change[] = [];
   const selection = yield* resolvePackages(office);
@@ -44,8 +44,10 @@ export const publishPackages = Effect.fn("publication.publishPackages")(function
     yield* fs.makeDirectory(join(previous, "tmp"), { recursive: true });
     const folder = yield* fs.makeTempDirectoryScoped({ directory: join(previous, "tmp"), prefix: "package-stage-" });
     const transaction = { dir: office.dir, folder, original, lock, installed: yield* installedSelection(office.dir) };
-    const yaml = update ? update.yaml(transaction.original) : transaction.original;
-    const config = decode(OfficeConfig, parse(yaml, { stringKeys: true }));
+    const yaml = update ? update.yaml(transaction.original) : Result.succeed(transaction.original);
+
+    if (Result.isFailure(yaml)) return yield* new OfficeError({ message: yaml.failure });
+    const config = decode(OfficeConfig, parse(yaml.success, { stringKeys: true }));
 
     if (Result.isFailure(config)) return yield* new OfficeError({ message: config.failure[0] });
     const desired = yield* loadOffice(office.dir, config.success);
@@ -78,7 +80,7 @@ export const publishPackages = Effect.fn("publication.publishPackages")(function
     yield* writeSdk(delivery);
     yield* fs.writeFileString(join(folder, "unavailable.json"), JSON.stringify(rejected));
     yield* fs.writeFileString(join(folder, "selection.json"), selectionText(office));
-    const request: Admission = { office, transaction, yaml, packages: Object.fromEntries(packages), validate, rejected, exclude, tracked: !!update, apply: update?.apply ?? true };
+    const request: Admission = { transaction, yaml: yaml.success, packages: Object.fromEntries(packages), validate, rejected, exclude, tracked: !!update, apply: update?.apply ?? true };
     yield* fs.writeFileString(join(folder, "input"), JSON.stringify(request));
     const code = yield* runEvaluator(["--package-admission", folder]);
 

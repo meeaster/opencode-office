@@ -11,6 +11,7 @@ const errnoAt = (at: Pointer | bigint | null) => typeof at === "number" ? read.i
 
 // rename(2) silently replaces an empty directory. Linux renameat2(RENAME_NOREPLACE) and macOS
 // renamex_np(RENAME_EXCL) check and rename in one kernel step: they fail with EEXIST instead.
+// Undefined on another platform.
 function loadLibc() {
   if (process.platform === "linux") {
     const libc = dlopen("libc.so.6", {
@@ -40,7 +41,7 @@ function loadLibc() {
     };
   }
 
-  throw new RenameError({ code: "ENOSYS", message: `no-replace rename is unavailable on ${process.platform}` });
+  return undefined;
 }
 
 let libc: ReturnType<typeof loadLibc> | undefined;
@@ -53,8 +54,10 @@ let libc: ReturnType<typeof loadLibc> | undefined;
 export const renameNoReplace = Effect.fn("renameNoReplace")(function* (from: string, to: string) {
   const native = yield* Effect.try({
     try: () => libc ??= loadLibc(),
-    catch: error => error instanceof RenameError ? error : new RenameError({ code: "ENOSYS", message: `no-replace rename is unavailable: ${error instanceof Error ? error.message : String(error)}` }),
+    catch: error => new RenameError({ code: "ENOSYS", message: `no-replace rename is unavailable: ${error instanceof Error ? error.message : String(error)}` }),
   });
+
+  if (native === undefined) return yield* new RenameError({ code: "ENOSYS", message: `no-replace rename is unavailable on ${process.platform}` });
 
   // errno is read at once, before anything else can set it.
   const errno = native.rename(Buffer.from(`${from}\0`), Buffer.from(`${to}\0`)) === 0 ? undefined : native.errno();

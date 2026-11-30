@@ -129,12 +129,12 @@ export function withoutTools(text: string, keys: ReadonlySet<string>): string | 
  * tools carry (src/features/tools/), so mise's global config never selects a desired version. The
  * owner's file stays as it is.
  */
-export function ownerProjection(text: string, held: ReadonlySet<string>): string {
+export function ownerProjection(text: string, held: ReadonlySet<string>): Result.Result<string, string> {
   const kept = withoutTools(text, held);
 
-  if (kept === undefined) throw new Error(`${machineFile}'s entries for ${[...held].join(", ")} can't be taken out of what mise loads; write each as key = "version" under [tools]`);
+  if (kept === undefined) return Result.fail(`${machineFile}'s entries for ${[...held].join(", ")} can't be taken out of what mise loads; write each as key = "version" under [tools]`);
 
-  return [`# office: ${machineFile} as mise loads it, without the shared tools the office's packages require (${[...held].join(", ")}), which office installs from office.lock. Written by office sync from ${machineFile}; edit that file instead.`, kept].join("\n");
+  return Result.succeed([`# office: ${machineFile} as mise loads it, without the shared tools the office's packages require (${[...held].join(", ")}), which office installs from office.lock. Written by office sync from ${machineFile}; edit that file instead.`, kept].join("\n"));
 }
 
 /** The fragment that holds a package's mise setup. */

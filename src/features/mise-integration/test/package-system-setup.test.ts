@@ -5,7 +5,7 @@ import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { run } from "../../../../test/support/effect.ts";
-import { systemPlatformVariable } from "../system.ts";
+import { systemPlatformVariable } from "../../../lib/env.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
 import { readAppliedSettings } from "../../../../sdk/applied-settings.ts";
 import { demo, fragment, mode, notes, office, on, ready, recipe, systemOffice, write } from "./package-system.fixture.ts";

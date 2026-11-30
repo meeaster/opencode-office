@@ -1,7 +1,8 @@
 import { join, resolve } from "node:path";
-import { Config, Effect, FileSystem } from "effect";
+import { Effect, FileSystem } from "effect";
 
 import type { GatheredPackage } from "../../gather.ts";
+import { envFileVariable, machineDirVariable, machineEnvironment, sourcedEnvFile, zdotdir } from "../../lib/env.ts";
 import { sha256 } from "../../lib/hash.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
 import { type Office, OfficeError } from "../../office.ts";
@@ -10,7 +11,7 @@ import { projectionPath } from "../tools/applied.ts";
 import { systemVariables } from "../mise-integration/system.ts";
 import { dropFromPath, type Environment, hostWrappers, marker, releaseAgeVariables, shellQuote } from "../tools/sfw.ts";
 import type { PlanContext, WantedFile } from "./owned-files.ts";
-import { machineDirVariable, machineFolders } from "./paths.ts";
+import { machineFolders } from "./paths.ts";
 
 /** What a package adds to the environment file, with absolute folders. */
 export type PackageEnvironment = { name: string; path: string[]; variables: [string, string][] };
@@ -85,8 +86,6 @@ export const sourceLine = Effect.fn("machine.sourceLine")(function* () {
   return `[ -r ${shown} ] && . ${shown}`;
 });
 
-const variable = (name: string) => Config.String(name).pipe(Config.withDefault(""), Effect.orDie);
-
 /** The shell startup files office looks in, in the home folder (zsh's in $ZDOTDIR when set). */
 function startupFiles(folder: string, zdotdir: string): string[] {
   const zsh = zdotdir || folder;
@@ -115,11 +114,11 @@ function namesEnvFile(line: string, forms: readonly string[]): boolean {
 export const sourcedBy = Effect.fn("machine.sourcedBy")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const { envFile: file, home: folder } = yield* machineFolders;
-  const forms = [file, ...(file.startsWith(`${folder}/`) ? [`/${file.slice(folder.length + 1)}`] : []), ...((yield* variable(machineDirVariable)) ? [] : ["/office/env.sh"])];
+  const forms = [file, ...(file.startsWith(`${folder}/`) ? [`/${file.slice(folder.length + 1)}`] : []), ...((yield* machineEnvironment)[machineDirVariable] ? [] : ["/office/env.sh"])];
   const names = (line: string) => namesEnvFile(line, forms);
   const isFile = (path: string) => fs.stat(path).pipe(Effect.map(info => info.type === "File"), Effect.orElseSucceed(() => false));
 
-  for (const startup of startupFiles(folder, yield* variable("ZDOTDIR"))) {
+  for (const startup of startupFiles(folder, yield* zdotdir)) {
     if (!(yield* fs.exists(startup).pipe(Effect.orElseSucceed(() => false)))) continue;
 
     const lines = (yield* fs.readFileString(startup)).split("\n");
@@ -134,11 +133,8 @@ export const sourcedBy = Effect.fn("machine.sourcedBy")(function* () {
     }
   }
 
-  return (yield* variable("OFFICE_ENV_FILE")) === file ? "this shell's environment (OFFICE_ENV_FILE)" : undefined;
+  return (yield* sourcedEnvFile) === file ? "this shell's environment (OFFICE_ENV_FILE)" : undefined;
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
-
-/** The environment file's own path, which it exports, so `office check` and a shell can tell it was sourced. */
-const envFileVariable = "OFFICE_ENV_FILE";
 
 /**
  * The environment file: POSIX shell for sh, bash and zsh that puts `path` first on PATH in that

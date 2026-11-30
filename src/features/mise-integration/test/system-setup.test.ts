@@ -9,7 +9,7 @@ import { gatherPackages } from "../../../gather.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { releaseMachine } from "../../../commands/compose.ts";
 import { failureOf, run as runEffect } from "../../../../test/support/effect.ts";
-import { systemPlatformVariable } from "../system.ts";
+import { systemPlatformVariable } from "../../../lib/env.ts";
 import { offerRestart, systemStep, verifySystems } from "../system-setup.ts";
 import { Effect, type Layer } from "effect";
 import { type BootstrapResource, type Mise, MiseUnreadable } from "../../tools/mise/mise.ts";

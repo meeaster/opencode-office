@@ -41,7 +41,7 @@ export const unexpected = (what: string) => new PackageError({ message: `Executo
  */
 export const requestAs = <S extends Schema.Decoder<unknown>>(schema: S) =>
   (executor: ExecutorAccess, method: string, path: string, body?: Parameters<ExecutorAccess["request"]>[2]) =>
-    executor.request<unknown>(method, path, body).pipe(
+    executor.request(method, path, body).pipe(
       Effect.flatMap(answer => Schema.decodeUnknownEffect(schema)(answer, openDecodeOptions).pipe(Effect.mapError(() => unexpected(path)))),
     );
 

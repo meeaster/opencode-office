@@ -2,7 +2,7 @@ import { basename, dirname, join } from "node:path";
 import { Effect, FileSystem, type PlatformError, Result, Schema } from "effect";
 import { redactUrl } from "../../../sdk/redact-url.ts";
 import { sha256 } from "../../lib/hash.ts";
-import { decode, openDecodeOptions } from "../../parse.ts";
+import { decode, openDecodeOptions, parseJson } from "../../parse.ts";
 import { builtinFiles } from "../../tool.ts";
 
 /** Where a pulled-in package records where it came from and the hash of each of its files. */
@@ -63,15 +63,7 @@ function readJson<S extends Schema.ConstraintDecoder<unknown>>(path: string, sch
     const text = yield* FileSystem.FileSystem.use(fs => fs.readFile(path)).pipe(Effect.map(bytes => utf8.decode(bytes)), Effect.result);
 
     if (Result.isFailure(text)) return Result.fail([text.failure.message]);
-    let document;
-
-    try {
-      document = JSON.parse(text.success);
-    } catch (error) {
-      return Result.fail([error instanceof Error ? error.message : String(error)]);
-    }
-
-    return decode(schema, document, openDecodeOptions);
+    return Result.flatMap(Result.mapError(parseJson(text.success), (reason) => [reason]), (document) => decode(schema, document, openDecodeOptions));
   });
 }
 

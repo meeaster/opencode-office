@@ -13,7 +13,8 @@ import { machineFolders, type MachineFolders } from "../machine/paths.ts";
 import { claim, consentCommand, holdingRecord, type MachineFile, replaceReceipt } from "../machine/record.ts";
 import { Mise, type Program } from "./mise/mise.ts";
 import { platformAsset } from "./releases.ts";
-import { behindSfwVariable, hostLayout, hostWrappers, wrapperFiles } from "./sfw.ts";
+import { hostLayout, hostWrappers, wrapperFiles } from "./sfw.ts";
+import { behindSfw, behindSfwVariable, path as pathVariable } from "../../lib/env.ts";
 import { downloadFile } from "./download.ts";
 import { runCommand } from "./process.ts";
 
@@ -70,11 +71,11 @@ export const miseInstallCommand = Effect.fn("firewall.miseInstallCommand")(funct
   if (state === "missing") return direct;
 
   if (state !== "present") return yield* new OfficeError({ message: `Socket Firewall at ${sfw} changed since office installed it; restore it before running mise installs` });
-  const env = yield* Effect.sync(() => ({ PATH: process.env.PATH, behind: process.env[behindSfwVariable] }));
+  const path = yield* pathVariable;
   const behind = { [behindSfwVariable]: "1" };
-  const screened = env.PATH === undefined ? behind : { ...behind, PATH: env.PATH.split(":").filter(dir => dir !== hostWrappers(folders)).join(":") };
+  const screened = path === "" ? behind : { ...behind, PATH: path.split(":").filter(dir => dir !== hostWrappers(folders)).join(":") };
 
-  return { argv: env.behind === "1" ? [mise] : [sfw, mise], env: screened } satisfies Program;
+  return { argv: (yield* behindSfw) ? [mise] : [sfw, mise], env: screened } satisfies Program;
 });
 
 /** Whether a wanted file is sfw, which `office up` installs rather than sync. */

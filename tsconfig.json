@@ -49,11 +49,12 @@
         "unstableApiUsage": "off",
         "globalErrorInEffectCatch": "off",
         "globalErrorInEffectFailure": "off",
-        "unknownInEffectCatch": "off"
+        "unknownInEffectCatch": "off",
+        "tryCatchInEffectGen": "error"
       }
     }]
   },
-  "include": ["src", "test", "packages", "sdk", "bin/office", "bin/trace-tree", "bin/trace-tree.ts", "bin/vendor-artifact-share.ts"],
+  "include": ["src", "test", "packages", "sdk", "bin/office", "bin/scratch-office-mise.ts", "bin/trace-tree", "bin/trace-tree.ts", "bin/vendor-artifact-share.ts"],
   // Executor app sources a package ships: `office apps deploy` type-checks them against the `apps`
   // version Executor serves.
   "exclude": ["packages/*/executor-app"]

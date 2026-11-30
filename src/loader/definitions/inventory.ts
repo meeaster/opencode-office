@@ -143,9 +143,9 @@ const resolveSettings = Effect.fnUntraced(function* (resolved: ResolvedPackage, 
   if (errors.length) return Result.fail(errors);
 
   if (yield* (yield* FileSystem.FileSystem).exists(join(dir, packageComposeFile))) {
-    const reaches = Result.try(() => settingsEnv({ name: entry.name, namespace: manifest.namespace, dir, settings }));
+    const reaches = settingsEnv({ name: entry.name, namespace: manifest.namespace, dir, settings });
 
-    if (Result.isFailure(reaches)) return Result.fail([reaches.failure instanceof Error ? reaches.failure.message : String(reaches.failure)]);
+    if (Result.isFailure(reaches)) return Result.fail([reaches.failure]);
   }
 
   return Result.succeed(settings);

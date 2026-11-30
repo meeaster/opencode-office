@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Result } from "effect";
 
 import { git } from "../../../support/git.ts";
 import { changeText, isFailure } from "../../../../src/lib/change.ts";
@@ -157,7 +158,7 @@ test("a rejected candidate holds back a consumer whose published copy depended o
 
   const previous = active();
   const locked = await lockEntries();
-  const update = async (revision: string) => run(publishPackages(await readOffice(dir), false, { yaml: text => text, apply: false, names, commits: new Map(names.map(name => [name, revision])) }));
+  const update = async (revision: string) => run(publishPackages(await readOffice(dir), false, { yaml: Result.succeed, apply: false, names, commits: new Map(names.map(name => [name, revision])) }));
 
   writePackage(join(repo, "consumer/office.ts"), definitionText("{}"));
   writePackage(join(repo, "provider/office.ts"), definitionText('{ setup: () => Effect.fail(new PackageError({ message: "rejected provider" })) }'));
@@ -196,7 +197,7 @@ test("a selected optional provider couples an update even if the provider has no
   const peer = { name: "peer", repo, path: "peer", ref: "main" };
 
   select(consumer, provider);
-  const rejected = await run(publishPackages(await readOffice(dir), false, { yaml: text => text, apply: false, names: ["consumer", "provider"] }));
+  const rejected = await run(publishPackages(await readOffice(dir), false, { yaml: Result.succeed, apply: false, names: ["consumer", "provider"] }));
 
   expect(rejected.published).toBe(false);
   expect(rejected.rejected?.sort()).toEqual(["consumer", "provider"]);
@@ -205,7 +206,7 @@ test("a selected optional provider couples an update even if the provider has no
   select(consumer, peer);
   writeFileSync(join(repo, "consumer/office.ts"), definitionText('{ setup: () => Effect.fail(new PackageError({ message: "rejected consumer" })) }'));
   commit(repo);
-  const independent = await run(publishPackages(await readOffice(dir), false, { yaml: text => text, apply: false, names: ["consumer", "peer"] }));
+  const independent = await run(publishPackages(await readOffice(dir), false, { yaml: Result.succeed, apply: false, names: ["consumer", "peer"] }));
 
   expect(independent.published).toBe(false);
   expect(independent.lines.map(changeText).join("\n")).toContain("rejected consumer");

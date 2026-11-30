@@ -1,7 +1,8 @@
 import { constants } from "node:os";
-import { Config, Effect, Option } from "effect";
+import { Effect } from "effect";
 import { ChildProcess, type ChildProcessSpawner } from "effect/process";
 import { resultDescriptor } from "../command-stdout.ts";
+import { bunOptions } from "../lib/env.ts";
 import { OfficeError } from "../office.ts";
 import { toolPath } from "../tool.ts";
 
@@ -18,7 +19,7 @@ const callerOptions = "OFFICE_CALLER_BUN_OPTIONS";
  */
 const evaluatorEnv = Effect.gen(function* () {
   if (!Bun.isStandaloneExecutable) return undefined;
-  const caller = Option.getOrUndefined(yield* Config.option(Config.String("BUN_OPTIONS")).pipe(Effect.orDie));
+  const caller = yield* bunOptions;
 
   return { BUN_OPTIONS: [caller, "--preserve-symlinks"].filter(Boolean).join(" "), [callerOptions]: caller ?? "" };
 });

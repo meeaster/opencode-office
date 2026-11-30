@@ -25,12 +25,13 @@
 // setup's last act.
 import { join } from "node:path";
 
-import { Config, Effect, FileSystem, Option, type PlatformError, Result } from "effect";
+import { Effect, FileSystem, Option, type PlatformError, Result } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 
 import type { StaleServer } from "../opencode/host-server.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";
+import { passedOn } from "../../lib/env.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { systemApplies } from "./system.ts";
 import { destinationProblems } from "./projection.ts";
@@ -206,13 +207,7 @@ export const verifySystems = Effect.fn("mise.verifySystems")(function* (office: 
   const lines: string[] = [];
   let ok = true;
   const { home: folder, envFile } = yield* machineFolders;
-  const keep: string[] = [];
-
-  for (const name of ["USER", "LOGNAME", "LANG"]) {
-    const value = yield* Config.option(Config.String(name)).pipe(Effect.orDie);
-
-    if (Option.isSome(value)) keep.push(`${name}=${value.value}`);
-  }
+  const keep = Object.entries(yield* passedOn(["USER", "LOGNAME", "LANG"])).map(([name, value]) => `${name}=${value}`);
 
   for (const item of yield* applying(office, installed)) {
     const system = item.system;

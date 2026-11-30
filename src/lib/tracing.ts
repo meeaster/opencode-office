@@ -1,6 +1,6 @@
 // The tracer OFFICE_TRACE installs for one process; `trace.ts` loads this module only when it is set.
 import { openSync, writeSync } from "node:fs";
-import { Cause, Clock, Config, Effect, Exit, Layer, Option, Tracer } from "effect";
+import { Cause, Clock, Effect, Exit, Layer, Option, Tracer } from "effect";
 import * as OtlpExporter from "effect/observability/OtlpExporter";
 import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 import * as OtlpTracer from "effect/observability/OtlpTracer";
@@ -8,7 +8,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { redactUrl } from "../../sdk/redact-url.ts";
 import { OfficeError } from "../office.ts";
 import { build } from "../tool.ts";
-import { ActiveTrace, freshEnv, parentVariable, runAttributes, signalDeath, type TraceTarget } from "./trace.ts";
+import { traceParent, traceParentVariable } from "./env.ts";
+import { ActiveTrace, runAttributes, signalDeath, type TraceTarget } from "./trace.ts";
 
 /** Which of a command's processes this is: the one the user started, or a worker it started. */
 export function processRole(argv: readonly string[]): "first" | "reader" | "admission" | "access" {
@@ -118,7 +119,7 @@ export function underSpan(command: ChildProcess.Command, span: Tracer.Span): Chi
 
   if (env !== undefined && extendEnv !== true) return command;
 
-  return ChildProcess.make(command.command, command.args, { ...command.options, env: { ...env, [parentVariable]: `00-${span.traceId}-${span.spanId}-01` }, extendEnv: true });
+  return ChildProcess.make(command.command, command.args, { ...command.options, env: { ...env, [traceParentVariable]: `00-${span.traceId}-${span.spanId}-01` }, extendEnv: true });
 }
 
 /** `command` run by `spawn`, a span from its start to its exit under the span that started it. */
@@ -151,7 +152,7 @@ export const withTracing = <A, E, R>(target: TraceTarget, program: Effect.Effect
   const pid = globalThis.process.pid;
   const role = processRole(argv);
   const clock = yield* Clock.Clock;
-  const parent = parentSpan(Option.getOrUndefined(yield* freshEnv(Config.option(Config.String(parentVariable)))));
+  const parent = parentSpan(yield* traceParent);
   // When the process started, so a reader can tell its startup from the work the span covers.
   const attributes = { "office.role": role, "office.pid": pid, "office.command": processCommand(argv), "office.processStartMs": Math.round(performance.timeOrigin * 1000) / 1000 };
 

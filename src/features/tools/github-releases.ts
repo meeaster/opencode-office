@@ -1,16 +1,14 @@
 // What office asks of GitHub's release API and of Executor's image registry, without a login: a
 // repository's releases, one release by its tag, and an image tag's digest. The live layer reads
 // OFFICE_GITHUB_API_URL once and captures the HTTP client, so the methods need nothing.
-import { Config, Context, Effect, type FileSystem, Layer } from "effect";
+import { Context, Effect, type FileSystem, Layer } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
 
+import { githubApi } from "../../lib/env.ts";
 import type { OfficeError } from "../../office.ts";
 import type { Release } from "./github-api.ts";
 
 export type { Release } from "./github-api.ts";
-
-/** GitHub's API, or the server that answers it in its place that OFFICE_GITHUB_API_URL names, such as a mirror; empty means GitHub's. */
-const githubApi = Config.String("OFFICE_GITHUB_API_URL").pipe(Config.withDefault(""), Config.map((url) => (url || "https://api.github.com").replace(/\/+$/, "")));
 
 export class GitHubReleases extends Context.Service<GitHubReleases, {
   /** `repo`'s newest releases, `pages` pages of a hundred; with `cache`, a folder that keeps each page and revalidates it by its ETag. */
@@ -24,7 +22,7 @@ export class GitHubReleases extends Context.Service<GitHubReleases, {
     const services = yield* Effect.context<HttpClient.HttpClient | FileSystem.FileSystem>();
     // Every command builds this layer: the address is read and the HTTP code loaded on the first request, so a command that asks GitHub nothing pays for neither.
     const live = yield* Effect.cached(Effect.gen(function* () {
-      const api = yield* githubApi.pipe(Effect.orDie);
+      const api = yield* githubApi;
       const module = yield* Effect.promise(() => import("./github-api.ts"));
 
       return module.make(api, services);

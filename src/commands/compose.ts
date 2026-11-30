@@ -6,7 +6,7 @@
 // `office up` runs the versions it last applied (the state folder's applied.json) and says what
 // office.yaml has moved to since; `office up --upgrade` applies those, after backing up what the
 // upgrade migrates. Neither ever runs an older Executor than the office has run.
-import { Cause, Clock, Config, Console, Effect, Exit, FileSystem, Option, type PlatformError, Redacted, Schedule, Stream } from "effect";
+import { Cause, Clock, Console, Effect, Exit, FileSystem, Option, type PlatformError, Redacted, Schedule, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
 import * as HttpClient from "effect/http/HttpClient";
 import { ChildProcess } from "effect/process";
@@ -40,7 +40,7 @@ import { precheckTools, reconcileTools } from "../features/tools/host.ts";
 import { Mise, MiseFailed } from "../features/tools/mise/mise.ts";
 import type { ToolOutcome } from "../features/tools/selection.ts";
 import { runToolPostinstalls } from "../features/tools/postinstall.ts";
-import { executorPort } from "../lib/ports.ts";
+import { buildxNoDefaultAttestations, executorPort } from "../lib/env.ts";
 import { runReader } from "../loader/installed/reader.ts";
 import { commandOffice, exitStatus, inReader, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
@@ -68,7 +68,7 @@ const environment = Effect.fnUntraced(function* (office: Office, pins: Lock) {
   return {
     ...yield* serviceSettings(office),
     // Default provenance changes cached builds' image IDs, making Compose recreate unchanged services.
-    BUILDX_NO_DEFAULT_ATTESTATIONS: yield* Config.String("BUILDX_NO_DEFAULT_ATTESTATIONS").pipe(Config.withDefault("1"), Effect.orDie),
+    BUILDX_NO_DEFAULT_ATTESTATIONS: yield* buildxNoDefaultAttestations,
     // The caller's own profiles don't apply to the office's project.
     COMPOSE_PROFILES: "",
     OFFICE_NAME: office.name,

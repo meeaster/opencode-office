@@ -181,27 +181,27 @@ function nextLine(text: string, at: number): number {
  * (`{ version: 2.3.2, minimum_release_age: 0d }`), in the quotes it had; a mapping without one gets
  * `version` first; a runtime the block doesn't list is added after its last entry, in the short form.
  */
-function versionEdit(document: Document, text: string, tool: PinnedTool, version: string): Edit {
+function versionEdit(document: Document, text: string, tool: PinnedTool, version: string): Result.Result<Edit, string> {
   const entry = document.getIn(["tools", tool], true);
   const scalar = isMap(entry) ? entry.get("version", true) : entry;
 
   if (isScalar(scalar) && scalar.range !== undefined && scalar.range !== null) {
     const quote = text[scalar.range[0]];
 
-    return { start: scalar.range[0], end: scalar.range[1], value: quote === "'" || quote === '"' ? `${quote}${version}${quote}` : version };
+    return Result.succeed({ start: scalar.range[0], end: scalar.range[1], value: quote === "'" || quote === '"' ? `${quote}${version}${quote}` : version });
   }
 
   if (isMap(entry) && entry.range !== undefined && entry.range !== null) {
     if (entry.flow === true) {
       const open = text.indexOf("{", entry.range[0]) + 1;
 
-      return { start: open, end: open, value: ` version: ${version},` };
+      return Result.succeed({ start: open, end: open, value: ` version: ${version},` });
     }
 
     const first = entry.items[0]?.key;
     const start = isNode(first) ? first.range?.[0] : undefined;
 
-    if (start !== undefined) return { start, end: start, value: `version: ${version}\n${" ".repeat(columnOf(text, start))}` };
+    if (start !== undefined) return Result.succeed({ start, end: start, value: `version: ${version}\n${" ".repeat(columnOf(text, start))}` });
   }
 
   const map = document.get("tools", true);
@@ -216,22 +216,21 @@ function versionEdit(document: Document, text: string, tool: PinnedTool, version
       const at = nextLine(text, Math.max(end - 1, 0));
       const newline = at > 0 && text[at - 1] !== "\n" ? "\n" : "";
 
-      return { start: at, end: at, value: `${newline}${" ".repeat(indent)}${tool}: ${version}\n` };
+      return Result.succeed({ start: at, end: at, value: `${newline}${" ".repeat(indent)}${tool}: ${version}\n` });
     }
   }
 
-  throw new OfficeError({ message: `set tools.${tool} to ${version} in office.yaml by hand` });
+  return Result.fail(`set tools.${tool} to ${version} in office.yaml by hand`);
 }
 
 /**
  * Rewrites only the text of each moved version under office.yaml's `tools`, so every comment,
  * quote and the layout stay as the user wrote them.
  */
-export function setVersions(text: string, moves: { tool: PinnedTool; to: string }[]): string {
+export function setVersions(text: string, moves: { tool: PinnedTool; to: string }[]): Result.Result<string, string> {
   const document = parseDocument(text, { keepSourceTokens: true });
-  const edits = moves.map((move) => versionEdit(document, text, move.tool, move.to));
 
-  return edits.sort((left, right) => right.start - left.start).reduce((result, edit) => `${result.slice(0, edit.start)}${edit.value}${result.slice(edit.end)}`, text);
+  return Result.map(Result.all(moves.map((move) => versionEdit(document, text, move.tool, move.to))), (edits) => [...edits].sort((left, right) => right.start - left.start).reduce((result, edit) => `${result.slice(0, edit.start)}${edit.value}${result.slice(edit.end)}`, text));
 }
 
 /** A failure the job reports as a line and goes on past: its message. */
@@ -296,7 +295,10 @@ export const upgradeVersions = Effect.fnUntraced(function* (office: Office, stag
     const text = yield* readText(path);
     const { mode } = yield* (yield* FileSystem.FileSystem).stat(path);
 
-    yield* atomicWrite(path, setVersions(text, moves), mode & 0o777);
+    const edited = setVersions(text, moves);
+
+    if (Result.isFailure(edited)) return yield* new OfficeError({ message: edited.failure });
+    yield* atomicWrite(path, edited.success, mode & 0o777);
     sections.runtime = next;
   }), { replacing: "runtime" }).pipe(
     Effect.mapError(failureText),

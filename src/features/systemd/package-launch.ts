@@ -1,7 +1,8 @@
 import { dirname, join, resolve } from "node:path";
 
-import { Config, Effect } from "effect";
+import { Effect } from "effect";
 
+import { codexHome } from "../../lib/env.ts";
 import type { Office } from "../../office.ts";
 import { officeCommand } from "../../tool.ts";
 import { machineFolders } from "../machine/paths.ts";
@@ -21,7 +22,7 @@ export const launchProfile = Effect.fn("packageLaunch.launchProfile")(function* 
   const machine = folders.machineDir;
 
   const defaultCodex = join(folders.home, ".codex");
-  const codex = resolve((yield* Config.String("CODEX_HOME").pipe(Config.withDefault(""), Effect.orDie)) || defaultCodex);
+  const codex = resolve((yield* codexHome) || defaultCodex);
 
   const environment = [
     ...profile,

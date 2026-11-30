@@ -6,6 +6,8 @@
 // before they take a new release, whether or not the firewall is on.
 import { join } from "node:path";
 
+import { behindSfwVariable } from "../../lib/env.ts";
+
 import type { MachineFolders } from "../machine/paths.ts";
 
 /** The package managers whose commands go through sfw, by the names their wrappers have on PATH. */
@@ -45,13 +47,6 @@ export function releaseAgeVariables(age: string): [string, string][] {
     ["MISE_MINIMUM_RELEASE_AGE", age],
   ];
 }
-
-/**
- * Set by a wrapper for the command it runs behind sfw: a wrapper that finds it set runs the real
- * command directly, so a nested call never starts a second sfw even where a shell put the
- * wrappers' folder back on PATH (a script that sources the environment file again).
- */
-export const behindSfwVariable = "OFFICE_BEHIND_SFW";
 
 /** Where the sfw binary, its wrappers' script and their folder are, and the real mise the mise wrapper runs. */
 export type SfwLayout = { root: string; sfw: string; script: string; bin: string; mise: string };

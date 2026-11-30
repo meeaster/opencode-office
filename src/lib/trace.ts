@@ -1,14 +1,11 @@
 // What the CLI's code needs of tracing whether or not OFFICE_TRACE is set (`traced.ts` reads it,
 // `tracing.ts` installs the tracer).
 import { basename } from "node:path";
-import { type Config, ConfigProvider, Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer } from "effect";
 import { type ChildProcess, ChildProcessSpawner } from "effect/process";
 import { redactUrl } from "../../sdk/redact-url.ts";
 
 export type TraceTarget = { readonly kind: "file"; readonly path: string } | { readonly kind: "otlp"; readonly url: string };
-
-/** The `traceparent` (W3C) a child `office` process makes its root span a child of. */
-export const parentVariable = "OFFICE_TRACEPARENT";
 
 type Spawn = ChildProcessSpawner.ChildProcessSpawner["Service"]["spawn"];
 
@@ -38,10 +35,3 @@ export const flushTrace = Effect.flatMap(ActiveTrace, active => active?.flush ??
 export function runAttributes(command: string, args: readonly unknown[]): Record<string, string> {
   return { "process.command": basename(command), "process.args": args.slice(0, 2).map(word => typeof word === "string" ? redactUrl(word) : "<redacted>").join(" ") };
 }
-
-/**
- * `config` read from the environment as it is now. The tracing variables are read before the
- * worker flags restore the caller's environment, so not through the default provider, which
- * copies the environment once, on first use.
- */
-export const freshEnv = <A>(config: Config.Config<A>) => Effect.suspend(() => config.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()), Effect.orDie));

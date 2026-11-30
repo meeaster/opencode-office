@@ -83,7 +83,7 @@ const definition = Package.define({
   fullSync: ({ verbose }) => Effect.succeed([{ item: "typed", run: output => Effect.sync(() => { output(String(verbose)); return { ok: true as const }; }) }]),
   check: ({ host, executor }) => Effect.gen(function* () {
     const timers = yield* host.timers.status();
-    const context = executor === undefined ? undefined : yield* executor.request<{ name: string }>("GET", "/api/context").pipe(Effect.catchTag("ExecutorRequestError", error => Effect.succeed({ name: String(error.status) })));
+    const context = executor === undefined ? undefined : yield* executor.request("GET", "/api/context").pipe(Effect.map(answer => ({ name: JSON.stringify(answer) })), Effect.catchTag("ExecutorRequestError", error => Effect.succeed({ name: String(error.status) })));
 
     return [{ level: "warning" as const, message: \`\${timers.length} \${context?.name}\` }];
   }),

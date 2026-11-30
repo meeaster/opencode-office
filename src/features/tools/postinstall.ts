@@ -6,8 +6,9 @@ import type { Requirement } from "../../../packages/tools/handles.ts";
 import { canonicalJson, readAppliedSettings } from "../../../sdk/applied-settings.ts";
 import type { GatheredPackage } from "../../gather.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
+import { path as pathVariable } from "../../lib/env.ts";
 import { type Office, OfficeError } from "../../office.ts";
-import { decode } from "../../parse.ts";
+import { decode, parseJson } from "../../parse.ts";
 import { progress, say, stream, warn } from "../../report/index.ts";
 import { projectionPath, toolsState } from "./applied.ts";
 import { sha256Hex } from "./download.ts";
@@ -42,7 +43,7 @@ const receiptAt = Effect.fnUntraced(function* (office: string, owner: string) {
   if (info !== undefined) {
     const unreadable = failure(`${path} can't be read as a postinstall receipt; move it aside and retry`);
     const text = yield* fs.readFileString(path).pipe(Effect.mapError(() => unreadable));
-    const saved = yield* attempt(() => decode(Receipt, JSON.parse(text))).pipe(Effect.mapError(() => unreadable));
+    const saved = Result.flatMap(parseJson(text), document => decode(Receipt, document));
 
     if (Result.isFailure(saved)) return yield* unreadable;
 
@@ -140,7 +141,7 @@ const runScript = Effect.fnUntraced(function* (office: Office, record: AppliedRe
     cwd: office.dir,
     env: {
       ...process.env,
-      PATH: [projectionPath(office), process.env.PATH].filter(Boolean).join(":"),
+      PATH: [projectionPath(office), yield* pathVariable].filter(Boolean).join(":"),
       OFFICE_TOOL: tool.path,
       OFFICE_ROOT: office.dir,
       OFFICE_PACKAGE_DATA: receipt.data,

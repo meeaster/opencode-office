@@ -17,9 +17,10 @@
 // run the node and pnpm the host's own toolchain resolves, by their folders.
 import { dirname } from "node:path";
 
-import { Config, Effect, Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 import type { Gathered, GatheredPackage } from "../../gather.ts";
+import { path as pathVariable } from "../../lib/env.ts";
 import { hostLayout, hostWrappers } from "./sfw.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";
@@ -48,7 +49,7 @@ export const runtimeFolders = Effect.fn("host.runtimeFolders")(function* (office
   const folders = yield* machineFolders;
   const service = yield* Mise;
   const skip = [folders.miseShims, hostWrappers(folders)];
-  const path = yield* Config.String("PATH").pipe(Config.withDefault(""), Effect.orDie);
+  const path = yield* pathVariable;
   const found = yield* Effect.forEach(runtimeCommands, command => service.resolve(mise, office.dir, command).pipe(Effect.map(resolved => resolved ?? onPath(path, skip, command))));
 
   return [...new Set(found.flatMap(file => file ?? []).map(file => dirname(file)))];

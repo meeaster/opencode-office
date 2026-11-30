@@ -6,11 +6,12 @@
 import { accessSync, constants } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 
-import { Cache, Config, type Context, Effect, FileSystem, Option, type PlatformError, Result, Schema } from "effect";
+import { Cache, type Context, Effect, FileSystem, Option, type PlatformError, Result, Schema } from "effect";
 import { ChildProcess } from "effect/process";
 
+import { path as pathVariable } from "../../../lib/env.ts";
 import { OfficeError } from "../../../office.ts";
-import { decode, openDecodeOptions } from "../../../parse.ts";
+import { decode, openDecodeOptions, parseJson } from "../../../parse.ts";
 import { stream } from "../../../report/index.ts";
 import { machineFolders } from "../../machine/paths.ts";
 import { managedMisePath } from "../tools-root.ts";
@@ -30,15 +31,10 @@ const succeeded = (ran: Ran) => ran.status === 0 ? Effect.succeed(ran) : Effect.
 
 /** What `text` decodes to as JSON of `schema`, or why it doesn't. */
 function readJson<S extends Schema.ConstraintDecoder<unknown>>(schema: S, text: string, stderr = ""): Result.Result<S["Type"], MiseUnreadable> {
-  let parsed: unknown;
+  const parsed = parseJson(text);
 
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    return Result.fail(new MiseUnreadable({ json: false, issues: [error instanceof Error ? error.message : String(error)], stderr }));
-  }
-
-  const read = decode(schema, parsed, openDecodeOptions);
+  if (Result.isFailure(parsed)) return Result.fail(new MiseUnreadable({ json: false, issues: [parsed.failure], stderr }));
+  const read = decode(schema, parsed.success, openDecodeOptions);
 
   return Result.isFailure(read) ? Result.fail(new MiseUnreadable({ json: true, issues: read.failure, stderr })) : Result.succeed(read.success);
 }
@@ -276,8 +272,7 @@ export const make = (services: Context.Context<MiseServices>): Effect.Effect<Mis
 
       if (yield* isExecutable(managed)) return managed;
       const skip = [resolve(hostWrappers(folders)), folders.miseShims];
-      const pathVariable = yield* Config.String("PATH").pipe(Config.withDefault(""), Effect.orDie);
-      const pathDirs = pathVariable.split(":").filter(entry => isAbsolute(entry)).map(entry => resolve(entry)).sort();
+      const pathDirs = (yield* pathVariable).split(":").filter(entry => isAbsolute(entry)).map(entry => resolve(entry)).sort();
       const dirs = new Set([join(folders.home, ".local/bin"), "/usr/local/bin", "/usr/bin", "/bin", ...pathDirs]);
       let script: string | undefined;
 

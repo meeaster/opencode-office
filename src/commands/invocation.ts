@@ -1,10 +1,10 @@
 // What the built-in commands' handlers share: the global flags, the office a command acts on, the
 // process it runs in (the first one or a reader), and how a command reports progress.
-import { Config, Context, Effect, Option } from "effect";
+import { Context, Effect, Option } from "effect";
 import { CliError, Flag, GlobalFlag } from "effect/cli";
-import { homedir } from "node:os";
 
 import type { Reader } from "../direct-commands.ts";
+import { home as homeFolder } from "../lib/env.ts";
 import { runReader } from "../loader/installed/reader.ts";
 import { currentOffice, findOffice, type Office, type OfficeError } from "../office.ts";
 import { reported, type Reporter } from "../report/index.ts";
@@ -86,7 +86,7 @@ function officeContext(office: Office, home: string): string {
 /** Runs `body` with a reporter (`reported`), which shows the office and its folder first. */
 export function withReporter<R>(command: Parameters<typeof reported>[0], office: Office, body: (reporter: Reporter) => Effect.Effect<void, OfficeError, R>, options: { verbose?: boolean }) {
   return Effect.gen(function* () {
-    const home = yield* Config.String("HOME").pipe(Config.withDefault(homedir()));
+    const home = yield* homeFolder;
 
     yield* reported(command, officeContext(office, home), body, options);
   });

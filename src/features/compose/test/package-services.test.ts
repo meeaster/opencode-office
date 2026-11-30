@@ -292,12 +292,12 @@ test("a schema's top-level text, numbers and booleans reach the compose file as 
 test("a variable's name is the namespace and setting in capitals; a single quote or a line feed can't reach the compose file", () => {
   const source = (settings: Record<string, string>) => ({ name: "demo", namespace: "my-ns", dir, settings });
 
-  expect(composeVariables(source({ "dash-name.v": "y" }))).toBe("MY_NS_DASH_NAME_V='y'\n");
+  expect(Result.getOrThrow(composeVariables(source({ "dash-name.v": "y" })))).toBe("MY_NS_DASH_NAME_V='y'\n");
 
   for (const value of ["can't", "two\nlines"]) {
-    expect(() => composeVariables(source({ title: value }))).toThrow("package demo: setting title holds a quote or a line break, which can't reach its compose file");
+    expect(composeVariables(source({ title: value }))).toEqual(Result.fail("package demo: setting title holds a quote or a line break, which can't reach its compose file"));
   }
 
   // Unchanged: the check is for what a single-quoted value can't hold.
-  expect(composeVariables(source({ title: 'say "hi"\r' }))).toBe(`MY_NS_TITLE='say "hi"\r'\n`);
+  expect(Result.getOrThrow(composeVariables(source({ title: 'say "hi"\r' })))).toBe(`MY_NS_TITLE='say "hi"\r'\n`);
 });

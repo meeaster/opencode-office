@@ -1,4 +1,6 @@
-import { Config, Effect } from "effect";
+import { Effect } from "effect";
+
+import { miseGlobalConfigFile } from "../../lib/env.ts";
 
 import { globalConfD, miseRemovalReason, prepareConfD, wantedMiseFiles } from "../mise-integration/machine-files.ts";
 import { isCurrentServerUnit, removeServerFile, serverRemovalReason } from "../opencode/server-units.ts";
@@ -38,7 +40,7 @@ export const machineReconciliation = Effect.map(Effect.all([UserSystemd, Mise]),
   }),
   afterPlacement: firstFirewallInstallNotice,
   initialReport: () => Effect.gen(function* () {
-    if (!(yield* Config.String("MISE_GLOBAL_CONFIG_FILE").pipe(Config.withDefault(""), Effect.orDie))) return [];
+    if (!(yield* miseGlobalConfigFile)) return [];
 
     return [{ ok: "warn", name: "machine", detail: "MISE_GLOBAL_CONFIG_FILE is set here, which makes mise ignore its global conf.d and so the office's linked tools; unset it" } satisfies MachineLine];
   }),

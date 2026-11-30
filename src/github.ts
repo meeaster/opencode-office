@@ -1,14 +1,14 @@
 // GitHub for an office, over HTTPS through gh: which declared sources are on a GitHub host and
 // whether they read without a login, and the host's gh login and git wiring. gh is one of the
 // office package's tools. One login, made on the host, serves cloning, agents and cron jobs.
-import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { Config, Effect, FileSystem, Result, Schema, Stream } from "effect";
+import { Effect, FileSystem, Result, Schema, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import { parse } from "yaml";
 
 import { redactUrl } from "../sdk/redact-url.ts";
+import { ghConfigOverride, home as homeFolder, xdgConfigHome } from "./lib/env.ts";
 import { ghLink, officeTool } from "./features/tools/host-tools.ts";
 import { runGit } from "./git.ts";
 import { type InstalledTool } from "./features/tools/mise-bootstrap.ts";
@@ -35,15 +35,11 @@ export function sources(office: Office, references: readonly Repository[], decla
   ];
 }
 
-const optional = (name: string) => Config.String(name).pipe(Config.withDefault(undefined));
-
-const ghVariables = Config.all({ explicit: optional("GH_CONFIG_DIR"), xdg: optional("XDG_CONFIG_HOME"), home: Config.String("HOME").pipe(Config.withDefault(homedir())) });
-
 /** gh's configuration folder on this host, chosen as gh chooses it. */
 export const ghConfigDir = Effect.fn("github.ghConfigDir")(function* () {
-  const { explicit, xdg, home } = yield* ghVariables.pipe(Effect.orDie);
+  const explicit = yield* ghConfigOverride;
 
-  return explicit ?? join(xdg ?? join(home, ".config"), "gh");
+  return explicit ?? join((yield* xdgConfigHome) ?? join(yield* homeFolder, ".config"), "gh");
 });
 
 const Hosts = Schema.NullishOr(Schema.Record(Schema.String, Schema.NullishOr(looseStruct({}))));

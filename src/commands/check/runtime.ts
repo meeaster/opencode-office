@@ -4,7 +4,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import { join } from "node:path";
 
 import { executorImage, toolsFor } from "../../features/tools/runtime-pins.ts";
-import { executorPort } from "../../lib/ports.ts";
+import { executorPort } from "../../lib/env.ts";
 import { executorEnvFile, type Office, readEnvFile } from "../../office.ts";
 import type { Stage } from "../../report/index.ts";
 import { compose, runningPins } from "../compose.ts";

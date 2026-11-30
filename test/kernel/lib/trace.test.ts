@@ -16,7 +16,8 @@ import { ActiveTrace, flushTrace, signalDeath } from "../../../src/lib/trace.ts"
 import { UserSystemd } from "../../../src/features/systemd/user-systemd.ts";
 import { GitHubReleases } from "../../../src/features/tools/github-releases.ts";
 import { Mise } from "../../../src/features/tools/mise/mise.ts";
-import { traced, traceTarget } from "../../../src/lib/traced.ts";
+import { traceTarget } from "../../../src/lib/env.ts";
+import { traced } from "../../../src/lib/traced.ts";
 import { parentSpan, processCommand, processRole, withTracing } from "../../../src/lib/tracing.ts";
 import { toolPath } from "../../../src/tool.ts";
 

@@ -11,7 +11,7 @@ import { openDecodeOptions } from "../parse.ts";
 import { emailPattern } from "../schema.ts";
 import { ownerRecord, parsed, saveOwner, source } from "../features/secrets/secrets.ts";
 import { atomicWrite } from "../lib/atomic-write.ts";
-import { executorPort } from "../lib/ports.ts";
+import { executorPort } from "../lib/env.ts";
 import { currentReporter, progress, say } from "../report/index.ts";
 import { commandOffice, inReader, OfficeFlag, write } from "./invocation.ts";
 

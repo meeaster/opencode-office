@@ -4,12 +4,12 @@ import { machineFolders } from "../features/machine/paths.ts";
 import { applyAgentServerVersion, inManagedServer, updatePeer } from "../features/opencode/host-server.ts";
 import { recordedUpgradeLaunch } from "../features/opencode/server-units.ts";
 import { type Office, OfficeError } from "../office.ts";
-import { Config, Console, Deferred, Effect, Option, type PlatformError, Stream } from "effect";
+import { Console, Deferred, Effect, Option, type PlatformError, Stream } from "effect";
 import { Command } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { commandOffice, exitStatus, inReader, OfficeFlag } from "./invocation.ts";
 import { managedAgentEnvironment } from "../schema.ts";
-import { behindSfwVariable } from "../features/tools/sfw.ts";
+import { behindSfwVariable, passedOn } from "../lib/env.ts";
 import { compareVersions } from "../versions.ts";
 
 export const opencodeUpgradeJob = "package.office.upgrade-opencode";
@@ -59,9 +59,7 @@ const inherited = ["HOME", "PATH", "LANG", "LC_ALL", "USER", "LOGNAME", "TMPDIR"
 /** The variables the upgrade runs with: these alone, none of the caller's others. */
 const upgradeEnvironment = Effect.gen(function* () {
   // The upgrade doesn't need provider secrets or caller proxy settings (notably NO_PROXY).
-  const set = yield* Effect.forEach(inherited, (key) => Effect.map(Config.option(Config.String(key)), (value) => Option.map(value, (text) => [key, text] as const)));
-
-  return { ...managedAgentEnvironment, CI: "1", ...Object.fromEntries(set.flatMap((entry) => (Option.isSome(entry) ? [entry.value] : []))) };
+  return { ...managedAgentEnvironment, CI: "1", ...yield* passedOn(inherited) };
 });
 
 const executeUpgrade = Effect.fnUntraced(function* (envFile: string, programDir: string, command: readonly string[]) {

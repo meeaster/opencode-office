@@ -5,7 +5,8 @@ import { dirname, join } from "node:path";
 
 import { ConfigProvider, Effect } from "effect";
 
-import { configDirVariable, installPanel, locate, panelsDirVariable } from "../desktop.ts";
+import { appConfigDirVariable as configDirVariable, appPanelsDirVariable as panelsDirVariable } from "../../../lib/env.ts";
+import { installPanel, locate } from "../desktop.ts";
 import { inspect } from "../inspect.ts";
 import { run } from "../../../../test/support/effect.ts";
 import { definitionText, packageJsonText, writePackage } from "../../../../test/support/test-package.ts";

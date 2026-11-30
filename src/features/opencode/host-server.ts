@@ -2,7 +2,7 @@
 import { createConnection } from "node:net";
 import { isAbsolute, join, resolve } from "node:path";
 
-import { Config, Console, Effect, FileSystem, Redacted, Result, Schedule, Schema } from "effect";
+import { Console, Effect, FileSystem, Redacted, Result, Schedule, Schema } from "effect";
 import * as Digest from "effect/crypto/Digest";
 import * as Base64 from "effect/encoding/Base64";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -15,6 +15,7 @@ import { machineFolders, type MachineFolders } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";
 import { officeTool, requireOfficeTool } from "../tools/host-tools.ts";
 import { type Office, OfficeError, readEnvFile } from "../../office.ts";
+import { ghConfigOverride, tmpdir } from "../../lib/env.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 import { looseStruct, Version } from "../../schema.ts";
 import { requireHostIdentity, source, validateServerSecrets } from "../secrets/secrets.ts";
@@ -136,10 +137,6 @@ const checkAddress = Effect.fnUntraced(function* (url: URL, listenHost?: "0.0.0.
   }
 });
 
-const optional = (name: string) => Config.String(name).pipe(Config.withDefault(undefined));
-
-const serviceVariables = Config.all({ TMPDIR: optional("TMPDIR"), GH_CONFIG_DIR: optional("GH_CONFIG_DIR") });
-
 export type ServerPlan = { unit: string; path: string; program: string; text: string; revision: string; hasSecrets: boolean };
 
 /** Validate startup inputs without printing command output, decrypted data or runtime credentials. */
@@ -200,7 +197,7 @@ export const planServer = Effect.fn("opencode.planServer")(function* (office: Of
 
   if (identity !== undefined) variables.push(`SOPS_AGE_KEY_FILE=${identity}`);
 
-  const set = yield* serviceVariables.pipe(Effect.orDie);
+  const set = { TMPDIR: yield* tmpdir, GH_CONFIG_DIR: yield* ghConfigOverride };
   const ghConfig = join(folders.xdg.CONFIG, "gh");
 
   for (const [key, value, fallback] of [["TMPDIR", set.TMPDIR, "/tmp"], ["GH_CONFIG_DIR", set.GH_CONFIG_DIR, ghConfig]] as const) {

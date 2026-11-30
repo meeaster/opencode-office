@@ -2,16 +2,16 @@
 // password are read here and never handed out. The CLI's own commands use the connection directly;
 // packages get `ExecutorAccess`, which keeps both secrets inside this module.
 import { join } from "node:path";
-import { Config, Effect, FileSystem, Option, Redacted, Result, Schema } from "effect";
+import { Effect, FileSystem, Option, Redacted, Result, Schema } from "effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpMethod from "effect/http/HttpMethod";
 
 import { type ExecutorAccess, ExecutorRequestError, type JsonValue, type OpenCodeLink, PackageError } from "../../../sdk/index.ts";
-import { executorPort } from "../../lib/ports.ts";
+import { executorPort, opencodePassword as passwordVariable } from "../../lib/env.ts";
 import { executorEnvFile, type Office, OfficeError, readEnvFile } from "../../office.ts";
-import { decode, openDecodeOptions } from "../../parse.ts";
+import { decode, openDecodeOptions, parseJson } from "../../parse.ts";
 
 export type Connection = { url: string; token: Redacted.Redacted<string> };
 
@@ -36,11 +36,10 @@ export const connection = Effect.fn("executor.connection")(function* (office: Of
   return found;
 });
 
-/**
- * Calls Executor's HTTP API: the parsed JSON answer, or null for an empty one, which a package's
- * `request` gives as the type it names, as `JSON.parse` does.
- */
-export type Call = <Result = unknown>(method: string, path: string, body?: JsonValue, options?: { timeout?: number }) => Effect.Effect<Result, ExecutorRequestError, HttpClient.HttpClient>;
+/** Calls Executor's HTTP API: the parsed JSON answer, or null for an empty one; the caller decodes it. */
+export type Call = (method: string, path: string, body?: JsonValue, options?: { timeout?: number }) => Effect.Effect<JsonValue, ExecutorRequestError, HttpClient.HttpClient>;
+
+const isJson = Schema.decodeUnknownResult(Schema.Json);
 
 /**
  * Requests against the connection's Executor only: `path` must start with one `/` and stay on its
@@ -50,7 +49,7 @@ export type Call = <Result = unknown>(method: string, path: string, body?: JsonV
 export function client({ url, token: redacted }: Connection): Call {
   const origin = new URL(url).origin;
 
-  return <Result>(method: string, path: string, body?: JsonValue, { timeout = 300_000 }: { timeout?: number } = {}) => Effect.gen(function* () {
+  return (method: string, path: string, body?: JsonValue, { timeout = 300_000 }: { timeout?: number } = {}) => Effect.gen(function* () {
     const refused = (why: string) => new ExecutorRequestError({ message: `${method} ${path}: ${why}` });
 
     if (!path.startsWith("/") || path.startsWith("//")) return yield* refused("an Executor request takes a path starting with /, not an address");
@@ -75,9 +74,11 @@ export function client({ url, token: redacted }: Connection): Call {
 
     if (status < 200 || status >= 300) return yield* new ExecutorRequestError({ message: `${method} ${path}: HTTP ${status} ${text.replaceAll(token, "***")}`, status });
 
-    const parsed: Result = yield* Effect.try({ try: () => JSON.parse(text === "" ? "null" : text), catch: error => refused(error instanceof Error ? error.message : String(error)) });
+    const answer = Result.flatMap(parseJson(text === "" ? "null" : text), value => Result.mapError(isJson(value), error => error.message));
 
-    return parsed;
+    if (Result.isFailure(answer)) return yield* refused(answer.failure);
+
+    return answer.success;
   });
 }
 
@@ -116,7 +117,7 @@ function parsed<S extends Schema.ConstraintDecoder<unknown>>(schema: S, value: u
 
 /** The OpenCode server's password, from the environment or the office state's secrets.env. */
 const opencodePassword = Effect.fnUntraced(function* (office: Office) {
-  const set = yield* Config.option(Config.Redacted("OPENCODE_PASSWORD")).pipe(Effect.orDie);
+  const set = yield* passwordVariable;
 
   if (Option.isSome(set)) return set.value;
   const stored = (yield* readEnvFile(join(office.state, "secrets.env"))).OPENCODE_PASSWORD;
@@ -188,10 +189,10 @@ export const executorAccess = Effect.fn("executor.executorAccess")(function* (of
   const refusal = (what: string) => `${what}: a package's check only reports; it can't change Executor`;
 
   const access: ExecutorAccess = {
-    request: <Result>(method: string, path: string, body?: JsonValue, options?: { timeout?: number }) => {
+    request: (method: string, path: string, body?: JsonValue, options?: { timeout?: number }) => {
       if (readOnly && method.toUpperCase() !== "GET") return Effect.fail(new ExecutorRequestError({ message: refusal(`${method} ${path}`) }));
 
-      return call<Result>(method, path, body, options).pipe(Effect.provide(services));
+      return call(method, path, body, options).pipe(Effect.provide(services));
     },
     opencode: { url: office.opencode.containerUrl, directory: office.opencode.directory },
     linkOpenCode: (slug: string) => readOnly

@@ -12,16 +12,16 @@
 // host's global identity changing.
 import { dirname, join, resolve } from "node:path";
 
-import { Config, Effect, FileSystem, Result, Schema } from "effect";
+import { Effect, FileSystem, Result, Schema } from "effect";
 
 import type { Timer, TimerState } from "../../../sdk/index.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { decode } from "../../parse.ts";
-import { argument, quoted, requireLocalUnit, unitDirVariable } from "./systemd.ts";
+import { argument, quoted, requireLocalUnit } from "./systemd.ts";
 import { UserSystemd } from "./user-systemd.ts";
 import { officeCommand } from "../../tool.ts";
 import { runGit } from "../../git.ts";
-import { executorPort } from "../../lib/ports.ts";
+import { appConfigDirVariable, appPanelsDirVariable, executorPort, gitConfigGlobal, miseConfigOverride, miseConfigVariable, tmpdir, unitDirVariable, variablesNamed } from "../../lib/env.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";
 import { projectionPath } from "../tools/applied.ts";
@@ -96,8 +96,6 @@ const ownedUnits = Effect.fnUntraced(function* (office: Pick<Office, "name">, ow
   return (yield* markedUnits(office, ownerStart(office, owner))).filter(unit => owns(unit.owner, owner)).map(unit => unit.file);
 });
 
-const variable = (name: string) => Config.String(name).pipe(Config.withDefault(""));
-
 const hostTimerEnvironment = Effect.fnUntraced(function* (office: Office) {
   const folders = yield* machineFolders;
   const current = yield* claim(office);
@@ -112,26 +110,20 @@ const hostTimerEnvironment = Effect.fnUntraced(function* (office: Office) {
   const environment = [
     `PATH=${[...new Set(dirs)].join(":")}`,
     ...profileEnvironment(folders),
-    `TMPDIR=${resolve((yield* variable("TMPDIR")) || "/tmp")}`,
+    `TMPDIR=${resolve((yield* tmpdir) || "/tmp")}`,
     `OFFICE_MACHINE_DIR=${resolve(folders.machineDir)}`,
     `OFFICE_MACHINE_RECORD=${resolve(folders.machineRecord)}`,
-    `OFFICE_MISE_CONFIG_DIR=${resolve((yield* variable("OFFICE_MISE_CONFIG_DIR")) || folders.mise.CONFIG)}`,
+    `${miseConfigVariable}=${resolve((yield* miseConfigOverride) || folders.mise.CONFIG)}`,
     `${unitDirVariable}=${resolve(folders.systemdUser)}`,
     `EXECUTOR_PORT=${port}`,
   ];
 
-  const appOverrides = new Set(["OFFICE_APP_CONFIG_DIR", "OFFICE_APP_PANELS_DIR"]);
-  // Every variable whose name ends in _PORT: Config can't list names, as its environment provider splits them at _.
-  const env = yield* Effect.sync(() => ({ ...process.env }));
+  const appOverrides = new Set<string>([appConfigDirVariable, appPanelsDirVariable]);
 
-  for (const key of Object.keys(env).sort()) {
-    const value = env[key];
-
-    if (value !== undefined && (appOverrides.has(key) || (key.endsWith("_PORT") && key !== "EXECUTOR_PORT"))) environment.push(`${key}=${value}`);
-  }
+  for (const [key, value] of yield* variablesNamed(key => appOverrides.has(key) || (key.endsWith("_PORT") && key !== "EXECUTOR_PORT"))) environment.push(`${key}=${value}`);
 
   return environment;
-}, Effect.orDie);
+});
 
 /**
  * The global git config the office's timers run with: the user's own (both places git reads it
@@ -143,8 +135,8 @@ const serviceGitConfig = Effect.fnUntraced(function* (office: Office) {
   const fs = yield* FileSystem.FileSystem;
   const path = join(office.state, "cron-gitconfig");
   const folders = yield* machineFolders;
-  const global = yield* Config.option(Config.String("GIT_CONFIG_GLOBAL")).pipe(Effect.orDie);
-  const own = global._tag === "None" ? [join(folders.xdg.CONFIG, "git/config"), join(folders.home, ".gitconfig")] : [global.value];
+  const global = yield* gitConfigGlobal;
+  const own = global === undefined ? [join(folders.xdg.CONFIG, "git/config"), join(folders.home, ".gitconfig")] : [global];
 
   const set = Effect.fnUntraced(function* (...args: string[]) {
     const result = yield* runGit(["config", "--file", path, ...args]).pipe(Effect.catchTag("OfficeError", error => Effect.succeed({ status: 1, stdout: "", stderr: error.message })));

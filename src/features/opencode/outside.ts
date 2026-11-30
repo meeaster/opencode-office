@@ -1,13 +1,13 @@
 // What OpenCode sessions in an office load from outside it: the global config folder, the
 // compatibility skill folders in the home, the system config folder and the folders above the office,
 // as OpenCode discovers them. `office check` lists these for information only.
-import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 
-import { Config, Effect, FileSystem, Result, Schema, SchemaGetter } from "effect";
+import { Effect, FileSystem, Result, Schema, SchemaGetter } from "effect";
 
 import type { Office } from "../../office.ts";
-import { decode } from "../../parse.ts";
+import { home as homeFolder, opencodeConfigDir, programData, xdgConfigHome } from "../../lib/env.ts";
+import { decode, parseJson } from "../../parse.ts";
 import { looseStruct } from "../../schema.ts";
 import { exists } from "./files.ts";
 import { PluginSource } from "./native.ts";
@@ -76,11 +76,9 @@ function systemDirectory(env: Environment): string {
 /** The variables that choose a session's folders. */
 export type Environment = { OPENCODE_CONFIG_DIR?: string; XDG_CONFIG_HOME?: string; ProgramData?: string };
 
-const optional = (name: string) => Config.String(name).pipe(Config.withDefault(undefined));
-
-const sessionVariables = Config.all({
-  env: Config.all({ OPENCODE_CONFIG_DIR: optional("OPENCODE_CONFIG_DIR"), XDG_CONFIG_HOME: optional("XDG_CONFIG_HOME"), ProgramData: optional("ProgramData") }),
-  home: Config.String("HOME").pipe(Config.withDefault(homedir())),
+const sessionVariables = Effect.all({
+  env: Effect.all({ OPENCODE_CONFIG_DIR: opencodeConfigDir, XDG_CONFIG_HOME: xdgConfigHome, ProgramData: programData }),
+  home: homeFolder,
 });
 
 /**
@@ -88,9 +86,9 @@ const sessionVariables = Config.all({
  * from XDG_CONFIG_HOME and OPENCODE_CONFIG_DIR; `env` and `home` stand for this process's in tests.
  */
 export const sessionPlaces = Effect.fn("opencode.sessionPlaces")(function* (office: Pick<Office, "dir">, given?: Environment, givenHome?: string) {
-  const read = given === undefined || givenHome === undefined ? yield* sessionVariables.pipe(Effect.orDie) : undefined;
-  const env = given ?? read?.env ?? {};
-  const home = givenHome ?? read?.home ?? homedir();
+  const read = given !== undefined && givenHome !== undefined ? { env: given, home: givenHome } : yield* sessionVariables;
+  const env = given ?? read.env;
+  const home = givenHome ?? read.home;
   const configDir = env.OPENCODE_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode");
   const inHome = contains(home, office.dir);
 
@@ -228,17 +226,11 @@ const configFile = Effect.fnUntraced(function* (path: string) {
   const file = yield* item("config", path.slice(dirname(path).length + 1), path);
   const text = yield* fs.readFileString(path).pipe(Effect.orElseSucceed(() => undefined));
   const invalid = [{ ...file, notes: ["isn't valid JSON, so its plugins and MCP servers aren't listed"] }];
-  let document: unknown;
-
   if (text === undefined) return invalid;
+  const document = Result.try((): unknown => Bun.JSONC.parse(text));
 
-  try {
-    document = Bun.JSONC.parse(text);
-  } catch {
-    return invalid;
-  }
-
-  const read = decode(ConfigDocument, document);
+  if (Result.isFailure(document)) return invalid;
+  const read = decode(ConfigDocument, document.success);
 
   if (Result.isFailure(read)) return [{ ...file, notes: ["doesn't have the shape OpenCode reads, so its plugins and MCP servers aren't listed"] }];
 
@@ -315,17 +307,10 @@ const SkillLock = looseStruct({
 const skillLock = Effect.fnUntraced(function* (home: string) {
   const fs = yield* FileSystem.FileSystem;
   const text = yield* fs.readFileString(join(home, ".agents/.skill-lock.json")).pipe(Effect.orElseSucceed(() => undefined));
-  let document: unknown;
+  const document = text === undefined ? undefined : parseJson(text);
 
-  if (text === undefined) return new Map<string, string | undefined>();
-
-  try {
-    document = JSON.parse(text);
-  } catch {
-    return new Map<string, string | undefined>();
-  }
-
-  const read = decode(SkillLock, document);
+  if (document === undefined || Result.isFailure(document)) return new Map<string, string | undefined>();
+  const read = decode(SkillLock, document.success);
 
   if (Result.isFailure(read)) return new Map<string, string | undefined>();
 

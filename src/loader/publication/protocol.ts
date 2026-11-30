@@ -1,21 +1,20 @@
 import { Schema } from "effect";
 import { Change } from "../../lib/change.ts";
-import type { Office } from "../../office.ts";
-import type { LockedPackage } from "../../lock-schema.ts";
-import type { Candidate } from "./install.ts";
 
-export type Admission = {
-  transaction: Candidate;
-  office: Office;
-  yaml: string;
-  /** The candidate `packages:` section of office.lock, published with office.yaml (a Map, as an object here). */
-  packages: Record<string, LockedPackage>;
-  validate: string[];
-  rejected: string[];
-  exclude: boolean;
-  apply: boolean;
-  tracked: boolean;
-};
+/** What the first process hands the evaluator: the staged candidate, the office.yaml it publishes (the office is read from it), and what to do. */
+export const Admission = Schema.Struct({
+  transaction: Schema.Struct({ dir: Schema.String, folder: Schema.String, original: Schema.String, lock: Schema.NullOr(Schema.String), installed: Schema.optionalKey(Schema.String) }),
+  yaml: Schema.String,
+  /** The candidate `packages:` section of office.lock, published with office.yaml (a Map, as an object here), decoded by `parsePackageLock`. */
+  packages: Schema.Record(Schema.String, Schema.Unknown),
+  validate: Schema.Array(Schema.String),
+  rejected: Schema.Array(Schema.String),
+  exclude: Schema.Boolean,
+  apply: Schema.Boolean,
+  tracked: Schema.Boolean,
+});
+
+export interface Admission extends Schema.Schema.Type<typeof Admission> {}
 
 /**
  * Three outcomes: rejected before publishing (`published` false), published

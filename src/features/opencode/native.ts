@@ -37,14 +37,9 @@ const configured = Effect.fnUntraced(function* (root: string, path: string, orig
 
   if (/^(?:git\+)?(?:https?|ssh):\/\//i.test(spec)) return { origin, description: "configured remote source" } satisfies Source;
 
-  let local: string | undefined;
-
-  if (spec.startsWith("./") || spec.startsWith("../") || isAbsolute(spec)) local = resolve(dirname(path), spec);
-  else if (spec.startsWith("file://")) {
-    try {
-      local = fileURLToPath(spec);
-    } catch { /* Not an inspectable local file URL. */ }
-  }
+  // A file URL that doesn't convert isn't an inspectable local file.
+  const local = spec.startsWith("./") || spec.startsWith("../") || isAbsolute(spec) ? resolve(dirname(path), spec)
+    : spec.startsWith("file://") ? Result.getOrUndefined(Result.try(() => fileURLToPath(spec))) : undefined;
 
   if (!local || /[?#{}\p{Cc}]/u.test(spec)) return { origin, description: "configured source (details withheld)" } satisfies Source;
 

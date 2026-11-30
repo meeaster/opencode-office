@@ -1,12 +1,15 @@
 import { join } from "node:path";
-import { Effect, FileSystem, Result } from "effect";
+import { Effect, FileSystem, Result, Schema } from "effect";
+import { parse } from "yaml";
 import { claimAssetProblems, destinationProblems } from "../../features/mise-integration/projection.ts";
 import { validateAssets } from "../../features/opencode/assets.ts";
 import { writeAppliedReferences } from "../../features/references/applied-references.ts";
 import { planUnmet } from "../../features/tools/host.ts";
 import { publishedView, type GatheredPackage, type GatherProblem, gatherPackages, problemLines } from "../../gather.ts";
 import { failure, isFailure, type Change } from "../../lib/change.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { loadOffice, type Office, OfficeError } from "../../office.ts";
+import { decode } from "../../parse.ts";
+import { OfficeConfig } from "../../schema.ts";
 import { parsePackageLock } from "../../lock-schema.ts";
 import { lockFile } from "../../versions.ts";
 import { validateReplacement } from "../definitions/inventory.ts";
@@ -16,7 +19,7 @@ import { resolvePackages } from "../sources/selection.ts";
 import { applyPackages, SyncStopped } from "./application.ts";
 import { installPackages } from "./install.ts";
 import { applicationLease } from "./lease.ts";
-import type { Admission, Outcome } from "./protocol.ts";
+import { Admission, type Outcome } from "./protocol.ts";
 
 /** The problems admission finds beyond the gathering's: the files claims name, destinations across packages and every command name. */
 const admissionProblems = Effect.fnUntraced(function* (office: Office, packages: GatheredPackage[], names: { owners: string[]; message: string }[]) {
@@ -48,9 +51,15 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message : S
  */
 export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(function* (temporary: string) {
   const fs = yield* FileSystem.FileSystem;
-  // The first process wrote this file for this process.
-  const input: Admission = JSON.parse(yield* fs.readFileString(join(temporary, "input")));
-  const { transaction, office, yaml } = input;
+  // The first process wrote this file for this process, from an office.yaml it decoded.
+  const input = yield* Schema.decodeEffect(Schema.fromJsonString(Admission))(yield* fs.readFileString(join(temporary, "input"))).pipe(
+    Effect.mapError(error => new OfficeError({ message: `invalid package admission input: ${error.message}` })),
+  );
+  const { transaction, yaml } = input;
+  const config = decode(OfficeConfig, parse(yaml, { stringKeys: true }));
+
+  if (Result.isFailure(config)) return yield* new OfficeError({ message: config.failure[0] });
+  const office = yield* loadOffice(transaction.dir, config.success);
   const packages = parsePackageLock(input.packages);
 
   if (Result.isFailure(packages)) return yield* new OfficeError({ message: `invalid candidate ${lockFile}: ${packages.failure.join("; ")}` });
