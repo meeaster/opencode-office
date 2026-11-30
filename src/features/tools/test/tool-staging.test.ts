@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { applyTools, liveReleases } from "../apply.ts";
+import { applyTools } from "../apply.ts";
 import { reconcileTools } from "../host.ts";
 import { Effect } from "effect";
 import { activeRecord, currentLink, resolveTool } from "../../../../packages/tools/applied.ts";
@@ -210,7 +210,7 @@ test("a managed install is fresh and contained: mise naming a file outside its n
   const redirected: Run = (argv, options) => argv[2] === "which" ? Effect.succeed({ status: 0, stdout: `${outside}\n`, stderr: "" }) : mise.run(argv, options);
   const config = await readOffice(office);
   const gathered = await run(gatherPackages(config, { machine: true }));
-  const result = await run(applyTools(config, gathered.packages, { mise: ["sfw", "mise"], run: redirected, env: process.env, upgrade: false, releases: liveReleases }));
+  const result = await run(applyTools(config, gathered.packages, { mise: ["sfw", "mise"], run: redirected, env: process.env, upgrade: false }));
 
   expect(result.lines[0]).toBe(`FAILED tool core:bun@1.4.4: mise names ${outside} for executable bun, which isn't inside its fresh install in ${mise.calls[0].env.MISE_DATA_DIR}`);
   expect(await active()).toEqual(before);

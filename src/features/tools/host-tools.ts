@@ -15,11 +15,10 @@
 import { dirname, join } from "node:path";
 
 import { Effect, FileSystem, Result, Schema } from "effect";
-import type * as HttpClient from "effect/http/HttpClient";
 
 import { type Office, OfficeError } from "../../office.ts";
 import { floors } from "../../../packages/office/floors.ts";
-import { newestRelease, type Candidate } from "./releases.ts";
+import { newestRelease } from "./releases.ts";
 import { hostToolsRoot, installMise, type InstalledTool, miseExecutable, reported, unsupportedHost } from "./mise-bootstrap.ts";
 import { appliedExecutable } from "./applied.ts";
 import { machineFolders } from "../machine/paths.ts";
@@ -199,7 +198,6 @@ type InstallCommand = Effect.Success<ReturnType<typeof miseInstallCommand>>;
 
 type OnboardOptions = {
   installer?: (mise: string, env: NodeJS.ProcessEnv) => Effect.Effect<InstallCommand, OfficeError, FileSystem.FileSystem>;
-  lookupMise?: () => Effect.Effect<Candidate | undefined, OfficeError, HttpClient.HttpClient | FileSystem.FileSystem>;
 };
 
 /** A tool of the office package that isn't installed at the office's version. */
@@ -215,11 +213,11 @@ export const onboardHostTools = Effect.fn("hostTools.onboard")(function* (
   office: Office,
   installDeps: boolean,
   confirm: ((text: string) => Effect.Effect<string>) | undefined,
-  { installer = (mise, env) => miseInstallCommand(office, mise, env), lookupMise = () => newestRelease("mise", "3d").pipe(Effect.map(found => found.chosen)) }: OnboardOptions = {},
+  { installer = (mise, env) => miseInstallCommand(office, mise, env) }: OnboardOptions = {},
 ) {
   const wanted = startingVersions();
   const names = Object.entries(wanted).map(([tool, version]) => `${tool} ${version}`).join(", ");
-  const candidate = yield* lookupMise();
+  const { chosen: candidate } = yield* newestRelease("mise", "3d");
   const ask = (text: string) => confirm === undefined ? Effect.succeed(undefined) : confirm(text);
 
   if (candidate === undefined) return yield* new OfficeError({ message: "no stable mise release at least three days old was found" });
