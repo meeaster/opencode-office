@@ -37,7 +37,7 @@ export const drift = Effect.fn("check.drift")(function* (office: Office, { loade
   // The applied file is the plugin's and refresh's input, not check's: an invalid one is its own problem.
   const applied = yield* plain(() => appliedReferences(office.dir, office));
 
-  if (!applied.ok) problems.push(...applied.errors.map(error => `${error}; office sync writes it again`));
+  if (Result.isFailure(applied)) problems.push(...applied.failure.map(error => `${error}; office sync writes it again`));
 
   for (const clone of yield* plain(() => clones(office, references))) {
     if (!(yield* exists(join(clone.dir, ".git")))) problems.push(`${clone.kind} ${relative(office.dir, clone.dir)} is not cloned`);
@@ -245,13 +245,13 @@ const packageCheckFunctions = Effect.fnUntraced(function* (office: Office, repor
 
     const listed = decode(ProblemList, result.success);
 
-    if (!listed.ok) {
+    if (Result.isFailure(listed)) {
       report(false, name, "its check returned something other than a list of problems");
 
       continue;
     }
 
-    for (const { level, message } of listed.value) report(level === "warning" ? "warn" : false, name, message);
+    for (const { level, message } of listed.success) report(level === "warning" ? "warn" : false, name, message);
   }
 });
 

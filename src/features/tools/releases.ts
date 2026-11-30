@@ -2,7 +2,7 @@
 // its registry, without a login. Each tool's releases are filtered by tag to the line the office
 // runs, aged against the office's minimum release age, and the highest version wins.
 import { join } from "node:path";
-import { Config, Effect, FileSystem, Option, Schema } from "effect";
+import { Config, Effect, FileSystem, Option, Result, Schema } from "effect";
 import * as Headers from "effect/http/Headers";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -103,9 +103,9 @@ function githubAnswer<S extends Schema.ConstraintDecoder<unknown>>({ status, bod
     const json = yield* Effect.try({ try: (): unknown => JSON.parse(body), catch: (error) => unexpected(error instanceof Error ? error.message : String(error)) });
     const result = decode(schema, json, openDecodeOptions);
 
-    if (!result.ok) return yield* unexpected(result.errors[0] ?? "");
+    if (Result.isFailure(result)) return yield* unexpected(result.failure[0] ?? "");
 
-    return { value: result.value, next: link?.match(/<([^>]+)>;\s*rel="next"/)?.[1] };
+    return { value: result.success, next: link?.match(/<([^>]+)>;\s*rel="next"/)?.[1] };
   });
 }
 
@@ -133,7 +133,7 @@ const readPage = Effect.fnUntraced(function* (path: string) {
   try {
     const result = decode(CachedPage, JSON.parse(text), openDecodeOptions);
 
-    return result.ok ? result.value : undefined;
+    return Result.isSuccess(result) ? result.success : undefined;
   } catch {
     return undefined;
   }
@@ -240,11 +240,11 @@ const imageDigest = Effect.fnUntraced(function* (version: string) {
 
   const parsed = yield* Effect.try({ try: () => decode(TokenAnswer, JSON.parse(token.body), openDecodeOptions), catch: () => undefined }).pipe(Effect.orElseSucceed(() => undefined));
 
-  if (parsed === undefined || !parsed.ok) return yield* new OfficeError({ message: "ghcr.io's token answer has an unexpected shape" });
+  if (parsed === undefined || Result.isFailure(parsed)) return yield* new OfficeError({ message: "ghcr.io's token answer has an unexpected shape" });
 
   const response = yield* send(HttpClientRequest.head(`https://ghcr.io/v2/${executorImage}/manifests/${version}`, {
     headers: {
-      authorization: `Bearer ${parsed.value.token}`,
+      authorization: `Bearer ${parsed.success.token}`,
       accept: [
         "application/vnd.oci.image.index.v1+json",
         "application/vnd.docker.distribution.manifest.list.v2+json",

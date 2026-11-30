@@ -6,7 +6,7 @@
 // gets its settings, checked against its own schema, and the host helpers. No `setup` runs, so
 // there are no registries. Every package left out is named, and the reader exits 1; the kernel's
 // own shutdown runs in the process that started this one, whatever happens here.
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import { officeInfo, packageHost, packageLines } from "../../lifecycle-inputs.ts";
 import { plain } from "../../lib/plain.ts";
@@ -28,7 +28,7 @@ const dependencies = Effect.fnUntraced(function* (packages: ResolvedPackage[], s
   for (const item of packages) {
     const json = yield* plain(() => readPackageJson(item.dir, item.entry.name, item.kind));
 
-    if (json.ok) declared.set(item.entry.name, importEdges(json.value, selected));
+    if (Result.isSuccess(json)) declared.set(item.entry.name, importEdges(json.success, selected));
   }
 
   return declared;
@@ -105,8 +105,8 @@ export const shutdownPackages = Effect.fn("shutdown.shutdownPackages")(function*
 
     const read = yield* installedDefinition(office, item);
 
-    if (read.ok) imported.push({ item, ...read.value });
-    else left.set(name, read.errors.join("; "));
+    if (Result.isSuccess(read)) imported.push({ item, ...read.success });
+    else left.set(name, read.failure.join("; "));
   }
 
   // A provider that failed after its dependent imported (a cycle): no dependent's `down` runs either.
@@ -123,14 +123,14 @@ export const shutdownPackages = Effect.fn("shutdown.shutdownPackages")(function*
     if (!down || left.has(name)) continue;
     const settings = schemaSettings(item, manifest, file);
 
-    if (!settings.ok) {
-      yield* say(`package ${name}: its down didn't run: ${settings.errors.join("; ")}`);
+    if (Result.isFailure(settings)) {
+      yield* say(`package ${name}: its down didn't run: ${settings.failure.join("; ")}`);
       ok = false;
       continue;
     }
 
     const host = yield* packageHost(office, name);
-    const result = yield* packageLines(name, "down", () => down({ office: officeInfo(office), settings: settings.value, host }));
+    const result = yield* packageLines(name, "down", () => down({ office: officeInfo(office), settings: settings.success, host }));
 
     if (!result.ok) {
       yield* say(result.problem);

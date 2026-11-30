@@ -1,7 +1,7 @@
 // The last collection of each package's typed OpenCode registration, for readers that run no
 // package code. Delivery ownership is tracked separately.
 import { join } from "node:path";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { OfficeError, type Office } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { keysAre, Name } from "../../schema.ts";
@@ -52,9 +52,9 @@ export const readDeclarations = Effect.fn("opencode.readDeclarations")(function*
 
   const read = decode(Declarations, parsed);
 
-  if (!read.ok) return yield* new OfficeError({ message: "invalid recorded OpenCode registration; run office sync --packages" });
+  if (Result.isFailure(read)) return yield* new OfficeError({ message: "invalid recorded OpenCode registration; run office sync --packages" });
 
-  return new Map(Object.entries(read.value));
+  return new Map(Object.entries(read.success));
 }, officeFailure);
 
 /** Records this collection, replacing the last one. */

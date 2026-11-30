@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { Effect, FileSystem, Schema, Stdio, Stream } from "effect";
+import { Effect, FileSystem, Result, Schema, Stdio, Stream } from "effect";
 import { bindPaths } from "../../bound-paths.ts";
 import { resultDescriptor } from "../../command-stdout.ts";
 import { decode } from "../../parse.ts";
@@ -27,7 +27,7 @@ export const runReader = Effect.fn("installed.runReader")(function* (dir: string
   if (status === 0 && bytes.length) yield* Stream.make(bytes).pipe(Stream.run((yield* Stdio.Stdio).stdout()));
 
   return status;
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Binds this process to the installed or staged set, whose rejected copies don't load. */
 export const bindReader = Effect.fn("installed.bindReader")(function* (dir: string, folder = installedRoot(dir)) {
@@ -36,11 +36,11 @@ export const bindReader = Effect.fn("installed.bindReader")(function* (dir: stri
   const text = yield* fs.readFileString(file).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("[]")));
   const read = decode(Schema.fromJsonString(Schema.Array(Schema.String)), text);
 
-  if (!read.ok) return yield* new OfficeError(`${file}: ${read.errors[0]}`);
-  const unavailable = new Set(read.value);
+  if (Result.isFailure(read)) return yield* new OfficeError({ message: `${file}: ${read.failure[0]}` });
+  const unavailable = new Set(read.success);
 
   yield* Effect.sync(() => bindPaths(dir, folder, unavailable, !Bun.isStandaloneExecutable && folder !== installedRoot(dir)));
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** The selection a set is published with, as its selection.json holds it. */
 export function selectionText(office: Pick<Office, "packages">) {

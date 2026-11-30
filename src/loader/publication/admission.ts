@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { Effect, FileSystem } from "effect";
+import { Effect, FileSystem, Result } from "effect";
 import { claimAssetProblems, destinationProblems } from "../../features/mise-integration/projection.ts";
 import { validateAssets } from "../../features/opencode/assets.ts";
 import { writeAppliedReferences } from "../../features/references/applied-references.ts";
@@ -54,8 +54,8 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
   const { transaction, office, yaml } = input;
   const packages = parsePackageLock(input.packages);
 
-  if (!packages.ok) return yield* new OfficeError(`invalid candidate ${lockFile}: ${packages.errors.join("; ")}`);
-  const locked = packages.value;
+  if (Result.isFailure(packages)) return yield* new OfficeError({ message: `invalid candidate ${lockFile}: ${packages.failure.join("; ")}` });
+  const locked = packages.success;
   const folder = transaction.folder;
   let published = false;
   let recorded = false;
@@ -72,7 +72,7 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
     // The caller widens rejection to the other packages this update must hold back.
     if (input.tracked) rejectedOwners = [...new Set(problems.flatMap(problem => problem.packages))];
 
-    return new OfficeError(reason);
+    return new OfficeError({ message: reason });
   };
 
   yield* anyFailure(Effect.scoped(Effect.gen(function* () {
@@ -116,7 +116,7 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
     if (!tools.ok) {
       lines.push(...tools.lines.map(line => line.startsWith("FAILED") ? failure(line) : line));
 
-      return yield* new OfficeError("no package set was published, and office.lock's shared tools are as they were");
+      return yield* new OfficeError({ message: "no package set was published, and office.lock's shared tools are as they were" });
     }
 
     // Held through install, reference recording and application, apply: false included.
@@ -162,4 +162,4 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
   })));
 
   yield* fs.writeFileString(join(temporary, "output"), JSON.stringify({ published, recorded, applied: appliedSelection, stopped, committed, excluded, lines, rejected: rejectedOwners } satisfies Outcome));
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

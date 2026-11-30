@@ -55,7 +55,7 @@ export const hookState = Effect.fn("machine.hookState")(function* (office: Offic
 
   if (!(yield* exists(path))) return { kind: "missing" as const, path };
 
-  const text = yield* fs.readFileString(path).pipe(Effect.mapError(error => new OfficeError(error.message)));
+  const text = yield* fs.readFileString(path).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
 
   return text.split("\n").slice(0, 3).some((line) => line.startsWith(generated)) ? { kind: "installed" as const, path } : { kind: "own" as const, path };
 });

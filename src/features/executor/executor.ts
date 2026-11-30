@@ -2,7 +2,7 @@
 // password are read here and never handed out. Core notifications use the connection directly;
 // packages get `ExecutorAccess`, which keeps both secrets inside this module.
 import { join } from "node:path";
-import { Effect, Redacted, Schema } from "effect";
+import { Effect, Redacted, Result, Schema } from "effect";
 
 import type { JsonValue, OpenCodeLink } from "../../../sdk/index.ts";
 import type { PlainExecutorAccess } from "../../loader/sources/manifest-schema.ts";
@@ -103,9 +103,9 @@ const AccountLinks = Schema.Array(Schema.Struct({ requirement: Schema.String, ac
 function parsed<S extends Schema.ConstraintDecoder<unknown>>(schema: S, value: unknown): S["Type"] {
   const result = decode(schema, value, openDecodeOptions);
 
-  if (!result.ok) throw new OfficeError(`Executor: ${result.errors.join("; ")}`);
+  if (Result.isFailure(result)) throw new OfficeError(`Executor: ${result.failure.join("; ")}`);
 
-  return result.value;
+  return result.success;
 }
 
 /**

@@ -155,7 +155,7 @@ export const removeUnwantedServer = Effect.fn("opencode.removeUnwantedServer")(f
 
     const result = yield* removeFile(file, obsoleteServerReason, removeServerFile);
 
-    if (!result.removed) return yield* new OfficeError(result.line === undefined ? undefined : changeText(result.line));
+    if (!result.removed) return yield* new OfficeError({ message: result.line === undefined ? "" : changeText(result.line) });
 
     record = yield* removeReceipt(record, file);
 

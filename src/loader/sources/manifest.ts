@@ -3,8 +3,8 @@
 // Bun enforces `exports` when another package imports this one; office passes it through.
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, relative, sep } from "node:path";
-import { Schema } from "effect";
-import { decode, type Parsed } from "../../parse.ts";
+import { Result, Schema } from "effect";
+import { decode } from "../../parse.ts";
 import { looseStruct, recordOf } from "../../schema.ts";
 
 export const scope = "@office/";
@@ -105,17 +105,17 @@ function missingHint(name: string, kind: "local" | "built-in" | "remote") {
  * which comes from `kind`. Messages don't repeat the package's name; a filesystem error (such as a
  * link loop) is a problem naming the path, not an exception.
  */
-export function readPackageJson(dir: string, name: string, kind: "local" | "built-in" | "remote" = "local"): Parsed<PackageJson> {
+export function readPackageJson(dir: string, name: string, kind: "local" | "built-in" | "remote" = "local"): Result.Result<PackageJson, string[]> {
   try {
     return readChecked(dir, name, kind);
   } catch (error) {
-    return { ok: false, errors: [error instanceof Error ? error.message : String(error)] };
+    return Result.fail([error instanceof Error ? error.message : String(error)]);
   }
 }
 
-function readChecked(dir: string, name: string, kind: "local" | "built-in" | "remote"): Parsed<PackageJson> {
+function readChecked(dir: string, name: string, kind: "local" | "built-in" | "remote"): Result.Result<PackageJson, string[]> {
   const path = join(dir, "package.json");
-  const fail = (message: string): Parsed<PackageJson> => ({ ok: false, errors: [message] });
+  const fail = (message: string): Result.Result<PackageJson, string[]> => Result.fail([message]);
 
   if (!existsSync(path)) return fail(`no package.json; ${missingHint(name, kind)}`);
   let document;
@@ -128,8 +128,8 @@ function readChecked(dir: string, name: string, kind: "local" | "built-in" | "re
 
   const read = decode(schema, document);
 
-  if (!read.ok) return { ok: false, errors: read.errors.map(error => `package.json: ${error}`) };
-  const { name: found, description, office, exports } = read.value;
+  if (Result.isFailure(read)) return Result.fail(read.failure.map(error => `package.json: ${error}`));
+  const { name: found, description, office, exports } = read.success;
 
   if (found !== `${scope}${name}`) return fail(`package.json names ${found}; expected ${scope}${name}`);
   const definition = packageFile(dir, office.definition);
@@ -174,5 +174,5 @@ function readChecked(dir: string, name: string, kind: "local" | "built-in" | "re
     value.access = access.path;
   }
 
-  return { ok: true, value };
+  return Result.succeed(value);
 }

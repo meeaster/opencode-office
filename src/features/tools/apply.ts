@@ -62,9 +62,9 @@ export const liveReleases = Effect.fn("apply.liveReleases")(function* (provision
   const listed = yield* Effect.tryPromise({ try: async () => releases(), catch: error => new OfficeError({ message: error instanceof Error ? error.message : String(error) }) });
   const read = decode(ReleaseList, listed, openDecodeOptions);
 
-  if (!read.ok) return yield* new OfficeError({ message: `tool ${provision.name}: its provider's release list isn't valid: ${read.errors.join("; ")}` });
+  if (Result.isFailure(read)) return yield* new OfficeError({ message: `tool ${provision.name}: its provider's release list isn't valid: ${read.failure.join("; ")}` });
 
-  return read.value;
+  return read.success;
 });
 
 /** What checking and staging a target need from the platform. */

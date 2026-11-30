@@ -44,7 +44,7 @@ const folders = Effect.fnUntraced(function* (dir: string) {
   if (!(yield* fs.exists(dir))) return [];
 
   return (yield* fs.readDirectoryEntries(dir)).filter((entry) => entry.type === "Directory" && !entry.name.startsWith(".")).map((entry) => entry.name);
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** The package folders in `.office/packages/`, declared or not. */
 export const pulledFolders = Effect.fn("selection.pulledFolders")(function* (office: Office) {
@@ -88,7 +88,7 @@ function ownershipProblems(office: Pick<Office, "dir" | "packages">, builtins: s
 export const requirePackageOwnership = Effect.fn("selection.requirePackageOwnership")(function* (office: Office) {
   const collisions = yield* plain(() => ownershipProblems(office, builtinPackages()));
 
-  if (collisions.length) return yield* new OfficeError(collisions.map(problem => problem.message).join("\n"));
+  if (collisions.length) return yield* new OfficeError({ message: collisions.map(problem => problem.message).join("\n") });
 });
 
 /**

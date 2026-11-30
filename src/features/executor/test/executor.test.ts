@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { executorAccess } from "../executor.ts";
-import { loadOffice } from "../../../office.ts";
 import { run } from "../../../../test/support/effect.ts";
+import { readOffice } from "../../../../test/support/office.ts";
 
 const access = (...args: Parameters<typeof executorAccess>) => run(executorAccess(...args));
 
@@ -94,20 +94,20 @@ afterEach(() => {
 /** What a request that should fail rejected with. */
 const failure = (pending: Promise<unknown> | undefined) => pending?.then(() => undefined, (caught: Error & { status?: number }) => caught);
 
-function withState(files: Record<string, string>) {
+async function withState(files: Record<string, string>) {
   mkdirSync(join(dir, "custom-state"), { recursive: true });
 
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, "custom-state", name), text);
 
-  return loadOffice(dir);
+  return readOffice(dir);
 }
 
 test("absent when the runtime has no Executor token", async () => {
-  expect(await access(withState({}))).toBeUndefined();
+  expect(await access(await withState({}))).toBeUndefined();
 });
 
 test("authenticates with the token from a custom state folder and takes only paths on the office's Executor", async () => {
-  const executor = await access(withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n` }));
+  const executor = await access(await withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n` }));
 
   expect(executor).toBeDefined();
   expect(JSON.stringify(executor)).not.toContain(token);
@@ -122,7 +122,7 @@ test("authenticates with the token from a custom state folder and takes only pat
 });
 
 test("a failed request names the method, path and status, never the token, and carries the status", async () => {
-  const executor = await access(withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n` }));
+  const executor = await access(await withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n` }));
   const error = await failure(executor?.request("GET", "/echo"));
 
   expect(error?.message).toContain("GET /echo: HTTP 401");
@@ -141,7 +141,7 @@ test("a redirect is refused, so neither the token nor the OpenCode password reac
   redirectTo = target.url.origin;
 
   try {
-    const executor = await access(withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n`, "secrets.env": `OPENCODE_PASSWORD=${password}\n` }));
+    const executor = await access(await withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n`, "secrets.env": `OPENCODE_PASSWORD=${password}\n` }));
     const error = await failure(executor?.request("GET", "/moved"));
 
     expect(error?.message).toContain("GET /moved: HTTP 307");
@@ -156,11 +156,11 @@ test("a redirect is refused, so neither the token nor the OpenCode password reac
 });
 
 test("a blank token counts as none", async () => {
-  expect(await access(withState({ "office-executor.env": "EXECUTOR_TOKEN=  \n" }))).toBeUndefined();
+  expect(await access(await withState({ "office-executor.env": "EXECUTOR_TOKEN=  \n" }))).toBeUndefined();
 });
 
 test("linking reuses another app's account for the host, connects one only when none exists, then leaves it", async () => {
-  const office = withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n`, "secrets.env": `OPENCODE_PASSWORD=${password}\n` });
+  const office = await withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n`, "secrets.env": `OPENCODE_PASSWORD=${password}\n` });
   const executor = await access(office);
 
   expect(await executor?.linkOpenCode("plain")).toEqual({ outcome: "not-required" });
@@ -179,14 +179,14 @@ test("linking reuses another app's account for the host, connects one only when 
 });
 
 test("a failed connection doesn't repeat the form carrying the password", async () => {
-  const executor = await access(withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n`, "secrets.env": "OPENCODE_PASSWORD=wrong\n" }));
+  const executor = await access(await withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n`, "secrets.env": "OPENCODE_PASSWORD=wrong\n" }));
   const error = await executor?.linkOpenCode("assistant").catch((caught: Error) => caught.message);
 
   expect(error).toBe("connecting assistant's OpenCode account failed: HTTP 400");
 });
 
 test("a missing password names the variable, not the state folder", async () => {
-  const executor = await access(withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n` }));
+  const executor = await access(await withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n` }));
   const error = await executor?.linkOpenCode("assistant").catch((caught: Error) => caught.message);
 
   expect(error).toContain("OPENCODE_PASSWORD");
@@ -194,7 +194,7 @@ test("a missing password names the variable, not the state folder", async () => 
 });
 
 test("a check's access only reads", async () => {
-  const executor = await access(withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n` }), { readOnly: true });
+  const executor = await access(await withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n` }), { readOnly: true });
 
   expect(await executor?.request("get", "/api/context")).toEqual({ organization: "org_1" });
   await expect(executor?.request("POST", "/api/organizations/org_1/apps", {})).rejects.toThrow("only reports");

@@ -5,18 +5,19 @@ import { basename, dirname, join } from "node:path";
 
 import { parse } from "yaml";
 
-import { loadOffice } from "../../../office.ts";
+import { type Office } from "../../../office.ts";
 import { appliedSpawns, spawnsLabel } from "../services.ts";
 import { preparePackageServices } from "../package-services.ts";
 import { planSweep, type Spawned } from "../package-spawns.ts";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { run } from "../../../../test/support/effect.ts";
 import { parseManifest } from "../../../loader/sources/manifest-schema.ts";
 import { recordRequiredBuiltins } from "../../../../test/support/test-builtin-record.ts";
 import { definitionText, writePackage } from "../../../../test/support/test-package.ts";
+import { readOffice } from "../../../../test/support/office.ts";
 
 /** Prepares the office's package services and applies them, as `office up` does; the spawns labels it dropped. */
-const applyServices = (office: ReturnType<typeof loadOffice>, upgrade: boolean) => run(preparePackageServices(office, upgrade).pipe(Effect.flatMap(services => services.apply)));
+const applyServices = (office: Office, upgrade: boolean) => run(preparePackageServices(office, upgrade).pipe(Effect.flatMap(services => services.apply)));
 
 let dir: string;
 
@@ -37,28 +38,28 @@ function write(path: string, content: string): void {
 const manifest = (name: string, head: string, label: string) => parseManifest(name, parse(`${head}spawns:\n  label: "${label}"\n`));
 
 test("a spawns label is one key=value naming the office and the package's namespace", () => {
-  expect(manifest("aws-emulator", "namespace: floci\n", "floci_namespace=office-${OFFICE_NAME}-floci")).toMatchObject({ ok: true, value: { spawns: { label: "floci_namespace=office-${OFFICE_NAME}-floci" } } });
-  expect(manifest("tool", "", "io.example.owner=${OFFICE_NAME}.tool")).toMatchObject({ ok: true });
+  expect(manifest("aws-emulator", "namespace: floci\n", "floci_namespace=office-${OFFICE_NAME}-floci")).toMatchObject(Result.succeed({ spawns: { label: "floci_namespace=office-${OFFICE_NAME}-floci" } }));
+  expect(Result.isSuccess(manifest("tool", "", "io.example.owner=${OFFICE_NAME}.tool"))).toBe(true);
 
   const officeError = ["spawns.label: its value must hold ${OFFICE_NAME} once and nothing else to interpolate, so it names only this office's resources"];
 
   // A fixed value would match the same tool's resources in every other office.
-  expect(manifest("tool", "", "tool_namespace=tool")).toEqual({ ok: false, errors: officeError });
-  expect(manifest("tool", "", "tool_namespace=${OFFICE_NAME}-${OFFICE_NAME}-tool")).toEqual({ ok: false, errors: officeError });
-  expect(manifest("tool", "", "tool_namespace=${OFFICE_NAME}-${TOOL_PORT}-tool")).toEqual({ ok: false, errors: officeError });
+  expect(manifest("tool", "", "tool_namespace=tool")).toEqual(Result.fail(officeError));
+  expect(manifest("tool", "", "tool_namespace=${OFFICE_NAME}-${OFFICE_NAME}-tool")).toEqual(Result.fail(officeError));
+  expect(manifest("tool", "", "tool_namespace=${OFFICE_NAME}-${TOOL_PORT}-tool")).toEqual(Result.fail(officeError));
 
   // Without the namespace, another package of the office could declare the same label.
   const namespaceError = ["spawns.label: its value must name the package's namespace (its name unless it sets namespace:) as a part between - _ or ., such as office-${OFFICE_NAME}-tool"];
 
-  expect(manifest("tool", "", "tool_namespace=office-${OFFICE_NAME}")).toEqual({ ok: false, errors: namespaceError });
-  expect(manifest("tool", "", "tool_namespace=office-${OFFICE_NAME}-toolbox")).toEqual({ ok: false, errors: namespaceError });
-  expect(manifest("aws-emulator", "namespace: floci\n", "ns=office-${OFFICE_NAME}-aws-emulator")).toEqual({ ok: false, errors: namespaceError });
+  expect(manifest("tool", "", "tool_namespace=office-${OFFICE_NAME}")).toEqual(Result.fail(namespaceError));
+  expect(manifest("tool", "", "tool_namespace=office-${OFFICE_NAME}-toolbox")).toEqual(Result.fail(namespaceError));
+  expect(manifest("aws-emulator", "namespace: floci\n", "ns=office-${OFFICE_NAME}-aws-emulator")).toEqual(Result.fail(namespaceError));
 
   // Compose's own project label would match the office's own containers.
-  expect(manifest("tool", "", "com.docker.compose.project=office-${OFFICE_NAME}-tool")).toMatchObject({ ok: false, errors: ["spawns.label: must not use a com.docker. key, which Docker and Compose set themselves"] });
+  expect(manifest("tool", "", "com.docker.compose.project=office-${OFFICE_NAME}-tool")).toMatchObject(Result.fail(["spawns.label: must not use a com.docker. key, which Docker and Compose set themselves"]));
 
   for (const label of ["office-${OFFICE_NAME}-tool", "a=b=office-${OFFICE_NAME}-tool", "a=office-${OFFICE_NAME}-tool b=c", "=office-${OFFICE_NAME}-tool"]) {
-    expect(manifest("tool", "", label)).toMatchObject({ ok: false, errors: [expect.stringContaining("must be one key=value label")] });
+    expect(manifest("tool", "", label)).toMatchObject(Result.fail([expect.stringContaining("must be one key=value label")]));
   }
 
   expect(spawnsLabel("floci_namespace=office-${OFFICE_NAME}-floci", "personal")).toBe("floci_namespace=office-personal-floci");
@@ -97,21 +98,21 @@ test("office up keeps a package's spawns label beside its applied copy and hands
   writePackage(join(office, "packages/plain/office.ts"), definitionText("{}"));
   write(join(office, "packages/plain/compose.yaml"), "services:\n  plain:\n    image: busybox\n");
 
-  expect(await applyServices(loadOffice(office), false)).toEqual([]);
+  expect(await applyServices(await readOffice(office), false)).toEqual([]);
   expect(readFileSync(label, "utf8")).toBe("tool_ns=office-t-tool\n");
-  expect(await run(appliedSpawns(loadOffice(office)))).toEqual(new Map([["tool", "tool_ns=office-t-tool"]]));
+  expect(await run(appliedSpawns(await readOffice(office)))).toEqual(new Map([["tool", "tool_ns=office-t-tool"]]));
 
   // A changed label waits with its compose file for --upgrade: it describes what the applied copy runs.
   writePackage(join(office, "packages/tool/revised.ts"), definitionText('{ spawns: { label: "tool_ns=${OFFICE_NAME}.tool" } }'));
   write(join(office, "packages/tool/compose.yaml"), "services:\n  tool:\n    image: busybox:1\n");
-  await applyServices(loadOffice(office), false);
+  await applyServices(await readOffice(office), false);
   expect(readFileSync(label, "utf8")).toBe("tool_ns=office-t-tool\n");
-  await applyServices(loadOffice(office), true);
+  await applyServices(await readOffice(office), true);
   expect(readFileSync(label, "utf8")).toBe("tool_ns=t.tool\n");
 
   // Once the package leaves office.yaml, its label comes back for the sweep and its state goes.
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: plain\n");
-  expect(await applyServices(loadOffice(office), false)).toEqual(["tool_ns=t.tool"]);
+  expect(await applyServices(await readOffice(office), false)).toEqual(["tool_ns=t.tool"]);
   expect(existsSync(label)).toBe(false);
-  expect(await run(appliedSpawns(loadOffice(office)))).toEqual(new Map());
+  expect(await run(appliedSpawns(await readOffice(office)))).toEqual(new Map());
 });

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Plugin, Skill } from "@opencode/plugin/effect";
 import type { SkillEditor } from "@opencode/plugin/effect/skill";
-import { Effect, Queue } from "effect";
+import { Effect, Queue, Result } from "effect";
 
 import { parse } from "yaml";
 
@@ -30,23 +30,23 @@ const compose: Compose = parse(composeText);
 const manifest = parseManifest("aws-emulator", { ...definition, settings: definition.settings && new EffectSettings(definition.settings) });
 
 test("office accepts the manifest and the compose file", () => {
-  if (!manifest.ok) throw new Error(manifest.errors.join("\n"));
+  if (Result.isFailure(manifest)) throw new Error(manifest.failure.join("\n"));
 
-  expect(manifest.value.namespace).toBe("floci");
-  expect(composeProblems(manifest.value.namespace, composeText)).toEqual([]);
+  expect(manifest.success.namespace).toBe("floci");
+  expect(composeProblems(manifest.success.namespace, composeText)).toEqual([]);
 });
 
 test("the spawns label is the namespace Floci labels what it starts with, so office down removes it", () => {
-  if (!manifest.ok) throw new Error(manifest.errors.join("\n"));
+  if (Result.isFailure(manifest)) throw new Error(manifest.failure.join("\n"));
 
-  expect(manifest.value.spawns?.label).toBe(`floci_namespace=${compose.services.floci.environment.FLOCI_DOCKER_RESOURCE_NAMESPACE}`);
-  expect(spawnsLabel(manifest.value.spawns?.label ?? "", "personal")).toBe("floci_namespace=office-personal-floci");
+  expect(manifest.success.spawns?.label).toBe(`floci_namespace=${compose.services.floci.environment.FLOCI_DOCKER_RESOURCE_NAMESPACE}`);
+  expect(spawnsLabel(manifest.success.spawns?.label ?? "", "personal")).toBe("floci_namespace=office-personal-floci");
 });
 
 test("the compose file uses only the package's settings and the office's name", () => {
-  if (!manifest.ok) throw new Error(manifest.errors.join("\n"));
+  if (Result.isFailure(manifest)) throw new Error(manifest.failure.join("\n"));
 
-  const { namespace, settings } = manifest.value;
+  const { namespace, settings } = manifest.success;
   const used = new Set([...composeText.matchAll(/\$\{([A-Z0-9_]+)/g)].map((match) => match[1]));
 
   // source_reference reaches the compose file's environment too, but no service needs it.

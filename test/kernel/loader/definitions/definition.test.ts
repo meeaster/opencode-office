@@ -1,3 +1,4 @@
+import { Result } from "effect";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -40,10 +41,8 @@ function definition(name: string, files: Record<string, string>) {
 test("a definition loads from the path package.json names and must be the result of Package.define", async () => {
   // Reading a definition registers the executable's SDK itself. Neither
   // package.json has a description.
-  expect(await definition("module", { "package.json": packageJsonText("module", "src/definition.ts"), "src/definition.ts": valid })).toMatchObject({ ok: true, value: { file: "packages/module/src/definition.ts", manifest: { namespace: "module" } } });
-  expect(await definition("plain", { "package.json": packageJsonText("plain"), "office.ts": 'export default {}' })).toEqual({
-    ok: false, errors: ["packages/plain/office.ts: the definition must be the result of Package.define from @office/sdk"],
-  });
+  expect(await definition("module", { "package.json": packageJsonText("module", "src/definition.ts"), "src/definition.ts": valid })).toMatchObject(Result.succeed({ file: "packages/module/src/definition.ts", manifest: { namespace: "module" } }));
+  expect(await definition("plain", { "package.json": packageJsonText("plain"), "office.ts": 'export default {}' })).toEqual(Result.fail(["packages/plain/office.ts: the definition must be the result of Package.define from @office/sdk"]));
 });
 
 test("a definition that cannot be read names its file and reason, whatever went wrong", async () => {
@@ -56,8 +55,8 @@ test("a definition that cannot be read names its file and reason, whatever went 
   ] as const) {
     const read = await definition(name, files);
 
-    expect(read.ok).toBe(false);
-    expect(read.ok ? "" : read.errors.join("\n")).toContain(reason);
+    expect(Result.isSuccess(read)).toBe(false);
+    expect(Result.isSuccess(read) ? "" : read.failure.join("\n")).toContain(reason);
   }
 });
 
@@ -66,7 +65,7 @@ test("a YAML definition fails naming the definition file", async () => {
     const name = file.endsWith("yaml") ? "yaml" : "yml";
     const read = await definition(name, { "package.json": packageJsonText(name, file), [file]: "namespace: notes\n" });
 
-    expect(read).toMatchObject({ ok: false, errors: [expect.stringContaining(`packages/${name}/${file}:`)] });
+    expect(read).toMatchObject(Result.fail([expect.stringContaining(`packages/${name}/${file}:`)]));
   }
 });
 
@@ -79,13 +78,13 @@ test("loading a definition lists the providers package.json maps without importi
     "skills.ts": thrower,
   });
 
-  expect(await definition("plain", files("plain", "{}"))).toMatchObject({ ok: true, value: { integrations: [{ provider: "skills", module: "skills.ts" }] } });
+  expect(await definition("plain", files("plain", "{}"))).toMatchObject(Result.succeed({ integrations: [{ provider: "skills", module: "skills.ts" }] }));
 
   for (const [name, body, key] of [
     ["requested", '{ integrations: { "@office/skills": { requested: () => true } } }', "integrations"],
     ["by-default", '{ integrations: { "@office/skills": { enabledByDefault: true } } }', "integrations"],
     ["executor-app", "{ executor_app: {} }", "executor_app"],
   ] as const) {
-    expect(await definition(name, files(name, body))).toMatchObject({ ok: false, errors: [expect.stringContaining(`packages/${name}/office.ts: ${key}: must be a mapping of`)] });
+    expect(await definition(name, files(name, body))).toMatchObject(Result.fail([expect.stringContaining(`packages/${name}/office.ts: ${key}: must be a mapping of`)]));
   }
 });

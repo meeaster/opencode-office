@@ -5,11 +5,11 @@ import { join } from "node:path";
 
 import { Effect, Result, Schema } from "effect";
 
-import { loadOffice } from "../../../src/office.ts";
 import { contextReport, parseModel, probeTitle, removeStrayProbes } from "../../../src/commands/context.ts";
 import { httpClient } from "../../../src/lib/http.ts";
 import { toolPath } from "../../../src/tool.ts";
 import { run } from "../../support/effect.ts";
+import { readOffice } from "../../support/office.ts";
 
 const auth = `Basic ${Buffer.from("opencode:fixture").toString("base64")}`;
 
@@ -94,7 +94,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-function officeAt(server: { url: URL }, extra = "") {
+async function officeAt(server: { url: URL }, extra = "") {
   const dir = mkdtempSync(join(tmpdir(), "office-ctx-test-"));
 
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -102,7 +102,7 @@ function officeAt(server: { url: URL }, extra = "") {
   writeFileSync(join(dir, "secrets.env"), "OPENCODE_PASSWORD=fixture\n");
   mkdirSync(join(dir, "repos/notes"), { recursive: true });
 
-  return loadOffice(dir);
+  return readOffice(dir);
 }
 
 const measure = (...args: Parameters<typeof contextReport>) => run(contextReport(...args).pipe(Effect.provide(httpClient)));
@@ -123,12 +123,12 @@ test("parses OpenCode's provider/model#variant notation", () => {
   }
 });
 
-test("office.yaml does not accept context models", () => {
+test("office.yaml does not accept context models", async () => {
   const { server } = fakeServer(() => ({}));
 
   cleanups.push(() => server.stop(true));
 
-  expect(() => officeAt(server, "context:\n  models: [provider/model]\n")).toThrow("context");
+  await expect(officeAt(server, "context:\n  models: [provider/model]\n")).rejects.toThrow("context");
 });
 
 test("counts input and cache tokens, reports the folder's entries and deletes every probe session", async () => {
@@ -138,7 +138,7 @@ test("counts input and cache tokens, reports the folder's entries and deletes ev
 
   cleanups.push(() => server.stop(true));
 
-  const office = officeAt(server);
+  const office = await officeAt(server);
   const report = await measure(office, join(office.dir, "repos/notes"), ["openai/gpt-6-luna#low", "claude-agent/haiku#low"]);
 
   expect(report.failed).toBe(false);
@@ -159,7 +159,7 @@ test("a failed request reports the provider's message, still deletes the session
 
   cleanups.push(() => server.stop(true));
 
-  const office = officeAt(server);
+  const office = await officeAt(server);
   const report = await measure(office, office.dir, ["broke/model", "fine/model"]);
 
   expect(report.failed).toBe(true);
@@ -173,7 +173,7 @@ test("a prompt the server refuses still deletes the session", async () => {
 
   cleanups.push(() => server.stop(true));
 
-  const office = officeAt(server);
+  const office = await officeAt(server);
   const report = await measure(office, office.dir, ["down/model"]);
 
   expect(report.failed).toBe(true);
@@ -191,7 +191,7 @@ test("removes only leftover sessions titled exactly as probes", async () => {
 
   cleanups.push(() => server.stop(true));
 
-  expect(await run(removeStrayProbes(officeAt(server)).pipe(Effect.provide(httpClient)))).toBe(2);
+  expect(await run(removeStrayProbes(await officeAt(server)).pipe(Effect.provide(httpClient)))).toBe(2);
   expect([...sessions.keys()].sort()).toEqual(["ses_mine", "ses_other"]);
 });
 
@@ -206,7 +206,7 @@ test("context requires --model, rejects a folder argument and measures the worki
 
   cleanups.push(() => server.stop(true));
 
-  const office = officeAt(server);
+  const office = await officeAt(server);
   const cwd = join(office.dir, "repos/notes");
   const command = [process.execPath, toolPath("src/cli.ts"), "--office", office.dir, "context"];
 

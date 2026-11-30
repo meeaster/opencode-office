@@ -1,13 +1,12 @@
 import { expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import { machineFixture, makeEnvironmentOffice as makeOffice, write } from "../../../../test/support/machine.fixture.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { definitionText, writePackage } from "../../../../test/support/test-package.ts";
 import { gatherPackages } from "../../../gather.ts";
-import { loadOffice } from "../../../office.ts";
 import { parseManifest } from "../../../loader/sources/manifest-schema.ts";
 import { globalConfD } from "../../mise-integration/machine-files.ts";
 import { projectionPath } from "../../tools/applied.ts";
@@ -17,6 +16,7 @@ import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { grantConsent } from "../record.ts";
 import { configureStartup } from "../shell-startup.ts";
 import { run } from "../../../../test/support/effect.ts";
+import { readOffice } from "../../../../test/support/office.ts";
 
 const fixture = machineFixture({ scratchHome: true });
 
@@ -54,13 +54,13 @@ test("the environment file carries the office's minimum release age, and sync re
   const { office } = fixture;
 
   makeOffice(office, { tools: "minimum_release_age: 36h\n" });
-  await run(grantConsent(loadOffice(office), ""));
-  await sync(loadOffice(office));
+  await run(grantConsent(await readOffice(office), ""));
+  await sync(await readOffice(office));
 
   expect(ageVariables()).toBe("2|2160|36 hours|P2D|36h");
 
   makeOffice(office, { tools: "minimum_release_age: 0d\n" });
-  expect(await sync(loadOffice(office))).toContain(`rewrote ${hostFolders().envFile}, the office's environment file`);
+  expect(await sync(await readOffice(office))).toContain(`rewrote ${hostFolders().envFile}, the office's environment file`);
   expect(ageVariables()).toBe("0|0|unset|unset|0d");
 });
 
@@ -68,8 +68,8 @@ test("with the firewall off, the environment file still carries the office's min
   const { office } = fixture;
 
   makeOffice(office, { firewall: false });
-  await run(grantConsent(loadOffice(office), ""));
-  await sync(loadOffice(office));
+  await run(grantConsent(await readOffice(office), ""));
+  await sync(await readOffice(office));
   expect(ageVariables()).toBe("3|4320|3 days|P3D|3d");
 });
 
@@ -77,8 +77,8 @@ test("a package's host PATH entries add package-relative, home-relative and abso
   const { dir, office } = fixture;
 
   makeOffice(office, { path: ["bin", "~/.local/bin", "/opt/demo/bin"] });
-  await run(grantConsent(loadOffice(office), ""));
-  await sync(loadOffice(office));
+  await run(grantConsent(await readOffice(office), ""));
+  await sync(await readOffice(office));
 
   const env = readFileSync(hostFolders().envFile, "utf8");
 
@@ -87,12 +87,12 @@ test("a package's host PATH entries add package-relative, home-relative and abso
 
   const sourced = Bun.spawnSync(["sh", "-c", `. '${hostFolders().envFile}'; printf '%s' "$PATH"`], { env: { PATH: "/usr/bin:/bin" } }).stdout.toString();
 
-  expect(sourced).toBe(`${hostWrappers(hostFolders())}:${projectionPath(loadOffice(office))}:${join(process.env.MISE_DATA_DIR || join(dir, "home/.local/share/mise"), "shims")}:${join(dir, "home/.opencode/bin")}:${join(office, "packages/demo/bin")}:${join(dir, "home/.local/bin")}:/opt/demo/bin:/usr/bin:/bin`);
+  expect(sourced).toBe(`${hostWrappers(hostFolders())}:${projectionPath(await readOffice(office))}:${join(process.env.MISE_DATA_DIR || join(dir, "home/.local/share/mise"), "shims")}:${join(dir, "home/.opencode/bin")}:${join(office, "packages/demo/bin")}:${join(dir, "home/.local/bin")}:/opt/demo/bin:/usr/bin:/bin`);
 
   const manifest = join(office, "packages/demo/package.json");
   const json = readFileSync(manifest, "utf8");
   write(manifest, "{");
-  expect((await sync(loadOffice(office))).join("\n")).toContain("FAILED package demo: package.json: JSON Parse error");
+  expect((await sync(await readOffice(office))).join("\n")).toContain("FAILED package demo: package.json: JSON Parse error");
   expect(readFileSync(hostFolders().envFile, "utf8")).toBe(env);
   write(manifest, json);
 });
@@ -101,7 +101,7 @@ test("a required package can contribute a host PATH entry without a settings ent
   const { office: dir } = fixture;
 
   makeOffice(dir);
-  const office = loadOffice(dir);
+  const office = await readOffice(dir);
   await sync(office);
 
   const { packages } = await run(gatherPackages(office));
@@ -131,8 +131,8 @@ test("a package that fails to read stops sync: a deselected package's machine in
     write(join(office, `packages/${name}/install.ts`), "");
   }
 
-  await run(grantConsent(loadOffice(office), ""));
-  const syncPackages = () => sync(loadOffice(office), { scope: "packages" });
+  await run(grantConsent(await readOffice(office), ""));
+  const syncPackages = async () => sync(await readOffice(office), { scope: "packages" });
   expect((await syncPackages()).join("\n")).not.toContain("FAILED");
   const confD = await run(globalConfD());
   const link = (name: string) => join(confD, `office-t-1-${name}.toml`);
@@ -159,7 +159,7 @@ test("host PATH entries cannot contain shell code, PATH separators or parent tra
   const errors = (path: string[]) => {
     const result = parseManifest("bad", { host: { path } });
 
-    return result.ok ? [] : result.errors;
+    return Result.isSuccess(result) ? [] : result.failure;
   };
 
   expect(errors(["$HOME/bin"])).toEqual([expect.stringContaining("host.path[0]: must be a folder such as ~/.local/bin")]);

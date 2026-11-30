@@ -16,7 +16,7 @@ import { applicationLease } from "./lease.ts";
  */
 export const copyVerbatim = (from: string, to: string, filter?: (path: string) => boolean) => Effect.try({
   try: () => cpSync(from, to, { recursive: true, verbatimSymlinks: true, filter }),
-  catch: error => new OfficeError(error instanceof Error ? error.message : String(error)),
+  catch: error => new OfficeError({ message: error instanceof Error ? error.message : String(error) }),
 });
 
 /** What lstat says about `path`, or undefined when nothing is there. */
@@ -59,7 +59,7 @@ export const prepareSources = Effect.fn("publication.prepareSources")(function* 
       const old = join(previous, "packages", item.entry.name);
       const dir = join(packages, item.entry.name);
 
-      if ((yield* lstatIfAny(old))?.type === "SymbolicLink") return yield* new OfficeError(`cannot materialize redirected package ${old}`);
+      if ((yield* lstatIfAny(old))?.type === "SymbolicLink") return yield* new OfficeError({ message: `cannot materialize redirected package ${old}` });
 
       const locked = boundCommit(lock, item.entry);
       const bound = commits.get(item.entry.name) ?? locked;
@@ -124,4 +124,4 @@ export const prepareSources = Effect.fn("publication.prepareSources")(function* 
   }));
 
   return { validate, rejected };
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

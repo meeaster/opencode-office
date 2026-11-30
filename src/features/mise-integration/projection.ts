@@ -9,7 +9,7 @@ import { machineFolders } from "../machine/paths.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
 import { systemApplies, systemSection } from "./system.ts";
 import { defaultOffSetting, SystemBlock } from "../../loader/sources/manifest-schema.ts";
-import { decode, openDecodeOptions, type Parsed } from "../../parse.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
 import { keysAre, looseStruct, SettingValue } from "../../schema.ts";
 
 /** Whether a registry holds machine claims: tools, tasks, host installs or system recipes. */
@@ -38,17 +38,17 @@ const asset = Effect.fnUntraced(function* (item: InstalledPackage, file: string)
     return !relative(yield* fs.realPath(item.dir), yield* fs.realPath(path)).startsWith("..");
   }).pipe(Effect.orElseSucceed(() => false));
 
-  if (!inside) return yield* new OfficeError(`${file} must be a file inside package ${item.entry.name}`);
+  if (!inside) return yield* new OfficeError({ message: `${file} must be a file inside package ${item.entry.name}` });
 });
 
 /** A recipe without its ready paths, which its bootstrap file adds to; decoded with `openDecodeOptions`, which drop the recipe's name and ready paths. */
 const RecipeBlock = SystemBlock.mapFields(Struct.omit(["ready"]));
 
 /** `result`'s value, or an error naming each problem. */
-function decoded<T>(result: Parsed<T>): T {
-  if (!result.ok) throw new Error(result.errors.join("; "));
+function decoded<T>(result: Result.Result<T, string[]>): T {
+  if (Result.isFailure(result)) throw new Error(result.failure.join("; "));
 
-  return result.value;
+  return result.success;
 }
 
 type ClaimRow = { id: string; value: unknown };
@@ -111,9 +111,9 @@ export const recipeSystem = Effect.fn("mise.recipeSystem")(function* (item: Inst
 
   const system = decode(SystemBlock, { ...block, ready: [...new Set([...block.ready, ...present])] });
 
-  if (!system.ok) return yield* new OfficeError(`system recipe ${name}: ${system.errors.join("; ")}`);
+  if (Result.isFailure(system)) return yield* new OfficeError({ message: `system recipe ${name}: ${system.failure.join("; ")}` });
 
-  return system.value;
+  return system.success;
 });
 
 /** Sync's check of the files a package's claims name: each task's script and its recipe's scripts are files inside it. */
@@ -155,15 +155,15 @@ function effectivePath(path: string, home: string) {
 
 const readBootstrap = Effect.fnUntraced(function* (item: InstalledPackage, file: string) {
   const fs = yield* FileSystem.FileSystem;
-  const text = yield* fs.readFileString(join(item.dir, file)).pipe(Effect.mapError(error => new OfficeError(error.message)));
+  const text = yield* fs.readFileString(join(item.dir, file)).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
   const toml = Toml.parse(text);
 
-  if (Result.isFailure(toml)) return yield* new OfficeError(toml.failure.message);
+  if (Result.isFailure(toml)) return yield* new OfficeError({ message: toml.failure.message });
   const read = decode(Native, toml.success);
 
-  if (!read.ok) return yield* new OfficeError(read.errors.join("; "));
+  if (Result.isFailure(read)) return yield* new OfficeError({ message: read.failure.join("; ") });
 
-  return read.value.bootstrap;
+  return read.success.bootstrap;
 });
 
 type PathClaim = { owner: string; directory: boolean; absent: boolean };
@@ -206,7 +206,9 @@ export const destinationProblems = Effect.fn("mise.destinationProblems")(functio
       const read = yield* Effect.result(Effect.gen(function* () {
         const section = yield* systemSection(office, item);
 
-        return section.ok ? { ok: true as const, value: yield* readBootstrap(item, system.bootstrap) } : section;
+        if (Result.isFailure(section)) return Result.fail(section.failure);
+
+        return Result.succeed(yield* readBootstrap(item, system.bootstrap));
       }));
 
       if (Result.isFailure(read)) {
@@ -214,12 +216,12 @@ export const destinationProblems = Effect.fn("mise.destinationProblems")(functio
         continue;
       }
 
-      if (!read.success.ok) {
-        problems.push(`package ${owner}: ${read.success.errors.join("; ")}; .office/mise/${owner}.toml is left as it was`);
+      if (Result.isFailure(read.success)) {
+        problems.push(`package ${owner}: ${read.success.failure.join("; ")}; .office/mise/${owner}.toml is left as it was`);
         continue;
       }
 
-      const recipe = read.success.value;
+      const recipe = read.success.success;
 
       for (const [path, spec] of Object.entries(recipe.files ?? {})) claim(path, owner, false, spec.state === "absent");
 

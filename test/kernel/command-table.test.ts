@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,9 +8,9 @@ import { declaredCommands, nameProblems, packageRoute, reservedSubcommands, rese
 import { office } from "../../src/commands/office.ts";
 import { OfficeError } from "../../src/office.ts";
 import { git } from "../../src/git.ts";
-import { loadOffice } from "../../src/office.ts";
 import { parseManifest } from "../../src/loader/sources/manifest-schema.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
+import { readOffice } from "../support/office.ts";
 
 // What the loader reads a handler as; the parser only checks that it is a function.
 const run = () => Effect.void;
@@ -24,26 +24,23 @@ test("a definition declares commands by name: a name or alias is lowercase words
     const read = commands(name, [alias]);
     const wrong = name === "Draft Show" ? name : alias;
 
-    expect(read.ok).toBe(false);
-    expect(read.ok ? "" : read.errors.join("\n")).toContain(`invalid route ${JSON.stringify(wrong)}`);
+    expect(Result.isSuccess(read)).toBe(false);
+    expect(Result.isSuccess(read) ? "" : read.failure.join("\n")).toContain(`invalid route ${JSON.stringify(wrong)}`);
   }
 
   const read = commands("draft show", ["draft read"]);
 
-  expect(read.ok && declaredCommands(read.value)).toEqual([{ name: "draft show", aliases: ["draft read"], summary: "Draft", run }]);
-  expect(parseManifest("draft", { commands: { "draft show": { summary: "two\nlines", run } } })).toMatchObject({ ok: false, errors: [expect.stringContaining("single-line")] });
+  expect(Result.isSuccess(read) && declaredCommands(read.success)).toEqual([{ name: "draft show", aliases: ["draft read"], summary: "Draft", run }]);
+  expect(parseManifest("draft", { commands: { "draft show": { summary: "two\nlines", run } } })).toMatchObject(Result.fail([expect.stringContaining("single-line")]));
   // A bad name and a bad body are both reported.
-  expect(parseManifest("draft", { commands: { "Draft Show": { summary: "two\nlines", run } } })).toMatchObject({ ok: false, errors: [expect.stringContaining("invalid route"), expect.stringContaining("single-line")] });
+  expect(parseManifest("draft", { commands: { "Draft Show": { summary: "two\nlines", run } } })).toMatchObject(Result.fail([expect.stringContaining("invalid route"), expect.stringContaining("single-line")]));
 });
 
 test("a command declares exactly one handler, result or run; sync names the package and the command", async () => {
   const result = () => Effect.succeed("");
 
-  expect(parseManifest("draft", { commands: { "draft text": { summary: "Text", result } } })).toMatchObject({ ok: true, value: { commands: { "draft text": { result } } } });
-  expect(parseManifest("draft", { commands: { "draft both": { summary: "Both", result, run }, "draft none": { summary: "None" }, "draft word": { summary: "Word", result: "text" } } })).toEqual({
-    ok: false,
-    errors: ["commands.draft both: must declare exactly one of result or run", "commands.draft none: must declare exactly one of result or run", "commands.draft word.result: expected a command handler"],
-  });
+  expect(parseManifest("draft", { commands: { "draft text": { summary: "Text", result } } })).toMatchObject(Result.succeed({ commands: { "draft text": { result } } }));
+  expect(parseManifest("draft", { commands: { "draft both": { summary: "Both", result, run }, "draft none": { summary: "None" }, "draft word": { summary: "Word", result: "text" } } })).toEqual(Result.fail(["commands.draft both: must declare exactly one of result or run", "commands.draft none: must declare exactly one of result or run", "commands.draft word.result: expected a command handler"]));
 
   const office = mkdtempSync(join(tmpdir(), "office-handlers-"));
 
@@ -51,7 +48,7 @@ test("a command declares exactly one handler, result or run; sync names the pack
     writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: untyped\n");
     writePackage(join(office, "packages/untyped/office.ts"), definitionText('{commands:{"untyped both":{summary:"Both",result: () => Effect.succeed(""),run: () => Effect.void}}}'));
     git(["init", "--quiet", office]);
-    const changes = await sync(loadOffice(office), { scope: "packages" });
+    const changes = await sync(await readOffice(office), { scope: "packages" });
 
     expect(changes.filter(line => line.includes("exactly one"))).toEqual(["FAILED package untyped: packages/untyped/office.ts: commands.untyped both: must declare exactly one of result or run"]);
   } finally {
@@ -62,11 +59,11 @@ test("a command declares exactly one handler, result or run; sync names the pack
 test("constructor and prototype are routes like any other, as a name and as an alias", () => {
   const read = parseManifest("draft", { commands: { constructor: { summary: "Build", aliases: ["prototype"], run }, prototype: { summary: "Sketch", run } } });
 
-  expect(read.ok && declaredCommands(read.value)).toEqual([
+  expect(Result.isSuccess(read) && declaredCommands(read.success)).toEqual([
     { name: "constructor", aliases: ["prototype"], summary: "Build", run },
     { name: "prototype", aliases: [], summary: "Sketch", run },
   ]);
-  expect(read.ok && messages(...declaredCommands(read.value).map(command => owned("draft", command.name, command.aliases)))).toEqual(["command prototype claimed twice by package draft"]);
+  expect(Result.isSuccess(read) && messages(...declaredCommands(read.success).map(command => owned("draft", command.name, command.aliases)))).toEqual(["command prototype claimed twice by package draft"]);
 });
 
 test("each name or alias has one owner, across packages and within one", () => {
@@ -107,7 +104,7 @@ test("only tokens before -- are the CLI's: the package gets -- and what follows 
   expect(packageRoute(["notes", "--"])).toEqual({ office: undefined, words: ["notes", "--"] });
   expect(packageRoute(["notes", "--office=--help"])).toEqual({ office: "--help", words: ["notes"] });
 
-  expect(() => packageRoute(["notes", "show", "--office"])).toThrow(new OfficeError("option --office needs a folder: --office <dir>"));
+  expect(() => packageRoute(["notes", "show", "--office"])).toThrow(new OfficeError({ message: "option --office needs a folder: --office <dir>" }));
   expect(() => packageRoute(["notes", "--office", "--", "x"])).toThrow("option --office is ambiguous: -- starts with a dash; to name such a folder, use --office=--");
   expect(() => packageRoute(["--office", "--help", "notes"])).toThrow("option --office is ambiguous: --help starts with a dash; to name such a folder, use --office=--help");
   expect(() => packageRoute(["notes", "--office", "-h"])).toThrow("option --office is ambiguous");
@@ -146,7 +143,7 @@ test("sync reports a reserved name, or one claimed twice, by command-only packag
     // A failed setup doesn't withdraw a claim.
     writePackage(join(office, "packages/quill/office.ts"), definitionText('{setup: () => Effect.fail(new PackageError({message: "setup failed"})),commands:{"gui extra":{summary:"Extra",run: () => Effect.void}}}'));
     git(["init", "--quiet", office]);
-    const changes = await sync(loadOffice(office), { scope: "packages" });
+    const changes = await sync(await readOffice(office), { scope: "packages" });
 
     expect(changes).toContain("FAILED package notes: command sync extra is reserved");
     expect(changes).toContain("FAILED command shared show claimed by both package notes and package pages");

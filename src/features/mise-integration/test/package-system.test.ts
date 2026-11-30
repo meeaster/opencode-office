@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
-import { loadOffice } from "../../../office.ts";
 import { machinePlatform, systemApplies, systemPlatformVariable } from "../system.ts";
 import { run as runEffect } from "../../../../test/support/effect.ts";
 import { installedPackages } from "../../../loader/definitions/inventory.ts";
@@ -10,6 +9,7 @@ import { requiredPackages } from "../../../loader/sources/selection.ts";
 import { project } from "../projection.ts";
 import { mise, type Recipe } from "../../../../packages/mise-integration/handles.ts";
 import { demo, dir, fragment, mode, notes, office, on, ready, recipe, systemOffice, write } from "./package-system.fixture.ts";
+import { readOffice } from "../../../../test/support/office.ts";
 
 systemOffice();
 
@@ -20,7 +20,7 @@ test("native directories allow children; absent and conditional files own paths 
   const file = join(office, "packages/demo/system/bootstrap.toml");
   write(file, `[bootstrap.directories."~/.config/demo"]\nmode="0755"\n[bootstrap.files."~/.config/demo/old"]\nstate="absent"\n[bootstrap.files."~/.config/demo/optional"]\nos="macos"\ncontent="mac"\n`);
   const manifest = join(office, "packages/demo/office.ts");
-  const run = () => sync(loadOffice(office), { scope: "packages" });
+  const run = async () => sync(await readOffice(office), { scope: "packages" });
   expect((await run()).join("\n")).not.toContain("FAILED");
   expect((await notes()).notes).toContain("Example is set up on this machine");
   const original = fragment();
@@ -42,7 +42,7 @@ test("a recipe refuses bootstrap files with hooks or tables outside bootstrap", 
 
   for (const table of ["bootstrap.hooks", "tools"]) {
     write(bootstrap, `[bootstrap.packages]\n[${table}]\n`);
-    expect((await sync(loadOffice(office))).join("\n")).toContain(`FAILED package demo: ${table}: Expected no excess property`);
+    expect((await sync(await readOffice(office))).join("\n")).toContain(`FAILED package demo: ${table}: Expected no excess property`);
     expect(fragment()).toBe("");
   }
 });
@@ -62,7 +62,7 @@ test("the machine's platform comes from os-release and the kernel, unless the va
 
 test("a recipe applies only when office.yaml explicitly enables its setting", async () => {
   const read = async () => {
-    const loaded = loadOffice(office);
+    const loaded = await readOffice(office);
     const inventory = await runEffect(installedPackages(loaded, new Set(requiredPackages)));
     const item = inventory.installed.find(candidate => candidate.entry.name === "demo");
 
@@ -92,7 +92,7 @@ async function refusesRecipes(cases: [Partial<Recipe>, string][]) {
 
   for (const [overrides, reason] of cases) {
     demo(recipe(overrides));
-    expect((await sync(loadOffice(office))).join("\n")).toContain(reason);
+    expect((await sync(await readOffice(office))).join("\n")).toContain(reason);
   }
 }
 

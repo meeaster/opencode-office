@@ -5,7 +5,6 @@ import { CliError, Flag, GlobalFlag } from "effect/cli";
 import { homedir } from "node:os";
 
 import type { Reader } from "../direct-commands.ts";
-import { plain } from "../lib/plain.ts";
 import { runReader } from "../loader/installed/reader.ts";
 import { currentOffice, findOffice, type Office, type OfficeError } from "../office.ts";
 import { reported, type Reporter } from "../report/index.ts";
@@ -35,7 +34,7 @@ export class Invocation extends Context.Service<Invocation, { readonly reader: R
 export const commandOffice = Effect.gen(function* () {
   const office = Option.getOrUndefined(yield* OfficeFlag);
 
-  return yield* plain(() => currentOffice({ office }));
+  return yield* currentOffice({ office });
 });
 
 /** A flag this command needs that wasn't given, refused as the parser refuses a missing one. */
@@ -44,7 +43,7 @@ export function missingFlag(commandPath: readonly string[], option: string) {
 }
 
 /** The office at or above `start`, or undefined when there is none. */
-export const foundOffice = (start: string) => plain(() => findOffice(start)).pipe(Effect.orElseSucceed(() => undefined));
+export const foundOffice = (start: string) => findOffice(start).pipe(Effect.orElseSucceed(() => undefined));
 
 export const write = (text: string) => Effect.sync(() => {
   process.stdout.write(text);

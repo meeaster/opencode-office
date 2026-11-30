@@ -1,7 +1,7 @@
 // Read native source declarations, never substitute variables or evaluate OpenCode's config.
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Effect, FileSystem, Schema, SchemaGetter } from "effect";
+import { Effect, FileSystem, Result, Schema, SchemaGetter } from "effect";
 import { OfficeError } from "../../office.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 import { looseStruct } from "../../schema.ts";
@@ -73,12 +73,12 @@ export const configSources = Effect.fn("opencode.configSources")(function* (root
 
     const declared = decode(Declaration, Bun.JSONC.parse(yield* fs.readFileString(path)), openDecodeOptions);
 
-    if (!declared.ok) return undefined;
+    if (Result.isFailure(declared)) return undefined;
 
     const sources: Source[] = [{ origin, description: "native config" }];
 
     for (const field of ["plugin", "plugins"] as const) {
-      for (const [index, spec] of declared.value[field].entries()) sources.push(yield* configured(root, path, `${origin}#${field}[${index}]`, spec));
+      for (const [index, spec] of declared.success[field].entries()) sources.push(yield* configured(root, path, `${origin}#${field}[${index}]`, spec));
     }
 
     return sources;

@@ -9,7 +9,6 @@ import { opencode } from "../../packages/opencode/handles.ts";
 import { contributedAssets } from "../../src/features/opencode/assets.ts";
 import { commandHelp, dispatchCommand } from "../../src/direct-commands.ts";
 import { gatherPackages, parseEntries, readEntries, type SetUp } from "../../src/gather.ts";
-import { loadOffice } from "../../src/office.ts";
 import { definitionGate } from "../../src/loader/definitions/inventory.ts";
 import type { Registered } from "../../src/loader/definitions/registration.ts";
 import type { ResolvedPackage } from "../../src/loader/sources/selection.ts";
@@ -17,6 +16,7 @@ import { fixtureFileHashes, recordRequiredBuiltins } from "../support/test-built
 import { registryProviders } from "../support/registries.fixture.ts";
 import { definitionText, settingsSchema, writePackage } from "../support/test-package.ts";
 import { run, failureOf } from "../support/effect.ts";
+import { readOffice } from "../support/office.ts";
 
 let dir: string;
 
@@ -100,7 +100,7 @@ test("two packages may declare a name and a longer one starting with it; two dec
     long: { body: '{commands:{"notes show":{summary:"Show",run: ({args}) => Effect.sync(() => console.log("long", args.join(",")))}},committed:[".office/notes/",".office/alpha/"]}' },
   });
 
-  const gathered = await run(gatherPackages(loadOffice(dir)));
+  const gathered = await run(gatherPackages(await readOffice(dir)));
 
   expect(gathered.names).toEqual([]);
   expect(gathered.committed).toEqual([".office/alpha/", ".office/notes/"]);
@@ -112,7 +112,7 @@ test("a committed folder that isn't one plain folder under .office/, or is one o
   const paths = ["notes/", ".office/withdrawals/", ".office/Packages/", ".office/a/b/", ".office/*/", ".office/notes"];
 
   office(Object.fromEntries(paths.map((path, index) => [`p${index}`, { body: `{committed:[${JSON.stringify(path)}]}` }])));
-  const { problems } = await run(gatherPackages(loadOffice(dir)));
+  const { problems } = await run(gatherPackages(await readOffice(dir)));
 
   expect(problems.map(({ packages, message }) => [packages, message])).toEqual(paths.map((path, index) => [[`p${index}`], expect.stringContaining(JSON.stringify(path))]));
 });
@@ -236,7 +236,7 @@ test("a command reads a contributed system recipe without its bootstrap file; on
   office({ giver: { body: `{settings:${settings},setup: c => recipes.add(c, ${JSON.stringify(recipe)}),commands:{"giver show":{summary:"Show",run: ({entries}) => Effect.sync(() => {for (const e of entries(recipes)) console.log(e.value.name, e.value.bootstrap)})}}}`, prelude: 'const recipes = Registry.define({id: "mise-integration.recipes", schema: Schema.Struct({})});' } });
 
   expect(await printed(["giver", "show"])).toEqual(["giver system/bootstrap.toml"]);
-  expect((await run(gatherPackages(loadOffice(dir), { machine: true }))).problems).toEqual([{ packages: ["giver"], message: "system/bootstrap.toml must be a file inside package giver" }]);
+  expect((await run(gatherPackages(await readOffice(dir), { machine: true }))).problems).toEqual([{ packages: ["giver"], message: "system/bootstrap.toml must be a file inside package giver" }]);
 });
 
 test("a command claimed twice is reported with the packages that failed", async () => {
@@ -265,7 +265,7 @@ test("setup asks which packages office.yaml selects, as it names them, without l
     broken: { body: "{}", prelude: 'throw Error("broken on import");' },
   });
 
-  const { problems } = await run(gatherPackages(loadOffice(dir)));
+  const { problems } = await run(gatherPackages(await readOffice(dir)));
 
   expect(process.env.OFFICE_TEST_SELECTED).toBe("[true,true,false]");
   delete process.env.OFFICE_TEST_SELECTED;
@@ -283,7 +283,7 @@ test("adding to a registry no selected package registered fails, naming the adde
   expect(await failureOf(dispatchCommand({ dir }, ["adder", "show"]))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("package adder: no provider registered nobody.items") });
 
   // An incomplete gathering's read throws, rather than answering with what did register.
-  const gathered = await run(gatherPackages(loadOffice(dir)));
+  const gathered = await run(gatherPackages(await readOffice(dir)));
 
   expect(gathered.complete).toBe(false);
   expect(() => gathered.entries({ id: "nobody.items" })).toThrow("cannot read nobody.items: the packages' registrations are incomplete: package adder: no provider registered nobody.items");

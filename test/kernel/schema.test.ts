@@ -1,3 +1,4 @@
+import { Result } from "effect";
 import { expect, test } from "bun:test";
 
 import { parse } from "yaml";
@@ -11,12 +12,12 @@ const host = "opencode:\n  mode: host\n  url: http://127.0.0.1:49374\n";
 function errors(rest: string): string[] {
   const result = decode(OfficeConfig, parse(`name: t\n${/^opencode:/m.test(rest) ? "" : host}${rest}`));
 
-  return result.ok ? [] : result.errors;
+  return Result.isSuccess(result) ? [] : result.failure;
 }
 
 test("opencode names the server on this machine, which every office.yaml has", () => {
   expect(errors(host)).toEqual([]);
-  expect(decode(OfficeConfig, parse("name: t\n")).ok).toBe(false);
+  expect(Result.isSuccess(decode(OfficeConfig, parse("name: t\n")))).toBe(false);
 
   for (const container of ["opencode: container\n", "opencode:\n"]) expect(errors(container)).toEqual(["opencode: must be { mode: host, url: <the server's URL> }"]);
   expect(errors("opencode: { mode: container }\n")).toEqual(["opencode.mode: must be host", "opencode.url: Missing key"]);
@@ -49,9 +50,9 @@ test("server commands and encrypted secrets need a managed server", () => {
 function tools(rest: string) {
   const result = decode(OfficeConfig, parse(`name: t\n${host}${rest}`));
 
-  if (!result.ok) throw new Error(result.errors.join("\n"));
+  if (Result.isFailure(result)) throw new Error(result.failure.join("\n"));
 
-  return resolveTools(result.value);
+  return resolveTools(result.success);
 }
 
 test("tools takes a version or a mapping per runtime, and refuses unknown keys and enabled outside sfw", () => {
@@ -79,7 +80,7 @@ test("unknown keys in office.yaml are refused", () => {
 test("empty lists and settings read as empty, a package from a repository carries its source, and each entry's problems are named", () => {
   const result = decode(OfficeConfig, parse("name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences:\nplugins: ~\npackages:\n  - name: demo\n    settings:\n  - name: notes\n    repo: https://example.com/acme/packages.git\n    path: notes\n    ref: v1\n    track: v1.*\n    minimum_release_age: 1d\n"));
 
-  expect(result.ok && result.value).toEqual({
+  expect(Result.isSuccess(result) && result.success).toEqual({
     name: "t",
     opencode: { mode: "host", url: "http://127.0.0.1:49374", managed: false },
     references: [],

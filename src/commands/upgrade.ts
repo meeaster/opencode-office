@@ -139,14 +139,14 @@ const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, s
     return { moves, failures: ["mise outdated returned invalid JSON"] };
   }
 
-  if (!parsed.ok) return { moves, failures: [`mise outdated: ${parsed.errors[0]}`] };
+  if (Result.isFailure(parsed)) return { moves, failures: [`mise outdated: ${parsed.failure[0]}`] };
 
   // mise can return successful JSON for the other tools when one backend failed.
   for (const line of batch.stderr.split("\n")) {
     if (/could not check .* for updates/i.test(line)) failures.push(line.trim());
   }
 
-  const outdated = parsed.value;
+  const outdated = parsed.success;
   const renamed = new Set(Object.entries(outdated).flatMap(([key, row]) => pins.some(pin => pin.tool === key) ? [] : [row.requested]));
 
   for (const pin of pins) {
@@ -256,7 +256,7 @@ function versionEdit(document: Document, text: string, tool: PinnedTool, version
     }
   }
 
-  throw new OfficeError(`set tools.${tool} to ${version} in office.yaml by hand`);
+  throw new OfficeError({ message: `set tools.${tool} to ${version} in office.yaml by hand` });
 }
 
 /**

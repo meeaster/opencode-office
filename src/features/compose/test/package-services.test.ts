@@ -6,17 +6,18 @@ import { basename, dirname, join } from "node:path";
 import { parse } from "yaml";
 
 import { compose, composeArguments } from "../../../commands/compose.ts";
-import { loadOffice } from "../../../office.ts";
+import { type Office } from "../../../office.ts";
 import { composeProblems, planServices, settingsEnv as composeVariables } from "../services.ts";
 import { ensureSecrets, packageSecret, preparePackageServices, secretsPath } from "../package-services.ts";
 import { EffectSettings, parseManifest } from "../../../loader/sources/manifest-schema.ts";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { failureOf, run } from "../../../../test/support/effect.ts";
 import { recordRequiredBuiltins } from "../../../../test/support/test-builtin-record.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
+import { readOffice } from "../../../../test/support/office.ts";
 
 /** Prepares the office's package services and applies them, as `office up` does; the spawns labels it dropped. */
-const applyServices = (office: ReturnType<typeof loadOffice>, upgrade: boolean) => run(preparePackageServices(office, upgrade).pipe(Effect.flatMap(services => services.apply)));
+const applyServices = (office: Office, upgrade: boolean) => run(preparePackageServices(office, upgrade).pipe(Effect.flatMap(services => services.apply)));
 
 let dir: string;
 let cache: string | undefined;
@@ -89,15 +90,15 @@ networks:
 test("a package's secrets carry its namespace, its name by default, and don't take a setting's variable", () => {
   const settings = new EffectSettings(Schema.Struct({ url: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("x"))) }));
   const manifest = (name: string, head: string, secrets: string) => parseManifest(name, { ...parse(`${head}secrets:\n${secrets}`), settings });
-  const prefixError = { ok: false as const, errors: ["secrets: each name must start with the package's namespace (its name unless it sets namespace:) in capitals and _ for -, such as DOOP_"] };
+  const prefixError = Result.fail(["secrets: each name must start with the package's namespace (its name unless it sets namespace:) in capitals and _ for -, such as DOOP_"]);
 
-  expect(manifest("my-pkg", "", "  MY_PKG_KEY:\n    generate: hex\n    bytes: 32\n")).toMatchObject({ ok: true, value: { namespace: "my-pkg" } });
+  expect(manifest("my-pkg", "", "  MY_PKG_KEY:\n    generate: hex\n    bytes: 32\n")).toMatchObject(Result.succeed({ namespace: "my-pkg" }));
   expect(manifest("my-pkg", "", "  KEY:\n    generate: hex\n    bytes: 32\n")).toEqual(prefixError);
-  expect(manifest("my-pkg", "", "  MY_PKG_URL:\n    generate: hex\n    bytes: 32\n")).toEqual({ ok: false, errors: ["secrets: MY_PKG_URL is also the variable of the setting url"] });
+  expect(manifest("my-pkg", "", "  MY_PKG_URL:\n    generate: hex\n    bytes: 32\n")).toEqual(Result.fail(["secrets: MY_PKG_URL is also the variable of the setting url"]));
 
-  expect(manifest("design", "namespace: doop\n", "  DOOP_KEY:\n    generate: hex\n    bytes: 32\n")).toMatchObject({ ok: true, value: { namespace: "doop" } });
+  expect(manifest("design", "namespace: doop\n", "  DOOP_KEY:\n    generate: hex\n    bytes: 32\n")).toMatchObject(Result.succeed({ namespace: "doop" }));
   expect(manifest("design", "namespace: doop\n", "  DESIGN_KEY:\n    generate: hex\n    bytes: 32\n")).toEqual(prefixError);
-  expect(manifest("design", "namespace: doop\n", "  DOOP_URL:\n    generate: hex\n    bytes: 32\n")).toEqual({ ok: false, errors: ["secrets: DOOP_URL is also the variable of the setting url"] });
+  expect(manifest("design", "namespace: doop\n", "  DOOP_URL:\n    generate: hex\n    bytes: 32\n")).toEqual(Result.fail(["secrets: DOOP_URL is also the variable of the setting url"]));
 });
 
 test("a namespaced package's services and settings follow its namespace, and two packages can't claim one", async () => {
@@ -106,22 +107,22 @@ test("a namespaced package's services and settings follow its namespace, and two
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: canvas\n    settings:\n      url: https://example.com\n");
   writePackage(join(office, "packages/canvas/office.ts"), definitionText(`{ namespace: "doop", settings: ${settingsSchema({}, { url: "string" })} }`));
   write(join(office, "packages/canvas/compose.yaml"), "services:\n  design:\n    image: busybox\n");
-  expect((await failureOf(preparePackageServices(loadOffice(office), false))).message).toContain("package canvas: compose.yaml: services.design: must be named doop or doop-*");
+  expect((await failureOf(preparePackageServices(await readOffice(office), false))).message).toContain("package canvas: compose.yaml: services.design: must be named doop or doop-*");
 
   write(join(office, "packages/canvas/compose.yaml"), "services:\n  doop:\n    image: busybox\n  doop-db:\n    image: postgres\n");
-  await applyServices(loadOffice(office), false);
+  await applyServices(await readOffice(office), false);
   expect(readFileSync(join(office, "state/packages/canvas/settings.env"), "utf8")).toBe("DOOP_URL='https://example.com'\n");
 
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: canvas\n    settings:\n      url: https://example.com\n  - name: doop\n");
   writePackage(join(office, "packages/doop/office.ts"), definitionText("{}"));
-  expect((await failureOf(preparePackageServices(loadOffice(office), false))).message).toContain("packages canvas and doop claim the same namespace, doop");
+  expect((await failureOf(preparePackageServices(await readOffice(office), false))).message).toContain("packages canvas and doop claim the same namespace, doop");
 });
 
 test("a package without services gets declared secrets on up, and get reveals only current declarations", async () => {
   write(join(dir, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: notes\n  - name: plain\n");
   writePackage(join(dir, "packages/notes/office.ts"), definitionText('{ secrets: { NOTES_KEY: { generate: "hex", bytes: 32 } } }'));
   writePackage(join(dir, "packages/plain/office.ts"), definitionText("{}"));
-  const office = loadOffice(dir);
+  const office = await readOffice(dir);
 
   expect((await failureOf(packageSecret(office, "notes", "NOTES_KEY"))).message).toContain("run office up");
   await applyServices(office, false);
@@ -165,7 +166,7 @@ test.skipIf(Bun.which("docker") === null)("Compose uses applied package settings
   write(join(office, "packages/canvas/.env"), "CANVAS_PORT=11111\n");
   write(join(office, "state/secrets.env"), "OPENCODE_PASSWORD=test\n");
 
-  const loaded = loadOffice(office);
+  const loaded = await readOffice(office);
 
   await applyServices(loaded, false);
   process.env.CANVAS_PORT = "22222";
@@ -223,7 +224,7 @@ test("office up runs the applied copy through an include in the package's folder
   writePackage(join(office, "packages/demo/office.ts"), definitionText(`{ settings: ${settingsSchema({}, { url: "string" })}, secrets: { DEMO_KEY: { generate: "hex", bytes: 16 } } }`));
   writePackage(join(office, "packages/zeta/office.ts"), definitionText("{}"));
 
-  const loaded = loadOffice(office);
+  const loaded = await readOffice(office);
   const first = await run(preparePackageServices(loaded, false));
 
   expect(first.upgraded).toEqual([]);
@@ -265,8 +266,8 @@ test("office up runs the applied copy through an include in the package's folder
   // A removed package stops contributing; its secrets stay.
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: zeta\n");
   write(join(office, "packages/zeta/compose.yaml"), services.replaceAll("demo", "zeta"));
-  await applyServices(loadOffice(office), false);
-  expect((await run(composeArguments(loadOffice(office), []))).filter((arg) => arg.includes("include.yaml"))).toEqual([join(state, "zeta/include.yaml")]);
+  await applyServices(await readOffice(office), false);
+  expect((await run(composeArguments(await readOffice(office), []))).filter((arg) => arg.includes("include.yaml"))).toEqual([join(state, "zeta/include.yaml")]);
   expect(readFileSync(secretsPath(loaded, "demo"), "utf8")).toMatch(/^DEMO_KEY=[0-9a-f]{32}\n$/);
 });
 
@@ -283,7 +284,7 @@ test("a schema's top-level text, numbers and booleans reach the compose file as 
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: floci-box\n    settings: {port: 4600}\n");
   writePackage(join(office, "packages/floci-box/office.ts"), definitionText(`{ settings: ${schema} }`));
   write(join(office, "packages/floci-box/compose.yaml"), 'services:\n  floci-box:\n    image: busybox\n    ports: ["127.0.0.1:${FLOCI_BOX_PORT}:${FLOCI_BOX_PORT}"]\n');
-  await applyServices(loadOffice(office), false);
+  await applyServices(await readOffice(office), false);
   // Compose reads the package's variables from this file: office.yaml's port, not the default.
   expect(readFileSync(join(office, "state/packages/floci-box/settings.env"), "utf8")).toBe("FLOCI_BOX_PORT='4600'\nFLOCI_BOX_ON='true'\nFLOCI_BOX_TITLE='a = b'\n");
 });

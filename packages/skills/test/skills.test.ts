@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import type { BunServices } from "@effect/platform-bun/BunServices";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { type CommandInputs, type Entries, type Host, PackageError, type SyncInputs } from "@office/sdk";
 import { readEntries } from "../../../src/gather.ts";
 import { schemaSettings } from "../../../src/loader/definitions/settings.ts";
@@ -185,21 +185,21 @@ test("skills.add takes a package-relative skill directory or an office-relative 
 test("settings default to no sources and nothing enabled; a wrong source reads only its own kind's problems, a Git one by its repo", () => {
   const manifest = parseManifest("skills", { settings: new EffectSettings(settingsSchema) });
 
-  if (!manifest.ok) throw new Error(manifest.errors.join("; "));
-  const decode = (settings: Record<string, unknown>) => schemaSettings({ entry: { name: "skills", settings: JSON.parse(JSON.stringify(settings)), source: undefined } }, manifest.value, "office.ts");
+  if (Result.isFailure(manifest)) throw new Error(manifest.failure.join("; "));
+  const decode = (settings: Record<string, unknown>) => schemaSettings({ entry: { name: "skills", settings: JSON.parse(JSON.stringify(settings)), source: undefined } }, manifest.success, "office.ts");
   const at = "packages.skills.settings";
 
-  expect(decode({})).toEqual({ ok: true, value: { sources: [], enabled: [] } });
-  expect(decode({ sources: [{ repo: "r", ref: "main", skills: [{ name: "x", path: "x" }] }] })).toEqual({ ok: false, errors: [`${at}.sources.0.ref: Expected a string matching the RegExp ^[0-9a-f]{40}$`] });
-  expect(decode({ sources: [{ folder: "skills", repo: "r" }] })).toEqual({ ok: false, errors: [
+  expect(decode({})).toEqual(Result.succeed({ sources: [], enabled: [] }));
+  expect(decode({ sources: [{ repo: "r", ref: "main", skills: [{ name: "x", path: "x" }] }] })).toEqual(Result.fail([`${at}.sources.0.ref: Expected a string matching the RegExp ^[0-9a-f]{40}$`]));
+  expect(decode({ sources: [{ folder: "skills", repo: "r" }] })).toEqual(Result.fail([
     `${at}.sources.0.folder: the package declares no such setting; remove it from office.yaml`,
     `${at}.sources.0.ref: is required; add it to office.yaml`,
     `${at}.sources.0.skills: is required; add it to office.yaml`,
-  ] });
-  expect(decode({ sources: [{ folder: "../out" }], enabled: ["a", "a"] })).toEqual({ ok: false, errors: [
+  ]));
+  expect(decode({ sources: [{ folder: "../out" }], enabled: ["a", "a"] })).toEqual(Result.fail([
     `${at}.sources.0.folder: Expected a string matching the RegExp ^(?!\\/)(?!(?:.*\\/)?\\.\\.(?:\\/|$))[^\\\\]+$`,
     `${at}.enabled: Expected an array with unique items`,
-  ] });
+  ]));
 });
 
 test("list gives every offer's ID, source and status, sorted, from packages, a folder and a Git source, without fetching or writing", async () => {

@@ -37,7 +37,7 @@ const withImporters = Effect.fnUntraced(function* (blocked: readonly PackageProb
   for (const pkg of packages) {
     const json = (yield* fs.exists(pkg.dir)) ? yield* plain(() => readPackageJson(pkg.dir, pkg.entry.name, pkg.kind)) : undefined;
 
-    if (json?.ok) edges.set(pkg.entry.name, importEdges(json.value, selected));
+    if (json !== undefined && Result.isSuccess(json)) edges.set(pkg.entry.name, importEdges(json.success, selected));
     else left.add(pkg.entry.name);
   }
 
@@ -66,8 +66,8 @@ export const packageSessionText = Effect.fn("session.packageSessionText")(functi
   const fs = yield* FileSystem.FileSystem;
   const selected = decode(Schema.fromJsonString(PackageEntries), yield* fs.readFileString(selectionFile(office.dir)));
 
-  if (!selected.ok) return yield* new OfficeError(selected.errors[0]);
-  const selection = selected.value;
+  if (Result.isFailure(selected)) return yield* new OfficeError({ message: selected.failure[0] });
+  const selection = selected.success;
   const view = { ...office, packages: selection };
   let installed = yield* installedPackages(view);
 
@@ -115,4 +115,4 @@ export const packageSessionText = Effect.fn("session.packageSessionText")(functi
   }
 
   return texts.join("\n\n");
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

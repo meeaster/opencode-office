@@ -22,10 +22,10 @@ const exitStatus = (status: number) => Effect.sync(() => {
   process.exitCode = status;
 });
 
-const officeAt = (dir: string) => plain(() => currentOffice({ office: dir }));
+const officeAt = (dir: string) => currentOffice({ office: dir });
 
 /** The office at or above `start`, or undefined when there is none. */
-const foundOffice = (start: string) => plain(() => findOffice(start)).pipe(Effect.orElseSucceed(() => undefined));
+const foundOffice = (start: string) => findOffice(start).pipe(Effect.orElseSucceed(() => undefined));
 
 /** The worker flags a reader or evaluator process starts with; undefined when this process is the first. */
 const workerFlags = Effect.fnUntraced(function* (args: string[]) {

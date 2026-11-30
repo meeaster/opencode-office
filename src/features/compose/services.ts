@@ -10,13 +10,13 @@
 // interpolation.
 import { join } from "node:path";
 
-import { Effect, FileSystem, Schema } from "effect";
+import { Effect, FileSystem, Result, Schema } from "effect";
 import { parse, stringify } from "yaml";
 
 import { settingVariable, spawnsOfficeName } from "../../loader/sources/manifest-schema.ts";
 import { plain } from "../../lib/plain.ts";
 import { OfficeError, readEnvFile } from "../../office.ts";
-import { decode, type Parsed } from "../../parse.ts";
+import { decode } from "../../parse.ts";
 import { say } from "../../report/index.ts";
 import { ScalarSetting, type SettingValue } from "../../schema.ts";
 import { ComposeFile } from "./compose-schema.ts";
@@ -75,15 +75,15 @@ export const appliedSpawns = Effect.fn("composeServices.appliedSpawns")(function
   }
 
   return labels;
-}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
-export function parseCompose(text: string): Parsed<ComposeFile> {
+export function parseCompose(text: string): Result.Result<ComposeFile, string[]> {
   let document;
 
   try {
     document = parse(text);
   } catch (error) {
-    return { ok: false, errors: [error instanceof Error ? error.message : String(error)] };
+    return Result.fail([error instanceof Error ? error.message : String(error)]);
   }
 
   return decode(ComposeFile, document);
@@ -98,18 +98,18 @@ export function composeProblems(namespace: string, text: string): string[] {
 
   const read = parseCompose(text);
 
-  if (!read.ok) return read.errors;
+  if (Result.isFailure(read)) return read.failure;
 
   const owned = (key: string) => key === namespace || key.startsWith(`${namespace}-`);
   const problems: string[] = [];
 
   for (const kind of ["services", "volumes", "networks", "configs", "secrets"] as const) {
-    for (const key of Object.keys(read.value[kind])) {
+    for (const key of Object.keys(read.success[kind])) {
       if (!owned(key)) problems.push(`${kind}.${key}: must be named ${namespace} or ${namespace}-*`);
     }
   }
 
-  for (const [service, definition] of Object.entries(read.value.services)) {
+  for (const [service, definition] of Object.entries(read.success.services)) {
     if (definition.network_mode === "host") problems.push(`services.${service}: network_mode host would publish every port beyond 127.0.0.1`);
 
     for (const [index, port] of (definition.ports ?? []).entries()) {
@@ -131,7 +131,7 @@ export function settingsEnv(installed: ComposeSource): string {
       const text = String(value);
 
       // A single-quoted value can't hold a quote or a line break.
-      if (/['\n]/.test(text)) throw new OfficeError(`package ${installed.name}: setting ${key} holds a quote or a line break, which can't reach its compose file`);
+      if (/['\n]/.test(text)) throw new OfficeError({ message: `package ${installed.name}: setting ${key} holds a quote or a line break, which can't reach its compose file` });
 
       return `${settingVariable(installed.namespace, key)}='${text}'\n`;
     })
@@ -188,7 +188,7 @@ export const appliedServices = Effect.fn("composeServices.appliedServices")(func
   }
 
   return applied;
-}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** The include file of each package's applied compose file, in package-name order, for `docker compose -f`. */
 export const serviceFiles = Effect.fn("composeServices.serviceFiles")(function* (office: Project) {
@@ -202,7 +202,7 @@ export const serviceFiles = Effect.fn("composeServices.serviceFiles")(function* 
   }
 
   return files;
-}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Applied settings win over shell variables, just as they do for a package's plugin. */
 export const serviceSettings = Effect.fn("composeServices.serviceSettings")(function* (office: Project) {
@@ -227,8 +227,8 @@ export const serviceStatus = Effect.fn("composeServices.serviceStatus")(function
 
   const read = parseCompose(text);
 
-  return { services: read.ok ? Object.keys(read.value.services) : [], problems: composeProblems(installed.namespace, text), pending: applied !== undefined && applied !== text };
-}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError(error.message))));
+  return { services: Result.isSuccess(read) ? Object.keys(read.success.services) : [], problems: composeProblems(installed.namespace, text), pending: applied !== undefined && applied !== text };
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 /**
  * The packages that claim a namespace another package of the office claims too, each with the
@@ -269,14 +269,14 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
       (namespace) => `packages ${installed.flatMap((item) => (item.namespace === namespace ? [item.name] : [])).join(" and ")} claim the same namespace, ${namespace}`,
     );
 
-    return yield* new OfficeError(`refusing to start package services: ${claims.join("; ")}; give one of them another namespace in its package definition`);
+    return yield* new OfficeError({ message: `refusing to start package services: ${claims.join("; ")}; give one of them another namespace in its package definition` });
   }
 
   const applied = yield* appliedServices(office);
   const plan = planServices(current, applied, listed, upgrade);
   const problems = plan.apply.flatMap((change) => (change.to === undefined ? [] : composeProblems(namespaceOf(change.name), change.to).map((problem) => `package ${change.name}: ${packageComposeFile}: ${problem}`)));
 
-  if (problems.length > 0) return yield* new OfficeError(`refusing to start package services:\n${problems.map((line) => `  ${line}`).join("\n")}`);
+  if (problems.length > 0) return yield* new OfficeError({ message: `refusing to start package services:\n${problems.map((line) => `  ${line}`).join("\n")}` });
 
   if (plan.pending.length > 0) {
     const invalid = plan.pending.filter((name) => composeProblems(namespaceOf(name), current.get(name) ?? "").length > 0);
@@ -291,16 +291,16 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
     if (change.from === undefined || change.to === undefined) return [];
 
     const read = parseCompose(change.from);
-    const volumes = read.ok ? Object.entries(read.value.volumes).flatMap(([key, volume]) => (volume?.external === true ? [] : [volume?.name ?? `office-${office.name}_${key}`])) : [];
+    const volumes = Result.isSuccess(read) ? Object.entries(read.success.volumes).flatMap(([key, volume]) => (volume?.external === true ? [] : [volume?.name ?? `office-${office.name}_${key}`])) : [];
 
-    return [{ name: change.name, services: read.ok ? Object.keys(read.value.services) : [], volumes }];
+    return [{ name: change.name, services: Result.isSuccess(read) ? Object.keys(read.success.services) : [], volumes }];
   });
 
   const include = (item: ComposeSource, environmentPath: (name: string) => string) => Effect.gen(function* () {
     const dir = appliedDir(office, item.name);
     const settings = join(dir, "settings.env");
 
-    yield* fs.writeFileString(settings, yield* Effect.try({ try: () => settingsEnv(item), catch: (error) => error instanceof OfficeError ? error : new OfficeError(String(error)) }));
+    yield* fs.writeFileString(settings, yield* Effect.try({ try: () => settingsEnv(item), catch: (error) => error instanceof OfficeError ? error : new OfficeError({ message: String(error) }) }));
 
     // The label describes what the applied copy runs, so a copy waiting for --upgrade keeps its own.
     if (!plan.pending.includes(item.name)) {
@@ -314,7 +314,7 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
         include: [{ path: join(dir, packageComposeFile), project_directory: item.dir, env_file: [environmentPath(item.name), settings] }],
       })}`,
     );
-  }).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError(error.message))));
+  }).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
   const applyDefinitions = (environmentPath: (name: string) => string) => Effect.gen(function* () {
     const dropped: string[] = [];
@@ -354,7 +354,7 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
     }
 
     return { dropped, includes };
-  }).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError(error.message))));
+  }).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
   return { upgraded, applyDefinitions };
-}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));

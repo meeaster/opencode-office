@@ -44,9 +44,9 @@ const receiptAt = Effect.fnUntraced(function* (office: string, owner: string) {
     const text = yield* fs.readFileString(path).pipe(Effect.mapError(() => unreadable));
     const saved = yield* attempt(() => decode(Receipt, JSON.parse(text))).pipe(Effect.mapError(() => unreadable));
 
-    if (!saved.ok) return yield* unreadable;
+    if (Result.isFailure(saved)) return yield* unreadable;
 
-    for (const [tool, key] of Object.entries(saved.value)) keys.set(tool, key);
+    for (const [tool, key] of Object.entries(saved.success)) keys.set(tool, key);
   }
 
   return { data, path, keys };

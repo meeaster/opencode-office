@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { plain } from "../../lib/plain.ts";
 import { OfficeError, type Office } from "../../office.ts";
@@ -63,9 +63,9 @@ export function readCopies(office: Office): Set<string> {
 
   const read = decode(Receipt, parsed);
 
-  if (!read.ok) throw new OfficeError(`${receiptFile} is not a record of folders in ${pluginFolder}/`);
+  if (Result.isFailure(read)) throw new OfficeError(`${receiptFile} is not a record of folders in ${pluginFolder}/`);
 
-  return new Set(read.value.copies.map(path => path.slice(pluginFolder.length + 1)));
+  return new Set(read.success.copies.map(path => path.slice(pluginFolder.length + 1)));
 }
 
 export const writeCopies = Effect.fn("opencode.writeCopies")(function* (office: Office, copies: ReadonlySet<string>) {

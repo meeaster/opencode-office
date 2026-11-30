@@ -103,11 +103,11 @@ export const runEvaluator = Effect.fn("worker.runEvaluator")(function* (args: re
   const handle = yield* spawnWorker([file, ...rest, ...args], yield* evaluatorEnv);
 
   return yield* workerStatus(handle);
-}, Effect.scoped, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.scoped, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Starts a reader bound to the office at `dir` with a result pipe on descriptor 4, which stays open with the scope. */
 export const startReader = Effect.fn("worker.startReader")(function* (dir: string, args: readonly string[]) {
   const [file, ...rest] = program();
 
   return yield* spawnWorker([file, ...rest, "--package-reader", dir, ...args], yield* evaluatorEnv, true);
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

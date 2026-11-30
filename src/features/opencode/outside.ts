@@ -4,7 +4,7 @@
 import { homedir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 
-import { Config, Effect, FileSystem, Schema, SchemaGetter } from "effect";
+import { Config, Effect, FileSystem, Result, Schema, SchemaGetter } from "effect";
 
 import type { Office } from "../../office.ts";
 import { decode } from "../../parse.ts";
@@ -240,12 +240,12 @@ const configFile = Effect.fnUntraced(function* (path: string) {
 
   const read = decode(ConfigDocument, document);
 
-  if (!read.ok) return [{ ...file, notes: ["doesn't have the shape OpenCode reads, so its plugins and MCP servers aren't listed"] }];
+  if (Result.isFailure(read)) return [{ ...file, notes: ["doesn't have the shape OpenCode reads, so its plugins and MCP servers aren't listed"] }];
 
   // Removals and wildcards switch plugins off or on; they add none.
-  const plugins = [...read.value.plugin, ...read.value.plugins].flat().flatMap((name) => (name.startsWith("-") || name.includes("*") ? [] : [{ kind: "plugin" as const, name, path, notes: ["listed in its plugins"] }]));
+  const plugins = [...read.success.plugin, ...read.success.plugins].flat().flatMap((name) => (name.startsWith("-") || name.includes("*") ? [] : [{ kind: "plugin" as const, name, path, notes: ["listed in its plugins"] }]));
 
-  const servers = Object.entries(read.value.mcp).flatMap(([name, entry]) => {
+  const servers = Object.entries(read.success.mcp).flatMap(([name, entry]) => {
     if (entry.server) return [name];
 
     if (name === "servers") return entry.names;
@@ -327,9 +327,9 @@ const skillLock = Effect.fnUntraced(function* (home: string) {
 
   const read = decode(SkillLock, document);
 
-  if (!read.ok) return new Map<string, string | undefined>();
+  if (Result.isFailure(read)) return new Map<string, string | undefined>();
 
-  return new Map(Object.entries(read.value.skills).map(([name, entry]) => [name, entry.source]));
+  return new Map(Object.entries(read.success.skills).map(([name, entry]) => [name, entry.source]));
 });
 
 /** Everything a session would load from `places`, by reading the folders; nothing is changed. */

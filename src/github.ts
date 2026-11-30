@@ -4,7 +4,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { Config, Effect, FileSystem, Schema, Stream } from "effect";
+import { Config, Effect, FileSystem, Result, Schema, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import { parse } from "yaml";
 
@@ -12,7 +12,6 @@ import { redactUrl } from "../sdk/redact-url.ts";
 import { ghLink, officeTool } from "./features/tools/host-tools.ts";
 import { type InstalledTool } from "./features/tools/mise-bootstrap.ts";
 import { clones } from "./layout.ts";
-import { plain } from "./lib/plain.ts";
 import type { DeclaredAccess } from "./loader/access.ts";
 import { type Office, OfficeError, type Repository, updateConfig } from "./office.ts";
 import { decode, openDecodeOptions } from "./parse.ts";
@@ -60,7 +59,7 @@ function hostNames(text: string): string[] {
 
   const result = decode(Hosts, document);
 
-  return result.ok ? Object.keys(result.value ?? {}) : [];
+  return Result.isSuccess(result) ? Object.keys(result.success ?? {}) : [];
 }
 
 /** The hosts the host's gh has an account for, from the names in its hosts.yml. */
@@ -277,7 +276,7 @@ export const githubStep = Effect.fn("github.githubStep")(function* (office: Offi
 
     if ((yield* ask("Set up GitHub and record git.credentials: gh in office.yaml? [yes/no]")) !== "yes") return yield* new OfficeError({ message: guidance });
 
-    current = yield* plain(() => updateConfig(office, [[["git", "credentials"], "gh"]]));
+    current = yield* updateConfig(office, [[["git", "credentials"], "gh"]]);
     yield* say("recorded git.credentials: gh in office.yaml (review and commit it)", "GitHub: ");
   }
 

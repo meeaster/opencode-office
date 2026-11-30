@@ -5,11 +5,11 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadOffice } from "../../../src/office.ts";
 import { declaredAccess } from "../../../src/loader/access.ts";
 import { definitionText, writePackage } from "../../support/test-package.ts";
 import { toolPath } from "../../../src/tool.ts";
 import { run } from "../../support/effect.ts";
+import { readOffice } from "../../support/office.ts";
 
 let dir: string;
 
@@ -46,7 +46,7 @@ packages:
   - {name: fetched, repo: 'https://example.invalid/never.git', path: pkg, ref: v1}
 `);
 
-  const { sources, problems } = await run(declaredAccess(loadOffice(dir)));
+  const { sources, problems } = await run(declaredAccess(await readOffice(dir)));
 
   expect(sources).toEqual([
     { owner: "mirrors", name: "notes", url: "https://example.com/notes.git", access: "read-write" },

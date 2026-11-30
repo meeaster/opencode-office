@@ -4,8 +4,8 @@
 // resolved, not what each package registered. Shared by the CLI and the installed office plugin.
 import { lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Effect, FileSystem, Schema } from "effect";
-import { decode, type Parsed } from "../../parse.ts";
+import { Effect, FileSystem, Result, Schema } from "effect";
+import { decode } from "../../parse.ts";
 import { Name, type OfficeConfig, Repository, Text } from "../../schema.ts";
 
 const referenceFile = ".office/resolved/references.json";
@@ -29,9 +29,9 @@ const AppliedReferences = Schema.Struct({
  * The references the last sync applied: the file's rows, or office.yaml's own `references:` when
  * there is no file yet. A file that doesn't read is a problem naming it, never an empty list.
  */
-export function appliedReferences(dir: string, config: Pick<OfficeConfig, "references">): Parsed<AppliedReference[]> {
+export function appliedReferences(dir: string, config: Pick<OfficeConfig, "references">): Result.Result<AppliedReference[], string[]> {
   const path = join(dir, referenceFile);
-  let read: Parsed<typeof AppliedReferences.Type>;
+  let read: Result.Result<typeof AppliedReferences.Type, string[]>;
 
   try {
     read = decode(AppliedReferences, JSON.parse(readFileSync(path, "utf8")));
@@ -39,12 +39,12 @@ export function appliedReferences(dir: string, config: Pick<OfficeConfig, "refer
     const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
 
     // Only nothing at the path is no file yet; a link to nothing is an invalid entry.
-    if (missing && !lstatSync(path, { throwIfNoEntry: false })) return { ok: true, value: config.references.map(reference => ({ ...reference, owner: "office.yaml" })) };
+    if (missing && !lstatSync(path, { throwIfNoEntry: false })) return Result.succeed(config.references.map(reference => ({ ...reference, owner: "office.yaml" })));
 
-    read = { ok: false, errors: [missing ? `is a link to ${readlinkSync(path)}, which doesn't exist` : error instanceof Error ? error.message : String(error)] };
+    read = Result.fail([missing ? `is a link to ${readlinkSync(path)}, which doesn't exist` : error instanceof Error ? error.message : String(error)]);
   }
 
-  return read.ok ? { ok: true, value: read.value.references } : { ok: false, errors: read.errors.map(message => `${referenceFile}: ${message}`) };
+  return Result.isSuccess(read) ? Result.succeed(read.success.references) : Result.fail(read.failure.map(message => `${referenceFile}: ${message}`));
 }
 
 /**

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import { Effect, FileSystem, Schema } from "effect";
+import { Effect, FileSystem, Result, Schema } from "effect";
 
 
 import { type HostPlatform, Lock } from "../../lock-schema.ts";
@@ -74,9 +74,9 @@ export const readApplied = Effect.fn("runtimePins.readApplied")(function* (offic
   const data: unknown = yield* Effect.try({ try: () => JSON.parse(text), catch: () => new OfficeError({ message: `${path} is not valid: it is not JSON` }) });
   const result = decode(Applied, data);
 
-  if (!result.ok) return yield* new OfficeError({ message: `${path} is not valid: ${result.errors.join("; ")}` });
+  if (Result.isFailure(result)) return yield* new OfficeError({ message: `${path} is not valid: ${result.failure.join("; ")}` });
 
-  return result.value;
+  return result.success;
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Records `pins` as what `office up` applied, keeping the highest OpenCode and Executor ever applied. */

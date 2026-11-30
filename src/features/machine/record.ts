@@ -67,12 +67,12 @@ const parseJson = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Unknow
 function parseRecord(text: string, path: string): Result.Result<MachineRecord, OfficeError> {
   const data = parseJson(text);
 
-  if (Result.isFailure(data)) return Result.fail(new OfficeError(`${path} is not JSON; fix or delete it`));
+  if (Result.isFailure(data)) return Result.fail(new OfficeError({ message: `${path} is not JSON; fix or delete it` }));
   const result = decode(MachineRecord, data.success);
 
-  if (!result.ok) return Result.fail(new OfficeError(`${path} is not a machine record office can read: ${result.errors.join("; ")}; fix or delete it`));
+  if (Result.isFailure(result)) return Result.fail(new OfficeError({ message: `${path} is not a machine record office can read: ${result.failure.join("; ")}; fix or delete it` }));
 
-  return Result.succeed(result.value);
+  return Result.succeed(result.success);
 }
 
 // These bytes authorize a shell at unit startup. Check the open file, not a prior stat of its
@@ -81,13 +81,13 @@ function parseRecord(text: string, path: string): Result.Result<MachineRecord, O
 const readLaunchFile = (path: string): Effect.Effect<Buffer | undefined, OfficeError> => Effect.acquireUseRelease(
   Effect.try({
     try: () => openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK),
-    catch: (error) => error instanceof Error && "code" in error && error.code === "ENOENT" ? undefined : new OfficeError(`cannot open ${path} as a regular host service file (symlinks are not followed); check ownership and permissions`),
+    catch: (error) => error instanceof Error && "code" in error && error.code === "ENOENT" ? undefined : new OfficeError({ message: `cannot open ${path} as a regular host service file (symlinks are not followed); check ownership and permissions` }),
   }).pipe(Effect.catch((error) => error === undefined ? Effect.succeed(undefined) : Effect.fail(error))),
   (fd) => fd === undefined ? Effect.succeed(undefined) : Effect.gen(function* () {
     const stat = fstatSync(fd);
 
     if (!stat.isFile() || stat.uid !== process.geteuid?.() || !(stat.mode & 0o400) || (stat.mode & 0o022)) {
-      return yield* new OfficeError(`unsafe host service file ${path}: expected a user-owned readable regular file without group or other write permission`);
+      return yield* new OfficeError({ message: `unsafe host service file ${path}: expected a user-owned readable regular file without group or other write permission` });
     }
 
     return readFileSync(fd);
@@ -115,7 +115,7 @@ export const serviceEnvironment = Effect.fn("machine.serviceEnvironment")(functi
     if (bytes && sha256(bytes) === file.sha256) return bytes.toString("utf8");
   }
 
-  return yield* new OfficeError(`the claimed host environment ${path} is missing, changed or unrecorded; check machine ownership and run office sync`);
+  return yield* new OfficeError({ message: `the claimed host environment ${path} is missing, changed or unrecorded; check machine ownership and run office sync` });
 });
 
 // One read-modify-write of the record at a time among this process's fibers: an operation that
@@ -148,8 +148,8 @@ export const writeMachine = Effect.fn("machine.writeMachine")(function* (record:
 export type Claim = { kind: "free" } | { kind: "ours"; record: MachineRecord; movedFrom: string | undefined } | { kind: "other"; record: MachineRecord };
 
 /** Whether `dir` holds an office named `name`: one whose config doesn't read holds none. */
-function officeAt(dir: string, name: string): Effect.Effect<boolean> {
-  return Effect.try({ try: () => readConfig(dir).name === name, catch: error => error }).pipe(Effect.orElseSucceed(() => false));
+function officeAt(dir: string, name: string): Effect.Effect<boolean, never, FileSystem.FileSystem> {
+  return readConfig(dir).pipe(Effect.map(config => config.name === name), Effect.orElseSucceed(() => false));
 }
 
 export const claim = Effect.fn("machine.claim")(function* (office: Office) {

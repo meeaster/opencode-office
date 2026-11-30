@@ -135,7 +135,7 @@ export const sourcedBy = Effect.fn("machine.sourcedBy")(function* () {
   }
 
   return (yield* variable("OFFICE_ENV_FILE")) === file ? "this shell's environment (OFFICE_ENV_FILE)" : undefined;
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** The environment file's own path, which it exports, so `office check` and a shell can tell it was sourced. */
 const envFileVariable = "OFFICE_ENV_FILE";

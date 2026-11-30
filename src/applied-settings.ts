@@ -13,7 +13,7 @@ type PackageSettings = { entry: { name: string }; settings: AppliedSettings };
 const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
 /** The snapshot's path, refused when it would be reached through a link. */
-const ownFile = (officeRoot: string) => appliedSettingsFile(officeRoot).pipe(Effect.mapError(error => new OfficeError(error.message)));
+const ownFile = (officeRoot: string) => appliedSettingsFile(officeRoot).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
 
 /**
  * Makes the snapshot's folder, `.office/runtime/`, so a plugin linked by this sync can watch it
@@ -21,7 +21,7 @@ const ownFile = (officeRoot: string) => appliedSettingsFile(officeRoot).pipe(Eff
  */
 export const prepareAppliedSettings = Effect.fn("appliedSettings.prepare")(function* (office: Pick<Office, "dir">) {
   yield* (yield* FileSystem.FileSystem).makeDirectory(dirname(yield* ownFile(office.dir)), { recursive: true });
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /**
  * Makes the snapshot of the office in `officeRoot` hold `packages`, with every object's keys

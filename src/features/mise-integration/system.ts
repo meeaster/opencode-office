@@ -11,12 +11,11 @@
 // lists as `ready`. Turning it off removes it from the fragment
 // and the environment file; what it installed stays on the machine, as mise removes no packages.
 import { join, relative } from "node:path";
-import { Config, ConfigProvider, Effect, FileSystem, Option, type PlatformError } from "effect";
+import { Config, ConfigProvider, Effect, FileSystem, Option, type PlatformError, Result } from "effect";
 
 import { packageDeliveryDir } from "../../bound-paths.ts";
 import { type Office, OfficeError, type PackageEntry } from "../../office.ts";
 import type { ResolvedPackage } from "../../loader/sources/selection.ts";
-import type { Parsed } from "../../parse.ts";
 import type { SystemBlock } from "../../loader/sources/manifest-schema.ts";
 
 /** A package with its effective system recipe for this run (src/gather.ts). */
@@ -116,7 +115,7 @@ const bootstrapText = Effect.fnUntraced(function* (item: Pick<ResolvedPackage, "
   const fs = yield* FileSystem.FileSystem;
   const path = join(item.dir, file);
 
-  if (!(yield* exists(path))) return { ok: false as const, errors: [`${file}, the system recipe's bootstrap file, is missing from the package`] };
+  if (!(yield* exists(path))) return Result.fail([`${file}, the system recipe's bootstrap file, is missing from the package`]);
 
   const lines = (yield* fs.readFileString(path)).replace(/\s+$/, "").split("\n");
   const first = lines.findIndex((line) => /^\s*\[/.test(line));
@@ -134,7 +133,7 @@ const bootstrapText = Effect.fnUntraced(function* (item: Pick<ResolvedPackage, "
     else if (/^bootstrap\.hooks(?:\.|$)/.test(table)) errors.push(`${file}: [${table}]: hooks are sync's, from the system recipe's prepare script`);
   }
 
-  return errors.length > 0 ? { ok: false as const, errors } : { ok: true as const, value: lines.join("\n") };
+  return errors.length > 0 ? Result.fail(errors) : Result.succeed(lines.join("\n"));
 });
 
 /**
@@ -145,11 +144,11 @@ const bootstrapText = Effect.fnUntraced(function* (item: Pick<ResolvedPackage, "
 export const systemSection = Effect.fn("mise.systemSection")(function* (office: Office, item: WithSystem) {
   const system = item.system;
 
-  if (system === undefined || !(yield* systemApplies(office, item))) return { ok: true as const, value: undefined };
+  if (system === undefined || !(yield* systemApplies(office, item))) return Result.succeed(undefined);
 
   const tables = yield* bootstrapText(item, system.bootstrap);
 
-  if (!tables.ok) return tables;
+  if (Result.isFailure(tables)) return Result.fail(tables.failure);
 
   // mise renders a bootstrap hook without the declaring file's config_source, but renders [vars]
   // with it, so a var carries the package's folder to the hook.
@@ -168,16 +167,13 @@ export const systemSection = Effect.fn("mise.systemSection")(function* (office: 
           "",
         ];
 
-  return {
-    ok: true as const,
-    value: [
-      `${systemMarker(item)}: ${system.description}. ${systemApplyCommand} offers to apply it on this machine, from your terminal (mise asks for sudo); nothing else does, and what it installs stays when it is turned off.`,
-      ...hook,
-      tables.value,
-      "",
-    ].join("\n"),
-  };
-}, Effect.catchTag("PlatformError", (error: PlatformError.PlatformError) => Effect.fail(new OfficeError(error.message))));
+  return Result.succeed([
+    `${systemMarker(item)}: ${system.description}. ${systemApplyCommand} offers to apply it on this machine, from your terminal (mise asks for sudo); nothing else does, and what it installs stays when it is turned off.`,
+    ...hook,
+    tables.success,
+    "",
+  ].join("\n"));
+}, Effect.catchTag("PlatformError", (error: PlatformError.PlatformError) => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** The variables the block adds to the office's environment file while it applies. */
 export const systemVariables = Effect.fn("mise.systemVariables")(function* (office: Office, item: WithSystem) {

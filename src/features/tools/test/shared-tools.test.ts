@@ -18,12 +18,12 @@ import { gatherPackages } from "../../../gather.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { globalConfD } from "../../mise-integration/machine-files.ts";
 import { grantConsent } from "../../machine/record.ts";
-import { loadOffice } from "../../../office.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { registryProblem } from "../../../../test/support/registries.fixture.ts";
 import { run as runEffect } from "../../../../test/support/effect.ts";
 import { applyOfficeTools, definitionText, settingsSchema, isOfficeTool, officePlan, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { lockSections } from "../../../versions.ts";
+import { readOffice } from "../../../../test/support/office.ts";
 
 let dir: string;
 
@@ -66,19 +66,19 @@ function select(...entries: string[]): void {
   write(join(office, "office.yaml"), `name: t\nstate: ./state\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\nminimum_release_age: 3d\npackages: [${entries.map(entry => `{name: ${entry}}`).join(", ")}]\n`);
 }
 
-const run = () => sync(loadOffice(office), { scope: "packages" });
+const run = async () => sync(await readOffice(office), { scope: "packages" });
 
 /** An office selecting no package yet, with the office package's tools recorded and applied and consent to manage the machine; each test syncs once it has selected its packages. */
 async function seeded(): Promise<void> {
   mkdirSync(join(office, "packages"), { recursive: true });
   select();
   write(join(office, "office.lock"), sharedToolsLock());
-  await applyOfficeTools(loadOffice(office).state);
-  await runEffect(grantConsent(loadOffice(office), ""));
+  await applyOfficeTools((await readOffice(office)).state);
+  await runEffect(grantConsent(await readOffice(office), ""));
 }
 
 async function loaded() {
-  const config = loadOffice(office);
+  const config = await readOffice(office);
   const gathered = await runEffect(gatherPackages(config, { machine: true }));
 
   return { config, gathered };
@@ -362,7 +362,7 @@ test("office bump runs one isolated dry run with office.yaml's ages, ignoring am
   let result;
 
   try {
-    result = await runEffect(bump(loadOffice(office), { mise: ["sfw", "mise"], run: mise.runner }));
+    result = await runEffect(bump(await readOffice(office), { mise: ["sfw", "mise"], run: mise.runner }));
   } finally {
     for (const [key, value] of Object.entries(ambient)) {
       if (value === undefined) delete process.env[key];
@@ -402,7 +402,7 @@ test("machine.toml's exact pin is held outside the batch once mise lists it; a s
   select("alpha", "gamma");
   write(join(office, "machine.toml"), `[tools]\n"${openspec}" = { version = "2.1.0", postinstall = "true" }\n`);
   expect((await run()).join("\n")).not.toContain("FAILED");
-  const config = loadOffice(office);
+  const config = await readOffice(office);
   const select2 = (mise: ReturnType<typeof fakeMise>) => runEffect(bump(config, { mise: ["mise"], run: mise.runner }));
   const releases = { [openspec]: "2.1.0\n" };
 

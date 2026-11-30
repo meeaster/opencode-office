@@ -17,7 +17,7 @@ const postinstallCommand = Command.make(
     const office = yield* commandOffice;
     const gathered = yield* gatherPackages(office);
 
-    if (!gathered.complete) return yield* new OfficeError(`packages didn't load, so no postinstall ran: ${problemLines(gathered.problems).join("; ") || `not loaded: ${[...gathered.unread].join(", ")}`}; fix them and run office sync`);
+    if (!gathered.complete) return yield* new OfficeError({ message: `packages didn't load, so no postinstall ran: ${problemLines(gathered.problems).join("; ") || `not loaded: ${[...gathered.unread].join(", ")}`}; fix them and run office sync` });
 
     const failed = yield* runToolPostinstalls(office, gathered.packages, { owner: Option.getOrUndefined(owner), force });
 

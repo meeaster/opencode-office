@@ -89,7 +89,7 @@ export function commandWords(args: readonly string[]): CommandLine {
     else office = args[++index];
   }
 
-  if (problem !== undefined) throw new OfficeError(problem);
+  if (problem !== undefined) throw new OfficeError({ message: problem });
 
   return { office, words: [...words, ...args.slice(index)] };
 }

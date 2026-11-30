@@ -12,13 +12,14 @@ import { installedPackages } from "../../../../src/loader/definitions/inventory.
 import { registerPackages } from "../../../../src/loader/definitions/registration.ts";
 import { defaultOffSetting, settingProperties } from "../../../../src/loader/sources/manifest-schema.ts";
 import { requiredPackages } from "../../../../src/loader/sources/selection.ts";
-import { loadOffice, OfficeError } from "../../../../src/office.ts";
+import { OfficeError } from "../../../../src/office.ts";
 import { recordRequiredBuiltins } from "../../../support/test-builtin-record.ts";
 import { definitionText } from "../../../support/test-package.ts";
 import { run, failureOf } from "../../../support/effect.ts";
 import { PackageError } from "../../../../sdk/index.ts";
 import { Effect, Schema } from "effect";
 import type { Called } from "../../../../src/loader/sources/manifest-schema.ts";
+import { readOffice } from "../../../support/office.ts";
 
 let dir: string;
 
@@ -48,13 +49,13 @@ function select(packages: Record<string, string | undefined>) {
 }
 
 /** The selection's definitions and settings, the required built-ins left out. */
-function inventory() {
-  return run(installedPackages(loadOffice(dir), new Set(requiredPackages)));
+async function inventory() {
+  return run(installedPackages(await readOffice(dir), new Set(requiredPackages)));
 }
 
 /** Every package set up, then every entry parsed against its registry. */
 async function gather() {
-  const office = loadOffice(dir);
+  const office = await readOffice(dir);
   const failures: string[] = [];
   const setUp = await run(registerPackages(office, await inventory(), (name, cause) => failures.push(`${name}: ${cause instanceof Error ? cause.message : String(cause)}`)));
 

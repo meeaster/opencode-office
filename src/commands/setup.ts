@@ -1,6 +1,6 @@
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { isFailure } from "../lib/change.ts";
-import { Console, Effect, FileSystem, Option, Redacted, Ref } from "effect";
+import { Console, Effect, FileSystem, Option, Redacted, Ref, Result } from "effect";
 import { Command, Flag } from "effect/cli";
 import { httpClient } from "../lib/http.ts";
 import { execFileSync } from "node:child_process";
@@ -109,7 +109,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
       yield* initializeIdentity(tooled);
     }
 
-    office = yield* plain(() => updateConfig(tooled, [[["secrets", "executor_owner"], "secrets/executor-owner.enc.json"]]));
+    office = yield* updateConfig(tooled, [[["secrets", "executor_owner"], "secrets/executor-owner.enc.json"]]);
   }
 
   const secured = office;
@@ -205,9 +205,9 @@ const packageAccess = Effect.fnUntraced(function* (office: Office) {
 const applied = Effect.fnUntraced(function* (office: Office) {
   const references = yield* plain(() => appliedReferences(office.dir, office));
 
-  if (!references.ok) return yield* new OfficeError({ message: references.errors.join("\n") });
+  if (Result.isFailure(references)) return yield* new OfficeError({ message: references.failure.join("\n") });
 
-  return references.value;
+  return references.success;
 });
 
 /**
@@ -427,7 +427,7 @@ const commitIdentity = Effect.fnUntraced(function* (office: Office, ask: Ask | u
   }
 
   const [chosenName, chosenEmail] = [name, email];
-  const updated = yield* plain(() => updateConfig(office, [[["git", "name"], chosenName], [["git", "email"], chosenEmail]]));
+  const updated = yield* updateConfig(office, [[["git", "name"], chosenName], [["git", "email"], chosenEmail]]);
 
   yield* say(`saved ${chosenName} <${chosenEmail}> to office.yaml (review and commit it)`, "Git identity: ");
 

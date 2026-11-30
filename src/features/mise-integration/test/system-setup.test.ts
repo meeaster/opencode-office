@@ -7,13 +7,13 @@ import { sync } from "../../../commands/sync.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { grantConsent } from "../../machine/record.ts";
-import { loadOffice } from "../../../office.ts";
 import { releaseMachine } from "../../../commands/compose.ts";
 import { failureOf, run as runEffect } from "../../../../test/support/effect.ts";
 import { systemPlatformVariable } from "../system.ts";
 import { offerRestart, type Run, type RunResult, systemStep, verifySystems } from "../system-setup.ts";
 import { Effect } from "effect";
 import { definitionText, settingsSchema, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
+import { readOffice } from "../../../../test/support/office.ts";
 
 let dir: string;
 
@@ -67,11 +67,11 @@ function makeOffice({ demo = true, machine = "" } = {}): void {
 }
 
 async function prepare(consent = true) {
-  if (consent) await runEffect(grantConsent(loadOffice(office), ""));
+  if (consent) await runEffect(grantConsent(await readOffice(office), ""));
 
-  await runEffect(sync(loadOffice(office)));
+  await runEffect(sync(await readOffice(office)));
 
-  const loaded = loadOffice(office);
+  const loaded = await readOffice(office);
 
   return { loaded, installed: (await runEffect(gatherPackages(loaded, { machine: true }))).packages };
 }
@@ -260,7 +260,7 @@ test("setup leaves the machine alone without consent, or with nothing declared",
 
   makeOffice();
   // The machine stays the office's from the tests before: release it first.
-  await runEffect(releaseMachine(loadOffice(office)));
+  await runEffect(releaseMachine(await readOffice(office)));
   let state = await prepare(false);
 
   expect(await runEffect(systemStep(state.loaded, state.installed, { mise: "mise", ask: undefined, run }))).toBe("skipped");

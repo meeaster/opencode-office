@@ -9,7 +9,7 @@ import { excludeAppliedSettings, excludedPath, updateExcludedOrThrow, excludeEnd
 import { summarize, sync as syncChanges } from "../../src/commands/sync.ts";
 import { syncLines as sync } from "../support/sync.fixture.ts";
 import { cloneShallow, git } from "../../src/git.ts";
-import { loadOffice } from "../../src/office.ts";
+import { type Office } from "../../src/office.ts";
 import { readReceipts, sha256 } from "../../packages/seeds/store.ts";
 import { failureOf, run } from "../support/effect.ts";
 import { Effect } from "effect";
@@ -17,6 +17,7 @@ import { PlainReporter } from "../../src/report/plain.ts";
 import { silentStage } from "../../src/report/reporter.ts";
 import { pluginDefinition, seedingDefinition, settingsSchema, writePackage } from "../support/test-package.ts";
 import { readAppliedSettings } from "../../sdk/applied-settings.ts";
+import { readOffice } from "../support/office.ts";
 
 let dir: string;
 
@@ -47,14 +48,14 @@ test("sync refreshes a reference that is its own clone, and refuses a plain fold
   mkdirSync(join(office, "references/plain"), { recursive: true });
   writeFileSync(join(office, "references/plain/keep.md"), "not a clone\n");
 
-  const first = await sync(loadOffice(office), { scope: "references" });
+  const first = await sync(await readOffice(office), { scope: "references" });
 
   expect(first).toContain("cloned reference references/up");
   expect(first).toContain(`FAILED reference references/plain: ${join(office, "references/plain")} holds a folder that isn't a repository of its own (no .git), not a clone; move it away so office sync can clone there`);
 
   commit("two");
 
-  expect(await sync(loadOffice(office), { scope: "references" })).toContain("updated reference references/up");
+  expect(await sync(await readOffice(office), { scope: "references" })).toContain("updated reference references/up");
 });
 
 test("sync reports each clone as a part while it runs, keeps git's error for one that fails, and returns the same lines in office.yaml's order", async () => {
@@ -80,7 +81,7 @@ test("sync reports each clone as a part while it runs, keeps git's error for one
   });
   const reporter = new PlainReporter("office sync", false, capture, capture);
   const stage = await run(reporter.stage("Repositories and packages", { key: "repos" }));
-  const results = await run(syncChanges(loadOffice(office), { scope: "references", stage }));
+  const results = await run(syncChanges(await readOffice(office), { scope: "references", stage }));
   const changes = results.map(changeText);
 
   expect(changes.slice(0, 5)).toEqual(["a", "b", "c", "d", "e"].map((name) => `cloned reference references/${name}`));
@@ -109,7 +110,7 @@ test("sync reports each clone as a part while it runs, keeps git's error for one
   for (const name of existing.slice(5)) cpSync(join(office, "references/a"), join(office, "references", name), { recursive: true });
   writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences:\n${existing.map((name) => `  - { name: ${name}, url: ${upstream} }\n`).join("")}`);
 
-  expect(await sync(loadOffice(office), { scope: "references", stage: await run(reporter.stage("Repositories and packages", { key: "repos" })) })).toEqual([]);
+  expect(await sync(await readOffice(office), { scope: "references", stage: await run(reporter.stage("Repositories and packages", { key: "repos" })) })).toEqual([]);
   expect(lines.slice(1, 9)).toEqual(existing.slice(0, 8).map(name => `repos: updating references/${name}`));
   const firstCurrent = lines.findIndex(line => line.endsWith(": current"));
 
@@ -136,7 +137,7 @@ test("a full sync reports its change lines as notes and FAILED lines as errors w
     seen.push({ kind, text });
   });
   const stage = { ...silentStage, note: seeing("note"), error: seeing("error") };
-  const changes = await sync(loadOffice(office), { stage });
+  const changes = await sync(await readOffice(office), { stage });
 
   expect(changes.length).toBeGreaterThan(0);
   expect(seen.map((entry) => entry.text)).toEqual(changes);
@@ -158,20 +159,20 @@ test("a failed new reference leaves nothing behind; an existing unborn clone is 
 
   const realError = expect.stringMatching(/^FAILED reference references\/up: Command failed: git fetch --quiet --depth 1 origin missing-branch\n.*missing-branch/);
 
-  expect(await sync(loadOffice(office), { scope: "references" })).toEqual([realError]);
+  expect(await sync(await readOffice(office), { scope: "references" })).toEqual([realError]);
   expect(existsSync(join(office, "references/up"))).toBe(false);
   // The same again: still the real error, not git rev-parse on an empty repository.
-  expect(await sync(loadOffice(office), { scope: "references" })).toEqual([realError]);
+  expect(await sync(await readOffice(office), { scope: "references" })).toEqual([realError]);
 
   // What a failed clone left before: an empty folder holding only an initialised .git with the remote.
   mkdirSync(join(office, "references/up"), { recursive: true });
   git(["init", "--quiet", join(office, "references/up")]);
   git(["remote", "add", "origin", upstream], join(office, "references/up"));
-  expect((await sync(loadOffice(office), { scope: "references" }))[0]).toContain("couldn't find remote ref missing-branch");
+  expect((await sync(await readOffice(office), { scope: "references" }))[0]).toContain("couldn't find remote ref missing-branch");
   expect(git(["config", "--get", "remote.origin.url"], join(office, "references/up"))).toBe(upstream);
 
   writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences:\n  - { name: up, url: ${upstream} }\n`);
-  expect(await sync(loadOffice(office), { scope: "references" })).toEqual(["updated reference references/up"]);
+  expect(await sync(await readOffice(office), { scope: "references" })).toEqual(["updated reference references/up"]);
   expect((await failureOf(cloneShallow(upstream, "missing-branch", join(dir, "blocking")))).message).toContain("missing-branch");
   expect(existsSync(join(dir, "blocking"))).toBe(false);
 });
@@ -184,10 +185,10 @@ test("packages-only sync applies changed settings and plugin links without visit
   writePackage(join(pkg, "office.ts"), pluginDefinition("plugin", { fields: `settings: ${settingsSchema({ title: "Before" })},` }), { dependencies: ["opencode"] });
   // From source, a local package resolves its @office imports through the published set.
   writeFileSync(join(dir, "office.yaml"), "name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
-  await sync(loadOffice(dir), { scope: "packages" });
+  await sync(await readOffice(dir), { scope: "packages" });
   writeFileSync(join(dir, "office.yaml"), `name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{ name: demo, settings: { title: After } }]\nreferences: [{ name: docs, url: ${upstream} }]\nplugins: [{ name: other, repo: ${upstream} }]\n`);
 
-  const changes = await sync(loadOffice(dir), { scope: "packages" });
+  const changes = await sync(await readOffice(dir), { scope: "packages" });
 
   expect(changes.filter(line => line.startsWith("FAILED"))).toEqual([]);
   expect((await run(readAppliedSettings(dir, "demo"))).title).toBe("After");
@@ -211,7 +212,7 @@ test("a fresh clone of a commit holds the receipts and every seed they name, byt
   writeFileSync(join(office, "office.yaml"), "name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{ name: demo }]\n");
   git(["init", "--quiet", office]);
 
-  const changes = await sync(loadOffice(office), { scope: "packages" });
+  const changes = await sync(await readOffice(office), { scope: "packages" });
 
   expect(changes.filter(line => line.startsWith("FAILED"))).toEqual([]);
   const receipts = [...(await run(readReceipts(office))).values()].flatMap(receipt => ("sha256" in receipt ? [receipt.sha256] : []));
@@ -221,7 +222,7 @@ test("a fresh clone of a commit holds the receipts and every seed they name, byt
   // A sync with no seed to copy still restores an edited or removed guard.
   for (const edit of [() => writeFileSync(join(office, ".office/seeds/.gitattributes"), "* text\n"), () => rmSync(join(office, ".office/seeds/.gitattributes"))]) {
     edit();
-    expect(await sync(loadOffice(office), { scope: "packages" })).toContain("package seeds: wrote .office/seeds/.gitattributes");
+    expect(await sync(await readOffice(office), { scope: "packages" })).toContain("package seeds: wrote .office/seeds/.gitattributes");
     expect(readFileSync(join(office, ".office/seeds/.gitattributes"), "utf8")).toBe("* -text -filter -ident -working-tree-encoding\n");
   }
 
@@ -263,7 +264,7 @@ test("sync of an office that is a Git worktree excludes its plumbing in the excl
   writeFileSync(exclude, "# mine\n");
   writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nplugins: [{ name: demo, repo: ${upstream} }]\n`);
 
-  const changes = await sync(loadOffice(office));
+  const changes = await sync(await readOffice(office));
   const block = `# mine\n${excludeStart}\n/.office/*\n/.office/runtime/\n!/.office/seeds/\n/packages/node_modules/\n/.opencode/plugins/demo\n/.opencode/plugins/office\n${excludeEnd}\n`;
 
   expect(changes.filter(line => line.startsWith("FAILED"))).toEqual([]);
@@ -272,7 +273,7 @@ test("sync of an office that is a Git worktree excludes its plumbing in the excl
   expect(readlinkSync(join(office, ".opencode/plugins/demo"))).toBe("../../.office/plugins/demo");
   expect(readFileSync(exclude, "utf8")).toBe(block);
   expect(git(["status", "--porcelain", "--untracked-files=all"], office)).not.toMatch(/\.office|\.opencode\/(plugins|skills)/);
-  expect((await sync(loadOffice(office))).filter(line => line.includes("exclude"))).toEqual([]);
+  expect((await sync(await readOffice(office))).filter(line => line.includes("exclude"))).toEqual([]);
   expect(readFileSync(exclude, "utf8")).toBe(block);
 });
 
@@ -301,12 +302,12 @@ function linkedOffice(office: string) {
   link("../../skills/alpha", ".agents/skills/alpha");
 }
 
-test("info/exclude: a malformed block is left alone and reported, CRLF endings are kept, and the file is replaced whole", () => {
+test("info/exclude: a malformed block is left alone and reported, CRLF endings are kept, and the file is replaced whole", async () => {
   const office = join(dir, "office");
   const exclude = join(office, ".git/info/exclude");
   linkedOffice(office);
   git(["init", "--quiet", office]);
-  const plumbing = () => excludePlumbing(loadOffice(office), []).map(changeText);
+  const plumbing = async () => excludePlumbing(await readOffice(office), []).map(changeText);
   const lines = ["/.office/*", "/.office/runtime/", "/packages/node_modules/", "/.opencode/plugins/common", "/.opencode/plugins/imported", "/.opencode/plugins/office"];
   const block = (eol: string) => [excludeStart, ...lines, excludeEnd].map(line => line + eol).join("");
 
@@ -318,16 +319,16 @@ test("info/exclude: a malformed block is left alone and reported, CRLF endings a
     `/owner\n${excludeEnd}\n${excludeStart}\n`,
   ]) {
     writeFileSync(exclude, text);
-    const report = plumbing();
+    const report = await plumbing();
     expect(report).toEqual([expect.stringMatching(/^FAILED .*not one block; left unchanged/)]);
     expect(readFileSync(exclude, "utf8")).toBe(text);
   }
 
   // CRLF: the block is recognized and kept CRLF, with the owner's lines as they were.
   writeFileSync(exclude, `# mine\r\n/owner\r\n${block("\r\n")}/after\r\n`);
-  expect(plumbing()).toEqual([]);
+  expect(await plumbing()).toEqual([]);
   writeFileSync(exclude, `# mine\r\n/owner\r\n${block("\r\n").replace("/.opencode/plugins/common\r\n", "")}`);
-  expect(plumbing()).toEqual(["excluded /.opencode/plugins/common from commits (info/exclude)"]);
+  expect(await plumbing()).toEqual(["excluded /.opencode/plugins/common from commits (info/exclude)"]);
   expect(readFileSync(exclude, "utf8")).toBe(`# mine\r\n/owner\r\n${block("\r\n")}`);
 
   // The owner's lines stay, every one, the block after them.
@@ -336,7 +337,7 @@ test("info/exclude: a malformed block is left alone and reported, CRLF endings a
   const umask = process.umask(0o022);
 
   try {
-    expect(plumbing()).toContain("excluded /.office/* from commits (info/exclude)");
+    expect(await plumbing()).toContain("excluded /.office/* from commits (info/exclude)");
   } finally {
     process.umask(umask);
   }
@@ -347,13 +348,13 @@ test("info/exclude: a malformed block is left alone and reported, CRLF endings a
   expect(readdirSync(dirname(exclude))).toEqual(["exclude"]);
 });
 
-test("info/exclude holds Office's plumbing in one block after the owner's lines, leaving the owner's entries to commit", () => {
+test("info/exclude holds Office's plumbing in one block after the owner's lines, leaving the owner's entries to commit", async () => {
   const office = join(dir, "office");
   const exclude = join(office, ".git/info/exclude");
   linkedOffice(office);
 
   // Without Git, nothing is written and no repository is made.
-  expect(excludePlumbing(loadOffice(office), [])).toEqual([]);
+  expect(excludePlumbing(await readOffice(office), [])).toEqual([]);
   expect(existsSync(join(office, ".git"))).toBe(false);
 
   git(["init", "--quiet", office]);
@@ -362,7 +363,7 @@ test("info/exclude holds Office's plumbing in one block after the owner's lines,
   writeFileSync(exclude, `# the owner's\n*.log\n${excludeStart}\n/.office/\n${excludeEnd}\n/after\n`);
   const block = (lines: string[]) => [excludeStart, "/.office/*", "/.office/runtime/", "/packages/node_modules/", ...lines, excludeEnd].join("\n");
   const all = block(["/.agents/skills/alpha", "/.opencode/plugins/common", "/.opencode/plugins/imported", "/.opencode/plugins/office"]);
-  const changes = excludePlumbing(loadOffice(office), [], [".agents/skills/alpha"]);
+  const changes = excludePlumbing(await readOffice(office), [], [".agents/skills/alpha"]);
 
   expect(changes).toContain("excluded /.office/* from commits (info/exclude)");
   expect(changes).toContain("stopped excluding /.office/ from commits (info/exclude)");
@@ -378,14 +379,14 @@ test("info/exclude holds Office's plumbing in one block after the owner's lines,
   mkdirSync(join(office, "odd"));
 
   for (const name of ["a*b?[c] ", "axb_c "]) writeFileSync(join(office, "odd", name), "");
-  excludePlumbing(loadOffice(office), [], [".agents/skills/alpha", "odd/a*b?[c] "]);
+  excludePlumbing(await readOffice(office), [], [".agents/skills/alpha", "odd/a*b?[c] "]);
   expect(readFileSync(exclude, "utf8")).toContain("\n/odd/a\\*b\\?\\[c]\\ \n");
   expect(git(["status", "--porcelain", "--untracked-files=all"], office).split("\n").filter(line => line.includes("odd/"))).toEqual(['?? "odd/axb_c "']);
   rmSync(join(office, "odd"), { recursive: true });
 
   // Withdrawn entries leave the block, which stays in place; the owner's lines around it stay.
   rmSync(join(office, ".opencode/plugins/common"));
-  const withdrawn = excludePlumbing(loadOffice(office), []);
+  const withdrawn = excludePlumbing(await readOffice(office), []);
 
   expect(withdrawn).toContain("stopped excluding /.opencode/plugins/common from commits (info/exclude)");
   expect(withdrawn).toContain("stopped excluding /.agents/skills/alpha from commits (info/exclude)");
@@ -396,15 +397,15 @@ test("info/exclude holds Office's plumbing in one block after the owner's lines,
   const committed = [excludeStart, "/.office/*", "/.office/runtime/", "!/.office/alpha/", "!/.office/notes/", "/packages/node_modules/", ...kept, excludeEnd].join("\n");
   mkdirSync(join(office, ".office/notes"));
   writeFileSync(join(office, ".office/notes/x.md"), "x\n");
-  expect(excludePlumbing(loadOffice(office), [".office/notes/", ".office/alpha/"])).toEqual(["stopped excluding /.office/alpha/ from commits (info/exclude)", "stopped excluding /.office/notes/ from commits (info/exclude)"]);
+  expect(excludePlumbing(await readOffice(office), [".office/notes/", ".office/alpha/"])).toEqual(["stopped excluding /.office/alpha/ from commits (info/exclude)", "stopped excluding /.office/notes/ from commits (info/exclude)"]);
   expect(readFileSync(exclude, "utf8")).toBe(`# the owner's\n*.log\n${committed}\n/after\n`);
   expect(git(["status", "--porcelain", "--untracked-files=all"], office).split("\n").filter(line => line.includes(".office/"))).toEqual(["?? .office/notes/x.md"]);
-  expect(excludePlumbing(loadOffice(office), [])).toEqual(["excluded /.office/alpha/ from commits (info/exclude)", "excluded /.office/notes/ from commits (info/exclude)"]);
+  expect(excludePlumbing(await readOffice(office), [])).toEqual(["excluded /.office/alpha/ from commits (info/exclude)", "excluded /.office/notes/ from commits (info/exclude)"]);
   expect(readFileSync(exclude, "utf8")).toBe(`# the owner's\n*.log\n${block(kept)}\n/after\n`);
   expect(git(["status", "--porcelain", "--untracked-files=all"], office)).not.toContain(".office/");
 });
 
-test("the applied settings' folder is excluded at once, owner lines kept, and the whole block that follows keeps it without reporting it again", () => {
+test("the applied settings' folder is excluded at once, owner lines kept, and the whole block that follows keeps it without reporting it again", async () => {
   const office = join(dir, "office");
   const exclude = join(office, ".git/info/exclude");
 
@@ -412,14 +413,14 @@ test("the applied settings' folder is excluded at once, owner lines kept, and th
   git(["init", "--quiet", office]);
   writeFileSync(exclude, "# mine\n/owner\n");
 
-  expect(excludeAppliedSettings(loadOffice(office)).map(changeText)).toEqual(["excluded /.office/runtime/ from commits (info/exclude)"]);
+  expect(excludeAppliedSettings(await readOffice(office)).map(changeText)).toEqual(["excluded /.office/runtime/ from commits (info/exclude)"]);
   expect(readFileSync(exclude, "utf8")).toBe(`# mine\n/owner\n${excludeStart}\n/.office/runtime/\n${excludeEnd}\n`);
-  expect(excludeAppliedSettings(loadOffice(office))).toEqual([]);
-  expect(excludePlumbing(loadOffice(office), []).map(changeText)).not.toContain("excluded /.office/runtime/ from commits (info/exclude)");
+  expect(excludeAppliedSettings(await readOffice(office))).toEqual([]);
+  expect(excludePlumbing(await readOffice(office), []).map(changeText)).not.toContain("excluded /.office/runtime/ from commits (info/exclude)");
   expect(readFileSync(exclude, "utf8")).toStartWith(`# mine\n/owner\n${excludeStart}\n/.office/*\n/.office/runtime/\n`);
 });
 
-test("an immediate exclusion update changes only its paths' lines, literally, so Git sees an owner's replacement", () => {
+test("an immediate exclusion update changes only its paths' lines, literally, so Git sees an owner's replacement", async () => {
   const office = join(dir, "office");
   const exclude = join(office, ".git/info/exclude");
 
@@ -434,16 +435,16 @@ test("an immediate exclusion update changes only its paths' lines, literally, so
   linkedOffice(office);
   git(["init", "--quiet", office]);
   // Before any sync wrote a block, removing nothing writes nothing.
-  expect(updateExcludedOrThrow(loadOffice(office), { remove: [".agents/skills/alpha"] })).toEqual([]);
+  expect(updateExcludedOrThrow(await readOffice(office), { remove: [".agents/skills/alpha"] })).toEqual([]);
   expect(existsSync(exclude) ? readFileSync(exclude, "utf8") : "").not.toContain(excludeStart);
-  excludePlumbing(loadOffice(office), [], [".agents/skills/alpha", ".agents/skills/b*"]);
+  excludePlumbing(await readOffice(office), [], [".agents/skills/alpha", ".agents/skills/b*"]);
   const before = readFileSync(exclude, "utf8");
   writeFileSync(exclude, `# the owner's\n${before}/after\n`);
   mkdirSync(join(office, ".agents/skills/alpha"), { recursive: true });
   writeFileSync(join(office, ".agents/skills/alpha/SKILL.md"), "the owner's\n");
 
   expect(ignored(".agents/skills/alpha")).toBe(true);
-  expect(updateExcludedOrThrow(loadOffice(office), { add: [".agents/skills/gamma"], remove: [".agents/skills/alpha", ".agents/skills/b*"] })).toEqual([
+  expect(updateExcludedOrThrow(await readOffice(office), { add: [".agents/skills/gamma"], remove: [".agents/skills/alpha", ".agents/skills/b*"] })).toEqual([
     "excluded /.agents/skills/gamma from commits (info/exclude)",
     "stopped excluding /.agents/skills/alpha from commits (info/exclude)",
     "stopped excluding /.agents/skills/b\\* from commits (info/exclude)",
@@ -454,26 +455,28 @@ test("an immediate exclusion update changes only its paths' lines, literally, so
   expect(ignored(".opencode/plugins/common")).toBe(true);
 });
 
-test("an up's exclusion update throws, changing nothing, when the block can't be edited; an office outside Git needs none", () => {
+test("an up's exclusion update throws, changing nothing, when the block can't be edited; an office outside Git needs none", async () => {
   const office = join(dir, "office");
   const exclude = join(office, ".git/info/exclude");
 
   linkedOffice(office);
-  expect(updateExcludedOrThrow(loadOffice(office), { add: [".agents/skills/alpha"] })).toEqual([]);
+  expect(updateExcludedOrThrow(await readOffice(office), { add: [".agents/skills/alpha"] })).toEqual([]);
   git(["init", "--quiet", office]);
   writeFileSync(exclude, `${excludeStart}\n${excludeStart}\n${excludeEnd}\n`);
-  expect(() => updateExcludedOrThrow(loadOffice(office), { add: [".agents/skills/alpha"] })).toThrow(`has 2 "${excludeStart}" and 1 "${excludeEnd}" lines, not one block`);
+  const loaded = await readOffice(office);
+  expect(() => updateExcludedOrThrow(loaded, { add: [".agents/skills/alpha"] })).toThrow(`has 2 "${excludeStart}" and 1 "${excludeEnd}" lines, not one block`);
   expect(readFileSync(exclude, "utf8")).toBe(`${excludeStart}\n${excludeStart}\n${excludeEnd}\n`);
 });
 
-test("a copy exclusion checks directory-only rules even before the copy exists", () => {
+test("a copy exclusion checks directory-only rules even before the copy exists", async () => {
   const office = join(dir, "office");
   const path = ".agents/skills/guide";
 
   linkedOffice(office);
   git(["init", "--quiet", office]);
   writeFileSync(join(office, ".gitignore"), `!/${path}/\n`);
-  expect(() => updateExcludedOrThrow(loadOffice(office), { add: [`${path}/`] })).toThrow(`Git doesn't ignore ${path}/`);
+  const loaded = await readOffice(office);
+  expect(() => updateExcludedOrThrow(loaded, { add: [`${path}/`] })).toThrow(`Git doesn't ignore ${path}/`);
   expect(existsSync(join(office, path))).toBe(false);
 });
 

@@ -4,10 +4,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { loadOffice } from "../../../../src/office.ts";
 import { resolvePackages } from "../../../../src/loader/sources/selection.ts";
 import { validateReplacement } from "../../../../src/loader/definitions/inventory.ts";
 import { definitionText, writePackage } from "../../../support/test-package.ts";
+import { readOffice } from "../../../support/office.ts";
 
 let dir: string;
 
@@ -33,9 +33,9 @@ test("a replacement is checked with each selected optional provider it can impor
   write(join(consumer, "shared.ts"), "");
   write(join(consumer, "package.json"), JSON.stringify({ name: "@office/consumer", office: { definition: "./office.ts", integrations: { "@office/shared": "./shared.ts" } } }));
 
-  const candidate = (yaml: string) => {
+  const candidate = async (yaml: string) => {
     write(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: consumer\n${yaml}`);
-    const loaded = loadOffice(office);
+    const loaded = await readOffice(office);
     const item = resolvePackages(loaded).packages.find(pkg => pkg.entry.name === "consumer");
 
     if (item === undefined) throw new Error("no consumer");
@@ -43,6 +43,6 @@ test("a replacement is checked with each selected optional provider it can impor
     return validateReplacement(loaded, item);
   };
 
-  expect((await failureOf(candidate(shared))).message).toBe("package shared: not synced yet; run office sync");
-  expect((await run(candidate(""))).entry.name).toBe("consumer");
+  expect((await failureOf(await candidate(shared))).message).toBe("package shared: not synced yet; run office sync");
+  expect((await run(await candidate(""))).entry.name).toBe("consumer");
 });

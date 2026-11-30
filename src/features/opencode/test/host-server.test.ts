@@ -10,8 +10,8 @@ import type * as HttpClient from "effect/http/HttpClient";
 import { restartStaleServer, type ServerPlan, serverReport, staleServer, startServer } from "../host-server.ts";
 import { httpClient } from "../../../lib/http.ts";
 import { failureOf, run } from "../../../../test/support/effect.ts";
-import { loadOffice } from "../../../office.ts";
 import { shellQuote } from "../../tools/sfw.ts";
+import { readOffice } from "../../../../test/support/office.ts";
 
 let root: string;
 
@@ -77,7 +77,7 @@ function status(pid: number, active = true): void {
 }
 
 /** An office with a managed server whose unit runs a process started under `revision`, and a fake systemctl. */
-function fixture(revision: string) {
+async function fixture(revision: string) {
   const place = shellQuote(root);
 
   write("office.yaml", `name: stale\nstate: runtime\nopencode: {mode: host, managed: true, url: '${server.url.origin}'}\n`);
@@ -116,11 +116,11 @@ esac
 
   const plan: ServerPlan = { unit, path: join(root, "units", unit), program: "opencode", text: "", revision: "current", hasSecrets: false };
 
-  return { office: loadOffice(root), plan, pid };
+  return { office: await readOffice(root), plan, pid };
 }
 
 test.skipIf(process.platform !== "linux")("a unit process started under an older revision is stale; a current, stopped or foreign one is not", async () => {
-  const { office, plan, pid } = fixture("older");
+  const { office, plan, pid } = await fixture("older");
 
   expect(await served(staleServer(office, plan))).toEqual({ unit, pid, inside: false });
   expect(await served(staleServer(office, { ...plan, revision: "older" }))).toBeUndefined();
@@ -140,7 +140,7 @@ test.skipIf(process.platform !== "linux")("a unit process started under an older
 });
 
 test.skipIf(process.platform !== "linux")("restarting restarts the unit alone and waits for a new process with the current revision", async () => {
-  const { office, plan, pid } = fixture("older");
+  const { office, plan, pid } = await fixture("older");
 
   write("next-revision", "current");
 
@@ -159,7 +159,7 @@ test.skipIf(process.platform !== "linux")("restarting restarts the unit alone an
 });
 
 test.skipIf(process.platform !== "linux")("a restart that comes back with other settings fails rather than claiming the change applied", async () => {
-  const { office, plan } = fixture("older");
+  const { office, plan } = await fixture("older");
 
   write("next-revision", "older");
 
@@ -172,7 +172,7 @@ test.skipIf(process.platform !== "linux")("a restart that comes back with other 
 
 /** What `startServer` said and asked systemd to do, for a server running under `revision`. */
 async function started(revision: string, upgrade: boolean, written: "unchanged" | "written" | "held") {
-  const { office, plan } = fixture(revision);
+  const { office, plan } = await fixture(revision);
   const said = spyOn(console, "log").mockImplementation(() => undefined);
 
   process.env.OFFICE_SYSTEMD_USER_DIR = join(root, "units");
@@ -225,7 +225,7 @@ test.skipIf(process.platform !== "linux")("--upgrade queues a restart of a stale
 });
 
 test.skipIf(process.platform !== "linux")("check reports a held unit definition as pending, never as matching and current", async () => {
-  const { office, plan, pid } = fixture("current");
+  const { office, plan, pid } = await fixture("current");
 
   expect(await served(serverReport(office, plan, "current"))).toEqual({ ok: true, detail: expect.stringContaining(`unit matches; enabled; active; opencode; server and unit PID ${pid}; no server secrets`) });
   expect(await served(serverReport(office, plan, "pending"))).toEqual({ ok: "warn", detail: expect.stringContaining("unit definition pending; enabled; active; opencode; server and unit PID") });

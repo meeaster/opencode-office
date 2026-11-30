@@ -7,7 +7,6 @@ import { effectDefinition } from "./effect-definition.ts";
 import { registerSdk } from "./sdk.ts";
 import { type PackageManifest, parseManifest } from "../sources/manifest-schema.ts";
 import { plain } from "../../lib/plain.ts";
-import type { Parsed } from "../../parse.ts";
 
 type Definition = { manifest: PackageManifest; file: string; integrations: OptionalIntegration[] };
 
@@ -17,7 +16,7 @@ type Definition = { manifest: PackageManifest; file: string; integrations: Optio
  * Its optional integrations are listed from package.json; no integration module is imported here.
  */
 export const readDefinition = Effect.fn("definitions.readDefinition")(function* (dir: string, name: string, where: string, { verifyCopy, root = dir }: { verifyCopy?: Effect.Effect<unknown, { readonly message: string }, FileSystem.FileSystem>; root?: string } = {}) {
-  const failed = (file: string, error: { readonly message: string }): Parsed<Definition> => ({ ok: false, errors: [`${file}: ${error.message}`] });
+  const failed = (file: string, error: { readonly message: string }): Result.Result<Definition, string[]> => Result.fail([`${file}: ${error.message}`]);
 
   // A pulled-in copy is checked against its record first, its package.json included.
   if (verifyCopy) {
@@ -28,8 +27,8 @@ export const readDefinition = Effect.fn("definitions.readDefinition")(function* 
 
   const json = yield* plain(() => readPackageJson(dir, name));
 
-  if (!json.ok) return { ok: false, errors: json.errors.map(error => `${where}: ${error}`) } satisfies Parsed<Definition>;
-  const { definition } = json.value;
+  if (Result.isFailure(json)) return Result.fail(json.failure.map(error => `${where}: ${error}`));
+  const { definition } = json.success;
   const file = `${where}/${definition}`;
   const path = join(root, definition);
 
@@ -41,12 +40,12 @@ export const readDefinition = Effect.fn("definitions.readDefinition")(function* 
   if (Result.isFailure(loaded)) return failed(file, loaded.failure);
   const document = loaded.success;
 
-  if (!markedDefinition(document)) return { ok: false, errors: [`${file}: the definition must be the result of Package.define from @office/sdk`] } satisfies Parsed<Definition>;
+  if (!markedDefinition(document)) return Result.fail([`${file}: the definition must be the result of Package.define from @office/sdk`]);
   const result = yield* Effect.try({ try: () => parseManifest(name, effectDefinition(name, document)), catch: error => error instanceof Error ? error : new Error(String(error)) }).pipe(Effect.result);
 
   if (Result.isFailure(result)) return failed(file, result.failure);
 
-  if (!result.success.ok) return { ok: false, errors: result.success.errors.map((error) => `${file}: ${error}`) } satisfies Parsed<Definition>;
+  if (Result.isFailure(result.success)) return Result.fail(result.success.failure.map((error) => `${file}: ${error}`));
 
-  return { ok: true, value: { manifest: result.success.value, file, integrations: [...json.value.integrations].map(([provider, module]) => ({ provider, module })) } } satisfies Parsed<Definition>;
+  return Result.succeed({ manifest: result.success.success, file, integrations: [...json.success.integrations].map(([provider, module]) => ({ provider, module })) });
 });

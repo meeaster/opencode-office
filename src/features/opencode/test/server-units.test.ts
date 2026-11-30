@@ -12,7 +12,6 @@ import { failureOf, runExit, run } from "../../../../test/support/effect.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { changeText } from "../../../lib/change.ts";
 import { httpClient } from "../../../lib/http.ts";
-import { loadOffice } from "../../../office.ts";
 import { releaseMachine, syncMachine } from "../../machine/owned-files.ts";
 import { machineReconciliation } from "../../machine/plan.ts";
 import { grantConsent, readMachine } from "../../machine/record.ts";
@@ -20,6 +19,7 @@ import { unitDir } from "../../../../test/support/machine-folders.ts";
 import { serverUnit, serverUnitPath, updatePeer } from "../host-server.ts";
 import { matchesServerUnit, writeServerUnit } from "../server-units.ts";
 import type { UnitManager } from "../../systemd/user-units.ts";
+import { readOffice } from "../../../../test/support/office.ts";
 
 const fixture = machineFixture();
 
@@ -28,7 +28,7 @@ test("the managed server unit goes through the unit writer: consent and a record
 
   makeOffice(office, { name: "test-server-record", opencode: `${host}  managed: true\n` });
 
-  const config = loadOffice(office);
+  const config = await readOffice(office);
   const fake = fakeManager();
   const receipt = async () => (await run(readMachine()))?.files.find(file => file.path === plan.path);
 
@@ -112,7 +112,7 @@ test("down stops managed OpenCode and removes its wanted marker even when it ref
   const { office, dir } = fixture;
 
   makeOffice(office, { opencode: `${host}  managed: true\n` });
-  const config = loadOffice(office);
+  const config = await readOffice(office);
   const plan = { unit: serverUnit(config), path: serverUnitPath(hostFolders(), config), program: "/path/to/opencode", revision: "test", text: "# managed unit fixture\n", hasSecrets: false };
   const native = "office-t-pkg-demo.greeter.service";
   const edited = "[Service]\nExecStart=/bin/true\n# edited\n";

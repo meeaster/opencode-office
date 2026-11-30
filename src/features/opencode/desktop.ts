@@ -230,7 +230,7 @@ function parseConfig(text: string) {
   try {
     document = Bun.JSONC.parse(text);
   } catch (error) {
-    return { ok: false as const, errors: [error instanceof Error ? error.message : String(error)] };
+    return Result.fail([error instanceof Error ? error.message : String(error)]);
   }
 
   return decode(ConfigDocument, document);
@@ -247,9 +247,9 @@ export type ConfigEdit = { kind: "present" } | { kind: "added"; text: string } |
 export function withPlugin(text: string, url: string): ConfigEdit {
   const before = parseConfig(text);
 
-  if (!before.ok) return { kind: "failed", reason: `it doesn't parse as a configuration: ${before.errors.join("; ")}` };
+  if (Result.isFailure(before)) return { kind: "failed", reason: `it doesn't parse as a configuration: ${before.failure.join("; ")}` };
 
-  if ((before.value.plugins ?? []).includes(url)) return { kind: "present" };
+  if ((before.success.plugins ?? []).includes(url)) return { kind: "present" };
 
   const found = tokens(text);
 
@@ -297,7 +297,7 @@ export function withPlugin(text: string, url: string): ConfigEdit {
     break;
   }
 
-  if (edited === undefined && before.value.plugins === undefined) {
+  if (edited === undefined && before.success.plugins === undefined) {
     const brace = found[0];
     const firstKey = found[1];
 
@@ -310,9 +310,9 @@ export function withPlugin(text: string, url: string): ConfigEdit {
   if (edited === undefined) return { kind: "failed", reason: "its plugins list couldn't be found in the text" };
 
   const after = parseConfig(edited);
-  const expected = { ...before.value, plugins: [...(before.value.plugins ?? []), url] };
+  const expected = { ...before.success, plugins: [...(before.success.plugins ?? []), url] };
 
-  return after.ok && Bun.deepEquals(after.value, expected) ? { kind: "added", text: edited } : { kind: "failed", reason: "adding the entry would have changed more than the plugins list" };
+  return Result.isSuccess(after) && Bun.deepEquals(after.success, expected) ? { kind: "added", text: edited } : { kind: "failed", reason: "adding the entry would have changed more than the plugins list" };
 }
 
 /** Whether the app machine's config lists `url` under `plugins`; undefined when the config can't be read. */
@@ -328,7 +328,7 @@ export const isRegistered = Effect.fn("opencode.isRegistered")(function* (machin
     const text = yield* fs.readFileString(path);
     const read = decode(Registration, Bun.JSONC.parse(text), openDecodeOptions);
 
-    return read.ok ? read.value.plugins.includes(url) : undefined;
+    return Result.isSuccess(read) ? read.success.plugins.includes(url) : undefined;
   }).pipe(Effect.catchDefect(() => Effect.succeed(undefined)), Effect.orElseSucceed(() => undefined));
 });
 
@@ -410,7 +410,7 @@ export const readPanelRecord = Effect.fn("opencode.readPanelRecord")(function* (
 
     const read = decode(PanelRecord, JSON.parse(yield* fs.readFileString(path)), openDecodeOptions);
 
-    return read.ok ? read.value : undefined;
+    return Result.isSuccess(read) ? read.success : undefined;
   }).pipe(Effect.catchDefect(() => Effect.succeed(undefined)), Effect.orElseSucceed(() => undefined));
 });
 

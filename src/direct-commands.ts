@@ -10,7 +10,6 @@ import { officeInfo } from "./lifecycle-inputs.ts";
 import { updateExcludedOrThrow } from "./exclude-plumbing.ts";
 import { loadOffice, OfficeError, replacePackageSetting } from "./office.ts";
 import { schemaSettings } from "./loader/definitions/settings.ts";
-import { plain } from "./lib/plain.ts";
 import { relative } from "node:path";
 import { Effect, Result, Schema } from "effect";
 
@@ -19,7 +18,7 @@ export type Reader = { dir: string };
 
 /** Help's lines for package commands: one per declared command, per problem and per naming problem. */
 export const commandHelp = Effect.fn("directCommands.commandHelp")(function* ({ dir }: Reader) {
-  const office = yield* plain(() => loadOffice(dir));
+  const office = yield* loadOffice(dir);
   const load = yield* Effect.acquireUseRelease(divertStdout, () => gatherPackages(office), restore => restore);
 
   return [
@@ -65,13 +64,13 @@ function longestMatch(commands: readonly DeclaredCommand[], words: readonly stri
  */
 export const dispatchCommand = Effect.fn("directCommands.dispatchCommand")(function* ({ dir }: Reader, words: string[]) {
   const requested = words.join(" ");
-  const office = yield* plain(() => loadOffice(dir));
+  const office = yield* loadOffice(dir);
   // A `result` handler's standard output stays on standard error: only its text is the command's output.
   const restore = yield* divertStdout;
   const load = yield* gatherPackages(office);
 
   // With the gate's problems, ownership conflicts too: no package loaded, so the command may be a typo.
-  if (load.blocked) return yield* new OfficeError(`${requested}: unknown command, or a package command that can't run: no package loaded: ${problemLines(load.problems).join("; ")}`);
+  if (load.blocked) return yield* new OfficeError({ message: `${requested}: unknown command, or a package command that can't run: no package loaded: ${problemLines(load.problems).join("; ")}` });
   const match = longestMatch(load.commands, words);
 
   if (!match) return { found: false, failures: problemLines(load.problems) } satisfies Dispatch;
@@ -79,15 +78,15 @@ export const dispatchCommand = Effect.fn("directCommands.dispatchCommand")(funct
   const names = new Set(load.names.filter(problem => claimed.has(problem.name)).map(problem => problem.message));
   const problems = [...problemLines(load.problems), ...names];
 
-  if (problems.length) return yield* new OfficeError(`${match.name}: ${problems.join("; ")}`);
+  if (problems.length) return yield* new OfficeError({ message: `${match.name}: ${problems.join("; ")}` });
   const [{ owner, command, settings = {} }] = match.matches;
   const item = load.inventory.installed.find(each => each.entry.name === owner);
 
   // Only the owner's own settings entry, validated by its own schema before anything is written.
   const replaceSetting = (path: readonly (string | number)[], value: string | number | boolean) => {
-    if (item === undefined) throw new OfficeError(`${match.name}: package ${owner} did not read, so its settings can't be changed`);
+    if (item === undefined) throw new OfficeError({ message: `${match.name}: package ${owner} did not read, so its settings can't be changed` });
 
-    return replacePackageSetting(loadOffice(dir), owner, path, value, entry => schemaSettings({ entry }, item.manifest, `${relative(dir, item.dir)}/package.json`));
+    return replacePackageSetting(dir, owner, path, value, entry => schemaSettings({ entry }, item.manifest, `${relative(dir, item.dir)}/package.json`));
   };
 
   const inputs = { office: officeInfo(office), entries: load.entries, settings: structuredClone(settings), args: match.args, executor: yield* executorAccess(office), replaceSetting, updateExcluded: (change: { add?: readonly string[]; remove?: readonly string[] }) => updateExcludedOrThrow(office, change) };
@@ -96,14 +95,14 @@ export const dispatchCommand = Effect.fn("directCommands.dispatchCommand")(funct
 
   // A handler's failure is the command's one line.
   const result = yield* (command.result?.(inputs) ?? command.run?.(inputs) ?? Effect.void).pipe(
-    Effect.catch(error => Effect.fail(error instanceof OfficeError ? error : new OfficeError(error.message.replace(/(?:\r\n?|\n)+/g, "; ")))),
+    Effect.catch(error => Effect.fail(error instanceof OfficeError ? error : new OfficeError({ message: error.message.replace(/(?:\r\n?|\n)+/g, "; ") }))),
   );
 
   if (command.result) {
     // An untyped definition's handler can return anything.
     const text = Schema.decodeUnknownResult(Schema.String)(result);
 
-    if (Result.isFailure(text)) return yield* new OfficeError(`${match.name}: its result must be text: ${text.failure.message}`);
+    if (Result.isFailure(text)) return yield* new OfficeError({ message: `${match.name}: its result must be text: ${text.failure.message}` });
     yield* writeResult(text.success);
   }
 

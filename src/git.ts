@@ -4,7 +4,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { lstatSync, rmdirSync, type BigIntStats } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
-import { Effect, FileSystem, Option, Schema, Stream } from "effect";
+import { Effect, FileSystem, Option, Result, Schema, Stream } from "effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { isPlatformError } from "effect/PlatformError";
 import { ChildProcess, type ChildProcessSpawner } from "effect/process";
@@ -114,8 +114,8 @@ export const appliedReferenceProblem = Effect.fn("git.appliedReferenceProblem")(
   if (Option.isNone(recorded)) return missing;
   const read = decode(Schema.fromJsonString(AppliedPair), recorded.value);
 
-  if (!read.ok) return missing;
-  const pair = read.value;
+  if (Result.isFailure(read)) return missing;
+  const pair = read.success;
 
   if (pair.origin !== origin || pair.ref !== ref) return `desired ${origin} @ ${ref}, last applied ${pair.origin} @ ${pair.ref}; run a healthy reference sync`;
   const actual = yield* headOf(dir).pipe(Effect.option);

@@ -96,7 +96,7 @@ export const toolsNotes = Effect.fn("check.toolsNotes")(function* (office: Offic
 
     if (Result.isFailure(parsed)) continue;
     const read = decode(MiseSettings, parsed.success, openDecodeOptions);
-    const setting = read.ok ? read.value.settings.minimum_release_age : undefined;
+    const setting = Result.isSuccess(read) ? read.success.settings.minimum_release_age : undefined;
 
     if (setting === undefined || setting === tools.minimumReleaseAge) continue;
 

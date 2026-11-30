@@ -12,13 +12,13 @@ import { globalConfD } from "../../mise-integration/machine-files.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { toolPins } from "../../mise-integration/mise-toml.ts";
-import { loadOffice } from "../../../office.ts";
 import { fragmentNotes, machineFiles, orphanFragments, strayFragments } from "../../mise-integration/delivery.ts";
 import { compareToolVersions } from "../versions.ts";
 import { definitionText, pluginDefinition, settingsSchema, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { projectionPath } from "../applied.ts";
 import { admitTools } from "../admission.ts";
 import { run, run as runEffect } from "../../../../test/support/effect.ts";
+import { readOffice } from "../../../../test/support/office.ts";
 
 let dir: string;
 
@@ -45,7 +45,7 @@ const fragment = () => join(office, ".office/mise/demo.toml");
 
 /** The office's packages as one gathering loads them, with the claims their setups made. */
 async function loaded() {
-  const config = loadOffice(office);
+  const config = await readOffice(office);
 
   return { config, installed: (await run(gatherPackages(config, { machine: true }))).packages };
 }
@@ -80,16 +80,16 @@ test("sync deletes the fragment of a package office.yaml no longer lists, and le
   installDemo();
   write(join(office, ".office/mise/own.toml"), '[tools]\njq = "1.7.1"\n');
   write(join(office, "machine.toml"), '[tools]\njq = "1.7.1"\n');
-  await sync(loadOffice(office));
+  await sync(await readOffice(office));
 
-  expect((await run(machineFiles(loadOffice(office)))).map((path) => path.slice(office.length + 1))).toEqual([".office/mise/demo.toml", "machine.toml"]);
-  expect(await run(strayFragments(loadOffice(office)))).toEqual([".office/mise/own.toml isn't a fragment office sync wrote, and .office/ is the tool's, so nothing links it; move its tools to machine.toml"]);
+  expect((await run(machineFiles(await readOffice(office)))).map((path) => path.slice(office.length + 1))).toEqual([".office/mise/demo.toml", "machine.toml"]);
+  expect(await run(strayFragments(await readOffice(office)))).toEqual([".office/mise/own.toml isn't a fragment office sync wrote, and .office/ is the tool's, so nothing links it; move its tools to machine.toml"]);
 
   write(join(office, "office.yaml"), "name: t\nopencode:\n  mode: host\n  url: http://127.0.0.1:49999\n");
 
-  expect(await run(orphanFragments(loadOffice(office), ["office"]))).toEqual([".office/mise/demo.toml holds the mise setup of package demo, which office.yaml no longer lists (office sync deletes it)"]);
+  expect(await run(orphanFragments(await readOffice(office), ["office"]))).toEqual([".office/mise/demo.toml holds the mise setup of package demo, which office.yaml no longer lists (office sync deletes it)"]);
 
-  const changes = await sync(loadOffice(office));
+  const changes = await sync(await readOffice(office));
 
   expect(changes).toContain("deleted .office/mise/demo.toml, the mise setup of package demo, which office.yaml no longer lists");
   expect(existsSync(fragment())).toBe(false);
@@ -101,7 +101,7 @@ test("sync refuses to write a package's setup over a fragment it didn't write", 
   installDemo();
   write(fragment(), '[hooks]\npostinstall = "true"\n');
 
-  expect(await sync(loadOffice(office))).toContain("FAILED package demo: .office/mise/demo.toml is not the fragment office sync writes for it, so its mise setup isn't written; rename that file");
+  expect(await sync(await readOffice(office))).toContain("FAILED package demo: .office/mise/demo.toml is not the fragment office sync writes for it, so its mise setup isn't written; rename that file");
   expect(readFileSync(fragment(), "utf8")).toBe('[hooks]\npostinstall = "true"\n');
 });
 
@@ -121,8 +121,8 @@ function mode(settings = ""): void {
 }
 
 /** An install section: its hook and task put the applied shared tools first on PATH. */
-const section = () => {
-  const first = `PATH='${projectionPath(loadOffice(office))}':\\"$PATH\\" `;
+const section = async () => {
+  const first = `PATH='${projectionPath(await readOffice(office))}':\\"$PATH\\" `;
 
   return `[hooks]
 # Demo, in ~/.local/bin/demo: installed by mise install on this office's machine when it is missing; it updates itself.
@@ -149,10 +149,10 @@ test("a host install writes the hook and its task; check looks for what it creat
   process.env.HOME = join(dir, "home");
 
   try {
-    const changes = await sync(loadOffice(office));
+    const changes = await sync(await readOffice(office));
 
     expect(changes).toContain("wrote package demo's install of Demo to .office/mise/demo.toml: mise install installs it once, through the link (or mise run demo:install)");
-    expect(readFileSync(fragment(), "utf8")).toBe(`${setupHeader}\n${section()}`);
+    expect(readFileSync(fragment(), "utf8")).toBe(`${setupHeader}\n${await section()}`);
     expect(toolPins(readFileSync(fragment(), "utf8"))).toEqual([]);
     expect(await notes()).toEqual({ ok: false, notes: ["mise setup in .office/mise/demo.toml", "Demo is missing from ~/.local/bin/demo; office up installs it (or mise install, or mise run demo:install, once the office's tools are linked)"] });
 
@@ -164,7 +164,7 @@ test("a host install writes the hook and its task; check looks for what it creat
     chmodSync(join(dir, "home/.local/bin/demo"), 0o755);
 
     expect(await notes()).toEqual({ ok: true, notes: ["mise setup in .office/mise/demo.toml", "Demo installed in ~/.local/bin/demo; it updates itself"] });
-    expect(await sync(loadOffice(office))).toEqual([expect.stringMatching(/^not linking /)]);
+    expect(await sync(await readOffice(office))).toEqual([expect.stringMatching(/^not linking /)]);
   } finally {
     process.env.HOME = home;
   }
@@ -179,7 +179,7 @@ test("an install with executable: false creates a regular file: the hook tests -
   process.env.HOME = join(dir, "home");
 
   try {
-    await sync(loadOffice(office));
+    await sync(await readOffice(office));
 
     const text = readFileSync(fragment(), "utf8");
 
@@ -204,15 +204,15 @@ test("an install with executable: false creates a regular file: the hook tests -
 test("turning the install off removes its fragment, and the folder it emptied", async () => {
   mode();
   installDemo();
-  await sync(loadOffice(office));
+  await sync(await readOffice(office));
 
   // Only the note that the office may not write outside its folder yet: nothing changed.
-  expect(await sync(loadOffice(office))).toEqual([expect.stringMatching(/^not linking /)]);
-  expect(readFileSync(fragment(), "utf8")).toBe(`${setupHeader}\n${section()}`);
+  expect(await sync(await readOffice(office))).toEqual([expect.stringMatching(/^not linking /)]);
+  expect(readFileSync(fragment(), "utf8")).toBe(`${setupHeader}\n${await section()}`);
 
   mode("    settings:\n      extra: false\n");
 
-  const changes = await sync(loadOffice(office));
+  const changes = await sync(await readOffice(office));
 
   expect(changes).toContain("removed package demo's install of its host install from .office/mise/demo.toml: its setup no longer selects the install");
   expect(changes).toContain("deleted .office/mise/demo.toml, as package demo has no mise setup here");
@@ -224,18 +224,18 @@ test("turning the install off removes its fragment, and the folder it emptied", 
 test("check reports a fragment sync would rewrite", async () => {
   mode();
   installDemo();
-  await sync(loadOffice(office));
+  await sync(await readOffice(office));
   writeFileSync(fragment(), readFileSync(fragment(), "utf8").replace("scripts/install.ts", "scripts/other.ts"));
 
   expect((await notes()).notes).toContain(".office/mise/demo.toml lacks or differs from the package's host install or system setup; office sync rewrites it");
-  expect(await sync(loadOffice(office))).toContain("wrote package demo's install of Demo to .office/mise/demo.toml: mise install installs it once, through the link (or mise run demo:install)");
+  expect(await sync(await readOffice(office))).toContain("wrote package demo's install of Demo to .office/mise/demo.toml: mise install installs it once, through the link (or mise run demo:install)");
 });
 
 test("the built-ins require their shared tools, age with both executables, and Bun only for Browse", async () => {
   write(join(office, "office.yaml"), "name: t\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\npackages: [{name: browser}, {name: aws-emulator, settings: {source_reference: false}}]\n");
-  expect((await sync(loadOffice(office), { scope: "packages" })).join("\n")).toContain(`not selecting releases of tool aqua:aws/aws-cli, npm:agent-browser, core:bun yet: Socket Firewall at ${hostLayout(hostFolders(), "").sfw} isn't the copy office installed`);
+  expect((await sync(await readOffice(office), { scope: "packages" })).join("\n")).toContain(`not selecting releases of tool aqua:aws/aws-cli, npm:agent-browser, core:bun yet: Socket Firewall at ${hostLayout(hostFolders(), "").sfw} isn't the copy office installed`);
 
-  const config = loadOffice(office);
+  const config = await readOffice(office);
   const demands = (await run(admitTools(config, (await run(gatherPackages(config, { machine: true }))).packages))).demands;
 
   expect([...demands.values()].map(demand => [demand.name, demand.floor, demand.bin, demand.consumers.map(consumer => consumer.package)])).toEqual([
@@ -250,15 +250,15 @@ test("the built-ins require their shared tools, age with both executables, and B
 
   // Browse off: browser's Bun was its only reason, so no consumer raises a Bun floor.
   write(join(office, "office.yaml"), "name: t\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\npackages: [{name: browser, settings: {browse: false}}]\n");
-  await sync(loadOffice(office), { scope: "packages" });
-  expect((await run(admitTools(loadOffice(office), (await run(gatherPackages(loadOffice(office), { machine: true }))).packages))).demands.has("core:bun")).toBe(false);
+  await sync(await readOffice(office), { scope: "packages" });
+  expect((await run(admitTools(await readOffice(office), (await run(gatherPackages(await readOffice(office), { machine: true }))).packages))).demands.has("core:bun")).toBe(false);
 });
 
 test("exclusive install roots are independent of task and readiness names", async () => {
   const config = join(office, "office.yaml");
 
   const host = "name: t\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\n";
-  const run = () => sync(loadOffice(office), { scope: "packages" });
+  const run = async () => sync(await readOffice(office), { scope: "packages" });
 
   for (const name of ["first", "second"]) {
     writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{setup: ctx =>
@@ -285,7 +285,7 @@ test("a rejected candidate applies nothing: it keeps the machine record, the glo
   const config = join(office, "office.yaml");
   const writeConfig = (selected: string) => write(config, `name: test\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\npackages: [{name: browser}, {name: first}, {name: ${selected}}]\n`);
 
-  const run = () => sync(loadOffice(office), { scope: "packages" });
+  const run = async () => sync(await readOffice(office), { scope: "packages" });
 
   for (const name of ["first", "second"]) {
     writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{setup: c =>
@@ -296,7 +296,7 @@ test("a rejected candidate applies nothing: it keeps the machine record, the glo
   writePackage(join(office, "packages/editor/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
   write(join(office, "packages/editor/plugin/index.ts"), "// fixture");
   writeConfig("editor");
-  await runEffect(grantConsent(loadOffice(office), ""));
+  await runEffect(grantConsent(await readOffice(office), ""));
   expect((await run()).join("\n")).not.toContain("FAILED");
   const link = join(await runEffect(globalConfD()), "office-test-1-browser.toml");
   const plugin = join(office, ".opencode/plugins/editor");

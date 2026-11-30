@@ -42,7 +42,7 @@ export const init = Effect.fn("init.init")(function* (target: string, name: stri
 
   // Installs the built-in office, knowledge and browser packages from this executable, writes the
   // browser package's mise tools and links the plugins they register.
-  const changes = yield* sync(yield* plain(() => loadOffice(dir)));
+  const changes = yield* sync(yield* loadOffice(dir));
   const failures = changes.filter(isFailure).map(changeText);
 
   // main whatever git's default branch is on this machine.
@@ -57,7 +57,7 @@ export const init = Effect.fn("init.init")(function* (target: string, name: stri
 
   // The gitleaks hook guards the first commit too, when this machine already has the office's
   // pre-commit; otherwise office setup installs both.
-  const created = yield* plain(() => loadOffice(dir));
+  const created = yield* loadOffice(dir);
   const hook = yield* installHook(created);
 
   return { dir, changes: hook === undefined ? changes.map(changeText) : [...changes.map(changeText), hook] };

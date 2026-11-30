@@ -5,10 +5,11 @@ import { join } from "node:path";
 
 import { Effect } from "effect";
 
-import { loadOffice } from "../../../src/office.ts";
+import { type Office } from "../../../src/office.ts";
 import { sessionInstructions } from "../../../src/commands/session-instructions.ts";
 import { httpClient } from "../../../src/lib/http.ts";
 import { failureOf, run } from "../../support/effect.ts";
+import { readOffice } from "../../support/office.ts";
 
 test("reads only the requested session's stored entries, preserving custom keys and multiline text", async () => {
   const dir = mkdtempSync(join(tmpdir(), "office-session-instructions-"));
@@ -37,7 +38,7 @@ test("reads only the requested session's stored entries, preserving custom keys 
   try {
     writeFileSync(join(dir, "office.yaml"), `name: proof\nstate: .\nopencode: { mode: host, url: "${server.url.origin}" }\n`);
     writeFileSync(join(dir, "secrets.env"), "OPENCODE_PASSWORD=fixture\n");
-    const office = loadOffice(dir);
+    const office = await readOffice(dir);
     const read = (id: string) => sessionInstructions(office, id).pipe(Effect.provide(httpClient));
 
     expect(await run(read("ses_full"))).toBe("## custom\n\nFirst line\n\n  indented\n\n\n## extra\n\nLast");

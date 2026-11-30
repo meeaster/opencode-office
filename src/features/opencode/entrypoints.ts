@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { Schema } from "effect";
+import { Result, Schema } from "effect";
 import { decode, openDecodeOptions } from "../../parse.ts";
 
 const LocalManifest = Schema.Struct({ name: Schema.String, exports: Schema.Unknown });
@@ -17,7 +17,7 @@ export function pluginEntrypoints(source: string): ReadonlySet<string> {
   }
 
   const read = decode(LocalManifest, manifest, openDecodeOptions);
-  const name = read.ok && read.value.exports !== undefined ? read.value.name : undefined;
+  const name = Result.isSuccess(read) && read.success.exports !== undefined ? read.success.name : undefined;
   const parts = [["server", ""], ["tui"], ["rpc"], name ? ["gui-experimental"] : ["gui-experimental.cjs", "gui-experimental.js"]];
 
   // Use the same resolver and entrypoint order as OpenCode's Host.resolve.

@@ -1,3 +1,4 @@
+import { Result } from "effect";
 import { expect, test } from "bun:test";
 import { chmodSync, existsSync, readlinkSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -5,10 +6,10 @@ import { git } from "../../src/git.ts";
 import { appliedReferences } from "../../src/features/references/applied-references.ts";
 import { readAppliedSettings } from "../../sdk/applied-settings.ts";
 import { run as runEffect } from "../support/effect.ts";
-import { loadOffice } from "../../src/office.ts";
 import { toolPath } from "../../src/tool.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
+import { readOffice } from "../support/office.ts";
 
 const { root, exe, marker, write, read, commit, fixture, collector, published } = definitionFixture();
 
@@ -25,11 +26,11 @@ test("a built-in's bytes and a Git contributor's resolved commit survive separat
     import {planGithub} from ${JSON.stringify(toolPath("src/github.ts"))};
     import {run} from ${JSON.stringify(toolPath("test/support/effect.ts"))};
     import {appliedReferences} from ${JSON.stringify(toolPath("src/features/references/applied-references.ts"))};
-    import {loadOffice} from ${JSON.stringify(toolPath("src/office.ts"))};
-    const office = loadOffice(process.cwd());
+    import {readOffice} from ${JSON.stringify(toolPath("test/support/office.ts"))};
+    const office = await readOffice(process.cwd());
     const applied = appliedReferences(office.dir, office);
-    if (!applied.ok) throw new Error(applied.errors.join("; "));
-    console.log(JSON.stringify(await run(planGithub(office, applied.value))));
+    if (applied._tag === "Failure") throw new Error(applied.failure.join("; "));
+    console.log(JSON.stringify(await run(planGithub(office, applied.success))));
   `], { cwd: dir, env });
 
   expect(planning.exitCode, planning.stderr.toString()).toBe(0);
@@ -157,7 +158,7 @@ test("an overlapping or interrupted collector cannot republish an explicitly wit
   }
 }, 60_000);
 
-test.skipIf(process.getuid?.() === 0)("an inaccessible applied file fails its readers closed; genuine absence reads office.yaml; commands never read it", () => {
+test.skipIf(process.getuid?.() === 0)("an inaccessible applied file fails its readers closed; genuine absence reads office.yaml; commands never read it", async () => {
   const { dir, cli } = fixture("read-errors");
   const folder = join(dir, ".office/resolved");
   const repo = join(root, "legacy-origin");
@@ -171,8 +172,8 @@ test.skipIf(process.getuid?.() === 0)("an inaccessible applied file fails its re
     expect(cli(0, "references", "list")).toContain(`legacy\t${repo}\toffice.yaml`);
     expect(cli(1, "sync", "--references")).toContain("EACCES");
     expect(existsSync(join(dir, "references/legacy"))).toBe(false);
-    const applied = appliedReferences(dir, loadOffice(dir));
-    expect(applied.ok ? "" : applied.errors.join("\n")).toContain("EACCES");
+    const applied = appliedReferences(dir, await readOffice(dir));
+    expect(Result.isSuccess(applied) ? "" : applied.failure.join("\n")).toContain("EACCES");
   } finally {
     chmodSync(folder, 0o700);
   }

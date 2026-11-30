@@ -1,7 +1,7 @@
 // SOPS runs only on the host. Plaintext travels over stdin/stdout, never command arguments.
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
-import { Config, Effect, FileSystem, Option, Redacted, Schema, type SchemaAST, Stream } from "effect";
+import { Config, Effect, FileSystem, Option, Redacted, Result, Schema, type SchemaAST, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 
 import { atomicWrite } from "../../lib/atomic-write.ts";
@@ -58,9 +58,9 @@ export function parsed<S extends Schema.ConstraintDecoder<unknown>>(schema: S, t
     const document: unknown = yield* Effect.try({ try: () => JSON.parse(Redacted.isRedacted(text) ? Redacted.value(text) : text), catch: () => new OfficeError({ message: `${label}: expected valid JSON (contents withheld)` }) });
     const result = decode(schema, document, options);
 
-    if (!result.ok) return yield* new OfficeError({ message: `${label}: invalid fields (contents withheld)` });
+    if (Result.isFailure(result)) return yield* new OfficeError({ message: `${label}: invalid fields (contents withheld)` });
 
-    return result.value;
+    return result.success;
   });
 }
 

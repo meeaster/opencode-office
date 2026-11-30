@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { toolsNotes } from "../../../../src/commands/check/host.ts";
-import { loadOffice } from "../../../../src/office.ts";
 import { run } from "../../../support/effect.ts";
+import { readOffice } from "../../../support/office.ts";
 
 test("a mise minimum_release_age setting in machine.toml or mise.toml other than the office's is noted, since the environment wins", async () => {
   const dir = mkdtempSync(join(tmpdir(), "office-check-"));
@@ -14,7 +14,7 @@ test("a mise minimum_release_age setting in machine.toml or mise.toml other than
     writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nminimum_release_age: 1d\n");
     writeFileSync(join(dir, "machine.toml"), '[settings]\nminimum_release_age = "24h"\n');
     writeFileSync(join(dir, "mise.toml"), '[tools]\nnode = "26.13.1"\n');
-    const office = loadOffice(dir);
+    const office = await readOffice(dir);
 
     expect(await run(toolsNotes(office))).toEqual([]);
 

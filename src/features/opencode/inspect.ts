@@ -1,5 +1,5 @@
 import { basename, dirname, join, relative, sep } from "node:path";
-import { Effect, FileSystem } from "effect";
+import { Effect, FileSystem, Result } from "effect";
 import { configFile, installedPanelNames, isRegistered, locate, panelDir, readPanelRecord } from "./desktop.ts";
 import { findOffice, loadOffice, OfficeError, readOfficeFields, type Office } from "../../office.ts";
 import { requiredPackages, resolvePackages } from "../../loader/sources/selection.ts";
@@ -139,7 +139,7 @@ const inventory = Effect.fnUntraced(function* (office: Office, folder: string) {
 
     if (declared) {
       const json = yield* plain(() => readPackageJson(dir, entry.name));
-      const origin = `${relative(office.dir, dir)}/${json.ok ? json.value.definition : "package.json"}#setup`;
+      const origin = `${relative(office.dir, dir)}/${Result.isSuccess(json) ? json.success.definition : "package.json"}#setup`;
 
       if (declared.state === "unavailable") {
         panels.set(entry.name, "unconfirmed");
@@ -188,12 +188,12 @@ const inventory = Effect.fnUntraced(function* (office: Office, folder: string) {
 export const inspect = Effect.fn("opencode.inspect")(function* (folder: string, officeDir: string | undefined) {
   const fs = yield* FileSystem.FileSystem;
   const unreadableOffice = new OfficeError({ message: "cannot inspect: no readable office at the requested location" });
-  const root = yield* plain(() => findOffice(officeDir ?? folder)).pipe(Effect.flatMap((found) => fs.realPath(found)), failingAs(unreadableOffice));
+  const root = yield* findOffice(officeDir ?? folder).pipe(Effect.flatMap((found) => fs.realPath(found)), failingAs(unreadableOffice));
   const invalid = new OfficeError({ message: "cannot inspect: office.yaml is unreadable or invalid" });
 
   // YAML warnings can quote an entire source line to stderr even when parsing succeeds.
   if ((yield* fs.stat(join(root, "office.yaml")).pipe(failingAs(invalid))).type !== "File") return yield* invalid;
-  const office = yield* plain(() => loadOffice(root, readOfficeFields(root, OfficeConfig, "error"))).pipe(failingAs(invalid));
+  const office = yield* readOfficeFields(root, OfficeConfig, "error").pipe(Effect.flatMap((config) => loadOffice(root, config)), failingAs(invalid));
 
   return yield* inventory(office, folder).pipe(
     Effect.catchDefect(() => Effect.fail(new OfficeError({ message: "cannot inspect: an inventory path is unreadable" }))),

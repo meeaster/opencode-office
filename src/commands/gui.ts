@@ -92,7 +92,7 @@ export const guiDev = Effect.fn("gui.dev")(function* (office: Office, name: stri
   // A build removes its output as well as writing it: nothing there is no new bundle. What is
   // there must still be the registered, regular file inside the package before it is copied.
   const install = Effect.gen(function* () {
-    const current = yield* panelSource(yield* plain(() => loadOffice(office.dir)), name);
+    const current = yield* panelSource(yield* loadOffice(office.dir), name);
 
     if (current.dir !== source.dir || current.file !== source.file) return yield* new OfficeError({ message: "panel registration changed; restart office gui dev for the new source" });
     yield* watchedFolder(source.dir, source.file);

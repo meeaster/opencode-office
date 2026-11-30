@@ -6,8 +6,8 @@ import { materializePackage } from "../../../../src/loader/sources/copies.ts";
 import { sourceDrift } from "../../../../src/loader/sources/drift.ts";
 import { resolvePackages } from "../../../../src/loader/sources/selection.ts";
 import { run } from "../../../support/effect.ts";
-import { loadOffice } from "../../../../src/office.ts";
 import { fixtureFileHashes } from "../../../support/test-builtin-record.ts";
+import { readOffice } from "../../../support/office.ts";
 
 let dir: string;
 
@@ -24,7 +24,7 @@ test("a remote copy reports an unreadable record, then reports edits and the ref
   const commit = "a".repeat(40);
 
   writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{ name: shared, repo: ${repo}, path: pkg, ref: v2 }]\n`);
-  const office = loadOffice(dir);
+  const office = await readOffice(dir);
   const [item] = resolvePackages(office, "shared").packages;
 
   mkdirSync(item.dir, { recursive: true });
@@ -52,7 +52,7 @@ test("a remote copy reports an unreadable record, then reports edits and the ref
 
 test("a built-in whose record still matches can differ from the executable; a local package has no copy to check", async () => {
   writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{ name: own }]\n");
-  const office = loadOffice(dir);
+  const office = await readOffice(dir);
   const [builtin] = resolvePackages(office, "office").packages;
   const [local] = resolvePackages(office, "own").packages;
 

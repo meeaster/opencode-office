@@ -5,11 +5,11 @@ import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { run } from "../../../../test/support/effect.ts";
-import { loadOffice } from "../../../office.ts";
 import { systemPlatformVariable } from "../system.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
 import { readAppliedSettings } from "../../../../sdk/applied-settings.ts";
 import { demo, fragment, mode, notes, office, on, ready, recipe, systemOffice, write } from "./package-system.fixture.ts";
+import { readOffice } from "../../../../test/support/office.ts";
 
 systemOffice();
 
@@ -33,9 +33,9 @@ content = "on\\n"
 test("an office that opts in on a supported host gets the setup in the fragment and the variable in the environment file, and check looks for what it installs", async () => {
   demo();
   mode(on);
-  await run(grantConsent(loadOffice(office), ""));
+  await run(grantConsent(await readOffice(office), ""));
 
-  const changes = await sync(loadOffice(office));
+  const changes = await sync(await readOffice(office));
 
   expect(changes).toContain("wrote package demo's system setup, Demo Browser from the distribution, to .office/mise/demo.toml: office setup offers to apply it on this machine (mise asks for sudo); nothing else does");
   expect(fragment()).toEndWith(`\n\n${systemPart}`);
@@ -54,7 +54,7 @@ test("an office that opts in on a supported host gets the setup in the fragment 
 
   expect((await notes()).notes).toContain("Demo Browser from the distribution is set up on this machine");
   // A second sync changes nothing: the setup is written once, and applying it is the user's.
-  expect((await sync(loadOffice(office))).filter((line) => line.includes("system setup"))).toEqual([]);
+  expect((await sync(await readOffice(office))).filter((line) => line.includes("system setup"))).toEqual([]);
 });
 
 test("two enabled recipes setting the same variable are named and the variable is omitted", async () => {
@@ -69,9 +69,9 @@ test("two enabled recipes setting the same variable are named and the variable i
   }`, 'const recipes = Registry.define({ id: "mise-integration.recipes", schema: Schema.Struct({}) });'));
   write(join(other, "system/bootstrap.toml"), "[bootstrap.packages]\n");
   write(config, `${readFileSync(config, "utf8")}  - name: other\n${on}`);
-  await run(grantConsent(loadOffice(office), ""));
+  await run(grantConsent(await readOffice(office), ""));
 
-  expect(await sync(loadOffice(office))).toContain(`FAILED packages demo and other both set DEMO_BROWSER in their system recipes, so ${hostFolders().envFile} sets neither; remove it from one`);
+  expect(await sync(await readOffice(office))).toContain(`FAILED packages demo and other both set DEMO_BROWSER in their system recipes, so ${hostFolders().envFile} sets neither; remove it from one`);
   expect(readFileSync(hostFolders().envFile, "utf8")).not.toContain("DEMO_BROWSER");
 });
 
@@ -79,7 +79,7 @@ test("the system recipe is independent of the install's setting, and off by defa
   demo();
   mode("    settings:\n      host: false\n      system: true\n");
 
-  await sync(loadOffice(office));
+  await sync(await readOffice(office));
 
   expect(fragment()).not.toContain("[tasks.");
   expect(fragment()).toEndWith(`it applies in every folder.\n\n${systemPart}`);
@@ -87,7 +87,7 @@ test("the system recipe is independent of the install's setting, and off by defa
 
   mode();
 
-  const changes = await sync(loadOffice(office));
+  const changes = await sync(await readOffice(office));
 
   expect(changes).toContain("removed package demo's system setup, Demo Browser from the distribution, from .office/mise/demo.toml: its system setting is off; what it installed stays on the machine");
   expect(fragment()).not.toContain("bootstrap");
@@ -100,7 +100,7 @@ test("it applies only on the platforms the block names, and a platform without -
   // Sync and check decide alike (systemState), so one sync stands for each platform it doesn't name.
   process.env[systemPlatformVariable] = "ubuntu-24.04-amd64";
   mode("    settings:\n      host: false\n      system: true\n");
-  await sync(loadOffice(office));
+  await sync(await readOffice(office));
 
   expect(fragment()).not.toContain("bootstrap");
 
@@ -117,7 +117,7 @@ test("it applies only on the platforms the block names, and a platform without -
 
   // A block's platform without -wsl covers the machine under WSL too.
   process.env[systemPlatformVariable] = "debian-13-arm64-wsl";
-  await sync(loadOffice(office));
+  await sync(await readOffice(office));
 
   expect(fragment()).toContain("[bootstrap.packages]");
 });
@@ -127,15 +127,15 @@ test("the built-in browser package leaves agent-browser's own Chromium alone by 
   const text = () => readFileSync(join(office, ".office/mise/browser.toml"), "utf8");
 
   browser("");
-  await run(grantConsent(loadOffice(office), ""));
-  await sync(loadOffice(office));
+  await run(grantConsent(await readOffice(office), ""));
+  await sync(await readOffice(office));
 
   expect(text()).not.toContain("bootstrap");
   expect(text()).toContain('[tasks."browser:install"]');
   expect(readFileSync(hostFolders().envFile, "utf8")).not.toContain("AGENT_BROWSER_EXECUTABLE_PATH");
 
   browser("    settings:\n      browse: false\n      system_chrome: true\n");
-  await sync(loadOffice(office));
+  await sync(await readOffice(office));
 
   const fragmentText = text();
 

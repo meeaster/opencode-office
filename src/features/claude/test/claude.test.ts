@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { claudeProblems, writeClaudeFiles } from "../claude.ts";
 import { run } from "../../../../test/support/effect.ts";
 import { recordSharedTools, syncLines as sync, unmanaged } from "../../../../test/support/sync.fixture.ts";
-import { loadOffice } from "../../../office.ts";
+import { readOffice } from "../../../../test/support/office.ts";
 
 let root: string;
 let bin: string;
@@ -30,10 +30,10 @@ test("sync writes the launcher and instruction-only settings, not owner config, 
   writeFileSync(join(root, "office.yaml"), "name: claude-test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   recordSharedTools(root);
   writeFileSync(config, original);
-  expect(await sync(loadOffice(root), { scope: "references" })).toEqual([]);
+  expect(await sync(await readOffice(root), { scope: "references" })).toEqual([]);
   expect(await run(claudeProblems(root))).toHaveLength(2);
 
-  const first = await sync(loadOffice(root));
+  const first = await sync(await readOffice(root));
 
   expect(first).toContain("wrote .office/claude/bin/claude");
   expect(first).toContain("wrote .office/claude/settings.json");
@@ -43,7 +43,7 @@ test("sync writes the launcher and instruction-only settings, not owner config, 
   });
   expect(statSync(launcher).mode & 0o777).toBe(0o755);
   expect(await run(claudeProblems(root))).toEqual([]);
-  expect(await sync(loadOffice(root))).toEqual([unmanaged]);
+  expect(await sync(await readOffice(root))).toEqual([unmanaged]);
 });
 
 test("sync restores the launcher's mode and the settings it writes, and refuses a settings path that isn't a regular file", async () => {
@@ -53,17 +53,17 @@ test("sync restores the launcher's mode and the settings it writes, and refuses 
   writeFileSync(join(root, "office.yaml"), "name: claude-test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   recordSharedTools(root);
   writeFileSync(config, original);
-  await sync(loadOffice(root));
+  await sync(await readOffice(root));
   chmodSync(launcher, 0o644);
   writeFileSync(settings, "{}");
   expect(await run(claudeProblems(root))).toHaveLength(2);
-  expect(await sync(loadOffice(root))).toEqual([unmanaged, "wrote .office/claude/bin/claude", "wrote .office/claude/settings.json"]);
+  expect(await sync(await readOffice(root))).toEqual([unmanaged, "wrote .office/claude/bin/claude", "wrote .office/claude/settings.json"]);
   expect(await run(claudeProblems(root))).toEqual([]);
 
   rmSync(settings);
   symlinkSync(config, settings);
 
-  expect(await sync(loadOffice(root))).toEqual([unmanaged, "FAILED: .office/claude/settings.json is not a regular file; move it aside and run office sync"]);
+  expect(await sync(await readOffice(root))).toEqual([unmanaged, "FAILED: .office/claude/settings.json is not a regular file; move it aside and run office sync"]);
   expect(readFileSync(config, "utf8")).toBe(original);
 });
 

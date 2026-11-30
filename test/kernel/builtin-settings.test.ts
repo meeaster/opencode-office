@@ -1,11 +1,11 @@
 // Each built-in's settings schema accepts the office.yaml settings its README shows, resolving them
 // as the earlier forms did, and its setup does what those settings ask.
+import { Result } from "effect";
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { project } from "../../src/features/mise-integration/projection.ts";
-import { loadOffice } from "../../src/office.ts";
 import { installedDefinition, type InstalledPackage, type InstalledPackages } from "../../src/loader/definitions/inventory.ts";
 import { registerPackages } from "../../src/loader/definitions/registration.ts";
 import { schemaSettings } from "../../src/loader/definitions/settings.ts";
@@ -13,6 +13,7 @@ import { defaultOffSetting } from "../../src/loader/sources/manifest-schema.ts";
 import type { SettingValue } from "../../src/schema.ts";
 import { toolPath } from "../../src/tool.ts";
 import { run } from "../support/effect.ts";
+import { readOffice } from "../support/office.ts";
 
 const office = mkdtempSync(join(tmpdir(), "office-builtin-settings-"));
 
@@ -22,15 +23,15 @@ afterAll(() => rmSync(office, { recursive: true, force: true }));
 async function read(name: string, settings: Record<string, SettingValue>): Promise<InstalledPackage> {
   writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   const item = { entry: { name, settings, source: undefined }, kind: "local" as const, dir: toolPath(`packages/${name}`) };
-  const result = await run(installedDefinition(loadOffice(office), item));
+  const result = await run(installedDefinition(await readOffice(office), item));
 
-  if (!result.ok) throw new Error(result.errors.join("\n"));
-  const { manifest, integrations, file } = result.value;
+  if (Result.isFailure(result)) throw new Error(result.failure.join("\n"));
+  const { manifest, integrations, file } = result.success;
   const validated = schemaSettings(item, manifest, file);
 
-  if (!validated.ok) throw new Error(validated.errors.join("\n"));
+  if (Result.isFailure(validated)) throw new Error(validated.failure.join("\n"));
 
-  return { ...item, manifest, integrations, settings: validated.value };
+  return { ...item, manifest, integrations, settings: validated.success };
 }
 
 async function additions(item: InstalledPackage) {

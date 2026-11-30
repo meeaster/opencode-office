@@ -98,9 +98,9 @@ export const configureStartup = Effect.fn("machine.configureStartup")(function* 
 
   if (!ask || (yield* ask(`Detected ${shell}. Update ${file} to ${change}? [yes/no]`)) !== "yes") return true;
 
-  if ((yield* read) !== before) return yield* new OfficeError(`${file} changed during setup; rerun setup to use the new contents`);
+  if ((yield* read) !== before) return yield* new OfficeError({ message: `${file} changed during setup; rerun setup to use the new contents` });
   yield* fs.makeDirectory(dirname(file), { recursive: true });
   yield* fs.writeFileString(file, lines.join(newline) + newline);
 
   return false;
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

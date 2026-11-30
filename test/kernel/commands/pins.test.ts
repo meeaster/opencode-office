@@ -12,11 +12,12 @@ import { loadOffice } from "../../../src/office.ts";
 import { silentStage, type Stage } from "../../../src/report/index.ts";
 import { editLock, readLockSection } from "../../../src/versions.ts";
 import { updatePackages } from "../../../src/commands/pins.ts";
-import { run, runExit } from "../../support/effect.ts";
+import { run, runExit, failureOf } from "../../support/effect.ts";
 import { syncLines as sync } from "../../support/sync.fixture.ts";
 import { definitionText, markingDefinition, packageJsonText, settingsSchema } from "../../support/test-package.ts";
 import { readAppliedSettings } from "../../../sdk/applied-settings.ts";
 import { toolPath } from "../../../src/tool.ts";
+import { readOffice } from "../../support/office.ts";
 
 /** office.lock's `packages:` section in the office at `dir`, as an object. */
 const readPackageLock = async (dir: string) => Object.fromEntries(await run(readLockSection(dir, "packages")));
@@ -76,7 +77,7 @@ async function update() {
   });
   const stage: Stage = { ...silentStage, detail: line, note: line, warn: line, error: line, done: (summary) => line(`done: ${summary}`), fail: (reason) => line(`FAILED: ${reason}`) };
 
-  const exit = await runExit(updatePackages(loadOffice(join(dir, "office")), stage));
+  const exit = await runExit(updatePackages(await readOffice(join(dir, "office")), stage));
 
   if (Exit.isSuccess(exit)) return { ok: true, out: lines.join("\n") };
 
@@ -90,7 +91,7 @@ async function update() {
 
 /** `office sync` in-process (or `office sync --packages`), as the CLI would succeed: no FAILED line. */
 async function synced(scope: "all" | "packages" = "all") {
-  const changes = await sync(loadOffice(join(dir, "office")), { scope });
+  const changes = await sync(await readOffice(join(dir, "office")), { scope });
 
   expect(changes.filter((line) => line.startsWith("FAILED"))).toEqual([]);
 }
@@ -284,15 +285,15 @@ test("a candidate without its install's script is rejected; repaired installers 
   for (const name of names) expect(record(`.office/packages/${name}`).commit).toBe(next);
 });
 
-test("help names packages update and no longer skills.copied, and office.yaml refuses a track without a repository and the removed skills keys", () => {
+test("help names packages update and no longer skills.copied, and office.yaml refuses a track without a repository and the removed skills keys", async () => {
   const help = office("--help").out;
 
   expect(help).toContain("packages update");
   expect(help).not.toContain("skills.copied");
   write(join(dir, "office/office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: knowledge\n    track: main\n");
-  expect(() => loadOffice(join(dir, "office"))).toThrow("track needs repo, path and ref");
+  expect((await failureOf(loadOffice(join(dir, "office")))).message).toContain("track needs repo, path and ref");
   write(join(dir, "office/office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nskills:\n  enabled: [a]\n");
-  expect(() => loadOffice(join(dir, "office"))).toThrow("skills");
+  expect((await failureOf(loadOffice(join(dir, "office")))).message).toContain("skills");
 });
 
 test.each([true, false])("packages update holds back a package that declares a dependency on a rejected one (declared: %p)", async (declared) => {
@@ -388,7 +389,7 @@ test("an update that doesn't apply still records the references its switch resol
   expect(read(applied)).toContain("old-docs");
   commit(repo, { "docs/office.ts": docs("new-docs") });
 
-  await run(updatePackages(loadOffice(join(dir, "office")), silentStage, { apply: false }));
+  await run(updatePackages(await readOffice(join(dir, "office")), silentStage, { apply: false }));
   expect(read(applied)).toContain("new-docs");
   expect(read(applied)).not.toContain("old-docs");
   expect(await run(readAppliedSettings(join(dir, "office"), "docs"))).toEqual({ edition: "old-docs" });

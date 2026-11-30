@@ -25,7 +25,7 @@ export const writePackageLinks = Effect.fn("links.writePackageLinks")(function* 
     if (rejected.includes(pkg.entry.name)) continue;
     yield* fs.symlink(relative(packageLinks(at), pkg.dir), join(links, pkg.entry.name));
   }
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Stops Bun's upward lookup from finding a rejected or deselected provider in the installed set. */
 export const blockInstalledFallback = Effect.fn("links.blockInstalledFallback")(function* (folder: string, installed: string, rejected: readonly string[]) {
@@ -44,7 +44,7 @@ export const blockInstalledFallback = Effect.fn("links.blockInstalledFallback")(
     yield* fs.makeDirectory(path);
     yield* fs.writeFileString(join(path, "package.json"), JSON.stringify({ name: `@office/${name}`, exports: {} }));
   }
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Whether anything, a dangling link included, is at `path`. */
 const present = (path: string) => entryAt(path).pipe(Effect.map(entry => entry !== undefined));

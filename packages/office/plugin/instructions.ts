@@ -5,11 +5,11 @@
 // inside named Effects that need no services: OpenCode gives the plugin none.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Result, Schema } from "effect";
 
 import { officeRootAt } from "@office/sdk/applied-settings";
 
-import { decode, type Parsed } from "../../../src/parse.ts";
+import { decode } from "../../../src/parse.ts";
 import { OfficeConfig, resolveTools } from "../../../src/schema.ts";
 import { type AppliedReference, appliedReferences } from "../../../src/features/references/applied-references.ts";
 import sessionScope from "../claude/session-scope.txt" with { type: "text" };
@@ -30,22 +30,19 @@ const readOffice = Effect.fn("office.readOffice")(function* (office: string) {
   // The plugin and the compiled `office` both run on Bun, which parses YAML itself.
   const result = decode(OfficeConfig, yield* Effect.try({ try: () => Bun.YAML.parse(readFileSync(path, "utf8")), catch: error => new OfficeInstructionsError({ path, message: `${path}: ${errorMessage(error)}` }) }));
 
-  if (!result.ok) return result;
+  if (Result.isFailure(result)) return Result.fail(result.failure);
 
-  const config = result.value;
+  const config = result.success;
   const tools = resolveTools(config);
   const references = yield* Effect.try({ try: () => appliedReferences(office, config), catch: error => new OfficeInstructionsError({ path: office, message: errorMessage(error) }) });
 
-  return {
-    ok: true,
-    value: {
-      name: config.name,
-      references: references.ok ? references.value : [],
-      referenceNotes: references.ok ? [] : references.errors,
-      socketFirewall: tools.socketFirewall,
-      minimumReleaseAge: tools.minimumReleaseAge,
-    },
-  } satisfies Parsed<OfficeInfo>;
+  return Result.succeed<OfficeInfo>({
+    name: config.name,
+    references: Result.isSuccess(references) ? references.success : [],
+    referenceNotes: Result.isSuccess(references) ? [] : references.failure,
+    socketFirewall: tools.socketFirewall,
+    minimumReleaseAge: tools.minimumReleaseAge,
+  });
 });
 
 /** What a session is told when office.yaml doesn't match the schema. */
@@ -118,5 +115,5 @@ export const officeInstructions = Effect.fn("office.officeInstructions")(functio
 
   const read = yield* readOffice(dir.value);
 
-  return read.ok ? officeText(read.value) : invalidText(read.errors);
+  return Result.isSuccess(read) ? officeText(read.success) : invalidText(read.failure);
 });

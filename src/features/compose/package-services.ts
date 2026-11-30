@@ -20,10 +20,10 @@ export function secretsPath(office: Office, name: string): string {
 export const packageSecret = Effect.fn("packageServices.packageSecret")(function* (office: Office, name: string, key: string) {
   const item = (yield* installedPackages(office)).installed.find(({ entry }) => entry.name === name);
 
-  if (!item || !Object.hasOwn(item.manifest.secrets, key)) return yield* new OfficeError(`no installed package ${name} declares ${key}`);
+  if (!item || !Object.hasOwn(item.manifest.secrets, key)) return yield* new OfficeError({ message: `no installed package ${name} declares ${key}` });
   const values = yield* plain(() => readEnvFile(secretsPath(office, name)));
 
-  if (!Object.hasOwn(values, key)) return yield* new OfficeError(`${name}: ${key} has not been generated; run office up`);
+  if (!Object.hasOwn(values, key)) return yield* new OfficeError({ message: `${name}: ${key} has not been generated; run office up` });
 
   return values[key];
 });
@@ -53,7 +53,7 @@ export const ensureSecrets = Effect.fn("packageServices.ensureSecrets")(function
   yield* fs.chmod(path, 0o600);
 
   return missing;
-}, Effect.provide(SecureRandom.layerWebCrypto), Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError(error.message))));
+}, Effect.provide(SecureRandom.layerWebCrypto), Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 function source(item: InstalledPackage): compose.ComposeSource {
   return { name: item.entry.name, namespace: item.manifest.namespace, dir: item.dir, settings: item.settings, spawnLabel: item.manifest.spawns?.label };

@@ -13,11 +13,11 @@ import { toolsState } from "../applied.ts";
 import type { Run } from "../selection.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { grantConsent } from "../../machine/record.ts";
-import { loadOffice } from "../../../office.ts";
 import type { LockedTool } from "../../../lock-schema.ts";
 import { applyOfficeTools, definitionText, settingsSchema, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { editLock } from "../../../versions.ts";
 import { run } from "../../../../test/support/effect.ts";
+import { readOffice } from "../../../../test/support/office.ts";
 
 export let dir: string;
 
@@ -74,8 +74,8 @@ export async function seeded(): Promise<void> {
   mkdirSync(join(office, "packages"), { recursive: true });
   select();
   write(join(office, "office.lock"), sharedToolsLock());
-  await applyOfficeTools(loadOffice(office).state);
-  await run(grantConsent(loadOffice(office), ""));
+  await applyOfficeTools((await readOffice(office)).state);
+  await run(grantConsent(await readOffice(office), ""));
 }
 
 export function lock(tools: Record<string, LockedTool>): Promise<void> {
@@ -149,7 +149,7 @@ export function fakeMise({ broken = {}, failing = [], foreign = false, wrong = [
 }
 
 export async function apply(mise: ReturnType<typeof fakeMise>, upgrade = false) {
-  const config = loadOffice(office);
+  const config = await readOffice(office);
   const gathered = await run(gatherPackages(config, { machine: true }));
 
   expect(gathered.problems).toEqual([]);
@@ -158,14 +158,18 @@ export async function apply(mise: ReturnType<typeof fakeMise>, upgrade = false) 
 }
 
 /** What activation owns: the applied record and the generation the current link names. */
-export function active() {
-  const tools = toolsState(loadOffice(office));
+export async function active() {
+  const tools = toolsState(await readOffice(office));
 
   return { record: existsSync(activeRecord(tools)) ? readFileSync(activeRecord(tools), "utf8") : undefined, projection: existsSync(currentLink(tools)) ? join(tools, readlinkSync(currentLink(tools))) : undefined };
 }
 
 /** What `bin` of `name` resolves to for a consumer needing `minimum`. */
-export const resolved = (name: string, bin: string, minimum: string) => run(readRecord(toolsState(loadOffice(office))).pipe(Effect.flatMap(record => resolveIn(record, { name, minimum, bin }, toolsState(loadOffice(office))))));
+export async function resolved(name: string, bin: string, minimum: string) {
+  const tools = toolsState(await readOffice(office));
+
+  return run(readRecord(tools).pipe(Effect.flatMap(record => resolveIn(record, { name, minimum, bin }, tools))));
+}
 
 /** What a managed tool's identity is once staged by the fake: its executable's name and SHA-256. */
 export const measured = (tool: string, version: string, bin = tool.split(/[:/]/).at(-1) ?? tool) => `${bin} ${sha(script(tool, version))}`;

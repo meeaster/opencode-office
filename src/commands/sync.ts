@@ -9,7 +9,7 @@
 // (src/features/opencode/ownership.ts) and kept out of commits through the repository's info/exclude,
 // with the paths packages' sync functions exclude. It never rewrites AGENTS.md, other hand-written
 // content or an existing app; what packages write in the office is their own `sync` functions' work.
-import { Console, Effect, FileSystem } from "effect";
+import { Console, Effect, FileSystem, Result } from "effect";
 import { CliError, Command, Flag } from "effect/cli";
 import type { ChildProcessSpawner } from "effect/process";
 import { join, relative } from "node:path";
@@ -212,15 +212,15 @@ const syncPlugin = Effect.fnUntraced(function* (office: Office, clone: Clone, pr
 const syncClones = Effect.fnUntraced(function* (office: Office, scope: "references" | "others" | "all", stage: Stage, verbose: boolean) {
   const references = scope === "others" ? undefined : yield* plain(() => appliedReferences(office.dir, office));
 
-  if (references && !references.ok) {
-    const errors = references.errors.map(error => failure(`FAILED ${error}`));
+  if (references && Result.isFailure(references)) {
+    const errors = references.failure.map(error => failure(`FAILED ${error}`));
 
     for (const error of errors) yield* stage.error(changeText(error));
 
     return { changes: errors, parts: 0 };
   }
 
-  const work = (yield* plain(() => clones(office, references?.value ?? []))).filter((clone) => scope !== "references" || clone.kind === "reference");
+  const work = (yield* plain(() => clones(office, references?.success ?? []))).filter((clone) => scope !== "references" || clone.kind === "reference");
   const lines: Change[][] = work.map(() => []);
 
   // A clone's result shows as its part; other changes it makes show as notes.

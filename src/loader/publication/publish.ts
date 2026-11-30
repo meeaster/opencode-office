@@ -48,10 +48,10 @@ export const publishPackages = Effect.fn("publication.publishPackages")(function
     const yaml = update ? update.yaml(transaction.original) : transaction.original;
     const config = decode(OfficeConfig, parse(yaml, { stringKeys: true }));
 
-    if (!config.ok) return yield* new OfficeError(config.errors[0]);
-    const desired = yield* plain(() => loadOffice(office.dir, config.value));
+    if (Result.isFailure(config)) return yield* new OfficeError({ message: config.failure[0] });
+    const desired = yield* loadOffice(office.dir, config.success);
 
-    if (!Bun.deepEquals(desired, office)) return yield* new OfficeError("office.yaml changed while resolving packages; retry");
+    if (!Bun.deepEquals(desired, office)) return yield* new OfficeError({ message: "office.yaml changed while resolving packages; retry" });
     const locked = reserved.value;
     const { validate, rejected } = yield* prepareSources(office, selection, folder, previous, locked, update?.commits ?? new Map(), lines);
 
@@ -83,11 +83,11 @@ export const publishPackages = Effect.fn("publication.publishPackages")(function
     yield* fs.writeFileString(join(folder, "input"), JSON.stringify(request));
     const code = yield* runEvaluator(["--package-admission", folder]);
 
-    if (code !== 0) return yield* new OfficeError(`package evaluator exited ${code}`);
+    if (code !== 0) return yield* new OfficeError({ message: `package evaluator exited ${code}` });
     const outcome = decode(Outcome, JSON.parse(yield* fs.readFileString(join(folder, "output"))), openDecodeOptions);
 
-    if (!outcome.ok) return yield* new OfficeError(outcome.errors[0]);
-    const result = outcome.value;
+    if (Result.isFailure(outcome)) return yield* new OfficeError({ message: outcome.failure[0] });
+    const result = outcome.success;
     lines.push(...result.lines);
 
     if (result.published) lines.push(...packageLockChanges(locked, packages));
@@ -164,9 +164,9 @@ const declaredDependencies = Effect.fnUntraced(function* (packages: ResolvedPack
     if (!(yield* fs.exists(pkg.dir))) continue;
     const read = yield* plain(() => readPackageJson(pkg.dir, pkg.entry.name));
 
-    if (!read.ok) return yield* new OfficeError(read.errors.join("; "));
+    if (Result.isFailure(read)) return yield* new OfficeError({ message: read.failure.join("; ") });
     // @office/sdk is no package, so it couples nothing.
-    graph.set(pkg.entry.name, new Set(importEdges(read.value, selected).filter(name => name !== sdkName)));
+    graph.set(pkg.entry.name, new Set(importEdges(read.success, selected).filter(name => name !== sdkName)));
   }
 
   return graph;

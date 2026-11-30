@@ -13,8 +13,6 @@ function location(path: readonly PropertyKey[]): string {
   return where === "" ? "the file" : where;
 }
 
-export type Parsed<Output> = { ok: true; value: Output } | { ok: false; errors: string[] };
-
 /** How a boundary decodes: every issue, and a key the schema doesn't declare is one. */
 export const decodeOptions = { errors: "all", onExcessProperty: "error" } as const satisfies SchemaAST.ParseOptions;
 
@@ -28,9 +26,7 @@ export function issueLines(issue: SchemaIssue.Issue, at: readonly PropertyKey[] 
 /** How a boundary decodes another program's output, which may grow fields: every issue, and a key the schema doesn't declare is dropped. */
 export const openDecodeOptions = { errors: "all" } as const satisfies SchemaAST.ParseOptions;
 
-/** `input` decoded by an Effect Schema at a boundary (a parsed YAML or JSON document), with each error reading `<field>: <message>`. */
-export function decode<S extends Schema.ConstraintDecoder<unknown>>(schema: S, input: unknown, options: SchemaAST.ParseOptions = decodeOptions): Parsed<S["Type"]> {
-  const result = Schema.decodeUnknownResult(schema, options)(input);
-
-  return Result.isSuccess(result) ? { ok: true, value: result.success } : { ok: false, errors: issueLines(result.failure.issue) };
+/** `input` decoded by an Effect Schema at a boundary (a parsed YAML or JSON document), or every issue as a line reading `<field>: <message>`. */
+export function decode<S extends Schema.ConstraintDecoder<unknown>>(schema: S, input: unknown, options: SchemaAST.ParseOptions = decodeOptions): Result.Result<S["Type"], string[]> {
+  return Result.mapError(Schema.decodeUnknownResult(schema, options)(input), (error) => issueLines(error.issue));
 }

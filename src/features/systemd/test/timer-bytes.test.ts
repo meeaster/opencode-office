@@ -9,9 +9,10 @@ import type { Entries, Host } from "../../../../sdk/index.ts";
 import { run } from "../../../../test/support/effect.ts";
 import cron from "../../../../packages/cron/office.ts";
 import { officeInfo, packageHost } from "../../../lifecycle-inputs.ts";
-import { loadOffice } from "../../../office.ts";
+import { type Office } from "../../../office.ts";
 import { officeCommand } from "../../../tool.ts";
 import { writeMachine } from "../../machine/record.ts";
+import { readOffice } from "../../../../test/support/office.ts";
 
 let root: string;
 let saved: NodeJS.ProcessEnv;
@@ -28,7 +29,7 @@ afterEach(() => {
 });
 
 /** An office in a folder whose name needs escaping, a fake systemctl that records its calls, and exactly this environment. */
-function prepare() {
+async function prepare() {
   const dir = join(root, "my office%1$x");
   const git = Bun.which("git");
 
@@ -47,7 +48,7 @@ function prepare() {
     XDG_CONFIG_HOME: join(root, "home/.config"), OFFICE_SYSTEMD_USER_DIR: join(root, "units"),
   });
 
-  return { dir, office: loadOffice(dir) };
+  return { dir, office: await readOffice(dir) };
 }
 
 const units = () => Object.fromEntries(readdirSync(join(root, "units")).sort().map(file => [file, readFileSync(join(root, "units", file), "utf8")]));
@@ -69,7 +70,7 @@ WantedBy=timers.target
 }
 
 test("a host cron job keeps the same units and Git identity across caller paths and explicit profile defaults", async () => {
-  const { dir, office } = prepare();
+  const { dir, office } = await prepare();
   const entries: Entries = () => [];
   const home = join(root, "home");
   const data = join(home, ".local/share/office");

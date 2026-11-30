@@ -162,7 +162,7 @@ const taskSource = Effect.fnUntraced(function* (json: string) {
 
   const read = decode(TaskInfo, parsed, openDecodeOptions);
 
-  return read.ok && (yield* present(read.value.source)) ? yield* fs.realPath(read.value.source) : undefined;
+  return Result.isSuccess(read) && (yield* present(read.success.source)) ? yield* fs.realPath(read.success.source) : undefined;
 });
 
 /** A provided tool to stage: its name, exact version, executables, the package folder whose task stages it, the task, and the provider's releases. */

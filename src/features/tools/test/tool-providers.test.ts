@@ -4,22 +4,22 @@ import { join } from "node:path";
 import { applyTools, liveReleases } from "../apply.ts";
 import { toolsState } from "../applied.ts";
 import { gatherPackages } from "../../../gather.ts";
-import { loadOffice } from "../../../office.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { isOfficeTool } from "../../../../test/support/test-package.ts";
 import { active, apply, dir, fakeMise, office, provides, requires, script, seeded, select, sha, stagingOffice, write } from "./tool-staging.fixture.ts";
 import { run as runEffect } from "../../../../test/support/effect.ts";
+import { readOffice } from "../../../../test/support/office.ts";
 
 stagingOffice();
 
 test("each provider's task runs in its own package folder, whatever the caller's folder or mise config, and its result must match the release list", async () => {
   await seeded();
   // Only the office package's tools are active, as the fixture applied them.
-  const fixture = active();
+  const fixture = await active();
   provides("alpha", "widget", "1.0.0", ["1.0.0"]);
   provides("beta", "gadget", "2.0.0", ["1.0.0"]);
   select("alpha", "beta");
-  await sync(loadOffice(office), { scope: "packages" });
+  await sync(await readOffice(office), { scope: "packages" });
 
   const first = fakeMise();
   const unlisted = await apply(first);
@@ -27,10 +27,10 @@ test("each provider's task runs in its own package folder, whatever the caller's
   // Refused before anything stages.
   expect(unlisted.lines).toEqual(["FAILED tool gadget 2.0.0 isn't among the releases its provider lists", "FAILED no tool was installed or switched"]);
   expect(first.calls).toEqual([]);
-  expect(active()).toEqual(fixture);
+  expect(await active()).toEqual(fixture);
 
   select("alpha", "beta, settings: {version: 1.0.0}");
-  await sync(loadOffice(office), { scope: "packages" });
+  await sync(await readOffice(office), { scope: "packages" });
   const ambient = process.env.MISE_CONFIG_DIR;
   const mise = fakeMise();
 
@@ -50,7 +50,7 @@ test("each provider's task runs in its own package folder, whatever the caller's
     [["run", "stage"], realpathSync(join(office, "packages/beta")), realpathSync(join(office, "packages")), realpathSync(join(office, "packages/beta"))],
   ]);
   expect(tasks.every(call => call.env.MISE_CONFIG_DIR !== join(dir, "ambient") && call.env.OFFICE_STAGE_DIR !== undefined)).toBe(true);
-  expect(Object.keys(JSON.parse(active().record ?? "{}").tools).filter(tool => !isOfficeTool(tool))).toEqual(["gadget", "widget"]);
+  expect(Object.keys(JSON.parse((await active()).record ?? "{}").tools).filter(tool => !isOfficeTool(tool))).toEqual(["gadget", "widget"]);
 });
 
 test("a provided release installs only when its list states a trusted publication time at least the strictest age of its provider and consumers old, explicit version included", async () => {
@@ -60,17 +60,17 @@ test("a provided release installs only when its list states a trusted publicatio
   provides("alpha", "widget", "1.0.0", ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0"], { "1.1.0": undefined, "1.2.0": "last tuesday", "1.3.0": "2026-12-01T00:00:00Z", "1.4.0": "2026-11-20T12:00:00Z" });
   requires("beta", "widget", "1.0.0", "widget");
   select("alpha", "beta, minimum_release_age: 7d");
-  await sync(loadOffice(office), { scope: "packages" });
+  await sync(await readOffice(office), { scope: "packages" });
 
   const run = async (version: string, upgrade = true, mise = fakeMise()) => {
     select("alpha, settings: {version: " + version + "}", "beta, minimum_release_age: 7d");
-    const gathered = await runEffect(gatherPackages(loadOffice(office), { machine: true }));
+    const gathered = await runEffect(gatherPackages(await readOffice(office), { machine: true }));
 
-    return { result: await runEffect(applyTools(loadOffice(office), gathered.packages, { mise: ["sfw", "mise"], run: mise.run, env: process.env, upgrade, releases: liveReleases, now })), mise };
+    return { result: await runEffect(applyTools(await readOffice(office), gathered.packages, { mise: ["sfw", "mise"], run: mise.run, env: process.env, upgrade, releases: liveReleases, now })), mise };
   };
 
   expect((await run("1.0.0")).result.ok).toBe(true);
-  const before = active();
+  const before = await active();
 
   for (const [version, refusal] of [
     ["1.1.0", "tool widget 1.1.0: its provider's release list states no publication time, so its age can't be checked"],
@@ -84,7 +84,7 @@ test("a provided release installs only when its list states a trusted publicatio
 
     expect(result).toEqual({ ok: false, lines: [`FAILED ${refusal}`, "FAILED no tool was installed or switched"] });
     expect(mise.calls).toEqual([]);
-    expect(active()).toEqual(before);
+    expect(await active()).toEqual(before);
   }
 });
 
@@ -93,8 +93,8 @@ test("provided tools get folders of their own, and staging never replaces or fol
   provides("alpha", "a/b", "1.0.0", ["1.0.0"]);
   provides("beta", "a-b", "1.0.0", ["1.0.0"]);
   select("alpha", "beta");
-  await sync(loadOffice(office), { scope: "packages" });
-  const tools = toolsState(loadOffice(office));
+  await sync(await readOffice(office), { scope: "packages" });
+  const tools = toolsState(await readOffice(office));
 
   // Something else in a version's folder: refused before anything stages, and left as it is.
   const occupied = join(tools, "provided/a-b/1.0.0");
@@ -128,12 +128,12 @@ test("a provided stage whose output isn't what its release list states activates
   await seeded();
   provides("alpha", "widget", "1.0.0", ["1.0.0"]);
   select("alpha");
-  await sync(loadOffice(office), { scope: "packages" });
-  const before = active();
+  await sync(await readOffice(office), { scope: "packages" });
+  const before = await active();
   const result = await apply(fakeMise({ wrong: ["widget"] }));
   const altered = sha(`${script("widget", "1.0.0")}echo altered\n`);
 
   expect(result).toEqual({ ok: false, lines: [`FAILED tool widget@1.0.0 didn't stage: executable widget is ${altered}, not the ${sha(script("widget", "1.0.0"))} its release list states`, "FAILED nothing was staged or switched"] });
-  expect(active()).toEqual(before);
-  expect(existsSync(join(toolsState(loadOffice(office)), "provided/widget/1.0.0"))).toBe(false);
+  expect(await active()).toEqual(before);
+  expect(existsSync(join(toolsState(await readOffice(office)), "provided/widget/1.0.0"))).toBe(false);
 });

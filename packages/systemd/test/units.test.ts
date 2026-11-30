@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { Effect } from "effect";
 import type { AddContext, Entries } from "@office/sdk";
 
-import { type Office, loadOffice, OfficeError } from "../../../src/office.ts";
+import { type Office, OfficeError } from "../../../src/office.ts";
 import { parseEntries, problemLines, readEntries, type SetUp } from "../../../src/gather.ts";
 import { registryProblem, registryProviders } from "../../../test/support/registries.fixture.ts";
 import { unitDir } from "../../../test/support/machine-folders.ts";
@@ -16,6 +16,7 @@ import { failureOf, run } from "../../../test/support/effect.ts";
 import type { UnitManager, UnitState } from "../../../src/features/systemd/user-units.ts";
 import { precheckUnits, readReceipts, reconcileUnits, removeUnits, type UnitInputs, type UnitPackage, unitStatus } from "../../../src/features/systemd/units.ts";
 import { systemd, type UnitFacts, type UserUnitOptions } from "../handles.ts";
+import { readOffice } from "../../../test/support/office.ts";
 
 const quick = { attempts: 3, interval: 1 };
 
@@ -25,7 +26,7 @@ function write(path: string, text: string) {
 }
 
 /** An office in a scratch folder, with its own unit folder until `done`. */
-function scratchOffice() {
+async function scratchOffice() {
   const root = mkdtempSync(join(tmpdir(), "office-user-units-"));
   const units = process.env.OFFICE_SYSTEMD_USER_DIR;
 
@@ -37,7 +38,7 @@ function scratchOffice() {
     rmSync(root, { recursive: true, force: true });
   };
 
-  return { root, office: loadOffice(root), done };
+  return { root, office: await readOffice(root), done };
 }
 
 /** Gather package declarations without loading separate fixture modules. */
@@ -99,7 +100,7 @@ WantedBy=default.target
 `;
 
 test("a shipped unit is installed byte for byte, held while running, and an unchanged up neither reloads nor restarts", async () => {
-  const { root, office, done } = scratchOffice();
+  const { root, office, done } = await scratchOffice();
   const fake = fakeManager();
   const name = "office-test-pkg-demo.greeter.service";
 
@@ -138,7 +139,7 @@ test("a shipped unit is installed byte for byte, held while running, and an unch
 });
 
 test("a tool change restarts only the dependent unit, without rewriting or reloading; an unapplied tool holds it", async () => {
-  const { root, office, done } = scratchOffice();
+  const { root, office, done } = await scratchOffice();
   const fake = fakeManager();
   const worker = "office-test-pkg-demo.worker.service";
   const other = "office-test-pkg-demo.other.service";
@@ -185,7 +186,7 @@ test("a tool change restarts only the dependent unit, without rewriting or reloa
 });
 
 test("launch inputs alone restart a rendered launcher unit, and a unit that doesn't serve isn't recorded as applied", async () => {
-  const { root, office, done } = scratchOffice();
+  const { root, office, done } = await scratchOffice();
   const fake = fakeManager();
   const name = "office-test-pkg-bridge.bridge.service";
   let serving = true;
@@ -268,7 +269,7 @@ test("launch inputs alone restart a rendered launcher unit, and a unit that does
 });
 
 test("check takes up's look: the recorded fragment, no pending reload, and the same process before and after the probe", async () => {
-  const { root, office, done } = scratchOffice();
+  const { root, office, done } = await scratchOffice();
   const fake = fakeManager();
   const name = "office-test-pkg-bridge.bridge.service";
   let replace = false;
@@ -308,7 +309,7 @@ test("check takes up's look: the recorded fragment, no pending reload, and the s
 });
 
 test("a destination office doesn't own is refused before anything changes", async () => {
-  const { root, office, done } = scratchOffice();
+  const { root, office, done } = await scratchOffice();
   const fake = fakeManager();
   const name = "office-test-pkg-demo.greeter.service";
   const path = join(unitDir(), name);
@@ -346,7 +347,7 @@ test("a destination office doesn't own is refused before anything changes", asyn
 });
 
 test("declarations office can't use are named", async () => {
-  const { root, office, done } = scratchOffice();
+  const { root, office, done } = await scratchOffice();
   const fake = fakeManager();
 
   try {
@@ -379,7 +380,7 @@ test("add normalizes restartWhenChanged, and adds the unit when its Effect runs"
 });
 
 test("units go when no package wants them and on down", async () => {
-  const { root, office, done } = scratchOffice();
+  const { root, office, done } = await scratchOffice();
   const fake = fakeManager();
   const name = "office-test-pkg-demo.greeter.service";
   const path = join(unitDir(), name);
@@ -408,7 +409,7 @@ test("units go when no package wants them and on down", async () => {
 });
 
 test("a receipt outside the office's package namespace, or not a regular file, stops up and down before any unit is touched", async () => {
-  const { root, office, done } = scratchOffice();
+  const { root, office, done } = await scratchOffice();
   const fake = fakeManager();
   const receipts = join(office.state, "systemd");
 
@@ -441,7 +442,7 @@ test("a receipt outside the office's package namespace, or not a regular file, s
 });
 
 test("enabling is followed by one reload, so no unit is left needing one, and a write that fails afterwards stays office's", async () => {
-  const { root, office, done } = scratchOffice();
+  const { root, office, done } = await scratchOffice();
   const fake = fakeManager();
   const name = "office-test-pkg-demo.greeter.service";
 
@@ -506,7 +507,7 @@ test("enabling is followed by one reload, so no unit is left needing one, and a 
 });
 
 test("a unit whose install section reaches other units is refused, running or not, and nothing is written", async () => {
-  const { root, office, done } = scratchOffice();
+  const { root, office, done } = await scratchOffice();
   const fake = fakeManager();
   const name = "office-test-pkg-demo.greeter.service";
 
@@ -536,7 +537,7 @@ test("a unit whose install section reaches other units is refused, running or no
 });
 
 test("a drop-in or shadowing file that only the reload brings in stops the activation after it", async () => {
-  const { root, office, done } = scratchOffice();
+  const { root, office, done } = await scratchOffice();
   const fake = fakeManager();
   const name = "office-test-pkg-demo.greeter.service";
   let latent: Partial<UnitState> | undefined;
@@ -571,7 +572,7 @@ test("a drop-in or shadowing file that only the reload brings in stops the activ
 });
 
 test("a unit whose file is gone while systemd still runs it keeps its receipt, on up and on down", async () => {
-  const { root, office, done } = scratchOffice();
+  const { root, office, done } = await scratchOffice();
   const fake = fakeManager();
   const name = "office-test-pkg-demo.greeter.service";
 
@@ -610,7 +611,7 @@ test("a unit whose file is gone while systemd still runs it keeps its receipt, o
 });
 
 test("a verified unit whose only change is systemd's stale view is pending on plain up, and --upgrade reloads it without a restart; a live drop-in still refuses", async () => {
-  const { root, office, done } = scratchOffice();
+  const { root, office, done } = await scratchOffice();
   const fake = fakeManager();
   const name = "office-test-pkg-demo.greeter.service";
   const dropIn = join(unitDir(), `${name}.d/override.conf`);

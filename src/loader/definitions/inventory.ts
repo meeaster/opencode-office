@@ -6,7 +6,6 @@ import { type Office, OfficeError } from "../../office.ts";
 import { plain } from "../../lib/plain.ts";
 import { type PackageManifest, settingVariable } from "../sources/manifest-schema.ts";
 import type { SettingValue } from "../../schema.ts";
-import type { Parsed } from "../../parse.ts";
 import { verifyCopy } from "../sources/copies.ts";
 import { importEdges, readPackageJson, scope, sdkName } from "../sources/manifest.ts";
 import { type PackageProblem, type ResolvedPackage, resolvePackages, selectedNames } from "../sources/selection.ts";
@@ -65,19 +64,19 @@ const selectionProblems = Effect.fnUntraced(function* (office: Pick<Office, "pac
 
     const json = yield* plain(() => readPackageJson(pkg.dir, name, pkg.kind));
 
-    if (!json.ok) {
-      for (const error of json.errors) fail(error);
+    if (Result.isFailure(json)) {
+      for (const error of json.failure) fail(error);
       continue;
     }
 
-    for (const dependency of json.value.dependencies) {
+    for (const dependency of json.success.dependencies) {
       if (dependency === sdkName) fail(`lists ${scope}${sdkName} in office.dependencies; ${scope}${sdkName} is always available, so remove it`);
       else if (!selected.has(dependency)) fail(`depends on ${scope}${dependency}, which isn't selected; add it to office.yaml`);
     }
   }
 
   return problems;
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /**
  * The check every reader of definitions runs before its first import: a package named `sdk`, the
@@ -120,20 +119,20 @@ const resolveSettings = Effect.fnUntraced(function* (resolved: ResolvedPackage, 
   const { entry, dir } = resolved;
   const schema = schemaSettings(resolved, manifest, file);
 
-  if (!schema.ok) return schema;
-  const settings = schema.value;
+  if (Result.isFailure(schema)) return schema;
+  const settings = schema.success;
   const path = `packages.${entry.name}.settings`;
   const errors = Object.keys(settings).flatMap(key => manifest.secrets[settingVariable(manifest.namespace, key)] ? [`${path}.${key}: conflicts with a package secret`] : []);
 
-  if (errors.length) return { ok: false, errors } satisfies Parsed<Record<string, SettingValue>>;
+  if (errors.length) return Result.fail(errors);
 
   if (yield* (yield* FileSystem.FileSystem).exists(join(dir, packageComposeFile))) {
     const reaches = Result.try(() => settingsEnv({ name: entry.name, namespace: manifest.namespace, dir, settings }));
 
-    if (Result.isFailure(reaches)) return { ok: false, errors: [reaches.failure instanceof Error ? reaches.failure.message : String(reaches.failure)] } satisfies Parsed<Record<string, SettingValue>>;
+    if (Result.isFailure(reaches)) return Result.fail([reaches.failure instanceof Error ? reaches.failure.message : String(reaches.failure)]);
   }
 
-  return { ok: true, value: settings } satisfies Parsed<Record<string, SettingValue>>;
+  return Result.succeed(settings);
 });
 
 /**
@@ -147,22 +146,22 @@ type ReadFailure = { ok: false; errors: string[]; manifest?: PackageManifest; se
 const readPackage = Effect.fnUntraced(function* (office: Office, resolved: ResolvedPackage) {
   const read = yield* installedDefinition(office, resolved);
 
-  if (!read.ok) {
-    const failed: ReadFailure = read;
+  if (Result.isFailure(read)) {
+    const failed: ReadFailure = { ok: false, errors: read.failure };
 
     return failed;
   }
 
-  const { manifest, file, integrations } = read.value;
+  const { manifest, file, integrations } = read.success;
   const settings = yield* resolveSettings(resolved, manifest, file);
 
-  if (!settings.ok) {
-    const failed: ReadFailure = { ok: false, errors: settings.errors, manifest, settings: settings.errors };
+  if (Result.isFailure(settings)) {
+    const failed: ReadFailure = { ok: false, errors: settings.failure, manifest, settings: settings.failure };
 
     return failed;
   }
 
-  return { ok: true, value: { ...resolved, manifest, settings: settings.value, integrations } } satisfies { ok: true; value: InstalledPackage };
+  return { ok: true, value: { ...resolved, manifest, settings: settings.success, integrations } } satisfies { ok: true; value: InstalledPackage };
 });
 
 /**
@@ -183,7 +182,7 @@ const candidateProblems = Effect.fnUntraced(function* (office: Pick<Office, "dir
     reached.set(pkg.entry.name, pkg);
     const json = yield* plain(() => readPackageJson(pkg.dir, pkg.entry.name, pkg.kind));
 
-    for (const dependency of json.ok ? importEdges(json.value, selected) : []) {
+    for (const dependency of Result.isSuccess(json) ? importEdges(json.success, selected) : []) {
       const peer = dependency === name ? undefined : peers.get(dependency);
 
       if (peer) queue.push(peer);
@@ -202,10 +201,10 @@ export const validateReplacement = Effect.fn("inventory.validateReplacement")(fu
   const fs = yield* FileSystem.FileSystem;
   const problems = yield* candidateProblems(office, resolved);
 
-  if (problems.length) return yield* new OfficeError(problems.map(problemLine).join("; "));
+  if (problems.length) return yield* new OfficeError({ message: problems.map(problemLine).join("; ") });
   const read = yield* readPackage(office, resolved);
 
-  if (!read.ok) return yield* new OfficeError(read.errors.join("; "));
+  if (!read.ok) return yield* new OfficeError({ message: read.errors.join("; ") });
 
   const item = read.value;
   const compose = join(item.dir, packageComposeFile);
@@ -214,11 +213,11 @@ export const validateReplacement = Effect.fn("inventory.validateReplacement")(fu
     const problems = composeProblems(item.manifest.namespace, yield* fs.readFileString(compose));
 
     // readPackage has already checked that its settings can reach it.
-    if (problems.length) return yield* new OfficeError(`${packageComposeFile}: ${problems.join("; ")}`);
+    if (problems.length) return yield* new OfficeError({ message: `${packageComposeFile}: ${problems.join("; ")}` });
   }
 
   return item;
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Packages installed with valid settings, read from their definitions alone: no setup runs, so
  * nothing they register is known here (registration.ts handles that). The whole selection passes
@@ -259,7 +258,7 @@ export const installedPackages = Effect.fn("inventory.installedPackages")(functi
   }
 
   return { selected, installed, problems, unread, invalidSettings, definitions } satisfies InstalledPackages;
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 export type InstalledPackages = {
   selected: Set<string>;

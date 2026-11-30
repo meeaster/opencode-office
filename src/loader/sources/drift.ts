@@ -22,7 +22,7 @@ export const sourceDrift = Effect.fn("drift.sourceDrift")(function* ({ dir, entr
   }
 
   return { ok, copyNotes };
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /**
  * Whether a pulled-in package's files are the copy office sync put there, and for a built-in one,

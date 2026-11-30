@@ -5,12 +5,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gatherPackages } from "../../../gather.ts";
-import { loadOffice } from "../../../office.ts";
 import { systemPlatformVariable } from "../system.ts";
 import type { Recipe } from "../../../../packages/mise-integration/handles.ts";
 import { fragmentNotes } from "../delivery.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
 import { run } from "../../../../test/support/effect.ts";
+import { readOffice } from "../../../../test/support/office.ts";
 
 export let dir: string;
 
@@ -82,7 +82,7 @@ export const on = "    settings:\n      system: true\n";
 export const fragment = () => (existsSync(join(office, ".office/mise/demo.toml")) ? readFileSync(join(office, ".office/mise/demo.toml"), "utf8") : "");
 
 export async function notes() {
-  const loaded = loadOffice(office);
+  const loaded = await readOffice(office);
   const item = (await run(gatherPackages(loaded, { machine: true }))).packages.find((candidate) => candidate.entry.name === "demo");
 
   if (item === undefined) throw new Error("demo isn't installed");

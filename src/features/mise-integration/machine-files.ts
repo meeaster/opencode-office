@@ -12,7 +12,7 @@ import { fragmentOwner, machineFile, machineFiles, ownerProjection } from "./del
 
 export const miseConfigVariable = "OFFICE_MISE_CONFIG_DIR";
 
-const platformFailure = (error: PlatformError.PlatformError) => Effect.fail(new OfficeError(error.message));
+const platformFailure = (error: PlatformError.PlatformError) => Effect.fail(new OfficeError({ message: error.message }));
 
 /** mise's global config folder: `$OFFICE_MISE_CONFIG_DIR`, else as mise finds it, `$MISE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/mise`, else `~/.config/mise`. */
 const miseConfigDir = Effect.gen(function* () {

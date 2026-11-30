@@ -17,6 +17,7 @@ import { hostWrappers } from "../sfw.ts";
 import { httpClient } from "../../../lib/http.ts";
 import { failureOf, run } from "../../../../test/support/effect.ts";
 import { Effect } from "effect";
+import { readOffice } from "../../../../test/support/office.ts";
 
 let dir: string;
 const previous = { PATH: process.env.PATH, XDG_DATA_HOME: process.env.XDG_DATA_HOME };
@@ -52,13 +53,13 @@ function executable(path: string, version: string): void {
   writeFileSync(path, `#!${process.execPath}\nconsole.log(${JSON.stringify(version)});\n`, { mode: 0o755 });
 }
 
-function office(): Office {
+async function office(): Promise<Office> {
   const root = join(dir, "office");
 
   mkdirSync(root, { recursive: true });
   writeFileSync(join(root, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
 
-  return loadOffice(root);
+  return readOffice(root);
 }
 
 /** Setup's dependencies step, finding `candidate()` as the newest mise unless `options` says otherwise. */
@@ -156,34 +157,34 @@ test("until the shared tools apply one, the newest copy mise installed or on PAT
 
   const older = installed("age", "1.2.0", "age-keygen");
 
-  expect((await run(officeTool(office(), "age-keygen")))).toEqual({ path: older, version: "1.2.0", managed: false });
+  expect((await run(officeTool(await office(), "age-keygen")))).toEqual({ path: older, version: "1.2.0", managed: false });
 
   // No shims, PATH entry or session-local selection: a new process from another folder finds it too.
-  const child = Bun.spawnSync([process.execPath, "-e", `import {requireOfficeTool} from ${JSON.stringify(toolPath("src/features/tools/host-tools.ts"))}; import {loadOffice} from ${JSON.stringify(toolPath("src/office.ts"))}; import {run} from ${JSON.stringify(toolPath("test/support/effect.ts"))}; console.log(await run(requireOfficeTool(loadOffice(${JSON.stringify(join(dir, "office"))}), "age-keygen")));`], { env: process.env, cwd: tmpdir() });
+  const child = Bun.spawnSync([process.execPath, "-e", `import {requireOfficeTool} from ${JSON.stringify(toolPath("src/features/tools/host-tools.ts"))}; import {readOffice} from ${JSON.stringify(toolPath("test/support/office.ts"))}; import {run} from ${JSON.stringify(toolPath("test/support/effect.ts"))}; console.log(await run(requireOfficeTool(await readOffice(${JSON.stringify(join(dir, "office"))}), "age-keygen")));`], { env: process.env, cwd: tmpdir() });
 
   expect(new TextDecoder().decode(child.stdout).trim()).toBe(older);
 
   executable(join(dir, "path/age-keygen"), "v1.2.1");
 
-  expect((await run(officeTool(office(), "age-keygen")))?.path).toBe("age-keygen");
-  expect((await failureOf(requireOfficeTool(office(), "gh"))).message).toContain("office setup --install-deps installs the office package's version (office up then applies the office's shared tool)");
+  expect((await run(officeTool(await office(), "age-keygen")))?.path).toBe("age-keygen");
+  expect((await failureOf(requireOfficeTool(await office(), "gh"))).message).toContain("office setup --install-deps installs the office package's version (office up then applies the office's shared tool)");
 });
 
 test("unattended missing dependencies require permission and do not create managed state", async () => {
-  expect((await failureOf(onboarding(office(), false, undefined))).message).toContain("--install-deps");
+  expect((await failureOf(onboarding(await office(), false, undefined))).message).toContain("--install-deps");
   expect(existsSync(hostToolsRoot(hostFolders()))).toBe(false);
 });
 
 test("an authorized setup installs the office package's starting versions with mise, from / without config, once, and links gh", async () => {
   fakeMise();
-  await run(onboarding(office(), true, undefined));
+  await run(onboarding(await office(), true, undefined));
 
   expect(requests().filter((request) => request.args[0] === "install")).toEqual([{ args: ["install", ...Object.entries(startingVersions()).map(([tool, version]) => `${tool}@${version}`)], cwd: "/", noConfig: "1" }]);
-  expect((await run(requireOfficeTool(office(), "sops")))).toBe(join(installs(), `sops/${startingVersions().sops}/sops`));
+  expect((await run(requireOfficeTool(await office(), "sops")))).toBe(join(installs(), `sops/${startingVersions().sops}/sops`));
   expect(readlinkSync(await run(ghLink))).toBe(join(installs(), "gh/2.104.0/gh"));
 
   writeFileSync(join(dir, "requests"), "");
-  await run(onboarding(office(), false, () => Effect.die(new Error("unexpected prompt"))));
+  await run(onboarding(await office(), false, () => Effect.die(new Error("unexpected prompt"))));
 
   expect(requests().some((request) => request.args[0] === "install")).toBe(false);
 });
@@ -191,10 +192,10 @@ test("an authorized setup installs the office package's starting versions with m
 test("installs go through the installer setup passes, such as the Socket Firewall wrapper", async () => {
   fakeMise();
   fakeMise(join(dir, "wrapper/mise"));
-  await run(onboarding(office(), true, undefined, { installer: (_mise, env) => Effect.succeed({ command: join(dir, "wrapper/mise"), prefix: [], env }) }));
+  await run(onboarding(await office(), true, undefined, { installer: (_mise, env) => Effect.succeed({ command: join(dir, "wrapper/mise"), prefix: [], env }) }));
 
   expect(requests().filter((request) => request.args[0] === "install")).toHaveLength(1);
-  expect((await run(officeTool(office(), "pre-commit")))?.version).toBe("4.7.0");
+  expect((await run(officeTool(await office(), "pre-commit")))?.version).toBe("4.7.0");
 });
 
 test("declining keeps compatible tools on PATH, with one prompt and no install", async () => {
@@ -205,7 +206,7 @@ test("declining keeps compatible tools on PATH, with one prompt and no install",
 
   const prompts: string[] = [];
 
-  await run(onboarding(office(), false, (text) => Effect.sync(() => {
+  await run(onboarding(await office(), false, (text) => Effect.sync(() => {
     prompts.push(text);
 
     return "no";
@@ -213,7 +214,7 @@ test("declining keeps compatible tools on PATH, with one prompt and no install",
 
   expect(prompts).toEqual(["Install the office's tools? [yes/no]"]);
   expect(requests().some((request) => request.args[0] === "install")).toBe(false);
-  expect((await run(officeTool(office(), "sops")))?.version).toBe("3.12.0");
+  expect((await run(officeTool(await office(), "sops")))?.version).toBe("3.12.0");
 });
 
 test("once the office's gh is installed, bin/gh in host-tools links to it, replacing a link to another gh", async () => {
@@ -222,21 +223,21 @@ test("once the office's gh is installed, bin/gh in host-tools links to it, repla
   mkdirSync(join(hostToolsRoot(hostFolders()), "bin"), { recursive: true });
   symlinkSync(join(dir, "other/gh"), await run(ghLink));
 
-  await run(onboarding(office(), true, undefined));
+  await run(onboarding(await office(), true, undefined));
 
   expect(readlinkSync(await run(ghLink))).toBe(join(installs(), "gh/2.104.0/gh"));
 });
 
 test("a required tool mise didn't install fails setup; an optional one only warns", async () => {
   fakeMise(undefined, undefined, { fail: "sops" });
-  expect((await failureOf(onboarding(office(), true, undefined))).message).toContain("mise didn't install sops 3.13.3");
+  expect((await failureOf(onboarding(await office(), true, undefined))).message).toContain("mise didn't install sops 3.13.3");
 
   rmSync(installs(), { recursive: true });
   rmSync(hostToolsRoot(hostFolders()), { recursive: true });
   fakeMise(undefined, undefined, { fail: "gh" });
-  await run(onboarding(office(), true, undefined));
+  await run(onboarding(await office(), true, undefined));
 
-  expect((await run(officeTool(office(), "sops")))?.version).toBe("3.13.3");
+  expect((await run(officeTool(await office(), "sops")))?.version).toBe("3.13.3");
   expect(existsSync(await run(ghLink))).toBe(false);
 });
 
@@ -255,7 +256,7 @@ test("a tool mise installed that doesn't run is named as such, not as a failed d
   console.log = (line: string) => printed.push(line);
 
   try {
-    await run(onboarding(office(), true, undefined));
+    await run(onboarding(await office(), true, undefined));
   } finally {
     console.log = log;
   }
@@ -268,7 +269,7 @@ test("office and the generated firewall wrapper use the managed mise ahead of an
   const external = join(dir, "path/mise");
   const native = join(dir, "native/mise");
   const wrapper = join(hostWrappers(hostFolders()), "mise");
-  const config = office();
+  const config = await office();
 
   const wrapperText = async () => {
     const entry = (await run(wantedFirewall(config))).wanted.find(({ file }) => file.path === wrapper);
@@ -345,7 +346,7 @@ test("setup leaves to the shared tools a tool they apply, and the CLI runs their
   await run(activate({ state }, { tools: new Map([["shared", { version: "9.9.9", identity: "test", names: [], bin }]]), highest: new Map([["shared", "9.9.9"]]) }));
   mkdirSync(root, { recursive: true });
   writeFileSync(join(root, "office.yaml"), `name: t\nstate: ${state}\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\n`);
-  const host = loadOffice(root);
+  const host = await readOffice(root);
 
   await run(onboarding(host, false, () => Effect.die(new Error("unexpected prompt"))));
 

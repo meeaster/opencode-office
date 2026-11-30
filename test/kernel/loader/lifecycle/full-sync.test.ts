@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installedSelection, selectionFile } from "../../../../src/loader/installed/paths.ts";
 import { fullSyncStep, runFullSync } from "../../../../src/loader/lifecycle/full-sync.ts";
-import { loadOffice } from "../../../../src/office.ts";
 import { silentStage } from "../../../../src/report/index.ts";
 import { run } from "../../../support/effect.ts";
+import { readOffice } from "../../../support/office.ts";
 
 test("full sync refuses work when the office selection differs from the installed set", async () => {
   const dir = mkdtempSync(join(tmpdir(), "office-full-sync-"));
@@ -18,7 +18,7 @@ test("full sync refuses work when the office selection differs from the installe
     writeFileSync(join(dir, ".office/selection.json"), "[]");
     const messages: string[] = [];
 
-    await run(runFullSync(loadOffice(dir), false, event => Effect.sync(() => {
+    await run(runFullSync(await readOffice(dir), false, event => Effect.sync(() => {
       if (event.type === "problem") messages.push(event.text);
     })));
     expect(messages).toEqual(["office.yaml's packages changed after this sync applied its package set, so no package's full-sync work ran; run office sync again"]);
@@ -41,7 +41,7 @@ test("full sync starts no worker when another sync has installed a set under the
     writeFileSync(incoming, "[]");
     renameSync(incoming, selectionFile(dir));
 
-    expect(await run(fullSyncStep(loadOffice(dir), applied, silentStage, 0))).toEqual([
+    expect(await run(fullSyncStep(await readOffice(dir), applied, silentStage, 0))).toEqual([
       { failure: "FAILED packages' full-sync work: another sync replaced this sync's package set before it ran; run office sync again" },
     ]);
   } finally {

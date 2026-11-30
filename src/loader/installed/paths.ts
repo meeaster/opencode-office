@@ -12,11 +12,11 @@ export const checkPath = Effect.fn("installed.checkPath")(function* (path: strin
 
   const entry = yield* fs.lstat(path).pipe(
     Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)),
-    Effect.mapError(error => new OfficeError(error.message)),
+    Effect.mapError(error => new OfficeError({ message: error.message })),
   );
 
   if (entry && entry.type !== (type === "folder" ? "Directory" : "File")) {
-    return yield* new OfficeError(`cannot use ${path}: expected a real ${type}; move it aside and run office sync --packages`);
+    return yield* new OfficeError({ message: `cannot use ${path}: expected a real ${type}; move it aside and run office sync --packages` });
   }
 
   return entry;

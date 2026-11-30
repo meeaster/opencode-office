@@ -97,7 +97,7 @@ const fetchPackage = Effect.fnUntraced(function* (office: Office, entry: Package
 
   const known = current && verifiedCommit(source.ref, record.commit) && (!boundCommit || record.commit === boundCommit);
   const revision = boundCommit ?? (known ? record.commit : source.ref);
-  const refuse = (message: string) => Effect.fail(new OfficeError(message));
+  const refuse = (message: string) => Effect.fail(new OfficeError({ message: message }));
 
   const changes = Effect.gen(function* () {
     if (boundCommit && !verifiedCommit(source.ref, boundCommit)) return yield* refuse(`invalid locked commit ${boundCommit} for ${source.ref}`);
@@ -145,10 +145,10 @@ export const materializePackage = Effect.fn("copies.materializePackage")(functio
     return { changes: yield* installBuiltinFiles(item.entry, dir, wanted, hashes) };
   }
 
-  if (!item.entry.source) return yield* new OfficeError(`missing source for ${item.entry.name}`);
+  if (!item.entry.source) return yield* new OfficeError({ message: `missing source for ${item.entry.name}` });
 
   return { changes: yield* fetchPackage(office, item.entry, item.entry.source, bound, dir) };
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /**
  * Removes a pulled-in package whose entry left office.yaml: its folder goes, unless `retained`
@@ -158,14 +158,14 @@ export const removePackage = Effect.fn("copies.removePackage")(function* (office
   if (!retained) yield* (yield* FileSystem.FileSystem).remove(pulledDir(office, name), { recursive: true });
 
   return [`removed ${join(pulledFolder, name)}/, which office.yaml no longer lists`];
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** A pulled-in copy must match its record; a local package isn't checked. Fails with what is wrong. */
 export const verifyCopy = Effect.fn("copies.verifyCopy")(function* ({ kind, entry, dir }: ResolvedPackage) {
   if (kind === "local") return;
 
   const record = yield* plain(() => readRecord(dir));
-  const refuse = (message: string) => Effect.fail(new OfficeError(message));
+  const refuse = (message: string) => Effect.fail(new OfficeError({ message: message }));
 
   if (record === undefined) return yield* refuse(`no readable ${sourceFile}; ${kind === "built-in" ? "office sync restores the built-in copy" : "restore it from office history or run office sync with an exact pin"}`);
 
@@ -182,4 +182,4 @@ export const verifyCopy = Effect.fn("copies.verifyCopy")(function* ({ kind, entr
   if (edits.length > 0) return yield* refuse(`package files edited: ${edits.join(", ")}; office sync restores them`);
 
   return record;
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

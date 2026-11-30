@@ -3,13 +3,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { loadOffice } from "../../../../src/office.ts";
 import { installedPackages } from "../../../../src/loader/definitions/inventory.ts";
 import { requiredPackages } from "../../../../src/loader/sources/selection.ts";
 import { publishAppliedSettings } from "../../../../src/applied-settings.ts";
 import { readAppliedSettings } from "../../../../sdk/applied-settings.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../support/test-package.ts";
 import { run } from "../../../support/effect.ts";
+import { readOffice } from "../../../support/office.ts";
 
 let dir: string;
 
@@ -28,7 +28,7 @@ function write(path: string, content: string): void {
 
 /** The office's package named `name`, read with its settings. */
 async function read(office: string, name: string) {
-  const loaded = loadOffice(office);
+  const loaded = await readOffice(office);
   // The fixtures exercise one package; the required packages aren't part of this inventory.
   const skip = new Set(requiredPackages.filter(required => required !== name));
   const inventory = await run(installedPackages(loaded, skip));

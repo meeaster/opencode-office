@@ -8,7 +8,7 @@
 // version at or above every minimum: it is then that tool's hold. Gathering reports these problems,
 // so sync refuses the candidate and up refuses to start, both naming who is involved.
 import { join } from "node:path";
-import { Effect, FileSystem, Schema, SchemaGetter } from "effect";
+import { Effect, FileSystem, Result, Schema, SchemaGetter } from "effect";
 
 import type { SettingValue } from "../../../sdk/index.ts";
 import type { PackageProblem } from "../../loader/sources/selection.ts";
@@ -90,9 +90,9 @@ const ownerTools = Effect.fnUntraced(function* (office: Office) {
   const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
   const read = yield* Effect.try({ try: () => decode(MachineTools, Bun.TOML.parse(text), openDecodeOptions), catch: error => new OfficeError({ message: error instanceof Error ? error.message : String(error) }) });
 
-  if (!read.ok) return yield* new OfficeError({ message: "its [tools] isn't a table" });
+  if (Result.isFailure(read)) return yield* new OfficeError({ message: "its [tools] isn't a table" });
 
-  return { text, tools: read.value.tools };
+  return { text, tools: read.success.tools };
 });
 
 /** How many dotted parts a version's release number has: 2 for 1.4, 3 for v1.4.4-rc.1. */
@@ -199,24 +199,24 @@ export const admitTools = Effect.fn("admission.admitTools")(function* (office: O
       continue;
     }
 
-    if (!held.ok) {
+    if (Result.isFailure(held)) {
       problems.push({ packages: consumers, named: true, message: `${machineFile} gives tool ${key} ${JSON.stringify(value)}, which isn't one exact version, and ${consumersThat(demand, "requires", "require")} it as ${demand.name}: pin one exact version there, or remove the entry` });
 
       continue;
     }
 
-    const prefix = demand.consumers.find(consumer => parts(held.value) < parts(consumer.minimum));
+    const prefix = demand.consumers.find(consumer => parts(held.success) < parts(consumer.minimum));
 
     if (prefix !== undefined) {
-      problems.push({ packages: consumers, named: true, message: `${machineFile} gives tool ${key} ${held.value}, a prefix mise matches against several releases, and ${consumersThat(demand, "requires", "require")} it as ${demand.name}: pin one exact release there, such as ${prefix.minimum}, or remove the entry` });
+      problems.push({ packages: consumers, named: true, message: `${machineFile} gives tool ${key} ${held.success}, a prefix mise matches against several releases, and ${consumersThat(demand, "requires", "require")} it as ${demand.name}: pin one exact release there, such as ${prefix.minimum}, or remove the entry` });
 
       continue;
     }
 
-    holds.set(demand.name, { key, version: held.value });
-    const low = below(demand, held.value);
+    holds.set(demand.name, { key, version: held.success });
+    const low = below(demand, held.success);
 
-    if (low.length) problems.push({ packages: low.map(consumer => consumer.package), named: true, message: `${machineFile} pins tool ${key} ${held.value}, below the ${lowConsumers(low)}; raise or remove the pin there` });
+    if (low.length) problems.push({ packages: low.map(consumer => consumer.package), named: true, message: `${machineFile} pins tool ${key} ${held.success}, below the ${lowConsumers(low)}; raise or remove the pin there` });
   }
 
   if (owner !== undefined && holds.size && withoutTools(owner.text, new Set([...holds.values()].map(hold => hold.key))) === undefined) {

@@ -12,12 +12,13 @@ import cron from "../../../packages/cron/office.ts";
 import { gatherPackages } from "../../../src/gather.ts";
 import { hostEnvironment } from "../../../src/features/machine/host-env.ts";
 import { officeInfo } from "../../../src/lifecycle-inputs.ts";
-import { loadOffice } from "../../../src/office.ts";
+import { type Office } from "../../../src/office.ts";
 import { shellQuote } from "../../../src/features/tools/sfw.ts";
 import { recordRequiredFixtures } from "../../support/test-builtin-record.ts";
 import { agentUpdateJob } from "../../../src/commands/agent-cli-update.ts";
 import { toolPath } from "../../../src/tool.ts";
 import { run } from "../../support/effect.ts";
+import { readOffice } from "../../support/office.ts";
 
 let root: string;
 let server: ReturnType<typeof Bun.serve>;
@@ -177,7 +178,7 @@ async function result(child = direct()) {
 
 /** The cron package's jobs in the fixture office, gathered as `office cron list` gathers them. */
 async function cronJobs() {
-  const office = loadOffice(root);
+  const office = await readOffice(root);
   const gathered = await run(gatherPackages(office));
   const settings = gathered.packages.find(item => item.entry.name === "cron")?.settings ?? {};
 
@@ -193,7 +194,7 @@ function calls(): string[] {
 test.skipIf(process.platform !== "linux")("a manual update screens the native update, restarts only for changed OpenCode and verifies the new PID", async () => {
   fixture();
   expect((await cronJobs()).find(job => job.id === agentUpdateJob)?.calendar).toBe("*-*-* 07:30:00 UTC");
-  const office = loadOffice(root);
+  const office = await readOffice(root);
   const vars = Object.fromEntries((await run(hostEnvironment(office, []))).environment.variables);
 
   expect(vars).toMatchObject({ DISABLE_AUTOUPDATER: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", NPM_CONFIG_MIN_RELEASE_AGE: "3" });
@@ -219,7 +220,7 @@ test.skipIf(process.platform !== "linux")("the package schedule can change, but 
   expect((await cronJobs()).find(job => job.id === agentUpdateJob)?.calendar).toBe("*-*-* 09:15:00 UTC");
   write("office.yaml", yaml.replace(", managed: true", "") + override);
   expect((await cronJobs()).map(job => job.id).sort()).toEqual(["package.office.update-references", "package.office.upgrade-tools"]);
-  expect(Object.fromEntries((await run(hostEnvironment(loadOffice(root), []))).environment.variables)).not.toHaveProperty("DISABLE_AUTOUPDATER");
+  expect(Object.fromEntries((await run(hostEnvironment(await readOffice(root), []))).environment.variables)).not.toHaveProperty("DISABLE_AUTOUPDATER");
   expect(calls()).toEqual([]);
 });
 
@@ -274,7 +275,7 @@ test.skipIf(process.platform !== "linux")("with its job disabled, the scheduled 
   const yaml = readFileSync(join(root, "office.yaml"), "utf8");
 
   write("office.yaml", `${yaml}packages: [{name: cron, settings: {overrides: {${agentUpdateJob}: {enabled: false}}}}]\n`);
-  const office = loadOffice(root);
+  const office = await readOffice(root);
   const gathered = await run(gatherPackages(office));
   const settings = Schema.decodeUnknownSync(cron.settings!)(gathered.packages.find(item => item.entry.name === "cron")?.settings ?? {});
   const runJob = cron.commands?.["cron run"]?.run;

@@ -41,7 +41,7 @@ export const checkDestinations = Effect.fn("publication.checkDestinations")(func
       for (const name of yield* fs.readDirectory(parent)) yield* checkPath(join(parent, name), "folder");
     }
   }
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Git's paths of `paths` it tracks in `dir`'s index, with how `git ls-files` ended. */
 const trackedPaths = (dir: string, paths: string[]) => Effect.scoped(Effect.gen(function* () {
@@ -56,11 +56,11 @@ const refuseTrackedCopies = Effect.fnUntraced(function* (dir: string) {
   const marker = read.status === 0 ? undefined : yield* plain(() => gitMarkerAbove(dir));
 
   if (marker !== undefined) {
-    return yield* new OfficeError(`cannot inspect Git's index for installed package files at ${marker}: ${read.problem}`);
+    return yield* new OfficeError({ message: `cannot inspect Git's index for installed package files at ${marker}: ${read.problem}` });
   }
 
   if (read.status === 0 && read.stdout) {
-    return yield* new OfficeError(`cannot replace Office's installed package files: ${read.stdout.split("\0")[0]} is tracked in Git; remove the installed files from the index and run office sync again`);
+    return yield* new OfficeError({ message: `cannot replace Office's installed package files: ${read.stdout.split("\0")[0]} is tracked in Git; remove the installed files from the index and run office sync again` });
   }
 });
 
@@ -94,7 +94,7 @@ export const installPackages = Effect.fn("publication.installPackages")(function
     const key = packageSectionKey(before.value);
 
     if (utf8.decode(yield* fs.readFile(yaml)) !== original || !now.packages.ok || packageSectionKey(now.packages.value) !== key || (yield* installedSelection(dir)) !== prior) {
-      return yield* new OfficeError(`package publication superseded; retry with the current office.yaml and ${lockFile}`);
+      return yield* new OfficeError({ message: `package publication superseded; retry with the current office.yaml and ${lockFile}` });
     }
 
     const pinsChanged = packageSectionKey(packages) !== key;
@@ -155,4 +155,4 @@ export const installPackages = Effect.fn("publication.installPackages")(function
       if (editTools) sections.tools = editTools(sections.tools);
     }, { leased: true });
   }));
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

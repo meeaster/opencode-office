@@ -47,7 +47,7 @@ export type Reconciliation = ReleaseHooks & {
 /** A recorded file against what is on disk. */
 export type FileState = "present" | "changed" | "missing" | "dangling";
 
-const platformFailure = (error: PlatformError.PlatformError) => Effect.fail(new OfficeError(error.message));
+const platformFailure = (error: PlatformError.PlatformError) => Effect.fail(new OfficeError({ message: error.message }));
 
 export const fileState = Effect.fn("machine.fileState")(function* (file: MachineFile) {
   const fs = yield* FileSystem.FileSystem;

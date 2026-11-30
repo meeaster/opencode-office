@@ -66,7 +66,7 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
 
     changes.push(...exclusion);
 
-    if (exclusion.some(isFailure)) return yield* new OfficeError(`not publishing the applied settings: ${appliedSettingsPath} isn't kept out of commits (above)`);
+    if (exclusion.some(isFailure)) return yield* new OfficeError({ message: `not publishing the applied settings: ${appliedSettingsPath} isn't kept out of commits (above)` });
     changes.push(...yield* publishAppliedSettings(office, installed.installed));
     changes.push(...yield* publishToolsLocation(office));
 
@@ -86,7 +86,7 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
 
     changes.push(...plan.problems.map((problem) => failure(`FAILED package ${problem.packages.join(", ")}: ${problem.message}`)));
 
-    if (plan.conflict) return yield* new OfficeError("a plugin destination belongs to the owner");
+    if (plan.conflict) return yield* new OfficeError({ message: "a plugin destination belongs to the owner" });
     changes.push(...yield* deliverPlugins(office, plan, path => updateExcludedOrThrow(office, { add: [path] })));
 
     return plan;
@@ -100,7 +100,7 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
   if (exclude && !gathered.unread.size) changes.push(...yield* plain(() => excludePlumbing(office, gathered.committed, excluded)));
 
   return excluded;
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** A package's sync function failed (`hook`), or plugin delivery did (`plugins`): a full sync runs none of its later steps. */
 export class SyncStopped extends Schema.TaggedError<SyncStopped>()("SyncStopped", {

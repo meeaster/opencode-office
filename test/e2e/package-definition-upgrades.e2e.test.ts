@@ -2,16 +2,17 @@ import { expect, test } from "bun:test";
 import { existsSync, lstatSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/git.ts";
-import { loadOffice } from "../../src/office.ts";
+import { type Office } from "../../src/office.ts";
 import { Effect } from "effect";
 import { preparePackageServices } from "../../src/features/compose/package-services.ts";
 import { run } from "../support/effect.ts";
 import { unitSha256 } from "../../src/features/systemd/user-units.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { applyOfficeTools, builtinTools, definitionText, writePackage } from "../support/test-package.ts";
+import { readOffice } from "../support/office.ts";
 
 /** Prepares the office's package services and applies them, as `office up` does; the spawns labels it dropped. */
-const applyServices = (office: ReturnType<typeof loadOffice>, upgrade: boolean) => run(preparePackageServices(office, upgrade).pipe(Effect.flatMap(services => services.apply)));
+const applyServices = (office: Office, upgrade: boolean) => run(preparePackageServices(office, upgrade).pipe(Effect.flatMap(services => services.apply)));
 
 
 const { root, bin, marker, write, read, commit, fixture, collector } = definitionFixture();
@@ -37,7 +38,7 @@ test("tracked updates validate the consuming settings and staged assets before p
   const first = commit(repo);
   select(`  - {name: shared, repo: ${repo}, ref: ${first}, path: shared, track: main, settings: {title: Mine}}\nstate: ./state\n`);
   cli(0, "sync", "--packages");
-  await applyServices(loadOffice(dir), false);
+  await applyServices(await readOffice(dir), false);
   const paths = ["office.yaml", ".office/resolved/references.json", "seeded/shared.md", ".office/seeds/receipts.json", ".opencode/plugins/shared/index.ts", "state/packages/shared/compose.yaml", "state/packages/shared/settings.env", "state/packages/shared/include.yaml"].map(path => join(dir, path));
   paths.push(join(dir, "office.lock"), join(dir, ".office/runtime/settings.json"), ...[".source.json", "base.env", "compose.yaml", "office.ts"].map(file => join(installed, file)));
   const before = paths.map(read);
@@ -158,7 +159,7 @@ test("down tears down from the applied Compose inputs and recorded unit when the
   writePackage(join(pkg, "office.ts"), definitionText('{ spawns:{label:"test=notes-${OFFICE_NAME}"}}'));
   write(join(pkg, "compose.yaml"), "services: {notes: {image: example/notes}}\n");
   cli(0, "sync", "--packages");
-  await applyServices(loadOffice(dir), false);
+  await applyServices(await readOffice(dir), false);
   writePackage(join(pkg, "office.ts"), `${marker} throw Error("unread")`);
   const unit = "office-teardown-pkg-notes.bridge.service";
   const unitText = "[Service]\nExecStart=/bin/true\n";

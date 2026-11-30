@@ -1,3 +1,4 @@
+import { Result } from "effect";
 import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,16 +9,16 @@ import { parse } from "yaml";
 import { decode } from "../../../src/parse.ts";
 import { OfficeConfig, resolveTools } from "../../../src/schema.ts";
 import { ageFor, setVersions } from "../../../src/commands/upgrade.ts";
-import { loadOffice } from "../../../src/office.ts";
 import { toolPath } from "../../../src/tool.ts";
+import { readOffice } from "../../support/office.ts";
 
 /** The runtimes' versions an office.yaml asks for, read back through the schema (with a server, which these texts leave out). */
 function versionsOf(text: string) {
   const result = decode(OfficeConfig, { opencode: { mode: "host", url: "http://127.0.0.1:49374" }, ...parse(text) });
 
-  if (!result.ok) throw new Error(result.errors.join("\n"));
+  if (Result.isFailure(result)) throw new Error(result.failure.join("\n"));
 
-  return Object.fromEntries(Object.entries(resolveTools(result.value).runtimes).map(([tool, runtime]) => [tool, runtime.version]));
+  return Object.fromEntries(Object.entries(resolveTools(result.success).runtimes).map(([tool, runtime]) => [tool, runtime.version]));
 }
 
 test("upgrade-tools changes only the version of each form of a tools entry, keeping comments, quotes and layout", () => {
@@ -119,17 +120,17 @@ esac
   }
 });
 
-test("upgrade-tools waits a runtime's own age, else the office's, and the office's for every mise tool", () => {
+test("upgrade-tools waits a runtime's own age, else the office's, and the office's for every mise tool", async () => {
   const dir = mkdtempSync(join(tmpdir(), "office-upgrade-ages-"));
 
   try {
     writeFileSync(join(dir, "office.yaml"), "name: ages\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
-    expect(ageFor(loadOffice(dir))).toBe("3d");
-    expect(ageFor(loadOffice(dir), "sfw")).toBe("3d");
+    expect(ageFor(await readOffice(dir))).toBe("3d");
+    expect(ageFor(await readOffice(dir), "sfw")).toBe("3d");
 
     writeFileSync(join(dir, "office.yaml"), "name: ages\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nminimum_release_age: 1d\ntools:\n  opencode: { version: 2.3.2, minimum_release_age: 0d }\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n  claude: 2.1.327\n");
 
-    const office = loadOffice(dir);
+    const office = await readOffice(dir);
 
     expect(ageFor(office)).toBe("1d");
     expect(ageFor(office, "opencode")).toBe("0d");

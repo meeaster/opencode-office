@@ -1,7 +1,7 @@
 // Starting pins and the whole-file editor for office.lock.
 import { join } from "node:path";
 
-import { Effect, FileSystem } from "effect";
+import { Effect, FileSystem, Result } from "effect";
 import { parse, stringify } from "yaml";
 
 import { checkoutLease, publicationLease } from "./checkout-lease.ts";
@@ -69,7 +69,7 @@ function compareParts(left: string[], right: string[]): number {
 export const lockFile = "office.lock";
 
 function invalidLock(fix: string, errors: string[]): OfficeError {
-  return new OfficeError(`${lockFile} is not valid (${fix}):\n${errors.map((line) => `  ${line}`).join("\n")}`);
+  return new OfficeError({ message: `${lockFile} is not valid (${fix}):\n${errors.map((line) => `  ${line}`).join("\n")}` });
 }
 
 /** office.lock's sections: runtime pins (undefined: none), Git packages and mise-managed tools' desired releases. */
@@ -118,21 +118,21 @@ export function lockSections(text: string | null): ReadSections {
   const unknownKeys = Object.keys(document).filter(key => !knownKeys.has(key));
 
   if (unknownKeys.length) {
-    const unknown = new OfficeError(`${lockFile} has a top-level key office doesn't know: ${unknownKeys.join(", ")}. Nothing was read from it or written; remove the key (an earlier release's adoption step may move it), then run the command again`);
+    const unknown = new OfficeError({ message: `${lockFile} has a top-level key office doesn't know: ${unknownKeys.join(", ")}. Nothing was read from it or written; remove the key (an earlier release's adoption step may move it), then run the command again` });
     const refused = { ok: false as const, error: unknown };
 
     return { runtime: refused, packages: refused, tools: refused, unknown };
   }
 
-  const runtime = Object.keys(pins).length === 0 ? { ok: true as const, value: undefined } : decode(Lock, pins);
+  const runtime = Object.keys(pins).length === 0 ? Result.succeed(undefined) : decode(Lock, pins);
 
-  const locked = packages === undefined ? { ok: true as const, value: new Map() } : parsePackageLock(packages);
-  const desired = tools === undefined ? { ok: true as const, value: new Map() } : parseToolLock(tools);
+  const locked = packages === undefined ? Result.succeed(new Map()) : parsePackageLock(packages);
+  const desired = tools === undefined ? Result.succeed(new Map()) : parseToolLock(tools);
 
   return {
-    runtime: runtime.ok ? runtime : fail("runtime", runtime.errors),
-    packages: locked.ok ? locked : fail("packages", locked.errors),
-    tools: desired.ok ? desired : fail("tools", desired.errors),
+    runtime: Result.isSuccess(runtime) ? { ok: true as const, value: runtime.success } : fail("runtime", runtime.failure),
+    packages: Result.isSuccess(locked) ? { ok: true as const, value: locked.success } : fail("packages", locked.failure),
+    tools: Result.isSuccess(desired) ? { ok: true as const, value: desired.success } : fail("tools", desired.failure),
   };
 }
 

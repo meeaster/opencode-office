@@ -23,7 +23,7 @@
 // Ownership is checked for every destination before anything changes; one problem stops the run.
 import { join, relative } from "node:path";
 
-import { Effect, FileSystem, type PlatformError, Schedule, Schema } from "effect";
+import { Effect, FileSystem, type PlatformError, Result, Schedule, Schema } from "effect";
 
 import { systemd, type UnitFacts, type UnitToolClaim, type UserUnit } from "../../../packages/systemd/handles.ts";
 import { activeBin, readRecord, resolveIn, type AppliedRecord, type Resolved } from "../../../packages/tools/applied.ts";
@@ -131,8 +131,8 @@ export const readReceipts = Effect.fn("units.readReceipts")(function* (office: P
     const text = yield* fs.readFile(path).pipe(Effect.map(bytes => utf8.decode(bytes)), Effect.orElseSucceed(() => undefined));
     const parsed = text === undefined ? undefined : decode(Schema.fromJsonString(ReceiptFile), text);
 
-    if (parsed === undefined || !parsed.ok || parsed.value.owner !== owner) return yield* new OfficeError({ message: `${path} isn't a unit receipt office can read; restore it or move it aside` });
-    receipts.set(file.slice(0, -".json".length), parsed.value);
+    if (parsed === undefined || Result.isFailure(parsed) || parsed.success.owner !== owner) return yield* new OfficeError({ message: `${path} isn't a unit receipt office can read; restore it or move it aside` });
+    receipts.set(file.slice(0, -".json".length), parsed.success);
   }
 
   return receipts;
@@ -221,7 +221,7 @@ function facts(office: Office, declared: Declared, launch: LaunchProfile, script
       return packageLaunch(launch, office, declared.dir, script);
     },
     executable(tool, bin = tool.bin[0]) {
-      if (!declared.unit.tools.some(claim => claim.name === tool.name && claim.bin.includes(bin))) throw new OfficeError(`${what}: tool ${tool.name}'s ${bin} isn't in its restartWhenChanged`);
+      if (!declared.unit.tools.some(claim => claim.name === tool.name && claim.bin.includes(bin))) throw new OfficeError({ message: `${what}: tool ${tool.name}'s ${bin} isn't in its restartWhenChanged` });
 
       return join(activeBin(toolsState(office)), bin);
     },

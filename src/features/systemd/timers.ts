@@ -12,7 +12,7 @@
 // host's global identity changing.
 import { dirname, join, resolve } from "node:path";
 
-import { Config, Effect, FileSystem, Schema } from "effect";
+import { Config, Effect, FileSystem, Result, Schema } from "effect";
 
 import type { Timer, TimerState } from "../../../sdk/index.ts";
 import { type Office, OfficeError } from "../../office.ts";
@@ -337,8 +337,8 @@ export function hostTimers(office: Office, name: string) {
       // A package's code is plain JavaScript at run time, whatever its types said.
       const parsed = decode(PackageTimers, timers);
 
-      if (!parsed.ok) return yield* new OfficeError({ message: `package ${name}: host.timers.set takes a list of { id, calendar, run }` });
-      const wanted = yield* Effect.forEach(parsed.value, timer => packageTimerUnit(office, name, timer.id).pipe(Effect.map(unit => ({ unit, calendar: timer.calendar, description: timer.id, args: timer.run }))));
+      if (Result.isFailure(parsed)) return yield* new OfficeError({ message: `package ${name}: host.timers.set takes a list of { id, calendar, run }` });
+      const wanted = yield* Effect.forEach(parsed.success, timer => packageTimerUnit(office, name, timer.id).pipe(Effect.map(unit => ({ unit, calendar: timer.calendar, description: timer.id, args: timer.run }))));
 
       return yield* writeTimers(office, owner, wanted);
     }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message })))),

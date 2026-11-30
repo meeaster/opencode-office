@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { loadOffice } from "../../../../src/office.ts";
 import { resolvePackages } from "../../../../src/loader/sources/selection.ts";
+import { readOffice } from "../../../support/office.ts";
 
 let dir: string;
 
@@ -21,7 +21,7 @@ function write(path: string, content: string): void {
   writeFileSync(path, content);
 }
 
-test("an entry without repo is built-in when shipped and local otherwise; the required office package appears only once, a built-in can't come from another repository and no package is called sdk", () => {
+test("an entry without repo is built-in when shipped and local otherwise; the required office package appears only once, a built-in can't come from another repository and no package is called sdk", async () => {
   const office = join(dir, "office");
 
   write(
@@ -42,7 +42,7 @@ test("an entry without repo is built-in when shipped and local otherwise; the re
     ].join("\n"),
   );
 
-  const { packages, problems } = resolvePackages(loadOffice(office));
+  const { packages, problems } = resolvePackages(await readOffice(office));
 
   expect(packages.map((item) => [item.entry.name, item.kind, item.dir.slice(office.length + 1)])).toEqual([
     ["tools", "built-in", ".office/packages/tools"],

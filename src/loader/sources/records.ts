@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { Effect, FileSystem, type PlatformError, Schema } from "effect";
+import { Effect, FileSystem, type PlatformError, Result, Schema } from "effect";
 import { redactUrl } from "../../../sdk/redact-url.ts";
 import { sha256 } from "../../lib/hash.ts";
-import { decode, openDecodeOptions, type Parsed } from "../../parse.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
 import { builtinFiles } from "../../tool.ts";
 
 /** Where a pulled-in package records where it came from and the hash of each of its files. */
@@ -56,13 +56,13 @@ export const fileHashes = Effect.fn("records.fileHashes")(function* (dir: string
 });
 
 /** A JSON file checked against `schema`, keys it doesn't declare dropped; a file that doesn't parse is an error too. */
-function readJson<S extends Schema.ConstraintDecoder<unknown>>(path: string, schema: S): Parsed<S["Type"]> {
+function readJson<S extends Schema.ConstraintDecoder<unknown>>(path: string, schema: S): Result.Result<S["Type"], string[]> {
   let document;
 
   try {
     document = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
-    return { ok: false, errors: [error instanceof Error ? error.message : String(error)] };
+    return Result.fail([error instanceof Error ? error.message : String(error)]);
   }
 
   return decode(schema, document, openDecodeOptions);
@@ -76,7 +76,7 @@ export function readRecord(dir: string): PackageRecord | undefined {
 
   const result = readJson(path, PackageRecord);
 
-  return result.ok ? result.value : undefined;
+  return Result.isSuccess(result) ? result.success : undefined;
 }
 
 /** Package files that differ from the copy the record describes, each with what happened to it. */

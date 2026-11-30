@@ -1,6 +1,6 @@
 import { Result, Schema, Struct } from "effect";
 
-import { decodeOptions, issueLines, type Parsed } from "./parse.ts";
+import { decodeOptions, issueLines } from "./parse.ts";
 import { mappingOf, Version } from "./schema.ts";
 
 const Digest = Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/, { message: "must be sha256:<64 hex digits>" }));
@@ -45,8 +45,8 @@ export type PackageLock = Map<string, LockedPackage>;
  * A section of office.lock keyed by name, validated entry by entry into a Map, so a key such as
  * `constructor`, a valid package name and path, is an ordinary entry.
  */
-function parseKeyed<T>(section: string, value: unknown, entry: Schema.ConstraintDecoder<T>, keyProblem: (key: string) => string | undefined = () => undefined): Parsed<Map<string, T>> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return { ok: false, errors: [`${section}: must be a mapping`] };
+function parseKeyed<T>(section: string, value: unknown, entry: Schema.ConstraintDecoder<T>, keyProblem: (key: string) => string | undefined = () => undefined): Result.Result<Map<string, T>, string[]> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return Result.fail([`${section}: must be a mapping`]);
   const parsed = new Map<string, T>();
   const errors: string[] = [];
 
@@ -59,11 +59,11 @@ function parseKeyed<T>(section: string, value: unknown, entry: Schema.Constraint
     else errors.push(...issueLines(result.failure.issue, [section, key]));
   }
 
-  return errors.length === 0 ? { ok: true, value: parsed } : { ok: false, errors };
+  return errors.length === 0 ? Result.succeed(parsed) : Result.fail(errors);
 }
 
 /** office.lock's `packages:` section from a parsed document. */
-export function parsePackageLock(value: unknown): Parsed<PackageLock> {
+export function parsePackageLock(value: unknown): Result.Result<PackageLock, string[]> {
   return parseKeyed("packages", value, LockedPackage);
 }
 
@@ -81,6 +81,6 @@ export type LockedTool = typeof LockedTool.Type;
 export type ToolLock = Map<string, LockedTool>;
 
 /** office.lock's `tools:` section from a parsed document. */
-export function parseToolLock(value: unknown): Parsed<ToolLock> {
+export function parseToolLock(value: unknown): Result.Result<ToolLock, string[]> {
   return parseKeyed("tools", value, LockedTool, key => /^[A-Za-z0-9_.-]+:[^\s]+$/.test(key) ? undefined : "must be a backend-qualified tool, such as core:bun");
 }

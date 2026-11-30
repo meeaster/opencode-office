@@ -2,7 +2,7 @@
 import { createConnection } from "node:net";
 import { isAbsolute, join, resolve } from "node:path";
 
-import { Config, Console, Effect, FileSystem, Redacted, Schedule, Schema, Stream } from "effect";
+import { Config, Console, Effect, FileSystem, Redacted, Result, Schedule, Schema, Stream } from "effect";
 import * as Digest from "effect/crypto/Digest";
 import * as Base64 from "effect/encoding/Base64";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -17,7 +17,7 @@ import { runCommand } from "../tools/process.ts";
 import { claim } from "../machine/record.ts";
 import { officeTool, requireOfficeTool } from "../tools/host-tools.ts";
 import { type Office, OfficeError, readEnvFile } from "../../office.ts";
-import { decode, openDecodeOptions, type Parsed } from "../../parse.ts";
+import { decode, openDecodeOptions } from "../../parse.ts";
 import { looseStruct, Version } from "../../schema.ts";
 import { requireHostIdentity, source, validateServerSecrets } from "../secrets/secrets.ts";
 import { shellQuote } from "../tools/sfw.ts";
@@ -110,7 +110,7 @@ const ServiceConfig = looseStruct({
 });
 
 function readServiceFile<S extends Schema.ConstraintDecoder<unknown>>(path: string, schema: S) {
-  const withheld: Parsed<S["Type"]> = { ok: false, errors: ["invalid OpenCode service JSON (contents withheld)"] };
+  const withheld: Result.Result<S["Type"], string[]> = Result.fail(["invalid OpenCode service JSON (contents withheld)"]);
 
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -143,17 +143,17 @@ const checkAddress = Effect.fnUntraced(function* (url: URL, listenHost?: "0.0.0.
   const path = join((yield* machineFolders).xdg.CONFIG, "opencode/service.json");
   const result = yield* readServiceFile(path, ServiceConfig);
 
-  if (!result.ok) return yield* new OfficeError({ message: `${path}: invalid OpenCode service configuration (contents withheld)` });
+  if (Result.isFailure(result)) return yield* new OfficeError({ message: `${path}: invalid OpenCode service configuration (contents withheld)` });
 
-  if (result.value.disabled) return yield* new OfficeError({ message: `${path}: OpenCode's background service is disabled; enable it before using managed mode` });
+  if (result.success.disabled) return yield* new OfficeError({ message: `${path}: OpenCode's background service is disabled; enable it before using managed mode` });
 
   const port = Number(url.port || 80);
 
-  if (result.value.port !== port || !matchesServiceHost(url, result.value.hostname, listenHost)) {
+  if (result.success.port !== port || !matchesServiceHost(url, result.success.hostname, listenHost)) {
     return yield* new OfficeError({ message: `OpenCode's service address in ${path} does not match ${url.origin}; correct the address before starting the office (changing service settings can stop the server)` });
   }
 
-  if (Object.keys(result.value.env).length > 0) {
+  if (Object.keys(result.success.env).length > 0) {
     return yield* new OfficeError({ message: `${path}: OpenCode's saved service environment takes precedence over the unit; remove it before using managed mode` });
   }
 });
@@ -307,7 +307,7 @@ const serverInfo = Effect.fnUntraced(function* (office: Office) {
 
       const info = decode(ServerInfo, body, openDecodeOptions);
 
-      return info.ok ? info.value : undefined;
+      return Result.isSuccess(info) ? info.success : undefined;
     }),
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
     Effect.timeout(1500),
@@ -323,10 +323,10 @@ const registeredHere = Effect.fnUntraced(function* (office: Office, pid: number)
   const file = join((yield* machineFolders).xdg.STATE, "opencode/service.json");
   const result = yield* readServiceFile(file, Registration);
 
-  if (!result.ok || result.value.pid !== pid) return false;
+  if (Result.isFailure(result) || result.success.pid !== pid) return false;
 
   const expected = serverAddress(office);
-  const registered = yield* Effect.try({ try: () => new URL(result.value.url), catch: () => undefined }).pipe(Effect.orElseSucceed(() => undefined));
+  const registered = yield* Effect.try({ try: () => new URL(result.success.url), catch: () => undefined }).pipe(Effect.orElseSucceed(() => undefined));
 
   return registered !== undefined && expected.protocol === registered.protocol && expected.port === registered.port && matchesServiceHost(expected, registered.hostname, office.opencode.managed?.listenHost);
 }, Effect.catchDefect(() => Effect.succeed(false)));

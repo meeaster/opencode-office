@@ -25,7 +25,7 @@ import { shellQuote } from "../tools/sfw.ts";
 import { projectionPath } from "../tools/applied.ts";
 import { fragmentOfficeRoot, systemApplyCommand, systemMarker, systemNotes, systemSection, systemState } from "./system.ts";
 import type { ProjectedPackage } from "./projection.ts";
-import { decode, type Parsed } from "../../parse.ts";
+import { decode } from "../../parse.ts";
 import { looseStruct } from "../../schema.ts";
 
 /** Where sync writes packages' fragments: in the tool's `.office/`, where mise loads nothing by itself. */
@@ -74,8 +74,8 @@ function parsedWithout(text: string, keys: ReadonlySet<string>) {
   if (Result.isFailure(parsed)) return undefined;
   const read = decode(ToolsDocument, parsed.success);
 
-  if (!read.ok) return undefined;
-  const { tools, ...rest } = read.value;
+  if (Result.isFailure(read)) return undefined;
+  const { tools, ...rest } = read.success;
   const kept = Object.entries(tools ?? {}).filter(([key]) => !keys.has(key));
 
   return kept.length ? { ...rest, tools: Object.fromEntries(kept) } : rest;
@@ -159,7 +159,7 @@ function fragmentPackage(text: string): string | undefined {
   return marker.exec(text)?.[1];
 }
 
-const platformFailure = (error: PlatformError.PlatformError) => Effect.fail(new OfficeError(error.message));
+const platformFailure = (error: PlatformError.PlatformError) => Effect.fail(new OfficeError({ message: error.message }));
 
 const exists = (path: string) => FileSystem.FileSystem.pipe(Effect.flatMap(fs => fs.exists(path)), Effect.orElseSucceed(() => false));
 
@@ -237,7 +237,7 @@ function hostSection(office: Office, item: ProjectedPackage): string | undefined
 const fragmentSection = Effect.fnUntraced(function* (office: Office, item: ProjectedPackage) {
   const system = yield* systemSection(office, item);
 
-  if (!system.ok) return system;
+  if (Result.isFailure(system)) return Result.fail(system.failure);
 
   const tasks = item.claims.tasks.map(task => {
     const path = relative(office.dir, join(packageDeliveryDir(office.dir, item), task.script));
@@ -246,9 +246,9 @@ const fragmentSection = Effect.fnUntraced(function* (office: Office, item: Proje
     return [`[tasks.${JSON.stringify(`${item.entry.name}:${task.name}`)}]`, `description = ${JSON.stringify(task.description)}`, `env = { OFFICE_ROOT = ${JSON.stringify(officeRoot)} }`, `run = ${JSON.stringify(`${appliedFirst(office)}${runner} "$OFFICE_ROOT/${path}"`)}`, ""].join("\n");
   });
 
-  const parts = [hostSection(office, item), ...tasks, system.value].filter((part) => part !== undefined);
+  const parts = [hostSection(office, item), ...tasks, system.success].filter((part) => part !== undefined);
 
-  return { ok: true as const, value: parts.length === 0 ? undefined : parts.join("\n") } satisfies Parsed<string | undefined>;
+  return Result.succeed(parts.length === 0 ? undefined : parts.join("\n"));
 });
 
 /** The fragment's text for a package's setup. */
@@ -305,7 +305,7 @@ const sectionChanges = Effect.fnUntraced(function* (office: Office, item: Projec
   const system = item.system;
   const state = yield* systemState(office, item);
   const part = yield* systemSection(office, item);
-  const wanted = part.ok ? part.value : undefined;
+  const wanted = Result.isSuccess(part) ? part.success : undefined;
 
   if (system === undefined || state === undefined) return lines;
 
@@ -337,13 +337,13 @@ const syncFragments = Effect.fnUntraced(function* (office: Office, installed: Pr
       continue;
     }
 
-    if (!composed.ok) {
-      changes.push(failure(`FAILED package ${name}: ${composed.errors.join("; ")}; ${where} is left as it was`));
+    if (Result.isFailure(composed)) {
+      changes.push(failure(`FAILED package ${name}: ${composed.failure.join("; ")}; ${where} is left as it was`));
 
       continue;
     }
 
-    const section = composed.value;
+    const section = composed.success;
 
     if (section === undefined) {
       if (current === undefined) continue;
@@ -429,9 +429,9 @@ const setupNotes = Effect.fnUntraced(function* (office: Office, item: ProjectedP
 /** What `office check` says of a package's fragment and its host install. */
 export const fragmentNotes = Effect.fn("mise.fragmentNotes")(function* (office: Office, item: ProjectedPackage) {
   const composed = yield* fragmentSection(office, item);
-  const parts = [yield* setupNotes(office, item, composed.ok ? composed.value : undefined), yield* hostNotes(item), yield* systemNotes(office, item)];
+  const parts = [yield* setupNotes(office, item, Result.isSuccess(composed) ? composed.success : undefined), yield* hostNotes(item), yield* systemNotes(office, item)];
 
-  return { ok: parts.every((part) => part.ok) && composed.ok, notes: [...parts.flatMap((part) => part.notes), ...(composed.ok ? [] : composed.errors)] } satisfies FragmentReport;
+  return { ok: parts.every((part) => part.ok) && Result.isSuccess(composed), notes: [...parts.flatMap((part) => part.notes), ...(Result.isSuccess(composed) ? [] : composed.failure)] } satisfies FragmentReport;
 }, Effect.catchTag("PlatformError", platformFailure));
 
 /** Fragments of packages office.yaml no longer lists, for `office check`. */

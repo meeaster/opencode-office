@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import { listSpawned, planSweep, sweepIsEmpty } from "../../features/compose/package-spawns.ts";
 import { appliedServices, appliedSpawns, parseCompose } from "../../features/compose/services.ts";
@@ -26,7 +26,7 @@ export const spawnChecks = Effect.fn("check.spawnChecks")(function* (office: Off
   for (const [name, label] of labels) {
     const read = parseCompose(applied.get(name) ?? "");
 
-    if (read.ok && Object.keys(read.value.services).some((service) => running.includes(service))) continue;
+    if (Result.isSuccess(read) && Object.keys(read.success.services).some((service) => running.includes(service))) continue;
 
     const { found, errors } = yield* listSpawned([label]);
     const sweep = planSweep([label], found);

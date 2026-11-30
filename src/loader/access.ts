@@ -98,33 +98,33 @@ export const declaredAccess = Effect.fn("access.declaredAccess")(function* (offi
 
       // A package.json that names an access declaration but doesn't read is no proof the package
       // needs no access: it stops setup. One without the field is sync's to report.
-      if (!json.ok) {
-        if (yield* namesAccess(dir)) problems.push(`package ${name}: its access declaration can't be read: ${json.errors.join("; ")}`);
+      if (Result.isFailure(json)) {
+        if (yield* namesAccess(dir)) problems.push(`package ${name}: its access declaration can't be read: ${json.failure.join("; ")}`);
         continue;
       }
 
-      if (json.value.access === undefined) continue;
-      requests.push({ owner: name, module: join(dir, json.value.access), settings: item.entry.settings ?? {} });
+      if (json.success.access === undefined) continue;
+      requests.push({ owner: name, module: join(dir, json.success.access), settings: item.entry.settings ?? {} });
     }
 
     if (requests.length === 0) return { sources: [], problems };
     yield* fs.writeFileString(join(temporary, "input"), JSON.stringify(requests));
     const status = yield* runEvaluator(["--package-access", temporary]);
 
-    if (status !== 0) return yield* new OfficeError(`the access evaluator exited ${status}`);
+    if (status !== 0) return yield* new OfficeError({ message: `the access evaluator exited ${status}` });
     const answers = decode(Schema.fromJsonString(Schema.Array(Answer)), yield* fs.readFileString(join(temporary, "output")), openDecodeOptions);
 
-    if (!answers.ok) return yield* new OfficeError(`the access evaluator's answer doesn't read: ${answers.errors.join("; ")}`);
+    if (Result.isFailure(answers)) return yield* new OfficeError({ message: `the access evaluator's answer doesn't read: ${answers.failure.join("; ")}` });
     const sources: DeclaredAccess[] = [];
 
-    for (const answer of answers.value) {
+    for (const answer of answers.success) {
       if ("error" in answer) problems.push(`package ${answer.owner}: its access declaration ${answer.error}`);
       else sources.push(...answer.sources.map(source => ({ owner: answer.owner, ...source })));
     }
 
     return { sources, problems };
   }));
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -135,9 +135,9 @@ const answerOf = ({ owner, module, settings }: Request) => Effect.gen(function* 
   if (!accessWithSdk(declared)) return yield* Effect.fail("must be the result of Package.access from @office/sdk");
   const sources = decode(Sources, yield* Effect.try({ try: () => declared(structuredClone(settings)), catch: messageOf }));
 
-  if (!sources.ok) return yield* Effect.fail(`must return a list of { name, url, access: "read" | "read-write" }: ${sources.errors.join("; ")}`);
+  if (Result.isFailure(sources)) return yield* Effect.fail(`must return a list of { name, url, access: "read" | "read-write" }: ${sources.failure.join("; ")}`);
 
-  return { owner, sources: sources.value };
+  return { owner, sources: sources.success };
 }).pipe(Effect.catch(error => Effect.succeed({ owner, error: `failed: ${error}` })));
 
 /** The evaluator: runs each declaration with its package's settings, writing what each returned or why it failed. */
@@ -145,11 +145,11 @@ export const evaluateAccess = Effect.fn("access.evaluateAccess")(function* (temp
   const fs = yield* FileSystem.FileSystem;
   const read = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Array(Request)))(yield* fs.readFileString(join(temporary, "input")));
 
-  if (Result.isFailure(read)) return yield* new OfficeError(`the access evaluator's input doesn't read: ${read.failure.message}`);
+  if (Result.isFailure(read)) return yield* new OfficeError({ message: `the access evaluator's input doesn't read: ${read.failure.message}` });
   yield* registerSdk;
   const answers: Answer[] = [];
 
   for (const request of read.success) answers.push(yield* answerOf(request));
 
   yield* fs.writeFileString(join(temporary, "output"), JSON.stringify(answers));
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

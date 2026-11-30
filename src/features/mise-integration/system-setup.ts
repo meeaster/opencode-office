@@ -25,7 +25,7 @@
 // setup's last act.
 import { basename, join } from "node:path";
 
-import { Config, Effect, FileSystem, Option, type PlatformError, Schema, Stream } from "effect";
+import { Config, Effect, FileSystem, Option, type PlatformError, Result, Schema, Stream } from "effect";
 import { ChildProcess, type ChildProcessSpawner } from "effect/process";
 
 import type { StaleServer } from "../opencode/host-server.ts";
@@ -71,7 +71,7 @@ const prepareWouldChange = 100;
 /** Variables that would point mise at other config than the scope's. */
 const foreignConfig = ["MISE_GLOBAL_CONFIG_FILE", "MISE_CONFIG_FILE", "MISE_ENV", "MISE_OVERRIDE_CONFIG_FILENAMES", "MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES"];
 
-const platformFailure = (error: PlatformError.PlatformError) => Effect.fail(new OfficeError(error.message));
+const platformFailure = (error: PlatformError.PlatformError) => Effect.fail(new OfficeError({ message: error.message }));
 
 const exists = (path: string) => FileSystem.FileSystem.pipe(Effect.flatMap(fs => fs.exists(path)), Effect.orElseSucceed(() => false));
 
@@ -170,11 +170,11 @@ const systemStatus = (office: Office, installed: GatheredPackage[], mise: string
 
     const plan = decode(Plan, document, openDecodeOptions);
 
-    if (!plan.ok) problems.push(`mise bootstrap plan printed no plan office reads: ${plan.errors.join("; ")}`);
+    if (Result.isFailure(plan)) problems.push(`mise bootstrap plan printed no plan office reads: ${plan.failure.join("; ")}`);
     else {
-      unchanged = plan.value.summary.unchanged;
+      unchanged = plan.success.summary.unchanged;
 
-      for (const resource of plan.value.resources) {
+      for (const resource of plan.success.resources) {
         // A hook runs on every apply, so mise lists it as `run`, which isn't a change.
         if (resource.action !== "noop" && resource.action !== "run") pending.push(`${resource.id.kind} ${resource.id.name}: ${resource.action}${resource.current ? ` (now ${resource.current})` : ""}`);
       }
@@ -213,7 +213,7 @@ export const systemStep = Effect.fn("mise.systemStep")(function* (office: Office
     return "skipped" satisfies SystemOutcome;
   }
 
-  if (status.kind === "failed") return yield* new OfficeError(`System setup: couldn't tell what is pending:\n${list(status.problems)}`);
+  if (status.kind === "failed") return yield* new OfficeError({ message: `System setup: couldn't tell what is pending:\n${list(status.problems)}` });
 
   if (status.kind === "ready") {
     yield* say(`nothing to do; the ${status.unchanged} packages and files this office declares are in place`, "System setup: ");
@@ -243,13 +243,13 @@ export const systemStep = Effect.fn("mise.systemStep")(function* (office: Office
     inScope(office, (env) => run([mise, "bootstrap", "--only", "packages,files", "--yes"], { env, cwd: "/", terminal: true })),
   );
 
-  if (applied.status !== 0) return yield* new OfficeError("System setup: mise bootstrap failed (above); fix it and rerun office setup");
+  if (applied.status !== 0) return yield* new OfficeError({ message: "System setup: mise bootstrap failed (above); fix it and rerun office setup" });
 
   const after = yield* systemStatus(office, installed, mise, run);
 
-  if (after.kind === "failed") return yield* new OfficeError(`System setup: applied, but couldn't check it:\n${list(after.problems)}`);
+  if (after.kind === "failed") return yield* new OfficeError({ message: `System setup: applied, but couldn't check it:\n${list(after.problems)}` });
 
-  if (after.kind === "pending") return yield* new OfficeError(`System setup: applied, but these are still pending:\n${list(after.pending)}`);
+  if (after.kind === "pending") return yield* new OfficeError({ message: `System setup: applied, but these are still pending:\n${list(after.pending)}` });
 
   yield* say("applied, and nothing is left to do", "System setup: ");
 

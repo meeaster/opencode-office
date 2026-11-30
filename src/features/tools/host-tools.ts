@@ -14,7 +14,7 @@
 // with every version.
 import { dirname, join } from "node:path";
 
-import { Effect, FileSystem, Schema } from "effect";
+import { Effect, FileSystem, Result, Schema } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
 
 import { type Office, OfficeError } from "../../office.ts";
@@ -117,9 +117,9 @@ const newestMiseInstall = Effect.fnUntraced(function* (mise: string, command: Of
   const text = yield* runMise(mise, ["ls", "--installed", "--json", packageTool[command]]);
   const versions = text === undefined ? undefined : yield* Effect.try(() => decode(Installs, JSON.parse(text), openDecodeOptions)).pipe(Effect.orElseSucceed(() => undefined));
 
-  if (versions === undefined || !versions.ok) return undefined;
+  if (versions === undefined || Result.isFailure(versions)) return undefined;
 
-  const newest = versions.value.filter((entry) => entry.installed !== false && /^\d+\.\d+\.\d+$/.test(entry.version)).map((entry) => entry.version).sort(compareVersions).at(-1);
+  const newest = versions.success.filter((entry) => entry.installed !== false && /^\d+\.\d+\.\d+$/.test(entry.version)).map((entry) => entry.version).sort(compareVersions).at(-1);
 
   return newest === undefined ? undefined : yield* miseCopy(mise, command, newest);
 });

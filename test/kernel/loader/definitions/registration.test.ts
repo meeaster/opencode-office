@@ -6,9 +6,9 @@ import { parseEntries, problemLines } from "../../../../src/gather.ts";
 import { installedPackages } from "../../../../src/loader/definitions/inventory.ts";
 import { registerPackages } from "../../../../src/loader/definitions/registration.ts";
 import { requiredPackages } from "../../../../src/loader/sources/selection.ts";
-import { loadOffice } from "../../../../src/office.ts";
 import { definitionText } from "../../../support/test-package.ts";
 import { run } from "../../../support/effect.ts";
+import { readOffice } from "../../../support/office.ts";
 
 let dir: string;
 
@@ -34,7 +34,7 @@ function pkg(name: string, body: string, integrations: Record<string, string> = 
 
 async function register(...names: string[]) {
   write("office.yaml", `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n${names.map(name => `  - name: ${name}\n`).join("")}`);
-  const office = loadOffice(dir);
+  const office = await readOffice(dir);
   const inventory = await run(installedPackages(office, new Set(requiredPackages)));
   const failures: { name: string; cause: unknown }[] = [];
   const setUp = await run(registerPackages(office, inventory, (name, cause) => failures.push({ name, cause })));

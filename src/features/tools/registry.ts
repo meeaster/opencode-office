@@ -2,7 +2,7 @@
 // first backend the registry lists for it, the one mise prefers; a backend-qualified name stands
 // for itself. Read offline from the operation's one mise (src/features/tools/host.ts), without any
 // config file, whose aliases and settings would make the answer depend on the machine.
-import { Effect, FileSystem, Schema } from "effect";
+import { Effect, FileSystem, Result, Schema } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 
 import { managedMisePath, miseExecutable } from "./mise-bootstrap.ts";
@@ -21,14 +21,14 @@ const Registry = Schema.Array(Schema.Struct({ short: Schema.String, backends: Sc
 export function parseRegistry(json: string): ToolRegistry {
   const read = decode(Registry, JSON.parse(json), openDecodeOptions);
 
-  if (!read.ok) throw new Error(`mise registry --json: ${read.errors.join("; ")}`);
+  if (Result.isFailure(read)) throw new Error(`mise registry --json: ${read.failure.join("; ")}`);
   const registry = new Map<string, string>();
 
-  for (const { short, backends } of read.value) {
+  for (const { short, backends } of read.success) {
     if (backends[0] !== undefined) registry.set(short, backends[0]);
   }
 
-  for (const { aliases = [], backends } of read.value) {
+  for (const { aliases = [], backends } of read.success) {
     for (const alias of aliases) {
       if (backends[0] !== undefined && !registry.has(alias)) registry.set(alias, backends[0]);
     }
