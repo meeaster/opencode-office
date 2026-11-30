@@ -3,12 +3,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { Report } from "../../../../src/commands/check/context.ts";
 import { effectCheck, versionChecks } from "../../../../src/commands/check/repository.ts";
 import { type Office } from "../../../../src/office.ts";
 import { effectVersion } from "../../../../src/tool.ts";
 import { defaultPins, writeLock } from "../../../../src/versions.ts";
 import { writeApplied } from "../../../../src/features/tools/runtime-pins.ts";
+import { collectReports } from "../../../support/check-report.ts";
 import { run } from "../../../support/effect.ts";
 import { readOffice } from "../../../support/office.ts";
 
@@ -23,9 +23,9 @@ afterEach(() => {
 });
 
 async function versionReports(office: Office) {
-  const reports: Parameters<Report>[] = [];
+  const { report, reports } = collectReports();
 
-  await run(versionChecks(office, (...result) => { reports.push(result); }));
+  await run(versionChecks(office, report));
 
   return reports;
 }
@@ -68,9 +68,9 @@ async function effectReports(files: Record<string, string>, packages = "") {
     writeFileSync(join(dir, path), text);
   }
 
-  const reports: Parameters<Report>[] = [];
+  const { report, reports } = collectReports();
 
-  await run(effectCheck(await readOffice(dir), (...result) => { reports.push(result); }));
+  await run(effectCheck(await readOffice(dir), report));
 
   return reports;
 }

@@ -10,6 +10,7 @@ import type { AddContext, Entries } from "@office/sdk";
 import type { Office } from "../../../src/office.ts";
 import { parseEntries, problemLines, readEntries, type SetUp } from "../../../src/gather.ts";
 import { registryProblem, registryProviders } from "../../../test/support/registries.fixture.ts";
+import { collectReports } from "../../../test/support/check-report.ts";
 import { unitDir } from "../../../test/support/machine-folders.ts";
 import { fakeUserSystemd } from "../../../test/support/user-systemd.ts";
 import { failureOf as cliFailureOf, run as cliRun } from "../../../test/support/effect.ts";
@@ -243,10 +244,10 @@ test("launch inputs alone restart a rendered launcher unit, and a unit that does
     expect(result).toEqual({ lines: [], pending: [], failed: [`${name} is active as PID 103 but not ready; its change stays pending; see journalctl --user -u ${name}`] });
     expect(fake.units.get(name)?.active).toBe("active");
     expect((await run(readReceipts(office))).get(name)).toEqual({ owner: "bridge", sha256: createHash("sha256").update(bytes).digest("hex") });
-    const reports: [boolean | "warn", string, string][] = [];
+    const { report, reports } = collectReports();
     const unverified = (pid: number) => `it runs as PID ${pid}, a process office didn't start and verify; office up --upgrade restarts and verifies it`;
 
-    await run(unitStatus(office, declared, (...line) => void reports.push(line)));
+    await run(unitStatus(office, declared, report));
     expect(reports).toEqual([["warn", name, unverified(103)]]);
 
     // The unverified process is pending on a plain up, and a retry with the same inputs isn't healthy either.
@@ -261,7 +262,7 @@ test("launch inputs alone restart a rendered launcher unit, and a unit that does
     fake.reset();
     expect((await run(reconcileUnits(office, declared, { upgrade: false, patience: quick }))).pending).toEqual([`${name}: ${unverified(104)}`]);
     reports.splice(0);
-    await run(unitStatus(office, declared, (...line) => void reports.push(line)));
+    await run(unitStatus(office, declared, report));
     expect(reports).toEqual([["warn", name, unverified(104)]]);
     expect(fake.calls).toEqual([]);
     expect((await run(reconcileUnits(office, declared, { upgrade: true, patience: quick }))).lines).toEqual([`${name}: restarted, ready as PID 105`]);
@@ -295,11 +296,11 @@ test("check takes up's look: the recorded fragment, no pending reload, and the s
     };
 
     const declared = inputs(root, { bridge: [{ id: "bridge", file: "units/bridge.service", ready }] });
-    const reports: [boolean | "warn", string, string][] = [];
+    const { report, reports } = collectReports();
 
     const look = async () => {
       reports.splice(0);
-      await run(unitStatus(office, declared, (...line) => void reports.push(line)));
+      await run(unitStatus(office, declared, report));
 
       return reports;
     };

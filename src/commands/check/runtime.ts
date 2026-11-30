@@ -24,13 +24,13 @@ export const runtime = Effect.fn("check.runtime")(function* (office: Office, rep
   const declared = office.git?.credentials === "gh" ? yield* accessChecks(office, report) : [];
 
   if (!running.includes("executor")) {
-    report(true, "containers", `not running (start them with office up)`);
+    yield* report(true, "containers", `not running (start them with office up)`);
     yield* gitChecks(office, report, run.references, declared);
 
     return undefined;
   }
 
-  report(true, "containers", `running: ${running.join(", ")} (OpenCode on the host at ${office.opencode.url})`);
+  yield* report(true, "containers", `running: ${running.join(", ")} (OpenCode on the host at ${office.opencode.url})`);
   yield* gitChecks(office, report, run.references, declared);
   yield* runningImages(office, report);
 
@@ -41,7 +41,7 @@ export const runtime = Effect.fn("check.runtime")(function* (office: Office, rep
     (status) => status === 200,
   ).pipe(Effect.catch(error => Effect.succeed(String(error))));
 
-  report(health === 200, "Executor", health === 200 ? "ready" : `not ready (${health})`);
+  yield* report(health === 200, "Executor", health === 200 ? "ready" : `not ready (${health})`);
 
   if (health === 200) yield* executorKey(office, report);
 
@@ -69,7 +69,7 @@ const runningImages = Effect.fnUntraced(function* (office: Office, report: Repor
 
   const expected = new Map([["executor", executorImage(pins.executor)]]);
   const behind = [...expected].filter(([service, image]) => images.has(service) && images.get(service) !== image);
-  report(
+  yield* report(
     behind.length === 0,
     "running versions",
     behind.length === 0 ? `the containers run the applied versions (${toolsFor(office).map((tool) => `${tool} ${pins[tool].version}`).join(", ")})` : `${behind.map(([service, image]) => (images.get(service)?.startsWith("sha256:") ? `${service} runs an older build of ${image}` : `${service} runs ${images.get(service)}, not ${image}`)).join("; ")}; run office up`,
@@ -78,7 +78,7 @@ const runningImages = Effect.fnUntraced(function* (office: Office, report: Repor
 
 /** Whether Executor accepts the office's key, which OpenCode and the office's services use. */
 const executorKey = Effect.fnUntraced(function* (office: Office, report: Report) {
-  yield* anyFailure(keyOrganization(office)).pipe(Effect.match({
+  yield* anyFailure(keyOrganization(office)).pipe(Effect.matchEffect({
     onSuccess: (organization) => report(organization !== undefined, "Executor key", organization === undefined ? `Executor accepts no key in ${executorEnvFile(office)}; office setup creates one` : `works, saved in ${executorEnvFile(office)}`),
     onFailure: (error) => report(false, "Executor key", messageOf(error)),
   }));
@@ -86,7 +86,7 @@ const executorKey = Effect.fnUntraced(function* (office: Office, report: Report)
 
 /** Reports the OpenCode server's version. */
 const opencodeVersion = Effect.fnUntraced(function* (report: Report, auth: Record<string, string>, url: string) {
-  yield* getJson(`${url}/api/info`, Info, auth).pipe(Effect.match({
+  yield* getJson(`${url}/api/info`, Info, auth).pipe(Effect.matchEffect({
     onSuccess: (info) => report(true, "OpenCode version", `the host's server runs ${info.version} (not pinned by office)`),
     onFailure: (error) => report(false, "OpenCode version", messageOf(error)),
   }));

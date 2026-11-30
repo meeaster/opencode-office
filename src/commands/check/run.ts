@@ -1,4 +1,4 @@
-import { Console, Effect } from "effect";
+import { Console, Effect, Ref } from "effect";
 import { Command } from "effect/cli";
 
 import { machineReport } from "../../features/machine/owned-files.ts";
@@ -10,7 +10,7 @@ import { type Gathered, gatherPackages } from "../../gather.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { onTerminal, type Reporter, type Stage } from "../../report/index.ts";
 import { commandOffice, exitStatus, inReader, OfficeFlag, VerboseFlag, withReporter } from "../invocation.ts";
-import { anyFailure, context, messageOf, type Report } from "./context.ts";
+import { anyFailure, checkLine, context, messageOf, type Report } from "./context.ts";
 import { firewallChecks, officeToolChecks, shellCheck, toolsNotes } from "./host.ts";
 import { drift, packageChecks, panelChecks, withdrawnClones } from "./packages.ts";
 import { effectCheck, outsideSection, versionChecks } from "./repository.ts";
@@ -23,37 +23,31 @@ import { spawnChecks } from "./services.ts";
  * Succeeds with whether every check passed.
  */
 export const check = Effect.fn("check.check")(function* (office: Office, stage?: Stage, verbose = false, gathered?: Gathered) {
-  let passed = 0;
-  let warnings = 0;
-  let failed = 0;
-  // The checks call `report` synchronously, so the stage gets its lines at the next step or the end.
-  const queued: { kind: "warn" | "error" | "note"; text: string }[] = [];
-  const flush = Effect.suspend(() => stage === undefined ? Effect.void : Effect.forEach(queued.splice(0), ({ kind, text }) => stage[kind](text), { discard: true }));
+  const counts = yield* Ref.make({ passed: 0, warnings: 0, failed: 0 });
+  // The stage gets the checks' lines when the check moves to its next step, and at the end.
+  const queued = yield* Ref.make<readonly { kind: "warn" | "error" | "note"; text: string }[]>([]);
+  const flush = stage === undefined ? Effect.void : Effect.flatMap(Ref.getAndSet(queued, []), lines => Effect.forEach(lines, ({ kind, text }) => stage[kind](text), { discard: true }));
   const detail = (text: string) => Effect.andThen(flush, stage?.detail(text) ?? Effect.void);
+  // Every line goes to the console as it comes without a stage, `plain` where it reads differently there; a stage shows notes only when verbose.
+  const show = (kind: "warn" | "error" | "note", text: string, plain = text) =>
+    stage === undefined ? Console.log(plain) : kind === "note" && !verbose ? Effect.void : Ref.update(queued, lines => [...lines, { kind, text }]);
 
-  const report: Report = (ok, name, detail) => {
-    const line = `${ok === "warn" ? "WARN" : ok ? "ok  " : "FAIL"} ${name}: ${detail}`;
+  const report: Report = (ok, name, detail) => Effect.andThen(
+    Ref.update(counts, (count) => {
+      const tally = ok === "warn" ? "warnings" : ok ? "passed" : "failed";
 
-    if (ok === "warn") warnings++;
-    else if (ok) passed++;
-    else failed++;
-
-    if (!stage) console.log(line);
-    else if (ok === "warn") queued.push({ kind: "warn", text: line });
-    else if (!ok) queued.push({ kind: "error", text: line });
-    else if (verbose) queued.push({ kind: "note", text: line });
-  };
+      return { ...count, [tally]: count[tally] + 1 };
+    }),
+    show(ok === "warn" ? "warn" : ok ? "note" : "error", checkLine(ok, name, detail)),
+  );
 
   yield* detail("office folders and packages");
   const run = yield* context(office, gathered ?? (yield* gatherPackages(office, { machine: true })));
   const problems = yield* drift(office, run);
 
-  report(problems.length === 0, "office.yaml and folders", problems.length === 0 ? "in sync" : `${problems.length} problems`);
+  yield* report(problems.length === 0, "office.yaml and folders", problems.length === 0 ? "in sync" : `${problems.length} problems`);
 
-  for (const problem of problems) {
-    if (stage) yield* Effect.andThen(flush, stage.error(problem));
-    else yield* Console.log(`     - ${problem}`);
-  }
+  for (const problem of problems) yield* show("error", problem, `     - ${problem}`);
 
   yield* packageChecks(office, report, run);
   yield* withdrawnClones(office, report);
@@ -62,11 +56,11 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
   yield* detail("host tools and machine settings");
   yield* officeToolChecks(office, report);
 
-  for (const note of yield* toolsNotes(office)) report("warn", "tools", note);
+  for (const note of yield* toolsNotes(office)) yield* report("warn", "tools", note);
 
   yield* firewallChecks(office, report);
 
-  for (const line of yield* machineReport(office, yield* machineReconciliation, run.claims)) report(line.ok, line.name, line.detail);
+  for (const line of yield* machineReport(office, yield* machineReconciliation, run.claims)) yield* report(line.ok, line.name, line.detail);
 
   if (office.opencode.managed !== undefined) {
     yield* anyFailure(Effect.gen(function* () {
@@ -76,7 +70,7 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
       const matches = yield* matchesServerUnit(office, plan);
 
       return yield* serverReport(office, plan, matches);
-    })).pipe(Effect.match({
+    })).pipe(Effect.matchEffect({
       onSuccess: (status) => report(status.ok, "managed OpenCode", status.detail),
       onFailure: (error) => report(false, "managed OpenCode", messageOf(error)),
     }));
@@ -93,12 +87,10 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
   const root = yield* runtime(office, report, run, stage);
 
   yield* detail("outside skills and plugins");
-  yield* outsideSection(office, report, root, line => {
-    if (!stage) console.log(line);
-    else if (verbose) queued.push({ kind: "note", text: line });
-  }, run);
+  yield* outsideSection(office, report, root, line => show("note", line), run);
   yield* flush;
 
+  const { passed, warnings, failed } = yield* Ref.get(counts);
   const summary = `${passed} passed, ${warnings} warnings, ${failed} failed`;
 
   if (failed) yield* stage?.fail(summary) ?? Effect.void;
