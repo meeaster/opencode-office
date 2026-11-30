@@ -10,7 +10,7 @@ import { definitionText, writePackage } from "../support/test-package.ts";
 const { root, exe, write, read, fixture } = definitionFixture({ second: false });
 
 test("a package command gets the words after its name as typed: paths with spaces, flags the CLI's commands use, the longest name winning", () => {
-  const { dir, cli, run, select } = fixture("args");
+  const { dir, env, cli, run, select } = fixture("args");
   const echo = (name: string) => `run: ({args}) => Effect.sync(() => console.log(${JSON.stringify(name)}, JSON.stringify(args)))`;
   writePackage(join(dir, "packages/notes/office.ts"), definitionText(`{commands:{"notes":{summary:"Notes",${echo("notes")}},"notes show":{summary:"Show a note",usage:"<path>",aliases:["notes cat"],${echo("show")}}}}`));
   select("  - name: notes\n");
@@ -25,8 +25,19 @@ test("a package command gets the words after its name as typed: paths with space
   // From outside the office, with --office after the words.
   expect(run(exe, 0, "notes", "show", "x", "--office", dir)).toBe('show ["x"]\n');
   expect(cli(0, "--help")).toContain("  notes show <path> | notes cat <path>    Show a note");
-  // Words that look like the CLI's flags are the package's after its command's name.
-  expect(cli(0, "notes", "show", "-h", "--help", "--version", "--verbose")).toBe('show ["-h","--help","--version","--verbose"]\n');
+  // Words that look like the CLI's flags are the package's after its command's name, but help.
+  expect(cli(0, "notes", "show", "--version", "--verbose")).toBe('show ["--version","--verbose"]\n');
+
+  // --help or -h before -- is help, on standard output, and runs no handler.
+  for (const args of [["notes", "show", "--help"], ["notes", "cat", "a b.md", "-h", "--verbose"]]) {
+    const result = Bun.spawnSync([exe, "--office", dir, ...args], { cwd: root, env });
+
+    expect({ status: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() }).toEqual({
+      status: 0, stdout: `usage: office ${args.slice(0, 2).join(" ")} <path>\n\nShow a note\n`, stderr: "",
+    });
+  }
+
+  expect(cli(0, "notes", "--help")).toBe("usage: office notes\n\nNotes\n\nCommands:\n  notes show <path> | notes cat <path>\n                                  Show a note\n");
 
   // After --, every word is the package's, --office and --help too, and --office before it still picks the office.
   expect(run(exe, 0, "--office", dir, "notes", "show", "--", "--office", "/elsewhere", "--help")).toBe('show ["--","--office","/elsewhere","--help"]\n');

@@ -28,7 +28,7 @@ import { atomicWrite } from "../lib/atomic-write.ts";
 import type { Stage } from "../report/index.ts";
 import type { LockedTool } from "../lock-schema.ts";
 import { type PinnedTool, pinnedTools } from "../schema.ts";
-import { compareVersions as compareSemver, editLock, lockFile, lockSections, readLockText } from "../versions.ts";
+import { compareVersions, editLock, lockFile, lockSections, readLockText } from "../versions.ts";
 import { wantedPins } from "../features/tools/runtime-pins.ts";
 import { type GatheredPackage, gatherPackages, problemLines } from "../gather.ts";
 import { admitTools, heldKeys } from "../features/tools/admission.ts";
@@ -57,8 +57,8 @@ function committer(office: Office) {
 /** A pin the job moved. */
 type Move = { tool: string; from: string; to: string };
 
-/** Compares dotted versions part by part, numerically where both parts are numbers. */
-function compareVersions(left: string, right: string): number {
+// mise's versions, unlike release tags, carry ordered build numbers (java's temurin-17.0.10+7), so `+` and `-` split parts here.
+function compareMiseVersions(left: string, right: string): number {
   const a = left.replace(/^v/, "").split(/[.+-]/);
   const b = right.replace(/^v/, "").split(/[.+-]/);
 
@@ -131,7 +131,7 @@ const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, s
       latest = resolved.success;
     }
 
-    if (!latest || (row && row.requested !== pin.version) || compareVersions(latest, pin.version) <= 0) continue;
+    if (!latest || (row && row.requested !== pin.version) || compareMiseVersions(latest, pin.version) <= 0) continue;
 
     // An installed exact request resolves to itself. For an uninstalled candidate, ask
     // mise to distinguish an exact pin from a range rather than guessing its syntax.
@@ -271,7 +271,7 @@ export const upgradeVersions = Effect.fnUntraced(function* (office: Office, stag
   yield* Effect.forEach(pinnedTools, (tool) => Effect.gen(function* () {
     const { chosen } = yield* newestRelease(tool, ageFor(office, tool), cache).pipe(Effect.mapError(failureText));
 
-    if (chosen && compareSemver(chosen.version, next[tool].version) > 0) {
+    if (chosen && compareVersions(chosen.version, next[tool].version) > 0) {
       next[tool] = yield* pinFor(tool, chosen.version, chosen.release).pipe(Effect.mapError(failureText));
     }
   }).pipe(Effect.catch((error) => Effect.sync(() => {

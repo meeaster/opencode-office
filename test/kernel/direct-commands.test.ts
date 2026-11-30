@@ -112,6 +112,29 @@ test("the longest declared name or alias starting the words runs, with the rest 
   expect(await run(commandHelp({ dir }))).toEqual(["  notes    Notes", "  notes show <path> | notes cat <path>    Show a note"]);
 });
 
+test("--help or -h before -- and a group's words alone print help from the declarations, and run no handler", async () => {
+  const ran = `run: ({args}) => Effect.sync(() => console.log("ran", JSON.stringify(args)))`;
+
+  office({
+    vault: { body: `{commands:{"vault set":{summary:"Store a value",usage:"<name>",${ran}},"vault list":{summary:"List values",aliases:["vault ls"],${ran}},"vault key rotate":{summary:"Rotate the key",${ran}}}}` },
+  });
+
+  const group = "usage: office vault <command>\n\nCommands:\n  vault set <name>       Store a value\n  vault list | vault ls  List values\n  vault key rotate       Rotate the key";
+
+  expect(await printed(["vault", "--help"])).toEqual([group]);
+  expect(await printed(["vault", "-h"])).toEqual([group]);
+  expect(await printed(["vault"])).toEqual([group]);
+  expect(await printed(["vault", "key"])).toEqual(["usage: office vault key <command>\n\nCommands:\n  vault key rotate  Rotate the key"]);
+  expect(await printed(["vault", "set", "x", "--help"])).toEqual(["usage: office vault set <name>\n\nStore a value"]);
+  expect(await printed(["vault", "ls", "-h"])).toEqual(["usage: office vault ls\n\nList values"]);
+  // Help for the longest start of the words that names something; words under no name are unknown.
+  expect(await printed(["vault", "bogus", "--help"])).toEqual([group]);
+  expect(await run(dispatchCommand({ dir }, ["vault", "bogus"]))).toEqual({ found: false, failures: [] });
+  expect(await run(dispatchCommand({ dir }, ["other", "--help"]))).toEqual({ found: false, failures: [] });
+  // After --, --help is the command's.
+  expect(await printed(["vault", "set", "--", "--help"])).toEqual(['ran ["--","--help"]']);
+});
+
 test("two packages may declare a name and a longer one starting with it; two declaring one folder committed fails the gathering naming both", async () => {
   office({
     short: { body: '{commands:{"notes":{summary:"Notes",run: ({args}) => Effect.sync(() => console.log("short", args.join(",")))}},committed:[".office/notes/"]}' },

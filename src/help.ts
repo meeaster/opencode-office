@@ -3,6 +3,8 @@
 import { Console, Context, Match, Option } from "effect";
 import { CliError, type CliOutput, type Command, Completions, type HelpDoc } from "effect/cli";
 
+import { table, width, wrap } from "./help-layout.ts";
+
 /** The flags every command has, which only the root's help lists. */
 const builtIn = new Set(["help", "version", "completions"]);
 
@@ -20,38 +22,6 @@ function asTaken(flags: readonly HelpDoc.FlagDoc[], use: "optional" | "required"
     if (flag.name !== "office" || use === "optional") return [flag];
 
     return use === "unused" ? [] : [{ ...flag, required: true, description: Option.some("the office's folder") }];
-  });
-}
-
-function width(): number {
-  return Math.min(100, process.stdout.isTTY ? process.stdout.columns || 100 : 100);
-}
-
-/** `text` in lines of at most `columns`, broken between words. */
-function wrap(text: string, columns: number): string[] {
-  const lines: string[] = [];
-  let line = "";
-
-  for (const word of text.split(/\s+/).filter(Boolean)) {
-    if (line !== "" && line.length + 1 + word.length > columns) {
-      lines.push(line);
-      line = word;
-    } else line = line === "" ? word : `${line} ${word}`;
-  }
-
-  return [...lines, line];
-}
-
-/** Two columns: each name, then its description wrapped beside it, or under it when the name is long. */
-function table(rows: readonly { name: string; text: string }[], columns: number): string[] {
-  const left = Math.min(32, Math.max(...rows.map(row => row.name.length)) + 2);
-
-  return rows.flatMap(({ name, text }) => {
-    const lines = wrap(text, Math.max(30, columns - left - 2));
-
-    if (name.length + 2 > left) return [`  ${name}`, ...lines.map(line => `  ${" ".repeat(left)}${line}`)];
-
-    return lines.map((line, index) => `  ${(index === 0 ? name : "").padEnd(left)}${line}`);
   });
 }
 

@@ -1,6 +1,6 @@
 // The opt-in local OpenCode background service. OpenCode still owns service.json and its password.
 import { createConnection } from "node:net";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 
 import { Console, Effect, FileSystem, Redacted, Result, Schedule, Schema } from "effect";
 import * as Digest from "effect/crypto/Digest";
@@ -25,10 +25,14 @@ import { fromPackage } from "../../office-error.ts";
 import { compareVersions } from "../../versions.ts";
 import { say } from "../../report/index.ts";
 import { exists, officeFailure, typeAt } from "./files.ts";
+import { pluginFolder } from "./ownership.ts";
+import { packageLinks } from "../../bound-paths.ts";
 
 const legacyUnit = "opencode-serve.service";
 const isServerVariable = Schema.is(ServerVariable);
 const revisionVariable = "OFFICE_SERVER_REVISION";
+const sdkVariable = "OFFICE_SERVER_SDK";
+const sdkReason = "the server loaded the office SDK before it changed, and local plugins use it";
 
 export function serverUnit(office: Office): string {
   return `office-${office.name}-opencode.service`;
@@ -140,7 +144,36 @@ const checkAddress = Effect.fnUntraced(function* (url: URL, listenHost?: "0.0.0.
   }
 });
 
-export type ServerPlan = { unit: string; path: string; program: string; text: string; revision: string; hasSecrets: boolean };
+/** `sdk`: the digest of the office's SDK copy, when a local package's linked plugin imports it at runtime. */
+export type ServerPlan = { unit: string; path: string; program: string; text: string; revision: string; hasSecrets: boolean; sdk?: string };
+
+/**
+ * The digest of the SDK copy under `.office/node_modules/@office/sdk` when a plugin in
+ * `.opencode/plugins/` is a link into `packages/`: OpenCode reloads a linked plugin's own files,
+ * but keeps the SDK module it imported through node_modules until it restarts. Undefined otherwise.
+ */
+const linkedSdk = Effect.fnUntraced(function* (office: Office) {
+  const fs = yield* FileSystem.FileSystem;
+  const plugins = join(office.dir, pluginFolder);
+  const local = join(office.dir, "packages") + sep;
+  const names = (yield* typeAt(plugins)) === "Directory" ? yield* fs.readDirectory(plugins) : [];
+  let linked = false;
+
+  for (const name of names) {
+    if ((yield* typeAt(join(plugins, name))) === "SymbolicLink" && resolve(plugins, yield* fs.readLink(join(plugins, name))).startsWith(local)) linked = true;
+  }
+
+  if (!linked) return undefined;
+  const sdk = join(packageLinks(join(office.dir, ".office")), "sdk");
+  const files = (yield* exists(sdk)) ? (yield* fs.readDirectory(sdk, { recursive: true })).toSorted() : [];
+  const parts: Uint8Array[] = [];
+
+  for (const file of files) {
+    if ((yield* typeAt(join(sdk, file))) === "File") parts.push(new TextEncoder().encode(`${file}\0`), yield* fs.readFile(join(sdk, file)), new Uint8Array(1));
+  }
+
+  return yield* Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, concatenated(parts))).pipe(Effect.provide(Digest.layerWebCrypto));
+});
 
 /** Validate startup inputs without printing command output, decrypted data or runtime credentials. */
 export const planServer = Effect.fn("opencode.planServer")(function* (office: Office) {
@@ -197,6 +230,9 @@ export const planServer = Effect.fn("opencode.planServer")(function* (office: Of
   ].join("\n");
 
   const variables = [...profileEnvironment(folders), `PATH=${servicePath}`];
+  const sdk = yield* linkedSdk(office);
+
+  if (sdk !== undefined) variables.push(`${sdkVariable}=${sdk}`);
 
   if (identity !== undefined) variables.push(`SOPS_AGE_KEY_FILE=${identity}`);
 
@@ -245,7 +281,7 @@ export const planServer = Effect.fn("opencode.planServer")(function* (office: Of
   const revision = yield* Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, concatenated(hashed))).pipe(Effect.provide(Digest.layerWebCrypto));
 
   return {
-    unit, path: serverUnitPath(folders, office), program, revision, hasSecrets: file !== undefined,
+    unit, path: serverUnitPath(folders, office), program, revision, hasSecrets: file !== undefined, sdk,
     text: text.replace("\nExecStart=", `\nEnvironment=${revisionVariable}=${revision}\nExecStart=`),
   } satisfies ServerPlan;
 }, officeFailure);
@@ -309,12 +345,22 @@ const registeredHere = Effect.fnUntraced(function* (office: Office, pid: number)
   return registered !== undefined && expected.protocol === registered.protocol && expected.port === registered.port && matchesServiceHost(expected, registered.hostname, office.opencode.managed?.listenHost);
 }, Effect.catchDefect(() => Effect.succeed(false)));
 
-const runningRevision = Effect.fnUntraced(function* (pid: number) {
+const runningVariable = Effect.fnUntraced(function* (pid: number, name: string) {
   const fs = yield* FileSystem.FileSystem;
-  const prefix = `${revisionVariable}=`;
+  const prefix = `${name}=`;
   const environ = yield* fs.readFileString(`/proc/${pid}/environ`).pipe(Effect.orElseSucceed(() => undefined));
 
   return environ?.split("\0").find((entry) => entry.startsWith(prefix))?.slice(prefix.length);
+});
+
+const runningRevision = (pid: number) => runningVariable(pid, revisionVariable);
+
+/** Whether the process `pid` started with another SDK copy than the plan's, which its linked plugins still use. */
+const sdkChanged = Effect.fnUntraced(function* (pid: number, plan: ServerPlan) {
+  if (plan.sdk === undefined) return false;
+  const running = yield* runningVariable(pid, sdkVariable);
+
+  return running !== undefined && running !== plan.sdk;
 });
 
 /** Whether something listens at the office's OpenCode address, or keeps the probe waiting. Effect's sockets don't tell a refusal from other failures. */
@@ -470,7 +516,9 @@ export const startServer = Effect.fn("opencode.startServer")(function* (office: 
     if (pid !== (yield* mainPid(unit))) return "other" as const;
 
     if ((yield* runningRevision(pid)) !== plan.revision) {
-      yield* say(`pending: ${unit} runs PID ${pid} under its previous settings${written === "held" ? " and unit definition" : ""}; office setup offers the restart (office up --upgrade also applies it)`, "office: ");
+      const why = (yield* sdkChanged(pid, plan)) ? ` (${sdkReason})` : "";
+
+      yield* say(`pending: ${unit} runs PID ${pid} under its previous settings${written === "held" ? " and unit definition" : ""}${why}; office setup offers the restart (office up --upgrade also applies it)`, "office: ");
     } else if (written === "held") {
       // The process runs the current revision, but the installed file is another one, which the next start would run.
       yield* say(`pending: ${unit} runs PID ${pid} with the current settings, but its installed unit definition differs; office up --upgrade installs it`, "office: ");
@@ -728,12 +776,13 @@ export const serverReport = Effect.fn("opencode.serverReport")(function* (office
   const pid = yield* serverPid(office);
   const outside = pid !== undefined && pid !== own;
   const pending = matches === "pending" || (own !== 0 && (yield* runningRevision(own)) !== plan.revision);
+  const why = own !== 0 && (yield* sdkChanged(own, plan)) ? ` (${sdkReason})` : "";
 
   const detail = [
     unit, !matching ? "unit missing or different" : matches === "pending" ? "unit definition pending" : "unit matches", enabled ? "enabled" : "not enabled",
     active ? "active" : "not active", program,
     outside ? "the server is running outside the office's unit; run office up --upgrade" : pid === undefined ? "server not responding (check the unit journal and service password)" : `server and unit PID ${pid}`,
-    ...(pending ? ["restart pending: office setup offers it (or office up --upgrade)"] : []),
+    ...(pending ? [`restart pending${why}: office setup offers it (or office up --upgrade)`] : []),
     plan.hasSecrets ? "secrets file decrypts" : "no server secrets configured",
   ].join("; ");
 
