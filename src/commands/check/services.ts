@@ -32,7 +32,7 @@ export const spawnChecks = Effect.fn("check.spawnChecks")(function* (office: Off
     const sweep = planSweep([label], found);
     const left = [...(sweep.containers.length > 0 ? [`containers ${sweep.containers.join(", ")}`] : []), ...(sweep.networks.length > 0 ? [`networks ${sweep.networks.join(", ")}`] : [])];
 
-    if (errors.length > 0) report("warn", `package ${name}: spawned resources`, errors.join("; "));
-    else if (!sweepIsEmpty(sweep)) report("warn", `package ${name}: spawned resources`, `its services are stopped, but ${left.join(" and ")} labelled ${label} remain; office down removes them`);
+    if (errors.length > 0) yield* report("warn", `package ${name}: spawned resources`, errors.join("; "));
+    else if (!sweepIsEmpty(sweep)) yield* report("warn", `package ${name}: spawned resources`, `its services are stopped, but ${left.join(" and ")} labelled ${label} remain; office down removes them`);
   }
 });

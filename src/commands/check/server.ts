@@ -32,7 +32,7 @@ export const rootSession = Effect.fn("check.rootSession")(function* (office: Off
   yield* Effect.gen(function* () {
     const agents = yield* settle(getJson(`${opencode}/api/agent`, Agents, headers), (answer) => answer.data.length > 0);
 
-    report(agents.data.length > 0, "root: agents", agents.data.map((agent) => agent.id).join(", "));
+    yield* report(agents.data.length > 0, "root: agents", agents.data.map((agent) => agent.id).join(", "));
 
     // Which skills load is the runtime's and its plugins' business; the root's list feeds the outside section.
     const skills = (yield* getJson(`${opencode}/api/skill`, Skills, headers)).data;
@@ -70,7 +70,7 @@ export const rootSession = Effect.fn("check.rootSession")(function* (office: Off
     const movedLinks = plugins.filter(name => !states.has(name) && (run.loaded.plugins.get(name)?.kind === "link" || linkedClones.some(clone => clone.name === name)));
     const hint = movedLinks.length ? `; if sync just moved a link for ${movedLinks.join(", ")}, restart OpenCode to pick up its new target` : "";
 
-    report(pluginProblems.length === 0, "root: plugins", pluginProblems.length === 0 ? `${plugins.join(", ")} active` : pluginProblems.join("; ") + hint);
+    yield* report(pluginProblems.length === 0, "root: plugins", pluginProblems.length === 0 ? `${plugins.join(", ")} active` : pluginProblems.join("; ") + hint);
 
     const mcp = yield* settle(
       getJson(`${opencode}/api/mcp`, McpServers, headers),
@@ -80,12 +80,12 @@ export const rootSession = Effect.fn("check.rootSession")(function* (office: Off
     const executor = mcp.data.find((entry) => entry.name === "office-executor");
     const status = executor?.status.status ?? "missing";
 
-    report(
+    yield* report(
       status === "connected" || !hasToken,
       "root: office-executor MCP",
       hasToken ? `${status}${executor?.status.error === undefined ? "" : ` ${executor.status.error}`}` : `no token yet: office setup saves one in ${executorEnvFile(office)}`,
     );
-  }).pipe(anyFailure, Effect.catch(error => Effect.sync(() => report(false, "root: OpenCode", messageOf(error)))));
+  }).pipe(anyFailure, Effect.catch(error => report(false, "root: OpenCode", messageOf(error))));
 
   return root;
 });
