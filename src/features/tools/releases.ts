@@ -21,7 +21,7 @@ type Source = {
   tag: RegExp;
   /** Executor marks its v2 releases as pre-releases; the others' pre-releases don't count. */
   prereleases: boolean;
-  /** The release file the image downloads, whose digest GitHub reports; Executor is an image instead. */
+  /** The linux-x64 release file whose digest GitHub reports and the lock records; Executor is an image instead. */
   asset: ((version: string) => string) | undefined;
   /** For a tool the office also installs on its machine, each platform's release file. */
   platforms: Record<HostPlatform, string> | undefined;
@@ -256,8 +256,8 @@ const imageDigest = Effect.fnUntraced(function* (version: string) {
 });
 
 /**
- * The pin for a version: the digest GitHub reports for the release file the image downloads, or
- * Executor's image digest. Fails when the release, its file or the image doesn't exist.
+ * The pin for a version: the digest GitHub reports for its linux-x64 release file (and for sfw each
+ * platform's), or Executor's image digest. Fails when the release, its file or the image doesn't exist.
  */
 export const pinFor = Effect.fn("releases.pinFor")(function* (tool: PinnedTool, version: string, release?: Release) {
   const source = sources[tool];
