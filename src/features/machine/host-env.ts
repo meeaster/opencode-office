@@ -7,7 +7,7 @@ import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { managedAgentEnvironment } from "../../schema.ts";
 import { projectionPath } from "../tools/applied.ts";
-import { systemVariables } from "../mise-integration/system.ts";
+import { conflictMessage, packageVariables, variableConflicts } from "./package-variables.ts";
 import { dropFromPath, type Environment, hostWrappers, marker, releaseAgeVariables, shellQuote } from "../tools/sfw.ts";
 import type { PlanContext, WantedFile } from "./owned-files.ts";
 import { machineDirVariable, machineFolders } from "./paths.ts";
@@ -22,11 +22,11 @@ function folder(item: InstalledPackage, entry: string, homeFolder: string): stri
   return entry.startsWith("/") ? entry : resolve(item.dir, entry);
 }
 
-/** A package's PATH folders and the variables of its applied system recipe. */
+/** A package's PATH folders and the variables it sets here (./package-variables.ts). */
 const packageEnvironment = Effect.fnUntraced(function* (office: Office, item: GatheredPackage, homeFolder: string) {
   const folders = item.manifest.host?.path ?? [];
 
-  return { name: item.entry.name, path: folders.map(entry => folder(item, entry, homeFolder)), variables: yield* systemVariables(office, item) } satisfies PackageEnvironment;
+  return { name: item.entry.name, path: folders.map(entry => folder(item, entry, homeFolder)), variables: yield* packageVariables(office, item) } satisfies PackageEnvironment;
 });
 
 /** The environment file's content, and a problem per variable two packages both set. */
@@ -35,8 +35,9 @@ export type HostEnvironment = { environment: Environment; problems: string[]; co
 /**
  * The host's environment: the wrappers first while the firewall is on, the applied shared tools'
  * links (src/features/tools/applied.ts), mise's shims, OpenCode's bin,
- * then the folders packages declare; the release ages, then the variables packages declare. A
- * variable two packages set is left out, named in `problems`.
+ * then the folders packages declare; the release ages, then the variables packages declare.
+ * Admission refuses two packages setting one variable; one a package that can't be read still
+ * sets (its recorded contribution) is left out, named in `problems`.
  */
 export const hostEnvironment = Effect.fn("machine.hostEnvironment")(function* (office: Office, installed: GatheredPackage[], retained: PackageEnvironment[] = []) {
   const folders = yield* machineFolders;
@@ -49,13 +50,9 @@ export const hostEnvironment = Effect.fn("machine.hostEnvironment")(function* (o
   const prior = new Map(retained.map(item => [item.name, item]));
   const ordered = new Set(["office", ...office.packages.map(item => item.name), ...current.keys()]);
   const declared = [...ordered].flatMap(name => current.get(name) ?? prior.get(name) ?? []);
-  const setters = new Map<string, string[]>();
-
-  for (const item of declared) {
-    for (const [name] of item.variables) setters.set(name, [...(setters.get(name) ?? []), item.name]);
-  }
-
-  const problems = [...setters].flatMap(([name, names]) => (names.length > 1 ? [`packages ${names.join(" and ")} both set ${name} in their system recipes, so ${envFile} sets neither; remove it from one`] : []));
+  const conflicts = variableConflicts(declared);
+  const conflicting = new Set(conflicts.map(conflict => conflict.name));
+  const problems = conflicts.map(conflict => `${conflictMessage(conflict)}, so ${envFile} sets neither; remove it from one`);
   const variables: [string, string][] = releaseAgeVariables(office.tools.minimumReleaseAge);
   // The shared tools applied on this machine come before mise's shims, so a desired pin is never what runs.
   const path = [...(office.socketFirewall ? [hostWrappers(folders)] : []), projectionPath(office), folders.miseShims, folders.opencodeBin];
@@ -65,11 +62,11 @@ export const hostEnvironment = Effect.fn("machine.hostEnvironment")(function* (o
   for (const item of declared) {
     for (const entry of item.path) if (!path.includes(entry)) path.push(entry);
 
-    for (const [name, value] of item.variables) if ((setters.get(name) ?? []).length === 1) variables.push([name, value]);
+    for (const [name, value] of item.variables) if (!conflicting.has(name)) variables.push([name, value]);
   }
 
   const contributions = declared.flatMap(item => {
-    const applied = item.variables.filter(([name]) => setters.get(name)?.length === 1);
+    const applied = item.variables.filter(([name]) => !conflicting.has(name));
 
     return applied.length || item.path.length ? [{ ...item, variables: applied }] : [];
   });

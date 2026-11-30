@@ -65,7 +65,7 @@ function fixture(): void {
   write("runtime/secrets.env", "OPENCODE_PASSWORD=fixture-password\n");
   write("runtime/managed-opencode.wanted", "");
   write("installed", "2.3.1\n");
-  write("machine/env.sh", "export OPENCODE_DISABLE_AUTOUPDATE=1 DISABLE_AUTOUPDATER=1 NO_PROXY='*'\n");
+  write("machine/env.sh", "export OPENCODE_DISABLE_AUTOUPDATE=1 NO_PROXY='*'\n");
 
   const pkg = join(root, ".office/packages/office");
 
@@ -183,7 +183,7 @@ test.skipIf(process.platform !== "linux")("a manual upgrade screens the native u
   const office = await readOffice(root);
   const vars = Object.fromEntries((await run(hostEnvironment(office, []))).environment.variables);
 
-  expect(vars).toMatchObject({ DISABLE_AUTOUPDATER: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", NPM_CONFIG_MIN_RELEASE_AGE: "3" });
+  expect(vars).toMatchObject({ OPENCODE_DISABLE_AUTOUPDATE: "1", NPM_CONFIG_MIN_RELEASE_AGE: "3" });
   const unchanged = await result();
 
   expect(unchanged).toMatchObject({ code: 0, out: expect.stringContaining("already current at PID 2200") });
@@ -205,7 +205,7 @@ test.skipIf(process.platform !== "linux")("the package schedule can change, but 
   expect((await cronJobs()).find(job => job.id === opencodeUpgradeJob)?.calendar).toBe("*-*-* 09:15:00 UTC");
   write("office.yaml", yaml.replace(", managed: true", "") + override);
   expect((await cronJobs()).map(job => job.id).sort()).toEqual(["package.office.update-references", "package.office.upgrade-tools"]);
-  expect(Object.fromEntries((await run(hostEnvironment(await readOffice(root), []))).environment.variables)).not.toHaveProperty("DISABLE_AUTOUPDATER");
+  expect(Object.fromEntries((await run(hostEnvironment(await readOffice(root), []))).environment.variables)).not.toHaveProperty("OPENCODE_DISABLE_AUTOUPDATE");
   expect(calls()).toEqual([]);
 });
 

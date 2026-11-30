@@ -118,7 +118,7 @@ const Plugin = mappingOf({
   ref: Schema.optionalKey(Text),
 });
 
-export const managedAgentEnvironment = { OPENCODE_DISABLE_AUTOUPDATE: "1", DISABLE_AUTOUPDATER: "1" };
+export const managedAgentEnvironment = { OPENCODE_DISABLE_AUTOUPDATE: "1" };
 
 const reservedServerVariables = new Set(["PATH", "HOME", "SHELL", "ENV", "BASH_ENV", "ZDOTDIR", "IFS", "TMPDIR", "OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD", "OPENCODE_PTY_HANDOFF", ...Object.keys(managedAgentEnvironment)]);
 

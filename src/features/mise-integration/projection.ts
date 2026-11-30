@@ -6,6 +6,7 @@ import type { RegistryRef } from "../../../sdk/index.ts";
 import { tools, type Provision, type Requirement as ToolRequirement } from "../../../packages/tools/handles.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { machineFolders } from "../machine/paths.ts";
+import { conflictMessage, packageVariables, variableConflicts } from "../machine/package-variables.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
 import { systemApplies, systemSection } from "./system.ts";
 import { defaultOffSetting, SystemBlock } from "../../loader/sources/manifest-schema.ts";
@@ -172,7 +173,10 @@ function allowsChild(parent: PathClaim, child: PathClaim) {
   return parent.directory && (!parent.absent || child.absent);
 }
 
-/** Install roots own their subtree; native directories manage the directory itself. */
+/**
+ * What two packages both claim on the machine: install roots own their subtree, native directories
+ * manage the directory itself, and a variable in the environment file has one setter.
+ */
 export const destinationProblems = Effect.fn("mise.destinationProblems")(function* (office: Office, items: ProjectedPackage[], conflict?: (...owners: string[]) => void) {
   const owners = new Map<string, PathClaim>();
   const packages = new Map<string, { owner: string; spec: SettingValue }>();
@@ -234,6 +238,13 @@ export const destinationProblems = Effect.fn("mise.destinationProblems")(functio
         packages.set(name, { owner, spec });
       }
     }
+  }
+
+  const variables = yield* Effect.forEach(items, item => Effect.map(packageVariables(office, item), set => ({ name: item.entry.name, variables: set })));
+
+  for (const found of variableConflicts(variables)) {
+    conflict?.(...found.owners);
+    problems.push(conflictMessage(found));
   }
 
   return problems;

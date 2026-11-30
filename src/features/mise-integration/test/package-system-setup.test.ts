@@ -57,22 +57,30 @@ test("an office that opts in on a supported host gets the setup in the fragment 
   expect((await sync(await readOffice(office))).filter((line) => line.includes("system setup"))).toEqual([]);
 });
 
-test("two enabled recipes setting the same variable are named and the variable is omitted", async () => {
+test("a variable an enabled recipe sets and another package also sets, in its recipe or its host env, is refused", async () => {
   demo();
   mode(on);
   const config = join(office, "office.yaml");
   const other = join(office, "packages/other");
 
+  await run(grantConsent(await readOffice(office), ""));
+  await sync(await readOffice(office));
+  const env = readFileSync(hostFolders().envFile, "utf8");
+
+  expect(env).toContain("DEMO_BROWSER");
   writePackage(join(other, "office.ts"), definitionText(`{
     settings: ${settingsSchema({ system: false })},
     setup: ctx => recipes.add(ctx, ${JSON.stringify(recipe({ name: "other", prepare: undefined }))}),
   }`, 'const recipes = Registry.define({ id: "mise-integration.recipes", schema: Schema.Struct({}) });'));
   write(join(other, "system/bootstrap.toml"), "[bootstrap.packages]\n");
   write(config, `${readFileSync(config, "utf8")}  - name: other\n${on}`);
-  await run(grantConsent(await readOffice(office), ""));
 
-  expect(await sync(await readOffice(office))).toContain(`FAILED packages demo and other both set DEMO_BROWSER in their system recipes, so ${hostFolders().envFile} sets neither; remove it from one`);
-  expect(readFileSync(hostFolders().envFile, "utf8")).not.toContain("DEMO_BROWSER");
+  expect(await sync(await readOffice(office))).toContain("FAILED variable DEMO_BROWSER set by both package demo and package other");
+  expect(readFileSync(hostFolders().envFile, "utf8")).toBe(env);
+
+  writePackage(join(other, "office.ts"), definitionText(`{ settings: ${settingsSchema({ system: false })}, host: { env: { DEMO_BROWSER: "/opt/other" } } }`));
+  expect(await sync(await readOffice(office))).toContain("FAILED variable DEMO_BROWSER set by both package demo and package other");
+  expect(readFileSync(hostFolders().envFile, "utf8")).toBe(env);
 });
 
 test("the system recipe is independent of the install's setting, and off by default", async () => {

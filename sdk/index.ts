@@ -349,6 +349,8 @@ export type Integration<Settings = Readonly<Record<string, SettingValue>>> = {
 /** The type of `ctx.settings` of a definition, from its `typeof`. */
 type DefinitionSettings<Parent> = Parent extends Definition<infer S> ? S["Type"] : never;
 
+type HostValue = string | number | boolean;
+
 type Secret = { generate: "hex" | "base64"; bytes: number; prefix?: string };
 
 /** A package definition. Its name and description are in its package.json. */
@@ -393,8 +395,13 @@ export type Definition<S extends SettingsSchema = NoSettings> = {
   /** What its services, volumes and variables are named after, when that isn't its name. */
   namespace?: string;
   secrets?: { readonly [variable: string]: Secret };
-  /** Folders to put on PATH: absolute, home-relative or relative to the package. */
-  host?: { path?: readonly string[] };
+  /**
+   * What it adds to the office's host environment (its environment file, which the managed server
+   * and package services source): folders to put on PATH, absolute, home-relative or relative to
+   * the package; and variables, each a value or `{ value, when }`, where `when: "managed-host"`
+   * sets it only while office manages the OpenCode server. No two packages may set one variable.
+   */
+  host?: { path?: readonly string[]; env?: { readonly [variable: string]: HostValue | { value: HostValue; when?: OfficeInfo["mode"] } } };
   spawns?: { label: string };
 };
 
