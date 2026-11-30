@@ -8,7 +8,7 @@ import { sha256 } from "../../lib/hash.ts";
 import { type Office, OfficeError, type PackageEntry } from "../../office.ts";
 import { build, buildCommit } from "../../tool.ts";
 import { pulledDir, type ResolvedPackage } from "./selection.ts";
-import { describeRecord, embeddedPackage, fileHashes, localEdits, type PackageRecord, readOnlyNote, readRecord, records, replaceFolder, sourceFile, writeJson } from "./records.ts";
+import { describeRecord, embeddedPackage, fileHashes, isCommand, localEdits, type PackageRecord, readOnlyNote, readRecord, records, replaceFolder, sourceFile, unrunnableCommands, writeJson } from "./records.ts";
 
 export { readRecord, sourceFile } from "./records.ts";
 
@@ -38,11 +38,18 @@ const installBuiltinFiles = Effect.fnUntraced(function* (entry: PackageEntry, di
   const thisCopy = describeRecord(builtin);
 
   if ((yield* fs.exists(dir)) && Bun.deepEquals(yield* fileHashes(dir), hashes)) {
-    if (record !== undefined && !("repo" in record) && Bun.deepEquals(record.files, hashes)) return [];
+    const restored: string[] = [];
+
+    for (const file of yield* unrunnableCommands(dir, wanted.keys())) {
+      yield* fs.chmod(join(dir, file), 0o755);
+      restored.push(`made ${where}/${file} executable again`);
+    }
+
+    if (record !== undefined && !("repo" in record) && Bun.deepEquals(record.files, hashes)) return restored;
 
     yield* writeJson(join(dir, sourceFile), builtin);
 
-    return [`recorded ${where} as ${thisCopy}`];
+    return [...restored, `recorded ${where} as ${thisCopy}`];
   }
 
   const edits = record === undefined ? [] : yield* localEdits(dir, record);
@@ -50,7 +57,7 @@ const installBuiltinFiles = Effect.fnUntraced(function* (entry: PackageEntry, di
   yield* replaceFolder(dir, staging => Effect.gen(function* () {
     for (const [file, content] of wanted) {
       yield* fs.makeDirectory(dirname(join(staging, file)), { recursive: true });
-      yield* fs.writeFileString(join(staging, file), content);
+      yield* fs.writeFileString(join(staging, file), content, isCommand(file) ? { mode: 0o755 } : undefined);
     }
 
     yield* writeJson(join(staging, sourceFile), builtin);

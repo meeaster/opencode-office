@@ -102,16 +102,23 @@ test("another launcher, or none, fails the job without running anything", () => 
   expect(existsSync(join(home, "called"))).toBe(false);
 });
 
-test("check fails only a launcher that is there but isn't the native one", async () => {
-  const office = join(root, "office");
-  const inputs = {
+function checkInputs(office: string) {
+  return {
     office: { dir: office, mode: "host" as const, name: "test", launcher: "office" },
     settings: {},
     entries: () => [],
     host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
   };
+}
+
+const launcherLine = '_.path = ["{{ config_root }}/.office/packages/claude/bin"]';
+
+test("check fails only a launcher that is there but isn't the native one", async () => {
+  const office = join(root, "office");
+  const inputs = checkInputs(office);
   const previous = { HOME: process.env.HOME, XDG_DATA_HOME: process.env.XDG_DATA_HOME };
 
+  write(join(office, "mise.toml"), `[env]\n${launcherLine}\n`);
   mkdirSync(join(office, ".office/packages"), { recursive: true });
   symlinkSync(join(import.meta.dir, ".."), join(office, ".office/packages/claude"));
   Object.assign(process.env, { HOME: home, XDG_DATA_HOME: join(home, ".local/share") });
@@ -123,6 +130,35 @@ test("check fails only a launcher that is there but isn't the native one", async
     rmSync(join(home, ".local/bin/claude"));
     native();
     expect(await run(claude.check!(inputs))).toEqual([]);
+  } finally {
+    Object.assign(process.env, previous);
+  }
+});
+
+test("check warns, with the line to add, while the office's mise.toml doesn't put the launcher on PATH, and while it names the former folder", async () => {
+  const office = join(root, "office");
+  const previous = { HOME: process.env.HOME, XDG_DATA_HOME: process.env.XDG_DATA_HOME };
+  const missing = { level: "warning" as const, message: `claude in a terminal here runs without the office's settings and session hooks; to run the package's launcher, add to the [env] of the office's mise.toml: ${launcherLine}` };
+  const former = { level: "warning" as const, message: "mise.toml's _.path names {{ config_root }}/.office/claude/bin, which office no longer writes; remove it, and the .office/claude/ folder" };
+  const problems = async (toml?: string) => {
+    if (toml !== undefined) write(join(office, "mise.toml"), toml);
+
+    return run(claude.check!(checkInputs(office)));
+  };
+
+  mkdirSync(join(office, ".office/packages"), { recursive: true });
+  symlinkSync(join(import.meta.dir, ".."), join(office, ".office/packages/claude"));
+  Object.assign(process.env, { HOME: home, XDG_DATA_HOME: join(home, ".local/share") });
+
+  try {
+    expect(await problems()).toEqual([missing]);
+    expect(await problems("[tools]\nnode = \"26\"\n")).toEqual([missing]);
+    expect(await problems("not toml [")).toEqual([missing]);
+    expect(await problems('[env]\n_.path = ["{{ config_root }}/.office/claude/bin"]\n')).toEqual([former, missing]);
+    expect(await problems(`[env]\n${launcherLine}\n`)).toEqual([]);
+    expect(await problems('[env]\n_.path = ["{{config_root}}/packages/shell/bin", "{{config_root}}/.office/packages/claude/bin"]\n')).toEqual([]);
+    expect(await problems('[env]\n_.path = "{{ config_root }}/.office/packages/claude/bin"\n')).toEqual([]);
+    expect(await problems(`[env]\n_.path = ["${office}/.office/packages/claude/bin"]\n`)).toEqual([]);
   } finally {
     Object.assign(process.env, previous);
   }

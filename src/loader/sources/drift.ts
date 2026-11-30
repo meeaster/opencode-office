@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { OfficeError } from "../../office.ts";
 import { readRecord, sourceDifferences, sourceFile } from "./copies.ts";
-import { describeRecord, embeddedPackage, fileHashes, localEdits, readOnlyNote } from "./records.ts";
+import { describeRecord, embeddedPackage, fileHashes, localEdits, readOnlyNote, unrunnableCommands } from "./records.ts";
 import type { ResolvedPackage } from "./selection.ts";
 
 /** Checks a package's copy: whether its files are the ones office sync put there. */
@@ -51,6 +51,14 @@ const pulledCopy = Effect.fnUntraced(function* (dir: string, kind: "built-in" | 
 
     if (!Bun.deepEquals(yield* fileHashes(dir), hashes)) {
       notes.push("differs from this office executable's copy (office sync updates it)");
+
+      return false;
+    }
+
+    const unrunnable = yield* unrunnableCommands(dir, Object.keys(hashes));
+
+    if (unrunnable.length > 0) {
+      notes.push(`${unrunnable.join(", ")} not executable (office sync restores the mode)`);
 
       return false;
     }

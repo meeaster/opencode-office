@@ -1,18 +1,20 @@
 #!/bin/bash
-# Managed by office sync. Keep Claude's normal settings sources; add only the
-# office's instruction-file preference, unless the caller supplied --settings.
+# The claude package's launcher, delivered to <office>/.office/packages/claude/bin. Keep Claude's
+# normal settings sources; add only the office's instruction-file preference, unless the caller
+# supplied --settings.
 run_claude() {
-  local native=$1 arg office_root cwd
+  local native=$1 arg package office_root cwd
   shift
-  office_root=$(CDPATH='' cd -P -- "${0%/*}/../../.." && pwd) || exit 1
+  package=$(CDPATH='' cd -P -- "${0%/*}/.." && pwd) || exit 1
+  office_root=$(CDPATH='' cd -P -- "$package/../../.." && pwd) || exit 1
   cwd=$(pwd -P) || exit 1
   # A child shell can inherit the office's PATH and leave without a mise hook.
   if [[ $cwd/ != "$office_root/"* ]]; then
     exec "$native" "$@"
   fi
 
-  # Keep the owner's plugin directories; this one ships in the required package.
-  local guidance="$office_root/.office/packages/office/claude"
+  # Keep the owner's plugin directories.
+  local guidance="$package/claude-plugin"
   case ":${CLAUDE_CODE_PLUGIN_DIRS-}:" in
     *":$guidance:"*) ;;
     *) export CLAUDE_CODE_PLUGIN_DIRS="${CLAUDE_CODE_PLUGIN_DIRS:+$CLAUDE_CODE_PLUGIN_DIRS:}$guidance" ;;
@@ -25,7 +27,7 @@ run_claude() {
     esac
   done
 
-  exec "$native" --settings "$office_root/.office/claude/settings.json" "$@"
+  exec "$native" --settings "$package/settings.json" "$@"
 }
 
 # Search PATH in order without calling ourselves through aliases or stale mise
@@ -39,7 +41,7 @@ while [[ -n $remaining ]]; do
   remaining=${remaining#*:}
   dir=${dir:-.}
   candidate=$dir/claude
-  if [[ ! -f $candidate || ! -x $candidate || $candidate -ef $0 || /$dir == */.office/claude/bin ]]; then
+  if [[ ! -f $candidate || ! -x $candidate || $candidate -ef $0 || /$dir == */.office/packages/claude/bin ]]; then
     continue
   fi
 

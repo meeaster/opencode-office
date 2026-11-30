@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { materializePackage } from "../../../../src/loader/sources/copies.ts";
@@ -70,4 +70,25 @@ test("a built-in whose record still matches can differ from the executable; a lo
   });
 
   expect(await run(sourceDrift(local))).toEqual({ ok: true, copyNotes: [] });
+});
+
+test("a built-in package's bin/ files are delivered executable; one that loses its mode is reported and made executable again", async () => {
+  writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{ name: claude }]\n");
+  const office = await readOffice(dir);
+  const [claude] = (await run(resolvePackages(office, "claude"))).packages;
+  const launcher = join(claude.dir, "bin/claude");
+
+  expect(await run(materializePackage(office, claude, join(dir, ".office/packages")))).toEqual({ changes: ["installed .office/packages/claude, the built-in claude package"] });
+  expect(statSync(launcher).mode & 0o100).toBe(0o100);
+  expect(statSync(join(claude.dir, "settings.json")).mode & 0o111).toBe(0);
+
+  chmodSync(launcher, 0o644);
+  expect(await run(sourceDrift(claude))).toEqual({
+    ok: false,
+    copyNotes: [expect.stringContaining("from the built-in copy of office"), "bin/claude not executable (office sync restores the mode)"],
+  });
+
+  expect(await run(materializePackage(office, claude, join(dir, ".office/packages")))).toEqual({ changes: ["made .office/packages/claude/bin/claude executable again"] });
+  expect(statSync(launcher).mode & 0o100).toBe(0o100);
+  expect((await run(sourceDrift(claude))).ok).toBe(true);
 });

@@ -12,7 +12,7 @@ import { officeRootAt } from "@office/sdk/applied-settings";
 import { decode } from "../../../src/parse.ts";
 import { OfficeConfig, resolveTools } from "../../../src/schema.ts";
 import { type AppliedReference, appliedReferences } from "../../../src/features/references/applied-references.ts";
-import sessionScope from "../claude/session-scope.txt" with { type: "text" };
+import sessionScope from "../session-scope.txt" with { type: "text" };
 
 /** office.yaml or the applied references couldn't be read or parsed. */
 export class OfficeInstructionsError extends Schema.TaggedError<OfficeInstructionsError>()("OfficeInstructionsError", {

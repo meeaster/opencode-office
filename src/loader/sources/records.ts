@@ -130,6 +130,24 @@ export const replaceFolder = <A, E, R>(dir: string, fill: (staging: string) => E
   return result;
 }));
 
+/**
+ * Whether a built-in package's file is one of its commands, a file directly in its `bin/`: the
+ * executable embeds files without their mode, so these are recognised by where they are.
+ */
+export const isCommand = (file: string) => file.startsWith("bin/") && !file.slice("bin/".length).includes("/");
+
+/** The commands of the copy in `dir` that can't be run: their mode has no execute bit. */
+export const unrunnableCommands = Effect.fn("records.unrunnableCommands")(function* (dir: string, files: Iterable<string>) {
+  const fs = yield* FileSystem.FileSystem;
+  const found: string[] = [];
+
+  for (const file of files) {
+    if (isCommand(file) && ((yield* fs.stat(join(dir, file))).mode & 0o111) === 0) found.push(file);
+  }
+
+  return found;
+});
+
 export const embeddedPackage = Effect.fn("records.embeddedPackage")(function* (name: string) {
   const wanted = yield* builtinFiles(name);
   const hashes = Object.fromEntries([...wanted].map(([file, content]) => [file, sha256(content)]));

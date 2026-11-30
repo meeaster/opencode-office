@@ -264,7 +264,7 @@ const commandsMessage = "must map command names to commands";
 const PackageCommands = recordOf(CommandRoute, PackageCommand, commandsMessage);
 
 /** The entries of `.office/` office itself keeps, which no package may declare committed. */
-const officeFolders = new Set(["cache", "claude", "data", "mise", "node_modules", "opencode", "packages", "plugins", "resolved", "runtime", "selection.json", "tmp", "unavailable.json", "withdrawals"]);
+const officeFolders = new Set(["cache", "data", "mise", "node_modules", "opencode", "packages", "plugins", "resolved", "runtime", "selection.json", "tmp", "unavailable.json", "withdrawals"]);
 
 /** A committed folder: one plain folder name directly under `.office/`, written `.office/<name>/`, that office doesn't keep itself. */
 const CommittedFolder = Schema.String.check(

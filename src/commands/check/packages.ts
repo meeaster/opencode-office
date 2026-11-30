@@ -2,7 +2,6 @@ import { Effect, FileSystem, Result, Schema } from "effect";
 import { join, relative } from "node:path";
 
 import { appliedDifference, staleApplied } from "../../applied-settings.ts";
-import { claudeProblems } from "../../features/claude/claude.ts";
 import { serviceStatus, sharedNamespaces } from "../../features/compose/package-services.ts";
 import { packageComposeFile } from "../../features/compose/services.ts";
 import { executorAccess } from "../../features/executor/executor.ts";
@@ -31,7 +30,7 @@ const exists = (path: string) => Effect.gen(function* () {
 
 export const drift = Effect.fn("check.drift")(function* (office: Office, { loaded, claims, references, applied: appliedSettings }: Context) {
   const problems: string[] = [];
-  problems.push(...yield* claudeProblems(office.dir), ...yield* unignoredFolders(office.dir));
+  problems.push(...yield* unignoredFolders(office.dir));
 
   // The applied file is the plugin's and refresh's input, not check's: an invalid one is its own problem.
   const applied = yield* appliedReferences(office.dir, office);

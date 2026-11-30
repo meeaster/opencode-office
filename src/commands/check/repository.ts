@@ -5,7 +5,7 @@ import { describeIgnoredSkills, ignoredFolders, ignoredSkills } from "../../../p
 import { hookNote, hookState } from "../../features/machine/hook.ts";
 import { officeTool } from "../../features/tools/host-tools.ts";
 import { changes, describeMove, readApplied, toolsFor, wantedPins } from "../../features/tools/runtime-pins.ts";
-import { describeOutside, type Loaded, type Provided, scanOutside, sessionPlaces, shadowing, withLoaded } from "../../features/opencode/outside.ts";
+import { claudeNote, describeOutside, type Loaded, type Provided, scanOutside, sessionPlaces, shadowing, withLoaded } from "../../features/opencode/outside.ts";
 import { ghLogin, githubHosts, gitHelper, isGhHelper, loginProblem } from "../../github.ts";
 import { declaredAccess, type DeclaredAccess } from "../../loader/access.ts";
 import { resolvePackages } from "../../loader/sources/selection.ts";
@@ -191,6 +191,10 @@ export const outsideSection = Effect.fn("check.outsideSection")(function* (offic
   else info(`info outside the office: sessions here also load these from ${places.label} or above the office (${source}); listed for information`);
 
   for (const line of lines) info(`     - ${line}`);
+
+  const claude = yield* claudeNote(office.packages);
+
+  if (claude !== undefined) info(`info outside the office: ${claude}`);
 
   const provided: Provided = {
     skills: yield* officeSkills(office),

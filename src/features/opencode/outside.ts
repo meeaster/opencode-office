@@ -105,6 +105,27 @@ export const sessionPlaces = Effect.fn("opencode.sessionPlaces")(function* (offi
   } satisfies Places;
 });
 
+/**
+ * A line for an office whose `packages` don't select the `claude` package while a `claude` is on `path`
+ * (this process's `PATH` unless given): its Claude Code sessions get none of the office's
+ * instructions. Nothing otherwise.
+ */
+export const claudeNote = Effect.fn("opencode.claudeNote")(function* (packages: readonly { readonly name: string }[], given?: string) {
+  if (packages.some((entry) => entry.name === "claude")) return undefined;
+
+  const fs = yield* FileSystem.FileSystem;
+  const path = given ?? (yield* Config.String("PATH").pipe(Config.withDefault(""), Effect.orDie));
+
+  for (const dir of path.split(":")) {
+    const candidate = join(dir || ".", "claude");
+    const info = yield* fs.stat(candidate).pipe(Effect.orElseSucceed(() => undefined));
+
+    if (info?.type === "File" && (info.mode & 0o111) !== 0) return `Claude Code is on PATH (${candidate}), and Claude Code sessions here get none of the office's instructions; \`- name: claude\` under packages in office.yaml brings them`;
+  }
+
+  return undefined;
+});
+
 // Backup, trash and editor leftovers: not meant to load, so not listed.
 // Matched as a whole name or a trailing suffix, so a skill such as backup-restore still counts.
 const leftover = /^(backups?|bak|trash)$|[-_.](backups?|bak|trash)([-_.]?\d*)$|\.(bak|old|orig)$|~$/i;
