@@ -10,7 +10,6 @@ import { ghLogin, githubHosts, gitHelper, isGhHelper, loginProblem } from "../..
 import { declaredAccess, type DeclaredAccess } from "../../loader/access.ts";
 import { type Office, OfficeError, type Repository } from "../../office.ts";
 import type { defaultPins } from "../../versions.ts";
-import { plain } from "../../lib/plain.ts";
 import { anyFailure, type Context, messageOf, type Report, type RootAnswer } from "./context.ts";
 
 /** The versions office.yaml pins, whether office.lock matches, and what is pending. */
@@ -25,7 +24,7 @@ export const versionChecks = Effect.fn("check.versionChecks")(function* (office:
   report(true, "versions", office.tools.pinsVersions ? `${list(wanted)}, matching office.lock` : `office.yaml pins no versions, so the tool's defaults apply: ${list(wanted)}`);
 
   const applied = yield* readApplied(office);
-  const pending = applied === undefined ? [] : yield* plain(() => changes(office, applied.pins, wanted));
+  const pending = applied === undefined ? [] : changes(office, applied.pins, wanted);
 
   if (pending.length > 0) {
     const described = (yield* Effect.forEach(pending, (move) => describeMove(office, move))).join(", ");
@@ -170,7 +169,7 @@ export const outsideSection = Effect.fn("check.outsideSection")(function* (offic
 
   if (ignored.length === 0) return;
 
-  const hidden = yield* plain(() => ignoredSkills(office.dir, ignored, places.home));
+  const hidden = yield* ignoredSkills(office.dir, ignored, places.home);
 
   for (const line of describeIgnoredSkills(hidden, places.home)) report(true, "ignored skill folders", line);
 });

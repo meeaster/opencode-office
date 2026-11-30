@@ -14,7 +14,6 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { httpClient } from "../lib/http.ts";
 import { Age, Version } from "../schema.ts";
 import { OfficeError } from "../office.ts";
 import { ageMs, type Release, releaseByTag, releases } from "../features/tools/releases.ts";
@@ -291,7 +290,7 @@ export const updateCommand = Command.make(
     age: Flag.String("minimum-release-age").pipe(Flag.withMetavar("age"), Flag.withSchema(Age), Flag.withDescription("how old a release must be, such as 36h, 1d or 2w (0d by default)"), Flag.optional),
     release: Flag.String("version").pipe(Flag.withMetavar("release"), Flag.withSchema(Version), Flag.withDescription("install exactly this release, whatever its age"), Flag.optional),
   },
-  ({ check, age, release }) => update({ check, age: Option.getOrElse(age, () => "0d"), version: Option.getOrUndefined(release) }).pipe(Effect.provide(httpClient)),
+  ({ check, age, release }) => update({ check, age: Option.getOrElse(age, () => "0d"), version: Option.getOrUndefined(release) }),
 ).pipe(
   Command.validate(({ age, release }) =>
     Option.isSome(age) && Option.isSome(release) ? Effect.fail(new CliError.ValidationError({ message: "--version installs that exact release, whatever its age, so it takes no --minimum-release-age" })) : Effect.void),

@@ -2,7 +2,6 @@
 // in a reader bound to the set that sync published, start services with ordinary up and check.
 import { Effect } from "effect";
 import { Command } from "effect/cli";
-import { httpClient } from "../lib/http.ts";
 
 import { gatherPackages } from "../gather.ts";
 import { runReader } from "../loader/installed/reader.ts";
@@ -42,7 +41,7 @@ export function finishRefresh(office: Office, verbose: boolean) {
     yield* services.done(yield* up(office, { gathered }));
     yield* checkStage(office, reporter, verbose, gathered);
     yield* reporter.finish([]);
-  }), { verbose }).pipe(Effect.provide(httpClient));
+  }), { verbose });
 }
 
 export const refreshCommand = Command.make("refresh", {}, () => Effect.gen(function* () {

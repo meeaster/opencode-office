@@ -23,7 +23,7 @@ const referenceFile = ".office/resolved/references.json";
 const file = () => join(dir, referenceFile);
 
 test("the applied references are read back with their owners, in the order written; without a file, office.yaml's own", async () => {
-  expect(appliedReferences(dir, own)).toEqual(Result.succeed([{ name: "docs", url: "https://example.com/docs.git", owner: "office.yaml" }]));
+  expect(Effect.runSync(appliedReferences(dir, own))).toEqual(Result.succeed([{ name: "docs", url: "https://example.com/docs.git", owner: "office.yaml" }]));
 
   const written = [
     { name: "docs", url: "https://example.com/docs.git", owner: "office.yaml" },
@@ -33,7 +33,7 @@ test("the applied references are read back with their owners, in the order writt
 
   await run(writeAppliedReferences(dir, written));
   expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({ references: written });
-  expect(appliedReferences(dir, own)).toEqual(Result.succeed(written));
+  expect(Effect.runSync(appliedReferences(dir, own))).toEqual(Result.succeed(written));
 });
 
 test("a file that isn't JSON, has another shape or lists a name twice is a problem naming it, never an empty list", () => {
@@ -45,7 +45,7 @@ test("a file that isn't JSON, has another shape or lists a name twice is a probl
     [JSON.stringify({ references: [{ name: "docs", url: "u", owner: "a" }, { name: "docs", url: "v", owner: "b" }] }), "lists reference docs more than once"],
   ]) {
     writeFileSync(file(), text);
-    const read = appliedReferences(dir, own);
+    const read = Effect.runSync(appliedReferences(dir, own));
 
     expect(Result.isSuccess(read)).toBe(false);
     expect(Result.isSuccess(read) ? "" : read.failure.join("\n")).toContain(referenceFile);
@@ -58,7 +58,7 @@ test("a link to nothing is an invalid file, not a missing one; a write replaces 
   mkdirSync(join(dir, ".office/resolved"), { recursive: true });
   symlinkSync(target, file());
 
-  expect(appliedReferences(dir, own)).toEqual(Result.fail([`${referenceFile}: is a link to ${target}, which doesn't exist`]));
+  expect(Effect.runSync(appliedReferences(dir, own))).toEqual(Result.fail([`${referenceFile}: is a link to ${target}, which doesn't exist`]));
   writeFileSync(target, "kept\n");
   await run(writeAppliedReferences(dir, [{ name: "docs", url: "u", owner: "office.yaml" }]));
   expect(lstatSync(file()).isFile()).toBe(true);
@@ -83,7 +83,7 @@ test("sync records office.yaml's references, then the packages' in the order the
   expect((await sync(await readOffice(office), { scope: "packages" })).filter(line => line.startsWith("FAILED"))).toEqual([]);
 
   const order = ["own", "zulu-docs", "alpha-docs"];
-  const read = appliedReferences(office, await readOffice(office));
+  const read = Effect.runSync(appliedReferences(office, await readOffice(office)));
   expect(Result.isSuccess(read) ? read.success.map(entry => [entry.name, entry.owner]) : read.failure).toEqual([["own", "office.yaml"], ["zulu-docs", "zulu"], ["alpha-docs", "alpha"]]);
   expect((await run(gatherPackages(await readOffice(office)))).references.map(entry => entry.name)).toEqual(order);
 });
@@ -92,7 +92,7 @@ test("before the first sync, the guidance and the GitHub planner's sources take 
   const office = join(dir, "office");
   mkdirSync(office);
   writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences: [{name: docs, url: https://github.com/example/docs.git}]\n");
-  const read = appliedReferences(office, await readOffice(office));
+  const read = Effect.runSync(appliedReferences(office, await readOffice(office)));
 
   if (Result.isFailure(read)) throw new Error(read.failure.join("; "));
   expect(await Effect.runPromise(officeInstructions(office))).toContain("- `references/docs/`");

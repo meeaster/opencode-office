@@ -39,13 +39,10 @@ import { connection } from "../features/executor/executor.ts";
 import { precheckTools, reconcileTools } from "../features/tools/host.ts";
 import { runToolPostinstalls } from "../features/tools/postinstall.ts";
 import { executorPort } from "../lib/ports.ts";
-import { httpClient } from "../lib/http.ts";
-import { plain } from "../lib/plain.ts";
 import { runReader } from "../loader/installed/reader.ts";
 import { commandOffice, exitStatus, inReader, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
-// Plain code throws more than OfficeError, which plain() keeps as a defect: where office goes on
-// past any failure of a step, as it did, the step's failure is data.
+// Where office goes on past a step's failure, that failure, a defect included, is data.
 const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
 
 function messageOf(error: unknown) {
@@ -328,7 +325,7 @@ const choosePins = Effect.fnUntraced(function* (office: Office, upgrade: boolean
   if (!upgrade) {
     yield* anyFailure(Effect.gen(function* () {
       const wanted = yield* wantedPins(office);
-      const pending = yield* plain(() => changes(office, applied.pins, wanted));
+      const pending = changes(office, applied.pins, wanted);
 
       if (pending.length > 0) {
         const described = (yield* Effect.forEach(pending, (move) => describeMove(office, move))).join(", ");
@@ -342,7 +339,7 @@ const choosePins = Effect.fnUntraced(function* (office: Office, upgrade: boolean
 
   const pins = yield* wantedPins(office);
 
-  return { pins, moved: yield* plain(() => changes(office, applied.pins, pins)) };
+  return { pins, moved: changes(office, applied.pins, pins) };
 });
 
 /** Says what the shared tools' step said; a failure stops up, naming each line that failed. */
@@ -524,7 +521,7 @@ export const upCommand = Command.make(
 
       yield* stage.done(yield* up(office, { upgrade }));
       yield* reporter.finish([]);
-    }), { verbose: yield* VerboseFlag }).pipe(Effect.provide(httpClient));
+    }), { verbose: yield* VerboseFlag });
   })),
 ).pipe(
   Command.withDescription("start this office's containers, at the versions it last applied. With managed host OpenCode, up starts it"),

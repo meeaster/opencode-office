@@ -7,11 +7,10 @@ import { join } from "node:path";
 
 import { Effect } from "effect";
 import { executorAccess } from "../executor.ts";
-import { httpClient } from "../../../lib/http.ts";
 import { failureOf, run } from "../../../../test/support/effect.ts";
 import { readOffice } from "../../../../test/support/office.ts";
 
-const access = (...args: Parameters<typeof executorAccess>) => run(executorAccess(...args).pipe(Effect.provide(httpClient)));
+const access = (...args: Parameters<typeof executorAccess>) => run(executorAccess(...args));
 
 const token = "tok_fixture_secret";
 const password = "pw_fixture_secret";

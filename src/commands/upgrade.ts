@@ -36,7 +36,6 @@ import { type GatheredPackage, gatherPackages, problemLines } from "../gather.ts
 import { admitTools, heldKeys } from "../features/tools/admission.ts";
 import { attestation, firewalledMise, spawnRun } from "../features/tools/host.ts";
 import { selectTools } from "../features/tools/selection.ts";
-import { httpClient } from "../lib/http.ts";
 import { up } from "./compose.ts";
 import { commandOffice, inReader, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
@@ -515,7 +514,7 @@ export const upgradeToolsCommand = Command.make(
       }
 
       yield* reporter.finish([]);
-    }), { verbose: yield* VerboseFlag }).pipe(Effect.provide(httpClient));
+    }), { verbose: yield* VerboseFlag });
   })),
 ).pipe(
   Command.withDescription("bump exact pins in mise.toml files, machine.toml and office.yaml's tools to releases at least minimum_release_age old (or a runtime's own)"),

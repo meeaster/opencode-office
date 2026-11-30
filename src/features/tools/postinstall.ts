@@ -14,7 +14,7 @@ import { sha256Hex } from "./download.ts";
 
 const failure = (error: unknown) => new OfficeError({ message: error instanceof Error ? error.message : String(error) });
 
-/** `run`, plain code whose every throw is a reason a postinstall doesn't run. */
+/** `run`, whose every throw is a reason a postinstall doesn't run. */
 const attempt = <A>(run: () => A) => Effect.try({ try: run, catch: failure });
 
 /** What `path` is without following a link, or undefined when nothing is there. */

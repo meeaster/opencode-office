@@ -22,7 +22,6 @@ import { localFolders, pulledFolders, resolvePackages } from "../../loader/sourc
 import { type Office, OfficeError } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { builtinPackages } from "../../tool.ts";
-import { plain } from "../../lib/plain.ts";
 import { anyFailure, type Context, messageOf, type Report } from "./context.ts";
 import { servicesRunning } from "./services.ts";
 
@@ -35,11 +34,11 @@ export const drift = Effect.fn("check.drift")(function* (office: Office, { loade
   problems.push(...yield* claudeProblems(office.dir), ...yield* unignoredFolders(office.dir));
 
   // The applied file is the plugin's and refresh's input, not check's: an invalid one is its own problem.
-  const applied = yield* plain(() => appliedReferences(office.dir, office));
+  const applied = yield* appliedReferences(office.dir, office);
 
   if (Result.isFailure(applied)) problems.push(...applied.failure.map(error => `${error}; office sync writes it again`));
 
-  for (const clone of yield* plain(() => clones(office, references))) {
+  for (const clone of clones(office, references)) {
     if (!(yield* exists(join(clone.dir, ".git")))) problems.push(`${clone.kind} ${relative(office.dir, clone.dir)} is not cloned`);
     else if (clone.kind === "reference") {
       const problem = (yield* referenceOriginProblem(clone.dir, clone.url)) ?? (yield* appliedReferenceProblem(clone.dir, clone.url, clone.ref));
@@ -227,7 +226,7 @@ const packageCheckFunctions = Effect.fnUntraced(function* (office: Office, repor
 
     const result = yield* Effect.result(anyFailure(Effect.gen(function* () {
       const inputs = {
-        office: yield* plain(() => officeInfo(office)),
+        office: officeInfo(office),
         entries: gathered.entries,
         settings: structuredClone(item.settings),
         host: yield* packageHost(office, item.entry.name, { readOnly: true }),

@@ -1,4 +1,5 @@
-import { OfficeError } from "./office.ts";
+import { Result } from "effect";
+
 import type { PackageManifest } from "./loader/sources/manifest-schema.ts";
 
 /**
@@ -68,11 +69,11 @@ export type CommandLine = { office?: string; words: string[] };
 
 /**
  * The words of a command line, as given, with `--office <dir>` taken out, before any parsing. Only
- * tokens before `--` are the CLI's: `--` and every token after it are words as they are. Throws for
+ * tokens before `--` are the CLI's: `--` and every token after it are words as they are. Refuses
  * `--office` before `--` without a value or with one that starts with a dash, whatever the command
  * (`--office=<dir>` takes any).
  */
-export function commandWords(args: readonly string[]): CommandLine {
+export function commandWords(args: readonly string[]): Result.Result<CommandLine, string> {
   const words: string[] = [];
   let office: string | undefined;
   let problem: string | undefined;
@@ -89,18 +90,18 @@ export function commandWords(args: readonly string[]): CommandLine {
     else office = args[++index];
   }
 
-  if (problem !== undefined) throw new OfficeError({ message: problem });
+  if (problem !== undefined) return Result.fail(problem);
 
-  return { office, words: [...words, ...args.slice(index)] };
+  return Result.succeed({ office, words: [...words, ...args.slice(index)] });
 }
 
 /**
- * A package command's words, when the first word isn't one of the CLI's own commands: every word
- * but `--office <dir>` before `--` is the package's, flags such as `--help` and `--verbose` too.
- * Undefined for the CLI's own commands and subcommands, and for a line that starts with a flag.
+ * A command line as a package command's words, when its first word isn't one of the CLI's own
+ * commands: every word but `--office <dir>` before `--` is the package's, flags such as `--help` and
+ * `--verbose` too. Undefined for the CLI's own commands and subcommands, and for a line that starts
+ * with a flag.
  */
-export function packageRoute(args: readonly string[]): CommandLine | undefined {
-  const route = commandWords(args);
+export function packageRoute(route: CommandLine): CommandLine | undefined {
   const [first, second] = route.words;
 
   if (first === undefined || first.startsWith("-") || reservedWord(first) || coreSubcommand(first, second)) return;

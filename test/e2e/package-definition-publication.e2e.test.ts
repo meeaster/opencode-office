@@ -1,4 +1,4 @@
-import { Result } from "effect";
+import { Effect, Result } from "effect";
 import { expect, test } from "bun:test";
 import { chmodSync, existsSync, readlinkSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -28,7 +28,7 @@ test("a built-in's bytes and a Git contributor's resolved commit survive separat
     import {appliedReferences} from ${JSON.stringify(toolPath("src/features/references/applied-references.ts"))};
     import {readOffice} from ${JSON.stringify(toolPath("test/support/office.ts"))};
     const office = await readOffice(process.cwd());
-    const applied = appliedReferences(office.dir, office);
+    const applied = await run(appliedReferences(office.dir, office));
     if (applied._tag === "Failure") throw new Error(applied.failure.join("; "));
     console.log(JSON.stringify(await run(planGithub(office, applied.success))));
   `], { cwd: dir, env });
@@ -172,7 +172,7 @@ test.skipIf(process.getuid?.() === 0)("an inaccessible applied file fails its re
     expect(cli(0, "references", "list")).toContain(`legacy\t${repo}\toffice.yaml`);
     expect(cli(1, "sync", "--references")).toContain("EACCES");
     expect(existsSync(join(dir, "references/legacy"))).toBe(false);
-    const applied = appliedReferences(dir, await readOffice(dir));
+    const applied = Effect.runSync(appliedReferences(dir, await readOffice(dir)));
     expect(Result.isSuccess(applied) ? "" : applied.failure.join("\n")).toContain("EACCES");
   } finally {
     chmodSync(folder, 0o700);

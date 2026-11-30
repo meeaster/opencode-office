@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { Effect, FileSystem } from "effect";
 import { failure, isFailure, type Change } from "../../lib/change.ts";
 import { renameNoReplace } from "../../lib/no-replace.ts";
-import { plain } from "../../lib/plain.ts";
 import { type Office, OfficeError, type PackageEntry } from "../../office.ts";
 import type { PackageLock } from "../../lock-schema.ts";
 import { materializePackage, readRecord, sourceDifferences, verifiedCommit } from "../sources/copies.ts";
@@ -25,7 +24,7 @@ const lstatIfAny = (path: string) => FileSystem.FileSystem.pipe(
   Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)),
 );
 
-/** Plain code throws Node's errors, which plain() keeps as defects: a package's failure, whatever it is, is that package's FAILED line. */
+/** A package's failure, whatever it is, a defect included, is that package's FAILED line. */
 const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
 
 /**

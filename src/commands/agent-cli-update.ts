@@ -9,7 +9,6 @@ import { Config, Console, Deferred, Effect, FileSystem, Option, type PlatformErr
 import { Command } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HttpClient from "effect/http/HttpClient";
-import { httpClient } from "../lib/http.ts";
 import { commandOffice, exitStatus, inReader, OfficeFlag } from "./invocation.ts";
 import { managedAgentEnvironment } from "../schema.ts";
 import { behindSfwVariable } from "../features/tools/sfw.ts";
@@ -198,5 +197,5 @@ export const updateAgentClis = Effect.fn("agent-cli-update.run")(function* (offi
 export const agentCliUpdateCommand = Command.make("host-agent-cli-update", {}, () => inReader(Effect.gen(function* () {
   const office = yield* commandOffice;
 
-  yield* exitStatus(yield* updateAgentClis(office).pipe(Effect.provide(httpClient)));
+  yield* exitStatus(yield* updateAgentClis(office));
 }))).pipe(Command.unlisted, Command.withGlobalFlags([OfficeFlag]));

@@ -31,7 +31,6 @@ import { toolFiles, toolPath, writeToolFile } from "../tool.ts";
 import { requireKnownLockKeys } from "../versions.ts";
 import { changeText, failure, isFailure, type Change } from "../lib/change.ts";
 import { excludePlumbing } from "../exclude-plumbing.ts";
-import { plain } from "../lib/plain.ts";
 import { releaseMachine } from "./compose.ts";
 import { commandOffice, exitStatus, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
@@ -57,8 +56,7 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message.trim() : String(error);
 }
 
-// Plain code (git's streamed fetch) throws Node's errors, which plain() keeps as defects: a clone's
-// failure, whatever it is, is that clone's FAILED line, as it was.
+// A clone's failure, whatever it is, a defect included, is that clone's FAILED line.
 const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
 
 const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -210,7 +208,7 @@ const syncPlugin = Effect.fnUntraced(function* (office: Office, clone: Clone, pr
  * order, with a FAILED line for each that failed.
  */
 const syncClones = Effect.fnUntraced(function* (office: Office, scope: "references" | "others" | "all", stage: Stage, verbose: boolean) {
-  const references = scope === "others" ? undefined : yield* plain(() => appliedReferences(office.dir, office));
+  const references = scope === "others" ? undefined : yield* appliedReferences(office.dir, office);
 
   if (references && Result.isFailure(references)) {
     const errors = references.failure.map(error => failure(`FAILED ${error}`));
@@ -220,7 +218,7 @@ const syncClones = Effect.fnUntraced(function* (office: Office, scope: "referenc
     return { changes: errors, parts: 0 };
   }
 
-  const work = (yield* plain(() => clones(office, references?.success ?? []))).filter((clone) => scope !== "references" || clone.kind === "reference");
+  const work = clones(office, references?.success ?? []).filter((clone) => scope !== "references" || clone.kind === "reference");
   const lines: Change[][] = work.map(() => []);
 
   // A clone's result shows as its part; other changes it makes show as notes.

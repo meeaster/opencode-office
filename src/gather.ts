@@ -16,7 +16,6 @@ import type { AppliedReference } from "./features/references/applied-references.
 import { packageDeliveryDir } from "./bound-paths.ts";
 import { declaredCommands, nameProblems, type NameProblem, type RegisteredCommand } from "./command-table.ts";
 import type { Office } from "./office.ts";
-import { plain } from "./lib/plain.ts";
 import { type InstalledPackage, installedPackages, type InstalledPackages, problemLine } from "./loader/definitions/inventory.ts";
 import { registerPackages } from "./loader/definitions/registration.ts";
 import { decodeEntry } from "./loader/definitions/settings.ts";
@@ -148,7 +147,7 @@ export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (offi
   const native = added.filter(row => parsed.rows.has(row.owner) && !failed.has(row.owner));
   const complete = !inventory.blocked && !problems.length && !inventory.unread.size;
   const incomplete = () => problems.map(problemText).join("; ") || `not loaded: ${[...inventory.unread].join(", ")}`;
-  const assets = yield* plain(() => contributedAssets(registry => readEntries(native, registry)));
+  const assets = contributedAssets(registry => readEntries(native, registry));
 
   const gathered: Gathered = {
     selected: inventory.selected, unread: inventory.unread, inventory, packages, commands, problems, complete,

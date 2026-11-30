@@ -3,7 +3,6 @@ import { isFailure } from "../lib/change.ts";
 import { Console, Effect, FileSystem, Option, Redacted, Ref, Result, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess } from "effect/process";
-import { httpClient } from "../lib/http.ts";
 import { join } from "node:path";
 
 import { git } from "../git.ts";
@@ -31,7 +30,6 @@ import { bootstrapExecutor } from "./executor.ts";
 import { summarize, sync } from "./sync.ts";
 import { runReader } from "../loader/installed/reader.ts";
 import { declaredAccess } from "../loader/access.ts";
-import { plain } from "../lib/plain.ts";
 import { commandOffice, inReader, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
 type SetupOptions = {
@@ -207,7 +205,7 @@ const packageAccess = Effect.fnUntraced(function* (office: Office) {
 
 /** The references the last sync applied, or office.yaml's own before the first: what setup plans GitHub access and reads for. */
 const applied = Effect.fnUntraced(function* (office: Office) {
-  const references = yield* plain(() => appliedReferences(office.dir, office));
+  const references = yield* appliedReferences(office.dir, office);
 
   if (Result.isFailure(references)) return yield* new OfficeError({ message: references.failure.join("\n") });
 
@@ -306,7 +304,7 @@ export function finishSetupReader(office: Office, shell: boolean, ownerEmail: st
     if (plan !== undefined) yield* queuedRestart(office, plan);
 
     return yield* finished;
-  }).pipe(Effect.provide(httpClient));
+  });
 }
 
 /** What setup says when everything checked out: what only the user can do next. */
@@ -340,7 +338,7 @@ const nextSteps = Effect.fnUntraced(function* (office: Office, shell: boolean) {
 
 const consentQuestion = Effect.fnUntraced(function* (office: Office) {
   const firewall = office.socketFirewall ? `, Socket Firewall (sfw) and its wrappers for npm, pnpm, pip, uv, cargo and mise in ${hostLayout(yield* machineFolders, "").root}` : "";
-  const server = office.opencode.managed === undefined ? "" : ` It also enables ${yield* plain(() => serverUnit(office))} for OpenCode.`;
+  const server = office.opencode.managed === undefined ? "" : ` It also enables ${serverUnit(office)} for OpenCode.`;
   const confD = yield* globalConfD();
   const { envFile, machineRecord: record } = yield* machineFolders;
 
@@ -455,7 +453,7 @@ export const setupCommand = Command.make(
     const verbose = yield* VerboseFlag;
     const options = { ownerEmail: Option.getOrUndefined(ownerEmail), generateAgeKey, installDeps, manageMachine, verbose };
 
-    yield* withReporter("setup", office, reporter => setup(office, options, reporter), { verbose }).pipe(Effect.provide(httpClient));
+    yield* withReporter("setup", office, reporter => setup(office, options, reporter), { verbose });
   })),
 ).pipe(
   Command.withDescription("guide resumable onboarding (explicit consent to create a host identity). office.yaml's git block declares the commit identity and GitHub (credentials: gh)"),

@@ -6,7 +6,6 @@ import { writeAppliedReferences } from "../../features/references/applied-refere
 import { planUnmet } from "../../features/tools/host.ts";
 import { publishedView, type GatheredPackage, type GatherProblem, gatherPackages, problemLines } from "../../gather.ts";
 import { failure, isFailure, type Change } from "../../lib/change.ts";
-import { plain } from "../../lib/plain.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { parsePackageLock } from "../../lock-schema.ts";
 import { lockFile } from "../../versions.ts";
@@ -38,7 +37,7 @@ const admissionProblems = Effect.fnUntraced(function* (office: Office, packages:
   return problems;
 });
 
-/** Plain code throws Node's errors, which plain() keeps as defects: any failure is a FAILED line in the outcome, as it was. */
+/** Any failure, a defect included, is a FAILED line in the outcome. */
 const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);

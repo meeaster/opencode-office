@@ -1,9 +1,9 @@
 // The office package's `ignore_claude_synced_skills` and `ignore_skill_folders` settings: folders outside the office whose skills
 // its sessions don't get, such as the one a desktop app syncs account skills into. The plugin
 // removes each loaded skill whose file is inside one of them; `ignoredSkills` reads the same
-// folders to say which those are. Nothing here lists skill IDs by hand, so a skill that appears in
-// a folder later is covered. `office check` calls the folder readers (`ignoredSkills`,
-// `describeIgnoredSkills`) from plain code, so they stay plain until it converts.
+// folders to say which those are, for `office check`. Nothing here lists skill IDs by hand, so a
+// skill that appears in a folder later is covered. Its reads are Node's, in Effects that need no
+// services: OpenCode gives the plugin none.
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Effect } from "effect";
@@ -126,16 +126,18 @@ export function skillsIn(folder: string): FoundSkill[] {
 export type IgnoredSkills = {
   /** The setting's folders, expanded. */
   folders: string[];
+  /** Those of them that don't exist. */
+  missing: string[];
   /** Skills in those folders that sessions don't get. */
   hidden: FoundSkill[];
 };
 
 /** What the setting hides for an office, by reading the folders as they are now. */
-export function ignoredSkills(office: string, settingFolders: string[], home: string): IgnoredSkills {
+export const ignoredSkills = Effect.fn("office.ignoredSkills")(function* (office: string, settingFolders: string[], home: string) {
   const folders = settingFolders.map((folder) => expandFolder(folder, home, office));
 
-  return { folders, hidden: folders.flatMap(skillsIn) };
-}
+  return yield* Effect.sync((): IgnoredSkills => ({ folders, missing: folders.filter((folder) => !existsSync(folder)), hidden: folders.flatMap(skillsIn) }));
+});
 
 /** A path under the home as ~/…, others as they are. */
 function short(home: string, path: string): string {
@@ -147,6 +149,6 @@ export function describeIgnoredSkills(found: IgnoredSkills, home: string): strin
   return found.folders.map((folder) => {
     const hidden = found.hidden.filter((skill) => contains(folder, skill.path)).map((skill) => skill.id);
 
-    return `${short(home, folder)}: ${existsSync(folder) ? (hidden.length > 0 ? `hides ${hidden.join(", ")}` : "holds no skills to hide") : "doesn't exist, so nothing is hidden"}`;
+    return `${short(home, folder)}: ${!found.missing.includes(folder) ? (hidden.length > 0 ? `hides ${hidden.join(", ")}` : "holds no skills to hide") : "doesn't exist, so nothing is hidden"}`;
   });
 }

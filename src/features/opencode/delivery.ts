@@ -3,9 +3,8 @@ import { Effect, FileSystem, Result } from "effect";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type { ChildProcessSpawner } from "effect/process";
-import { planCopy, stagingFolder } from "../../../sdk/copy-tree.ts";
+import { type CopyPlan, planCopy, stagingFolder } from "../../../sdk/copy-tree.ts";
 import { renameNoReplace } from "../../lib/no-replace.ts";
-import { plain } from "../../lib/plain.ts";
 import { OfficeError, type Office } from "../../office.ts";
 import type { InstalledPackages } from "../../loader/definitions/inventory.ts";
 import { builtinSource, gitSelection, readRecord, sourceFile } from "../../loader/sources/copies.ts";
@@ -158,9 +157,9 @@ export const pluginProblem = Effect.fn("opencode.pluginProblem")(function* (offi
 
   if (!current?.copied) return `${at} is missing its Office copy; office sync copies it`;
 
-  const compared = yield* Effect.try({ try: () => planCopy(plugin.source, join(office.dir, at)), catch: (error) => error }).pipe(Effect.result);
+  const compared = yield* planCopy(plugin.source, join(office.dir, at)).pipe(Effect.result);
 
-  if (Result.isFailure(compared)) return `${at}: ${compared.failure instanceof Error ? compared.failure.message : String(compared.failure)}`;
+  if (Result.isFailure(compared)) return `${at}: ${compared.failure.message}`;
 
   const { differences } = compared.success;
 
@@ -291,10 +290,10 @@ export const deliverPlugins = Effect.fn("opencode.deliverPlugins")(function* (of
   const copies = yield* readCopies(office);
   const current = new Map((yield* entries(office, copies)).map(item => [item.name, item]));
   const cloned = new Set(office.plugins.map(plugin => plugin.name));
-  const plans = new Map<string, ReturnType<typeof planCopy>>();
+  const plans = new Map<string, CopyPlan>();
 
   for (const [name, plugin] of installed.plugins) {
-    if (plugin.kind === "copy") plans.set(name, yield* plain(() => planCopy(plugin.source, join(folder, name), pluginEntrypoints)));
+    if (plugin.kind === "copy") plans.set(name, yield* planCopy(plugin.source, join(folder, name), yield* pluginEntrypoints(plugin.source)).pipe(Effect.mapError(error => new OfficeError({ message: error.message }))));
   }
 
   yield* writeDeclarations(office, installed.declarations);
@@ -343,7 +342,7 @@ export const deliverPlugins = Effect.fn("opencode.deliverPlugins")(function* (of
       yield* writeCopies(office, copies);
     }
 
-    yield* plain(() => plan.write(office.dir));
+    yield* plan.write(office.dir).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
     changes.push(`copied plugin ${at}`);
   }
 

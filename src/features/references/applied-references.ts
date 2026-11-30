@@ -27,24 +27,37 @@ const AppliedReferences = Schema.Struct({
 
 /**
  * The references the last sync applied: the file's rows, or office.yaml's own `references:` when
- * there is no file yet. A file that doesn't read is a problem naming it, never an empty list.
+ * there is no file yet. A file that doesn't read is a problem naming it, never an empty list. Its
+ * reads are Node's, in an Effect that needs no services: the office plugin, which OpenCode gives
+ * none, reads it too.
  */
-export function appliedReferences(dir: string, config: Pick<OfficeConfig, "references">): Result.Result<AppliedReference[], string[]> {
+export const appliedReferences = Effect.fn("references.appliedReferences")(function* (dir: string, config: Pick<OfficeConfig, "references">) {
   const path = join(dir, referenceFile);
-  let read: Result.Result<typeof AppliedReferences.Type, string[]>;
+  const read = yield* Effect.sync((): Result.Result<typeof AppliedReferences.Type, string[]> | undefined => {
+    try {
+      return decode(AppliedReferences, JSON.parse(readFileSync(path, "utf8")));
+    } catch (error) {
+      const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
 
-  try {
-    read = decode(AppliedReferences, JSON.parse(readFileSync(path, "utf8")));
-  } catch (error) {
-    const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
+      // Only nothing at the path is no file yet; a link to nothing is an invalid entry.
+      if (missing && !lstatSync(path, { throwIfNoEntry: false })) return undefined;
 
-    // Only nothing at the path is no file yet; a link to nothing is an invalid entry.
-    if (missing && !lstatSync(path, { throwIfNoEntry: false })) return Result.succeed(config.references.map(reference => ({ ...reference, owner: "office.yaml" })));
+      try {
+        return Result.fail([missing ? `is a link to ${readlinkSync(path)}, which doesn't exist` : messageOf(error)]);
+      } catch (linkError) {
+        return Result.fail([messageOf(linkError)]);
+      }
+    }
+  });
+  const references: Result.Result<AppliedReference[], string[]> = read === undefined
+    ? Result.succeed(config.references.map(reference => ({ ...reference, owner: "office.yaml" })))
+    : Result.isSuccess(read) ? Result.succeed(read.success.references) : Result.fail(read.failure.map(message => `${referenceFile}: ${message}`));
 
-    read = Result.fail([missing ? `is a link to ${readlinkSync(path)}, which doesn't exist` : error instanceof Error ? error.message : String(error)]);
-  }
+  return references;
+});
 
-  return Result.isSuccess(read) ? Result.succeed(read.success.references) : Result.fail(read.failure.map(message => `${referenceFile}: ${message}`));
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**

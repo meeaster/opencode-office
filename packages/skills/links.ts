@@ -1,7 +1,7 @@
 import { dirname, join, relative, sep } from "node:path";
 import { Effect, FileSystem, Result, Schema } from "effect";
 import { PackageError, type Problem } from "@office/sdk";
-import { planCopy, stagingFolder } from "@office/sdk/copy-tree";
+import { type CopyPlan, planCopy, stagingFolder } from "@office/sdk/copy-tree";
 import { linkFolder } from "./catalog.ts";
 import { entryAt, linkAt } from "./files.ts";
 import { stateFolder } from "./git.ts";
@@ -87,11 +87,10 @@ type Change =
   | { kind: "link"; path: string; target: string; label: string }
   | { kind: "relink"; path: string; from: string; target: string; label: string }
   | { kind: "unlink"; path: string; from: string }
-  | { kind: "copy"; path: string; from?: string; plan: ReturnType<typeof planCopy>; label: string }
+  | { kind: "copy"; path: string; from?: string; plan: CopyPlan; label: string }
   | { kind: "remove copy"; path: string }
   | { kind: "release"; path: string; why: string };
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export const planDelivery = Effect.fn("skills.planDelivery")(function* (office: string, wanted: ReadonlyMap<string, Delivery>, receipt: Receipt, deferred: ReadonlySet<string> = new Set()) {
   const changes: Change[] = [];
@@ -118,10 +117,9 @@ export const planDelivery = Effect.fn("skills.planDelivery")(function* (office: 
     const { label } = delivery;
 
     if (delivery.kind === "copy") {
-      // copy-tree is still plain: its reads run here as one synchronous step.
-      const plan = yield* Effect.result(Effect.try({ try: () => planCopy(delivery.source, join(office, path), () => new Set(["SKILL.md"])), catch: messageOf }));
+      const plan = yield* Effect.result(planCopy(delivery.source, join(office, path), new Set(["SKILL.md"])));
 
-      if (Result.isFailure(plan)) problems.push(`${path}: ${plan.failure}`);
+      if (Result.isFailure(plan)) problems.push(`${path}: ${plan.failure.message}`);
       else if (plan.success.differences.length || !copied) changes.push({ kind: "copy", path, from: current === recorded ? recorded : undefined, plan: plan.success, label });
 
       continue;
@@ -184,10 +182,7 @@ const realFolders = Effect.fnUntraced(function* (office: string, path: string, c
 
 type Exclude = (path: string) => Effect.Effect<readonly string[], PackageError>;
 
-/**
- * Excludes a copy's future folder before it is claimed, checking its ignore rules even when it
- * replaces a link. copy-tree's `excludeCopy` takes a synchronous `exclude`, so this is its Effect twin.
- */
+/** Excludes a copy's future folder before it is claimed, checking its ignore rules even when it replaces a link. */
 const excludeCopy = Effect.fnUntraced(function* (office: string, path: string, exclude: Exclude) {
   const fs = yield* FileSystem.FileSystem;
   const target = join(office, path);
@@ -258,8 +253,7 @@ export const applyDelivery = Effect.fn("skills.applyDelivery")(function* (office
         yield* writeReceipt(office, held);
       }
 
-      // copy-tree is still plain: its writes run here as one synchronous step.
-      yield* Effect.try({ try: () => change.plan.write(office), catch: error => new PackageError({ message: messageOf(error) }) });
+      yield* change.plan.write(office);
       lines.push(`copied skill ${path} (${change.label})`);
       continue;
     } else if (change.kind === "remove copy") {

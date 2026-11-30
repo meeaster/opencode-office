@@ -11,7 +11,6 @@ import { down } from "../../../commands/compose.ts";
 import { failureOf, runExit, run } from "../../../../test/support/effect.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { changeText } from "../../../lib/change.ts";
-import { httpClient } from "../../../lib/http.ts";
 import { releaseMachine, syncMachine } from "../../machine/owned-files.ts";
 import { machineReconciliation } from "../../machine/plan.ts";
 import { grantConsent, readMachine } from "../../machine/record.ts";
@@ -143,7 +142,7 @@ esac
     expect(existsSync(join(config.state, "systemd", `${native}.json`))).toBe(true);
     expect(existsSync(marker)).toBe(false);
     expect(readFileSync(join(dir, "systemctl.calls"), "utf8")).toContain(`--user stop ${plan.unit}\n`);
-    expect(await run(Effect.provide(updatePeer(config), httpClient))).toBeUndefined();
+    expect(await run(updatePeer(config))).toBeUndefined();
   } finally {
     process.env.PATH = path;
     rmSync(plan.path, { force: true });

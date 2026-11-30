@@ -1,60 +1,74 @@
-import { randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { rmdirSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
+import { Effect, FileSystem, PlatformError } from "effect";
+
+import { PackageError } from "./index.ts";
 
 export const stagingFolder = ".office/tmp";
 
 type Node = { kind: "folder" } | { kind: "file"; mode: number } | { kind: "other" };
 
-function tree(root: string, source: boolean) {
+/** What is at `path`, without following a link; undefined when nothing is. */
+const infoAt = (fs: FileSystem.FileSystem, path: string) => fs.lstat(path).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
+
+const tree = Effect.fnUntraced(function* (root: string, source: boolean) {
+  const fs = yield* FileSystem.FileSystem;
   const nodes = new Map<string, Node>();
 
-  function visit(path: string) {
+  const visit = (path: string): Effect.Effect<void, PackageError | PlatformError.PlatformError> => Effect.gen(function* () {
     const absolute = join(root, path);
-    const info = lstatSync(absolute, { throwIfNoEntry: false });
+    const info = yield* infoAt(fs, absolute);
 
-    if (info?.isDirectory()) {
+    if (info?.type === "Directory") {
       nodes.set(path, { kind: "folder" });
 
-      for (const name of readdirSync(absolute).sort()) visit(join(path, name));
-    } else if (info?.isFile() && path !== "") {
+      for (const name of (yield* fs.readDirectory(absolute)).sort()) yield* visit(join(path, name));
+    } else if (info?.type === "File" && path !== "") {
       nodes.set(path, { kind: "file", mode: info.mode & 0o7777 });
     } else if (source) {
-      throw new Error(`cannot copy ${absolute}: ${info?.isSymbolicLink() ? "symbolic link" : path === "" ? "expected a real folder" : "expected a regular file"}`);
+      return yield* new PackageError({ message: `cannot copy ${absolute}: ${info?.type === "SymbolicLink" ? "symbolic link" : path === "" ? "expected a real folder" : "expected a regular file"}` });
     } else if (info) {
       nodes.set(path, { kind: "other" });
     }
-  }
+  });
 
-  visit("");
+  yield* visit("");
 
   return nodes;
-}
+});
 
-function directory(office: string, path: string, create = false) {
+const directory = Effect.fnUntraced(function* (office: string, path: string, create = false) {
+  const fs = yield* FileSystem.FileSystem;
   let folder = office;
 
   for (const part of relative(office, path).split(sep)) {
     if (!part) continue;
     folder = join(folder, part);
-    const info = lstatSync(folder, { throwIfNoEntry: false });
+    const info = yield* infoAt(fs, folder);
 
-    if (info?.isDirectory()) continue;
+    if (info?.type === "Directory") continue;
 
-    if (!info && create) mkdirSync(folder);
-    else throw new Error(`cannot deliver copy through ${folder}: expected a real folder`);
+    if (!info && create) yield* fs.makeDirectory(folder);
+    else return yield* new PackageError({ message: `cannot deliver copy through ${folder}: expected a real folder` });
   }
+});
+
+function sameBytes(a: Uint8Array, b: Uint8Array) {
+  return a.length === b.length && a.every((byte, index) => byte === b[index]);
 }
 
-export function copyExcludePath(office: string, path: string) {
-  return lstatSync(join(office, path), { throwIfNoEntry: false })?.isSymbolicLink() ? path : `${path}/`;
-}
+/** A file or folder failure as the one line office prints, in the platform's own words. */
+const packageFailure = Effect.mapError((error: PackageError | PlatformError.PlatformError) => PlatformError.isPlatformError(error) ? new PackageError({ message: error.message }) : error);
 
-/** Compares a source with an already-owned or vacant destination, without following links in either tree. */
-export function planCopy(source: string, destination: string, last?: (source: string) => ReadonlySet<string>) {
-  const incoming = tree(source, true);
-  const existing = tree(destination, false);
-  const delayed = last?.(source);
+/**
+ * Compares a source with an already-owned or vacant destination, without following links in either
+ * tree. `last` names the source's files to write after every other, such as the entrypoints that
+ * load the rest.
+ */
+export const planCopy = Effect.fn("copyTree.planCopy")(function* (source: string, destination: string, last?: ReadonlySet<string>) {
+  const fs = yield* FileSystem.FileSystem;
+  const incoming = yield* tree(source, true);
+  const existing = yield* tree(destination, false);
   const folders: string[] = [];
   const files: { path: string; mode: number }[] = [];
   const entrypoints = new Map<string, number>();
@@ -69,9 +83,9 @@ export function planCopy(source: string, destination: string, last?: (source: st
       if (current?.kind === "folder") continue;
       folders.push(path);
     } else if (node.kind === "file") {
-      if (current?.kind === "file" && node.mode === current.mode && readFileSync(join(source, path)).equals(readFileSync(join(destination, path)))) continue;
+      if (current?.kind === "file" && node.mode === current.mode && sameBytes(yield* fs.readFile(join(source, path)), yield* fs.readFile(join(destination, path)))) continue;
 
-      if (delayed?.has(path)) entrypoints.set(path, node.mode);
+      if (last?.has(path)) entrypoints.set(path, node.mode);
       else files.push({ path, mode: node.mode });
     }
 
@@ -91,54 +105,55 @@ export function planCopy(source: string, destination: string, last?: (source: st
     differences.push(path);
   }
 
-  for (const path of delayed ?? []) {
+  for (const path of last ?? []) {
     const mode = entrypoints.get(path);
 
     if (mode !== undefined) files.push({ path, mode });
   }
 
-  return {
-    differences,
-    write(office: string) {
-      const staging = join(office, stagingFolder);
+  const write = Effect.fn("copyTree.write")(function* (office: string) {
+    const staging = join(office, stagingFolder);
 
-      if (files.length) directory(office, staging, true);
-      directory(office, dirname(destination), true);
+    if (files.length) yield* directory(office, staging, true);
+    yield* directory(office, dirname(destination), true);
 
-      for (const path of folders) {
-        const target = join(destination, path);
+    for (const path of folders) {
+      const target = join(destination, path);
 
-        directory(office, dirname(target));
+      yield* directory(office, dirname(target));
 
-        if (blockers.has(path)) rmSync(target, { force: true });
-        mkdirSync(target);
-      }
+      if (blockers.has(path)) yield* fs.remove(target, { force: true });
+      yield* fs.makeDirectory(target);
+    }
 
-      for (const { path, mode } of files) {
-        const target = join(destination, path);
-        const staged = join(staging, `copy-${randomUUID()}`);
+    for (const { path, mode } of files) {
+      const target = join(destination, path);
 
-        try {
-          writeFileSync(staged, readFileSync(join(source, path)), { flag: "wx", mode: 0o600 });
-          chmodSync(staged, mode);
+      yield* Effect.scoped(Effect.gen(function* () {
+        const staged = yield* fs.makeTempFileScoped({ directory: staging, prefix: "copy-" });
 
-          directory(office, dirname(target));
+        yield* fs.writeFile(staged, yield* fs.readFile(join(source, path)));
+        yield* fs.chmod(staged, mode);
+        yield* directory(office, dirname(target));
 
-          if (existing.get(path)?.kind === "folder") rmSync(target, { recursive: true });
-          renameSync(staged, target);
-        } finally {
-          rmSync(staged, { force: true });
-        }
-      }
+        if (existing.get(path)?.kind === "folder") yield* fs.remove(target, { recursive: true });
+        yield* fs.rename(staged, target);
+      }));
+    }
 
-      for (const path of stale) {
-        const target = join(destination, path);
+    for (const path of stale) {
+      const target = join(destination, path);
 
-        directory(office, dirname(target));
+      yield* directory(office, dirname(target));
 
-        if (existing.get(path)?.kind === "folder") rmdirSync(target);
-        else unlinkSync(target);
-      }
-    },
-  };
-}
+      // Only an empty folder: anything that appeared in it since the plan stays. FileSystem has no remove-only-if-empty.
+      if (existing.get(path)?.kind === "folder") yield* Effect.try({ try: () => rmdirSync(target), catch: error => new PackageError({ message: error instanceof Error ? error.message : String(error) }) });
+      else yield* fs.remove(target);
+    }
+  }, packageFailure);
+
+  return { differences, write };
+}, packageFailure);
+
+/** A copy's plan, as `planCopy` makes it. */
+export type CopyPlan = Effect.Success<ReturnType<typeof planCopy>>;

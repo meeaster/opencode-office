@@ -14,7 +14,6 @@ import { type Candidate, type Release, selectToolRelease } from "../releases.ts"
 import { activate } from "../applied.ts";
 import { wantedFirewall } from "../firewall.ts";
 import { hostWrappers } from "../sfw.ts";
-import { httpClient } from "../../../lib/http.ts";
 import { failureOf, run } from "../../../../test/support/effect.ts";
 import { Effect } from "effect";
 import { readOffice } from "../../../../test/support/office.ts";
@@ -64,7 +63,7 @@ async function office(): Promise<Office> {
 
 /** Setup's dependencies step, finding `candidate()` as the newest mise unless `options` says otherwise. */
 function onboarding(office: Office, installDeps: boolean, confirm: ((text: string) => Effect.Effect<string>) | undefined, options: Parameters<typeof onboardHostTools>[3] = {}) {
-  return onboardHostTools(office, installDeps, confirm, { lookupMise: () => Effect.sync(() => candidate()), ...options }).pipe(Effect.provide(httpClient));
+  return onboardHostTools(office, installDeps, confirm, { lookupMise: () => Effect.sync(() => candidate()), ...options });
 }
 
 /** Where the fake mise installs a tool's commands. */
@@ -308,7 +307,7 @@ test("integrity failures fail closed, and bootstrap checks the exact executable 
   selected.release.assets.push(asset);
 
   try {
-    const install = () => installMise(selected).pipe(Effect.provide(httpClient));
+    const install = () => installMise(selected);
 
     expect((await failureOf(install())).message).toContain("SHA-256 verification");
     expect((await run(installedTool("mise")))).toBeUndefined();

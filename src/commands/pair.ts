@@ -9,7 +9,6 @@ import { commandOffice, inReader, OfficeFlag } from "./invocation.ts";
 
 import { type Office, OfficeError } from "../office.ts";
 import { requestOpenCode } from "../features/opencode/opencode-request.ts";
-import { httpClient } from "../lib/http.ts";
 import { openDecodeOptions } from "../parse.ts";
 
 const Pairing = Schema.fromJsonString(Schema.Struct({ code: Schema.String, expires_in: Schema.Number }));
@@ -36,7 +35,7 @@ export const pairCommand = Command.make(
     const office = yield* commandOffice;
 
     yield* Console.log(yield* pair(office, Option.getOrUndefined(origin)));
-  }).pipe(Effect.provide(httpClient))),
+  })),
 ).pipe(
   Command.withDescription("print a one-time link that connects the OpenCode app or a browser"),
   Command.withGlobalFlags([OfficeFlag]),

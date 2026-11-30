@@ -98,10 +98,11 @@ test("every skill in the ignored folders is hidden, whatever skill of the office
   // No folder of a package is read to guess which IDs to spare.
   write(join(office, ".office/packages/office/skills/office/SKILL.md"));
 
-  const found = ignoredSkills(office, ["~/.claude/skills/synced", "~/missing"], home);
+  const found = Effect.runSync(ignoredSkills(office, ["~/.claude/skills/synced", "~/missing"], home));
 
   expect(found).toEqual({
     folders: [synced, join(home, "missing")],
+    missing: [join(home, "missing")],
     hidden: [
       { id: "docx", path: join(synced, "bucket-1/docx") },
       { id: "office", path: join(synced, "bucket-1/office") },
@@ -117,5 +118,5 @@ test("every skill in the ignored folders is hidden, whatever skill of the office
 test("without the setting nothing is hidden", () => {
   write(join(home, ".claude/skills/synced/bucket-1/docx/SKILL.md"));
 
-  expect(ignoredSkills(office, [], home)).toEqual({ folders: [], hidden: [] });
+  expect(Effect.runSync(ignoredSkills(office, [], home))).toEqual({ folders: [], missing: [], hidden: [] });
 });

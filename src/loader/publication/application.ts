@@ -10,7 +10,6 @@ import { deliverPlugins, withPluginPlan } from "../../features/opencode/delivery
 import { type Declaration, readDeclarations } from "../../features/opencode/declarations.ts";
 import { syncTools } from "../../features/mise-integration/delivery.ts";
 import { type Office, OfficeError } from "../../office.ts";
-import { plain } from "../../lib/plain.ts";
 import { removePackage } from "../sources/copies.ts";
 import { prepareAppliedSettings, publishAppliedSettings } from "../../applied-settings.ts";
 import { publishToolsLocation } from "../../features/tools/applied.ts";
@@ -110,7 +109,7 @@ export class SyncStopped extends Schema.TaggedError<SyncStopped>()("SyncStopped"
   step: Schema.Literals(["hook", "plugins"]),
 }) {}
 
-/** Plain code throws Node's errors, which plain() keeps as defects: any of them stops plugin delivery, as it did. */
+/** Any failure, a defect included, stops plugin delivery. */
 const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
 
 /**

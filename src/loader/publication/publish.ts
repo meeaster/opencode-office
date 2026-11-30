@@ -2,7 +2,6 @@ import { basename, join } from "node:path";
 import { Effect, FileSystem, Result } from "effect";
 import { parse } from "yaml";
 import { failure, isFailure, type Change } from "../../lib/change.ts";
-import { plain } from "../../lib/plain.ts";
 import { loadOffice, type Office, OfficeError } from "../../office.ts";
 import { OfficeConfig } from "../../schema.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
@@ -98,7 +97,7 @@ export const publishPackages = Effect.fn("publication.publishPackages")(function
 
 const asOutcome = (value: Outcome): Outcome => value;
 
-/** Plain code throws Node's errors, which plain() keeps as defects: any failure is the publication's FAILED line, as it was. */
+/** Any failure, a defect included, is the publication's FAILED line. */
 const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
 
 // office.yaml's bytes as they are, a leading BOM included, since an update writes them back edited.

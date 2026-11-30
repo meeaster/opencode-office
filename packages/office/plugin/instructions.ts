@@ -34,7 +34,7 @@ const readOffice = Effect.fn("office.readOffice")(function* (office: string) {
 
   const config = result.success;
   const tools = resolveTools(config);
-  const references = yield* Effect.try({ try: () => appliedReferences(office, config), catch: error => new OfficeInstructionsError({ path: office, message: errorMessage(error) }) });
+  const references = yield* appliedReferences(office, config);
 
   return Result.succeed<OfficeInfo>({
     name: config.name,

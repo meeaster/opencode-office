@@ -6,7 +6,6 @@ import { resolve } from "node:path";
 
 import { officeInstructions } from "../../packages/office/plugin/instructions.ts";
 import { divertStdout, writeResult } from "../command-stdout.ts";
-import { httpClient } from "../lib/http.ts";
 import { packageSessionText } from "../loader/lifecycle/session.ts";
 import { commandOffice, inReader, Invocation, OfficeFlag } from "./invocation.ts";
 import { sessionInstructions } from "./session-instructions.ts";
@@ -40,7 +39,7 @@ export const instructionsCommand = Command.make(
     }
 
     const text = Option.isSome(session)
-      ? yield* commandOffice.pipe(Effect.flatMap(office => sessionInstructions(office, session.value)), Effect.provide(httpClient))
+      ? yield* commandOffice.pipe(Effect.flatMap(office => sessionInstructions(office, session.value)))
       : yield* officeInstructions(Option.getOrElse(folder, () => resolve(flag ?? process.cwd())));
 
     if (text !== "") yield* Console.log(text);

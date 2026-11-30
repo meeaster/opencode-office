@@ -9,7 +9,6 @@ import { executorAccess } from "./features/executor/executor.ts";
 import { exclusionUpdate, officeInfo } from "./lifecycle-inputs.ts";
 import { loadOffice, OfficeError, replacePackageSetting } from "./office.ts";
 import { schemaSettings } from "./loader/definitions/settings.ts";
-import { httpClient } from "./lib/http.ts";
 import { relative } from "node:path";
 import { Effect, FileSystem, Result, Schema } from "effect";
 import { type CommandInputs, PackageError } from "../sdk/index.ts";
@@ -92,7 +91,7 @@ export const dispatchCommand = Effect.fn("directCommands.dispatchCommand")(funct
       Effect.provide(services),
     );
 
-  const inputs: CommandInputs = { office: officeInfo(office), entries: load.entries, settings: structuredClone(settings), args: match.args, executor: yield* executorAccess(office).pipe(Effect.provide(httpClient)), replaceSetting, updateExcluded: yield* exclusionUpdate(office) };
+  const inputs: CommandInputs = { office: officeInfo(office), entries: load.entries, settings: structuredClone(settings), args: match.args, executor: yield* executorAccess(office), replaceSetting, updateExcluded: yield* exclusionUpdate(office) };
 
   if (command.run) yield* restore;
 

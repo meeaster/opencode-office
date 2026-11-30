@@ -7,7 +7,6 @@ import { Command, Flag } from "effect/cli";
 
 import { type Office, OfficeError } from "../office.ts";
 import { type OpenCodeAnswer, requestOpenCode } from "../features/opencode/opencode-request.ts";
-import { httpClient } from "../lib/http.ts";
 import { openDecodeOptions } from "../parse.ts";
 import { looseStruct } from "../schema.ts";
 import { commandOffice, exitStatus, inReader, OfficeFlag } from "./invocation.ts";
@@ -280,7 +279,7 @@ export const contextCommand = Command.make(
     yield* Console.log(report.text);
 
     if (report.failed) yield* exitStatus(1);
-  }).pipe(Effect.provide(httpClient))),
+  })),
 ).pipe(
   Command.withDescription("measure the tokens the office adds to the first request of a session in the current folder, against an empty folder, on the running OpenCode server. Repeat --model to compare models"),
   Command.withShortDescription("measure the tokens the office adds to the first request of a session in the current folder"),

@@ -4,9 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { syncLines as sync } from "../support/sync.fixture.ts";
-import { declaredCommands, nameProblems, packageRoute, reservedSubcommands, reservedWords } from "../../src/command-table.ts";
+import { commandWords, declaredCommands, nameProblems, packageRoute as routeOf, reservedSubcommands, reservedWords } from "../../src/command-table.ts";
 import { office } from "../../src/commands/office.ts";
-import { OfficeError } from "../../src/office.ts";
 import { git } from "../support/git.ts";
 import { parseManifest } from "../../src/loader/sources/manifest-schema.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
@@ -86,6 +85,8 @@ test("a package can't take a first word of the CLI's own commands, nor opencode 
   expect(messages(owned("ink", "references list"), owned("press", "opencode tidy"), owned("quill", "seeds list"), owned("pages", "apps deploy"))).toEqual([]);
 });
 
+const packageRoute = (args: string[]) => routeOf(Result.getOrThrow(commandWords(args)));
+
 test("a package command's words are the tokens as given, without --office, flags such as --help too; the CLI's own commands and opencode inspect stay the CLI's", () => {
   expect(packageRoute(["notes", "show", "my notes/a b.md", "--force", "-x"])).toEqual({ office: undefined, words: ["notes", "show", "my notes/a b.md", "--force", "-x"] });
   expect(packageRoute(["--office", "/o", "notes", "show", "x"])).toEqual({ office: "/o", words: ["notes", "show", "x"] });
@@ -104,12 +105,12 @@ test("only tokens before -- are the CLI's: the package gets -- and what follows 
   expect(packageRoute(["notes", "--"])).toEqual({ office: undefined, words: ["notes", "--"] });
   expect(packageRoute(["notes", "--office=--help"])).toEqual({ office: "--help", words: ["notes"] });
 
-  expect(() => packageRoute(["notes", "show", "--office"])).toThrow(new OfficeError({ message: "option --office needs a folder: --office <dir>" }));
-  expect(() => packageRoute(["notes", "--office", "--", "x"])).toThrow("option --office is ambiguous: -- starts with a dash; to name such a folder, use --office=--");
-  expect(() => packageRoute(["--office", "--help", "notes"])).toThrow("option --office is ambiguous: --help starts with a dash; to name such a folder, use --office=--help");
-  expect(() => packageRoute(["notes", "--office", "-h"])).toThrow("option --office is ambiguous");
+  expect(commandWords(["notes", "show", "--office"])).toEqual(Result.fail("option --office needs a folder: --office <dir>"));
+  expect(commandWords(["notes", "--office", "--", "x"])).toEqual(Result.fail("option --office is ambiguous: -- starts with a dash; to name such a folder, use --office=--"));
+  expect(commandWords(["--office", "--help", "notes"])).toEqual(Result.fail("option --office is ambiguous: --help starts with a dash; to name such a folder, use --office=--help"));
+  expect(commandWords(["notes", "--office", "-h"])).toEqual(Result.fail("option --office is ambiguous: -h starts with a dash; to name such a folder, use --office=-h"));
 
-  expect(() => packageRoute(["sync", "--office"])).toThrow("option --office needs a folder");
+  expect(commandWords(["sync", "--office"])).toEqual(Result.fail("option --office needs a folder: --office <dir>"));
   expect(packageRoute(["env", "--", "ls", "--office"])).toBeUndefined();
 });
 

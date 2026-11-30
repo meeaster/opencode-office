@@ -1,6 +1,5 @@
 import { Console, Effect } from "effect";
 import { Command } from "effect/cli";
-import { httpClient } from "../../lib/http.ts";
 
 import { machineReport } from "../../features/machine/owned-files.ts";
 import { machineReconciliation } from "../../features/machine/plan.ts";
@@ -130,7 +129,7 @@ export const checkCommand = Command.make("check", {}, () => inReader(Effect.gen(
       yield* reporter.finish([]);
     }), { verbose });
   } else if (!(yield* check(office))) yield* exitStatus(1);
-})).pipe(Effect.provide(httpClient))).pipe(
+}))).pipe(
   Command.withDescription("report drift from office.yaml and the tool, the running containers and opted-in managed OpenCode, the applied settings included; it writes nothing (office sync publishes them)"),
   Command.withShortDescription("report drift from office.yaml and the tool, the running services and managed OpenCode; writes nothing"),
   Command.withGlobalFlags([OfficeFlag, VerboseFlag]),

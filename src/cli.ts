@@ -1,11 +1,10 @@
 // The `office` command: initialize, sync, check and run an office. See README.md.
 import * as BunServices from "@effect/platform-bun/BunServices";
-import { Console, Effect, Runtime } from "effect";
+import { Console, Effect, Layer, Result, Runtime } from "effect";
 
-import { plain } from "./lib/plain.ts";
 import { commandHelp, dispatchCommand, type Reader } from "./direct-commands.ts";
 import { commandWords, packageRoute, reservedWord } from "./command-table.ts";
-import { currentOffice, findOffice } from "./office.ts";
+import { currentOffice, findOffice, OfficeError } from "./office.ts";
 import { hasPublishedSet } from "./loader/installed/paths.ts";
 import { bindReader, runReader } from "./loader/installed/reader.ts";
 import { evaluateAdmission } from "./loader/publication/admission.ts";
@@ -14,6 +13,7 @@ import { shutdownPackages } from "./loader/lifecycle/shutdown.ts";
 import { emitEvent, runFullSync } from "./loader/lifecycle/full-sync.ts";
 import { evaluateAccess } from "./loader/access.ts";
 import { version } from "./tool.ts";
+import { httpClient } from "./lib/http.ts";
 
 // The CLI's own commands, with the parser they are declared with, load only when one runs.
 const commands = Effect.promise(() => import("./commands/office.ts"));
@@ -142,10 +142,13 @@ const main = Effect.gen(function* () {
 
   if (worker.done) return;
   const { args, bound } = worker;
-  const route = yield* plain(() => packageRoute(args));
+  const line = commandWords(args);
+
+  if (Result.isFailure(line)) return yield* new OfficeError({ message: line.failure });
+  const route = packageRoute(line.success);
 
   if (route) return yield* packageCommand(args, route.words, route.office, bound);
-  const { office, words } = yield* plain(() => commandWords(args));
+  const { office, words } = line.success;
 
   if (words.every(word => word === "--help" || word === "-h")) return yield* rootHelp(args, office, bound);
 
@@ -177,4 +180,4 @@ const runMain = Runtime.makeRunMain(({ fiber, teardown }) => {
   }));
 });
 
-runMain(rendered(main).pipe(Effect.provide(BunServices.layer)), { disableErrorReporting: true });
+runMain(rendered(main).pipe(Effect.provide(Layer.merge(BunServices.layer, httpClient))), { disableErrorReporting: true });

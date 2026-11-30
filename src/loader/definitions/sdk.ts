@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import type * as EffectModule from "effect";
 import type * as EffectProcess from "effect/process";
 import { ExecutorRequestError, Package, PackageError, Registry } from "../../../sdk/index.ts";
+import { planCopy, stagingFolder } from "../../../sdk/copy-tree.ts";
 import { highestTag } from "../../../sdk/git-tags.ts";
 import { redactUrl } from "../../../sdk/redact-url.ts";
 
@@ -28,6 +29,7 @@ export const registerSdk = Effect.sync(() => {
     name: "@office/sdk",
     setup(build) {
       build.module("@office/sdk", () => ({ exports: { Package, Registry, PackageError, ExecutorRequestError }, loader: "object" }));
+      build.module("@office/sdk/copy-tree", () => ({ exports: { planCopy, stagingFolder }, loader: "object" }));
       build.module("@office/sdk/git-tags", () => ({ exports: { highestTag }, loader: "object" }));
       build.module("@office/sdk/redact-url", () => ({ exports: { redactUrl }, loader: "object" }));
       build.module("effect", () => ({ exports: effect, loader: "object" }));

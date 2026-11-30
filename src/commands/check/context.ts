@@ -4,13 +4,9 @@ import { type AppliedState, appliedState } from "../../applied-settings.ts";
 import { contributedAssets } from "../../features/opencode/assets.ts";
 import { type PluginPlan, withPluginPlan } from "../../features/opencode/delivery.ts";
 import type { Gathered } from "../../gather.ts";
-import { plain } from "../../lib/plain.ts";
 import type { Office, Repository } from "../../office.ts";
 
-/**
- * A step whose any failure is a check's result, as a catch of everything was: plain code throws
- * more than OfficeError, which plain() keeps as a defect, so a defect reads as a failure here too.
- */
+/** A step whose any failure, a defect included, is a check's result. */
 export const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
 
 /** An error's message, or the value as text. */
@@ -30,7 +26,7 @@ export type Report = (ok: boolean | "warn", name: string, detail: string) => voi
 export type Context = { gathered: Gathered; loaded: PluginPlan; claims?: Gathered; references: readonly Repository[]; applied: AppliedState };
 
 export const context = Effect.fn("check.context")(function* (office: Office, gathered: Gathered) {
-  const assets = gathered.complete ? yield* plain(() => contributedAssets(gathered.entries)) : undefined;
+  const assets = gathered.complete ? contributedAssets(gathered.entries) : undefined;
 
   return {
     gathered, loaded: yield* withPluginPlan(office, gathered.inventory, assets),

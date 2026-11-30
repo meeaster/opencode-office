@@ -4,7 +4,6 @@
 import { Console, Effect } from "effect";
 import { Command } from "effect/cli";
 
-import { httpClient } from "../lib/http.ts";
 import type { Office } from "../office.ts";
 import { commandOffice, inReader, OfficeFlag } from "./invocation.ts";
 import { pinFor } from "../features/tools/releases.ts";
@@ -38,7 +37,7 @@ export const pinCommand = Command.make("pin", {}, () => inReader(Effect.gen(func
   const office = yield* commandOffice;
 
   for (const line of yield* pin(office)) yield* Console.log(line);
-}).pipe(Effect.provide(httpClient)))).pipe(
+}))).pipe(
   Command.withDescription("write office.lock's runtime pins for the versions office.yaml pins"),
   Command.withGlobalFlags([OfficeFlag]),
 );

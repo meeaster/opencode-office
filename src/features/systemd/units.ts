@@ -84,7 +84,7 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** `effect` failing with anything plain code under it threw, for a step whose every failure is a line. */
+/** `effect` with a defect as its failure too, for a step whose every failure is a line. */
 const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
 
 const receiptFolder = Effect.fnUntraced(function* (office: Pick<Office, "state">) {

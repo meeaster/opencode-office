@@ -3,7 +3,6 @@ import { dirname, join, resolve } from "node:path";
 import { Config, Effect } from "effect";
 
 import type { Office } from "../../office.ts";
-import { plain } from "../../lib/plain.ts";
 import { officeCommand } from "../../tool.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { hostBinDirs, profileEnvironment } from "./host-profile.ts";
@@ -14,7 +13,7 @@ export type LaunchProfile = { readonly command: string; readonly path: string; r
 
 /** This machine's launch profile, read once before a unit renders, so rendering reads nothing. */
 export const launchProfile = Effect.fn("packageLaunch.launchProfile")(function* () {
-  const command = yield* plain(() => officeCommand());
+  const command = officeCommand();
   const folders = yield* machineFolders;
   const binDirs = hostBinDirs(folders);
   const profile = profileEnvironment(folders, { omitDefaults: true });
