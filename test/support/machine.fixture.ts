@@ -11,6 +11,7 @@ import { miseConfigVariable } from "../../src/features/mise-integration/machine-
 import { definitionText, sharedToolsLock, writePackage } from "./test-package.ts";
 import { run } from "./effect.ts";
 import { readOffice } from "./office.ts";
+import { Effect } from "effect";
 
 export function machineFixture({ scratchHome = false } = {}) {
   const fixture = { dir: "", office: "", confD: "" };
@@ -57,7 +58,7 @@ export async function reportMachine(at: string) {
   const config = await readOffice(at);
   const gathered = await run(gatherPackages(config, { machine: true }));
 
-  return run(machineReport(config, machineReconciliation, gathered.complete ? gathered : undefined));
+  return run(Effect.flatMap(machineReconciliation, hooks => machineReport(config, hooks, gathered.complete ? gathered : undefined)));
 }
 
 export const host = "opencode:\n  mode: host\n  url: http://127.0.0.1:49999\n";

@@ -58,7 +58,7 @@ test("the managed server unit goes through the unit writer: consent and a record
   expect(await refused(plan)).toContain("requires consent");
   await run(grantConsent(config, ""));
   expect(await refused(plan)).toContain("recorded environment file");
-  await run(syncMachine(config, machineReconciliation, await run(gatherPackages(config, { machine: true }))));
+  await run(Effect.flatMap(Effect.zip(machineReconciliation, gatherPackages(config, { machine: true })), ([hooks, packages]) => syncMachine(config, hooks, packages)));
   write(plan.path, "# somebody else's unit\n");
   expect(await refused(plan)).toContain(`${plan.path} exists and office didn't write it`);
   unlinkSync(plan.path);
@@ -77,7 +77,7 @@ test("the managed server unit goes through the unit writer: consent and a record
   expect(fake.calls).toEqual([]);
   expect(readFileSync(plan.path, "utf8")).toBe(plan.text);
 
-  expect(await run(syncMachine(config, machineReconciliation, await run(gatherPackages(config, { machine: true }))))).toEqual([]);
+  expect(await run(Effect.flatMap(Effect.zip(machineReconciliation, gatherPackages(config, { machine: true })), ([hooks, packages]) => syncMachine(config, hooks, packages)))).toEqual([]);
   expect(await run(matchesServerUnit(config, plan))).toBe("current");
 
   // A changed definition waits while the unit runs, and --upgrade writes and reloads it; restarting is startServer's.
@@ -102,7 +102,7 @@ test("the managed server unit goes through the unit writer: consent and a record
   writeFileSync(plan.path, "# edited\n");
   expect(await run(matchesServerUnit(config, next))).toBe("different");
   expect(await refused(next, true)).toContain("changed since office wrote it");
-  expect((await run(releaseMachine(config, machineReconciliation))).map(changeText).join("\n")).toContain(`FAILED to remove ${plan.path}`);
+  expect((await run(Effect.flatMap(machineReconciliation, hooks => releaseMachine(config, hooks)))).map(changeText).join("\n")).toContain(`FAILED to remove ${plan.path}`);
   expect(readFileSync(plan.path, "utf8")).toBe("# edited\n");
   unlinkSync(plan.path);
 });
@@ -119,7 +119,7 @@ test("down stops managed OpenCode and removes its wanted marker even when it ref
   const path = process.env.PATH;
 
   await run(grantConsent(config, ""));
-  await run(syncMachine(config, machineReconciliation, await run(gatherPackages(config, { machine: true }))));
+  await run(Effect.flatMap(Effect.zip(machineReconciliation, gatherPackages(config, { machine: true })), ([hooks, packages]) => syncMachine(config, hooks, packages)));
   await run(writeServerUnit(config, plan, { upgrade: false, manager: fakeManager().manager }));
   write(marker, "");
   write(join(config.state, "systemd", `${native}.json`), JSON.stringify({ owner: "demo", sha256: createHash("sha256").update("[Service]\nExecStart=/bin/true\n").digest("hex") }));

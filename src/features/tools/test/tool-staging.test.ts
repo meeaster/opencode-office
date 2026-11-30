@@ -9,8 +9,8 @@ import { projectionPath, toolsState } from "../applied.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { defaultPins } from "../../../versions.ts";
-import type { Run } from "../selection.ts";
-import { active, apply, dir, fakeMise, lock, measured, office, openspec, provides, requires, resolved, script, seeded, select, sha, stagingOffice, write } from "./tool-staging.fixture.ts";
+import { active, apply, dir, fakeMise, installsOf, lock, measured, office, openspec, provides, registry, requires, resolved, script, seeded, select, sha, stagingOffice, write } from "./tool-staging.fixture.ts";
+import { fakeMise as fakeMemory, isolationOf, pinnedWorld } from "../../../../test/support/mise.ts";
 import { run } from "../../../../test/support/effect.ts";
 import { readOffice } from "../../../../test/support/office.ts";
 
@@ -34,15 +34,15 @@ test("plain apply installs what is missing, verified against office.lock, and a 
   const first = await apply(mise);
 
   // Each tool's identity is what was staged: its executable's SHA-256.
-  expect(first).toEqual({ ok: true, lines: [`installed tool core:bun 1.4.4: ${measured("core:bun", "1.4.4")}`, `installed tool ${openspec} 2.1.1: ${measured(openspec, "2.1.1")}`] });
+  expect(first).toEqual({ failures: [], lines: [`installed tool core:bun 1.4.4: ${measured("core:bun", "1.4.4")}`, `installed tool ${openspec} 2.1.1: ${measured(openspec, "2.1.1")}`] });
   // The exact version from an isolated folder, as mise installs and verifies it, with no lock or check office adds; the npm tool with pnpm.
-  const installs = mise.calls.filter(call => call.argv[2] === "install");
+  const installs = installsOf(mise);
 
   // Each installs fresh, into a new data folder of its own, with a throwaway package store.
-  expect(installs.map(call => [call.env.MISE_LOCKED, call.env.MISE_NPM_PACKAGE_MANAGER, call.env.pnpm_config_minimum_release_age, call.files])).toEqual([[undefined, undefined, "4320", ['mise.toml: [tools]\n"core:bun" = "1.4.4"\n']], [undefined, "pnpm", "4320", [`mise.toml: [tools]\n"${openspec}" = "2.1.1"\n`]]]);
-  expect(installs.map(call => call.env.MISE_DATA_DIR)).toEqual([expect.stringMatching(new RegExp(`^${join(dir, "state/tools/managed/core%3Abun/1.4.4-")}`.replaceAll(".", "\\."))), expect.stringMatching(new RegExp(`^${join(dir, "state/tools/managed/npm%3A%40fission-ai%2Fopenspec/2.1.1-")}`.replaceAll(".", "\\.")))]);
-  expect(installs.every(call => call.env.pnpm_config_store_dir?.startsWith(dirname(call.cwd)))).toBe(true);
-  expect(installs.every(call => call.argv[0] === "sfw" && !call.cwd.startsWith(office) && call.env.MISE_CEILING_PATHS === dirname(call.cwd))).toBe(true);
+  expect(installs.map(({ isolation, tool, version }) => [tool, version, isolation.variables?.MISE_LOCKED, isolation.variables?.MISE_NPM_PACKAGE_MANAGER, isolation.variables?.pnpm_config_minimum_release_age])).toEqual([["core:bun", "1.4.4", undefined, undefined, "4320"], [openspec, "2.1.1", undefined, "pnpm", "4320"]]);
+  expect(installs.map(({ isolation }) => isolation.data)).toEqual([expect.stringMatching(new RegExp(`^${join(dir, "state/tools/managed/core%3Abun/1.4.4-")}`.replaceAll(".", "\\."))), expect.stringMatching(new RegExp(`^${join(dir, "state/tools/managed/npm%3A%40fission-ai%2Fopenspec/2.1.1-")}`.replaceAll(".", "\\.")))]);
+  expect(installs.every(({ isolation }) => isolation.variables?.pnpm_config_store_dir?.startsWith(isolation.root))).toBe(true);
+  expect(installs.every(({ isolation, program }) => JSON.stringify(program) === JSON.stringify({ argv: ["sfw", "mise"] }) && !isolation.dir.startsWith(office) && isolation.trusted === isolation.dir && dirname(isolation.dir) === isolation.root && isolation.ceiling === undefined)).toBe(true);
 
   const ready = await resolved("core:bun", "bun", "1.4.4");
 
@@ -53,7 +53,7 @@ test("plain apply installs what is missing, verified against office.lock, and a 
   const repeat = fakeMise();
   const before = await active();
 
-  expect(await apply(repeat)).toEqual({ ok: true, lines: [] });
+  expect(await apply(repeat)).toEqual({ lines: [], failures: [] });
   expect(repeat.calls).toEqual([]);
   expect(await active()).toEqual(before);
 });
@@ -69,14 +69,14 @@ test("a provider's task must be its own package's, and it runs behind the firewa
 
   const foreign = await apply(fakeMise({ foreign: true }));
 
-  expect(foreign.lines[0]).toBe(`FAILED tool widget@1.0.0: task stage isn't its package's own (mise finds it in ${realpathSync(join(office, "mise.toml"))}, not under ${realpathSync(join(office, "packages/alpha"))})`);
+  expect(foreign.failures[0]).toBe(`tool widget@1.0.0: task stage isn't its package's own (mise finds it in ${realpathSync(join(office, "mise.toml"))}, not under ${realpathSync(join(office, "packages/alpha"))})`);
   expect(await active()).toEqual(fixture);
 
   const mise = fakeMise();
 
-  expect((await apply(mise)).ok).toBe(true);
-  expect(mise.calls.map(call => call.argv.slice(0, 4))).toEqual([["sfw", "mise", "tasks", "info"], ["sfw", "mise", "run", "stage"]]);
-  expect(mise.calls[1].env.PATH?.split(":")[0]).toBe(join(dir, "state/tools/current/bin"));
+  expect((await apply(mise)).failures).toEqual([]);
+  expect(mise.calls.map(call => [call.operation, call.args[2]])).toEqual([["taskSource", "stage"], ["runTask", "stage"]]);
+  expect(isolationOf(mise.calls.at(-1) ?? { operation: "runTask", args: [] }).path).toEqual([join(dir, "state/tools/current/bin")]);
 });
 
 test("a handle resolves through the office's tools as sync located them: an alias its consumer used, and a raised minimum as pending whatever else is on PATH", async () => {
@@ -88,7 +88,7 @@ test("a handle resolves through the office's tools as sync located them: an alia
   const config = await readOffice(office);
 
   expect(resolveBun()).toEqual({ status: "missing" });
-  expect((await apply(fakeMise())).ok).toBe(true);
+  expect((await apply(fakeMise())).failures).toEqual([]);
   expect(resolveBun()).toMatchObject({ status: "ready", version: "1.4.4", path: expect.stringContaining(join(dir, "state/tools/managed/")) });
 
   // A working bun on PATH doesn't satisfy a consumer that needs more than the applied one.
@@ -116,7 +116,7 @@ test("an applied executable that changed, went missing or resolves outside the t
   select("alpha");
   await sync(await readOffice(office), { scope: "packages" });
   await lock({ "core:bun": { version: "1.4.4" } });
-  expect((await apply(fakeMise())).ok).toBe(true);
+  expect((await apply(fakeMise())).failures).toEqual([]);
   const ready = resolveBun();
 
   if (ready.status !== "ready") throw new Error(`bun isn't ready: ${ready.status}`);
@@ -140,8 +140,8 @@ test("an applied executable that changed, went missing or resolves outside the t
     expect(resolveBun()).toEqual({ status: "drifted", version: "1.4.4", identity, message: changed });
     const mise = fakeMise();
 
-    expect(await apply(mise)).toEqual({ ok: false, lines: [`FAILED ${changed}`, "FAILED no tool was installed or switched"] });
-    expect(await apply(mise, true)).toEqual({ ok: false, lines: [`FAILED ${changed}`, "FAILED no tool was installed or switched"] });
+    expect(await apply(mise)).toEqual({ lines: [], failures: [changed, "no tool was installed or switched"] });
+    expect(await apply(mise, true)).toEqual({ lines: [], failures: [changed, "no tool was installed or switched"] });
     expect(mise.calls).toEqual([]);
     expect(await active()).toEqual(fixed);
 
@@ -154,19 +154,24 @@ test("an applied executable that changed, went missing or resolves outside the t
     // Missing.
     rmSync(path);
     expect(resolveBun()).toMatchObject({ status: "drifted", identity, message: expect.stringContaining(`its applied executable bun at ${path} is missing`) });
-    expect((await apply(fakeMise())).lines).toContain(`FAILED tool core:bun 1.4.4: its applied executable bun at ${path} is missing; office neither runs a changed tool nor substitutes another copy: restore the file, or move the office's tools folder ${tools} aside for office up to install afresh`);
+    expect((await apply(fakeMise())).failures).toContain(`tool core:bun 1.4.4: its applied executable bun at ${path} is missing; office neither runs a changed tool nor substitutes another copy: restore the file, or move the office's tools folder ${tools} aside for office up to install afresh`);
 
     // Restored: ready again, as activated.
     write(path, script("core:bun", "1.4.4"));
     expect(resolveBun()).toEqual(ready);
-    expect(await apply(fakeMise())).toEqual({ ok: true, lines: [] });
+    expect(await apply(fakeMise())).toEqual({ lines: [], failures: [] });
     expect(await active()).toEqual(fixed);
 
     // With Socket Firewall off in office.yaml, up that has nothing to select or stage runs no mise and succeeds.
     write(join(office, "office.yaml"), readFileSync(join(office, "office.yaml"), "utf8").replace("minimum_release_age: 3d\n", `minimum_release_age: 3d\ntools:\n  sfw: { version: ${defaultPins.sfw.version}, enabled: false }\n`));
     const config = await readOffice(office);
+    const pinned = join(dir, "pinned-mise");
 
-    expect(await run(reconcileTools(config, await run(gatherPackages(config, { machine: true })), { upgrade: true, run: () => Effect.die(new Error("mise ran")) }))).toEqual({ ok: true, lines: [] });
+    write(pinned, "");
+    const quiet = fakeMemory(pinnedWorld(pinned));
+
+    expect(await run(reconcileTools(config, await run(gatherPackages(config, { machine: true })), { upgrade: true }).pipe(Effect.provide(quiet.layer)))).toEqual({ lines: [], failures: [] });
+    expect(quiet.calls.map(call => call.operation).filter(operation => !["executable", "version", "registry"].includes(operation))).toEqual([]);
   } finally {
     process.env.PATH = saved;
   }
@@ -206,16 +211,16 @@ test("a managed install is fresh and contained: mise naming a file outside its n
 
   write(outside, script("core:bun", "1.4.4"));
   chmodSync(outside, 0o755);
-  const mise = fakeMise();
-  const redirected: Run = (argv, options) => argv[2] === "which" ? Effect.succeed({ status: 0, stdout: `${outside}\n`, stderr: "" }) : mise.run(argv, options);
+  const mise = fakeMise({}, { toolExecutable: () => Effect.succeed(outside) });
   const config = await readOffice(office);
   const gathered = await run(gatherPackages(config, { machine: true }));
-  const result = await run(applyTools(config, gathered.packages, { mise: ["sfw", "mise"], run: redirected, env: process.env, upgrade: false }));
+  const result = await run(applyTools(config, gathered.packages, { mise: { argv: ["sfw", "mise"] }, registry, upgrade: false }).pipe(Effect.provide(mise.layer)));
+  const [{ isolation }] = installsOf(mise);
 
-  expect(result.lines[0]).toBe(`FAILED tool core:bun@1.4.4: mise names ${outside} for executable bun, which isn't inside its fresh install in ${mise.calls[0].env.MISE_DATA_DIR}`);
+  expect(result.failures[0]).toBe(`tool core:bun@1.4.4: mise names ${outside} for executable bun, which isn't inside its fresh install in ${isolation.data}`);
   expect(await active()).toEqual(before);
   // The fresh folder it made is gone with the failed stage.
-  expect(existsSync(mise.calls[0].env.MISE_DATA_DIR ?? "")).toBe(false);
+  expect(existsSync(isolation.data ?? "")).toBe(false);
 });
 
 test("activation switches one link: the record and PATH name the same generation, and a link office doesn't own stops it", async () => {
@@ -227,7 +232,7 @@ test("activation switches one link: the record and PATH name the same generation
   const tools = toolsState(await readOffice(office));
   const fixture = await active();
 
-  expect((await apply(fakeMise())).ok).toBe(true);
+  expect((await apply(fakeMise())).failures).toEqual([]);
   const generation = realpathSync(currentLink(tools));
 
   expect(dirname(realpathSync(activeRecord(tools)))).toBe(generation);

@@ -7,6 +7,7 @@ import { wantedEnvironment } from "./host-env.ts";
 import type { MachineLine, PlanContext, Reconciliation, WantedFiles } from "./owned-files.ts";
 import { machineFolders } from "./paths.ts";
 import { consentCommand } from "./record.ts";
+import { Mise } from "../tools/mise/mise.ts";
 
 export const machinePlan = Effect.fn("machine.machinePlan")(function* (context: PlanContext) {
   const environment = yield* wantedEnvironment(context);
@@ -19,8 +20,9 @@ export const machinePlan = Effect.fn("machine.machinePlan")(function* (context: 
   } satisfies WantedFiles;
 });
 
-export const machineReconciliation = {
-  plan: machinePlan,
+/** The machine's reconciliation, with the `Mise` its plan reads (the registry for machine.toml's holds, the mise the firewall's wrapper runs) captured. */
+export const machineReconciliation = Mise.useSync((mise) => ({
+  plan: (context: PlanContext) => machinePlan(context).pipe(Effect.provideService(Mise, mise)),
   currentManagedFile: isCurrentServerUnit,
   removeManagedFile: removeServerFile,
   removalReason: (office, file) => Effect.gen(function* () {
@@ -44,4 +46,4 @@ export const machineReconciliation = {
   }),
   reportDeferredFile: sfwLine,
   missingDeferredFile: missingSfw,
-} satisfies Reconciliation;
+} satisfies Reconciliation));

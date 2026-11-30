@@ -2,40 +2,15 @@
 // first backend the registry lists for it, the one mise prefers; a backend-qualified name stands
 // for itself. Read offline from the operation's one mise (src/features/tools/host.ts), without any
 // config file, whose aliases and settings would make the answer depend on the machine.
-import { Effect, FileSystem, Result, Schema } from "effect";
-import type { ChildProcessSpawner } from "effect/process";
+import { Effect, FileSystem } from "effect";
 
-import { managedMisePath, miseExecutable } from "./mise-bootstrap.ts";
+import { managedMisePath } from "./tools-root.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { type Office, OfficeError } from "../../office.ts";
-import { runCommand } from "./process.ts";
-import { decode, openDecodeOptions } from "../../parse.ts";
 import { defaultPins } from "../../versions.ts";
+import { Mise, type ToolRegistry } from "./mise/mise.ts";
 
-/** Each registry short name and alias, with the backend it stands for. */
-export type ToolRegistry = ReadonlyMap<string, string>;
-
-const Registry = Schema.Array(Schema.Struct({ short: Schema.String, backends: Schema.Array(Schema.String), aliases: Schema.optionalKey(Schema.Array(Schema.String)) }));
-
-/** The registry from `mise registry --json`'s output: short names first, then aliases no short name has. */
-export function parseRegistry(json: string): ToolRegistry {
-  const read = decode(Registry, JSON.parse(json), openDecodeOptions);
-
-  if (Result.isFailure(read)) throw new Error(`mise registry --json: ${read.failure.join("; ")}`);
-  const registry = new Map<string, string>();
-
-  for (const { short, backends } of read.success) {
-    if (backends[0] !== undefined) registry.set(short, backends[0]);
-  }
-
-  for (const { aliases = [], backends } of read.success) {
-    for (const alias of aliases) {
-      if (backends[0] !== undefined && !registry.has(alias)) registry.set(alias, backends[0]);
-    }
-  }
-
-  return registry;
-}
+export type { ToolRegistry } from "./mise/mise.ts";
 
 /** The backend-qualified tool `name` stands for, or undefined for a short name the registry lacks. */
 export function canonicalTool(registry: ToolRegistry, name: string): string | undefined {
@@ -43,36 +18,13 @@ export function canonicalTool(registry: ToolRegistry, name: string): string | un
 }
 
 /** Reads a registry when it is run; admission runs it only when a short name must be resolved. */
-export type RegistryRead = Effect.Effect<ToolRegistry, OfficeError, FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner>;
+export type RegistryRead = Effect.Effect<ToolRegistry, OfficeError, Mise | FileSystem.FileSystem>;
 
-const read = new Map<string, ToolRegistry>();
-
-const noConfig = { env: { MISE_NO_CONFIG: "1" }, extendEnv: true };
-
-/** The registry of the mise at `mise`, an absolute path, read once per executable in this process. Fails when it can't answer. */
-export const miseRegistry = Effect.fn("registry.miseRegistry")(function* (mise: string) {
-  const known = read.get(mise);
-
-  if (known !== undefined) return known;
-  const ran = yield* runCommand([mise, "registry", "--json"], { cwd: "/", timeout: 60_000, ...noConfig });
-
-  if (ran.status !== 0) return yield* new OfficeError({ message: `${mise} registry --json failed: ${ran.stderr.trim() || `exit status ${ran.status}`}` });
-  const registry = yield* Effect.try({ try: () => parseRegistry(ran.stdout), catch: error => new OfficeError({ message: error instanceof Error ? error.message : String(error) }) });
-
-  read.set(mise, registry);
-
-  return registry;
-});
+/** The registry of the mise at `mise`, an absolute path, read once per executable. Fails when it can't answer. */
+export const miseRegistry = (mise: string) => Mise.use(service => service.registry(mise));
 
 /** The mise an operation on the shared tools runs, by its real absolute path, and the version that file reports. */
 export type AttestedMise = { path: string; version: string };
-
-/** The version the mise at `path` reports, or undefined when it reports none. */
-const reportedVersion = Effect.fnUntraced(function* (path: string) {
-  const ran = yield* runCommand([path, "--version"], { timeout: 30_000, ...noConfig });
-
-  return ran.status === 0 ? /^(\d+\.\d+\.\d+(?:-[\w.-]+)?)/.exec(ran.stdout)?.[1] : undefined;
-});
 
 /** The mise version an office pins: office.yaml's `tools.mise`, else the release's default. */
 function misePin(office: Pick<Office, "tools">): string {
@@ -86,9 +38,10 @@ function misePin(office: Pick<Office, "tools">): string {
  */
 const toolsMise = Effect.fnUntraced(function* (pin: string) {
   const fs = yield* FileSystem.FileSystem;
-  const executable = yield* miseExecutable();
+  const mise = yield* Mise;
+  const executable = yield* mise.executable;
   const path = executable === undefined ? undefined : yield* fs.realPath(executable).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
-  const version = path === undefined ? undefined : yield* reportedVersion(path);
+  const version = path === undefined ? undefined : yield* mise.version(path);
 
   if (path !== undefined && version === pin) return { path, version } satisfies AttestedMise;
   const found = path === undefined ? "there is no mise on PATH or in office's host tools" : `${path} reports ${version ?? "no version"}`;

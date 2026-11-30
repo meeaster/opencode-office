@@ -2,15 +2,16 @@
 // at the top level, so each of its tests gets its own office folder.
 import { afterEach, beforeEach, expect } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 
 import { applyTools } from "../apply.ts";
 import { activeRecord, currentLink, readRecord, resolveIn } from "../../../../packages/tools/applied.ts";
 import { toolsState } from "../applied.ts";
-import type { Run } from "../selection.ts";
+import type { Isolation, MiseOperations } from "../mise/mise.ts";
+import { fakeMise as fakeMemory, fixtureRegistry, isolationOf, miseFailure } from "../../../../test/support/mise.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { grantConsent } from "../../machine/record.ts";
 import type { LockedTool } from "../../../lock-schema.ts";
@@ -87,65 +88,54 @@ export function lock(tools: Record<string, LockedTool>): Promise<void> {
   }));
 }
 
-export type Call = { argv: readonly string[]; cwd: string; env: Readonly<Partial<Record<string, string>>>; files: string[] };
-
 /**
- * A fake mise for staging. `install` puts each exact tool of the folder's mise.toml in the data
- * folder, or fails as mise does for a tool in `broken`, with that error. `run stage` runs the
- * calling package's fake task: it writes the tool's script into the staging folder (altered for a
- * tool in `wrong`), or fails for a tool in `failing`.
+ * A fake mise for staging. `installExact` puts the tool's executable in the install's own data
+ * folder, or fails as mise does for a tool in `broken`, with that error. `runTask` runs the calling
+ * package's fake task: it writes the tool's script into the staging folder (altered for a tool in
+ * `wrong`), or fails for a tool in `failing`. `answers` replace any operation.
  */
-export function fakeMise({ broken = {}, failing = [], foreign = false, wrong = [] }: { broken?: Record<string, string>; failing?: readonly string[]; foreign?: boolean; wrong?: readonly string[] } = {}) {
-  const calls: Call[] = [];
-  const installed = (env: Readonly<Record<string, string>>, tool: string, version: string) => join(env.MISE_DATA_DIR, "installs", tool.replace(/\W+/g, "-"), version);
-
-  const run: Run = (argv, { cwd, env }) => Effect.sync(() => {
-    calls.push({ argv, cwd, env, files: readdirSync(cwd).map(name => `${name}: ${statSync(join(cwd, name)).isFile() ? readFileSync(join(cwd, name), "utf8") : "folder"}`) });
-    const [command, ...args] = argv.slice(2);
-
-    if (command === "tasks") return { status: 0, stdout: JSON.stringify({ name: args[1], source: foreign ? join(office, "mise.toml") : join(cwd, "mise.toml") }), stderr: "" };
-
-    if (command === "run") {
-      if (failing.includes(env.OFFICE_TOOL_NAME)) return { status: 1, stdout: "", stderr: `task ${args[0]} failed` };
-      const staged = join(env.OFFICE_STAGE_DIR, env.OFFICE_TOOL_NAME.split("/").at(-1) ?? "");
-
-      write(staged, `${script(env.OFFICE_TOOL_NAME, env.OFFICE_TOOL_VERSION)}${wrong.includes(env.OFFICE_TOOL_NAME) ? "echo altered\n" : ""}`);
-      chmodSync(staged, 0o755);
-
-      return { status: 0, stdout: "", stderr: "" };
-    }
-
-    const wanted = Schema.decodeUnknownSync(Schema.Struct({ tools: Schema.Record(Schema.String, Schema.String) }))(Bun.TOML.parse(readFileSync(join(cwd, "mise.toml"), "utf8"))).tools;
-
-    if (command === "install") {
-      for (const [tool, version] of Object.entries(wanted)) {
-        if (tool in broken) return { status: 1, stdout: "", stderr: `mise ERROR Failed to install ${tool}@${version}: ${broken[tool]}\nmise ERROR Run with --verbose or MISE_VERBOSE=1 for more information` };
-        const folder = installed(env, tool, version);
-
-        write(join(folder, "bin", tool.split(/[:/]/).at(-1) ?? tool), script(tool, version));
-        chmodSync(join(folder, "bin", tool.split(/[:/]/).at(-1) ?? tool), 0o755);
-      }
-
-      return { status: 0, stdout: "", stderr: "" };
-    }
-
-    const spec = command === "where" ? args[0] : args[2];
+export function fakeMise({ broken = {}, failing = [], foreign = false, wrong = [] }: { broken?: Record<string, string>; failing?: readonly string[]; foreign?: boolean; wrong?: readonly string[] } = {}, answers: Partial<MiseOperations> = {}) {
+  const installed = (isolation: Isolation, spec: string) => {
     const at = spec.lastIndexOf("@");
-    const folder = installed(env, spec.slice(0, at), spec.slice(at + 1));
 
-    if (command === "where") return { status: 0, stdout: `${folder}\n`, stderr: "" };
-    // The install exposes whichever executable is asked for.
-    const path = join(folder, "bin", args[0]);
+    return join(isolation.data ?? "", "installs", spec.slice(0, at).replace(/\W+/g, "-"), spec.slice(at + 1));
+  };
 
-    if (!existsSync(path)) {
-      write(path, script(spec, args[0]));
-      chmodSync(path, 0o755);
-    }
-
-    return { status: 0, stdout: `${path}\n`, stderr: "" };
+  const executable = (path: string, text: string) => Effect.sync(() => {
+    write(path, text);
+    chmodSync(path, 0o755);
   });
 
-  return { run, calls };
+  return fakeMemory({}, {
+    installExact: (_program, isolation, tool, version) => tool in broken
+      ? Effect.fail(miseFailure(`mise ERROR Failed to install ${tool}@${version}: ${broken[tool]}\nmise ERROR Run with --verbose or MISE_VERBOSE=1 for more information`))
+      : executable(join(installed(isolation, `${tool}@${version}`), "bin", tool.split(/[:/]/).at(-1) ?? tool), script(tool, version)),
+    where: (_program, isolation, spec) => Effect.succeed(installed(isolation, spec)),
+    // The install exposes whichever executable is asked for.
+    toolExecutable: (_program, isolation, spec, name) => Effect.gen(function* () {
+      const path = join(installed(isolation, spec), "bin", name);
+
+      if (!existsSync(path)) yield* executable(path, script(spec, name));
+
+      return path;
+    }),
+    taskSource: (_program, isolation) => Effect.succeed(foreign ? join(office, "mise.toml") : join(isolation.dir, "mise.toml")),
+    runTask: (_program, isolation, task) => Effect.gen(function* () {
+      const { OFFICE_TOOL_NAME: tool = "", OFFICE_TOOL_VERSION: version = "", OFFICE_STAGE_DIR: stage = "" } = isolation.variables ?? {};
+
+      if (failing.includes(tool)) return yield* miseFailure(`task ${task} failed`);
+      yield* executable(join(stage, tool.split("/").at(-1) ?? ""), `${script(tool, version)}${wrong.includes(tool) ? "echo altered\n" : ""}`);
+    }),
+    ...answers,
+  });
+}
+
+/** The registry the staging tests read: the fixture's, without asking mise. */
+export const registry = Effect.succeed(new Map(Object.entries(fixtureRegistry)));
+
+/** The installs a fake mise made, each with its isolation and the tool and version it installed. */
+export function installsOf(mise: ReturnType<typeof fakeMise>) {
+  return mise.asked("installExact").map(call => ({ isolation: isolationOf(call), program: call.args[0], tool: call.args[2], version: call.args[3] }));
 }
 
 export async function apply(mise: ReturnType<typeof fakeMise>, upgrade = false) {
@@ -154,7 +144,7 @@ export async function apply(mise: ReturnType<typeof fakeMise>, upgrade = false) 
 
   expect(gathered.problems).toEqual([]);
 
-  return run(applyTools(config, gathered.packages, { mise: ["sfw", "mise"], run: mise.run, env: process.env, upgrade }));
+  return run(applyTools(config, gathered.packages, { mise: { argv: ["sfw", "mise"] }, registry, upgrade }).pipe(Effect.provide(mise.layer)));
 }
 
 /** What activation owns: the applied record and the generation the current link names. */

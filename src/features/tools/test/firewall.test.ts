@@ -20,6 +20,9 @@ import { Effect, Layer } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { readOffice } from "../../../../test/support/office.ts";
+import type { Office } from "../../../office.ts";
+
+const releaseWith = (config: Office) => Effect.flatMap(machineReconciliation, hooks => releaseMachine(config, hooks));
 
 const fixture = machineFixture({ scratchHome: true });
 const data = () => join(fixture.dir, "data");
@@ -113,7 +116,7 @@ test.skipIf(hostPlatform() === undefined)("while a package doesn't load, check s
   const gathered = await run(gatherPackages(config, { machine: true }));
   expect(gathered.complete).toBe(false);
   // As office check passes it: no claims while the gathering is incomplete.
-  const lines = await run(machineReport(config, machineReconciliation, gathered.complete ? gathered : undefined));
+  const lines = await run(Effect.flatMap(machineReconciliation, hooks => machineReport(config, hooks, gathered.complete ? gathered : undefined)));
   const line = (path: string) => lines.find((entry) => entry.name === `machine ${path}`);
 
   expect(line(hostFolders().envFile)).toEqual({ ok: false, name: `machine ${hostFolders().envFile}`, detail: "missing since office wrote it; office sync settles it once every package loads" });
@@ -148,7 +151,7 @@ test("turning the firewall off removes sfw and its wrappers and rewrites the env
   await sync(await readOffice(office));
   await run(await install(office, pin, bytes));
 
-  expect(await run(releaseMachine(await readOffice(office), machineReconciliation))).toEqual(expect.arrayContaining([`removed ${sfwPath()}, as office sync --release-machine asked`, expect.stringMatching(/^office t no longer manages this machine/)]));
+  expect(await run(releaseWith(await readOffice(office)))).toEqual(expect.arrayContaining([`removed ${sfwPath()}, as office sync --release-machine asked`, expect.stringMatching(/^office t no longer manages this machine/)]));
   expect(existsSync(join(data(), "sfw"))).toBe(false);
   expect(existsSync(hostFolders().envFile)).toBe(false);
   expect(await run(readMachine())).toBeUndefined();

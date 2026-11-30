@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 
 import { ghLink, installedTool, needsInstall, officeTool, officeToolNamed, onboardHostTools, requireOfficeTool, startingVersions } from "../host-tools.ts";
-import { hostToolsRoot } from "../mise-bootstrap.ts";
+import { hostToolsRoot } from "../tools-root.ts";
 import { authoritativeDigest, installMise, miseAsset, unsupportedHost } from "../mise-bootstrap.ts";
 import { loadOffice, type Office } from "../../../office.ts";
 import { toolPath } from "../../../tool.ts";
@@ -17,7 +17,8 @@ import { activate } from "../applied.ts";
 import { wantedFirewall } from "../firewall.ts";
 import { hostWrappers } from "../sfw.ts";
 import { atTime, failureOf, run } from "../../../../test/support/effect.ts";
-import { Effect } from "effect";
+import { fakeMise as inMemory, miseFailure } from "../../../../test/support/mise.ts";
+import { Effect, Layer } from "effect";
 import { readOffice } from "../../../../test/support/office.ts";
 
 let dir: string;
@@ -63,11 +64,11 @@ async function office(): Promise<Office> {
   return readOffice(root);
 }
 
-/** Setup's dependencies step, six days after `candidate()` was published, when GitHub lists it as mise's only release. */
-function onboarding(office: Office, installDeps: boolean, confirm: ((text: string) => Effect.Effect<string>) | undefined, options: Parameters<typeof onboardHostTools>[3] = {}) {
+/** Setup's dependencies step, six days after `candidate()` was published, when GitHub lists it as mise's only release, with `mise`. */
+function onboarding(office: Office, installDeps: boolean, confirm: ((text: string) => Effect.Effect<string>) | undefined, mise = memoryMise()) {
   const github = fakeGitHubReleases({ releases: { "jdx/mise": [candidate().release] } });
 
-  return atTime(Date.parse("2026-11-16T12:00:00Z"), onboardHostTools(office, installDeps, confirm, options)).pipe(Effect.provide(github.layer));
+  return atTime(Date.parse("2026-11-16T12:00:00Z"), onboardHostTools(office, installDeps, confirm)).pipe(Effect.provide(Layer.merge(github.layer, mise.layer)));
 }
 
 /** Where the fake mise installs a tool's commands. */
@@ -119,6 +120,27 @@ process.exit(1);
 `, { mode: 0o755 });
 }
 
+/** The commands of each of the office package's tools. */
+const commandsOf = (tool: string) => tool === "age" ? ["age", "age-keygen"] : [tool];
+
+/**
+ * mise in memory, at `at` reporting `version`: it installs a tool's commands in a folder of its
+ * own (but `fail`'s), and finds and lists what is there, as mise does.
+ */
+function memoryMise({ at = join(dir, "path/mise"), version = "2026.11.7", fail = "" } = {}) {
+  return inMemory({ executable: at, versions: { [at]: version } }, {
+    installed: (_mise, tool) => Effect.sync(() => existsSync(join(installs(), tool)) ? readdirSync(join(installs(), tool)) : []),
+    installedExecutable: (_mise, tool, release, command) => Effect.sync(() => existsSync(join(installs(), tool, release, command)) ? join(installs(), tool, release, command) : undefined),
+    installHost: (_program, specs) => Effect.sync(() => {
+      for (const spec of specs) {
+        const [tool, release] = spec.split("@");
+
+        if (tool !== fail) for (const command of commandsOf(tool)) installed(tool, release, command);
+      }
+    }),
+  });
+}
+
 type Request = { args: string[]; cwd: string; noConfig: string | undefined };
 
 function requests(): Request[] {
@@ -147,11 +169,12 @@ test("three days means 72 hours inclusive; prereleases, drafts, invalid dates an
 
 test("setup looks up mise's releases on GitHub and installs nothing when none is three days old at the time", async () => {
   const github = fakeGitHubReleases({ releases: { "jdx/mise": [release("2026.11.9", "2026-11-14T12:00:00Z")] } });
-  const setup = onboardHostTools(await office(), true, undefined).pipe(Effect.provide(github.layer));
+  const mise = memoryMise();
+  const setup = onboardHostTools(await office(), true, undefined).pipe(Effect.provide(Layer.merge(github.layer, mise.layer)));
 
   expect(await failureOf(atTime(Date.parse("2026-11-16T12:00:00Z"), setup))).toMatchObject({ message: "no stable mise release at least three days old was found" });
   expect(github.asked).toEqual(["releases jdx/mise"]);
-  expect(requests()).toEqual([]);
+  expect(mise.calls).toEqual([]);
 });
 
 test("the office package starts every office at exact versions of the tools the CLI runs", () => {
@@ -187,50 +210,42 @@ test("unattended missing dependencies require permission and do not create manag
   expect(existsSync(hostToolsRoot(hostFolders()))).toBe(false);
 });
 
-test("an authorized setup installs the office package's starting versions with mise, from / without config, once, and links gh", async () => {
-  fakeMise();
-  await run(onboarding(await office(), true, undefined));
+test("an authorized setup installs the office package's starting versions with mise, once, through the office's install command, and links gh", async () => {
+  const mise = memoryMise();
 
-  expect(requests().filter((request) => request.args[0] === "install")).toEqual([{ args: ["install", ...Object.entries(startingVersions()).map(([tool, version]) => `${tool}@${version}`)], cwd: "/", noConfig: "1" }]);
-  expect((await run(requireOfficeTool(await office(), "sops")))).toBe(join(installs(), `sops/${startingVersions().sops}/sops`));
+  await run(onboarding(await office(), true, undefined, mise));
+
+  // No Socket Firewall office installed here: the install command is mise itself.
+  expect(mise.asked("installHost").map(call => call.args)).toEqual([[{ argv: [join(dir, "path/mise")] }, Object.entries(startingVersions()).map(([tool, version]) => `${tool}@${version}`)]]);
+  expect((await run(requireOfficeTool(await office(), "sops").pipe(Effect.provide(mise.layer))))).toBe(join(installs(), `sops/${startingVersions().sops}/sops`));
   expect(readlinkSync(await run(ghLink))).toBe(join(installs(), "gh/2.104.0/gh"));
 
-  writeFileSync(join(dir, "requests"), "");
-  await run(onboarding(await office(), false, () => Effect.die(new Error("unexpected prompt"))));
+  const again = memoryMise();
 
-  expect(requests().some((request) => request.args[0] === "install")).toBe(false);
-});
-
-test("installs go through the installer setup passes, such as the Socket Firewall wrapper", async () => {
-  fakeMise();
-  fakeMise(join(dir, "wrapper/mise"));
-  await run(onboarding(await office(), true, undefined, { installer: (_mise, env) => Effect.succeed({ command: join(dir, "wrapper/mise"), prefix: [], env }) }));
-
-  expect(requests().filter((request) => request.args[0] === "install")).toHaveLength(1);
-  expect((await run(officeTool(await office(), "pre-commit")))?.version).toBe("4.7.0");
+  await run(onboarding(await office(), false, () => Effect.die(new Error("unexpected prompt")), again));
+  expect(again.asked("installHost")).toEqual([]);
 });
 
 test("declining keeps compatible tools on PATH, with one prompt and no install", async () => {
-  fakeMise();
   executable(join(dir, "path/sops"), "sops 3.12.0");
   executable(join(dir, "path/age"), "1.2.0");
   executable(join(dir, "path/age-keygen"), "1.2.0");
 
   const prompts: string[] = [];
+  const mise = memoryMise();
 
   await run(onboarding(await office(), false, (text) => Effect.sync(() => {
     prompts.push(text);
 
     return "no";
-  })));
+  }), mise));
 
   expect(prompts).toEqual(["Install the office's tools? [yes/no]"]);
-  expect(requests().some((request) => request.args[0] === "install")).toBe(false);
-  expect((await run(officeTool(await office(), "sops")))?.version).toBe("3.12.0");
+  expect(mise.asked("installHost")).toEqual([]);
+  expect((await run(officeTool(await office(), "sops").pipe(Effect.provide(mise.layer))))?.version).toBe("3.12.0");
 });
 
 test("once the office's gh is installed, bin/gh in host-tools links to it, replacing a link to another gh", async () => {
-  fakeMise();
   executable(join(dir, "other/gh"), "gh 2.103.3");
   mkdirSync(join(hostToolsRoot(hostFolders()), "bin"), { recursive: true });
   symlinkSync(join(dir, "other/gh"), await run(ghLink));
@@ -241,21 +256,35 @@ test("once the office's gh is installed, bin/gh in host-tools links to it, repla
 });
 
 test("a required tool mise didn't install fails setup; an optional one only warns", async () => {
-  fakeMise(undefined, undefined, { fail: "sops" });
-  expect((await failureOf(onboarding(await office(), true, undefined))).message).toContain("mise didn't install sops 3.13.3");
+  expect((await failureOf(onboarding(await office(), true, undefined, memoryMise({ fail: "sops" })))).message).toContain("mise didn't install sops 3.13.3");
 
   rmSync(installs(), { recursive: true });
-  rmSync(hostToolsRoot(hostFolders()), { recursive: true });
-  fakeMise(undefined, undefined, { fail: "gh" });
-  await run(onboarding(await office(), true, undefined));
+  rmSync(hostToolsRoot(hostFolders()), { recursive: true, force: true });
+  const mise = memoryMise({ fail: "gh" });
 
-  expect((await run(officeTool(await office(), "sops")))?.version).toBe("3.13.3");
+  await run(onboarding(await office(), true, undefined, mise));
+
+  expect((await run(officeTool(await office(), "sops").pipe(Effect.provide(mise.layer))))?.version).toBe("3.13.3");
   expect(existsSync(await run(ghLink))).toBe(false);
 });
 
-test("a tool mise installed that doesn't run is named as such, not as a failed download", async () => {
-  fakeMise(undefined, undefined, { fail: "pre-commit" });
+test("an install mise fails leaves what it didn't install missing: setup fails naming it, and mise's output stays off the console", async () => {
+  const mise = inMemory(memoryMise().world, { installHost: () => Effect.fail(miseFailure("mise ERROR sops: download failed\n", 1, "fetching sops\n")) });
+  const printed: string[] = [];
+  const log = console.log;
 
+  console.log = (line: string) => printed.push(line);
+
+  try {
+    expect((await failureOf(onboarding(await office(), true, undefined, mise))).message).toStartWith(`mise didn't install sops ${startingVersions().sops}, age ${startingVersions().age}, age-keygen ${startingVersions().age}`);
+  } finally {
+    console.log = log;
+  }
+
+  expect(printed.join("\n")).not.toContain("fetching sops");
+});
+
+test("a tool mise installed that doesn't run is named as such, not as a failed download", async () => {
   // What mise leaves without Python 3: the command is there, but it can't run.
   const broken = join(installs(), "pre-commit", startingVersions()["pre-commit"], "pre-commit");
 
@@ -268,7 +297,7 @@ test("a tool mise installed that doesn't run is named as such, not as a failed d
   console.log = (line: string) => printed.push(line);
 
   try {
-    await run(onboarding(await office(), true, undefined));
+    await run(onboarding(await office(), true, undefined, memoryMise({ fail: "pre-commit" })));
   } finally {
     console.log = log;
   }
@@ -343,7 +372,7 @@ test("integrity failures fail closed, and bootstrap checks the exact executable 
 });
 
 test("setup leaves to the shared tools a tool they apply, and the CLI runs their executable", async () => {
-  fakeMise();
+  const mise = memoryMise();
   const root = join(dir, "host-office");
   const state = join(dir, "host-state");
   const bin: Record<string, { path: string; sha256: string }> = {};
@@ -360,9 +389,9 @@ test("setup leaves to the shared tools a tool they apply, and the CLI runs their
   writeFileSync(join(root, "office.yaml"), `name: t\nstate: ${state}\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\n`);
   const host = await readOffice(root);
 
-  await run(onboarding(host, false, () => Effect.die(new Error("unexpected prompt"))));
+  await run(onboarding(host, false, () => Effect.die(new Error("unexpected prompt")), mise));
 
-  expect(requests().some((request) => request.args[0] === "install")).toBe(false);
+  expect(mise.asked("installHost")).toEqual([]);
   expect((await run(requireOfficeTool(host, "sops")))).toBe(bin.sops.path);
   expect((await run(officeTool(host, "gh")))).toEqual({ path: bin.gh.path, version: "9.9.9", managed: true });
 });
