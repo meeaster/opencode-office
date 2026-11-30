@@ -68,6 +68,6 @@ test("an answer check can't read is one line naming where it came from", async (
   const office = await officeWith(() => ({ "/api/agent": { data: [{ id: "build" }] }, "/api/skill": { data: [{ id: "a-skill" }] } }));
   const { reports, root } = await rootReports(office);
 
-  expect(reports).toEqual(["ok   root: agents: build", `FAIL root: OpenCode: Error: ${office.opencode.url}/api/skill: answer.data[0].path: Missing key`]);
+  expect(reports).toEqual(["ok   root: agents: build", `FAIL root: OpenCode: ${office.opencode.url}/api/skill: answer.data[0].path: Missing key`]);
   expect(root).toBeUndefined();
 });

@@ -183,7 +183,7 @@ const miseInstall = Effect.fnUntraced(function* (office: Office, dir: string, tr
 
     yield* streamChecked(command, [...prefix, "install", "--quiet"], { cwd: dir, env });
   })).pipe(Effect.catch(error => {
-    const lines = error instanceof CommandFailed ? displayLines(`${error.result.stdout}\n${error.result.stderr}`).slice(-5) : [error instanceof OfficeError ? `Error: ${error.message}` : String(error)];
+    const lines = error instanceof CommandFailed ? displayLines(`${error.result.stdout}\n${error.result.stderr}`).slice(-5) : [messageOf(error)];
 
     return warn(`mise install failed in ${dir}${lines.length > 0 ? `:\n${lines.join("\n")}` : ""}`, `office: mise install failed in ${dir}`);
   }));

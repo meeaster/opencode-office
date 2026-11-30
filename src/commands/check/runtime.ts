@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { executorImage, toolsFor } from "../../features/tools/runtime-pins.ts";
 import { executorPort } from "../../lib/ports.ts";
-import { executorEnvFile, type Office, OfficeError, readEnvFile } from "../../office.ts";
+import { executorEnvFile, type Office, readEnvFile } from "../../office.ts";
 import type { Stage } from "../../report/index.ts";
 import { compose, runningPins } from "../compose.ts";
 import { keyOrganization } from "../executor.ts";
@@ -88,6 +88,6 @@ const executorKey = Effect.fnUntraced(function* (office: Office, report: Report)
 const opencodeVersion = Effect.fnUntraced(function* (report: Report, auth: Record<string, string>, url: string) {
   yield* getJson(`${url}/api/info`, Info, auth).pipe(Effect.match({
     onSuccess: (info) => report(true, "OpenCode version", `the host's server runs ${info.version} (not pinned by office)`),
-    onFailure: (error) => report(false, "OpenCode version", error instanceof OfficeError ? `Error: ${error.message}` : String(error)),
+    onFailure: (error) => report(false, "OpenCode version", messageOf(error)),
   }));
 });

@@ -1,5 +1,5 @@
 // The office's connection to its Executor, which the runtime owns: the token and the OpenCode
-// password are read here and never handed out. Core notifications use the connection directly;
+// password are read here and never handed out. The CLI's own commands use the connection directly;
 // packages get `ExecutorAccess`, which keeps both secrets inside this module.
 import { join } from "node:path";
 import { Config, Effect, FileSystem, Option, Redacted, Result, Schema } from "effect";

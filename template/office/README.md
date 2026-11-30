@@ -43,7 +43,7 @@ Portable owner credentials are SOPS-encrypted in `secrets/executor-owner.enc.jso
 - `office pair` prints a one-time link that connects the OpenCode app or a browser to this office.
 
 - Change `office.yaml`, then run `office sync`. It clones and fetches, installs, updates, restores and removes packages and applies them, such as the `skills` package's links and the package plugins; it never overwrites hand-written content.
-- An Executor app's jobs are its code: a schedule or webhook starts a workflow, which can run an OpenCode session in the office (the `opencode` app). `executor.notifications` in `office.yaml` names the app whose `notifications.send` gets the office's own job notifications.
+- An Executor app's jobs are its code: a schedule or webhook starts a workflow, which can run an OpenCode session in the office (the `opencode` app).
 - Skills at the root (`.agents/skills/`) reach every session in the office, inside working repositories too.
 - `office check` reports drift between `office.yaml` and the folders, and the state of the running services.
 - OpenCode runs on a server on this machine, the one `opencode: { mode: host, url: ... }` in `office.yaml` names; with `managed: true`, office runs it as a systemd user service. Executor runs in a container. After changing the server's address, run `office up`, which redeploys the Executor apps for it.

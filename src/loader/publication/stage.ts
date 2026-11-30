@@ -94,7 +94,7 @@ export const prepareSources = Effect.fn("publication.prepareSources")(function* 
         }
       })).pipe(Effect.catch(error => Effect.gen(function* () {
         rejected.push(item.entry.name);
-        lines.push(failure(`FAILED package ${item.entry.name}: ${error instanceof OfficeError ? `Error: ${error.message}` : String(error)}`));
+        lines.push(failure(`FAILED package ${item.entry.name}: ${error instanceof Error ? error.message : String(error)}`));
 
         if (!copiedPrevious) yield* fs.remove(dir, { force: true, recursive: true });
       })));
