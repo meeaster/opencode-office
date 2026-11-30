@@ -3,7 +3,8 @@ import { chmodSync, existsSync, readlinkSync, realpathSync, renameSync, rmSync }
 import { join } from "node:path";
 import { git } from "../../src/git.ts";
 import { appliedReferences } from "../../src/features/references/applied-references.ts";
-import { readAppliedSettings } from "../../sdk/applied-settings-legacy.ts";
+import { readAppliedSettings } from "../../sdk/applied-settings.ts";
+import { run as runEffect } from "../support/effect.ts";
 import { loadOffice } from "../../src/office.ts";
 import { toolPath } from "../../src/tool.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
@@ -50,7 +51,7 @@ test("a built-in's bytes and a Git contributor's resolved commit survive separat
   const pin = (ref: string) => select(`  - {name: docs, repo: ${repo}, path: pkg, ref: ${ref}}\n`);
   pin("v1");
   cli(0, "sync", "--packages");
-  writePackage(join(repo, "pkg/office.ts"), `${marker} ${collector("unapproved:B", "main", 'throw Error("refused B");')}`, { name: "docs" });
+  writePackage(join(repo, "pkg/office.ts"), `${marker} ${collector("unapproved:B", "main", 'return yield* new PackageError({ message: "refused B" });')}`, { name: "docs" });
   git(["tag", "-f", "v1", commit(repo)], repo);
   rmSync(installed, { recursive: true });
   // An update to where the tag points now is refused, and never repairs the lost copy at its commit.
@@ -85,7 +86,7 @@ test("an overlapping or interrupted collector cannot republish an explicitly wit
   writePackage(module, collector(repo));
   cli(0, "sync");
   write(checkout, "keep after withdrawal");
-  writePackage(module, collector(repo, "main", 'console.log("collection-paused"); await Bun.stdin.text();'));
+  writePackage(module, collector(repo, "main", 'yield* Effect.promise(async () => { console.log("collection-paused"); await Bun.stdin.text(); });'));
 
   const pause = async () => {
     // Its own process group: the collector runs in a child `office`.
@@ -134,7 +135,7 @@ test("an overlapping or interrupted collector cannot republish an explicitly wit
 
   // Even identical YAML can produce a newer explicit empty result after editing office.ts.
   select("  - name: docs\n");
-  const empty = definitionText('{setup(){}}');
+  const empty = definitionText('{setup: () => Effect.void}');
   const paused = read(module);
   writePackage(module, empty);
   cli(0, "sync", "--packages");
@@ -189,22 +190,22 @@ test.skipIf(process.getuid?.() === 0)("an inaccessible applied file fails its re
   expect(read(join(dir, "references/legacy/document"))).toBe("legacy");
 }, 60_000);
 
-test("the executable keeps applied state when a selected definition cannot be read", () => {
+test("the executable keeps applied state when a selected definition cannot be read", async () => {
   const { dir, cli, select } = fixture("keep-applied");
   const pkg = join(dir, "packages/notes");
   const link = join(dir, ".opencode/plugins/notes");
   const pins = join(dir, "office.lock");
 
   const module = definitionText(`{
-    settings: { type: "object", additionalProperties: false, properties: { count: { type: "integer", default: count } } },
-    setup(ctx) {
-      tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: ["bun"] });
-      opencode.plugins.add(ctx, { directory: "plugin" });
-    },
-    sync({ office }) {
+    settings: Schema.Struct({ count: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(count))) }),
+    setup: ctx => Effect.gen(function* () {
+      yield* tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: ["bun"] });
+      yield* opencode.plugins.add(ctx, { directory: "plugin" });
+    }),
+    sync: ({ office }) => Effect.sync(() => {
       mkdirSync(join(office.dir, "notes"), { recursive: true });
       appendFileSync(join(office.dir, "notes/example"), "ran\\n");
-    },
+    }),
   }`, 'import { count } from "./defaults.ts"; import { opencode } from "@office/opencode"; import { tools } from "@office/tools"; import { appendFileSync, mkdirSync } from "node:fs"; import { join } from "node:path";');
 
   select("  - name: notes\n");
@@ -214,7 +215,7 @@ test("the executable keeps applied state when a selected definition cannot be re
   write(join(pkg, "compose.yaml"), "services:\n  notes:\n    image: example/notes\n");
   cli(0, "sync");
   expect(read(join(dir, "notes/example"))).toBe("ran\n");
-  expect(readAppliedSettings(dir, "notes")).toEqual({ count: 3 });
+  expect(await runEffect(readAppliedSettings(dir, "notes"))).toEqual({ count: 3 });
   expect(existsSync(join(pkg, ".settings.json"))).toBe(false);
   expect(cli(0, "check")).toMatch(/ok   package notes: .*compose.yaml contributes services notes/);
   write(join(pkg, "defaults.ts"), "export const count: number = 7;");
@@ -232,7 +233,7 @@ test("the executable keeps applied state when a selected definition cannot be re
   expect(cli(1, "check")).toContain(reason);
   expect(readlinkSync(link)).toBe("../../packages/notes/plugin");
   expect(read(pins)).toBe(applied);
-  expect(readAppliedSettings(dir, "notes")).toEqual({ count: 7 });
+  expect(await runEffect(readAppliedSettings(dir, "notes"))).toEqual({ count: 7 });
   expect(read(join(dir, "notes/example"))).toBe(marked);
 
   select("");

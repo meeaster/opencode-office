@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
-import { hostFolders } from "../../machine/paths.ts";
+import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { run } from "../../../../test/support/effect.ts";
 import { loadOffice } from "../../../office.ts";
 import { systemPlatformVariable } from "../system.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
-import { readAppliedSettings } from "../../../../sdk/applied-settings-legacy.ts";
+import { readAppliedSettings } from "../../../../sdk/applied-settings.ts";
 import { demo, fragment, mode, notes, office, on, ready, recipe, systemOffice, write } from "./package-system.fixture.ts";
 
 systemOffice();
@@ -65,10 +65,8 @@ test("two enabled recipes setting the same variable are named and the variable i
 
   writePackage(join(other, "office.ts"), definitionText(`{
     settings: ${settingsSchema({ system: false })},
-    setup(ctx) {
-      recipes.add(ctx, ${JSON.stringify(recipe({ name: "other", prepare: undefined }))});
-    },
-  }`, 'const recipes = Registry.legacy({ id: "mise-integration.recipes", schema: { type: "object" } });'));
+    setup: ctx => recipes.add(ctx, ${JSON.stringify(recipe({ name: "other", prepare: undefined }))}),
+  }`, 'const recipes = Registry.define({ id: "mise-integration.recipes", schema: Schema.Struct({}) });'));
   write(join(other, "system/bootstrap.toml"), "[bootstrap.packages]\n");
   write(config, `${readFileSync(config, "utf8")}  - name: other\n${on}`);
   await run(grantConsent(loadOffice(office), ""));
@@ -149,5 +147,5 @@ test("the built-in browser package leaves agent-browser's own Chromium alone by 
 
   expect(fragmentText).toContain('"origin=Google LLC,label=Google,codename=stable,site=dl.google.com";');
   expect(readFileSync(hostFolders().envFile, "utf8")).toContain("export AGENT_BROWSER_EXECUTABLE_PATH='/usr/bin/google-chrome-stable'\n");
-  expect(readAppliedSettings(office, "browser")).toMatchObject({ browse: false, system_chrome: true });
+  expect((await run(readAppliedSettings(office, "browser")))).toMatchObject({ browse: false, system_chrome: true });
 });

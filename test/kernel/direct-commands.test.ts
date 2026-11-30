@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Effect, Schema } from "effect";
 import { Registry } from "../../sdk/index.ts";
-import type { RegistryEntry } from "../../sdk/legacy.ts";
 import { references } from "../../packages/references/repositories.ts";
 import { opencode } from "../../packages/opencode/handles.ts";
 import { contributedAssets } from "../../src/features/opencode/assets.ts";
@@ -70,7 +70,7 @@ test("a definition's commands run by name or alias with its settings as office.y
   const label = settingsSchema({ label: "plain" });
 
   office({
-    notes: { body: `{settings:${label},commands:{"notes list":{summary:"List notes",aliases:["notes ls"],run({settings}){console.log("label:" + settings.label)}}}}` },
+    notes: { body: `{settings:${label},commands:{"notes list":{summary:"List notes",aliases:["notes ls"],run: ({settings}) => Effect.sync(() => console.log("label:" + settings.label))}}}` },
   });
 
   expect(await run(commandHelp({ dir }))).toContain("  notes list | notes ls    List notes");
@@ -80,7 +80,7 @@ test("a definition's commands run by name or alias with its settings as office.y
 });
 
 test("the longest declared name or alias starting the words runs, with the rest as its arguments as given, and its office's folder", async () => {
-  const echo = (name: string) => `run({args, office}){console.log(${JSON.stringify(name)}, JSON.stringify(args), office.dir)}`;
+  const echo = (name: string) => `run: ({args, office}) => Effect.sync(() => console.log(${JSON.stringify(name)}, JSON.stringify(args), office.dir))`;
 
   office({
     notes: { body: `{commands:{"notes":{summary:"Notes",${echo("notes")}},"notes show":{summary:"Show a note",usage:"<path>",aliases:["notes cat"],${echo("show")}}}}` },
@@ -96,8 +96,8 @@ test("the longest declared name or alias starting the words runs, with the rest 
 
 test("two packages may declare a name and a longer one starting with it; two declaring one folder committed fails the gathering naming both", async () => {
   office({
-    short: { body: '{commands:{"notes":{summary:"Notes",run({args}){console.log("short", args.join(","))}}},committed:[".office/notes/"]}' },
-    long: { body: '{commands:{"notes show":{summary:"Show",run({args}){console.log("long", args.join(","))}}},committed:[".office/notes/",".office/alpha/"]}' },
+    short: { body: '{commands:{"notes":{summary:"Notes",run: ({args}) => Effect.sync(() => console.log("short", args.join(",")))}},committed:[".office/notes/"]}' },
+    long: { body: '{commands:{"notes show":{summary:"Show",run: ({args}) => Effect.sync(() => console.log("long", args.join(",")))}},committed:[".office/notes/",".office/alpha/"]}' },
   });
 
   const gathered = await run(gatherPackages(loadOffice(dir)));
@@ -120,9 +120,9 @@ test("a committed folder that isn't one plain folder under .office/, or is one o
 test("a package that can't load fails with its reason, and the others' commands are still listed", async () => {
   office({
     module: { body: "{}", prelude: 'throw Error("module failed");' },
-    setup: { body: '{setup(){throw Error("setup failed")}}' },
-    removed: { body: '{setup(c){c.booleanSetting("on",{default:true,description:"On"})}}' },
-    ink: { body: '{commands:{"ink show":{summary:"Show",run(){}}}}' },
+    setup: { body: '{setup: () => Effect.fail(new PackageError({message: "setup failed"}))}' },
+    removed: { body: '{setup: c => c.booleanSetting("on",{default:true,description:"On"})}' },
+    ink: { body: '{commands:{"ink show":{summary:"Show",run: () => Effect.void}}}' },
   });
 
   const help = await run(commandHelp({ dir }));
@@ -142,14 +142,14 @@ test("with any package's settings invalid no setup runs: a command fails naming 
 
   try {
     office({
-      first: { body: '{setup(){mark()},commands:{"first show":{summary:"Show first",run(){}}}}', prelude: marker("first") },
-      second: { body: `{settings:${settingsSchema({ port: 4566 })},setup(){mark()},commands:{"second show":{summary:"Show second",run(){}}}}`, prelude: marker("second"), settings: '{port: "4600"}' },
+      first: { body: '{setup: () => Effect.sync(mark),commands:{"first show":{summary:"Show first",run: () => Effect.void}}}', prelude: marker("first") },
+      second: { body: `{settings:${settingsSchema({ port: 4566 })},setup: () => Effect.sync(mark),commands:{"second show":{summary:"Show second",run: () => Effect.void}}}`, prelude: marker("second"), settings: '{port: "4600"}' },
     });
 
     const help = await run(commandHelp({ dir }));
 
-    expect(help).toEqual(["  first show    Show first", "  second show    Show second", "  package second: packages.second.settings.port: must be integer"]);
-    expect(await failureOf(dispatchCommand({ dir }, ["first", "show"]))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("first show: package second: packages.second.settings.port: must be integer") });
+    expect(help).toEqual(["  first show    Show first", "  second show    Show second", "  package second: packages.second.settings.port: Expected number"]);
+    expect(await failureOf(dispatchCommand({ dir }, ["first", "show"]))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("first show: package second: packages.second.settings.port: Expected number") });
     expect(existsSync(`${markers}-first`)).toBe(false);
     expect(existsSync(`${markers}-second`)).toBe(false);
     // Valid again, every setup runs.
@@ -161,39 +161,16 @@ test("with any package's settings invalid no setup runs: a command fails naming 
   }
 });
 
-test("a settings schema whose root isn't an object, or that doesn't compile, stops every setup; the commands are still listed", async () => {
+test("settings that aren't a Schema.Struct (null, a JSON Schema and another Schema included) stop every setup; each package's commands are still listed", async () => {
   const markers = join(dir, "marker");
+  const malformed = { nulled: "null", off: "false", number: "3", text: '"object"', list: '[{type:"object"}]', json: '{type:"object",properties:{port:{type:"number"}}}', schema: "Schema.String" };
 
   process.env.OFFICE_TEST_MARKER = markers;
 
   try {
     office({
-      first: { body: '{setup(){mark()},commands:{"first show":{summary:"Show first",run(){}}}}', prelude: marker("first") },
-      listed: { body: '{settings:{type:"array"},commands:{"listed show":{summary:"Show listed",run(){}}}}' },
-      broken: { body: '{settings:{type:"object",properties:{port:{type:"nope"}}},commands:{"broken show":{summary:"Show broken",run(){}}}}' },
-    });
-
-    const help = await run(commandHelp({ dir }));
-
-    expect(help.slice(0, 4)).toEqual(["  first show    Show first", "  listed show    Show listed", "  broken show    Show broken", '  package listed: packages/listed/office.ts: settings: its root must have type: "object"']);
-    expect(help[4]).toStartWith("  package broken: packages/broken/office.ts: settings: schema is invalid");
-    expect(await failureOf(dispatchCommand({ dir }, ["first", "show"]))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("package listed: packages/listed/office.ts: settings: its root must have type") });
-    expect(existsSync(`${markers}-first`)).toBe(false);
-  } finally {
-    delete process.env.OFFICE_TEST_MARKER;
-  }
-});
-
-test("settings that aren't a JSON mapping (null included) stop every setup; each package's commands are still listed", async () => {
-  const markers = join(dir, "marker");
-  const malformed = { nulled: "null", off: "false", number: "3", text: '"object"', list: '[{type:"object"}]', unjson: '{type:"object",default:()=>({})}' };
-
-  process.env.OFFICE_TEST_MARKER = markers;
-
-  try {
-    office({
-      first: { body: '{setup(){mark()},commands:{"first show":{summary:"Show first",run(){}}}}', prelude: marker("first") },
-      ...Object.fromEntries(Object.entries(malformed).map(([name, settings]) => [name, { body: `{settings:${settings},setup(){mark()},commands:{"${name} show":{summary:"Show ${name}",run(){}}}}`, prelude: marker(name) }])),
+      first: { body: '{setup: () => Effect.sync(mark),commands:{"first show":{summary:"Show first",run: () => Effect.void}}}', prelude: marker("first") },
+      ...Object.fromEntries(Object.entries(malformed).map(([name, settings]) => [name, { body: `{settings:${settings},setup: () => Effect.sync(mark),commands:{"${name} show":{summary:"Show ${name}",run: () => Effect.void}}}`, prelude: marker(name) }])),
     });
 
     const help = await run(commandHelp({ dir }));
@@ -202,9 +179,9 @@ test("settings that aren't a JSON mapping (null included) stop every setup; each
     expect(help).toEqual([
       "  first show    Show first",
       ...names.map(name => `  ${name} show    Show ${name}`),
-      ...names.map(name => `  package ${name}: packages/${name}/office.ts: settings: must be a JSON Schema object`),
+      ...names.map(name => `  package ${name}: packages/${name}/office.ts: settings: must be a Schema.Struct from effect`),
     ]);
-    expect(await failureOf(dispatchCommand({ dir }, ["first", "show"]))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("package nulled: packages/nulled/office.ts: settings: must be a JSON Schema object") });
+    expect(await failureOf(dispatchCommand({ dir }, ["first", "show"]))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("package nulled: packages/nulled/office.ts: settings: must be a Schema.Struct from effect") });
     expect(["first", ...names].filter(name => existsSync(`${markers}-${name}`))).toEqual([]);
   } finally {
     delete process.env.OFFICE_TEST_MARKER;
@@ -213,7 +190,7 @@ test("settings that aren't a JSON mapping (null included) stop every setup; each
 
 test("a package command runs even when an unregistered skills path is a file", async () => {
   office({
-    skilled: { body: '{commands:{"skilled show":{summary:"Show skilled",run(){}}}}' },
+    skilled: { body: '{commands:{"skilled show":{summary:"Show skilled",run: () => Effect.void}}}' },
   });
   // No folder is read by its name: a skills/ that isn't a folder is no problem.
   write(join(dir, "packages/skilled/skills"), "");
@@ -227,7 +204,7 @@ test("a package command runs even when an unregistered skills path is a file", a
 test("a selected package named sdk loads nothing, and is named once", async () => {
   const imported = join(dir, "imported");
 
-  office({ ink: { body: '{commands:{"ink show":{summary:"Show ink",run(){}}}}', prelude: `import {writeFileSync} from "node:fs"; writeFileSync(${JSON.stringify(imported)}, "x");` } });
+  office({ ink: { body: '{commands:{"ink show":{summary:"Show ink",run: () => Effect.void}}}', prelude: `import {writeFileSync} from "node:fs"; writeFileSync(${JSON.stringify(imported)}, "x");` } });
   write(join(dir, "office.yaml"), `${readFileSync(join(dir, "office.yaml"), "utf8")}  - name: sdk\n`);
   const reserved = "package sdk: the name sdk is reserved for @office/sdk; rename the package";
 
@@ -239,7 +216,7 @@ test("a selected package named sdk loads nothing, and is named once", async () =
 test("a selected built-in whose ownership is in conflict loads nothing: no other package can import its copy", async () => {
   const imported = join(dir, "imported");
 
-  office({ ink: { body: '{commands:{"ink show":{summary:"Show ink",run(){}}}}', prelude: `import {writeFileSync} from "node:fs"; writeFileSync(${JSON.stringify(imported)}, "x");` } });
+  office({ ink: { body: '{commands:{"ink show":{summary:"Show ink",run: () => Effect.void}}}', prelude: `import {writeFileSync} from "node:fs"; writeFileSync(${JSON.stringify(imported)}, "x");` } });
   mkdirSync(join(dir, "packages/references"));
   const conflict = "package references: built-in package references conflicts with local packages/references; rename one before syncing";
 
@@ -252,11 +229,11 @@ test("a selected built-in whose ownership is in conflict loads nothing: no other
 });
 
 test("a command reads a contributed system recipe without its bootstrap file; only a gathering for the machine reads that file", async () => {
-  writePackage(join(dir, ".office/packages/mise-integration/office.ts"), definitionText('{setup(c){c.registry(recipes)}}', 'const recipes = Registry.legacy({id: "mise-integration.recipes", schema: {type: "object"}});'));
+  writePackage(join(dir, ".office/packages/mise-integration/office.ts"), definitionText('{setup: c => c.registry(recipes)}', 'const recipes = Registry.define({id: "mise-integration.recipes", schema: Schema.Record(Schema.String, Schema.Unknown)});'));
   const recipe = { name: "giver", setting: "system", description: "Giver", platforms: ["ubuntu-24.04-amd64-wsl"], bootstrap: "system/bootstrap.toml", ready: ["/opt/giver"], env: {} };
-  const settings = '{type:"object",additionalProperties:false,properties:{system:{type:"boolean",default:false}}}';
+  const settings = settingsSchema({ system: false });
 
-  office({ giver: { body: `{settings:${settings},setup(c){recipes.add(c, ${JSON.stringify(recipe)})},commands:{"giver show":{summary:"Show",run({entries}){for (const e of entries(recipes)) console.log(e.value.name, e.value.bootstrap)}}}}`, prelude: 'const recipes = Registry.legacy({id: "mise-integration.recipes", schema: {type: "object"}});' } });
+  office({ giver: { body: `{settings:${settings},setup: c => recipes.add(c, ${JSON.stringify(recipe)}),commands:{"giver show":{summary:"Show",run: ({entries}) => Effect.sync(() => {for (const e of entries(recipes)) console.log(e.value.name, e.value.bootstrap)})}}}`, prelude: 'const recipes = Registry.define({id: "mise-integration.recipes", schema: Schema.Struct({})});' } });
 
   expect(await printed(["giver", "show"])).toEqual(["giver system/bootstrap.toml"]);
   expect((await run(gatherPackages(loadOffice(dir), { machine: true }))).problems).toEqual([{ packages: ["giver"], message: "system/bootstrap.toml must be a file inside package giver" }]);
@@ -264,19 +241,19 @@ test("a command reads a contributed system recipe without its bootstrap file; on
 
 test("a command claimed twice is reported with the packages that failed", async () => {
   office({
-    notes: { body: '{setup(){throw Error("setup failed")},commands:{"shared show":{summary:"Show",run(){}}}}' },
-    pages: { body: '{commands:{"shared show":{summary:"Show",run(){}}}}' },
+    notes: { body: '{setup: () => Effect.fail(new PackageError({message: "setup failed"})),commands:{"shared show":{summary:"Show",run: () => Effect.void}}}' },
+    pages: { body: '{commands:{"shared show":{summary:"Show",run: () => Effect.void}}}' },
   });
 
   expect(await failureOf(dispatchCommand({ dir }, ["shared", "show"]))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("shared show: package notes: setup failed; command shared show claimed by both package notes and package pages") });
 });
 
 test("every setup finishes before validation, even when the consumer adds first through a different handle with the same id", async () => {
-  write(join(dir, "packages/provider/items.ts"), 'import {Registry} from "@office/sdk"; export const finished = {count: 0}; export const items = Registry.legacy({id: "provider.items", schema: {type: "object", properties: {seen: {type:"number",default:2}}}, check(entry) { if (entry.seen !== finished.count) throw Error("setup not finished"); }});');
+  write(join(dir, "packages/provider/items.ts"), 'import {Effect, Schema} from "effect"; import {Registry} from "@office/sdk"; export const finished = {count: 0}; export const items = Registry.define({id: "provider.items", schema: Schema.Struct({name: Schema.String, seen: Schema.Number.pipe(Schema.withDecodingDefaultKey(Effect.succeed(2)))}).check(Schema.makeFilter(entry => entry.seen === finished.count || "setup not finished"))});');
   office({
     // The consumer is set up first and adds through its own handle object with the provider's id.
-    consumer: { body: '{setup(c){finished.count++; items.add(c, {name: "entry"})}}', prelude: 'import {finished} from "../provider/items.ts"; const items = Registry.legacy({id: "provider.items", schema: {type: "object", additionalProperties: false}});' },
-    provider: { body: '{setup(c){finished.count++; c.registry(items)},commands:{"provider show":{summary:"Show",run({entries}){for (const e of entries(items)) console.log(JSON.stringify([e.value, e.owner]))}}}}', prelude: 'import {finished, items} from "./items.ts";' },
+    consumer: { body: '{setup: c => Effect.suspend(() => { finished.count++; return items.add(c, {name: "entry"}); })}', prelude: 'import {finished} from "../provider/items.ts"; const items = Registry.define({id: "provider.items", schema: Schema.Struct({})});' },
+    provider: { body: '{setup: c => Effect.suspend(() => { finished.count++; return c.registry(items); }),commands:{"provider show":{summary:"Show",run: ({entries}) => Effect.sync(() => {for (const e of entries(items)) console.log(JSON.stringify([e.value, e.owner]))})}}}', prelude: 'import {finished, items} from "./items.ts";' },
   });
 
   expect(await printed(["provider", "show"])).toEqual([JSON.stringify([{ name: "entry", seen: 2 }, "consumer"])]);
@@ -284,7 +261,7 @@ test("every setup finishes before validation, even when the consumer adds first 
 
 test("setup asks which packages office.yaml selects, as it names them, without loading them: a required built-in and a selected package that didn't load are selected", async () => {
   office({
-    asker: { body: '{setup(c){process.env.OFFICE_TEST_SELECTED = JSON.stringify(["references", "broken", "absent"].map(name => c.providers.selected(name))); c.providers.require("broken", "the test"); c.providers.selected("@office/broken")}}' },
+    asker: { body: '{setup: c => Effect.gen(function* () {process.env.OFFICE_TEST_SELECTED = JSON.stringify(["references", "broken", "absent"].map(name => c.providers.selected(name))); yield* c.providers.require("broken", "the test"); c.providers.selected("@office/broken")})}' },
     broken: { body: "{}", prelude: 'throw Error("broken on import");' },
   });
 
@@ -300,7 +277,7 @@ test("setup asks which packages office.yaml selects, as it names them, without l
 
 test("adding to a registry no selected package registered fails, naming the adder and the id; a handle is matched by its id alone", async () => {
   office({
-    adder: { body: '{setup(c){c.add({id: "nobody.items"}, {name: "x"})},commands:{"adder show":{summary:"Show",run(){}}}}' },
+    adder: { body: '{setup: c => c.add({id: "nobody.items"}, {name: "x"}),commands:{"adder show":{summary:"Show",run: () => Effect.void}}}' },
   });
 
   expect(await failureOf(dispatchCommand({ dir }, ["adder", "show"]))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("package adder: no provider registered nobody.items") });
@@ -309,37 +286,34 @@ test("adding to a registry no selected package registered fails, naming the adde
   const gathered = await run(gatherPackages(loadOffice(dir)));
 
   expect(gathered.complete).toBe(false);
-  expect(() => gathered.entries(Registry.legacy({ id: "nobody.items", schema: { type: "object" } }))).toThrow("cannot read nobody.items: the packages' registrations are incomplete: package adder: no provider registered nobody.items");
+  expect(() => gathered.entries({ id: "nobody.items" })).toThrow("cannot read nobody.items: the packages' registrations are incomplete: package adder: no provider registered nobody.items");
 });
 
 test("invalid entries fail a command with the owner, registry, usable key and invalid field", async () => {
   office({
     catalog: {
-      body: '{setup(c){c.registry(items); c.registry(asyncItems)},commands:{"catalog show":{summary:"Show",run(){throw Error("must not run")}}}}',
-      prelude: `const items = Registry.legacy({ id: "catalog.items", schema: {type: "object", additionalProperties: false, required: ["name", "run"], properties: {name: {type: "string"}, run: {}, score: {type: "number"}}},
-        key: e => e.name, check(e) {if (typeof e.run !== "function") throw Error("run must be a function")} });
-        const asyncItems = Registry.legacy({ id: "catalog.async-items", schema: {type: "object"}, async check() { throw Error("async rejection") } });`,
+      body: '{setup: c => c.registry(items),commands:{"catalog show":{summary:"Show",run: () => Effect.die("must not run")}}}',
+      prelude: `const items = Registry.define({ id: "catalog.items", key: e => e.name,
+        schema: Schema.Struct({ name: Schema.String, run: Schema.declare(value => typeof value === "function", { message: "must be a function" }), score: Schema.optionalKey(Schema.Number) }) });`,
     },
-    extra: { body: '{setup(c){c.add({id:"catalog.items"}, {name:"x", extra:true, run(){}})}}' },
-    wrong: { body: '{setup(c){c.add({id:"catalog.items"}, {name:42, run(){}})}}' },
-    failed: { body: '{setup(c){c.add({id:"catalog.items"}, {name:"z", run:"x"})}}' },
-    array: { body: '{setup(c){c.add({id:"catalog.items"}, ["x"])}}' },
-    accessor: { body: '{setup(c){c.add({id:"catalog.items"}, { name: "x", get run() { throw Error("getter must not run") } })}}' },
-    nonfinite: { body: '{setup(c){c.add({id:"catalog.items"}, { name:"x", run(){}, score: NaN })}}' },
-    hidden: { body: '{setup(c){c.add({id:"catalog.items"}, Object.defineProperty({ name:"x", run(){} }, "extra", { value: true }))}}' },
-    asynchronous: { body: '{setup(c){c.add({id:"catalog.async-items"}, { name: "x" })}}' },
+    extra: { body: '{setup: c => c.add({id:"catalog.items"}, {name:"x", extra:true, run(){}})}' },
+    wrong: { body: '{setup: c => c.add({id:"catalog.items"}, {name:42, run(){}})}' },
+    failed: { body: '{setup: c => c.add({id:"catalog.items"}, {name:"z", run:"x"})}' },
+    array: { body: '{setup: c => c.add({id:"catalog.items"}, ["x"])}' },
+    accessor: { body: '{setup: c => c.add({id:"catalog.items"}, { name: "x", get run() { throw Error("getter must not run") } })}' },
+    nonfinite: { body: '{setup: c => c.add({id:"catalog.items"}, { name:"x", run(){}, score: NaN })}' },
+    hidden: { body: '{setup: c => c.add({id:"catalog.items"}, Object.defineProperty({ name:"x", run(){} }, "extra", { value: true }))}' },
   });
 
   const { message: failure } = await failureOf(dispatchCommand({ dir }, ["catalog", "show"]));
 
   expect(failure).toContain("package extra: catalog.items x: extra is not declared");
-  expect(failure).toContain("package wrong: catalog.items: name must be string");
-  expect(failure).toContain("package failed: catalog.items z: run must be a function");
-  expect(failure).toContain("package array: catalog.items: value must be object");
+  expect(failure).toContain("package wrong: catalog.items: name: Expected string");
+  expect(failure).toContain("package failed: catalog.items z: run: must be a function");
+  expect(failure).toContain("package array: catalog.items: Expected object");
   expect(failure).toContain("package accessor: catalog.items: run must be a data property");
   expect(failure).toContain("package nonfinite: catalog.items: score must be finite");
   expect(failure).toContain("package hidden: catalog.items: extra must be an enumerable string property");
-  expect(failure).toContain("package asynchronous: catalog.async-items: check must be synchronous and return nothing");
   expect(failure).not.toContain("must not run");
 });
 
@@ -372,43 +346,32 @@ test("the selection is checked without importing: rejected, uncopied and edited 
 
 const registered = (part: Partial<Registered>): Registered => ({ registries: new Map(), additions: [], ...part });
 const provider = (...handles: Parameters<typeof registryProviders>) => registered({ registries: registryProviders(...handles) });
-const schema = { type: "object" } as const;
+const Named = Schema.Struct({ name: Schema.String });
 const setUp = (name: string, part: Registered, contributor: Pick<SetUp, "namespace" | "settings"> = { namespace: name, settings: {} }): SetUp => ({ name, ...contributor, folder: `/set/${name}`, root: `/packages/${name}`, registered: part });
 const own = (references: { name: string; url: string }[]) => ({ dir: "/office", references });
-const add = (id: string, ...values: RegistryEntry[]) => registered({ additions: values.map(value => ({ id, value })) });
+const add = (id: string, ...values: object[]) => registered({ additions: values.map(value => ({ id, value })) });
 const messages = (load: ReturnType<typeof parseEntries>) => load.problems.map(problem => [problem.packages, problem.message]);
 
-test("reads share the original deeply frozen values with schema defaults and live functions; contributor settings still get a copy", () => {
-  let checked = 0;
+test("reads share one deeply frozen decoded value, with schema defaults and live functions kept; contributor settings still get a copy", () => {
   const run = Object.assign(() => "ran", { data: { calls: 0 } });
   const value = { name: "first", details: { counts: [1] }, run };
 
-  const items = Registry.legacy<{ name: string; details: { counts: number[]; selected?: boolean; label?: string }; run: typeof run }>({
+  const items = Registry.define({
     id: "catalog.items",
-    schema: {
-      type: "object", required: ["name", "details", "run"],
-      properties: { run: {}, details: { type: "object", properties: { selected: { type: "boolean", default: true } } } },
-    },
-    check(entry) {
-      checked++;
-      expect(entry.details.selected).toBe(true);
-      expect(entry.details.label).toBe("shared");
-    },
-  });
-
-  const otherItems = Registry.legacy({
-    id: "catalog.other-items",
-    schema: { type: "object", properties: { details: { type: "object", properties: { label: { type: "string", default: "shared" } } } } },
+    schema: Schema.Struct({
+      name: Schema.String,
+      details: Schema.Struct({ counts: Schema.mutable(Schema.Array(Schema.Number)), selected: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))) }),
+      run: Schema.declare((field: unknown): field is typeof run => typeof field === "function"),
+    }),
   });
 
   const office = own([{ name: "own", url: "o" }]);
 
   const load = parseEntries(office, [
     setUp("references", provider(references)),
-    setUp("catalog", provider(items, otherItems)),
+    setUp("catalog", provider(items)),
     setUp("alpha", registered({ additions: [{ id: items.id, value }, { id: references.id, value: { name: "docs", url: "d" } }] }), { namespace: "a", settings: { title: "T" } }),
     setUp("beta", add(items.id, value)),
-    setUp("gamma", add(otherItems.id, { details: value.details })),
   ]);
 
   const alpha = { owner: "alpha", namespace: "a", settings: { title: "T" }, folder: "/set/alpha", root: "/packages/alpha" };
@@ -422,8 +385,9 @@ test("reads share the original deeply frozen values with schema defaults and liv
   expect(Object.isFrozen(readEntries(load.entries, references)[0].value)).toBe(true);
   const [first, second] = readEntries(load.entries, items);
 
-  expect(first.value).toBe(value);
-  expect(second.value).toBe(value);
+  expect(first.value).toEqual({ name: "first", details: { counts: [1], selected: true }, run });
+  expect(second.value).toEqual(first.value);
+  expect(readEntries(load.entries, items)[0].value).toBe(first.value);
   expect(first.value.run).toBe(run);
   expect(first.value.run()).toBe("ran");
   expect(Object.isFrozen(first.value.run)).toBe(false);
@@ -432,35 +396,10 @@ test("reads share the original deeply frozen values with schema defaults and liv
   expect(Object.isFrozen(first.value.details)).toBe(true);
   expect(() => first.value.details.counts.push(99)).toThrow(TypeError);
   Object.assign(first.settings, { title: "changed" });
-  const other = Registry.legacy({ id: items.id, schema, check() { throw Error("reader check ran"); } });
+  // A reader's own handle, whose schema would refuse every entry, reads the provider's values.
+  const other = Registry.define({ id: items.id, schema: Schema.Struct({}).check(Schema.makeFilter(() => "reader check ran")) });
 
-  expect(readEntries(load.entries, other)[0]).toEqual({ value, ...alpha });
-  expect(checked).toBe(2);
-});
-
-test("a shared object's nested defaults apply even when another registry defaults the parent later", () => {
-  const value = {};
-
-  const child = Registry.legacy({
-    id: "catalog.child",
-    schema: { type: "object", properties: { nested: { type: "object", properties: { enabled: { type: "boolean", default: true } } } } },
-  });
-
-  const parent = Registry.legacy({
-    id: "catalog.parent",
-    schema: { type: "object", properties: { nested: { type: "object", default: {} } } },
-  });
-
-  const load = parseEntries(own([]), [
-    setUp("catalog", provider(child, parent)),
-    setUp("alpha", add(child.id, value)),
-    setUp("beta", add(parent.id, value)),
-  ]);
-
-  expect(load.problems).toEqual([]);
-  expect(value).toEqual({ nested: { enabled: true } });
-  expect(readEntries(load.entries, child)[0].value).toBe(value);
-  expect(readEntries(load.entries, parent)[0].value).toBe(value);
+  expect(readEntries(load.entries, other)[0]).toEqual({ value: first.value, ...alpha });
 });
 
 test("package references must have a name and can be read back from the applied reference file", () => {
@@ -474,9 +413,9 @@ test("package references must have a name and can be read back from the applied 
 });
 
 test("a registry's key: two owners clash, office.yaml counts as one, a package scope keeps keys per package, and no key accepts equal entries", () => {
-  const notes = Registry.legacy<{ name: string }>({ id: "catalog.notes", schema, key: entry => entry.name, keyScope: "package" });
-  const plain = Registry.legacy({ id: "catalog.plain", schema });
-  const shared = Registry.legacy<{ name: string }>({ id: "catalog.shared", schema, key: entry => entry.name });
+  const notes = Registry.define({ id: "catalog.notes", schema: Named, key: entry => entry.name, keyScope: "package" });
+  const plain = Registry.define({ id: "catalog.plain", schema: Schema.Struct({ destination: Schema.String, source: Schema.String }) });
+  const shared = Registry.define({ id: "catalog.shared", schema: Named, key: entry => entry.name });
 
   const load = parseEntries(own([{ name: "floci", url: "u" }]), [
     setUp("references", provider(references)),
@@ -497,9 +436,9 @@ test("a registry's key: two owners clash, office.yaml counts as one, a package s
 test("a key that isn't text, a key that throws, and a key two packages add each fail the run, naming the registry", async () => {
   // Plain JavaScript, as a package can write it: no type stops these.
   office({
-    catalog: { body: '{setup(c){c.registry(numbered);c.registry(throwing);c.registry(shared)},commands:{"catalog show":{summary:"Show",run(){}}}}', prelude: 'const schema = {type: "object"}; const numbered = Registry.legacy({id: "catalog.numbered", schema, key: e => e.count}); const throwing = Registry.legacy({id: "catalog.throwing", schema, key() { throw Error("no key"); }}); const shared = Registry.legacy({id: "catalog.shared", schema, key: e => e.name});' },
-    alpha: { body: '{setup(c){c.add({id: "catalog.numbered"}, {count: 1}); c.add({id: "catalog.shared"}, {name: "docs"})}}' },
-    beta: { body: '{setup(c){c.add({id: "catalog.throwing"}, {name: "x"}); c.add({id: "catalog.shared"}, {name: "docs"})}}' },
+    catalog: { body: '{setup: c => Effect.all([c.registry(numbered), c.registry(throwing), c.registry(shared)], {discard: true}),commands:{"catalog show":{summary:"Show",run: () => Effect.void}}}', prelude: 'const schema = Schema.Struct({name: Schema.String}); const numbered = Registry.define({id: "catalog.numbered", schema: Schema.Struct({count: Schema.Number}), key: e => e.count}); const throwing = Registry.define({id: "catalog.throwing", schema, key() { throw Error("no key"); }}); const shared = Registry.define({id: "catalog.shared", schema, key: e => e.name});' },
+    alpha: { body: '{setup: c => Effect.all([c.add({id: "catalog.numbered"}, {count: 1}), c.add({id: "catalog.shared"}, {name: "docs"})], {discard: true})}' },
+    beta: { body: '{setup: c => Effect.all([c.add({id: "catalog.throwing"}, {name: "x"}), c.add({id: "catalog.shared"}, {name: "docs"})], {discard: true})}' },
   });
 
   const { message: failure } = await failureOf(dispatchCommand({ dir }, ["catalog", "show"]));
@@ -512,14 +451,14 @@ test("a mutating key fails on the frozen entry, and a result that isn't text is 
   // A BigInt can't be serialized, and a proxy throws when anything inspects it. Object() types
   // them as anything, as plain JavaScript would.
   const hostile = new Proxy({}, { get() { throw new Error("result inspected"); } });
-  const big = Registry.legacy({ id: "catalog.big", schema, key: (): string => Object(1n).valueOf() });
-  const trap = Registry.legacy({ id: "catalog.trap", schema, key: (): string => Object(hostile) });
+  const big = Registry.define({ id: "catalog.big", schema: Named, key: (): string => Object(1n).valueOf() });
+  const trap = Registry.define({ id: "catalog.trap", schema: Named, key: (): string => Object(hostile) });
 
-  const editing = Registry.legacy<{ name: string }>({
+  const editing = Registry.define({
     id: "catalog.editing",
-    schema,
+    schema: Named,
     key(entry) {
-      entry.name = "changed";
+      Object.assign(entry, { name: "changed" });
 
       return "fixed";
     },

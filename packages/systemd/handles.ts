@@ -3,7 +3,7 @@
 // dependencies: the package either ships the file or renders it once the office's and machine's facts
 // are known, at `office up`, never during setup.
 import { type Effect, Schema, type Types } from "effect";
-import { type AddContext, type OfficeInfo, Registry, type RegistryRef } from "@office/sdk";
+import { type AddContext, type OfficeInfo, Registry } from "@office/sdk";
 
 /** A tool a unit runs: the handle `tools.require` or `tools.provide` returned, described by its shape. */
 export type UnitTool = { readonly name: string; readonly bin: readonly string[]; readonly minimum?: string };
@@ -66,13 +66,8 @@ type UserUnitInput = typeof UserUnit.Encoded;
 
 const registry = Registry.define({ id: "systemd.user-units", schema: UserUnit, key: entry => entry.id, keyScope: "package" });
 
-/** A legacy package's context, which records an entry at once. */
-type RecordingContext = { add(registry: RegistryRef<UserUnitInput>, value: UserUnitInput): void };
-
 /** Declares one native user unit of the calling package. */
-function add(ctx: AddContext, options: UserUnitOptions): Effect.Effect<void>;
-function add(ctx: RecordingContext, options: UserUnitOptions): void;
-function add(ctx: { add(registry: RegistryRef<UserUnitInput>, value: UserUnitInput): Effect.Effect<void> | void }, { id, restartWhenChanged, file, render, ready }: UserUnitOptions): Effect.Effect<void> | void {
+function add(ctx: AddContext, { id, restartWhenChanged, file, render, ready }: UserUnitOptions): Effect.Effect<void> {
   const dependencies = restartWhenChanged === undefined ? [] : [restartWhenChanged].flat();
   const tools: (typeof UnitToolClaim.Encoded)[] = [];
   const files: string[] = [];

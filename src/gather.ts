@@ -18,10 +18,10 @@ import { declaredCommands, nameProblems, type NameProblem, type RegisteredComman
 import type { Office } from "./office.ts";
 import { plain } from "./lib/plain.ts";
 import { type InstalledPackage, installedPackages, type InstalledPackages, problemLine } from "./loader/definitions/inventory.ts";
-import { registerPackages, type RegisteredRegistry } from "./loader/definitions/registration.ts";
+import { registerPackages } from "./loader/definitions/registration.ts";
 import { decodeEntry } from "./loader/definitions/settings.ts";
 import type { PackageProblem } from "./loader/sources/selection.ts";
-import type { PackageManifest } from "./loader/sources/manifest-schema.ts";
+import type { PackageManifest, RegistryHandle } from "./loader/sources/manifest-schema.ts";
 
 /** A loaded package with the claims from its setup, including its effective system recipe. */
 export type GatheredPackage = ProjectedPackage;
@@ -190,16 +190,15 @@ export function readEntries<T>(entries: readonly Entry[], registry: RegistryRef<
   return entries.flatMap(({ id, value, owner, namespace, settings, folder, root }) => id === registry.id ? [{ value: value as T, owner, namespace, settings: structuredClone(settings), folder, root }] : []);
 }
 
-type EntryData = { objects: Set<object>; defined: number };
-
-function entryData(value: unknown, data: EntryData = { objects: new Set(), defined: 0 }, path = ""): EntryData {
+/** The objects an entry's value holds, itself included; throws for a value that isn't plain data. */
+function entryData(value: unknown, objects = new Set<object>(), path = ""): Set<object> {
   if (typeof value === "number" && !Number.isFinite(value)) throw new Error(`${path || "value"} must be finite`);
 
-  if (value === null || typeof value !== "object" || data.objects.has(value)) return data;
+  if (value === null || typeof value !== "object" || objects.has(value)) return objects;
   const prototype = Object.getPrototypeOf(value);
 
   if (prototype !== null && prototype !== Object.prototype && prototype !== Array.prototype) throw new Error(`${path || "value"} must be a data object or array`);
-  data.objects.add(value);
+  objects.add(value);
 
   for (const property of Reflect.ownKeys(value)) {
     if (property === "length" && Array.isArray(value)) continue;
@@ -210,88 +209,30 @@ function entryData(value: unknown, data: EntryData = { objects: new Set(), defin
 
     if (!descriptor.enumerable || typeof property === "symbol") throw new Error(`${field} must be an enumerable string property`);
 
-    if (descriptor.value !== undefined) data.defined++;
-    entryData(descriptor.value, data, field);
+    entryData(descriptor.value, objects, field);
   }
 
-  return data;
+  return objects;
 }
 
 function freeze(value: unknown): void {
-  for (const object of entryData(value).objects) Object.freeze(object);
+  for (const object of entryData(value)) Object.freeze(object);
 }
 
-type Candidate = { provider: RegisteredRegistry; entry: Entry; defined: number; schemaError?: string };
+type Candidate = { provider: RegistryHandle; entry: Entry };
 
-/** Ajv only fills undefined fields. Repeat until no entry gains a field, even through a shared object. */
-function applyDefaults(candidates: Candidate[]): void {
-  let changed: boolean;
-
-  do {
-    changed = false;
-
-    for (const candidate of candidates) {
-      const { provider, entry } = candidate;
-
-      if (candidate.schemaError !== undefined || provider.kind !== "legacy") continue;
-
-      try {
-        provider.validate(entry.value);
-        const { defined } = entryData(entry.value);
-
-        if (defined !== candidate.defined) changed = true;
-        candidate.defined = defined;
-      } catch (error) {
-        candidate.schemaError = message(error);
-      }
-    }
-  } while (changed);
-}
-
-/** Checks a legacy entry in place, its defaults already applied: the first problem as `<path> <reason>`. */
-function legacyProblem(validate: Extract<RegisteredRegistry, { kind: "legacy" }>["validate"], value: unknown): string | undefined {
-  if (validate(value)) return;
-  const issue = validate.errors?.[0];
-  const path = issue?.instancePath.slice(1).replaceAll("/", ".").replaceAll("~1", "/").replaceAll("~0", "~");
-  const field = issue?.params.additionalProperty ?? issue?.params.missingProperty;
-
-  const reason = issue?.keyword === "additionalProperties" ? "is not declared"
-    : issue?.keyword === "required" ? "is required"
-    : issue?.message ?? "is invalid";
-
-  return `${[path, field].filter(Boolean).join(".") || "value"} ${reason}`;
-}
-
-/** Validates and freezes a candidate's entry: a legacy one in place, an Effect one replaced by what its schema decodes. */
-function validateEntry(candidate: Candidate): void {
-  const { provider, entry, schemaError } = candidate;
-  // Its schema checked the value its key and check read.
-  const handle: RegistryRef<unknown> & { check?(entry: unknown): unknown } = provider.handle;
+/** Decodes a candidate's entry with its registry's schema and freezes the decoded value in its place. */
+function validateEntry({ provider, entry }: Candidate): void {
+  // The schema checked the value its key reads.
+  const handle: RegistryRef<unknown> = provider;
 
   try {
-    if (schemaError !== undefined) throw new Error(schemaError);
-
     freeze(entry.value);
+    const decoded = decodeEntry(provider.schema, entry.value);
 
-    if (provider.kind === "effect") {
-      const decoded = decodeEntry(provider.handle.schema, entry.value);
-
-      if (!decoded.ok) throw new Error(decoded.error);
-      entry.value = decoded.value;
-      freeze(entry.value);
-
-      return;
-    }
-
-    const problem = legacyProblem(provider.validate, entry.value);
-
-    if (problem !== undefined) throw new Error(problem);
-    const result = handle.check?.(entry.value);
-
-    if (result !== undefined) {
-      void Promise.resolve(result).catch(() => undefined);
-      throw new Error("check must be synchronous and return nothing");
-    }
+    if (!decoded.ok) throw new Error(decoded.error);
+    entry.value = decoded.value;
+    freeze(entry.value);
   } catch (error) {
     let key: string | undefined;
 
@@ -303,7 +244,7 @@ function validateEntry(candidate: Candidate): void {
       // An invalid entry may not have the fields its key needs.
     }
 
-    throw new Error(`${handle.id}${key === undefined ? "" : ` ${key}`}: ${message(error)}`);
+    throw new Error(`${provider.id}${key === undefined ? "" : ` ${key}`}: ${message(error)}`);
   }
 }
 
@@ -314,7 +255,7 @@ function validateEntry(candidate: Candidate): void {
  * package it belongs to; `rows` holds the entries of each package whose additions all passed.
  */
 export function parseEntries(office: Pick<Office, "dir" | "references">, setUp: SetUp[]) {
-  const providers = new Map<string, RegisteredRegistry>();
+  const providers = new Map<string, RegistryHandle>();
   const problems: GatherProblem[] = [];
   const rows = new Map<string, Entry[]>();
   const prepared = new Map<string, Candidate[]>();
@@ -337,7 +278,9 @@ export function parseEntries(office: Pick<Office, "dir" | "references">, setUp: 
         if (!provider) throw new Error(`no provider registered ${id}`);
 
         try {
-          return { provider, entry: { id, value, owner: name, namespace, settings, folder, root }, defined: entryData(value).defined };
+          entryData(value);
+
+          return { provider, entry: { id, value, owner: name, namespace, settings, folder, root } };
         } catch (error) {
           throw new Error(`${id}: ${message(error)}`);
         }
@@ -348,8 +291,6 @@ export function parseEntries(office: Pick<Office, "dir" | "references">, setUp: 
       problems.push({ packages: [name], message: message(error) });
     }
   }
-
-  applyDefaults([...prepared.values()].flat());
 
   for (const [name, additions] of prepared) {
     try {
@@ -372,13 +313,13 @@ export function parseEntries(office: Pick<Office, "dir" | "references">, setUp: 
 }
 
 /** Two entries of one registry with the same key, each registry's `key` and `keyScope` deciding. */
-function keyProblems(entries: Entry[], providers: Map<string, RegisteredRegistry>): GatherProblem[] {
+function keyProblems(entries: Entry[], providers: Map<string, RegistryHandle>): GatherProblem[] {
   const problems: GatherProblem[] = [];
   const claimed = new Map<string, string>();
   const claimant = (owner: string) => owner === "office.yaml" ? owner : `package ${owner}`;
 
   for (const { id, value, owner } of entries) {
-    const provider: (RegistryRef<unknown> & { readonly keyScope?: "office" | "package" }) | undefined = providers.get(id)?.handle ?? (id === references.id ? references : undefined);
+    const provider: (RegistryRef<unknown> & { readonly keyScope?: "office" | "package" }) | undefined = providers.get(id) ?? (id === references.id ? references : undefined);
 
     if (!provider?.key) continue;
     let key: unknown;

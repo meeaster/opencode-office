@@ -6,7 +6,7 @@ import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 
 const { root, bin, exe, variant, marker, write, read, commit, prompt, fixture, collector, pausedRefresh, published } = definitionFixture();
-const handle = 'const references = Registry.legacy({id:"references",schema:{type:"object"}});';
+const handle = 'const references = Registry.define({id:"references",schema:Schema.Struct({})});';
 
 test("a compiled office records the references it resolved, in the gathering's order, and refreshes from that record", async () => {
   const { dir, home, probe, cli } = fixture("references");
@@ -31,9 +31,9 @@ packages: [${packages.join(", ")}]
 
   const aws = "{name: aws-emulator}";
   const manual = "{name: manual}";
-  const definition = (body: string) => writePackage(local, definitionText(`{async setup(ctx) {${body}}}`, `${handle}\n${marker}`));
-  const add = (name: string, url = wanted) => `references.add(ctx, {name:"${name}",url:"${url}"});`;
-  const broken = () => definition(`${add("partial")} await Promise.resolve(); throw Error("collector interrupted");`);
+  const definition = (body: string) => writePackage(local, definitionText(`{setup: ctx => Effect.gen(function* () {${body}})}`, `${handle}\n${marker}`));
+  const add = (name: string, url = wanted) => `yield* references.add(ctx, {name:"${name}",url:"${url}"});`;
+  const broken = () => definition(`${add("partial")} yield* Effect.promise(() => Promise.resolve()); return yield* new PackageError({message: "collector interrupted"});`);
   const list = () => published(dir);
   const head = (repo: string) => git(["rev-parse", "HEAD"], repo);
   const names = (text: string) => text.trimEnd().split("\n").map(line => line.split("\t")[0]);
@@ -176,10 +176,10 @@ test("a broken new pin of a Git package publishes nothing; the recorded referenc
   const { dir, cli, select } = fixture("source-change");
   const repo = join(root, "source-change-repo");
   const module = join(repo, "pkg/office.ts");
-  const setup = `references.add(ctx, {name:"remote-docs",url:"../../local"});`;
+  const setup = `yield* references.add(ctx, {name:"remote-docs",url:"../../local"});`;
 
   const publish = (body: string) => {
-    writePackage(module, definitionText(`{setup(ctx){${body}}}`, handle), { name: "docs" });
+    writePackage(module, definitionText(`{setup: ctx => Effect.gen(function* () {${body}})}`, handle), { name: "docs" });
     select(`  - {name: docs, repo: ${repo}, path: pkg, ref: ${commit(repo)}}\n`);
   };
 
@@ -189,14 +189,14 @@ test("a broken new pin of a Git package publishes nothing; the recorded referenc
   expect(cli(0, "references", "list")).toContain("remote-docs");
   const installed = join(dir, ".office/packages/office");
   const before = lstatSync(installed).ino;
-  publish(`${setup} throw Error("bad new pin");`);
+  publish(`${setup} return yield* new PackageError({message: "bad new pin"});`);
   expect(cli(1, "sync", "--packages")).toContain("bad new pin");
   expect(lstatSync(installed).ino).toBe(before);
   expect(cli(0, "instructions", dir)).toContain("references/remote-docs/` (package docs)");
   // The installed copy is still the old pin's: the command doesn't load it under the new pin.
   expect(cli(1, "references", "list")).toContain("package docs: ");
   expect(existsSync(join(dir, "node_modules"))).toBe(false);
-  publish('references.add(ctx, {name:"../outside",url:"../../local"});');
+  publish('yield* references.add(ctx, {name:"../outside",url:"../../local"});');
   expect(cli(1, "sync", "--packages")).toContain("references ../outside: name: Expected a string matching the RegExp");
   expect(published(dir)).not.toContain("../outside");
   expect(cli(0, "instructions", dir)).not.toContain("../outside");

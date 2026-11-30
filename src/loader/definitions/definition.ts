@@ -2,8 +2,8 @@ import { join } from "node:path";
 import { Effect, FileSystem, Result } from "effect";
 import type { OptionalIntegration } from "./integrations.ts";
 import { readPackageJson } from "../sources/manifest.ts";
-import { effectDefinition as madeWithEffect, marked as madeWithSdk } from "../../../sdk/mark.ts";
-import { effectDefinition, legacyDefinition } from "./effect-definition.ts";
+import { markedDefinition } from "../../../sdk/mark.ts";
+import { effectDefinition } from "./effect-definition.ts";
 import { registerSdk } from "./sdk.ts";
 import { type PackageManifest, parseManifest } from "../sources/manifest-schema.ts";
 import { plain } from "../../lib/plain.ts";
@@ -40,10 +40,9 @@ export const readDefinition = Effect.fn("definitions.readDefinition")(function* 
 
   if (Result.isFailure(loaded)) return failed(file, loaded.failure);
   const document = loaded.success;
-  const kind = madeWithSdk(document);
 
-  if (kind === undefined || !(document instanceof Object)) return { ok: false, errors: [`${file}: the definition must be the result of Package.define from @office/sdk`] } satisfies Parsed<Definition>;
-  const result = yield* Effect.try({ try: () => parseManifest(name, madeWithEffect(document) ? effectDefinition(name, document) : legacyDefinition(name, document)), catch: error => error instanceof Error ? error : new Error(String(error)) }).pipe(Effect.result);
+  if (!markedDefinition(document)) return { ok: false, errors: [`${file}: the definition must be the result of Package.define from @office/sdk`] } satisfies Parsed<Definition>;
+  const result = yield* Effect.try({ try: () => parseManifest(name, effectDefinition(name, document)), catch: error => error instanceof Error ? error : new Error(String(error)) }).pipe(Effect.result);
 
   if (Result.isFailure(result)) return failed(file, result.failure);
 

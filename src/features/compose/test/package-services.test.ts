@@ -9,8 +9,8 @@ import { compose, composeArguments } from "../../../commands/compose.ts";
 import { loadOffice } from "../../../office.ts";
 import { composeProblems, planServices, settingsEnv as composeVariables } from "../services.ts";
 import { ensureSecrets, packageSecret, preparePackageServices, secretsPath } from "../package-services.ts";
-import { parseManifest } from "../../../loader/sources/manifest-schema.ts";
-import { Effect } from "effect";
+import { EffectSettings, parseManifest } from "../../../loader/sources/manifest-schema.ts";
+import { Effect, Schema } from "effect";
 import { failureOf, run } from "../../../../test/support/effect.ts";
 import { recordRequiredBuiltins } from "../../../../test/support/test-builtin-record.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
@@ -87,7 +87,8 @@ networks:
 });
 
 test("a package's secrets carry its namespace, its name by default, and don't take a setting's variable", () => {
-  const manifest = (name: string, head: string, secrets: string) => parseManifest(name, parse(`${head}settings: {type: object, additionalProperties: false, properties: {url: {type: string, default: x}}}\nsecrets:\n${secrets}`));
+  const settings = new EffectSettings(Schema.Struct({ url: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("x"))) }));
+  const manifest = (name: string, head: string, secrets: string) => parseManifest(name, { ...parse(`${head}secrets:\n${secrets}`), settings });
   const prefixError = { ok: false as const, errors: ["secrets: each name must start with the package's namespace (its name unless it sets namespace:) in capitals and _ for -, such as DOOP_"] };
 
   expect(manifest("my-pkg", "", "  MY_PKG_KEY:\n    generate: hex\n    bytes: 32\n")).toMatchObject({ ok: true, value: { namespace: "my-pkg" } });
@@ -272,13 +273,15 @@ test("office up runs the applied copy through an include in the package's folder
 test("a schema's top-level text, numbers and booleans reach the compose file as variables; lists, objects and null don't", async () => {
   const office = join(dir, "office");
 
-  const schema = { type: "object", additionalProperties: false, properties: {
-    port: { type: "integer", default: 4566 }, on: { type: "boolean", default: true }, title: { type: "string", default: "a = b" },
-    tags: { type: "array", items: { type: "string" }, default: ["x"] }, limits: { type: "object", default: { cpu: 1 } }, none: { type: "null", default: null },
-  } };
+  const defaulted = (schema: string, value: unknown) => `${schema}.pipe(Schema.withDecodingDefaultKey(Effect.succeed(${JSON.stringify(value)})))`;
+
+  const schema = `Schema.Struct({
+    port: ${defaulted("Schema.Int", 4566)}, on: ${defaulted("Schema.Boolean", true)}, title: ${defaulted("Schema.String", "a = b")},
+    tags: ${defaulted("Schema.Array(Schema.String)", ["x"])}, limits: ${defaulted("Schema.Struct({ cpu: Schema.Number })", { cpu: 1 })}, none: ${defaulted("Schema.Null", null)},
+  })`;
 
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: floci-box\n    settings: {port: 4600}\n");
-  writePackage(join(office, "packages/floci-box/office.ts"), definitionText(`{ settings: ${JSON.stringify(schema)} }`));
+  writePackage(join(office, "packages/floci-box/office.ts"), definitionText(`{ settings: ${schema} }`));
   write(join(office, "packages/floci-box/compose.yaml"), 'services:\n  floci-box:\n    image: busybox\n    ports: ["127.0.0.1:${FLOCI_BOX_PORT}:${FLOCI_BOX_PORT}"]\n');
   await applyServices(loadOffice(office), false);
   // Compose reads the package's variables from this file: office.yaml's port, not the default.

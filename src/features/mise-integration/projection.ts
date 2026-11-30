@@ -7,7 +7,7 @@ import { tools, type Provision, type Requirement as ToolRequirement } from "../.
 import { type Office, OfficeError } from "../../office.ts";
 import { machineFolders } from "../machine/paths.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
-import { gateDefaultProblem, systemApplies, systemSection } from "./system.ts";
+import { systemApplies, systemSection } from "./system.ts";
 import { defaultOffSetting, SystemBlock } from "../../loader/sources/manifest-schema.ts";
 import { decode, openDecodeOptions, type Parsed } from "../../parse.ts";
 import { keysAre, looseStruct, SettingValue } from "../../schema.ts";
@@ -89,9 +89,6 @@ export function project(item: InstalledPackage, rows: readonly ClaimRow[]): Proj
       system = { ...decoded(decode(RecipeBlock, recipe, openDecodeOptions)), ready: [...recipe.ready] };
 
       if (!defaultOffSetting(item.manifest.settings, system.setting)) throw new Error(`system recipe ${recipe.name}: its setting ${system.setting} must be declared type: boolean with default: false, so it defaults to off`);
-      const problem = gateDefaultProblem(item.entry, item.settings, system.setting);
-
-      if (problem) throw new Error(`system recipe ${recipe.name}: ${problem}`);
       claims.recipe = recipe;
     }
   }

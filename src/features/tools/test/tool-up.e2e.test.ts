@@ -9,21 +9,21 @@ import { join } from "node:path";
 
 import { hostMode, mode, rig, take } from "../../../../test/support/office-up.fixture.ts";
 import { definitionFixture } from "../../../../test/support/package-definition.fixture.ts";
-import { definitionText, fakeRegistry, writePackage } from "../../../../test/support/test-package.ts";
+import { definitionText, fakeRegistry, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
 
 const { write, read, fixture } = definitionFixture({ second: false });
 
 test("a refusal office sees in its own files stops up before any service; a tool it can't install with Socket Firewall off stops it after the containers, before installs, timers and package up hooks", async () => {
   const f = fixture("toolsup");
   const config = join(f.dir, "office.yaml");
-  const settings = '{type:"object",additionalProperties:false,properties:{version:{type:"string",default:"1.0.0"}}}';
+  const settings = settingsSchema({ version: "1.0.0" });
 
   write(config, `${read(config)}  - name: needsbat\n  - name: widget\n`);
   await rig(f, write);
   mode(f, write, hostMode);
-  writePackage(join(f.dir, "packages/needsbat/office.ts"), definitionText('{setup(ctx){tools.require(ctx,{name:"aqua:sharkdp/bat",minimum:"0.26.1",bin:"bat"})}, up(){ writeFileSync(process.env.HOME + "/up-ran", ""); return [] }}', 'import { tools } from "@office/tools";\nimport { writeFileSync } from "node:fs";'), { dependencies: ["tools"] });
+  writePackage(join(f.dir, "packages/needsbat/office.ts"), definitionText('{setup: ctx => tools.require(ctx,{name:"aqua:sharkdp/bat",minimum:"0.26.1",bin:"bat"}), up: () => Effect.sync(() => { writeFileSync(process.env.HOME + "/up-ran", ""); return []; })}', 'import { tools } from "@office/tools";\nimport { writeFileSync } from "node:fs";'), { dependencies: ["tools"] });
   // A provider whose own list doesn't have the version its setting asks for.
-  writePackage(join(f.dir, "packages/widget/office.ts"), definitionText(`{settings:${settings},setup(ctx){tools.provide(ctx,{name:"widget",versionSetting:"version",install:mise.task("stage"),releases:()=>[],bin:"widget"})}}`, 'import { tools } from "@office/tools";\nimport { mise } from "@office/mise-integration";'), { dependencies: ["tools", "mise-integration"] });
+  writePackage(join(f.dir, "packages/widget/office.ts"), definitionText(`{settings:${settings},setup: ctx => tools.provide(ctx,{name:"widget",versionSetting:"version",install:mise.task("stage"),releases:()=>[],bin:"widget"})}`, 'import { tools } from "@office/tools";\nimport { mise } from "@office/mise-integration";'), { dependencies: ["tools", "mise-integration"] });
   write(join(f.dir, "packages/widget/mise.toml"), '[tasks.stage]\nrun = "true"\n');
   write(join(f.dir, "office.lock"), `${read(join(f.dir, "office.lock"))}  aqua:sharkdp/bat: { version: 0.26.1 }\n`);
   // mise logs each call, so the test can tell that it installed nothing.

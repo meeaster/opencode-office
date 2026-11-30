@@ -19,14 +19,14 @@ const dependencies = ["opencode", "references", "tools", "mise-integration"];
  */
 function claims({ tool, task, reference, extra = "", file, mark }: { tool: string; task: string; reference: string; extra?: string; file?: string; mark?: string }) {
   const [name, version] = tool.split("@");
-  const sync = file === undefined ? "" : `, sync({office}){mkdirSync(join(office.dir, "notes"), {recursive: true}); writeFileSync(join(office.dir, "notes/${file}"), ${JSON.stringify(mark)})}`;
+  const sync = file === undefined ? "" : `, sync: ({office}) => Effect.sync(() => { mkdirSync(join(office.dir, "notes"), {recursive: true}); writeFileSync(join(office.dir, "notes/${file}"), ${JSON.stringify(mark)}); })`;
 
-  return definitionText(`{setup(c){
-    tools.require(c,{name:"${name}",minimum:"${version}",bin:["${name}"]});
-    mise.tasks.add(c, {name:"hello",script:"hello.sh",description:"${task}"});
-    references.add(c, {name:"${reference}",url:"https://example.invalid/${reference}.git"});
+  return definitionText(`{setup: c => Effect.gen(function* () {
+    yield* tools.require(c,{name:"${name}",minimum:"${version}",bin:["${name}"]});
+    yield* mise.tasks.add(c, {name:"hello",script:"hello.sh",description:"${task}"});
+    yield* references.add(c, {name:"${reference}",url:"https://example.invalid/${reference}.git"});
     ${extra}
-  }${sync}}`, imports);
+  })${sync}}`, imports);
 }
 
 /** office.yaml selecting `packages`. */
@@ -38,10 +38,10 @@ test("a setup that throws stops package sync and changes nothing it applies; fix
   const first = join(dir, "packages/first");
   const second = join(dir, "packages/second/office.ts");
   const third = join(dir, "packages/third");
-  writePackage(join(first, "office.ts"), claims({ tool: "bun@1.4.4", task: "Say hello", reference: "first-docs", extra: 'opencode.plugins.add(c, {directory: "plugin"});', file: "first.md", mark: "first\n" }), { dependencies });
+  writePackage(join(first, "office.ts"), claims({ tool: "bun@1.4.4", task: "Say hello", reference: "first-docs", extra: 'yield* opencode.plugins.add(c, {directory: "plugin"});', file: "first.md", mark: "first\n" }), { dependencies });
   write(join(first, "hello.sh"), "echo hello\n");
   write(join(first, "plugin/index.ts"), "export default { id: \"first\", async setup() {} };\n");
-  writePackage(second, definitionText("{setup(){}}"));
+  writePackage(second, definitionText("{setup: () => Effect.void}"));
   writePackage(join(third, "office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
   write(join(third, "plugin/index.ts"), "export default { id: \"third\", async setup() {} };\n");
   write(yaml, host("  - name: first\n  - name: second\n  - name: third\n"));
@@ -62,14 +62,14 @@ test("a setup that throws stops package sync and changes nothing it applies; fix
   expect(before.fragment).toContain("Say hello");
   expect(before.applied).toContain("first-docs");
 
-  writePackage(second, definitionText('{setup(){throw Error("second is broken")}}'));
+  writePackage(second, definitionText('{setup: () => Effect.fail(new PackageError({message: "second is broken"}))}'));
   writePackage(join(first, "office.ts"), claims({ tool: "bun@1.4.4", task: "Say goodbye", reference: "first-guide", file: "first.md", mark: "edited\n" }), { dependencies });
   rmSync(join(first, "plugin"), { recursive: true });
   write(yaml, host("  - name: first\n  - name: second\n"));
   expect(cli(1, "sync", "--packages")).toContain("FAILED package second: second is broken");
   expect(snapshot()).toEqual(before);
 
-  writePackage(second, definitionText("{setup(){}}"));
+  writePackage(second, definitionText("{setup: () => Effect.void}"));
   cli(0, "sync", "--packages");
   expect(outputs.installed()).not.toBe(before.installed);
   expect(outputs.fragment()).toContain("Say goodbye");
@@ -80,7 +80,7 @@ test("a setup that throws stops package sync and changes nothing it applies; fix
   expect(lstatSync(join(dir, ".opencode/plugins/third"), { throwIfNoEntry: false })).toBeUndefined();
 
   // Still selected, first drops its task: its fragment goes.
-  writePackage(join(first, "office.ts"), definitionText('{setup(c){references.add(c, {name:"first-guide",url:"https://example.invalid/first-guide.git"})}}', imports), { dependencies });
+  writePackage(join(first, "office.ts"), definitionText('{setup: c => references.add(c, {name:"first-guide",url:"https://example.invalid/first-guide.git"})}', imports), { dependencies });
   cli(0, "sync", "--packages");
   expect(existsSync(join(dir, ".office/mise/first.toml"))).toBe(false);
 }, 60_000);
@@ -91,7 +91,7 @@ test("a Git package that can't be fetched doesn't stop the others, but no packag
   const repo = join(root, "unreachable-source");
   const local = join(dir, "packages/local");
   git(["init", "-qb", "main", repo]);
-  writePackage(join(repo, "remote/office.ts"), definitionText('{setup(c){c.registry(Registry.legacy({id:"remote.items",schema:{type:"object"}})); mise.tasks.add(c, {name:"hello",script:"hello.sh",description:"Remote hello"}); opencode.plugins.add(c, {directory: "plugin"})}}', 'import { mise } from "@office/mise-integration"; import {opencode} from "@office/opencode";'), { name: "remote", dependencies: ["mise-integration", "opencode"] });
+  writePackage(join(repo, "remote/office.ts"), definitionText('{setup: c => Effect.gen(function* () {yield* c.registry(Registry.define({id:"remote.items",schema:Schema.Struct({name: Schema.String})})); yield* mise.tasks.add(c, {name:"hello",script:"hello.sh",description:"Remote hello"}); yield* opencode.plugins.add(c, {directory: "plugin"})})}', 'import { mise } from "@office/mise-integration"; import {opencode} from "@office/opencode";'), { name: "remote", dependencies: ["mise-integration", "opencode"] });
   write(join(repo, "remote/hello.sh"), "echo hello\n");
   write(join(repo, "remote/plugin/index.ts"), "export default { id: \"remote\", async setup() {} };\n");
   const pinned = commit(repo);
@@ -113,10 +113,10 @@ test("a Git package that can't be fetched doesn't stop the others, but no packag
   renameSync(repo, `${repo}-gone`);
   rmSync(join(dir, ".office/packages/remote"), { recursive: true });
   writePackage(join(local, "office.ts"), claims({ tool: "bun@1.4.4", task: "Local hello", reference: "local-docs", extra: `
-    references.add(c, {name:"local-guide",url:"https://example.invalid/guide.git"});
-    tools.require(c,{name:"aws-cli",minimum:"2.40.4",bin:["aws"]});
-    mise.tasks.add(c, {name:"more",script:"hello.sh",description:"Local more"});
-    opencode.plugins.add(c, {directory: "plugin"});`, file: "local.md", mark: "v2\n" }), { dependencies });
+    yield* references.add(c, {name:"local-guide",url:"https://example.invalid/guide.git"});
+    yield* tools.require(c,{name:"aws-cli",minimum:"2.40.4",bin:["aws"]});
+    yield* mise.tasks.add(c, {name:"more",script:"hello.sh",description:"Local more"});
+    yield* opencode.plugins.add(c, {directory: "plugin"});`, file: "local.md", mark: "v2\n" }), { dependencies });
   write(join(local, "plugin/index.ts"), "export default { id: \"local\", async setup() {} };\n");
   // Leaving stops registering its plugin.
   writePackage(join(dir, "packages/leaving/office.ts"), definitionText("{}"));
@@ -139,7 +139,7 @@ test("a Git package that can't be fetched doesn't stop the others, but no packag
 
   // The unfetched package is the only provider of a registry the local one adds to: nothing publishes.
   const published = installed();
-  writePackage(join(local, "office.ts"), definitionText('{setup(c){items.add(c, {name:"entry"})}}', 'const items = Registry.legacy({id:"remote.items",schema:{type:"object"}});'));
+  writePackage(join(local, "office.ts"), definitionText('{setup: c => items.add(c, {name:"entry"})}', 'const items = Registry.define({id:"remote.items",schema:Schema.Struct({name: Schema.String})});'));
   expect(cli(1, "sync", "--packages")).toContain("FAILED package local: no provider registered remote.items");
   expect(installed()).toBe(published);
   expect(existsSync(join(dir, ".office/mise/local.toml"))).toBe(true);

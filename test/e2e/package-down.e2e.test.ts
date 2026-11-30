@@ -32,7 +32,7 @@ function rig(f: DefinitionFixture) {
 
 /** A package whose `down` removes `<office>/<name>-marker` and says whether it was given `entries`. */
 const removing = (name: string, extra = "") => definitionText(`{${extra}
-  down(inputs) { rmSync(join(inputs.office.dir, "${name}-marker")); return ["removed its marker", "entries: " + typeof inputs.entries] }}`, fs);
+  down: inputs => Effect.sync(() => { rmSync(join(inputs.office.dir, "${name}-marker")); return ["removed its marker", "entries: " + typeof inputs.entries]; })}`, fs);
 
 const markers = (f: DefinitionFixture, ...names: string[]) => { for (const name of names) write(join(f.dir, `${name}-marker`), ""); };
 
@@ -41,10 +41,10 @@ const exists = (f: DefinitionFixture, name: string) => existsSync(join(f.dir, `$
 test("a definition that can't be imported, settings that aren't valid and a down that throws are each named and left out; every other down runs, with no setup and no entries; the office's own shutdown completes", () => {
   const f = fixture("down");
   const shutdown = rig(f);
-  const typed = 'settings: {type: "object", additionalProperties: false, properties: {count: {type: "integer", default: 1}}}, setup() { throw Error("setup boom") },';
+  const typed = 'settings: Schema.Struct({count: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(1)))}), setup: () => Effect.fail(new PackageError({message: "setup boom"})),';
   writePackage(join(f.dir, "packages/keeper/office.ts"), removing("keeper", typed));
   writePackage(join(f.dir, "packages/broken/office.ts"), removing("broken"));
-  writePackage(join(f.dir, "packages/thrower/office.ts"), definitionText('{down() { throw Error("down boom") }}'));
+  writePackage(join(f.dir, "packages/thrower/office.ts"), definitionText('{down: () => Effect.fail(new PackageError({message: "down boom"}))}'));
   writePackage(join(f.dir, "packages/later/office.ts"), removing("later"));
   f.select("  - name: keeper\n  - name: broken\n  - name: thrower\n  - name: later\n");
   // Keeper's setup throws, so sync rejects the set; with it fixed for the sync, the published set has all four.
@@ -61,12 +61,12 @@ test("a definition that can't be imported, settings that aren't valid and a down
   shutdown();
 
   markers(f, "keeper", "broken", "later");
-  writePackage(join(f.dir, "packages/thrower/office.ts"), definitionText('{down() { throw Error("down boom") }}'));
+  writePackage(join(f.dir, "packages/thrower/office.ts"), definitionText('{down: () => Effect.fail(new PackageError({message: "down boom"}))}'));
   writePackage(join(f.dir, "packages/broken/office.ts"), `${marker} throw Error("broken on import");`);
   write(join(f.dir, "office.yaml"), read(join(f.dir, "office.yaml")).replace("  - name: keeper\n", "  - name: keeper\n    settings: {count: many}\n"));
   const output = f.cli(1, "down");
   expect(output).toContain("package broken: left out of shutdown, so what it installed, such as its timers, stays installed: packages/broken/office.ts: broken on import");
-  expect(output).toContain("package keeper: its down didn't run: packages.keeper.settings.count: must be integer");
+  expect(output).toContain("package keeper: its down didn't run: packages.keeper.settings.count: Expected number");
   expect(output).toContain("package thrower: its down failed: down boom");
   expect(output).toContain("package later: removed its marker");
   expect(output).toContain("office: the office's own shutdown completed, but not every package's (above)");
@@ -121,8 +121,8 @@ test("a tampered provider, or one whose definition doesn't import, is left out w
 function consumer(f: DefinitionFixture, provider: string) {
   const dir = join(f.dir, "packages/consumer");
 
-  writePackage(join(dir, "office.ts"), removing("consumer", `settings: {type: "object", additionalProperties: false, properties: {lend: {type: "boolean"}}},`));
-  write(join(dir, "adapter.ts"), `import { Package } from "@office/sdk"; ${marker}\nexport default Package.legacyIntegration()({ setup() {} });\n`);
+  writePackage(join(dir, "office.ts"), removing("consumer", "settings: Schema.Struct({lend: Schema.optionalKey(Schema.Boolean)}),"));
+  write(join(dir, "adapter.ts"), `import { Package } from "@office/sdk"; ${marker}\nimport { Effect } from "effect";\nexport default Package.integration()({ setup: () => Effect.void });\n`);
   write(join(dir, "package.json"), JSON.stringify({ name: "@office/consumer", office: { definition: "./office.ts", integrations: { [`@office/${provider}`]: "./adapter.ts" } } }));
 }
 

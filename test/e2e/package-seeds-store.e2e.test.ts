@@ -60,7 +60,7 @@ test("a clone's first sync keeps the committed receipts and store, an edited fil
   const pkg = join(dir, "packages/notes");
   const store = join(dir, ".office/seeds");
 
-  writePackage(join(pkg, "office.ts"), definitionText('{setup(c){seeds.add(c,{destination:"notes",source:"starter"})}}', 'import {seeds} from "@office/seeds";'), { dependencies: ["seeds"] });
+  writePackage(join(pkg, "office.ts"), definitionText('{setup: c => seeds.add(c,{destination:"notes",source:"starter"})}', 'import {seeds} from "@office/seeds";'), { dependencies: ["seeds"] });
   write(join(pkg, "starter/edited.md"), "laid down\n");
   write(join(pkg, "starter/deleted.md"), "laid down, then deleted\n");
   write(join(pkg, "starter/kept.md"), "laid down too\n");

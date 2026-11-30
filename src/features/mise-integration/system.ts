@@ -17,7 +17,6 @@ import { packageDeliveryDir } from "../../bound-paths.ts";
 import { type Office, OfficeError, type PackageEntry } from "../../office.ts";
 import type { ResolvedPackage } from "../../loader/sources/selection.ts";
 import type { Parsed } from "../../parse.ts";
-import type { SettingValue } from "../../schema.ts";
 import type { SystemBlock } from "../../loader/sources/manifest-schema.ts";
 
 /** A package with its effective system recipe for this run (src/gather.ts). */
@@ -80,16 +79,6 @@ function covers(platform: string, machine: string): boolean {
 
 /** Whether a package's system recipe applies here, and why not when it doesn't. */
 export type SystemState = { applies: true } | { applies: false; reason: string; opted: boolean };
-
-/**
- * The problem with a system setup's gate that a schema resolves to true while office.yaml doesn't
- * set it (a default in a condition or a composition): such a gate doesn't default to off.
- */
-export function gateDefaultProblem(entry: Pick<PackageEntry, "name" | "settings">, settings: Record<string, SettingValue>, setting: string): string | undefined {
-  if (Object.hasOwn(entry.settings ?? {}, setting) || settings[setting] !== true) return undefined;
-
-  return `packages.${entry.name}.settings.${setting}: resolves to true though office.yaml doesn't set it; the setting of a system setup must default to off, so an office opts in`;
-}
 
 export const systemState = Effect.fn("mise.systemState")(function* (_office: Office, item: WithSystem) {
   const system = item.system;

@@ -84,7 +84,7 @@ export const firewalledMise = Effect.fn("host.firewalledMise")(function* (office
   const { sfw } = hostLayout(yield* machineFolders, mise.path);
 
   if (!office.tools.socketFirewall) return { ok: false, reason: `Socket Firewall is off for this office (sfw enabled: false in office.yaml), and office selects and installs shared tools only behind it; turn it on, then run office up` } satisfies Firewalled;
-  const current = yield* plain(() => claim(office));
+  const current = yield* claim(office);
   const installed = current.kind === "ours" ? current.record.files.find(file => file.path === sfw) : undefined;
 
   if (installed === undefined || (yield* fileState(installed)) !== "present") return { ok: false, reason: `Socket Firewall at ${sfw} isn't the copy office installed (missing, changed or not in the machine record), and office selects and installs shared tools only behind it; run office up, which installs it` } satisfies Firewalled;

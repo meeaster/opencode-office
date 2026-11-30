@@ -1,9 +1,9 @@
 import { extname, isAbsolute, join, relative, sep } from "node:path";
-import { Effect, FileSystem, Result, Schema } from "effect";
+import { Effect, FileSystem, Option, Result, Schema } from "effect";
 
-import { driftMessage, driftOf, readRecord, resolveIn, type AppliedRecord } from "../../../packages/tools/applied-legacy.ts";
+import { driftMessage, driftOf, readRecord, resolveIn, type AppliedRecord } from "../../../packages/tools/applied.ts";
 import type { Requirement } from "../../../packages/tools/handles.ts";
-import { canonicalJson, readAppliedSettings } from "../../../sdk/applied-settings-legacy.ts";
+import { canonicalJson, readAppliedSettings } from "../../../sdk/applied-settings.ts";
 import type { GatheredPackage } from "../../gather.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { type Office, OfficeError } from "../../office.ts";
@@ -62,28 +62,28 @@ const scriptInside = Effect.fnUntraced(function* (root: string, script: string) 
   return path;
 });
 
-function ready(record: AppliedRecord, state: string, requirement: Requirement, bin: string) {
-  const executable = resolveIn(record, { name: requirement.name, minimum: requirement.minimum, bin }, state);
+const ready = Effect.fnUntraced(function* (record: AppliedRecord, state: string, requirement: Requirement, bin: string) {
+  const executable = yield* resolveIn(record, { name: requirement.name, minimum: requirement.minimum, bin }, state).pipe(Effect.mapError(error => failure(error.message)));
 
   if (executable.status === "ready") return executable;
 
-  if (executable.status === "drifted") throw new Error(executable.message);
+  if (executable.status === "drifted") return yield* failure(executable.message);
 
-  throw new Error(`${requirement.name} (${bin}) at ${requirement.minimum} or newer isn't applied; run office up${executable.status === "upgrade-pending" ? " --upgrade" : ""}`);
-}
+  return yield* failure(`${requirement.name} (${bin}) at ${requirement.minimum} or newer isn't applied; run office up${executable.status === "upgrade-pending" ? " --upgrade" : ""}`);
+});
 
 const checkedRecord = Effect.fnUntraced(function* (office: Office) {
   const fs = yield* FileSystem.FileSystem;
   const state = toolsState(office);
-  const record = yield* attempt(() => readRecord(state));
+  const record = yield* readRecord(state).pipe(Effect.mapError(error => failure(error.message)));
   const projection = projectionPath(office);
   const names = new Set((yield* lstatIfAny(projection)) === undefined ? [] : yield* fs.readDirectory(projection));
 
   for (const [name, tool] of Object.entries(record.tools)) {
     for (const [bin, executable] of Object.entries(tool.bin)) {
-      const drift = yield* attempt(() => driftOf(state, bin, executable));
+      const drift = yield* driftOf(state, bin, executable).pipe(Effect.mapError(error => failure(error.message)));
 
-      if (drift !== undefined) return yield* failure(driftMessage(name, tool.version, drift, state));
+      if (Option.isSome(drift)) return yield* failure(driftMessage(name, tool.version, drift.value, state));
       const link = join(projection, bin);
 
       if ((yield* lstatIfAny(link))?.type !== "SymbolicLink" || (yield* fs.readLink(link)) !== executable.path) return yield* failure(`${link} no longer points to the applied ${bin}; restore the link before running postinstall scripts`);
@@ -103,9 +103,9 @@ function writeReceipt({ path, keys }: { path: string; keys: ReadonlyMap<string, 
 const runScript = Effect.fnUntraced(function* (office: Office, record: AppliedRecord, item: GatheredPackage, requirement: Requirement, script: string, force: boolean) {
   const fs = yield* FileSystem.FileSystem;
   const owner = item.entry.name;
-  const tool = yield* attempt(() => ready(record, toolsState(office), requirement, requirement.bin[0]));
+  const tool = yield* ready(record, toolsState(office), requirement, requirement.bin[0]);
   const path = yield* scriptInside(item.dir, script);
-  const settings = yield* attempt(() => readAppliedSettings(office.dir, owner));
+  const settings = yield* readAppliedSettings(office.dir, owner).pipe(Effect.mapError(error => failure(error.message)));
   const identity = new TextEncoder().encode(yield* attempt(() => canonicalJson([tool.version, tool.identity, settings])));
   const content = yield* fs.readFile(path);
   const keyed = new Uint8Array(identity.length + content.length);
@@ -124,7 +124,7 @@ const runScript = Effect.fnUntraced(function* (office: Office, record: AppliedRe
     const bun = item.claims.required.find(tool => (tool.name === "bun" || tool.name === "core:bun") && tool.bin.includes("bun"));
 
     if (bun === undefined) return yield* failure("a .ts postinstall needs this package to require bun");
-    runner = (yield* attempt(() => ready(record, toolsState(office), bun, "bun"))).path;
+    runner = (yield* ready(record, toolsState(office), bun, "bun")).path;
   }
 
   // A failed forced refresh must be eligible for the next ordinary run.

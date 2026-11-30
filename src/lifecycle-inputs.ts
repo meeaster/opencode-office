@@ -3,9 +3,8 @@
 // how it reads what `sync`, `up` and `down` return.
 import { Effect, Result, Schema, Stream } from "effect";
 
-import type { OfficeInfo, PackageServices } from "../sdk/index.ts";
-import type { Called } from "./loader/sources/manifest-schema.ts";
-import type { Host, SyncInputs, UpInputs } from "../sdk/legacy.ts";
+import { type Host, type OfficeInfo, PackageError, type PackageServices } from "../sdk/index.ts";
+import type { Called, PlainSyncInputs, PlainUpInputs } from "./loader/sources/manifest-schema.ts";
 import { executorAccess } from "./features/executor/executor.ts";
 import { updateExcludedOrThrow } from "./exclude-plumbing.ts";
 import type { Gathered } from "./gather.ts";
@@ -23,15 +22,24 @@ export function officeInfo(office: Pick<Office, "dir" | "name" | "opencode">): O
   return { dir: office.dir, name: office.name, mode: officeMode(office), launcher: officeCommand() };
 }
 
-/** The host helpers of package `name`; for `check`, which only reports, `set` and `clear` throw. */
-export function packageHost(office: Office, name: string, { readOnly = false } = {}): Host {
+/**
+ * The host helpers of package `name`; for `check`, which only reports, `set` and `clear` fail. Each
+ * runs with the services and environment of the caller that built them, not the package's.
+ */
+export const packageHost = Effect.fn("lifecycleInputs.packageHost")(function* (office: Office, name: string, { readOnly = false } = {}) {
+  const services = yield* Effect.context<PackageServices>();
   const timers = hostTimers(office, name);
+  const own = <A>(effect: Effect.Effect<A, OfficeError, PackageServices>) => effect.pipe(Effect.mapError(error => new PackageError({ message: error.message })), Effect.provide(services));
+  const status = () => own(timers.status());
 
-  if (!readOnly) return { timers };
-  const refuse = () => { throw new OfficeError(`package ${name}: check only reports; it can't change host timers`); };
+  if (readOnly) {
+    const refuse = () => Effect.fail(new PackageError({ message: `package ${name}: check only reports; it can't change host timers` }));
 
-  return { timers: { set: refuse, clear: refuse, status: timers.status } };
-}
+    return { timers: { set: refuse, clear: refuse, status } } satisfies Host;
+  }
+
+  return { timers: { set: wanted => own(timers.set(wanted)), clear: () => own(timers.clear()), status } } satisfies Host;
+});
 
 /** What `sync`, `up` and `down` may return: lines, or nothing. */
 const isReturnedLines = Schema.is(Schema.UndefinedOr(Schema.Array(Schema.String)));
@@ -60,7 +68,7 @@ export const packageLines = Effect.fn("lifecycleInputs.packageLines")(function* 
   return { ok: true, lines: (returned.success ?? []).map(line => `package ${name}: ${line}`) } satisfies PackageLines;
 });
 
-type HookRun = ({ phase: "sync" } & Pick<SyncInputs, "exclude" | "updateExcluded">) | ({ phase: "up"; starting: (name: string) => Effect.Effect<void> } & Pick<UpInputs, "toolPostinstallFailed">);
+type HookRun = ({ phase: "sync" } & Pick<PlainSyncInputs, "exclude" | "updateExcluded">) | ({ phase: "up"; starting: (name: string) => Effect.Effect<void> } & Pick<PlainUpInputs, "toolPostinstallFailed">);
 
 type HookPackage = Pick<Gathered, "packages">["packages"][number];
 
@@ -75,7 +83,9 @@ const runHook = Effect.fnUntraced(function* (office: Office, gathered: Pick<Gath
 
   if (Result.isFailure(executor)) return failed(name, run.phase, executor.failure);
 
-  return yield* packageLines(name, run.phase, () => manifest.up?.({ ...inputs(), host: packageHost(office, name), executor: executor.success, toolPostinstallFailed: run.toolPostinstallFailed, updateExcluded: change => updateExcludedOrThrow(office, change) }));
+  const host = yield* packageHost(office, name);
+
+  return yield* packageLines(name, run.phase, () => manifest.up?.({ ...inputs(), host, executor: executor.success, toolPostinstallFailed: run.toolPostinstallFailed, updateExcluded: change => updateExcludedOrThrow(office, change) }));
 });
 
 /** Each package's `sync` or `up`, in load order, one at a time as the stream is pulled: a consumer that fails on a problem stops the rest. */

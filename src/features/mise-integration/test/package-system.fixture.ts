@@ -56,13 +56,13 @@ export function recipe(overrides: Partial<Recipe> = {}): Recipe {
 export function demo(system = recipe(), schema = settingsSchema({ host: true, system: false })): void {
   writePackage(join(office, "packages/demo/office.ts"), definitionText(`{
     settings: ${schema},
-    setup(ctx) {
-      if (ctx.settings.host) installs.add(ctx, { name: "install", description: "Demo", destination: "~/.local/bin/demo", ready: "~/.local/bin/demo", script: "scripts/install.ts", executable: true });
-      recipes.add(ctx, ${JSON.stringify(system)});
-    },
+    setup: ctx => Effect.gen(function* () {
+      if (ctx.settings.host) yield* installs.add(ctx, { name: "install", description: "Demo", destination: "~/.local/bin/demo", ready: "~/.local/bin/demo", script: "scripts/install.ts", executable: true });
+      yield* recipes.add(ctx, ${JSON.stringify(system)});
+    }),
   }`, `
-    const installs = Registry.legacy({ id: "mise-integration.installs", schema: { type: "object" } });
-    const recipes = Registry.legacy({ id: "mise-integration.recipes", schema: { type: "object" } });
+    const installs = Registry.define({ id: "mise-integration.installs", schema: Schema.Struct({}) });
+    const recipes = Registry.define({ id: "mise-integration.recipes", schema: Schema.Struct({}) });
   `));
   write(join(office, "packages/demo/scripts/install.ts"), "");
   write(join(office, "packages/demo/scripts/prepare.sh"), "");

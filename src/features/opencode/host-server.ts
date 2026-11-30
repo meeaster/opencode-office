@@ -90,7 +90,7 @@ const opencodePath = Effect.fnUntraced(function* (office: Office, servicePath: s
   const standard = yield* which("opencode", { PATH: `${folders.opencodeBin}:${servicePath}` });
 
   if (standard !== null) return yield* absoluteProgram(standard);
-  const current = yield* plain(() => claim(office));
+  const current = yield* claim(office);
   const unitPath = serverUnitPath(folders, office);
   const recorded = current.kind === "ours" ? current.record.files.find(file => file.path === unitPath) : undefined;
   const program = recorded?.kind === "file" && recorded.service === "opencode" ? recorded.program : undefined;

@@ -24,9 +24,9 @@ test("tracked updates validate the consuming settings and staged assets before p
   const link = join(dir, ".opencode/plugins/shared");
   git(["init", "-q", "-b", "main", repo]);
   // Its seeds are a folder: a file added there would be laid down by any revision that publishes.
-  const seeded = 'setup(c){seeds.add(c,{destination:"seeded",source:"seed"});opencode.plugins.add(c,{directory:"plugin"})},';
-  const withSeeds = (body: string) => definitionText(body, 'import {seeds} from "@office/seeds"; import {opencode} from "@office/opencode"; const jobs = Registry.legacy({id:"cron.jobs",schema:{type:"object"}});');
-  const definition = withSeeds(`{${seeded}commands:{edition:{summary:"Current edition",run(){console.log("original edition")}}},settings:{type:"object",additionalProperties:false,required:["title"],properties:{title:{type:"string"}}}}`);
+  const seeded = 'setup: c => Effect.gen(function* () {yield* seeds.add(c,{destination:"seeded",source:"seed"});yield* opencode.plugins.add(c,{directory:"plugin"})}),';
+  const withSeeds = (body: string) => definitionText(body, 'import {seeds} from "@office/seeds"; import {opencode} from "@office/opencode"; const jobs = Registry.define({id:"cron.jobs",schema:Schema.Struct({})});');
+  const definition = withSeeds(`{${seeded}commands:{edition:{summary:"Current edition",run: () => Effect.sync(() => console.log("original edition"))}},settings:Schema.Struct({title:Schema.String})}`);
   const uses = { dependencies: ["seeds", "opencode"] };
   writePackage(join(source, "office.ts"), definition, uses);
   write(join(source, "compose.yaml"), "services:\n  shared:\n    image: example/shared\n    env_file: ./base.env\n");
@@ -47,20 +47,20 @@ test("tracked updates validate the consuming settings and staged assets before p
 
   for (const [candidate, reason] of [
     [definitionText('{}'), "settings.title"],
-    [definitionText('{settings:{type:"object",additionalProperties:false,properties:{active:{type:"boolean",default:true}}}}'), "settings.title"],
-    [definitionText('{settings:{type:"object",additionalProperties:false,properties:{title:{type:"boolean",default:true}}}}'), "settings.title: must be boolean"],
-    [definitionText('{settings:{type:"object",additionalProperties:false,properties:{title:{type:"string",default:"ok"},new_key:{type:"string",default:"can\'t"}}}}'), "setting new_key holds a quote"],
-    [withSeeds('{settings:{type:"object",additionalProperties:false,properties:{title:{type:"string",default:"fallback"}}},setup(c){if(c.settings.title==="Mine")opencode.plugins.add(c,{directory:"missing"})}}'), "existing directory"],
+    [definitionText('{settings:Schema.Struct({active:Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)))})}'), "settings.title"],
+    [definitionText('{settings:Schema.Struct({title:Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)))})}'), "settings.title: Expected boolean"],
+    [definitionText('{settings:Schema.Struct({title:Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("ok"))),new_key:Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("can\'t")))})}'), "setting new_key holds a quote"],
+    [withSeeds('{settings:Schema.Struct({title:Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("fallback")))}),setup: c => c.settings.title==="Mine" ? opencode.plugins.add(c,{directory:"missing"}) : Effect.void}'), "existing directory"],
     // The callback that registered OpenCode assets before is an unknown key.
     [definition.replace("settings:", 'opencode(){},settings:'), "office.ts: opencode: must be a mapping of"],
     // A removed setup call is a call to something that isn't there.
-    [definitionText('{settings:{type:"object",additionalProperties:false,properties:{title:{type:"string"}}},setup(c){c.booleanSetting("active",{default:true,description:"Active"})}}'), "booleanSetting"],
+    [definitionText('{settings:Schema.Struct({title:Schema.String}),setup: c => c.booleanSetting("active",{default:true,description:"Active"})}'), "booleanSetting"],
     // The ways jobs were declared before cron was a package are unknown keys.
     [definition.replace("settings:", 'cron:{job:{script:"job.sh",schedule:"@daily"}},settings:'), "office.ts: cron: must be a mapping of"],
     [definition.replace("settings:", 'registerCron(){},settings:'), "office.ts: registerCron: must be a mapping of"],
     // A job the cron registry refuses (handles match by id, so no import is needed).
-    [definition.replace(seeded, `setup(c){seeds.add(c,{destination:"seeded",source:"seed"});opencode.plugins.add(c,{directory:"plugin"});jobs.add(c, {name:"job",schedule:"every tuesday",script:"job.sh"})},`), "cron.jobs job: schedule must be"],
-    [definition.replace(seeded, `setup(c){seeds.add(c,{destination:"seeded",source:"seed"});opencode.plugins.add(c,{directory:"plugin"});throw Error("interrupted replacement")},`), "interrupted replacement"],
+    [definition.replace(seeded, `setup: c => Effect.gen(function* () {yield* seeds.add(c,{destination:"seeded",source:"seed"});yield* opencode.plugins.add(c,{directory:"plugin"});yield* jobs.add(c, {name:"job",schedule:"every tuesday",script:"job.sh"})}),`), "cron.jobs job: schedule must be"],
+    [definition.replace(seeded, `setup: c => Effect.gen(function* () {yield* seeds.add(c,{destination:"seeded",source:"seed"});yield* opencode.plugins.add(c,{directory:"plugin"});return yield* new PackageError({message:"interrupted replacement"})}),`), "interrupted replacement"],
   ]) {
     writePackage(join(source, "office.ts"), candidate, uses);
     commit(repo);
@@ -73,13 +73,13 @@ test("tracked updates validate the consuming settings and staged assets before p
 
   // Only the new revision declares `enabled`; staging setup also needs a published sibling.
   write(join(source, "base.env"), "FEATURE=updated\n");
-  writePackage(join(source, "office.ts"), withSeeds(`{settings:{type:"object",additionalProperties:false,properties:{enabled:{type:"boolean",default:false}}},async setup(c){
-    seeds.add(c,{destination:"seeded",source:"seed"});
+  writePackage(join(source, "office.ts"), withSeeds(`{settings:Schema.Struct({enabled:Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)))}),setup: c => Effect.gen(function* () {
+    yield* seeds.add(c,{destination:"seeded",source:"seed"});
     if(c.settings.enabled){
-      const {references}=await import("@office/references");
-      references.add(c, {name:"enabled",url:"new-revision"});
+      const {references}=yield* Effect.promise(() => import("@office/references"));
+      yield* references.add(c, {name:"enabled",url:"new-revision"});
     }
-  }}`), uses);
+  })}`), uses);
   // The new revision also changes both seeds' source files: the unchanged file is replaced, the edited one offered, each against the new bytes.
   write(join(source, "seed/shared.md"), "updated seed");
   write(join(source, "seed/edited.md"), "updated seed\n");
@@ -105,10 +105,10 @@ test("tracked updates validate the consuming settings and staged assets before p
 
   // A job whose script the new commit lacks passes registry validation: the set is published, then the cron
   // package's sync, and every command after it, names the job.
-  writePackage(join(source, "office.ts"), withSeeds(`{settings:{type:"object",additionalProperties:false,properties:{enabled:{type:"boolean",default:false}}},setup(c){
-    seeds.add(c,{destination:"seeded",source:"seed"});
-    jobs.add(c, {name:"digest",schedule:"@daily",script:"digest.sh"});
-  }}`), uses);
+  writePackage(join(source, "office.ts"), withSeeds(`{settings:Schema.Struct({enabled:Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)))}),setup: c => Effect.gen(function* () {
+    yield* seeds.add(c,{destination:"seeded",source:"seed"});
+    yield* jobs.add(c, {name:"digest",schedule:"@daily",script:"digest.sh"});
+  })}`), uses);
   const lacking = commit(repo);
   const missing = "cron package.shared.digest: digest.sh must be an existing regular script inside package shared's folder";
   expect(cli(1, "packages", "update")).toContain(missing);
@@ -258,7 +258,7 @@ test("the executable installs a TS-only Git package at its locked commit, repair
 
   git(["init", "-q", repo]);
   write(join(repo, "packages/shared/title.ts"), sibling);
-  writePackage(join(repo, "packages/shared/office.ts"), definitionText('{ settings: { type: "object", additionalProperties: false, properties: { title: { type: "string", default: title } } } }', 'import { title } from "./title.ts";'));
+  writePackage(join(repo, "packages/shared/office.ts"), definitionText('{ settings: Schema.Struct({ title: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(title))) }) }', 'import { title } from "./title.ts";'));
   const first = commit(repo);
 
   git(["tag", "v1"], repo);

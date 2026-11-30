@@ -11,7 +11,7 @@ const { root, exe, write, read, fixture } = definitionFixture({ second: false })
 
 test("a package command gets the words after its name as typed: paths with spaces, flags the CLI's commands use, the longest name winning", () => {
   const { dir, cli, run, select } = fixture("args");
-  const echo = (name: string) => `run({args}){console.log(${JSON.stringify(name)}, JSON.stringify(args))}`;
+  const echo = (name: string) => `run: ({args}) => Effect.sync(() => console.log(${JSON.stringify(name)}, JSON.stringify(args)))`;
   writePackage(join(dir, "packages/notes/office.ts"), definitionText(`{commands:{"notes":{summary:"Notes",${echo("notes")}},"notes show":{summary:"Show a note",usage:"<path>",aliases:["notes cat"],${echo("show")}}}}`));
   select("  - name: notes\n");
   cli(0, "sync");
@@ -82,7 +82,7 @@ test("a package handler's error naming two problems fits on one stderr line", ()
 test("the seeds commands office prints for paths that look like options run as printed, each on its own path in this office", () => {
   const { dir, env, cli, select } = fixture("printed");
   const paths = ["--help", "--office=elsewhere", "--"];
-  const declare = (text: string) => writePackage(join(dir, "packages/flags/office.ts"), definitionText(`{setup(c){${paths.map(path => `seeds.add(c,{destination:${JSON.stringify(path)},text:${JSON.stringify(text)}})`).join(";")}}}`, 'import {seeds} from "@office/seeds";'), { dependencies: ["seeds"] });
+  const declare = (text: string) => writePackage(join(dir, "packages/flags/office.ts"), definitionText(`{setup: c => Effect.all([${paths.map(path => `seeds.add(c,{destination:${JSON.stringify(path)},text:${JSON.stringify(text)}})`).join(",")}], {discard: true})}`, 'import {seeds} from "@office/seeds";'), { dependencies: ["seeds"] });
   const receipts = () => JSON.parse(read(join(dir, ".office/seeds/receipts.json"))).receipts;
   const rootEntries = readdirSync(root).sort();
 

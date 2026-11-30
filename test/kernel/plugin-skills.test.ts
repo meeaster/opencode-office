@@ -6,7 +6,7 @@ import type { Location, Plugin, Skill } from "@opencode/plugin/effect";
 import type { SkillEditor } from "@opencode/plugin/effect/skill";
 import { Effect } from "effect";
 
-import type { AppliedSettings } from "../../sdk/applied-settings-legacy.ts";
+import type { AppliedSettings } from "../../sdk/applied-settings.ts";
 import { effectPluginContext, officePlugin, skillEditor, startPlugin } from "../support/plugin-office.fixture.ts";
 
 const cases: { name: string; id: string; settings: AppliedSettings }[] = [

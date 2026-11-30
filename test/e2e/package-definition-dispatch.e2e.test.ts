@@ -114,7 +114,7 @@ test("a symlinked office resolves public imports after it moves, and a definitio
   const { dir, run, select } = fixture("alias-seed");
   select("  - name: consumer\n  - name: provider\n");
 
-  const definition = definitionText(`{commands:{"consumer show":{summary:"show",run(){console.log(tools.requirements.id,token)}}}}`, `import {tools} from "@office/tools"; import {token} from "@office/provider/token";`);
+  const definition = definitionText(`{commands:{"consumer show":{summary:"show",run: () => Effect.sync(() => console.log(tools.requirements.id,token))}}}`, `import {tools} from "@office/tools"; import {token} from "@office/provider/token";`);
 
   writePackage(join(dir, "packages/consumer/office.ts"), definition, { dependencies: ["provider", "tools"] });
   writePackage(join(dir, "packages/provider/office.ts"), definitionText('{}'), { exports: { "./token": "./lib/token.ts" } });
@@ -157,17 +157,17 @@ test("a package command runs from the packages as they are now: edits, settings,
   const repo = join(root, "press-source");
   const saved = join(dir, ".office/resolved/references.json");
   // The handler prints the setting it is given: office.yaml's value in this run.
-  const route = (name: string, aliases: string[]) => `${JSON.stringify(name)}:{aliases:${JSON.stringify(aliases)}, summary:"Print edition", run:({settings}) => print(settings.label)}`;
+  const route = (name: string, aliases: string[]) => `${JSON.stringify(name)}:{aliases:${JSON.stringify(aliases)}, summary:"Print edition", run:({settings}) => Effect.sync(() => print(settings.label))}`;
 
   const module = (commands: string, body = "") => definitionText(`{
-    settings:{type:"object",additionalProperties:false,properties:{label:{type:"string",default:"old"},paper:{type:"boolean",default:true}}},
+    settings:Schema.Struct({label:Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("old"))),paper:Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)))}),
     commands:{${commands}},
-    setup(ctx) {if (ctx.settings.paper) references.add(ctx, {name:"paper",url:"local"}); ${body}}}`, `import {print} from "./edition.ts"; const references = Registry.legacy({id:"references",schema:{type:"object"}});`);
+    setup: ctx => Effect.gen(function* () {if (ctx.settings.paper) yield* references.add(ctx, {name:"paper",url:"local"}); ${body}})}`, `import {print} from "./edition.ts"; const references = Registry.define({id:"references",schema:Schema.Struct({})});`);
 
   writePackage(join(ink, "office.ts"), module(route("folio show", ["folio read"])));
   write(join(ink, "edition.ts"), 'export function print(label: string) { console.log("first:" + label) }');
   git(["init", "-q", repo]);
-  writePackage(join(repo, "pkg/office.ts"), definitionText('{commands:{"issue read":{summary:"Print issue",run:edition}}}', 'import {edition} from "./edition.ts";'), { name: "press" });
+  writePackage(join(repo, "pkg/office.ts"), definitionText('{commands:{"issue read":{summary:"Print issue",run: () => Effect.sync(edition)}}}', 'import {edition} from "./edition.ts";'), { name: "press" });
   write(join(repo, "pkg/edition.ts"), 'export function edition(){console.log("from Git")}');
   const press = `  - {name: press, repo: ${repo}, ref: ${commit(repo)}, path: pkg}\n`;
   select(`${press}  - name: ink\n`);
@@ -184,7 +184,7 @@ test("a package command runs from the packages as they are now: edits, settings,
 
   // A renamed command, a new alias and a new entry; the old name is gone.
   select(`${press}  - {name: ink, settings: {label: new}}\n`);
-  writePackage(join(ink, "office.ts"), module(route("folio print", ["folio out"]), 'references.add(ctx, {name:"ink-new",url:"added"});'));
+  writePackage(join(ink, "office.ts"), module(route("folio print", ["folio out"]), 'yield* references.add(ctx, {name:"ink-new",url:"added"});'));
   expect(cli(0, "references", "list")).toContain("ink-new\tadded\tpackage ink");
   expect(cli(0, "folio", "print")).toContain("edited:new");
   expect(cli(0, "folio", "out")).toContain("edited:new");
@@ -221,7 +221,7 @@ test("an edited pulled-in copy, or a file it imports, is refused before any of i
   const { dir, cli, select, probe } = fixture("edited-copies");
   const repo = join(root, "edited-source");
   git(["init", "-q", repo]);
-  writePackage(join(repo, "pkg/office.ts"), definitionText('{commands:{"press show":{summary:"Show",run:edition}}}', 'import {edition} from "./edition.ts";'), { name: "press" });
+  writePackage(join(repo, "pkg/office.ts"), definitionText('{commands:{"press show":{summary:"Show",run: () => Effect.sync(edition)}}}', 'import {edition} from "./edition.ts";'), { name: "press" });
   write(join(repo, "pkg/edition.ts"), 'export function edition(){console.log("edition A")}');
   select(`  - {name: press, repo: ${repo}, ref: ${commit(repo)}, path: pkg}\n`);
   cli(0, "sync", "--packages");
@@ -245,7 +245,7 @@ test("an edited pulled-in copy, or a file it imports, is refused before any of i
 
 test("a name is the CLI's own or has one owner, on every run: such a command never runs", () => {
   const { dir, cli, select, probe } = fixture("names");
-  const pkg = (name: string, route: string) => writePackage(join(dir, "packages", name, "office.ts"), definitionText(`{commands:{"${route}":{summary:"Run",run(){appendFileSync(process.env.PROBE,"ran ${name}\\n")}}}}`, `import {appendFileSync} from "node:fs";`));
+  const pkg = (name: string, route: string) => writePackage(join(dir, "packages", name, "office.ts"), definitionText(`{commands:{"${route}":{summary:"Run",run: () => Effect.sync(() => appendFileSync(process.env.PROBE,"ran ${name}\\n"))}}}`, `import {appendFileSync} from "node:fs";`));
   select("  - name: alpha\n  - name: beta\n");
   pkg("alpha", "demo run");
   pkg("beta", "beta run");
@@ -279,7 +279,7 @@ test("nothing loads without a published package set: a fresh clone, or a first s
   const { dir, cli, select, probe, run } = fixture("unpublished");
   select("  - name: notes\n");
   const definition = join(dir, "packages/notes/office.ts");
-  writePackage(definition, definitionText(`{commands:{"notes show":{summary:"Show",run(){}}}}`, `${marker}`));
+  writePackage(definition, definitionText(`{commands:{"notes show":{summary:"Show",run: () => Effect.void}}}`, `${marker}`));
   rmSync(join(dir, ".office"), { recursive: true });
   const builtins = cli(0, "--help");
 
@@ -294,7 +294,7 @@ test("nothing loads without a published package set: a fresh clone, or a first s
     expect(existsSync(probe), stage).toBe(false);
 
     // A first sync that refuses its candidate leaves no installed set.
-    writePackage(definition, definitionText(`{commands:{"sync extra":{summary:"Show",run(){}}}}`, `${marker}`));
+    writePackage(definition, definitionText(`{commands:{"sync extra":{summary:"Show",run: () => Effect.void}}}`, `${marker}`));
     expect(cli(1, "sync", "--packages")).toContain("command sync extra is reserved");
     expect(existsSync(join(dir, ".office/selection.json"))).toBe(false);
     rmSync(probe);

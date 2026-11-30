@@ -67,7 +67,7 @@ test("a link to nothing is an invalid file, not a missing one; a write replaces 
 
 /** A local package that adds one reference, named for the package. */
 function referencing(office: string, name: string, url: string) {
-  writePackage(join(office, "packages", name, "office.ts"), definitionText(`{setup(c){references.add(c, {name:"${name}-docs",url:${JSON.stringify(url)}})}}`, 'import { references } from "@office/references";'), { dependencies: ["references"] });
+  writePackage(join(office, "packages", name, "office.ts"), definitionText(`{setup: c => references.add(c, {name:"${name}-docs",url:${JSON.stringify(url)}})}`, 'import { references } from "@office/references";'), { dependencies: ["references"] });
 }
 
 test("sync records office.yaml's references, then the packages' in the order they were set up, not alphabetically; check's gathering agrees", async () => {

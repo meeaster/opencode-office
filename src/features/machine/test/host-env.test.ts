@@ -13,7 +13,7 @@ import { globalConfD } from "../../mise-integration/machine-files.ts";
 import { projectionPath } from "../../tools/applied.ts";
 import { hostWrappers } from "../../tools/sfw.ts";
 import { hostEnvironment, sourcedBy, sourceLine } from "../host-env.ts";
-import { hostFolders } from "../paths.ts";
+import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { grantConsent } from "../record.ts";
 import { configureStartup } from "../shell-startup.ts";
 import { run } from "../../../../test/support/effect.ts";
@@ -47,6 +47,9 @@ test("setup follows zsh's sourced activation and updates the linked rc in ZDOTDI
   expect(await run(configureStartup("zsh", "mise"))).toBe(false);
 });
 
+/** The release-age variables the environment file sets, as a shell that sources it sees them. */
+const ageVariables = () => Bun.spawnSync(["sh", "-c", `. '${hostFolders().envFile}'; printf '%s|%s|%s|%s|%s' "$NPM_CONFIG_MIN_RELEASE_AGE" "$pnpm_config_minimum_release_age" "\${UV_EXCLUDE_NEWER-unset}" "\${PIP_UPLOADED_PRIOR_TO-unset}" "$MISE_MINIMUM_RELEASE_AGE"`], { env: { PATH: "/usr/bin:/bin" } }).stdout.toString();
+
 test("the environment file carries the office's minimum release age, and sync rewrites it when the age changes", async () => {
   const { office } = fixture;
 
@@ -54,18 +57,20 @@ test("the environment file carries the office's minimum release age, and sync re
   await run(grantConsent(loadOffice(office), ""));
   await sync(loadOffice(office));
 
-  const variables = () => Bun.spawnSync(["sh", "-c", `. '${hostFolders().envFile}'; printf '%s|%s|%s|%s|%s' "$NPM_CONFIG_MIN_RELEASE_AGE" "$pnpm_config_minimum_release_age" "\${UV_EXCLUDE_NEWER-unset}" "\${PIP_UPLOADED_PRIOR_TO-unset}" "$MISE_MINIMUM_RELEASE_AGE"`], { env: { PATH: "/usr/bin:/bin" } }).stdout.toString();
-
-  expect(variables()).toBe("2|2160|36 hours|P2D|36h");
+  expect(ageVariables()).toBe("2|2160|36 hours|P2D|36h");
 
   makeOffice(office, { tools: "minimum_release_age: 0d\n" });
   expect(await sync(loadOffice(office))).toContain(`rewrote ${hostFolders().envFile}, the office's environment file`);
-  expect(variables()).toBe("0|0|unset|unset|0d");
+  expect(ageVariables()).toBe("0|0|unset|unset|0d");
+});
 
-  // With the firewall off the ages still apply.
+test("with the firewall off, the environment file still carries the office's minimum release age", async () => {
+  const { office } = fixture;
+
   makeOffice(office, { firewall: false });
+  await run(grantConsent(loadOffice(office), ""));
   await sync(loadOffice(office));
-  expect(variables()).toBe("3|4320|3 days|P3D|3d");
+  expect(ageVariables()).toBe("3|4320|3 days|P3D|3d");
 });
 
 test("a package's host PATH entries add package-relative, home-relative and absolute folders", async () => {
@@ -113,10 +118,8 @@ test("a package that fails to read stops sync: a deselected package's machine in
 
   const host = (name: string) => definitionText(`{
     host: { path: ["${name}-bin"] },
-    setup(ctx) {
-      installs.add(ctx, { name: "install", description: "Install", destination: "~/.local/bin/${name}", ready: "~/.local/bin/${name}", script: "install.ts", executable: true });
-    },
-  }`, 'const installs = Registry.legacy({ id: "mise-integration.installs", schema: { type: "object" } });');
+    setup: ctx => installs.add(ctx, { name: "install", description: "Install", destination: "~/.local/bin/${name}", ready: "~/.local/bin/${name}", script: "install.ts", executable: true }),
+  }`, 'const installs = Registry.define({ id: "mise-integration.installs", schema: Schema.Struct({}) });');
 
   makeOffice(office, { firewall: false });
   const config = join(office, "office.yaml");

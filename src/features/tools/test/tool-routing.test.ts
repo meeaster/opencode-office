@@ -4,7 +4,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { activeRecord } from "../../../../packages/tools/applied-legacy.ts";
+import { activeRecord } from "../../../../packages/tools/applied.ts";
 import { activate, projectionPath, toolsState } from "../applied.ts";
 import { firewalledMise, reconcileTools } from "../host.ts";
 import { officeMise } from "../registry.ts";
@@ -13,11 +13,11 @@ import { isolatedEnvironment } from "../selection.ts";
 import { git } from "../../../git.ts";
 import { hostEnvironment } from "../../machine/host-env.ts";
 import { hostLayout } from "../sfw.ts";
-import { hostFolders } from "../../machine/paths.ts";
+import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { hostToolsRoot } from "../mise-bootstrap.ts";
 import { officeTool } from "../host-tools.ts";
 import { globalConfD, linkName } from "../../mise-integration/machine-files.ts";
-import { grantConsent, readMachine } from "../../machine/record.ts";
+import { grantConsent } from "../../machine/record.ts";
 import { loadOffice } from "../../../office.ts";
 import { toolPath } from "../../../tool.ts";
 import { gatherPackages } from "../../../gather.ts";
@@ -85,7 +85,8 @@ function write(path: string, content: string): void {
 function installSfw(): void {
   const path = hostLayout(hostFolders(), "").sfw;
   const text = '#!/bin/sh\nexec "$@"\n';
-  const record = readMachine();
+  const recordPath = hostFolders().machineRecord;
+  const record: { files: { path: string }[] } | undefined = existsSync(recordPath) ? JSON.parse(readFileSync(recordPath, "utf8")) : undefined;
 
   if (record === undefined) throw new Error("installSfw lists sfw in the machine record, which needs the office's consent first");
   write(path, text);
@@ -104,7 +105,7 @@ function work(): string[] {
 }
 
 function requires(name: string, tool: string, minimum: string, bin: string): void {
-  writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{setup(ctx){tools.require(ctx,{name:${JSON.stringify(tool)},minimum:${JSON.stringify(minimum)},bin:${JSON.stringify(bin)}})}}`, 'import { tools } from "@office/tools";'), { dependencies: ["tools"] });
+  writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{setup: ctx => tools.require(ctx,{name:${JSON.stringify(tool)},minimum:${JSON.stringify(minimum)},bin:${JSON.stringify(bin)}})}`, 'import { tools } from "@office/tools";'), { dependencies: ["tools"] });
 }
 
 function select(...entries: string[]): void {
@@ -113,13 +114,13 @@ function select(...entries: string[]): void {
 
 const run = async () => (await sync(loadOffice(office), { scope: "packages" })).join("\n");
 
-async function published(): Promise<void> {
+/** An office selecting no package yet, with the office package's tools recorded and applied and consent to manage the machine. */
+async function seeded(): Promise<void> {
   mkdirSync(join(office, "packages"), { recursive: true });
   select();
   write(join(office, "office.lock"), sharedToolsLock());
   await applyOfficeTools(loadOffice(office).state);
   await runEffect(grantConsent(loadOffice(office), ""));
-  await run();
 }
 
 function locked() {
@@ -134,7 +135,7 @@ function locked() {
 const installed = () => lstatSync(join(office, ".office/packages/office")).ino;
 
 test("sync records a release for a new or raised requirement before it publishes, installs nothing, and asks mise nothing when every tool is served", async () => {
-  await published();
+  await seeded();
   installSfw();
   // Only the office package's tools are applied, as the fixture applied them.
   const applied = readFileSync(activeRecord(toolsState(loadOffice(office))), "utf8");
@@ -181,7 +182,7 @@ test("sync records a release for a new or raised requirement before it publishes
 const sfwNotInstalled = () => `Socket Firewall at ${hostLayout(hostFolders(), "").sfw} isn't the copy office installed (missing, changed or not in the machine record), and office selects and installs shared tools only behind it; run office up, which installs it`;
 
 test("while Socket Firewall is missing, unrecorded or changed, sync leaves a new tool unselected and bump asks mise nothing", async () => {
-  await published();
+  await seeded();
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
   const notInstalled = sfwNotInstalled();
@@ -201,7 +202,7 @@ test("while Socket Firewall is missing, unrecorded or changed, sync leaves a new
 });
 
 test("with Socket Firewall turned off in office.yaml, sync leaves a new tool unselected, and bump, upgrade-tools and up ask mise nothing", async () => {
-  await published();
+  await seeded();
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
 
@@ -224,7 +225,7 @@ test("with Socket Firewall turned off in office.yaml, sync leaves a new tool uns
 });
 
 test("while Socket Firewall can't run, sync refuses to publish against a recorded release that no longer serves", async () => {
-  await published();
+  await seeded();
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
   installSfw();
@@ -241,10 +242,10 @@ test("while Socket Firewall can't run, sync refuses to publish against a recorde
 });
 
 test("the CLI's lookups, the environment file and native tasks take the applied shared tools; machine.toml's holds of them never reach mise's global config", async () => {
-  await published();
+  await seeded();
   installSfw();
   requires("alpha", "core:bun", "1.4.4", "bun");
-  writePackage(join(office, "packages/beta/office.ts"), definitionText('{setup(ctx){mise.tasks.add(ctx, {name:"audit",description:"Run audit",script:"audit.sh"})}}', 'import { mise } from "@office/mise-integration";'), { dependencies: ["mise-integration"] });
+  writePackage(join(office, "packages/beta/office.ts"), definitionText('{setup: ctx => mise.tasks.add(ctx, {name:"audit",description:"Run audit",script:"audit.sh"})}', 'import { mise } from "@office/mise-integration";'), { dependencies: ["mise-integration"] });
   write(join(office, "packages/beta/audit.sh"), "true\n");
   select("alpha", "beta");
   const owner = '[settings]\nexperimental = true\n\n[tools]\nbun = "1.4.4" # the owner\'s hold\nzig = "0.15.2"\n';
@@ -293,7 +294,9 @@ test("the CLI's lookups, the environment file and native tasks take the applied 
 });
 
 test("the shared tools run only the mise the office pins, by its real path; another version is refused, never installed over or repinned", async () => {
-  await published();
+  await seeded();
+  // bump reads the package set this sync publishes; the refused sync below publishes none.
+  await run();
   installSfw();
   const config = loadOffice(office);
   const yaml = readFileSync(join(office, "office.yaml"), "utf8");
@@ -344,7 +347,7 @@ test("the shared tools run only the mise the office pins, by its real path; anot
 
 /** A committed host-mode office whose package alpha's bun office.lock records at `bun`, with the owner's jq in machine.toml. */
 async function upgradeOffice(bun: string): Promise<void> {
-  await published();
+  await seeded();
   installSfw();
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
@@ -417,7 +420,7 @@ test("upgrade-tools leaves the owner's holds of shared tools, shows mise's warni
 });
 
 test("one mise, by its real absolute path, runs every step of an operation, with the host toolchain's node and pnpm handed across isolation", async () => {
-  await published();
+  await seeded();
   installSfw();
   const shims = join(dir, "data/mise/shims");
 

@@ -10,7 +10,7 @@ import { definitionText, writePackage } from "../support/test-package.ts";
 const { root, write, read, commit, fixture } = definitionFixture({ second: false });
 
 /** A package that declares `committed` and writes `.office/notes/x.md` in its sync. */
-const keeper = (committed: string[]) => definitionText(`{committed: ${JSON.stringify(committed)}, sync({office}){mkdirSync(join(office.dir, ".office/notes"), {recursive: true}); writeFileSync(join(office.dir, ".office/notes/x.md"), "x\\n")}}`, 'import {mkdirSync, writeFileSync} from "node:fs"; import {join} from "node:path";');
+const keeper = (committed: string[]) => definitionText(`{committed: ${JSON.stringify(committed)}, sync: ({office}) => Effect.sync(() => { mkdirSync(join(office.dir, ".office/notes"), {recursive: true}); writeFileSync(join(office.dir, ".office/notes/x.md"), "x\\n"); })}`, 'import {mkdirSync, writeFileSync} from "node:fs"; import {join} from "node:path";');
 
 /** Untracked entries of .office/ git status shows, but for the seeds package's store. */
 const untracked = (dir: string) => git(["status", "--porcelain", "--untracked-files=all"], dir).split("\n").filter(line => line.includes(".office/") && !line.includes(".office/seeds/"));
@@ -64,7 +64,7 @@ test("the exclude block's bytes stay through a sync with an unfetched package an
   expect(read(exclude)).toBe(block);
 
   select("  - name: keeper\n  - name: broken\n");
-  writePackage(join(dir, "packages/broken/office.ts"), definitionText('{setup(){throw Error("broken setup")}}'));
+  writePackage(join(dir, "packages/broken/office.ts"), definitionText('{setup: () => Effect.fail(new PackageError({message: "broken setup"}))}'));
   expect(cli(1, "sync")).toContain("broken setup");
   expect(read(exclude)).toBe(block);
 }, 60_000);

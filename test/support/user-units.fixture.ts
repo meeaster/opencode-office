@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { Effect } from "effect";
 
-import { unitDir } from "../../src/features/systemd/systemd.ts";
+import { unitDir } from "./machine-folders.ts";
 import type { UnitManager, UnitState } from "../../src/features/systemd/user-units.ts";
 
 /**

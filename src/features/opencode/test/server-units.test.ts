@@ -3,7 +3,7 @@ import { Effect, Exit } from "effect";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { hostFolders } from "../../machine/paths.ts";
+import { hostFolders } from "../../../../test/support/machine-folders.ts";
 
 import { host, machineFixture, makeOffice, write } from "../../../../test/support/machine.fixture.ts";
 import { fakeManager } from "../../../../test/support/user-units.fixture.ts";
@@ -16,7 +16,7 @@ import { loadOffice } from "../../../office.ts";
 import { releaseMachine, syncMachine } from "../../machine/owned-files.ts";
 import { machineReconciliation } from "../../machine/plan.ts";
 import { grantConsent, readMachine } from "../../machine/record.ts";
-import { unitDir } from "../../systemd/systemd.ts";
+import { unitDir } from "../../../../test/support/machine-folders.ts";
 import { serverUnit, serverUnitPath, updatePeer } from "../host-server.ts";
 import { matchesServerUnit, writeServerUnit } from "../server-units.ts";
 import type { UnitManager } from "../../systemd/user-units.ts";
@@ -30,7 +30,7 @@ test("the managed server unit goes through the unit writer: consent and a record
 
   const config = loadOffice(office);
   const fake = fakeManager();
-  const receipt = () => readMachine()?.files.find(file => file.path === plan.path);
+  const receipt = async () => (await run(readMachine()))?.files.find(file => file.path === plan.path);
 
   const manager: UnitManager = {
     state: fake.manager.state,
@@ -38,7 +38,10 @@ test("the managed server unit goes through the unit writer: consent and a record
       if (args[0] === "daemon-reload") {
         const bytes = readFileSync(plan.path);
 
-        expect(receipt()).toMatchObject({ sha256: createHash("sha256").update(bytes).digest("hex") });
+        // Read as written, inside the manager's synchronous step.
+        const written: { files: { path: string }[] } = JSON.parse(readFileSync(hostFolders().machineRecord, "utf8"));
+
+        expect(written.files.find(file => file.path === plan.path)).toMatchObject({ sha256: createHash("sha256").update(bytes).digest("hex") });
       }
 
       return fake.manager.run(args);
@@ -71,7 +74,7 @@ test("the managed server unit goes through the unit writer: consent and a record
   const programOnly = { ...plan, program: "/different/opencode" };
 
   expect(await place(programOnly)).toBe("unchanged");
-  expect(receipt()).toMatchObject({ program: programOnly.program });
+  expect(await receipt()).toMatchObject({ program: programOnly.program });
   expect(fake.calls).toEqual([]);
   expect(readFileSync(plan.path, "utf8")).toBe(plan.text);
 

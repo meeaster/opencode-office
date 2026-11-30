@@ -79,7 +79,7 @@ test("office up installs a package's native unit, holds it unchanged, check sees
     await applyOfficeTools(state);
     writeFileSync(join(state, "secrets.env"), "OPENCODE_PASSWORD=fixture-only\n", { mode: 0o600 });
     writeFileSync(join(dir, "office.yaml"), JSON.stringify({ name: "demo", state, opencode: { mode: "host", url: "http://127.0.0.1:1" }, tools: { sfw: { enabled: false } }, packages: [{ name: "systemd" }, { name: "greeter" }, { name: "cron", settings: { overrides: { "package.office.update-references": { enabled: false }, "package.office.upgrade-tools": { enabled: false } } } }] }));
-    writePackage(join(pkg, "office.ts"), definitionText(`{ setup(ctx) { systemd.userUnits.add(ctx, { id: "greeter", file: "units/greeter.service" }); } }`, `import { systemd } from "@office/systemd";`), { dependencies: ["systemd"] });
+    writePackage(join(pkg, "office.ts"), definitionText(`{ setup: ctx => systemd.userUnits.add(ctx, { id: "greeter", file: "units/greeter.service" }) }`, `import { systemd } from "@office/systemd";`), { dependencies: ["systemd"] });
     writeFileSync(join(pkg, "units/greeter.service"), shipped);
     cli("sync", "--packages");
 
@@ -107,7 +107,7 @@ test("office up installs a package's native unit, holds it unchanged, check sees
     expect(readFileSync(unit, "utf8")).toContain("Restart=on-failure");
 
     // A tool the unit now restarts with can't be staged: up stops at the shared tools, before any unit changes.
-    writePackage(join(pkg, "office.ts"), definitionText(`{ setup(ctx) { const cli = tools.require(ctx, { name: "npm:absent-fixture", minimum: "1.0.0", bin: "absent" }); systemd.userUnits.add(ctx, { id: "greeter", file: "units/greeter.service", restartWhenChanged: cli }); } }`, `import { systemd } from "@office/systemd";\nimport { tools } from "@office/tools";`), { dependencies: ["systemd", "tools"] });
+    writePackage(join(pkg, "office.ts"), definitionText(`{ setup: ctx => Effect.gen(function* () { const cli = yield* tools.require(ctx, { name: "npm:absent-fixture", minimum: "1.0.0", bin: "absent" }); yield* systemd.userUnits.add(ctx, { id: "greeter", file: "units/greeter.service", restartWhenChanged: cli }); }) }`, `import { systemd } from "@office/systemd";\nimport { tools } from "@office/tools";`), { dependencies: ["systemd", "tools"] });
     cli("sync", "--packages");
     const failed = Bun.spawnSync([exe, "--office", dir, "up", "--upgrade"], { env, cwd: root });
 
@@ -116,7 +116,7 @@ test("office up installs a package's native unit, holds it unchanged, check sees
     expect(calls()).toEqual([]);
     expect(readFileSync(join(root, "manager/office-demo-pkg-greeter.greeter.service"), "utf8").trim()).toBe("102");
     expect(readFileSync(unit, "utf8")).toContain("Restart=on-failure");
-    writePackage(join(pkg, "office.ts"), definitionText(`{ setup(ctx) { systemd.userUnits.add(ctx, { id: "greeter", file: "units/greeter.service" }); } }`, `import { systemd } from "@office/systemd";`), { dependencies: ["systemd"] });
+    writePackage(join(pkg, "office.ts"), definitionText(`{ setup: ctx => systemd.userUnits.add(ctx, { id: "greeter", file: "units/greeter.service" }) }`, `import { systemd } from "@office/systemd";`), { dependencies: ["systemd"] });
     cli("sync", "--packages");
 
     // An upgrade moves Executor, then a stopped unit fails to start: up fails, but the containers' new pins stay recorded.

@@ -5,13 +5,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { Effect } from "effect";
-import type { AddContext as EffectAddContext } from "@office/sdk";
-import type { AddContext, Entries } from "@office/sdk/legacy";
+import type { AddContext, Entries } from "@office/sdk";
 
 import { type Office, loadOffice, OfficeError } from "../../../src/office.ts";
 import { parseEntries, problemLines, readEntries, type SetUp } from "../../../src/gather.ts";
 import { registryProblem, registryProviders } from "../../../test/support/registries.fixture.ts";
-import { unitDir } from "../../../src/features/systemd/systemd.ts";
+import { unitDir } from "../../../test/support/machine-folders.ts";
 import { fakeManager } from "../../../test/support/user-units.fixture.ts";
 import { failureOf, run } from "../../../test/support/effect.ts";
 import type { UnitManager, UnitState } from "../../../src/features/systemd/user-units.ts";
@@ -46,7 +45,8 @@ function inputs(root: string, declared: Record<string, UserUnitOptions[]>, packa
   const setUp: SetUp[] = Object.entries(declared).map(([name, units]) => {
     const folder = join(root, "packages", name);
     const registered: SetUp["registered"] = { additions: [], registries: new Map() };
-    const ctx: AddContext = { add: (handle, value) => void registered.additions.push({ id: handle.id, value }) };
+    // The handle calls its context's add at once; this context records the entry then.
+    const ctx: AddContext = { add: (handle, value) => { registered.additions.push({ id: handle.id, value }); return Effect.void; } };
 
     for (const unit of units) systemd.userUnits.add(ctx, unit);
 
@@ -364,19 +364,18 @@ test("declarations office can't use are named", async () => {
   }
 });
 
-test("add normalizes restartWhenChanged: a legacy package's unit is recorded at once, an Effect package's when its Effect runs", async () => {
+test("add normalizes restartWhenChanged, and adds the unit when its Effect runs", async () => {
   const added: unknown[] = [];
-  const legacy: AddContext = { add: (_handle, value) => void added.push(value) };
-  const current: EffectAddContext = { add: (_handle, value) => Effect.sync(() => void added.push(value)) };
+  const ctx: AddContext = { add: (_handle, value) => Effect.sync(() => void added.push(value)) };
+  const plain = systemd.userUnits.add(ctx, { id: "plain", file: "units/plain.service", restartWhenChanged: [greeter, "start.sh"] });
+  const rendered = systemd.userUnits.add(ctx, { id: "rendered", render: () => "[Unit]\n" });
 
-  systemd.userUnits.add(legacy, { id: "plain", file: "units/plain.service", restartWhenChanged: [greeter, "start.sh"] });
-  expect(added).toEqual([{ id: "plain", file: "units/plain.service", tools: [{ name: greeter.name, bin: ["greeter"], minimum: "1.0.0" }], files: ["start.sh"] }]);
-
-  const adding = systemd.userUnits.add(current, { id: "rendered", render: () => "[Unit]\n" });
-
-  expect(added).toHaveLength(1);
-  await run(adding);
-  expect(added[1]).toEqual({ id: "rendered", render: expect.any(Function), tools: [], files: [] });
+  expect(added).toEqual([]);
+  await run(Effect.all([plain, rendered]));
+  expect(added).toEqual([
+    { id: "plain", file: "units/plain.service", tools: [{ name: greeter.name, bin: ["greeter"], minimum: "1.0.0" }], files: ["start.sh"] },
+    { id: "rendered", render: expect.any(Function), tools: [], files: [] },
+  ]);
 });
 
 test("units go when no package wants them and on down", async () => {

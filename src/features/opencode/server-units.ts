@@ -31,7 +31,7 @@ const stopServerFile = Effect.fnUntraced(function* (file: RealFile) {
 });
 
 export const requireServerConsent = Effect.fn("opencode.requireServerConsent")(function* (office: Office) {
-  const current = yield* plain(() => claim(office));
+  const current = yield* claim(office);
 
   if (current.kind === "other") return yield* new OfficeError({ message: ownedElsewhere(current.record, (yield* machineFolders).machineRecord) });
 
@@ -44,7 +44,7 @@ export const requireServerConsent = Effect.fn("opencode.requireServerConsent")(f
 export type ServerUnitMatch = "current" | "pending" | "different";
 
 export const matchesServerUnit = Effect.fn("opencode.matchesServerUnit")(function* (office: Office, plan: ServerPlan) {
-  const current = yield* plain(() => claim(office));
+  const current = yield* claim(office);
   const file = current.kind === "ours" ? current.record.files.find((entry) => managedFile(entry) && entry.path === plan.path) : undefined;
 
   if (file?.kind !== "file" || (yield* fileState(file)) !== "present") return "different" satisfies ServerUnitMatch;
@@ -133,7 +133,7 @@ export const removeServerFile = Effect.fn("opencode.removeServerFile")(function*
 });
 
 export const stopRecordedServer = Effect.fn("opencode.stopRecordedServer")(function* (office: Office) {
-  const current = yield* plain(() => claim(office));
+  const current = yield* claim(office);
 
   if (current.kind !== "ours") return;
 
@@ -144,7 +144,7 @@ export const stopRecordedServer = Effect.fn("opencode.stopRecordedServer")(funct
 
 /** `up` reconciles an installed server even when the option has just been removed. */
 export const removeUnwantedServer = Effect.fn("opencode.removeUnwantedServer")(function* (office: Office) {
-  const current = yield* plain(() => claim(office));
+  const current = yield* claim(office);
 
   if (current.kind !== "ours") return;
 

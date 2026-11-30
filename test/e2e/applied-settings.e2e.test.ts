@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, lstatSync, realpathSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AppliedSettings } from "../../sdk/applied-settings-legacy.ts";
+import type { AppliedSettings } from "../../sdk/applied-settings.ts";
 import { git } from "../../src/git.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, settingsSchema, writePackage } from "../support/test-package.ts";
@@ -15,10 +15,10 @@ const snapshotPath = ".office/runtime/settings.json";
 /** A local package whose sync records the snapshot it sees and throws while `fail` is on. */
 const notes = definitionText(`{
   settings: ${settingsSchema({ count: 3, label: "notes", fail: false })},
-  sync({ office, settings }) {
+  sync: ({ office, settings }) => Effect.gen(function* () {
     writeFileSync(join(office.dir, "seen.json"), readFileSync(join(office.dir, ${JSON.stringify(snapshotPath)}), "utf8"));
-    if (settings.fail) throw new Error("late hook failure");
-  },
+    if (settings.fail) return yield* new PackageError({ message: "late hook failure" });
+  }),
 }`, 'import { readFileSync, writeFileSync } from "node:fs"; import { dirname, join } from "node:path";');
 
 test("sync publishes every selected package's settings, defaults included, before hooks, only when complete, and never into package sources", () => {

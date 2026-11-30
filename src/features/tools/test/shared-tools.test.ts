@@ -3,10 +3,9 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { appliedSettingsPath } from "../../../../sdk/applied-settings-legacy.ts";
+import { appliedSettingsPath } from "../../../../sdk/applied-settings.ts";
 import { Effect } from "effect";
-import type { AddContext as EffectAddContext } from "../../../../sdk/index.ts";
-import type { AddContext } from "../../../../sdk/legacy.ts";
+import type { AddContext } from "../../../../sdk/index.ts";
 import { mise } from "../../../../packages/mise-integration/handles.ts";
 import { tools, type ToolHandle } from "../../../../packages/tools/handles.ts";
 import { withoutTools } from "../../mise-integration/delivery.ts";
@@ -16,14 +15,14 @@ import { effectiveAge, type PlanningEnvironment, planningToml, type Run } from "
 import { reservedWord } from "../../../command-table.ts";
 import { bump } from "../../../commands/bump.ts";
 import { gatherPackages } from "../../../gather.ts";
-import { hostFolders } from "../../machine/paths.ts";
+import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { globalConfD } from "../../mise-integration/machine-files.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { loadOffice } from "../../../office.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { registryProblem } from "../../../../test/support/registries.fixture.ts";
 import { run as runEffect } from "../../../../test/support/effect.ts";
-import { applyOfficeTools, definitionText, isOfficeTool, officePlan, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
+import { applyOfficeTools, definitionText, settingsSchema, isOfficeTool, officePlan, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { lockSections } from "../../../versions.ts";
 
 let dir: string;
@@ -49,9 +48,9 @@ function write(path: string, content: string): void {
 
 const openspec = "npm:@fission-ai/openspec";
 
-/** A local package whose setup runs `body` with `tools` imported; `settings` is its settings schema's source, if any. */
+/** A local package whose setup is the Effect `body`, with `tools` imported; `settings` is its settings schema's source, if any. */
 function toolPackage(name: string, body: string, settings = ""): void {
-  writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{${settings ? `settings:${settings},` : ""}setup(ctx){${body}}}`, 'import { tools } from "@office/tools";'), { dependencies: ["tools"] });
+  writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{${settings ? `settings:${settings},` : ""}setup: ctx => ${body}}`, 'import { tools } from "@office/tools";'), { dependencies: ["tools"] });
 }
 
 function requires(name: string, tool: string, minimum: string, bin: string | string[] = "openspec"): void {
@@ -59,7 +58,7 @@ function requires(name: string, tool: string, minimum: string, bin: string | str
 }
 
 function provides(name: string, tool: string, version: string, bin: string): void {
-  toolPackage(name, `tools.provide(ctx,{name:${JSON.stringify(tool)},versionSetting:"version",install:{task:"stage"},releases:()=>[],bin:${JSON.stringify(bin)}})`, `{type:"object",additionalProperties:false,properties:{version:{type:"string",default:${JSON.stringify(version)}}}}`);
+  toolPackage(name, `tools.provide(ctx,{name:${JSON.stringify(tool)},versionSetting:"version",install:{task:"stage"},releases:()=>[],bin:${JSON.stringify(bin)}})`, settingsSchema({ version }));
 }
 
 /** office.yaml selecting each entry (`name`, or `name, <more keys>`), in an office with a three-day age. */
@@ -69,14 +68,13 @@ function select(...entries: string[]): void {
 
 const run = () => sync(loadOffice(office), { scope: "packages" });
 
-/** Publishes an empty package set first: from source, a local package resolves its @office imports through it, by a link in packages/. */
-async function published(): Promise<void> {
+/** An office selecting no package yet, with the office package's tools recorded and applied and consent to manage the machine; each test syncs once it has selected its packages. */
+async function seeded(): Promise<void> {
   mkdirSync(join(office, "packages"), { recursive: true });
   select();
   write(join(office, "office.lock"), sharedToolsLock());
   await applyOfficeTools(loadOffice(office).state);
   await runEffect(grantConsent(loadOffice(office), ""));
-  await run();
 }
 
 async function loaded() {
@@ -144,21 +142,15 @@ const lockedTools = () => {
   return Object.fromEntries([...read.value].filter(([tool]) => !isOfficeTool(tool)));
 };
 
-test("a handle names its tool and executables: a legacy setup records it at once, an Effect setup only when it yields it", async () => {
+test("a handle names its tool and executables, once the setup yields it", async () => {
   const added: unknown[] = [];
-  const legacy: AddContext = { add: (_registry, value) => void added.push(value) };
-  const current: EffectAddContext = { add: (_registry, value) => Effect.sync(() => void added.push(value)) };
+  const ctx: AddContext = { add: (_registry, value) => Effect.sync(() => void added.push(value)) };
   const releases = () => [{ version: "1.0.0", published: "2026-11-01T00:00:00Z", digests: { widget: `sha256:${"a".repeat(64)}` } }];
   const widget = { name: "widget", versionSetting: "version", install: mise.task("stage-widget"), releases, bin: ["widget", "widgetd", "widget"] };
 
-  expect(tools.require(legacy, { name: openspec, minimum: "2.1.0", bin: ["openspec", "openspec"] })).toEqual({ name: openspec, bin: ["openspec"], minimum: "2.1.0" });
-  expect(tools.provide(legacy, widget)).toEqual({ name: "widget", bin: ["widget", "widgetd"] });
-  expect(added).toEqual([{ name: openspec, minimum: "2.1.0", bin: ["openspec"] }, { name: "widget", versionSetting: "version", install: { task: "stage-widget" }, releases, bin: ["widget", "widgetd"] }]);
-
-  added.length = 0;
-  const requiring = tools.require(current, { name: "bun", minimum: "1.4.4", bin: "bun", postinstall: "scripts/after.ts" });
-  const providing = tools.provide(current, widget);
-  // @ts-expect-error In an Effect setup it is the Effect to yield, not the handle.
+  const requiring = tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: ["bun", "bun"], postinstall: "scripts/after.ts" });
+  const providing = tools.provide(ctx, widget);
+  // @ts-expect-error It is the Effect to yield, not the handle.
   const forgotten: ToolHandle = requiring;
 
   expect(forgotten).not.toHaveProperty("name");
@@ -202,7 +194,7 @@ test("mise's registry names a short name's or an alias's first backend; a backen
 });
 
 test("two packages requiring one npm tool share one demand at the higher minimum, with no provider and nothing written to the active mise files", async () => {
-  await published();
+  await seeded();
   requires("alpha", openspec, "2.0.0");
   requires("beta", openspec, "2.1.0");
   select("alpha", "beta");
@@ -215,7 +207,7 @@ test("two packages requiring one npm tool share one demand at the higher minimum
 });
 
 test("a short name, its aliases and its backend are one tool: one floor, every executable, every consumer, and machine.toml's pin under any of them", async () => {
-  await published();
+  await seeded();
   requires("alpha", "bun", "1.4.4", "bun");
   requires("beta", "core:bun", "1.5.0", ["bun", "bunx"]);
   requires("gamma", "aws", "2.40.0", "aws");
@@ -239,7 +231,7 @@ test("a short name, its aliases and its backend are one tool: one floor, every e
 
 /** Arranges each case, syncs, and checks it is refused before publication with `message`, leaving everything as `before` but machine.toml; up's gathering refuses too. */
 async function refused(cases: [() => void, string[], string][]) {
-  await published();
+  await seeded();
   requires("alpha", "bun", "1.4.4", "bun");
   select("alpha");
   expect((await run()).join("\n")).not.toContain("FAILED");
@@ -281,10 +273,15 @@ test("a requirement its provider or mise can't serve is refused before publicati
 
 const machine = (text: string) => () => write(join(office, "machine.toml"), text);
 
-test("machine.toml's entry for a required tool, under any of its names, must be one exact version at or above every minimum, once", async () => {
+test("machine.toml's entry for a required tool, under any of its names, must be at or above every minimum, once", async () => {
   await refused([
     [machine('[tools]\n"core:bun" = "1.4.0"\n'), ["alpha"], "machine.toml pins tool core:bun 1.4.0, below the 1.4.4 package alpha needs; raise or remove the pin there"],
     [machine('[tools]\nbun = "1.4.5"\n"core:bun" = "1.4.4"\n'), ["alpha"], "machine.toml pins tool core:bun twice, as bun and as core:bun, which package alpha requires; keep one entry"],
+  ]);
+});
+
+test("machine.toml's entry for a required tool must be one exact version, in a form office can leave out of what mise loads", async () => {
+  await refused([
     // mise takes 1.4 as a prefix of several releases: no hold.
     [machine('[tools]\nbun = "1.4"\n'), ["alpha"], "machine.toml gives tool bun 1.4, a prefix mise matches against several releases, and package alpha requires it as core:bun: pin one exact release there, such as 1.4.4, or remove the entry"],
     // An inline [tools] office can't take one entry out of, line by line.
@@ -342,7 +339,7 @@ test("a shared tool takes its consumers' strictest effective age; a package entr
 
 test("office bump runs one isolated dry run with office.yaml's ages, ignoring ambient mise config, records each tool by backend, and changes nothing applied", async () => {
   expect(reservedWord("bump")).toBe(true);
-  await published();
+  await seeded();
   requires("alpha", openspec, "2.0.0");
   requires("beta", openspec, "2.1.0");
   requires("gamma", "bun", "1.4.4", "bun");
@@ -399,7 +396,7 @@ test("office bump runs one isolated dry run with office.yaml's ages, ignoring am
 });
 
 test("machine.toml's exact pin is held outside the batch once mise lists it; a selection never lowers office.lock; a release below a minimum or a missing one records nothing", async () => {
-  await published();
+  await seeded();
   requires("alpha", openspec, "2.1.0");
   requires("gamma", "bun", "1.4.4", "bun");
   select("alpha", "gamma");

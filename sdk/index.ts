@@ -15,8 +15,7 @@ import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import type { ChildProcessSpawner } from "effect/process";
 import * as Schema from "effect/Schema";
-import { type AddTo, addTo, defineIntegration, definePackage, defineRegistry } from "./legacy.ts";
-import { mark, markAccess, markIntegration, markRegistry } from "./mark.ts";
+import { markAccess, markDefinition, markIntegration } from "./mark.ts";
 
 /** A value an office.yaml setting can hold: what YAML and JSON share. */
 export type SettingValue = null | boolean | number | string | SettingValue[] | { [key: string]: SettingValue };
@@ -61,9 +60,6 @@ export type RegistryRef<Value> = {
   key?(entry: Value): string;
 };
 
-/** What a registry's `add` takes: its schema's encoded side, before defaults, or the entry type of a registry without one. */
-export type RegistryInput<R> = R extends { readonly schema: Schema.Top & { readonly Encoded: infer Input } } ? Input : R extends RegistryRef<infer Value> ? Value : never;
-
 /** A registry's schema: the decoded `Type` is the entry type. */
 export type EntrySchema = Schema.Codec<object, unknown>;
 
@@ -83,7 +79,10 @@ export type RegistryDefinition<S extends EntrySchema> = {
   readonly keyScope?: "office" | "package";
 };
 
-/** A registry declaration with its generated `add`, which returns the Effect of its context's `add`. */
+/** A handle's `add`: the Effect of its context's `add`, which adds the entry once it runs. */
+export type AddTo<Value> = (ctx: AddContext, value: Value) => Effect.Effect<void>;
+
+/** A registry declaration with its generated `add`. */
 export type Registry<S extends EntrySchema> = RegistryDefinition<S> & { add: AddTo<S["Encoded"]> };
 
 /**
@@ -318,8 +317,8 @@ export type SetupContext<Settings = Readonly<Record<string, SettingValue>>> = {
   readonly settings: Settings;
   /** Registers a registry this package owns; its id starts with the package's name. */
   registry<S extends EntrySchema>(registry: RegistryDefinition<S>): Effect.Effect<void, PackageError>;
-  /** Adds an entry to a registry. Use the handle's `add` in package code. Gathering decodes and freezes the value. */
-  add<R extends RegistryRef<never>>(registry: R, value: NoInfer<RegistryInput<R>>): Effect.Effect<void>;
+  /** Adds an entry, the schema's encoded side, to a registry. Use the handle's `add` in package code. Gathering decodes and freezes the value. */
+  add<S extends EntrySchema>(registry: { readonly id: string; readonly schema: S }, value: NoInfer<S["Encoded"]>): Effect.Effect<void>;
   /** Which packages the office selects, without loading any of them. */
   readonly providers: {
     /**
@@ -403,31 +402,25 @@ export type Definition<S extends SettingsSchema = NoSettings> = {
 export const Package = {
   /** A package definition, as its definition module's default export. `ctx.settings` is the `Type` of `settings`. */
   define<S extends SettingsSchema = NoSettings>(definition: Definition<S>): Definition<S> {
-    return mark(definition, "effect");
+    return markDefinition(definition);
   },
   /**
    * An integration module's default export, typed by its package's definition without loading it:
    * `Package.integration<typeof definition>()({ setup })` with `import type definition from "./office.ts"`.
    */
   integration<Parent extends Definition<SettingsSchema>>() {
-    return (integration: Integration<DefinitionSettings<Parent>>): Integration<DefinitionSettings<Parent>> => markIntegration(integration, "effect");
+    return (integration: Integration<DefinitionSettings<Parent>>): Integration<DefinitionSettings<Parent>> => markIntegration(integration);
   },
   /** An access declaration module's default export; see `Access`. */
   access(access: Access): Access {
     return markAccess(access);
   },
-  /** A definition written against the API before Effect, typed from `@office/sdk/legacy`. */
-  legacy: definePackage,
-  /** An integration written against the API before Effect, typed from `@office/sdk/legacy`. */
-  legacyIntegration: defineIntegration,
 };
 
 /** Makes registry handles. */
 export const Registry = {
   /** A registry handle, for the owner to register in `setup` and for any package to add to. */
   define<S extends EntrySchema>(definition: RegistryDefinition<S>): Registry<S> {
-    return markRegistry({ ...definition, add: addTo<S["Encoded"]>(definition) }, "effect");
+    return { ...definition, add: (ctx, value) => ctx.add(definition, value) };
   },
-  /** A registry handle with a JSON Schema, typed from `@office/sdk/legacy`. */
-  legacy: defineRegistry,
 };

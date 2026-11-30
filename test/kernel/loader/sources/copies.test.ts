@@ -9,10 +9,10 @@ import { requiredPackages, resolvePackages } from "../../../../src/loader/source
 import { recordSharedTools, syncLines as sync, unmanaged } from "../../../support/sync.fixture.ts";
 import { git } from "../../../../src/git.ts";
 import { materializePackage } from "../../../../src/loader/sources/copies.ts";
-import { readAppliedSettings } from "../../../../sdk/applied-settings-legacy.ts";
+import { readAppliedSettings } from "../../../../sdk/applied-settings.ts";
 import { readLockSection } from "../../../../src/versions.ts";
 import { readReceipts } from "../../../../packages/seeds/store.ts";
-import { run } from "../../../support/effect.ts";
+import { failureOf, run } from "../../../support/effect.ts";
 import { definitionText, markingDefinition, pluginDefinition, settingsSchema, writePackage } from "../../../support/test-package.ts";
 
 let dir: string;
@@ -188,7 +188,7 @@ test("sync removes a copied package whose entry is gone, even an edited copy, an
     "office.lock: removed demo",
   ]);
   expect(existsSync(join(office, ".office/packages/demo"))).toBe(false);
-  expect(() => readAppliedSettings(office, "demo")).toThrow("has no settings for package demo");
+  expect((await failureOf(readAppliedSettings(office, "demo"))).message).toContain("has no settings for package demo");
   expect(readFileSync(join(office, "out/marker.md"), "utf8")).toBe("from the package\n");
   expect(readFileSync(join(office, "out/my-page/index.md"), "utf8")).toBe("the office's own\n");
   expect(existsSync(join(office, "packages/own/office.ts"))).toBe(true);
@@ -324,12 +324,12 @@ test("the required office package ignores the Claude app's synced skills unless 
   recordSharedTools(office);
   await sync(loadOffice(office));
 
-  expect(readAppliedSettings(office, "office")).toEqual({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
+  expect(await run(readAppliedSettings(office, "office"))).toEqual({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
 
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    settings:\n      ignore_claude_synced_skills: false\n      ignore_skill_folders:\n        - ~/other/skills\n");
 
   expect(await sync(loadOffice(office))).toEqual(["wrote .office/runtime/settings.json", unmanaged]);
-  expect(readAppliedSettings(office, "office")).toEqual({ ignore_claude_synced_skills: false, ignore_skill_folders: ["~/other/skills"] });
+  expect(await run(readAppliedSettings(office, "office"))).toEqual({ ignore_claude_synced_skills: false, ignore_skill_folders: ["~/other/skills"] });
 
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    settings:\n      ignore_skill_folders: ~/.claude/skills/synced\n");
   expect((await read(office, "office")).result).toMatchObject({ ok: false, errors: ["packages.office.settings.ignore_skill_folders: Expected array"] });

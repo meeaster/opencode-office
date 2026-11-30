@@ -26,7 +26,7 @@ import { join, relative } from "node:path";
 import { Effect, FileSystem, type PlatformError, Schedule, Schema } from "effect";
 
 import { systemd, type UnitFacts, type UnitToolClaim, type UserUnit } from "../../../packages/systemd/handles.ts";
-import { activeBin, readRecord, resolveIn, type AppliedRecord } from "../../../packages/tools/applied-legacy.ts";
+import { activeBin, readRecord, resolveIn, type AppliedRecord, type Resolved } from "../../../packages/tools/applied.ts";
 import type { Entries } from "../../../sdk/index.ts";
 import type { MachineClaims } from "../mise-integration/projection.ts";
 import { officeInfo } from "../../lifecycle-inputs.ts";
@@ -199,7 +199,7 @@ function resolveTool(record: AppliedRecord, folder: string, tool: UnitToolClaim,
   const name = record.tools[tool.name] === undefined ? Object.keys(record.tools).find(key => record.tools[key].names.includes(tool.name)) : tool.name;
   const applied = name === undefined ? undefined : record.tools[name];
 
-  if (applied === undefined) return { status: "missing" } as const;
+  if (applied === undefined) return Effect.succeed<Resolved>({ status: "missing" });
 
   return resolveIn(record, { name: tool.name, minimum: tool.minimum ?? applied.version, bin }, folder);
 }
@@ -245,11 +245,11 @@ const render = Effect.fnUntraced(function* (office: Office, declared: Declared) 
 
     if (unit.tools.length > 0) {
       const folder = toolsState(office);
-      const record = yield* attempt(() => readRecord(folder));
+      const record = yield* readRecord(folder);
 
       for (const tool of unit.tools) {
         for (const bin of tool.bin) {
-          const resolved = yield* attempt(() => resolveTool(record, folder, tool, bin));
+          const resolved = yield* resolveTool(record, folder, tool, bin);
 
           if (resolved.status === "drifted") return { ok: false, problem: `${what}: ${resolved.message}` } satisfies Rendered;
 

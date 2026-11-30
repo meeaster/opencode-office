@@ -160,7 +160,7 @@ async function failsWith(effect: Effect.Effect<unknown, { readonly message: stri
 
 const link = (id: string) => join(office, ".agents/skills", id);
 
-test("skills.add takes a package-relative skill directory or an office-relative folder of skills, normalized", () => {
+test("skills.add takes a package-relative skill directory or an office-relative folder of skills, normalized", async () => {
   expect(registryProblem(skills, { directory: "skills/review" })).toBe("");
   expect(registryProblem(skills, { directory: "../review" })).toContain("directory: Expected a string matching");
   expect(registryProblem(skills, { directory: "skills/Review" })).toContain("directory: Expected a string matching");
@@ -173,10 +173,12 @@ test("skills.add takes a package-relative skill directory or an office-relative 
   expect(registryProblem(skills, { directory: "skills/review", folder: "skills" })).toBe("package demo: skills: directory or folder: give exactly one");
   expect(registryProblem(skills, {})).toBe("package demo: skills: directory or folder: give exactly one");
 
-  // A legacy package's setup adds at once, as before.
+  // The add is an Effect: the entry is added when it runs.
   const added: unknown[] = [];
+  const adding = skills.add({ add: (_handle, value) => Effect.sync(() => void added.push(value)) }, { directory: "skills/review" });
 
-  skills.add({ add: (_handle, value) => void added.push(value) }, { directory: "skills/review" });
+  expect(added).toEqual([]);
+  await run(adding);
   expect(added).toEqual([{ directory: "skills/review" }]);
 });
 

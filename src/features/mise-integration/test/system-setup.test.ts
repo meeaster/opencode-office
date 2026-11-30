@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { sync } from "../../../commands/sync.ts";
-import { hostFolders } from "../../machine/paths.ts";
+import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { loadOffice } from "../../../office.ts";
@@ -55,14 +55,12 @@ function makeOffice({ demo = true, machine = "" } = {}): void {
   write(join(office, "office.lock"), sharedToolsLock());
   writePackage(join(office, "packages/demo/office.ts"), definitionText(`{
     settings: ${settingsSchema({ on: false })},
-    setup(ctx) {
-      recipes.add(ctx, {
-        name: "demo", setting: "on", description: "Demo Browser", platforms: ["ubuntu-24.04-amd64-wsl"],
-        prepare: "scripts/prepare.sh", verify: "scripts/verify.sh", bootstrap: "system/bootstrap.toml",
-        ready: [${JSON.stringify(ready())}], env: { DEMO_BROWSER: "/usr/bin/demo-browser" },
-      });
-    },
-  }`, 'const recipes = Registry.legacy({ id: "mise-integration.recipes", schema: { type: "object" } });'));
+    setup: ctx => recipes.add(ctx, {
+      name: "demo", setting: "on", description: "Demo Browser", platforms: ["ubuntu-24.04-amd64-wsl"],
+      prepare: "scripts/prepare.sh", verify: "scripts/verify.sh", bootstrap: "system/bootstrap.toml",
+      ready: [${JSON.stringify(ready())}], env: { DEMO_BROWSER: "/usr/bin/demo-browser" },
+    }),
+  }`, 'const recipes = Registry.define({ id: "mise-integration.recipes", schema: Schema.Struct({}) });'));
   write(join(office, "packages/demo/scripts/prepare.sh"), "");
   write(join(office, "packages/demo/scripts/verify.sh"), "");
   write(join(office, "packages/demo/system/bootstrap.toml"), '[bootstrap.packages]\n"apt:demo-browser" = "latest"\n');

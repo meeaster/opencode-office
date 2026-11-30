@@ -10,7 +10,7 @@ import { definitionText, writePackage } from "../support/test-package.ts";
 const { root, exe, write, read, commit, fixture } = definitionFixture({ second: false });
 
 /** A package whose setup appends a line to $PROBE each time it runs: `finish` in the reader that finishes refresh. */
-const counted = (extra = "") => definitionText(`{setup(){appendFileSync(process.env.PROBE, (process.argv.includes("--finish-refresh") ? "finish" : "run") + "\\n"); ${extra}}}`, 'import {appendFileSync} from "node:fs";');
+const counted = (extra = "") => definitionText(`{setup: () => Effect.sync(() => { appendFileSync(process.env.PROBE, (process.argv.includes("--finish-refresh") ? "finish" : "run") + "\\n"); ${extra}})}`, 'import {appendFileSync} from "node:fs";');
 
 /** An office.yaml reference to a local repository. */
 function upstream(name: string) {
@@ -54,11 +54,11 @@ test("a broken package in check: a failed line naming it, one line for the skipp
   const repo = upstream("check-origin");
   const pkg = join(dir, "packages/broken");
 
-  const define = (extra = "") => writePackage(join(pkg, "office.ts"), definitionText(`{setup(c){
-    tools.require(c,{name:"bun",minimum:"1.4.4",bin:["bun"]});
+  const define = (extra = "") => writePackage(join(pkg, "office.ts"), definitionText(`{setup: c => Effect.gen(function* () {
+    yield* tools.require(c,{name:"bun",minimum:"1.4.4",bin:["bun"]});
     ${extra}
-    seeds.add(c,{destination:"notes/broken.md",source:"seed/notes/broken.md"});
-  }}`, 'import {tools} from "@office/tools"; import {seeds} from "@office/seeds";'), { dependencies: ["tools", "seeds"] });
+    yield* seeds.add(c,{destination:"notes/broken.md",source:"seed/notes/broken.md"});
+  })}`, 'import {tools} from "@office/tools"; import {seeds} from "@office/seeds";'), { dependencies: ["tools", "seeds"] });
 
   define();
   write(join(pkg, "seed/notes/broken.md"), "seed\n");
@@ -68,10 +68,10 @@ test("a broken package in check: a failed line naming it, one line for the skipp
   cli(0, "check");
 
   // A requirement added since the last sync shows in check.
-  define('tools.require(c,{name:"yq",minimum:"4.44.1",bin:["yq"]});');
+  define('yield* tools.require(c,{name:"yq",minimum:"4.44.1",bin:["yq"]});');
   expect(cli(1, "check")).toMatch(/^FAIL package broken: .*requires tool yq, which mise's registry doesn't name/m);
 
-  writePackage(join(pkg, "office.ts"), definitionText('{setup(){throw Error("broken setup")}}'));
+  writePackage(join(pkg, "office.ts"), definitionText('{setup: () => Effect.fail(new PackageError({message: "broken setup"}))}'));
   // The stored seed the receipt names no longer hashes to it: a seed warning would be due if the seeds package's check ran.
   const stored = readdirSync(join(dir, ".office/seeds"), { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name)).filter(path => read(path) === "seed\n");
   expect(stored).toHaveLength(1);
@@ -94,7 +94,7 @@ test("the applied file is not check's input: an invalid one is its own problem, 
   write(join(home, ".gitconfig"), `[url "${mirror}"]\n\tinsteadOf = ${contributed}\n`);
   // gh knows both hosts: only the gathered reference narrows the hosts check looks at to its own.
   write(join(home, ".config/gh/hosts.yml"), "github.com: {}\nghe.example.test: {}\n");
-  writePackage(join(dir, "packages/contrib/office.ts"), definitionText(`{setup(c){references.add(c, {name:"contrib-docs",url:"${contributed}"})}}`, 'import { references } from "@office/references";'), { dependencies: ["references"] });
+  writePackage(join(dir, "packages/contrib/office.ts"), definitionText(`{setup: c => references.add(c, {name:"contrib-docs",url:"${contributed}"})}`, 'import { references } from "@office/references";'), { dependencies: ["references"] });
   select("  - name: contrib\n");
   write(join(home, "bin/gh"), `#!/bin/sh
 case "$1" in
