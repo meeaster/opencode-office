@@ -15,7 +15,6 @@ import { gatherPackages } from "../../../gather.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { loadOffice } from "../../../office.ts";
 import type { LockedTool } from "../../../lock-schema.ts";
-import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { applyOfficeTools, definitionText, settingsSchema, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { editLock } from "../../../versions.ts";
 import { run } from "../../../../test/support/effect.ts";
@@ -70,13 +69,13 @@ export function select(...entries: string[]): void {
   write(join(office, "office.yaml"), `name: t\nstate: ${join(dir, "state")}\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\nminimum_release_age: 3d\npackages: [${entries.map(entry => `{name: ${entry}}`).join(", ")}]\n`);
 }
 
-export async function published(): Promise<void> {
+/** An office selecting no package yet, with the office package's tools recorded and applied and consent to manage the machine; each test syncs once it has selected its packages. */
+export async function seeded(): Promise<void> {
   mkdirSync(join(office, "packages"), { recursive: true });
   select();
   write(join(office, "office.lock"), sharedToolsLock());
   await applyOfficeTools(loadOffice(office).state);
   await run(grantConsent(loadOffice(office), ""));
-  await sync(loadOffice(office), { scope: "packages" });
 }
 
 export function lock(tools: Record<string, LockedTool>): Promise<void> {

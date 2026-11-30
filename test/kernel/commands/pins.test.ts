@@ -211,18 +211,23 @@ test("packages update publishes a missing lock entry again from the installed co
   expect(record(".office/packages/tagged")).toEqual(copied);
 });
 
-test("a pending peer setting and duplicate requirements reject the staged tree; repaired installers advance together", async () => {
+const installer = (destination: string, extra = "") => definitionText(`{setup: c => Effect.gen(function* () {
+  yield* mise.installs.add(c, {name:"install",description:"Install",script:"run.ts",destination:"${destination}",ready:"${destination}",executable:false});
+  ${extra}
+})}`, `import { mise } from "@office/mise-integration"; import {tools} from "@office/tools";`);
+
+const alpha = installer("~/.local/alpha");
+
+/**
+ * Two installer packages from one repository, synced while browser's `browse` is off, then with
+ * `browse` turned on and not yet applied, and bravo held on the synced commit; `stamp` reads what
+ * a rejected update must leave as `before`.
+ */
+async function installers() {
   const repo = join(dir, "installers");
   const root = join(dir, "office");
   const yaml = join(root, "office.yaml");
   const names = ["alpha", "bravo"];
-
-  const installer = (destination: string, extra = "") => definitionText(`{setup: c => Effect.gen(function* () {
-    yield* mise.installs.add(c, {name:"install",description:"Install",script:"run.ts",destination:"${destination}",ready:"${destination}",executable:false});
-    ${extra}
-  })}`, `import { mise } from "@office/mise-integration"; import {tools} from "@office/tools";`);
-
-  const alpha = installer("~/.local/alpha");
   const dependencies = ["mise-integration", "tools"];
   const first = commit(repo, { "alpha/package.json": packageJsonText("alpha", "office.ts", { dependencies }), "bravo/package.json": packageJsonText("bravo", "office.ts", { dependencies }), "alpha/office.ts": alpha, "bravo/office.ts": installer("~/.local/bravo"), "alpha/run.ts": "// original", "bravo/run.ts": "// original" });
   write(yaml, `name: test\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\npackages:\n  - {name: browser, settings: {browse: false}}\n${names.map(name => `  - {name: ${name}, repo: ${repo}, ref: ${first}, track: main, path: ${name}}`).join("\n")}\n`);
@@ -234,22 +239,34 @@ test("a pending peer setting and duplicate requirements reject the staged tree; 
   git(["branch", "hold", first], repo);
   const selected = read(yaml);
   write(yaml, selected.replace("track: main, path: bravo", "track: hold, path: bravo"));
-  const before = stamp();
 
-  const candidates: [code: string, problem: string, script: string | null][] = [
-    [installer("~/.local/bin/browse"), "claimed by both package browser and package alpha", "// rejected"],
-    [installer("~/.local/alpha", `for(const minimum of ["1.1","1.2"])yield* tools.require(c,{name:"bun",minimum,bin:["bun"]})`), "tools.requirements bun added twice by package alpha", "// rejected"],
-    // The install's script is gone from the candidate.
-    [alpha, "run.ts must be a file inside package alpha", null],
-  ];
+  return { repo, yaml, names, first, selected, stamp, before: stamp() };
+}
 
+/** Commits each candidate of alpha (its office.ts, problem it is rejected for, and run.ts, null for none) in turn and expects the update to reject it and leave `before`. */
+async function rejects(context: Awaited<ReturnType<typeof installers>>, candidates: [code: string, problem: string, script: string | null][]) {
   for (const [code, problem, script] of candidates) {
-    commit(repo, { "alpha/office.ts": code, "alpha/run.ts": script });
+    commit(context.repo, { "alpha/office.ts": code, "alpha/run.ts": script });
     const rejected = await update();
     expect(rejected.ok).toBe(false);
     expect(rejected.out).toContain(problem);
-    expect(stamp()).toEqual(before);
+    expect(context.stamp()).toEqual(context.before);
   }
+}
+
+test("a pending peer setting and duplicate requirements reject the staged tree and change nothing", async () => {
+  await rejects(await installers(), [
+    [installer("~/.local/bin/browse"), "claimed by both package browser and package alpha", "// rejected"],
+    [installer("~/.local/alpha", `for(const minimum of ["1.1","1.2"])yield* tools.require(c,{name:"bun",minimum,bin:["bun"]})`), "tools.requirements bun added twice by package alpha", "// rejected"],
+  ]);
+});
+
+test("a candidate without its install's script is rejected; repaired installers advance together, after a valid tree rolls back when the pin editor refuses a YAML alias", async () => {
+  const context = await installers();
+  const { repo, yaml, names, first, selected, stamp } = context;
+
+  // The install's script is gone from the candidate.
+  await rejects(context, [[alpha, "run.ts must be a file inside package alpha", null]]);
 
   const next = commit(repo, { "alpha/office.ts": alpha, "alpha/run.ts": "// repaired", "bravo/run.ts": "// new" });
 

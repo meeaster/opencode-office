@@ -7,13 +7,13 @@ import { gatherPackages } from "../../../gather.ts";
 import { loadOffice } from "../../../office.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { isOfficeTool } from "../../../../test/support/test-package.ts";
-import { active, apply, dir, fakeMise, office, provides, published, requires, script, select, sha, stagingOffice, write } from "./tool-staging.fixture.ts";
+import { active, apply, dir, fakeMise, office, provides, requires, script, seeded, select, sha, stagingOffice, write } from "./tool-staging.fixture.ts";
 import { run as runEffect } from "../../../../test/support/effect.ts";
 
 stagingOffice();
 
 test("each provider's task runs in its own package folder, whatever the caller's folder or mise config, and its result must match the release list", async () => {
-  await published();
+  await seeded();
   // Only the office package's tools are active, as the fixture applied them.
   const fixture = active();
   provides("alpha", "widget", "1.0.0", ["1.0.0"]);
@@ -54,7 +54,7 @@ test("each provider's task runs in its own package folder, whatever the caller's
 });
 
 test("a provided release installs only when its list states a trusted publication time at least the strictest age of its provider and consumers old, explicit version included", async () => {
-  await published();
+  await seeded();
   const now = Date.parse("2026-11-24T12:00:00Z");
 
   provides("alpha", "widget", "1.0.0", ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0"], { "1.1.0": undefined, "1.2.0": "last tuesday", "1.3.0": "2026-12-01T00:00:00Z", "1.4.0": "2026-11-20T12:00:00Z" });
@@ -89,7 +89,7 @@ test("a provided release installs only when its list states a trusted publicatio
 });
 
 test("provided tools get folders of their own, and staging never replaces or follows what it didn't stage", async () => {
-  await published();
+  await seeded();
   provides("alpha", "a/b", "1.0.0", ["1.0.0"]);
   provides("beta", "a-b", "1.0.0", ["1.0.0"]);
   select("alpha", "beta");
@@ -125,7 +125,7 @@ test("provided tools get folders of their own, and staging never replaces or fol
 });
 
 test("a provided stage whose output isn't what its release list states activates nothing, and leaves no version folder", async () => {
-  await published();
+  await seeded();
   provides("alpha", "widget", "1.0.0", ["1.0.0"]);
   select("alpha");
   await sync(loadOffice(office), { scope: "packages" });
