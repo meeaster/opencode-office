@@ -458,3 +458,15 @@ test("one mise, by its real absolute path, runs every step of an operation, with
     process.env.XDG_DATA_HOME = previous;
   }
 });
+
+test("an isolated mise run gets none of the caller's mise variables, an activated shell's among them", () => {
+  const env: Record<string, string> = isolatedEnvironment(
+    { PATH: "/shims:/usr/bin", HOME: "/home/someone", MISE_ENV: "work", __MISE_DIFF: "diff", __MISE_SESSION: "session", __MISE_ORIG_PATH: "/shims:/usr/bin" },
+    "/shims", "/root", "/root/plan", ["/runtimes"],
+  );
+
+  expect(Object.keys(env).filter(key => key.startsWith("__MISE_"))).toEqual([]);
+  expect(env.MISE_ENV).toBeUndefined();
+  expect(env.HOME).toBe("/home/someone");
+  expect(env.PATH).toBe("/runtimes:/usr/bin");
+});

@@ -106,7 +106,9 @@ export function isolatedEnvironment(base: SelectionInputs["env"], shims: string,
   const env: Record<string, string> = {};
 
   for (const [key, value] of Object.entries(base)) {
-    if (value !== undefined && !key.startsWith("MISE_")) env[key] = value;
+    // __MISE_ too: an activated shell's __MISE_DIFF makes mise strip the PATH entries it thinks it
+    // added, the runtimes' folders among them.
+    if (value !== undefined && !key.startsWith("MISE_") && !key.startsWith("__MISE_")) env[key] = value;
   }
 
   const path = [...runtimes, ...(env.PATH ?? "").split(":").filter(dir => dir !== "" && dir !== shims && !runtimes.includes(dir))].join(":");
