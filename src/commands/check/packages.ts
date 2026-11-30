@@ -106,21 +106,15 @@ export const withdrawnClones = Effect.fn("check.withdrawnClones")(function* (off
  * One line per package: its kind and where it came from, whether a pulled-in copy was edited,
  * whether its settings are valid and applied, its mise tools, and its delivered plugin.
  */
-export const packageChecks = Effect.fn("check.packageChecks")(function* (office: Office, report: Report, { gathered, loaded, claims, applied }: Context) {
+export const packageChecks = Effect.fn("check.packageChecks")(function* (office: Office, report: Report, { gathered, loaded, claims, applied }: Context, running: ReturnType<typeof servicesRunning>) {
   const { installed, plugins } = loaded;
   const problems = [...gathered.problems, ...loaded.problems.filter(problem => !gathered.problems.some(known => known.message === problem.message))];
   const shared = sharedNamespaces(installed);
   const copies = yield* readCopies(office);
   const { packages } = yield* resolvePackages(office);
   const reported = new Set<string>();
-  let running: string[] | undefined;
-
-  // Asked of Docker once, and only when a package has services; without Docker, nothing runs.
-  const runningServices = Effect.gen(function* () {
-    running ??= yield* anyFailure(servicesRunning(office)).pipe(Effect.orElseSucceed((): string[] => []));
-
-    return running;
-  });
+  // Asked of Docker only when a package has services; without Docker, nothing runs.
+  const runningServices = anyFailure(running).pipe(Effect.orElseSucceed((): string[] => []));
 
   for (const resolved of packages) {
     const { entry, kind, dir } = resolved;

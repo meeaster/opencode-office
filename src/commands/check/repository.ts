@@ -3,7 +3,6 @@ import { join } from "node:path";
 
 import { describeIgnoredSkills, ignoredFolders, ignoredSkills } from "../../../packages/office/plugin/ignored-skills.ts";
 import { hookNote, hookState } from "../../features/machine/hook.ts";
-import { officeTool } from "../../features/tools/host-tools.ts";
 import { changes, describeMove, readApplied, toolsFor, wantedPins } from "../../features/tools/runtime-pins.ts";
 import { describeOutside, type Loaded, type Provided, scanOutside, sessionPlaces, shadowing, withLoaded } from "../../features/opencode/outside.ts";
 import { ghLogin, githubHosts, gitHelper, isGhHelper, loginProblem } from "../../github.ts";
@@ -14,6 +13,7 @@ import { issueLines } from "../../parse.ts";
 import { effectVersion } from "../../tool.ts";
 import type { defaultPins } from "../../versions.ts";
 import { anyFailure, type Context, messageOf, type Report, type RootAnswer } from "./context.ts";
+import type { OfficeToolLookup } from "./host.ts";
 
 /** The versions office.yaml pins, whether office.lock matches, and what is pending. */
 export const versionChecks = Effect.fn("check.versionChecks")(function* (office: Office, report: Report) {
@@ -82,7 +82,7 @@ export const accessChecks = Effect.fn("check.accessChecks")(function* (office: O
  * The office's commit identity, and when office.yaml shares the host's gh login, whether it is
  * ready. An office without it isn't failed.
  */
-export const gitChecks = Effect.fn("check.gitChecks")(function* (office: Office, report: Report, references: readonly Repository[], declared: readonly DeclaredAccess[]) {
+export const gitChecks = Effect.fn("check.gitChecks")(function* (office: Office, report: Report, references: readonly Repository[], declared: readonly DeclaredAccess[], lookup: OfficeToolLookup) {
   yield* report(
     true,
     "git identity",
@@ -101,7 +101,7 @@ export const gitChecks = Effect.fn("check.gitChecks")(function* (office: Office,
     return;
   }
 
-  const found = yield* Effect.result(officeTool(office, "gh"));
+  const found = yield* lookup("gh");
 
   if (Result.isFailure(found)) return yield* report(false, "GitHub", found.failure.message);
   const gh = found.success;

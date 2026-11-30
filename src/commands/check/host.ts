@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { machineFolders } from "../../features/machine/paths.ts";
 import { sourceLine, sourcedBy } from "../../features/machine/host-env.ts";
-import { officeCommands, officeTool, officeToolNamed, type OfficeTool, required } from "../../features/tools/host-tools.ts";
+import { type OfficeCommand, officeCommands, officeTool, officeToolNamed, type OfficeTool, required } from "../../features/tools/host-tools.ts";
 import { claim } from "../../features/machine/record.ts";
 import { hostWrappers, wrappedCommands } from "../../features/tools/sfw.ts";
 import { machineFile } from "../../features/mise-integration/delivery.ts";
@@ -20,17 +20,25 @@ const readIfAny = (path: string) => Effect.gen(function* () {
   return (yield* fs.exists(path)) ? yield* fs.readFileString(path) : undefined;
 }).pipe(Effect.orElseSucceed(() => undefined));
 
+/** Where each office command is found, each asked once however many checks ask it; a lookup's failure is its result. */
+export const officeToolLookup = Effect.fn("check.officeToolLookup")(function* (office: Office) {
+  const lookups = new Map(yield* Effect.forEach(officeCommands, command => Effect.map(Effect.cached(Effect.result(officeTool(office, command))), cached => [command, cached] as const)));
+
+  return (command: OfficeCommand) => lookups.get(command) ?? Effect.result(officeTool(office, command));
+});
+
+export type OfficeToolLookup = Effect.Success<ReturnType<typeof officeToolLookup>>;
+
 /**
  * The tools the office CLI runs, the office package's: whether this host has the shared tools
  * office up applied, and which of them the office's own mise files pin too.
  */
-export const officeToolChecks = Effect.fn("check.officeToolChecks")(function* (office: Office, report: Report) {
+export const officeToolChecks = Effect.fn("check.officeToolChecks")(function* (office: Office, report: Report, lookup: OfficeToolLookup) {
   const install = "office up installs it (office setup --install-deps, until then)";
   const found: string[] = [];
+  const reads = yield* Effect.forEach(officeCommands, command => Effect.map(lookup(command), read => ({ command, read })), { concurrency: officeCommands.length });
 
-  for (const command of officeCommands) {
-    const read = yield* Effect.result(officeTool(office, command));
-
+  for (const { command, read } of reads) {
     if (Result.isFailure(read)) {
       yield* report(false, `office tool ${command}`, read.failure.message);
 

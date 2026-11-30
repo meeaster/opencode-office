@@ -6,16 +6,21 @@ import { machineReconciliation } from "../../features/machine/plan.ts";
 import { matchesServerUnit, requireServerConsent } from "../../features/opencode/server-units.ts";
 import { planServer, serverReport } from "../../features/opencode/host-server.ts";
 import { unitStatus } from "../../features/systemd/units.ts";
+import { officeCommands } from "../../features/tools/host-tools.ts";
 import { type Gathered, gatherPackages } from "../../gather.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { onTerminal, type Reporter, type Stage } from "../../report/index.ts";
 import { commandOffice, exitStatus, inReader, OfficeFlag, VerboseFlag, withReporter } from "../invocation.ts";
 import { anyFailure, checkLine, context, messageOf, type Report } from "./context.ts";
-import { firewallChecks, officeToolChecks, shellCheck, toolsNotes } from "./host.ts";
+import { firewallChecks, officeToolChecks, officeToolLookup, shellCheck, toolsNotes } from "./host.ts";
+import { type Emit, inOrder } from "./ordered.ts";
 import { drift, packageChecks, panelChecks, withdrawnClones } from "./packages.ts";
 import { effectCheck, outsideSection, versionChecks } from "./repository.ts";
 import { runtime } from "./runtime.ts";
-import { spawnChecks } from "./services.ts";
+import { servicesRunning, spawnChecks } from "./services.ts";
+
+// How many of the check's steps run at once; most of their time is spent waiting on other programs.
+const concurrency = 4;
 
 /**
  * Without a terminal stage, keep each original plain-text line for scripts and setup. Gathers the
@@ -41,6 +46,11 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
     show(ok === "warn" ? "warn" : ok ? "note" : "error", checkLine(ok, name, detail)),
   );
 
+  const asked = { running: yield* Effect.cached(servicesRunning(office)), lookup: yield* officeToolLookup(office) };
+
+  // The slowest questions don't depend on the packages: asked while they are gathered, answered to whichever step asks.
+  yield* Effect.forkScoped(Effect.all([Effect.ignore(asked.running), ...officeCommands.map(asked.lookup)], { concurrency: officeCommands.length + 1, discard: true }));
+
   yield* detail("office folders and packages");
   const run = yield* context(office, gathered ?? (yield* gatherPackages(office, { machine: true })));
   const problems = yield* drift(office, run);
@@ -49,21 +59,25 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
 
   for (const problem of problems) yield* show("error", problem, `     - ${problem}`);
 
-  yield* packageChecks(office, report, run);
-  yield* withdrawnClones(office, report);
-  yield* spawnChecks(office, report);
+  // Each step's own output, performed in this order whichever finishes first.
+  const step = <E, R>(body: (output: { report: Report; show: typeof show; detail: typeof detail; stage?: Pick<Stage, "detail"> }) => Effect.Effect<unknown, E, R>) => (emit: Emit) => Effect.asVoid(body({
+    report: (ok, name, text) => emit(report(ok, name, text)),
+    show: (kind, text, plain) => emit(show(kind, text, plain)),
+    detail: text => emit(detail(text)),
+    stage: stage === undefined ? undefined : { detail: text => emit(stage.detail(text)) },
+  }));
 
-  yield* detail("host tools and machine settings");
-  yield* officeToolChecks(office, report);
-
-  for (const note of yield* toolsNotes(office)) yield* report("warn", "tools", note);
-
-  yield* firewallChecks(office, report);
-
-  for (const line of yield* machineReport(office, yield* machineReconciliation, run.claims)) yield* report(line.ok, line.name, line.detail);
-
-  if (office.opencode.managed !== undefined) {
-    yield* anyFailure(Effect.gen(function* () {
+  yield* inOrder([
+    step(output => packageChecks(office, output.report, run, asked.running)),
+    step(output => withdrawnClones(office, output.report)),
+    step(output => spawnChecks(office, output.report, asked.running)),
+    step(output => Effect.andThen(output.detail("host tools and machine settings"), officeToolChecks(office, output.report, asked.lookup))),
+    step(output => Effect.flatMap(toolsNotes(office), notes => Effect.forEach(notes, note => output.report("warn", "tools", note), { discard: true }))),
+    step(output => firewallChecks(office, output.report)),
+    step(output => Effect.gen(function* () {
+      for (const line of yield* machineReport(office, yield* machineReconciliation, run.claims)) yield* output.report(line.ok, line.name, line.detail);
+    })),
+    step(output => office.opencode.managed === undefined ? Effect.void : anyFailure(Effect.gen(function* () {
       yield* requireServerConsent(office);
 
       const plan = yield* planServer(office);
@@ -71,23 +85,21 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
 
       return yield* serverReport(office, plan, matches);
     })).pipe(Effect.matchEffect({
-      onSuccess: (status) => report(status.ok, "managed OpenCode", status.detail),
-      onFailure: (error) => report(false, "managed OpenCode", messageOf(error)),
-    }));
-  }
+      onSuccess: (status) => output.report(status.ok, "managed OpenCode", status.detail),
+      onFailure: (error) => output.report(false, "managed OpenCode", messageOf(error)),
+    }))),
+    step(output => run.gathered.complete ? unitStatus(office, run.gathered, output.report) : Effect.void),
+    step(output => shellCheck(output.report)),
+    step(output => panelChecks(office, output.report, run)),
+    step(output => versionChecks(office, output.report)),
+    step(output => effectCheck(office, output.report)),
+    step(output => Effect.gen(function* () {
+      const root = yield* runtime(office, output.report, run, asked, output.stage);
 
-  if (run.gathered.complete) yield* unitStatus(office, run.gathered, report);
-
-  yield* shellCheck(report);
-
-  yield* panelChecks(office, report, run);
-
-  yield* versionChecks(office, report);
-  yield* effectCheck(office, report);
-  const root = yield* runtime(office, report, run, stage);
-
-  yield* detail("outside skills and plugins");
-  yield* outsideSection(office, report, root, line => show("note", line), run);
+      yield* output.detail("outside skills and plugins");
+      yield* outsideSection(office, output.report, root, line => output.show("note", line), run);
+    })),
+  ], concurrency);
   yield* flush;
 
   const { passed, warnings, failed } = yield* Ref.get(counts);
@@ -97,7 +109,7 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
   else yield* stage?.done(summary) ?? Effect.void;
 
   return failed === 0;
-});
+}, Effect.scoped);
 
 /** The health check as a reporter's stage, failing the command when it finds problems. */
 export const checkStage = Effect.fnUntraced(function* (office: Office, reporter: Reporter, verbose: boolean, gathered?: Gathered) {
