@@ -5,7 +5,6 @@ import { OfficeError } from "../../office.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { UserSystemd } from "./user-systemd.ts";
 
-export { unitDirVariable } from "../machine/paths.ts";
 
 /** Fails when systemd loads `file` from anywhere but the user unit folder office writes. */
 export const requireLocalUnit = Effect.fn("systemd.requireLocalUnit")(function* (file: string) {

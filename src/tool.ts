@@ -2,14 +2,14 @@
 // compose file), its version, and the command that runs it. In the compiled
 // executable the files are embedded assets under import.meta.dir (/$bunfs/root); run from a
 // checkout, they are the repository's.
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import { Config, Effect, FileSystem } from "effect";
+import { Effect, FileSystem } from "effect";
 import type { PlatformError } from "effect/PlatformError";
 
 import manifest from "../package.json";
 import { git } from "./git.ts";
+import { home, xdgCacheHome } from "./lib/env.ts";
 import { sha256 } from "./lib/hash.ts";
 import { OfficeError } from "./office.ts";
 
@@ -191,8 +191,7 @@ export const unpackedCompose = Effect.fn("tool.unpackedCompose")(function* () {
   const exists = (path: string) => fs.exists(path).pipe(Effect.orElseSucceed(() => false));
   // Decoded keeping a byte-order mark, as readFileSync's "utf8" did: it is the file Docker reads.
   const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(yield* fs.readFile(toolPath("compose.yaml")));
-  const home = yield* Config.String("HOME").pipe(Config.withDefault(homedir()), Effect.orDie);
-  const cache = join(yield* Config.String("XDG_CACHE_HOME").pipe(Config.withDefault(join(home, ".cache")), Effect.orDie), "office");
+  const cache = join((yield* xdgCacheHome) ?? join(yield* home, ".cache"), "office");
   const dir = join(cache, `compose-${sha256(text).slice(0, 16)}`);
   const file = join(dir, "compose.yaml");
 

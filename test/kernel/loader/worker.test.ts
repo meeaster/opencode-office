@@ -28,10 +28,12 @@ test("a worker gets the caller's environment with its own over it, and leaves it
 });
 
 test("a worker ended by a signal reads as 128 and the signal, as a shell reports it", async () => {
-  expect(await run(Effect.scoped(Effect.flatMap(spawnWorker(["/bin/sh", "-c", "kill -INT $$"], undefined), workerStatus)))).toBe(130);
+  const status = (signal: string) => run(Effect.scoped(Effect.flatMap(spawnWorker(["/bin/sh", "-c", `kill -${signal} $$`], undefined), workerStatus)));
+
+  expect([await status("INT"), await status("HUP")]).toEqual([130, 129]);
 });
 
-test("worker transport forwards SIGINT and removes its handler when its scope closes", async () => {
+test("worker transport forwards SIGINT and removes its handlers when its scope closes", async () => {
   const dir = mkdtempSync(join(tmpdir(), "office-worker-signal-"));
   const ready = join(dir, "ready");
   const root = new URL("../../../", import.meta.url).pathname;
@@ -40,7 +42,8 @@ test("worker transport forwards SIGINT and removes its handler when its scope cl
     import * as BunServices from "@effect/platform-bun/BunServices";
     import { Effect } from "effect";
     import { spawnWorker, workerStatus } from ${JSON.stringify(join(root, "src/loader/worker.ts"))};
-    const before = process.listenerCount("SIGINT");
+    const listeners = () => ["SIGINT", "SIGTERM", "SIGHUP"].reduce((sum, signal) => sum + process.listenerCount(signal), 0);
+    const before = listeners();
     const status = await Effect.runPromise(Effect.scoped(Effect.flatMap(spawnWorker([process.execPath, "-e", ${JSON.stringify(`
       import { writeFileSync } from "node:fs";
       process.once("SIGINT", () => process.exit(37));
@@ -48,7 +51,7 @@ test("worker transport forwards SIGINT and removes its handler when its scope cl
       setTimeout(() => process.exit(99), 4000);
     `)}], undefined), workerStatus)).pipe(Effect.provide(BunServices.layer)));
     console.log("worker status", status);
-    console.log("extra SIGINT handlers", process.listenerCount("SIGINT") - before);
+    console.log("extra signal handlers", listeners() - before);
   `;
 
   const parent = Bun.spawn([process.execPath, "--no-install", "-e", program], { cwd: root, stdout: "pipe", stderr: "inherit" });
@@ -59,7 +62,7 @@ test("worker transport forwards SIGINT and removes its handler when its scope cl
     expect(existsSync(ready)).toBe(true);
     parent.kill("SIGINT");
     expect(await parent.exited).toBe(0);
-    expect(await new Response(parent.stdout).text()).toBe("worker status 37\nextra SIGINT handlers 0\n");
+    expect(await new Response(parent.stdout).text()).toBe("worker status 37\nextra signal handlers 0\n");
   } finally {
     if (parent.exitCode === null) parent.kill();
     rmSync(dir, { recursive: true, force: true });

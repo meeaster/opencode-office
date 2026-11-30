@@ -1,6 +1,6 @@
 import { isAbsolute, join, relative, sep } from "node:path";
 import { Effect, FileSystem, Result, Schema } from "effect";
-import { decode, openDecodeOptions } from "../../parse.ts";
+import { decode, openDecodeOptions, parseJson } from "../../parse.ts";
 
 const LocalManifest = Schema.Struct({ name: Schema.String, exports: Schema.Unknown });
 
@@ -13,15 +13,8 @@ export const pluginEntrypoints = Effect.fn("opencode.pluginEntrypoints")(functio
     Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)),
     Effect.catchReason("PlatformError", "BadResource", () => Effect.succeed(undefined)),
   );
-  let manifest: unknown;
-
-  try {
-    // A byte order mark stays, as readFileSync's "utf8" kept it: JSON.parse refuses it, as before.
-    manifest = bytes === undefined ? undefined : JSON.parse(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes));
-  } catch {
-    manifest = undefined;
-  }
-
+  // A byte order mark stays, as readFileSync's "utf8" kept it: JSON.parse refuses it, as before.
+  const manifest = bytes === undefined ? undefined : Result.getOrUndefined(parseJson(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes)));
   const read = decode(LocalManifest, manifest, openDecodeOptions);
   const name = Result.isSuccess(read) && read.success.exports !== undefined ? read.success.name : undefined;
   const parts = [["server", ""], ["tui"], ["rpc"], name ? ["gui-experimental"] : ["gui-experimental.cjs", "gui-experimental.js"]];
@@ -30,15 +23,10 @@ export const pluginEntrypoints = Effect.fn("opencode.pluginEntrypoints")(functio
   for (const candidates of parts) {
     for (const candidate of candidates) {
       const specifier = name ? (candidate ? `${name}/${candidate}` : name) : join(directory, candidate || "index");
-      let resolved: string;
+      const resolved = Result.try(() => Bun.resolveSync(specifier, directory));
 
-      try {
-        resolved = Bun.resolveSync(specifier, directory);
-      } catch {
-        continue;
-      }
-
-      const path = relative(directory, resolved);
+      if (Result.isFailure(resolved)) continue;
+      const path = relative(directory, resolved.success);
 
       if (path && path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path)) files.add(path);
       break;

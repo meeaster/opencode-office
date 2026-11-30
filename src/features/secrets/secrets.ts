@@ -1,10 +1,11 @@
 // SOPS runs only on the host. Plaintext travels over stdin/stdout, never command arguments.
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
-import { Config, Effect, FileSystem, Option, Redacted, Result, Schema, type SchemaAST, Stream } from "effect";
+import { Effect, FileSystem, Redacted, Result, Schema, type SchemaAST, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 
 import { atomicWrite } from "../../lib/atomic-write.ts";
+import { sopsAgeKeyFile, xdgConfigHome } from "../../lib/env.ts";
 import { requireOfficeTool } from "../tools/host-tools.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { decode } from "../../parse.ts";
@@ -13,12 +14,11 @@ import { say } from "../../report/index.ts";
 import { machineFolders } from "../machine/paths.ts";
 
 const identityFile = Effect.gen(function* () {
-  const variable = (name: string) => Config.option(Config.String(name)).pipe(Effect.orDie, Effect.map(Option.getOrUndefined));
-  const explicit = yield* variable("SOPS_AGE_KEY_FILE");
+  const explicit = yield* sopsAgeKeyFile;
 
   if (explicit !== undefined) return explicit;
 
-  return join((yield* variable("XDG_CONFIG_HOME")) ?? join((yield* machineFolders).home, ".config"), "sops/age/keys.txt");
+  return join((yield* xdgConfigHome) ?? join((yield* machineFolders).home, ".config"), "sops/age/keys.txt");
 });
 
 const requireExternal = Effect.fnUntraced(function* (office: Office, path: string, label: string) {

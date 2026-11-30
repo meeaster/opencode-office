@@ -2,15 +2,15 @@
 // base compose file. `bun src/build.ts` writes target/office; with --install it also
 // installs it as ~/.local/bin/office. With --prerelease <id> the version becomes <version>-<id>,
 // as the release workflow builds it.
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import * as BunRuntime from "@effect/platform-bun/BunRuntime";
 import * as BunServices from "@effect/platform-bun/BunServices";
-import { Config, Console, Effect, FileSystem } from "effect";
+import { Console, Effect, FileSystem } from "effect";
 
 import manifest from "../package.json";
+import { home } from "./lib/env.ts";
 import { assets, bundledPlugins, bundlePlugin, checkoutCommit, packageTests } from "./tool.ts";
 
 const root = resolve(import.meta.dir, "..");
@@ -73,7 +73,7 @@ if (import.meta.main) {
     if (flags.install) {
       // Copied beside the target and renamed over it, so a running `office` (or the symlink an
       // older install left) is replaced in one step.
-      const installed = join(yield* Config.String("HOME").pipe(Config.withDefault(homedir())), ".local/bin/office");
+      const installed = join(yield* home, ".local/bin/office");
 
       yield* fs.copyFile(outfile, `${installed}.new`);
       yield* fs.rename(`${installed}.new`, installed);

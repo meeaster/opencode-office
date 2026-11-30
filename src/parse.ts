@@ -13,6 +13,11 @@ function location(path: readonly PropertyKey[]): string {
   return where === "" ? "the file" : where;
 }
 
+/** `text` parsed as JSON, or why it isn't JSON, in JSON.parse's words. */
+export function parseJson(text: string): Result.Result<unknown, string> {
+  return Result.try({ try: (): unknown => JSON.parse(text), catch: (error) => (error instanceof Error ? error.message : String(error)) });
+}
+
 /** How a boundary decodes: every issue, and a key the schema doesn't declare is one. */
 export const decodeOptions = { errors: "all", onExcessProperty: "error" } as const satisfies SchemaAST.ParseOptions;
 

@@ -14,6 +14,7 @@ import { evaluateAccess } from "./loader/access.ts";
 import { untilSignal } from "./report/signals.ts";
 import { version } from "./tool.ts";
 import { cliLayer } from "./lib/services.ts";
+import { traced } from "./lib/traced.ts";
 
 // The CLI's own commands, with the parser they are declared with, load only when one runs.
 const commands = Effect.promise(() => import("./commands/office.ts"));
@@ -26,64 +27,6 @@ const officeAt = (dir: string) => currentOffice({ office: dir });
 
 /** The office at or above `start`, or undefined when there is none. */
 const foundOffice = (start: string) => findOffice(start).pipe(Effect.orElseSucceed(() => undefined));
-
-/** The worker flags a reader or evaluator process starts with; undefined when this process is the first. */
-const workerFlags = Effect.fnUntraced(function* (args: string[]) {
-  const reader = args[0] === "--package-reader";
-  const admission = args[0] === "--package-admission";
-  const access = args[0] === "--package-access";
-
-  // An evaluator gives the processes it starts the caller's BUN_OPTIONS, not its own.
-  if (reader || admission || access) yield* restoreCallerEnv;
-
-  if (admission) return yield* evaluateAdmission(args[1]).pipe(Effect.as({ done: true as const }));
-
-  if (access) return yield* evaluateAccess(args[1]).pipe(Effect.as({ done: true as const }));
-
-  if (!reader) return { done: false as const, args, bound: undefined };
-
-  // Only a reader, bound to a published package set, loads packages for commands and help.
-  const [, dir, ...rest] = args;
-  yield* bindReader(dir);
-  const bound: Reader = { dir };
-
-  if (rest[0] === "--finish-setup" && rest[1] === dir) {
-    const { finishSetupReader } = yield* Effect.promise(() => import("./commands/setup.ts"));
-
-    yield* finishSetupReader(yield* officeAt(dir), rest[2] === "shell", rest[3] || undefined, rest[4] === "verbose");
-
-    return { done: true as const };
-  }
-
-  if (rest[0] === "--shutdown" && rest[1] === dir) {
-    const office = yield* officeAt(dir);
-
-    if (!(yield* shutdownPackages(office))) yield* exitStatus(1);
-
-    return { done: true as const };
-  }
-
-  if (rest[0] === "--full-sync" && rest[1] === dir) {
-    const office = yield* officeAt(dir);
-    // Interrupted by a signal, so what packages' work started stops before the reader exits; the
-    // first process names the signal.
-    const { exit } = yield* Effect.scoped(untilSignal(runFullSync(office, rest[2] === "verbose", emitEvent)));
-
-    yield* exit;
-
-    return { done: true as const };
-  }
-
-  if (rest[0] === "--finish-refresh" && rest[1] === dir) {
-    const { finishRefresh } = yield* Effect.promise(() => import("./commands/refresh.ts"));
-
-    yield* finishRefresh(yield* officeAt(dir), rest[2] === "verbose");
-
-    return { done: true as const };
-  }
-
-  return { done: false as const, args: rest, bound };
-});
 
 /**
  * Says no command matched `words`, as the parser says it, and when the office has no published
@@ -140,11 +83,8 @@ const rootHelp = Effect.fnUntraced(function* (args: string[], office: string | u
   if (lines.length) yield* Console.log(["", "Package commands:", ...lines].join("\n"));
 });
 
-const main = Effect.gen(function* () {
-  const worker = yield* workerFlags(process.argv.slice(2));
-
-  if (worker.done) return;
-  const { args, bound } = worker;
+/** The command `args` name, in the first process or in a reader `bound` to a published package set. */
+const officeCommand = Effect.fnUntraced(function* (args: string[], bound: Reader | undefined) {
   const line = commandWords(args);
 
   if (Result.isFailure(line)) return yield* new OfficeError({ message: line.failure });
@@ -160,6 +100,64 @@ const main = Effect.gen(function* () {
 
   yield* (yield* commands).runCommand(args, bound);
 });
+
+/**
+ * A reader's or an evaluator's work, from the worker flags the first process started it with: a
+ * reader bound to a published package set finishes setup or refresh, shuts packages down, runs
+ * their full-sync work, or else runs a package command or help.
+ */
+const workerCommand = Effect.fnUntraced(function* (args: string[]) {
+  // An evaluator gives the processes it starts the caller's BUN_OPTIONS, not its own.
+  yield* restoreCallerEnv;
+
+  if (args[0] === "--package-admission") return yield* evaluateAdmission(args[1]);
+
+  if (args[0] === "--package-access") return yield* evaluateAccess(args[1]);
+
+  const [, dir, ...rest] = args;
+  yield* bindReader(dir);
+  const flag = rest[1] === dir ? rest[0] : undefined;
+
+  if (flag === "--finish-setup") {
+    const { finishSetupReader } = yield* Effect.promise(() => import("./commands/setup.ts"));
+
+    return yield* finishSetupReader(yield* officeAt(dir), rest[2] === "shell", rest[3] || undefined, rest[4] === "verbose");
+  }
+
+  if (flag === "--shutdown") {
+    if (!(yield* shutdownPackages(yield* officeAt(dir)))) yield* exitStatus(1);
+
+    return;
+  }
+
+  if (flag === "--full-sync") return yield* runFullSync(yield* officeAt(dir), rest[2] === "verbose", emitEvent);
+
+  if (flag === "--finish-refresh") {
+    const { finishRefresh } = yield* Effect.promise(() => import("./commands/refresh.ts"));
+
+    return yield* finishRefresh(yield* officeAt(dir), rest[2] === "verbose");
+  }
+
+  yield* officeCommand(rest, { dir });
+});
+
+const workerFlags: ReadonlySet<string | undefined> = new Set(["--package-reader", "--package-admission", "--package-access"]);
+
+/**
+ * Runs a worker's work until the first process forwards a signal, which interrupts it so what
+ * package code started there stops before the worker ends by it.
+ */
+const worker = (args: string[]) => Effect.scoped(Effect.gen(function* () {
+  const { exit } = yield* untilSignal(workerCommand(args));
+
+  return yield* exit;
+}));
+
+const main = traced(Effect.suspend(() => {
+  const args = process.argv.slice(2);
+
+  return workerFlags.has(args[0]) ? worker(args) : officeCommand(args, undefined);
+}));
 
 /**
  * A failure's message is the one line the user sees, on standard error, with exit status 1. A

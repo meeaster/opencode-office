@@ -1,33 +1,12 @@
-import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
-import { Config, Effect, Schema } from "effect";
+import { Effect, Schema } from "effect";
+
+import { machineDirVariable, type MachineEnvironment, machineEnvironment, machineRecordVariable, unitDirVariable } from "../../lib/env.ts";
 
 const xdgDefaults = { CONFIG: ".config", DATA: ".local/share", STATE: ".local/state", CACHE: ".cache" };
 
 export type FolderKind = keyof typeof xdgDefaults;
-
-const kinds: readonly FolderKind[] = ["CONFIG", "DATA", "STATE", "CACHE"];
-
-/** Replace the machine record's path for tests and scratch offices. */
-export const machineRecordVariable = "OFFICE_MACHINE_RECORD";
-
-export const machineDirVariable = "OFFICE_MACHINE_DIR";
-
-export const unitDirVariable = "OFFICE_SYSTEMD_USER_DIR";
-
-const variables = [
-  "HOME",
-  ...kinds.map(kind => `XDG_${kind}_HOME` as const),
-  ...kinds.map(kind => `MISE_${kind}_DIR` as const),
-  machineDirVariable,
-  machineRecordVariable,
-  unitDirVariable,
-  "BUN_INSTALL",
-] as const;
-
-/** The variables the machine's folders come from; an unset or empty one is left out. */
-export type MachineEnvironment = { readonly HOME: string } & { readonly [Name in (typeof variables)[number]]?: string | undefined };
 
 const ByKind = Schema.Struct({ CONFIG: Schema.String, DATA: Schema.String, STATE: Schema.String, CACHE: Schema.String });
 
@@ -94,17 +73,5 @@ export function miseDefault(folders: Pick<MachineFolders, "xdg">, kind: FolderKi
   return resolve(join(folders.xdg[kind], "mise"));
 }
 
-const variable = (name: string) => Config.String(name).pipe(Config.withDefault(""));
-
 /** This machine's folders, from the environment as the running program's `ConfigProvider` gives it. */
-export const machineFolders: Effect.Effect<MachineFolders> = Effect.gen(function* () {
-  const env: Record<string, string> = {};
-
-  for (const name of variables) {
-    const value = yield* variable(name);
-
-    if (value !== "") env[name] = value;
-  }
-
-  return foldersOf({ ...env, HOME: env.HOME ?? (yield* Effect.sync(homedir)) });
-}).pipe(Effect.orDie, Effect.withSpan("machine.machineFolders"));
+export const machineFolders: Effect.Effect<MachineFolders> = machineEnvironment.pipe(Effect.map(foldersOf), Effect.withSpan("machine.machineFolders"));

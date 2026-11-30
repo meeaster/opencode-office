@@ -2,10 +2,10 @@
 // plugin's guidance and `office instructions`, the GitHub access planner before the first sync, and
 // reference refresh. Sync writes the file after each switch of the package set; it records what was
 // resolved, not what each package registered. Shared by the CLI and the installed office plugin.
-import { lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { lstatSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Effect, FileSystem, Result, Schema } from "effect";
-import { decode } from "../../parse.ts";
+import { decode, parseJson } from "../../parse.ts";
 import { Name, type OfficeConfig, Repository, Text } from "../../schema.ts";
 
 const referenceFile = ".office/resolved/references.json";
@@ -33,31 +33,35 @@ const AppliedReferences = Schema.Struct({
  */
 export const appliedReferences = Effect.fn("references.appliedReferences")(function* (dir: string, config: Pick<OfficeConfig, "references">) {
   const path = join(dir, referenceFile);
-  const read = yield* Effect.sync((): Result.Result<typeof AppliedReferences.Type, string[]> | undefined => {
-    try {
-      return decode(AppliedReferences, JSON.parse(readFileSync(path, "utf8")));
-    } catch (error) {
-      const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
+  const text = yield* Effect.sync(() => fileText(path));
 
-      // Only nothing at the path is no file yet; a link to nothing is an invalid entry.
-      if (missing && !lstatSync(path, { throwIfNoEntry: false })) return undefined;
-
-      try {
-        return Result.fail([missing ? `is a link to ${readlinkSync(path)}, which doesn't exist` : messageOf(error)]);
-      } catch (linkError) {
-        return Result.fail([messageOf(linkError)]);
-      }
-    }
-  });
-  const references: Result.Result<AppliedReference[], string[]> = read === undefined
-    ? Result.succeed(config.references.map(reference => ({ ...reference, owner: "office.yaml" })))
-    : Result.isSuccess(read) ? Result.succeed(read.success.references) : Result.fail(read.failure.map(message => `${referenceFile}: ${message}`));
+  if (text === undefined) return Result.succeed(config.references.map(reference => ({ ...reference, owner: "office.yaml" })));
+  const read = Result.flatMap(Result.mapError(Result.flatMap(text, parseJson), reason => [reason]), document => decode(AppliedReferences, document));
+  const references: Result.Result<AppliedReference[], string[]> = Result.isSuccess(read) ? Result.succeed(read.success.references) : Result.fail(read.failure.map(message => `${referenceFile}: ${message}`));
 
   return references;
 });
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+const attempt = <A>(read: () => A) => Result.try({ try: read, catch: messageOf });
+
+/** The text of the file at `path`, or why it can't be read; undefined when nothing is there. A link to nothing is an invalid entry, not a missing file. */
+function fileText(path: string): Result.Result<string, string> | undefined {
+  const entry = attempt(() => lstatSync(path, { throwIfNoEntry: false }));
+
+  if (Result.isFailure(entry)) return Result.fail(entry.failure);
+
+  if (entry.success === undefined) return undefined;
+  const dangling = attempt(() => entry.success?.isSymbolicLink() === true && statSync(path, { throwIfNoEntry: false }) === undefined);
+
+  if (Result.isFailure(dangling)) return Result.fail(dangling.failure);
+
+  if (dangling.success) return Result.flatMap(attempt(() => readlinkSync(path)), target => Result.fail(`is a link to ${target}, which doesn't exist`));
+
+  return attempt(() => readFileSync(path, "utf8"));
 }
 
 /**

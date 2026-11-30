@@ -1,6 +1,7 @@
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { Config, Effect, FileSystem, type PlatformError } from "effect";
+import { Effect, FileSystem, type PlatformError } from "effect";
 
+import { shell, zdotdir as zdotdirVariable } from "../../lib/env.ts";
 import { OfficeError } from "../../office.ts";
 import { machineFolders } from "./paths.ts";
 import { sourceLine } from "./host-env.ts";
@@ -12,7 +13,7 @@ export const interactiveShell = Effect.fn("machine.interactiveShell")(function* 
   const fs = yield* FileSystem.FileSystem;
   // Outside Linux there is no /proc, so the user's configured shell decides.
   const parent = (yield* fs.readFileString(`/proc/${process.ppid}/comm`).pipe(Effect.orElseSucceed(() => ""))).trim();
-  const name = ["bash", "zsh", "fish", "dash", "csh", "tcsh", "sh", "ksh"].includes(parent) ? parent : basename(yield* Config.String("SHELL").pipe(Config.withDefault(""), Effect.orDie));
+  const name = ["bash", "zsh", "fish", "dash", "csh", "tcsh", "sh", "ksh"].includes(parent) ? parent : basename(yield* shell);
 
   return name === "bash" || name === "zsh" ? name : undefined;
 });
@@ -57,7 +58,7 @@ const inspect = (lines: string[], shell: Shell, home: string, envFile: string, s
 export const configureStartup = Effect.fn("machine.configureStartup")(function* (shell: Shell, mise: string, ask?: (question: string) => Effect.Effect<string>) {
   const fs = yield* FileSystem.FileSystem;
   const { home, envFile } = yield* machineFolders;
-  const zdotdir = yield* Config.String("ZDOTDIR").pipe(Config.withDefault(""), Effect.orDie);
+  const zdotdir = yield* zdotdirVariable;
   const file = shell === "bash" ? join(home, ".bashrc") : join(zdotdir || home, ".zshrc");
 
   // Bytes, so a byte order mark the user's file starts with stays when office rewrites it.

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gatherPackages } from "../../../gather.ts";
-import { systemPlatformVariable } from "../system.ts";
+import { systemPlatformVariable } from "../../../lib/env.ts";
 import type { Recipe } from "../../../../packages/mise-integration/handles.ts";
 import { fragmentNotes } from "../delivery.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";

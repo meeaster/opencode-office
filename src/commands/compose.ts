@@ -6,7 +6,7 @@
 // `office up` runs the versions it last applied (the state folder's applied.json) and says what
 // office.yaml has moved to since; `office up --upgrade` applies those, after backing up what the
 // upgrade migrates. Neither ever runs an older Executor than the office has run.
-import { Cause, Clock, Config, Console, Effect, Exit, FileSystem, Option, type PlatformError, Redacted, Schedule, Stream } from "effect";
+import { Cause, Clock, Console, Effect, Exit, FileSystem, Option, type PlatformError, Redacted, Schedule, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
 import * as HttpClient from "effect/http/HttpClient";
 import { ChildProcess } from "effect/process";
@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { hostTool } from "../features/tools/host-tools.ts";
 import { releaseMachine as releaseOwnedMachine } from "../features/machine/owned-files.ts";
 import { machineReconciliation } from "../features/machine/plan.ts";
-import { CommandFailed, progress, say, streamChecked, warn } from "../report/index.ts";
+import { progress, say, streamChecked, warn } from "../report/index.ts";
 import { displayLines } from "../report/reporter.ts";
 import { type Gathered, gatherPackages, problemLines } from "../gather.ts";
 import { runPackageHooks } from "../lifecycle-inputs.ts";
@@ -24,6 +24,7 @@ import { markServerStopped, planServer, serverIncumbent, startServer } from "../
 import { claim } from "../features/machine/record.ts";
 import { globalConfD } from "../features/mise-integration/machine-files.ts";
 import { installSfw, miseInstallCommand } from "../features/tools/firewall.ts";
+import { applyMise } from "../features/tools/mise/pinned.ts";
 import { removeUnwantedServer, requireServerConsent, stopRecordedServer, writeServerUnit } from "../features/opencode/server-units.ts";
 import { machineFiles } from "../features/mise-integration/delivery.ts";
 import { appliedSpawns, packageComposeFile, serviceFiles, serviceSettings, type UpgradedServices } from "../features/compose/services.ts";
@@ -37,8 +38,10 @@ import { changes, describeMove, executorImage, readApplied, wantedPins, writeApp
 import { compareVersions, defaultPins } from "../versions.ts";
 import { connection } from "../features/executor/executor.ts";
 import { precheckTools, reconcileTools } from "../features/tools/host.ts";
+import { Mise, MiseFailed } from "../features/tools/mise/mise.ts";
+import type { ToolOutcome } from "../features/tools/selection.ts";
 import { runToolPostinstalls } from "../features/tools/postinstall.ts";
-import { executorPort } from "../lib/ports.ts";
+import { buildxNoDefaultAttestations, executorPort } from "../lib/env.ts";
 import { runReader } from "../loader/installed/reader.ts";
 import { commandOffice, exitStatus, inReader, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
@@ -66,7 +69,7 @@ const environment = Effect.fnUntraced(function* (office: Office, pins: Lock) {
   return {
     ...yield* serviceSettings(office),
     // Default provenance changes cached builds' image IDs, making Compose recreate unchanged services.
-    BUILDX_NO_DEFAULT_ATTESTATIONS: yield* Config.String("BUILDX_NO_DEFAULT_ATTESTATIONS").pipe(Config.withDefault("1"), Effect.orDie),
+    BUILDX_NO_DEFAULT_ATTESTATIONS: yield* buildxNoDefaultAttestations,
     // The caller's own profiles don't apply to the office's project.
     COMPOSE_PROFILES: "",
     OFFICE_NAME: office.name,
@@ -172,18 +175,13 @@ const miseInstall = Effect.fnUntraced(function* (office: Office, dir: string, tr
   yield* progress(`installing tools with mise in ${dir}`);
 
   yield* anyFailure(Effect.gen(function* () {
-    for (const config of trust) {
-      const mise = yield* hostTool("mise");
+    const service = yield* Mise;
 
-      yield* streamChecked(mise, ["trust", "--quiet", config]);
-    }
+    for (const config of trust) yield* service.trust(yield* hostTool("mise"), config);
 
-    const mise = yield* hostTool("mise");
-    const { command, prefix, env } = yield* miseInstallCommand(office, mise);
-
-    yield* streamChecked(command, [...prefix, "install", "--quiet"], { cwd: dir, env });
+    yield* service.installConfig(yield* miseInstallCommand(office, yield* hostTool("mise")), dir);
   })).pipe(Effect.catch(error => {
-    const lines = error instanceof CommandFailed ? displayLines(`${error.result.stdout}\n${error.result.stderr}`).slice(-5) : [messageOf(error)];
+    const lines = error instanceof MiseFailed ? displayLines(`${error.stdout}\n${error.stderr}`).slice(-5) : [messageOf(error)];
 
     return warn(`mise install failed in ${dir}${lines.length > 0 ? `:\n${lines.join("\n")}` : ""}`, `office: mise install failed in ${dir}`);
   }));
@@ -343,12 +341,10 @@ const choosePins = Effect.fnUntraced(function* (office: Office, upgrade: boolean
 });
 
 /** Says what the shared tools' step said; a failure stops up, naming each line that failed. */
-const sharedToolsOutcome = Effect.fnUntraced(function* ({ ok, lines }: { ok: boolean; lines: string[] }) {
-  for (const line of lines) {
-    if (!line.startsWith("FAILED")) yield* say(line, "office: ");
-  }
+const sharedToolsOutcome = Effect.fnUntraced(function* ({ lines, failures }: ToolOutcome) {
+  for (const line of lines) yield* say(line, "office: ");
 
-  if (!ok) return yield* new OfficeError({ message: `the packages' shared tools stopped office up: ${lines.filter(line => line.startsWith("FAILED")).map(line => line.slice("FAILED ".length)).join("; ")}` });
+  if (failures.length > 0) return yield* new OfficeError({ message: `the packages' shared tools stopped office up: ${failures.join("; ")}` });
 });
 
 /**
@@ -392,6 +388,10 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
     const what = [...moved.map((move) => `${move.tool} ${move.from} → ${move.to}`), ...services.upgraded.map((item) => `package ${item.name}'s ${packageComposeFile}`)];
 
     yield* say(what.length === 0 ? "nothing to upgrade" : `upgrading ${what.join(", ")}`, "office: ");
+    const mise = moved.find((move) => move.tool === "mise");
+
+    // Before anything stops: a mise that can't be installed leaves the office running as it was.
+    if (mise !== undefined) for (const line of yield* applyMise(office, mise.from, pins.mise)) yield* say(line, "office: ");
 
     if (moved.length > 0 && from !== undefined) {
       for (const path of yield* backUp(office, new Set(moved.map((move) => move.tool)), from)) yield* say(`backed up to ${path}`, "office: ");
@@ -422,7 +422,7 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
   yield* progress("installing the packages' shared tools");
   const tools = yield* reconcileTools(office, packages, { upgrade });
 
-  if (!tools.ok) yield* writeApplied(office, pins);
+  if (tools.failures.length > 0) yield* writeApplied(office, pins);
   yield* sharedToolsOutcome(tools);
 
   yield* installTools(office);

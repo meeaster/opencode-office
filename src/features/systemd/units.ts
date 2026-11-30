@@ -493,7 +493,7 @@ export const removeUnits = Effect.fn("units.removeUnits")(function* (office: Off
   return [...receipts.keys()].map(name => `${name}: removed`);
 });
 
-type Report = (ok: boolean | "warn", name: string, detail: string) => void;
+type Report = (ok: boolean | "warn", name: string, detail: string) => Effect.Effect<void>;
 
 /** What `office check` says of each unit: installed as office wrote it, running the verified revision and invocation, and ready by the same look `up` takes. Changes nothing. */
 export const unitStatus = Effect.fn("units.unitStatus")(function* (office: Office, gathered: UnitInputs, report: Report) {
@@ -502,9 +502,8 @@ export const unitStatus = Effect.fn("units.unitStatus")(function* (office: Offic
   const receipts = yield* readReceipts(office);
   const context: UnitsContext = { office, dir: (yield* machineFolders).systemdUser };
   const { dir } = context;
-  const say = (ok: boolean | "warn", name: string, detail: string) => Effect.sync(() => report(ok, name, detail));
 
-  for (const problem of problems) yield* say(false, "user units", problem);
+  for (const problem of problems) yield* report(false, "user units", problem);
 
   for (const declared of units) {
     const receipt = receipts.get(declared.name);
@@ -512,21 +511,21 @@ export const unitStatus = Effect.fn("units.unitStatus")(function* (office: Offic
     const problem = yield* ownershipProblem(dir, declared.name, receipt?.sha256, state);
     const rendered = yield* render(office, declared);
 
-    if (problem !== undefined) yield* say(false, declared.name, problem);
-    else if (receipt === undefined || !(yield* fs.exists(join(dir, declared.name)).pipe(Effect.orElseSucceed(() => false)))) yield* say(false, declared.name, "not installed; run office up");
-    else if (!rendered.ok) yield* say(false, declared.name, rendered.problem);
-    else if (!running(state)) yield* say(false, declared.name, "not active; run office up");
-    else if (receipt.sha256 !== rendered.desired.sha256 || receipt.applied !== rendered.desired.revision || receipt.invocation !== state.invocation) yield* say("warn", declared.name, pendingDetail(state.pid, receipt.sha256 !== rendered.desired.sha256, receipt.applied, rendered.desired.revision));
-    else if (state.stale) yield* say("warn", declared.name, staleDetail(state.pid));
+    if (problem !== undefined) yield* report(false, declared.name, problem);
+    else if (receipt === undefined || !(yield* fs.exists(join(dir, declared.name)).pipe(Effect.orElseSucceed(() => false)))) yield* report(false, declared.name, "not installed; run office up");
+    else if (!rendered.ok) yield* report(false, declared.name, rendered.problem);
+    else if (!running(state)) yield* report(false, declared.name, "not active; run office up");
+    else if (receipt.sha256 !== rendered.desired.sha256 || receipt.applied !== rendered.desired.revision || receipt.invocation !== state.invocation) yield* report("warn", declared.name, pendingDetail(state.pid, receipt.sha256 !== rendered.desired.sha256, receipt.applied, rendered.desired.revision));
+    else if (state.stale) yield* report("warn", declared.name, staleDetail(state.pid));
     else {
       const served = yield* observe(context, rendered.desired, invocation => invocation === receipt.invocation);
       const now = yield* unitState(declared.name);
 
-      yield* say(served !== undefined, declared.name, served === undefined ? `${now.active} as PID ${now.pid}${now.stale ? " with a reload pending" : ""}, but not ready; see journalctl --user -u ${declared.name}` : `active and ready as PID ${served.pid}`);
+      yield* report(served !== undefined, declared.name, served === undefined ? `${now.active} as PID ${now.pid}${now.stale ? " with a reload pending" : ""}, but not ready; see journalctl --user -u ${declared.name}` : `active and ready as PID ${served.pid}`);
     }
   }
 
   for (const name of receipts.keys()) {
-    if (!units.some(unit => unit.name === name)) yield* say(false, name, "no package wants it; office up removes it");
+    if (!units.some(unit => unit.name === name)) yield* report(false, name, "no package wants it; office up removes it");
   }
 });

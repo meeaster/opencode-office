@@ -1,18 +1,18 @@
 // Finds an office and reads its office.yaml into a checked shape. Everything else takes the
 // value returned here, so office.yaml is validated once, at this boundary, by the schema the
 // office plugin shares.
-import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { dirname, join, resolve } from "node:path";
 
-import { Config, Effect, FileSystem, PlatformError, Result, Schema } from "effect";
+import { Effect, FileSystem, PlatformError, Result, Schema } from "effect";
 import { isMap, isNode, isScalar, isSeq, parse, parseDocument, stringify } from "yaml";
 
+import { home as homeFolder } from "./lib/env.ts";
+import { OfficeError } from "./office-error.ts";
 import { decode } from "./parse.ts";
 import { OfficeConfig, type ResolvedTools, resolveTools, ScalarSetting, type SettingValue } from "./schema.ts";
 
-/** A one-line failure the user sees: the CLI prints `office: <message>` and exits 1. */
-export class OfficeError extends Schema.TaggedError<OfficeError>()("OfficeError", { message: Schema.String }) {}
+export { OfficeError };
 
 export type Repository = OfficeConfig["references"][number];
 
@@ -113,7 +113,7 @@ export const readConfig = (dir: string) => readOfficeFields(dir, OfficeConfig);
  */
 export const loadOffice = Effect.fn("office.loadOffice")(function* (dir: string, config?: OfficeConfig) {
   const read = config ?? (yield* readConfig(dir));
-  const home = yield* Config.String("HOME").pipe(Config.withDefault(homedir()), Effect.orDie);
+  const home = yield* homeFolder;
 
   return officeFrom(dir, read, home);
 });
@@ -189,25 +189,26 @@ function scalarText(value: string | number | boolean): string {
  * `value`, quoted as YAML needs, keeping every other character as written. A block scalar's
  * header comment stays on its line.
  */
-export function withScalar(text: string, path: (string | number)[], value: string | number | boolean): string {
+export function withScalar(text: string, path: (string | number)[], value: string | number | boolean): Result.Result<string, string> {
   const node = parseDocument(text).getIn(path, true);
+  const byHand = Result.fail(`office.yaml: set ${where(path)} to ${value} by hand`);
 
-  if (!isScalar(node) || node.range === undefined || node.range === null) throw new OfficeError({ message: `office.yaml: set ${where(path)} to ${value} by hand` });
+  if (!isScalar(node) || node.range === undefined || node.range === null) return byHand;
   const [start, end] = node.range;
 
-  if (node.type !== "BLOCK_LITERAL" && node.type !== "BLOCK_FOLDED") return `${text.slice(0, start)}${scalarText(value)}${text.slice(end)}`;
+  if (node.type !== "BLOCK_LITERAL" && node.type !== "BLOCK_FOLDED") return Result.succeed(`${text.slice(0, start)}${scalarText(value)}${text.slice(end)}`);
 
   // A block scalar's range runs from its indicators, through the rest of its header line, to the end of its last line.
   const block = text.slice(start, end);
   const indicators = /^[|>](?:[1-9][+-]?|[+-][1-9]?)?/.exec(block)?.[0];
 
-  if (indicators === undefined) throw new OfficeError({ message: `office.yaml: set ${where(path)} to ${value} by hand` });
+  if (indicators === undefined) return byHand;
   const newline = block.indexOf("\n");
   const header = newline === -1 ? block : block.slice(0, newline).replace(/\r$/, "");
   // The header line's own ending, not the body's last, which can differ; none when the block ends the file unterminated.
   const lineBreak = block.endsWith("\n") ? block.slice(header.length, newline + 1) : "";
 
-  return `${text.slice(0, start)}${scalarText(value)}${header.slice(indicators.length)}${lineBreak}${text.slice(end)}`;
+  return Result.succeed(`${text.slice(0, start)}${scalarText(value)}${header.slice(indicators.length)}${lineBreak}${text.slice(end)}`);
 }
 
 /** The edited office.yaml decoded, or why it would not be written. */
@@ -224,15 +225,15 @@ const isSettingPath = Schema.is(Schema.Array(Schema.Union([Schema.NonEmptyString
 const isScalarSetting = Schema.is(ScalarSetting);
 
 /** `root` with `value` at `path`, copying each collection on the way so an aliased one elsewhere keeps its value. */
-function withDecoded(root: unknown, path: readonly (string | number)[], value: unknown): unknown {
-  if (path.length === 0) return value;
+function withDecoded(root: unknown, path: readonly (string | number)[], value: unknown): Result.Result<unknown, string> {
+  if (path.length === 0) return Result.succeed(value);
   const [part, ...rest] = path;
 
-  if (Array.isArray(root)) return root.map((item: unknown, index) => index === part ? withDecoded(item, rest, value) : item);
+  if (Array.isArray(root)) return Result.all(root.map((item: unknown, index) => index === part ? withDecoded(item, rest, value) : Result.succeed(item)));
 
-  if (root === null || typeof root !== "object") throw new OfficeError({ message: `office.yaml: no setting at ${where([...path])}` });
+  if (root === null || typeof root !== "object") return Result.fail(`office.yaml: no setting at ${where([...path])}`);
 
-  return { ...root, [part]: withDecoded(Reflect.get(root, part), rest, value) };
+  return Result.map(withDecoded(Reflect.get(root, part), rest, value), (changed) => ({ ...root, [part]: changed }));
 }
 
 /** office.yaml's text with the scalar at `path` in package `name`'s settings replaced, and the settings `validate` gave, or why nothing may be written. */
@@ -251,24 +252,19 @@ function replacedSetting(text: string, name: string, path: readonly (string | nu
 
   if (!isScalar(parseDocument(text).getIn(target, true))) return Result.fail(`${at}: office.yaml has no setting there to replace`);
   const before = parsedYaml(text);
-  let candidate: string;
-  let expected: unknown;
+  const candidate = withScalar(text, target, value);
 
-  try {
-    candidate = withScalar(text, target, value);
-    expected = Result.isSuccess(before) ? withDecoded(before.success, target, value) : undefined;
-  } catch (error) {
-    if (error instanceof OfficeError) return Result.fail(error.message);
-    throw error;
-  }
+  if (Result.isFailure(candidate)) return Result.fail(candidate.failure);
+  const expected = Result.isSuccess(before) ? withDecoded(before.success, target, value) : Result.succeed(undefined);
 
-  const decoded = parsedYaml(candidate);
+  if (Result.isFailure(expected)) return Result.fail(expected.failure);
+  const decoded = parsedYaml(candidate.success);
 
   if (Result.isFailure(decoded)) return Result.fail(`office.yaml would not parse: ${decoded.failure}`);
 
   if (Result.isFailure(before)) return Result.fail(`office.yaml would not parse: ${before.failure}`);
 
-  if (!isDeepStrictEqual(decoded.success, expected)) return Result.fail(`${at}: office.yaml would change more than that setting (is its value shared through an anchor?); edit it by hand`);
+  if (!isDeepStrictEqual(decoded.success, expected.success)) return Result.fail(`${at}: office.yaml would change more than that setting (is its value shared through an anchor?); edit it by hand`);
   const document = decode(OfficeConfig, decoded.success);
 
   if (Result.isFailure(document)) return Result.fail(`office.yaml would not be valid:\n${indented(document.failure)}`);
@@ -277,7 +273,7 @@ function replacedSetting(text: string, name: string, path: readonly (string | nu
 
   if (Result.isFailure(settings)) return Result.fail(`${at}: the package's settings would not be valid:\n${indented(settings.failure)}`);
 
-  return Result.succeed({ text: candidate, settings: settings.success });
+  return Result.succeed({ text: candidate.success, settings: settings.success });
 }
 
 /**

@@ -80,6 +80,19 @@ export_line() {
   printf 'export %s=%q\n' "$1" "$2"
 }
 
+# The caller's PATH without the live user's mise shims and the live office's Socket Firewall
+# wrappers: the scratch office's isolated mise runs take node and pnpm from PATH outside its own
+# shims and wrappers, and would take the live ones.
+scratch_path() {
+  local data=${XDG_DATA_HOME:-$HOME/.local/share} entry kept=()
+  local shims=${MISE_DATA_DIR:-$data/mise}/shims wrappers=${OFFICE_MACHINE_DIR:-$data/office}/sfw/bin
+  local IFS=:
+  for entry in $PATH; do
+    [[ $entry == "$shims" || $entry == "$wrappers" ]] || kept+=("$entry")
+  done
+  printf '%s' "${kept[*]}"
+}
+
 write_env() {
   local home=$dir/home
   {
@@ -109,7 +122,7 @@ write_env() {
     export_line DOCKER_CONTEXT "${DOCKER_CONTEXT:-}"
     export_line DOCKER_HOST "${DOCKER_HOST:-}"
     export_line TMPDIR "$dir/tmp"
-    export_line PATH "$home/.local/bin:$PATH"
+    export_line PATH "$home/.local/bin:$(scratch_path)"
     export_line OPENCODE_PORT "$opencode_port"
     export_line EXECUTOR_PORT "$executor_port"
     printf 'if [[ -d %q ]]; then cd -- %q || return; fi\n' "$dir/office" "$dir/office"
@@ -167,26 +180,7 @@ PY
   (
     source "$dir/env.sh"
     cd -- "$repo"
-    # Tool sync requires the exact template pin even when the host runs a newer mise. The pin holds
-    # the linux-x64 file's digest, so only another platform asks GitHub's API (60 requests an hour
-    # without a login) for the release.
-    bun --no-env-file -e '
-      import * as BunServices from "@effect/platform-bun/BunServices";
-      import { Effect } from "effect";
-      import { installMise, miseAsset } from "./src/features/tools/mise-bootstrap.ts";
-      import { GitHubReleases } from "./src/features/tools/github-releases.ts";
-      import { httpClient } from "./src/lib/http.ts";
-      import { defaultPins } from "./src/versions.ts";
-      const { version, digest } = defaultPins.mise;
-      const name = `mise-v${version}-linux-x64`;
-      const pinned = { tag_name: `v${version}`, target_commitish: "", prerelease: false, draft: false, published_at: null,
-        assets: [{ name, state: "uploaded", digest, browser_download_url: `https://github.com/jdx/mise/releases/download/v${version}/${name}` }] };
-      await Effect.runPromise(Effect.gen(function* () {
-        const release = miseAsset(version) === name ? pinned : yield* (yield* GitHubReleases).release("jdx/mise", `v${version}`);
-        if (!release) throw new Error(`mise ${version} release not found`);
-        yield* installMise({ version, published: release.published_at ?? "", release });
-      }).pipe(Effect.provide(GitHubReleases.layer), Effect.provide([BunServices.layer, httpClient])));
-    ' >&2
+    bun --no-install --no-env-file bin/scratch-office-mise.ts >&2
   )
   cd -- "$dir"
   source "$dir/env.sh"

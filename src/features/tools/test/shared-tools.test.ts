@@ -4,14 +4,16 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { appliedSettingsPath } from "../../../../sdk/applied-settings.ts";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import type { AddContext } from "../../../../sdk/index.ts";
 import { mise } from "../../../../packages/mise-integration/handles.ts";
 import { tools, type ToolHandle } from "../../../../packages/tools/handles.ts";
 import { withoutTools } from "../../mise-integration/delivery.ts";
 import { admitTools } from "../admission.ts";
-import { parseRegistry } from "../registry.ts";
-import { effectiveAge, type PlanningEnvironment, planningToml, type Run } from "../selection.ts";
+import { parseRegistry } from "../mise/live.ts";
+import { MiseUnreadable, type MiseFailed } from "../mise/mise.ts";
+import { effectiveAge } from "../selection.ts";
+import { fakeMise as fakeMemory, isolationOf, miseFailure, pinnedWorld } from "../../../../test/support/mise.ts";
 import { reservedWord } from "../../../command-table.ts";
 import { bump } from "../../../commands/bump.ts";
 import { gatherPackages } from "../../../gather.ts";
@@ -21,7 +23,7 @@ import { grantConsent } from "../../machine/record.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { registryProblem } from "../../../../test/support/registries.fixture.ts";
 import { run as runEffect } from "../../../../test/support/effect.ts";
-import { applyOfficeTools, definitionText, settingsSchema, isOfficeTool, officePlan, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
+import { applyOfficeTools, definitionText, settingsSchema, isOfficeTool, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { lockSections } from "../../../versions.ts";
 import { readOffice } from "../../../../test/support/office.ts";
 
@@ -102,35 +104,20 @@ async function snapshot({ lock = true } = {}) {
   };
 }
 
-type Call = { argv: readonly string[]; env: PlanningEnvironment; cwd: string; plan?: string };
-
-type FakeMise = { stderr?: string; status?: number; releases?: Readonly<Record<string, string>> };
+type FakeMise = { warnings?: readonly string[]; failure?: MiseFailed | MiseUnreadable; releases?: Readonly<Record<string, readonly string[]>> };
 
 /**
- * A fake mise: `ls-remote <tool> <prefix>` lists `releases[tool]`, and the planning dry run answers
- * `stdout` and `stderr`; anything else fails; it records each call and the file it saw.
+ * A fake mise: it lists `releases[tool]` for a hold, and its plan selects `installs` (by the name
+ * mise prints) beside the office package's tools at the floors office.lock records, with
+ * `warnings`, or fails with `failure`.
  */
-function fakeMise(stdout: string, { stderr = "", status = 0, releases = {} }: FakeMise = {}) {
-  const calls: Call[] = [];
+function fakeMise(installs: Record<string, string>, { warnings = [], failure, releases = {} }: FakeMise = {}) {
+  // The host's mise, which office reads the registry of by its real path.
+  write(join(dir, "mise"), "");
+  const world = { ...pinnedWorld(join(dir, "mise")), releases: Object.fromEntries(Object.entries(releases).map(([tool, versions]) => [tool, versions.map(version => ({ version, published: "2026-01-01T00:00:00Z" }))])), warnings };
+  const planned = new Map([...officeTools.map(({ tool, version }): [string, string] => [tool, version]), ...Object.entries(installs)]);
 
-  const runner: Run = (argv, { cwd, env }) => Effect.sync(() => {
-    const at = argv.indexOf("ls-remote");
-
-    if (at >= 0) {
-      calls.push({ argv, env, cwd });
-
-      return { status: 0, stdout: releases[argv[at + 1]] ?? "", stderr: "" };
-    }
-
-    calls.push({ argv, env, cwd, plan: readFileSync(join(cwd, "mise.toml"), "utf8") });
-
-    if (!argv.includes("upgrade")) return { status: 1, stdout: "", stderr: `mise ERROR unexpected ${argv.join(" ")}` };
-
-    // The office package's tools are always planned, at the floors office.lock records.
-    return { status, stdout: `${officePlan}${stdout}`, stderr };
-  });
-
-  return { runner, calls };
+  return fakeMemory(world, { plan: () => failure === undefined ? Effect.succeed({ installs: planned, warnings }) : Effect.fail(failure) });
 }
 
 const lockedTools = () => {
@@ -190,7 +177,7 @@ test("mise's registry names a short name's or an alias's first backend; a backen
     { short: "aws", backends: ["aqua:other/aws"] },
   ]));
 
-  expect([...registry]).toEqual([["aws-cli", "aqua:aws/aws-cli"], ["bun", "core:bun"], ["aws", "aqua:other/aws"], ["awscli", "aqua:aws/aws-cli"]]);
+  expect([...Result.getOrThrow(registry)]).toEqual([["aws-cli", "aqua:aws/aws-cli"], ["bun", "core:bun"], ["aws", "aqua:other/aws"], ["awscli", "aqua:aws/aws-cli"]]);
 });
 
 test("two packages requiring one npm tool share one demand at the higher minimum, with no provider and nothing written to the active mise files", async () => {
@@ -319,22 +306,11 @@ test("a hold is left out of what mise loads however TOML writes its key, and eve
 
 test("a shared tool takes its consumers' strictest effective age; a package entry's own age replaces the office's for it alone", () => {
   const consumers = [{ package: "lenient", name: "bun", minimum: "1.0.0" }, { package: "plain", name: "core:bun", minimum: "1.0.0" }];
-  const demand = (name: string) => ({ name, floor: "1.0.0", consumers, bin: [name] });
 
   expect(effectiveAge("3d", consumers, new Map([["lenient", "0d"]]))).toBe("3d");
   expect(effectiveAge("3d", consumers.slice(0, 1), new Map([["lenient", "0d"]]))).toBe("0d");
   expect(effectiveAge("3d", consumers, new Map([["plain", "1w"]]))).toBe("1w");
   expect(effectiveAge("3d", consumers, new Map([["plain", "72h"]]))).toBe("3d");
-  expect(planningToml("3d", [{ demand: demand("aqua:aws/aws-cli"), age: "3d" }, { demand: demand("core:bun"), age: "7d" }, { demand: demand(openspec), age: "0d" }])).toBe([
-    "[settings]",
-    'minimum_release_age = "3d"',
-    "",
-    "[tools]",
-    '"aqua:aws/aws-cli" = "latest"',
-    '"core:bun" = { version = "latest", minimum_release_age = "7d" }',
-    `"${openspec}" = { version = "latest", minimum_release_age = "0d" }`,
-    "",
-  ].join("\n"));
 });
 
 test("office bump runs one isolated dry run with office.yaml's ages, ignoring ambient mise config, records each tool by backend, and changes nothing applied", async () => {
@@ -352,23 +328,8 @@ test("office bump runs one isolated dry run with office.yaml's ages, ignoring am
   const before = await snapshot({ lock: false });
   const warning = "mise WARN  newer bun release 1.4.5 (released 2026-11-19, eligible 2026-11-26 08:47 UTC) ignored by minimum_release_age (7d); latest eligible release is 1.4.4";
 
-  const mise = fakeMise(["Would install aqua:aws/aws-cli@2.42.1", "Would install bun@1.4.4", `Would install ${openspec}@2.1.1`, "Would schedule bat@0.25.0 for pruning after 24h", "Would bump core:bun@1.4.4 in /tmp/x/mise.toml", ""].join("\n"), { stderr: `${warning}\nmise DEBUG ignored\n` });
-
-  const ambient = { MISE_MINIMUM_RELEASE_AGE: process.env.MISE_MINIMUM_RELEASE_AGE, MISE_GLOBAL_CONFIG_FILE: process.env.MISE_GLOBAL_CONFIG_FILE, PATH: process.env.PATH };
-  process.env.MISE_MINIMUM_RELEASE_AGE = "0d";
-  process.env.MISE_GLOBAL_CONFIG_FILE = join(dir, "ambient.toml");
-  // mise's shims, as the environment file puts them on PATH: each resolves its tool through the caller's config.
-  process.env.PATH = `${hostFolders().miseShims}:${process.env.PATH}`;
-  let result;
-
-  try {
-    result = await runEffect(bump(await readOffice(office), { mise: ["sfw", "mise"], run: mise.runner }));
-  } finally {
-    for (const [key, value] of Object.entries(ambient)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
+  const mise = fakeMise({ "aqua:aws/aws-cli": "2.42.1", bun: "1.4.4", [openspec]: "2.1.1" }, { warnings: [warning] });
+  const result = await runEffect(bump(await readOffice(office), { mise: { argv: ["sfw", "mise"] } }).pipe(Effect.provide(mise.layer)));
 
   expect(result).toEqual({
     ok: true,
@@ -381,17 +342,19 @@ test("office bump runs one isolated dry run with office.yaml's ages, ignoring am
   });
   // office.lock records the exact versions alone; mise is asked only for its plan.
   expect(lockedTools()).toEqual({ "aqua:aws/aws-cli": { version: "2.42.1" }, "core:bun": { version: "1.4.4" }, [openspec]: { version: "2.1.1" } });
-  expect(mise.calls.map(call => call.argv)).toEqual([["sfw", "mise", "upgrade", "--bump", "--dry-run"]]);
-  expect(mise.calls[0].plan).toBe(['[settings]', 'minimum_release_age = "3d"', "", "[tools]", '"aqua:aws/aws-cli" = "latest"', ...officeTools.map(({ tool }) => `"${tool}" = "latest"`).toSorted((a, b) => a.localeCompare(b)), '"core:bun" = { version = "latest", minimum_release_age = "7d" }', `"${openspec}" = "latest"`, ""].join("\n"));
+  const plans = mise.asked("plan");
 
-  const [{ cwd, env }] = mise.calls;
-  const root = dirname(cwd);
+  expect(mise.work().map(call => call.operation)).toEqual(["plan"]);
+  // One age for the batch, and a tool's own only where its consumers' strictest differs (gamma's 7d; beta's 3d outweighs alpha's 0d).
+  expect(plans[0].args.slice(2)).toEqual(["3d", [{ name: "aqua:aws/aws-cli" }, ...officeTools.map(({ tool }) => ({ name: tool })).toSorted((a, b) => a.name.localeCompare(b.name)), { name: "core:bun", age: "7d" }, { name: openspec }]]);
+  expect(plans[0].args[0]).toEqual({ argv: ["sfw", "mise"] });
 
-  expect(cwd.startsWith(office)).toBe(false);
-  expect(env).toMatchObject({ MISE_CONFIG_DIR: join(root, "config"), MISE_GLOBAL_CONFIG_FILE: join(root, "config/config.toml"), MISE_DATA_DIR: join(root, "data"), MISE_CEILING_PATHS: root, MISE_TRUSTED_CONFIG_PATHS: cwd });
-  expect(env.MISE_MINIMUM_RELEASE_AGE).toBeUndefined();
-  expect(env.PATH?.split(":")).not.toContain(hostFolders().miseShims);
-  expect(existsSync(root)).toBe(false);
+  // Isolated in a throwaway folder outside the office, whose environment the live layer builds (mise-live.test.ts).
+  const isolation = isolationOf(plans[0]);
+
+  expect(isolation.dir.startsWith(office)).toBe(false);
+  expect(isolation).toMatchObject({ root: dirname(isolation.dir), trusted: isolation.dir });
+  expect(existsSync(isolation.root)).toBe(false);
   expect(await snapshot({ lock: false })).toEqual(before);
 });
 
@@ -403,33 +366,33 @@ test("machine.toml's exact pin is held outside the batch once mise lists it; a s
   write(join(office, "machine.toml"), `[tools]\n"${openspec}" = { version = "2.1.0", postinstall = "true" }\n`);
   expect((await run()).join("\n")).not.toContain("FAILED");
   const config = await readOffice(office);
-  const select2 = (mise: ReturnType<typeof fakeMise>) => runEffect(bump(config, { mise: ["mise"], run: mise.runner }));
-  const releases = { [openspec]: "2.1.0\n" };
+  const select2 = (mise: ReturnType<typeof fakeMise>) => runEffect(bump(config, { mise: { argv: ["mise"] } }).pipe(Effect.provide(mise.layer)));
+  const releases = { [openspec]: ["2.1.0"] };
 
-  const held = fakeMise("Would install bun@1.4.5\n", { releases });
+  const held = fakeMise({ bun: "1.4.5" }, { releases });
   expect((await select2(held)).lines).toEqual([
     "office.lock: selected tool core:bun 1.4.5 for package gamma",
     `machine.toml holds tool ${openspec} at 2.1.0`,
     `office.lock: selected tool ${openspec} 2.1.0 for package alpha`,
   ]);
-  expect(held.calls.map(call => call.argv)).toEqual([["mise", "ls-remote", openspec, "2.1.0"], ["mise", "upgrade", "--bump", "--dry-run"]]);
+  expect(held.work().map(call => call.operation)).toEqual(["listsRelease", "plan"]);
+  expect(held.asked("listsRelease")[0].args.slice(2)).toEqual([openspec, "2.1.0"]);
+  expect(JSON.stringify(held.asked("plan")[0].args[3])).not.toContain(openspec);
   expect(lockedTools()).toEqual({ "core:bun": { version: "1.4.5" }, [openspec]: { version: "2.1.0" } });
 
-  const repeat = fakeMise("Would install bun@1.4.5\n", { releases });
+  const repeat = fakeMise({ bun: "1.4.5" }, { releases });
   expect((await select2(repeat)).lines).toEqual([`machine.toml holds tool ${openspec} at 2.1.0`]);
-  expect(repeat.calls.map(call => call.argv[1])).toEqual(["ls-remote", "upgrade"]);
-  expect(held.calls[0].env.MISE_MINIMUM_RELEASE_AGE).toBe("0d");
-  expect(held.calls[1].plan).not.toContain(openspec);
+  expect(repeat.work().map(call => call.operation)).toEqual(["listsRelease", "plan"]);
 
-  expect((await select2(fakeMise("Would install core:bun@1.4.4\n", { releases }))).lines).toContain("kept tool core:bun at 1.4.5 in office.lock: mise selected the older 1.4.4");
+  expect((await select2(fakeMise({ "core:bun": "1.4.4" }, { releases }))).lines).toContain("kept tool core:bun at 1.4.5 in office.lock: mise selected the older 1.4.4");
   const recorded = readFileSync(join(office, "office.lock"), "utf8");
 
   for (const [mise, failure] of [
-    [fakeMise("Would install bun@1.4.3\n", { releases }), "FAILED mise selected tool core:bun 1.4.3, below the 1.4.4 package gamma needs; office.lock is left as it was"],
-    [fakeMise("Would install bat@0.26.1\n", { releases }), "FAILED mise selected no release of tool core:bun, which package gamma requires; office.lock is left as it was"],
-    [fakeMise("Would install bun@1.4.4\nWould install bun@1.4.5\n", { releases }), "FAILED mise planned bun twice; office.lock is left as it was"],
-    [fakeMise("", { status: 1, stderr: "mise ERROR network down", releases }), "FAILED mise couldn't plan the tools' releases (exit 1): mise ERROR network down; office.lock is left as it was"],
-    [fakeMise("Would install core:bun@1.4.5\n", { releases: { [openspec]: "2.1.0-beta.1\n2.1.0.1\n" } }), `FAILED machine.toml holds tool ${openspec} at 2.1.0, which isn't one of the releases mise lists for ${openspec}; package alpha requires it: pin one exact release there, or remove the entry; office.lock is left as it was`],
+    [fakeMise({ bun: "1.4.3" }, { releases }), "FAILED mise selected tool core:bun 1.4.3, below the 1.4.4 package gamma needs; office.lock is left as it was"],
+    [fakeMise({ bat: "0.26.1" }, { releases }), "FAILED mise selected no release of tool core:bun, which package gamma requires; office.lock is left as it was"],
+    [fakeMise({}, { releases, failure: new MiseUnreadable({ json: true, issues: ["mise planned bun twice"], stderr: "" }) }), "FAILED mise planned bun twice; office.lock is left as it was"],
+    [fakeMise({}, { releases, failure: miseFailure("mise ERROR network down", 1) }), "FAILED mise couldn't plan the tools' releases (exit 1): mise ERROR network down; office.lock is left as it was"],
+    [fakeMise({ "core:bun": "1.4.5" }, { releases: { [openspec]: ["2.1.0-beta.1", "2.1.0.1"] } }), `FAILED machine.toml holds tool ${openspec} at 2.1.0, which isn't one of the releases mise lists for ${openspec}; package alpha requires it: pin one exact release there, or remove the entry; office.lock is left as it was`],
   ] as const) {
     const selection = await select2(mise);
 

@@ -97,7 +97,7 @@ export const withdrawnClones = Effect.fn("check.withdrawnClones")(function* (off
   const names = yield* (yield* FileSystem.FileSystem).readDirectory(folder).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
 
   for (const name of names.filter((item) => !item.startsWith(".") && !declared.has(item)).sort()) {
-    report("warn", `plugin clone ${name}`, `${cloneFolder}/${name} is a checkout no plugins: entry declares, so nothing loads it; office sync keeps it, as it may hold local work. If you don't want it, remove ${cloneFolder}/${name}`);
+    yield* report("warn", `plugin clone ${name}`, `${cloneFolder}/${name} is a checkout no plugins: entry declares, so nothing loads it; office sync keeps it, as it may hold local work. If you don't want it, remove ${cloneFolder}/${name}`);
   }
 });
 
@@ -105,21 +105,15 @@ export const withdrawnClones = Effect.fn("check.withdrawnClones")(function* (off
  * One line per package: its kind and where it came from, whether a pulled-in copy was edited,
  * whether its settings are valid and applied, its mise tools, and its delivered plugin.
  */
-export const packageChecks = Effect.fn("check.packageChecks")(function* (office: Office, report: Report, { gathered, loaded, claims, applied }: Context) {
+export const packageChecks = Effect.fn("check.packageChecks")(function* (office: Office, report: Report, { gathered, loaded, claims, applied }: Context, running: ReturnType<typeof servicesRunning>) {
   const { installed, plugins } = loaded;
   const problems = [...gathered.problems, ...loaded.problems.filter(problem => !gathered.problems.some(known => known.message === problem.message))];
   const shared = sharedNamespaces(installed);
   const copies = yield* readCopies(office);
   const { packages } = yield* resolvePackages(office);
   const reported = new Set<string>();
-  let running: string[] | undefined;
-
-  // Asked of Docker once, and only when a package has services; without Docker, nothing runs.
-  const runningServices = Effect.gen(function* () {
-    running ??= yield* anyFailure(servicesRunning(office)).pipe(Effect.orElseSucceed((): string[] => []));
-
-    return running;
-  });
+  // Asked of Docker only when a package has services; without Docker, nothing runs.
+  const runningServices = anyFailure(running).pipe(Effect.orElseSucceed((): string[] => []));
 
   for (const resolved of packages) {
     const { entry, kind, dir } = resolved;
@@ -130,7 +124,7 @@ export const packageChecks = Effect.fn("check.packageChecks")(function* (office:
     const own = problems.flatMap(problem => problem.packages.includes(entry.name) ? [problem.message] : []);
 
     if (item === undefined) {
-      report(false, `package ${entry.name}`, own.join("; ") || (loaded.blocked ? "not loaded: other selected packages failed the checks before loading" : ""));
+      yield* report(false, `package ${entry.name}`, own.join("; ") || (loaded.blocked ? "not loaded: other selected packages failed the checks before loading" : ""));
 
       continue;
     }
@@ -187,23 +181,23 @@ export const packageChecks = Effect.fn("check.packageChecks")(function* (office:
     }
 
     notes.push(...own);
-    report(ok, `package ${entry.name}`, notes.join("; "));
+    yield* report(ok, `package ${entry.name}`, notes.join("; "));
   }
 
   // Entries that resolve to no package, such as a required built-in listed by name.
   for (const problem of problems) {
     for (const name of problem.packages) {
-      if (!reported.has(name)) report(false, `package ${name}`, problem.message);
+      if (!reported.has(name)) yield* report(false, `package ${name}`, problem.message);
     }
   }
 
   if (!claims) {
-    report("warn", "package claims", `not checked while a package doesn't load: the fragments in .office/mise/, machine destinations, the checkouts of packages' references and packages' own check functions; fix the packages above, then office check`);
+    yield* report("warn", "package claims", `not checked while a package doesn't load: the fragments in .office/mise/, machine destinations, the checkouts of packages' references and packages' own check functions; fix the packages above, then office check`);
 
     return;
   }
 
-  for (const error of yield* destinationProblems(office, claims.packages)) report(false, "machine destinations", error);
+  for (const error of yield* destinationProblems(office, claims.packages)) yield* report(false, "machine destinations", error);
 
   yield* packageCheckFunctions(office, report, claims);
 });
@@ -236,7 +230,7 @@ const packageCheckFunctions = Effect.fnUntraced(function* (office: Office, repor
     })));
 
     if (Result.isFailure(result)) {
-      report(false, name, `its check failed: ${messageOf(result.failure)}`);
+      yield* report(false, name, `its check failed: ${messageOf(result.failure)}`);
 
       continue;
     }
@@ -244,12 +238,12 @@ const packageCheckFunctions = Effect.fnUntraced(function* (office: Office, repor
     const listed = decode(ProblemList, result.success);
 
     if (Result.isFailure(listed)) {
-      report(false, name, "its check returned something other than a list of problems");
+      yield* report(false, name, "its check returned something other than a list of problems");
 
       continue;
     }
 
-    for (const { level, message } of listed.success) report(level === "warning" ? "warn" : false, name, message);
+    for (const { level, message } of listed.success) yield* report(level === "warning" ? "warn" : false, name, message);
   }
 });
 
@@ -263,7 +257,7 @@ export const panelChecks = Effect.fn("check.panelChecks")(function* (office: Off
   const where = yield* locate();
 
   if (where.kind === "unreachable") {
-    for (const panel of panels) report("warn", `panel ${panelId(panel.name)}`, `not checked: ${where.reason}`);
+    for (const panel of panels) yield* report("warn", `panel ${panelId(panel.name)}`, `not checked: ${where.reason}`);
 
     return;
   }
@@ -300,7 +294,7 @@ export const panelChecks = Effect.fn("check.panelChecks")(function* (office: Off
       notes.push(`not in plugins in ${config} (office sync adds ${machine.url(panel.name)})`);
     }
 
-    report(ok, `panel ${panelId(panel.name)}`, notes.join("; "));
+    yield* report(ok, `panel ${panelId(panel.name)}`, notes.join("; "));
   }
 
   for (const name of yield* installedPanelNames(machine)) {
@@ -311,6 +305,6 @@ export const panelChecks = Effect.fn("check.panelChecks")(function* (office: Off
 
     const note = yield* removalNote(machine, name);
 
-    report("warn", `panel ${panelId(name)}`, `this office installed it, but none of its packages has that panel now. ${note}`);
+    yield* report("warn", `panel ${panelId(name)}`, `this office installed it, but none of its packages has that panel now. ${note}`);
   }
 });

@@ -7,7 +7,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { OfficeError } from "../../office.ts";
-import { decode, openDecodeOptions } from "../../parse.ts";
+import { decode, openDecodeOptions, parseJson } from "../../parse.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { sha256Hex, transportFailure } from "./download.ts";
 
@@ -82,13 +82,9 @@ const readPage = Effect.fnUntraced(function* (path: string) {
 
   if (text === undefined) return undefined;
 
-  try {
-    const result = decode(CachedPage, JSON.parse(text), openDecodeOptions);
+  const result = Result.flatMap(parseJson(text), (document) => decode(CachedPage, document, openDecodeOptions));
 
-    return Result.isSuccess(result) ? result.success : undefined;
-  } catch {
-    return undefined;
-  }
+  return Result.getOrUndefined(result);
 });
 
 const releasePage = Effect.fnUntraced(function* (url: string, repo: string, cacheDir?: string) {

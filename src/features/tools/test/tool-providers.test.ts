@@ -6,7 +6,9 @@ import { toolsState } from "../applied.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { isOfficeTool } from "../../../../test/support/test-package.ts";
-import { active, apply, dir, fakeMise, office, provides, requires, script, seeded, select, sha, stagingOffice, write } from "./tool-staging.fixture.ts";
+import { active, apply, dir, fakeMise, office, provides, registry, requires, script, seeded, select, sha, stagingOffice, write } from "./tool-staging.fixture.ts";
+import { isolationOf } from "../../../../test/support/mise.ts";
+import { Effect } from "effect";
 import { atTime, run as runEffect } from "../../../../test/support/effect.ts";
 import { readOffice } from "../../../../test/support/office.ts";
 
@@ -25,7 +27,7 @@ test("each provider's task runs in its own package folder, whatever the caller's
   const unlisted = await apply(first);
 
   // Refused before anything stages.
-  expect(unlisted.lines).toEqual(["FAILED tool gadget 2.0.0 isn't among the releases its provider lists", "FAILED no tool was installed or switched"]);
+  expect(unlisted).toEqual({ lines: [], failures: ["tool gadget 2.0.0 isn't among the releases its provider lists", "no tool was installed or switched"] });
   expect(first.calls).toEqual([]);
   expect(await active()).toEqual(fixture);
 
@@ -37,19 +39,20 @@ test("each provider's task runs in its own package folder, whatever the caller's
   process.env.MISE_CONFIG_DIR = join(dir, "ambient");
 
   try {
-    expect((await apply(mise)).ok).toBe(true);
+    expect((await apply(mise)).failures).toEqual([]);
   } finally {
     if (ambient === undefined) delete process.env.MISE_CONFIG_DIR;
     else process.env.MISE_CONFIG_DIR = ambient;
   }
 
-  const tasks = mise.calls.filter(call => call.argv[2] === "run");
+  // The caller's mise config never reaches the run: isolation sets every mise folder (src/features/tools/test/mise-live.test.ts).
+  const tasks = mise.asked("runTask").map(call => ({ task: call.args[2], isolation: isolationOf(call) }));
 
-  expect(tasks.map(call => [call.argv.slice(2), call.cwd, call.env.MISE_CEILING_PATHS, call.env.MISE_TRUSTED_CONFIG_PATHS])).toEqual([
-    [["run", "stage"], realpathSync(join(office, "packages/alpha")), realpathSync(join(office, "packages")), realpathSync(join(office, "packages/alpha"))],
-    [["run", "stage"], realpathSync(join(office, "packages/beta")), realpathSync(join(office, "packages")), realpathSync(join(office, "packages/beta"))],
+  expect(tasks.map(({ task, isolation }) => [task, isolation.dir, isolation.ceiling, isolation.trusted])).toEqual([
+    ["stage", realpathSync(join(office, "packages/alpha")), realpathSync(join(office, "packages")), realpathSync(join(office, "packages/alpha"))],
+    ["stage", realpathSync(join(office, "packages/beta")), realpathSync(join(office, "packages")), realpathSync(join(office, "packages/beta"))],
   ]);
-  expect(tasks.every(call => call.env.MISE_CONFIG_DIR !== join(dir, "ambient") && call.env.OFFICE_STAGE_DIR !== undefined)).toBe(true);
+  expect(tasks.every(({ isolation }) => isolation.root !== join(dir, "ambient") && isolation.variables?.OFFICE_STAGE_DIR !== undefined)).toBe(true);
   expect(Object.keys(JSON.parse((await active()).record ?? "{}").tools).filter(tool => !isOfficeTool(tool))).toEqual(["gadget", "widget"]);
 });
 
@@ -66,10 +69,10 @@ test("a provided release installs only when its list states a trusted publicatio
     select("alpha, settings: {version: " + version + "}", "beta, minimum_release_age: 7d");
     const gathered = await runEffect(gatherPackages(await readOffice(office), { machine: true }));
 
-    return { result: await runEffect(atTime(now, applyTools(await readOffice(office), gathered.packages, { mise: ["sfw", "mise"], run: mise.run, env: process.env, upgrade }))), mise };
+    return { result: await runEffect(atTime(now, applyTools(await readOffice(office), gathered.packages, { mise: { argv: ["sfw", "mise"] }, registry, upgrade })).pipe(Effect.provide(mise.layer))), mise };
   };
 
-  expect((await run("1.0.0")).result.ok).toBe(true);
+  expect((await run("1.0.0")).result.failures).toEqual([]);
   const before = await active();
 
   for (const [version, refusal] of [
@@ -82,7 +85,7 @@ test("a provided release installs only when its list states a trusted publicatio
   ] as const) {
     const { result, mise } = await run(version);
 
-    expect(result).toEqual({ ok: false, lines: [`FAILED ${refusal}`, "FAILED no tool was installed or switched"] });
+    expect(result).toEqual({ lines: [], failures: [refusal, "no tool was installed or switched"] });
     expect(mise.calls).toEqual([]);
     expect(await active()).toEqual(before);
   }
@@ -103,7 +106,7 @@ test("provided tools get folders of their own, and staging never replaces or fol
   const blocked = fakeMise();
   const refused = await apply(blocked);
 
-  expect(refused.lines).toEqual([`FAILED tool a-b@1.0.0: ${occupied} is there already and isn't this release's staged output, so office doesn't replace it; move it aside`, "FAILED no tool was installed or switched"]);
+  expect(refused.failures).toEqual([`tool a-b@1.0.0: ${occupied} is there already and isn't this release's staged output, so office doesn't replace it; move it aside`, "no tool was installed or switched"]);
   expect(blocked.calls).toEqual([]);
   expect(readFileSync(join(occupied, "sentinel"), "utf8")).toBe("the owner's\n");
 
@@ -114,12 +117,12 @@ test("provided tools get folders of their own, and staging never replaces or fol
   mkdirSync(elsewhere);
   rmSync(join(tools, "provided/a-b"), { recursive: true });
   symlinkSync(elsewhere, join(tools, "provided/a-b"));
-  expect((await apply(fakeMise())).lines[0]).toBe(`FAILED tool a-b@1.0.0: ${join(tools, "provided/a-b")} is a link or not a folder, so office doesn't stage there; move it aside`);
+  expect((await apply(fakeMise())).failures[0]).toBe(`tool a-b@1.0.0: ${join(tools, "provided/a-b")} is a link or not a folder, so office doesn't stage there; move it aside`);
   expect(readdirSync(elsewhere)).toEqual([]);
 
   // Clear, both stage side by side: a/b and a-b never share a folder.
   rmSync(join(tools, "provided/a-b"));
-  expect((await apply(fakeMise())).ok).toBe(true);
+  expect((await apply(fakeMise())).failures).toEqual([]);
   expect(readFileSync(join(tools, "provided/a%2Fb/1.0.0/b"), "utf8")).toBe(script("a/b", "1.0.0"));
   expect(readFileSync(join(tools, "provided/a-b/1.0.0/a-b"), "utf8")).toBe(script("a-b", "1.0.0"));
 });
@@ -133,7 +136,7 @@ test("a provided stage whose output isn't what its release list states activates
   const result = await apply(fakeMise({ wrong: ["widget"] }));
   const altered = sha(`${script("widget", "1.0.0")}echo altered\n`);
 
-  expect(result).toEqual({ ok: false, lines: [`FAILED tool widget@1.0.0 didn't stage: executable widget is ${altered}, not the ${sha(script("widget", "1.0.0"))} its release list states`, "FAILED nothing was staged or switched"] });
+  expect(result).toEqual({ lines: [], failures: [`tool widget@1.0.0 didn't stage: executable widget is ${altered}, not the ${sha(script("widget", "1.0.0"))} its release list states`, "nothing was staged or switched"] });
   expect(await active()).toEqual(before);
   expect(existsSync(join(toolsState(await readOffice(office)), "provided/widget/1.0.0"))).toBe(false);
 });

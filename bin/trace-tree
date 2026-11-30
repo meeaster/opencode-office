@@ -1,0 +1,5 @@
+#!/usr/bin/env -S bun --no-install
+// Prints a trace OFFICE_TRACE recorded as a tree by process; see trace-tree.ts.
+import { main } from "./trace-tree.ts";
+
+process.exitCode = main(process.argv.slice(2));

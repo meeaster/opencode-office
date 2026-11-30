@@ -11,18 +11,16 @@
 // lists as `ready`. Turning it off removes it from the fragment
 // and the environment file; what it installed stays on the machine, as mise removes no packages.
 import { join, relative } from "node:path";
-import { Config, ConfigProvider, Effect, FileSystem, Option, type PlatformError, Result } from "effect";
+import { Effect, FileSystem, Option, type PlatformError, Result } from "effect";
 
 import { packageDeliveryDir } from "../../bound-paths.ts";
+import { systemPlatform, wslDistroNamed } from "../../lib/env.ts";
 import { type Office, OfficeError, type PackageEntry } from "../../office.ts";
 import type { ResolvedPackage } from "../../loader/sources/selection.ts";
 import type { SystemBlock } from "../../loader/sources/manifest-schema.ts";
 
 /** A package with its effective system recipe for this run (src/gather.ts). */
 export type WithSystem = ResolvedPackage & { readonly system: SystemBlock | undefined };
-
-/** Overrides the machine's platform, for tests and scratch offices; empty for a machine no block supports. */
-export const systemPlatformVariable = "OFFICE_SYSTEM_PLATFORM";
 
 /** What applies a system setup, as messages name it. */
 export const systemApplyCommand = "office setup";
@@ -41,19 +39,13 @@ const readText = (path: string) => FileSystem.FileSystem.pipe(Effect.flatMap(fs 
 
 const exists = (path: string) => FileSystem.FileSystem.pipe(Effect.flatMap(fs => fs.exists(path)), Effect.orElseSucceed(() => false));
 
-// Set but empty is a value here (an empty override is a platform no block names, as the test
-// preload sets it), which the default environment provider reads as unset.
-const variable = (name: string) => Effect.suspend(() => Effect.gen(function* () {
-  return yield* Config.option(Config.String(name));
-}).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ preserveEmptyStrings: true })), Effect.orDie));
-
 /**
  * This machine as a system recipe names platforms: `<ID>-<VERSION_ID>-<dpkg architecture>` from
  * /etc/os-release, with `-wsl` under WSL (its kernel names Microsoft), such as
  * `ubuntu-24.04-amd64-wsl`. Undefined where it can't tell.
  */
 export const machinePlatform = Effect.fn("mise.machinePlatform")(function* () {
-  const override = yield* variable(systemPlatformVariable);
+  const override = yield* systemPlatform;
 
   if (Option.isSome(override)) return override.value === "" ? undefined : override.value;
 
@@ -66,7 +58,7 @@ export const machinePlatform = Effect.fn("mise.machinePlatform")(function* () {
 
   if (id === undefined || version === undefined || arch === undefined) return undefined;
 
-  const wsl = /microsoft/i.test(yield* readText("/proc/sys/kernel/osrelease")) || Option.isSome(yield* variable("WSL_DISTRO_NAME"));
+  const wsl = /microsoft/i.test(yield* readText("/proc/sys/kernel/osrelease")) || (yield* wslDistroNamed);
 
   return `${id}-${version}-${arch}${wsl ? "-wsl" : ""}`;
 });

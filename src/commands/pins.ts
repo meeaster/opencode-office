@@ -4,7 +4,7 @@
 // sync. A package whose track can't be resolved, or whose copy can't be applied, keeps its pin.
 // It also moves the office.lock commit of each untracked package whose ref is a tag or branch to
 // where that ref points now, leaving office.yaml as it is.
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { Command } from "effect/cli";
 import type { ChildProcessSpawner } from "effect/process";
 import { type Office, OfficeError, withScalar } from "../office.ts";
@@ -143,7 +143,7 @@ export const updatePackages = Effect.fn("pins.updatePackages")(function* (loaded
 
     const result = yield* publishPackages({ ...office, packages }, true, {
       apply, names: current.map(pin => pin.name), commits,
-      yaml: text => current.reduce((yaml, pin) => pin.kind === "tracked" ? withScalar(yaml, ["packages", pin.index, "ref"], pin.commit) : yaml, text),
+      yaml: text => current.reduce<Result.Result<string, string>>((yaml, pin) => pin.kind === "tracked" ? Result.flatMap(yaml, edited => withScalar(edited, ["packages", pin.index, "ref"], pin.commit)) : yaml, Result.succeed(text)),
     });
 
     const moved = (pin: (typeof batch)[number]) => pin.kind === "locked"

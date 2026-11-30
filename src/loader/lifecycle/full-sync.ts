@@ -10,7 +10,7 @@ import { failure, type Change } from "../../lib/change.ts";
 import { resultDescriptor } from "../../command-stdout.ts";
 import { gatherPackages, problemLines } from "../../gather.ts";
 import { officeInfo } from "../../lifecycle-inputs.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { loadOffice, type Office, OfficeError } from "../../office.ts";
 import { installedSelection, selectionFile } from "../installed/paths.ts";
 import { selectionText } from "../installed/reader.ts";
 import { startReader, workerStatus } from "../worker.ts";
@@ -49,6 +49,14 @@ const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message.trim() : String(error);
 
+/** Whether `office`'s packages are the selection the installed set was published with. */
+const selectsInstalledSet = Effect.fnUntraced(function* (office: Office) {
+  const fs = yield* FileSystem.FileSystem;
+  const recorded = yield* fs.readFile(selectionFile(office.dir)).pipe(Effect.map(bytes => utf8.decode(bytes)), Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
+
+  return recorded !== undefined && recorded === selectionText(office);
+});
+
 /**
  * Gathers installed packages, asks each `fullSync` for its items and runs them, up to `slots` at
  * once in planned order, reporting through `emit`. Runs nothing when office.yaml's selection
@@ -56,11 +64,7 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message.tri
  * that can show more progress.
  */
 export const runFullSync = Effect.fn("fullSync.run")(function* (office: Office, verbose: boolean, emit: (event: Event) => Effect.Effect<void>) {
-  const fs = yield* FileSystem.FileSystem;
-  const recorded = selectionFile(office.dir);
-  const current = yield* fs.readFile(recorded).pipe(Effect.map(bytes => utf8.decode(bytes)), Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
-
-  if (current === undefined || current !== selectionText(office)) {
+  if (!(yield* selectsInstalledSet(office))) {
     return yield* emit({ type: "problem", text: "office.yaml's packages changed after this sync applied its package set, so no package's full-sync work ran; run office sync again" });
   }
 
@@ -142,10 +146,14 @@ function readEvent(text: string): Event | undefined {
  * one line per item that reported a summary and a FAILED line per failure: an item that failed, a
  * line from the reader that isn't an event, an item the reader started but never settled, and a
  * reader that didn't exit 0. Refuses to start the reader if another sync installed a set in
- * the meantime. `verbose` asks the items for full progress.
+ * the meantime, and starts none when no package of the `applied` set declares full-sync work.
+ * `verbose` asks the items for full progress.
  */
-export const fullSyncStep = Effect.fn("fullSync.step")(function* (office: Office, applied: string, stage: Stage, earlier: number, verbose = false) {
-  if ((yield* installedSelection(office.dir)) !== applied) return [failure("FAILED packages' full-sync work: another sync replaced this sync's package set before it ran; run office sync again")];
+export const fullSyncStep = Effect.fn("fullSync.step")(function* (office: Office, applied: { selection: string; fullSync: boolean }, stage: Stage, earlier: number, verbose = false) {
+  if ((yield* installedSelection(office.dir)) !== applied.selection) return [failure("FAILED packages' full-sync work: another sync replaced this sync's package set before it ran; run office sync again")];
+
+  // Unless office.yaml changed since, or no longer reads: the reader reports either.
+  if (!applied.fullSync && (yield* loadOffice(office.dir).pipe(Effect.flatMap(selectsInstalledSet), Effect.orElseSucceed(() => false)))) return [];
   const changes: Change[] = [];
   const parts = new Map<number, { owner: string; item: string; part: Part }>();
   let unreadable = 0;

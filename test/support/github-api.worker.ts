@@ -1,5 +1,6 @@
 // The end-to-end fixture's GitHub API, in a thread of its own: tests wait on a spawned office with
-// Bun.spawnSync, which blocks their own thread. It answers the paths it is given, and 404 elsewhere.
+// Bun.spawnSync, which blocks their own thread. It answers the paths it is given, and 404 elsewhere:
+// a string as the file's bytes (a release download), anything else as JSON.
 declare const self: Worker;
 
 self.onmessage = (event: MessageEvent<Record<string, unknown>>) => {
@@ -10,7 +11,10 @@ self.onmessage = (event: MessageEvent<Record<string, unknown>>) => {
     fetch: request => {
       const path = new URL(request.url).pathname;
 
-      return path in answers ? Response.json(answers[path]) : new Response("Not Found", { status: 404 });
+      if (!(path in answers)) return new Response("Not Found", { status: 404 });
+      const answer = answers[path];
+
+      return typeof answer === "string" ? new Response(answer) : Response.json(answer);
     },
   });
 

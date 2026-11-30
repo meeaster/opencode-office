@@ -3,7 +3,7 @@
 import { join } from "node:path";
 import { Effect, Result, Schema } from "effect";
 import { OfficeError, type Office } from "../../office.ts";
-import { decode } from "../../parse.ts";
+import { decode, parseJson } from "../../parse.ts";
 import { keysAre, Name } from "../../schema.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { AssetPaths } from "./assets.ts";
@@ -41,15 +41,7 @@ export const readDeclarations = Effect.fn("opencode.readDeclarations")(function*
 
   if (!present) return new Map<string, Declaration>();
   const text = yield* readText(path).pipe(Effect.orElseSucceed(() => undefined));
-  let parsed: unknown;
-
-  try {
-    parsed = text === undefined ? undefined : JSON.parse(text);
-  } catch {
-    parsed = undefined;
-  }
-
-  const read = decode(Declarations, parsed);
+  const read = decode(Declarations, text === undefined ? undefined : Result.getOrUndefined(parseJson(text)));
 
   if (Result.isFailure(read)) return yield* new OfficeError({ message: "invalid recorded OpenCode registration; run office sync --packages" });
 

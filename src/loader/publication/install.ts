@@ -116,40 +116,43 @@ export const installPackages = Effect.fn("publication.installPackages")(function
       if (!names.has(name) && (yield* readRecord(join(installed, name)))) names.add(name);
     }
 
-    for (const name of names) {
-      const destination = join(installed, name);
+    // Once the first copy moves, the set is half replaced until the last move: a signal waits for it.
+    yield* Effect.uninterruptible(Effect.gen(function* () {
+      for (const name of names) {
+        const destination = join(installed, name);
 
-      if (old.has(name)) yield* fs.rename(destination, join(retired, "packages", name));
+        if (old.has(name)) yield* fs.rename(destination, join(retired, "packages", name));
 
-      if (incoming.has(name)) yield* fs.rename(join(staged, name), destination);
-    }
-
-    // Hooks keep their admitted module paths during application, including any lazy imports.
-    for (const name of incoming) yield* fs.symlink(relative(staged, join(installed, name)), join(staged, name));
-
-    for (const [source, target, type] of layout) {
-      const destination = join(root, target);
-
-      if (type === "folder" && (yield* checkPath(destination, type))) {
-        const aside = join(retired, "layout", target);
-
-        yield* fs.makeDirectory(dirname(aside), { recursive: true });
-        yield* fs.rename(destination, aside);
+        if (incoming.has(name)) yield* fs.rename(join(staged, name), destination);
       }
 
-      yield* fs.rename(join(folder, source), destination);
-    }
+      // Hooks keep their admitted module paths during application, including any lazy imports.
+      for (const name of incoming) yield* fs.symlink(relative(staged, join(installed, name)), join(staged, name));
 
-    if (updated !== original) {
-      const mode = (yield* checkPath(yaml, "file"))?.mode;
+      for (const [source, target, type] of layout) {
+        const destination = join(root, target);
 
-      yield* atomicWrite(yaml, updated, mode);
-    }
+        if (type === "folder" && (yield* checkPath(destination, type))) {
+          const aside = join(retired, "layout", target);
 
-    if (pinsChanged || editTools) yield* editLock(dir, sections => {
-      sections.packages = packages;
+          yield* fs.makeDirectory(dirname(aside), { recursive: true });
+          yield* fs.rename(destination, aside);
+        }
 
-      if (editTools) sections.tools = editTools(sections.tools);
-    }, { leased: true });
+        yield* fs.rename(join(folder, source), destination);
+      }
+
+      if (updated !== original) {
+        const mode = (yield* checkPath(yaml, "file"))?.mode;
+
+        yield* atomicWrite(yaml, updated, mode);
+      }
+
+      if (pinsChanged || editTools) yield* editLock(dir, sections => {
+        sections.packages = packages;
+
+        if (editTools) sections.tools = editTools(sections.tools);
+      }, { leased: true });
+    }));
   }));
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

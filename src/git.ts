@@ -11,6 +11,7 @@ import { ChildProcess, type ChildProcessSpawner } from "effect/process";
 
 import type { ReferenceGit } from "../packages/references/tasks/refresh.ts";
 import { type RenameError, renameNoReplace } from "./lib/no-replace.ts";
+import { runAttributes, signalDeath } from "./lib/trace.ts";
 import { OfficeError } from "./office.ts";
 import { streamChecked } from "./report/index.ts";
 import { decode } from "./parse.ts";
@@ -44,6 +45,8 @@ const end = (signal: NodeJS.Signals) => {
   }
 
   stopListening();
+  // Death by a signal fires no exit event and leaves no time for an Effect, so only spans written synchronously can be saved.
+  signalDeath.endSpans();
   process.kill(process.pid, signal);
 };
 
@@ -133,7 +136,7 @@ type GitProcess = {
  * description that even a SIGKILL of this process can't drop. ChildProcess hands a child none of
  * the parent's descriptors, so this one is Node's spawn, stopped with its scope as the others are.
  */
-const startHolding = (args: readonly string[], cwd: string | undefined, env: Record<string, string> | undefined, fd: number) => watched(Effect.acquireRelease(
+const startHolding = (args: readonly string[], cwd: string | undefined, env: Record<string, string> | undefined, fd: number) => Effect.makeSpanScoped("process.run", { attributes: runAttributes("git", args), kind: "client" }).pipe(Effect.andThen(watched(Effect.acquireRelease(
   Effect.callback<Spawned, OfficeError>(resume => {
     const child = spawn("git", args, { cwd, env: { ...process.env, ...promptless, ...env }, detached: true, stdio: ["ignore", "pipe", "pipe", fd] });
 
@@ -153,7 +156,7 @@ const startHolding = (args: readonly string[], cwd: string | undefined, env: Rec
 
     return { stdout: output(child.stdout), stderr: output(child.stderr), exitCode: closed };
   }),
-);
+)));
 
 /** How git is started: in `cwd`, with `env` over this process's, and holding `fd` when given. */
 type GitStart = { cwd?: string; env?: Record<string, string>; fd?: number };

@@ -11,9 +11,10 @@ import { hostPlatform, readApplied, wantedPins } from "./runtime-pins.ts";
 import { fileState, type MachineLine, occupied, type WantedFile, type WantedFiles } from "../machine/owned-files.ts";
 import { machineFolders, type MachineFolders } from "../machine/paths.ts";
 import { claim, consentCommand, holdingRecord, type MachineFile, replaceReceipt } from "../machine/record.ts";
-import { miseExecutable } from "./mise-bootstrap.ts";
+import { Mise, type Program } from "./mise/mise.ts";
 import { platformAsset } from "./releases.ts";
-import { behindSfwVariable, hostLayout, hostWrappers, wrapperFiles } from "./sfw.ts";
+import { hostLayout, hostWrappers, wrapperFiles } from "./sfw.ts";
+import { behindSfw, behindSfwVariable, path as pathVariable } from "../../lib/env.ts";
 import { downloadFile } from "./download.ts";
 import { runCommand } from "./process.ts";
 
@@ -40,7 +41,7 @@ export const wantedFirewall = Effect.fn("firewall.wantedFirewall")(function* (of
   if (!office.socketFirewall) return { wanted, problems } satisfies WantedFiles;
 
   const folders = yield* machineFolders;
-  const mise = yield* miseExecutable();
+  const mise = yield* (yield* Mise).executable;
   const files = wrapperFiles(hostLayout(folders, mise ?? ""));
   const digest = sfwDigest(yield* appliedSfw(office));
 
@@ -56,11 +57,9 @@ export const wantedFirewall = Effect.fn("firewall.wantedFirewall")(function* (of
   return { wanted, problems } satisfies WantedFiles;
 });
 
-type InstallCommand = { command: string; prefix: string[]; env: NodeJS.ProcessEnv };
-
 /** How to run a mise install: behind the office's Socket Firewall when office installed it, else mise itself. */
-export const miseInstallCommand = Effect.fn("firewall.miseInstallCommand")(function* (office: Office, mise: string, env: NodeJS.ProcessEnv = process.env) {
-  const direct: InstallCommand = { command: mise, prefix: [], env };
+export const miseInstallCommand = Effect.fn("firewall.miseInstallCommand")(function* (office: Office, mise: string) {
+  const direct: Program = { argv: [mise] };
 
   if (!office.socketFirewall) return direct;
   const current = yield* claim(office);
@@ -72,12 +71,11 @@ export const miseInstallCommand = Effect.fn("firewall.miseInstallCommand")(funct
   if (state === "missing") return direct;
 
   if (state !== "present") return yield* new OfficeError({ message: `Socket Firewall at ${sfw} changed since office installed it; restore it before running mise installs` });
-  const path = env.PATH?.split(":").filter(dir => dir !== hostWrappers(folders)).join(":");
-  const screened = { ...env, PATH: path, [behindSfwVariable]: "1" };
+  const path = yield* pathVariable;
+  const behind = { [behindSfwVariable]: "1" };
+  const screened = path === "" ? behind : { ...behind, PATH: path.split(":").filter(dir => dir !== hostWrappers(folders)).join(":") };
 
-  const screenedCommand: InstallCommand = env[behindSfwVariable] === "1" ? { command: mise, prefix: [], env: screened } : { command: sfw, prefix: [mise], env: screened };
-
-  return screenedCommand;
+  return { argv: (yield* behindSfw) ? [mise] : [sfw, mise], env: screened } satisfies Program;
 });
 
 /** Whether a wanted file is sfw, which `office up` installs rather than sync. */

@@ -155,12 +155,12 @@ export type ExecutorAccess = {
   /**
    * An authenticated request to the office's Executor: `path` starts with `/`, such as
    * `/api/context`, and never names another address; a redirect is refused, not followed. Succeeds
-   * with the parsed JSON response, or null for an empty one. Fails with an `ExecutorRequestError`
+   * with the parsed JSON response, or null for an empty one, for the package to decode. Fails with an `ExecutorRequestError`
    * naming the method and path, whose `status` holds Executor's error status when it answered with
    * one; without one, Executor wasn't reached or didn't answer within `options.timeout`
    * milliseconds (default five minutes).
    */
-  request<Result = unknown>(method: string, path: string, body?: JsonValue, options?: { timeout?: number }): Effect.Effect<Result, ExecutorRequestError>;
+  request(method: string, path: string, body?: JsonValue, options?: { timeout?: number }): Effect.Effect<JsonValue, ExecutorRequestError>;
   /** Where the office's OpenCode server is as Executor reaches it, for an app's generated modules. */
   readonly opencode: {
     /** Its origin from Executor's side, such as `http://host.docker.internal:4096`. */

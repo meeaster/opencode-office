@@ -9,12 +9,12 @@ import { activate, projectionPath, toolsState } from "../applied.ts";
 import { firewalledMise, reconcileTools } from "../host.ts";
 import { officeMise } from "../registry.ts";
 import { bump } from "../../../commands/bump.ts";
-import { isolatedEnvironment } from "../selection.ts";
+import { isolatedEnvironment } from "../mise/live.ts";
 import { git } from "../../../../test/support/git.ts";
 import { hostEnvironment } from "../../machine/host-env.ts";
 import { hostLayout } from "../sfw.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
-import { hostToolsRoot } from "../mise-bootstrap.ts";
+import { hostToolsRoot } from "../tools-root.ts";
 import { officeTool } from "../host-tools.ts";
 import { globalConfD, linkName } from "../../mise-integration/machine-files.ts";
 import { grantConsent } from "../../machine/record.ts";
@@ -220,7 +220,7 @@ test("with Socket Firewall turned off in office.yaml, sync leaves a new tool uns
   const gathered = await runEffect(gatherPackages(await readOffice(office), { machine: true }));
   const up = await runEffect(reconcileTools(await readOffice(office), gathered, { upgrade: false }));
 
-  expect(up).toEqual({ ok: false, lines: [`FAILED ${off}; no shared tool was selected, installed or switched`] });
+  expect(up).toEqual({ lines: [], failures: [`${off}; no shared tool was selected, installed or switched`] });
   expect(work()).toEqual([]);
 });
 
@@ -443,13 +443,12 @@ test("one mise, by its real absolute path, runs every step of an operation, with
 
   try {
     expect(hostFolders().miseShims).toBe(shims);
-    const firewalled = await runEffect(firewalledMise(await readOffice(office)));
-    const tools = firewalled.ok ? firewalled.tools : undefined;
+    const tools = await runEffect(firewalledMise(await readOffice(office)));
 
-    expect(tools?.mise).toEqual({ path: join(fake, "mise"), version: defaultPins.mise.version });
-    expect(tools?.inputs.mise).toEqual([hostLayout(hostFolders(), join(fake, "mise")).sfw, join(fake, "mise")]);
-    expect(tools?.runtimes).toEqual([runtimes]);
-    const env = isolatedEnvironment(process.env, hostFolders().miseShims, join(dir, "root"), join(dir, "root/plan"), tools?.runtimes);
+    expect(tools.mise).toEqual({ path: join(fake, "mise"), version: defaultPins.mise.version });
+    expect(tools.inputs.mise).toEqual({ argv: [hostLayout(hostFolders(), join(fake, "mise")).sfw, join(fake, "mise")] });
+    expect(tools.runtimes).toEqual([runtimes]);
+    const env = isolatedEnvironment(process.env, hostFolders().miseShims, { root: join(dir, "root"), dir: join(dir, "root/plan"), trusted: join(dir, "root/plan"), runtimes: tools.runtimes });
 
     expect(env.PATH.split(":")[0]).toBe(runtimes);
     expect(env.PATH.split(":")).not.toContain(shims);
@@ -457,16 +456,4 @@ test("one mise, by its real absolute path, runs every step of an operation, with
     process.env.PATH = path;
     process.env.XDG_DATA_HOME = previous;
   }
-});
-
-test("an isolated mise run gets none of the caller's mise variables, an activated shell's among them", () => {
-  const env: Record<string, string> = isolatedEnvironment(
-    { PATH: "/shims:/usr/bin", HOME: "/home/someone", MISE_ENV: "work", __MISE_DIFF: "diff", __MISE_SESSION: "session", __MISE_ORIG_PATH: "/shims:/usr/bin" },
-    "/shims", "/root", "/root/plan", ["/runtimes"],
-  );
-
-  expect(Object.keys(env).filter(key => key.startsWith("__MISE_"))).toEqual([]);
-  expect(env.MISE_ENV).toBeUndefined();
-  expect(env.HOME).toBe("/home/someone");
-  expect(env.PATH).toBe("/runtimes:/usr/bin");
 });

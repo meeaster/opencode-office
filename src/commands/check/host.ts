@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { machineFolders } from "../../features/machine/paths.ts";
 import { sourceLine, sourcedBy } from "../../features/machine/host-env.ts";
-import { officeCommands, officeTool, officeToolNamed, type OfficeTool, required } from "../../features/tools/host-tools.ts";
+import { type OfficeCommand, officeCommands, officeTool, officeToolNamed, type OfficeTool, required } from "../../features/tools/host-tools.ts";
 import { claim } from "../../features/machine/record.ts";
 import { hostWrappers, wrappedCommands } from "../../features/tools/sfw.ts";
 import { machineFile } from "../../features/mise-integration/delivery.ts";
@@ -20,19 +20,27 @@ const readIfAny = (path: string) => Effect.gen(function* () {
   return (yield* fs.exists(path)) ? yield* fs.readFileString(path) : undefined;
 }).pipe(Effect.orElseSucceed(() => undefined));
 
+/** Where each office command is found, each asked once however many checks ask it; a lookup's failure is its result. */
+export const officeToolLookup = Effect.fn("check.officeToolLookup")(function* (office: Office) {
+  const lookups = new Map(yield* Effect.forEach(officeCommands, command => Effect.map(Effect.cached(Effect.result(officeTool(office, command))), cached => [command, cached] as const)));
+
+  return (command: OfficeCommand) => lookups.get(command) ?? Effect.result(officeTool(office, command));
+});
+
+export type OfficeToolLookup = Effect.Success<ReturnType<typeof officeToolLookup>>;
+
 /**
  * The tools the office CLI runs, the office package's: whether this host has the shared tools
  * office up applied, and which of them the office's own mise files pin too.
  */
-export const officeToolChecks = Effect.fn("check.officeToolChecks")(function* (office: Office, report: Report) {
+export const officeToolChecks = Effect.fn("check.officeToolChecks")(function* (office: Office, report: Report, lookup: OfficeToolLookup) {
   const install = "office up installs it (office setup --install-deps, until then)";
   const found: string[] = [];
+  const reads = yield* Effect.forEach(officeCommands, command => Effect.map(lookup(command), read => ({ command, read })), { concurrency: officeCommands.length });
 
-  for (const command of officeCommands) {
-    const read = yield* Effect.result(officeTool(office, command));
-
+  for (const { command, read } of reads) {
     if (Result.isFailure(read)) {
-      report(false, `office tool ${command}`, read.failure.message);
+      yield* report(false, `office tool ${command}`, read.failure.message);
 
       continue;
     }
@@ -48,10 +56,10 @@ export const officeToolChecks = Effect.fn("check.officeToolChecks")(function* (o
     const pin = `office up hasn't applied the office package's ${command} on this machine`;
     const detail = tool === undefined ? `${pin}, and there is no other copy; ${install}` : `${pin}, so office runs ${command} ${tool.version} from ${tool.path}; ${install}`;
 
-    report(tool === undefined && required.includes(command) ? false : "warn", `office tool ${command}`, detail);
+    yield* report(tool === undefined && required.includes(command) ? false : "warn", `office tool ${command}`, detail);
   }
 
-  if (found.length > 0) report(true, "office tools", `${found.join(", ")}: the versions office up applied`);
+  if (found.length > 0) yield* report(true, "office tools", `${found.join(", ")}: the versions office up applied`);
 
   const fs = yield* FileSystem.FileSystem;
   const files = ["mise.toml", machineFile];
@@ -66,7 +74,7 @@ export const officeToolChecks = Effect.fn("check.officeToolChecks")(function* (o
   }
 
   if (duplicates.length > 0) {
-    report("warn", "office tools", `${duplicates.join("; ")}, which the office package now requires as shared tools: machine.toml's exact pin holds office bump's selection, and mise.toml's applies only in the office folder, where agents can run another version than the office CLI does; you can remove these pins unless one holds a tool back on purpose`);
+    yield* report("warn", "office tools", `${duplicates.join("; ")}, which the office package now requires as shared tools: machine.toml's exact pin holds office bump's selection, and mise.toml's applies only in the office folder, where agents can run another version than the office CLI does; you can remove these pins unless one holds a tool back on purpose`);
   }
 });
 
@@ -115,13 +123,13 @@ export const firewallChecks = Effect.fn("check.firewallChecks")(function* (offic
   const ages = hours(age) === 0 ? "package managers and mise take releases as soon as they're published (minimum_release_age: 0)" : `package managers and mise take only releases at least ${age} old`;
 
   if (!office.socketFirewall) {
-    report("warn", "Socket Firewall", `off (enabled: false for sfw under tools in office.yaml): package downloads aren't checked; ${ages}`);
+    yield* report("warn", "Socket Firewall", `off (enabled: false for sfw under tools in office.yaml): package downloads aren't checked; ${ages}`);
 
     return;
   }
 
   if ((yield* claim(office)).kind !== "ours") {
-    report("warn", "Socket Firewall", "on in office.yaml, but nothing is installed on this machine until the office may manage it (see the machine line), so package downloads here aren't checked");
+    yield* report("warn", "Socket Firewall", "on in office.yaml, but nothing is installed on this machine until the office may manage it (see the machine line), so package downloads here aren't checked");
 
     return;
   }
@@ -130,7 +138,7 @@ export const firewallChecks = Effect.fn("check.firewallChecks")(function* (offic
   const wrappers = hostWrappers(folders);
   const envFile = folders.envFile;
 
-  report(true, "Socket Firewall", `on: ${wrappedCommands.join(", ")} and mise installs go through sfw, from ${wrappers} first on PATH in ${envFile} (each file is on its machine line below); ${ages}`);
+  yield* report(true, "Socket Firewall", `on: ${wrappedCommands.join(", ")} and mise installs go through sfw, from ${wrappers} first on PATH in ${envFile} (each file is on its machine line below); ${ages}`);
 });
 
 /**
@@ -140,9 +148,9 @@ export const firewallChecks = Effect.fn("check.firewallChecks")(function* (offic
 export const shellCheck = Effect.fn("check.shellCheck")(function* (report: Report) {
   const where = yield* sourcedBy();
 
-  if (where !== undefined) return report(true, "shell environment", `sourced from ${where}`);
+  if (where !== undefined) return yield* report(true, "shell environment", `sourced from ${where}`);
   const envFile = (yield* machineFolders).envFile;
   const line = yield* sourceLine();
 
-  report("warn", "shell environment", `no shell startup file sources ${envFile} that office can see, so your terminal's package managers bypass Socket Firewall; add after mise activate in ~/.zshrc: ${line}`);
+  yield* report("warn", "shell environment", `no shell startup file sources ${envFile} that office can see, so your terminal's package managers bypass Socket Firewall; add after mise activate in ~/.zshrc: ${line}`);
 });

@@ -31,7 +31,7 @@ export function typecheckCache(dir: string, version = "1.0.0"): void {
 
 /** The office's request client as a package gets it: an Effect failing with `ExecutorRequestError`, its `status` kept, on the CLI's HTTP client. */
 export function effectRequest(call: Call): ExecutorAccess["request"] {
-  return <Result>(...[method, path, body, options]: Parameters<Call>) => call<Result>(method, path, body, options).pipe(Effect.provide(httpClient));
+  return (...[method, path, body, options]: Parameters<Call>) => call(method, path, body, options).pipe(Effect.provide(httpClient));
 }
 
 export function fakeExecutor() {

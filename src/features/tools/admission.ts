@@ -113,22 +113,24 @@ export const admitTools = Effect.fn("admission.admitTools")(function* (office: O
   const provided: Provided[] = byName(packages).flatMap(item => item.claims.provided.map(provision => ({ name: provision.name, package: item.entry.name, version: item.settings[provision.versionSetting], setting: provision.versionSetting, bin: provision.bin })));
   const providedNames = new Set(provided.map(provider => provider.name));
   const demands = new Map<string, Demand>();
-  let known: ToolRegistry | OfficeError | undefined;
+  let known: Result.Result<ToolRegistry, OfficeError> | undefined;
 
+  /** A required tool's canonical name, undefined when mise's registry doesn't name it, or the registry's failure. */
   const lookup = (name: string) => Effect.gen(function* () {
-    if (providedNames.has(name) || name.includes(":")) return name;
+    if (providedNames.has(name) || name.includes(":")) return Result.succeed<string | undefined>(name);
 
-    known ??= yield* registry.pipe(Effect.catch(error => Effect.succeed(error)));
+    known ??= yield* Effect.result(registry);
 
-    return known instanceof OfficeError ? known : canonicalTool(known, name);
+    return Result.map(known, read => canonicalTool(read, name));
   });
 
   for (const item of byName(packages)) {
     for (const requirement of item.claims.required) {
-      const tool = yield* lookup(requirement.name);
+      const looked = yield* lookup(requirement.name);
+      const tool = Result.getOrUndefined(looked);
 
-      if (tool === undefined || tool instanceof OfficeError) {
-        problems.push({ packages: [item.entry.name], named: true, message: `package ${item.entry.name} requires tool ${requirement.name}, ${tool === undefined ? "which mise's registry doesn't name; require it by its backend-qualified name, such as npm:<package>" : `but mise's registry can't be read: ${tool.message}`}` });
+      if (tool === undefined) {
+        problems.push({ packages: [item.entry.name], named: true, message: `package ${item.entry.name} requires tool ${requirement.name}, ${Result.isFailure(looked) ? `but mise's registry can't be read: ${looked.failure.message}` : "which mise's registry doesn't name; require it by its backend-qualified name, such as npm:<package>"}` });
 
         continue;
       }
@@ -177,16 +179,16 @@ export const admitTools = Effect.fn("admission.admitTools")(function* (office: O
   }))) : undefined;
 
   for (const [key, value] of Object.entries(owner?.tools ?? {})) {
-    const tool = yield* lookup(key);
+    const looked = yield* lookup(key);
 
     // Unknown, a hold of a required tool would be lost: it stops admission instead.
-    if (tool instanceof OfficeError) {
-      problems.push({ packages: managed.flatMap(demand => demand.consumers.map(consumer => consumer.package)), named: true, message: `mise's registry can't be read, so whether ${machineFile}'s ${key} is a tool the packages require is unknown: ${tool.message}` });
+    if (Result.isFailure(looked)) {
+      problems.push({ packages: managed.flatMap(demand => demand.consumers.map(consumer => consumer.package)), named: true, message: `mise's registry can't be read, so whether ${machineFile}'s ${key} is a tool the packages require is unknown: ${looked.failure.message}` });
 
       continue;
     }
 
-    const demand = tool === undefined ? undefined : demands.get(tool);
+    const demand = looked.success === undefined ? undefined : demands.get(looked.success);
 
     if (demand === undefined || providedNames.has(demand.name)) continue;
 

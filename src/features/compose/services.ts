@@ -121,20 +121,20 @@ export function composeProblems(namespace: string, text: string): string[] {
 
 const isScalarSetting = Schema.is(ScalarSetting);
 
-/** A package's settings as an env file for its compose file, each value single-quoted so Compose takes it literally. */
-export function settingsEnv(installed: ComposeSource): string {
-  return Object.entries(installed.settings)
-    .map(([key, value]) => {
-      if (!isScalarSetting(value)) return "";
+/** A package's settings as an env file for its compose file, each value single-quoted so Compose takes it literally; or why one can't be. */
+export function settingsEnv(installed: ComposeSource): Result.Result<string, string> {
+  const lines = Object.entries(installed.settings).map(([key, value]): Result.Result<string, string> => {
+    if (!isScalarSetting(value)) return Result.succeed("");
 
-      const text = String(value);
+    const text = String(value);
 
-      // A single-quoted value can't hold a quote or a line break.
-      if (/['\n]/.test(text)) throw new OfficeError({ message: `package ${installed.name}: setting ${key} holds a quote or a line break, which can't reach its compose file` });
+    // A single-quoted value can't hold a quote or a line break.
+    if (/['\n]/.test(text)) return Result.fail(`package ${installed.name}: setting ${key} holds a quote or a line break, which can't reach its compose file`);
 
-      return `${settingVariable(installed.namespace, key)}='${text}'\n`;
-    })
-    .join("");
+    return Result.succeed(`${settingVariable(installed.namespace, key)}='${text}'\n`);
+  });
+
+  return Result.map(Result.all(lines), (texts) => texts.join(""));
 }
 
 /** A change to the compose file a package runs: `from` the applied copy, `to` the package's current file; undefined is none. */
@@ -299,7 +299,7 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
     const dir = appliedDir(office, item.name);
     const settings = join(dir, "settings.env");
 
-    yield* fs.writeFileString(settings, yield* Effect.try({ try: () => settingsEnv(item), catch: (error) => error instanceof OfficeError ? error : new OfficeError({ message: String(error) }) }));
+    yield* fs.writeFileString(settings, yield* Effect.fromResult(settingsEnv(item)).pipe(Effect.mapError((message) => new OfficeError({ message }))));
 
     // The label describes what the applied copy runs, so a copy waiting for --upgrade keeps its own.
     if (!plan.pending.includes(item.name)) {

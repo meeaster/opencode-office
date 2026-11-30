@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
+import { Result } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
-import { machinePlatform, systemApplies, systemPlatformVariable } from "../system.ts";
+import { systemPlatformVariable } from "../../../lib/env.ts";
+import { machinePlatform, systemApplies } from "../system.ts";
 import { run as runEffect } from "../../../../test/support/effect.ts";
 import { installedPackages } from "../../../loader/definitions/inventory.ts";
 import { requiredPackages } from "../../../loader/sources/selection.ts";
@@ -76,11 +78,11 @@ test("a recipe applies only when office.yaml explicitly enables its setting", as
   const rows = [{ id: mise.recipes.id, value: recipe() }];
   const { loaded: unset, item: first } = await read();
 
-  expect(await runEffect(systemApplies(unset, { ...first, ...project(first, rows) }))).toBe(false);
+  expect(await runEffect(systemApplies(unset, { ...first, ...Result.getOrThrow(project(first, rows)) }))).toBe(false);
 
   mode(on);
   const { loaded, item } = await read();
-  const projected = { ...item, ...project(item, rows) };
+  const projected = { ...item, ...Result.getOrThrow(project(item, rows)) };
   expect(await runEffect(systemApplies(loaded, projected))).toBe(true);
   projected.entry = { ...projected.entry, settings: { system: "true" } };
   expect(await runEffect(systemApplies(loaded, projected))).toBe(false);

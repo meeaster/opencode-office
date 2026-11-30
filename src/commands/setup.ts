@@ -25,7 +25,7 @@ import { configureStartup, interactiveShell } from "../features/machine/shell-st
 import { offerRestart, systemStep, verifySystems } from "../features/mise-integration/system-setup.ts";
 import { check } from "./check/run.ts";
 import { startExecutor, up } from "./compose.ts";
-import { executorPort } from "../lib/ports.ts";
+import { executorPort } from "../lib/env.ts";
 import { bootstrapExecutor } from "./executor.ts";
 import { summarize, sync } from "./sync.ts";
 import { runReader } from "../loader/installed/reader.ts";

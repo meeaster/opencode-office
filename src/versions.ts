@@ -1,7 +1,7 @@
 // Starting pins and the whole-file editor for office.lock.
 import { join } from "node:path";
 
-import { Effect, FileSystem, Result } from "effect";
+import { Effect, FileSystem, Result, Schema } from "effect";
 import { parse, stringify } from "yaml";
 
 import { checkoutLease, publicationLease } from "./checkout-lease.ts";
@@ -101,17 +101,19 @@ export const readLockText = Effect.fn("versions.readLockText")(function* (dir: s
   return bytes === null ? null : utf8.decode(bytes);
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
+const isMapping = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
+
 /** office.lock's text (null: no office.lock) read into its sections, parsing the YAML once. */
 export function lockSections(text: string | null): ReadSections {
   const document: unknown = text === null ? {} : parse(text) ?? {};
   const fail = (key: keyof Sections, errors: string[]) => ({ ok: false as const, error: invalidLock(fixes[key], errors) });
 
-  if (typeof document !== "object" || document === null || Array.isArray(document)) {
+  if (!isMapping(document)) {
     return { runtime: fail("runtime", ["the file: must be a mapping"]), packages: fail("packages", ["the file: must be a mapping"]), tools: fail("tools", ["the file: must be a mapping"]) };
   }
 
-  // SAFETY: checked above to be a mapping; each section is validated below.
-  const { packages, tools, ...pins } = document as Record<string, unknown>;
+  // Each section is validated below.
+  const { packages, tools, ...pins } = document;
   const unknownKeys = Object.keys(document).filter(key => !knownKeys.has(key));
 
   if (unknownKeys.length) {

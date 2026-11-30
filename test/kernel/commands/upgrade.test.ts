@@ -12,6 +12,9 @@ import { ageFor, setVersions } from "../../../src/commands/upgrade.ts";
 import { toolPath } from "../../../src/tool.ts";
 import { readOffice } from "../../support/office.ts";
 
+/** `setVersions`' text, for an edit it can make. */
+const edited = (...args: Parameters<typeof setVersions>) => Result.getOrThrow(setVersions(...args));
+
 /** The runtimes' versions an office.yaml asks for, read back through the schema (with a server, which these texts leave out). */
 function versionsOf(text: string) {
   const result = decode(OfficeConfig, { opencode: { mode: "host", url: "http://127.0.0.1:49374" }, ...parse(text) });
@@ -36,7 +39,7 @@ tools:
 references: []
 `;
 
-  const result = setVersions(text, [
+  const result = edited(text, [
     { tool: "opencode", to: "2.3.5" },
     { tool: "executor", to: "2.0.0-beta.52" },
     { tool: "mise", to: "2026.11.10" },
@@ -60,18 +63,18 @@ references: []
 
   const block = "name: t\ntools:\n  mise: 2026.11.9\n  opencode:\n    minimum_release_age: 1d\nreferences: []\n";
 
-  expect(setVersions(block, [{ tool: "mise", to: "2026.11.10" }, { tool: "opencode", to: "2.3.5" }])).toBe("name: t\ntools:\n  mise: 2026.11.10\n  opencode:\n    version: 2.3.5\n    minimum_release_age: 1d\nreferences: []\n");
+  expect(edited(block, [{ tool: "mise", to: "2026.11.10" }, { tool: "opencode", to: "2.3.5" }])).toBe("name: t\ntools:\n  mise: 2026.11.10\n  opencode:\n    version: 2.3.5\n    minimum_release_age: 1d\nreferences: []\n");
 });
 
 test("a runtime tools doesn't list is added after its last entry, in the short form", () => {
   const text = "name: t\ntools:\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n# Next.\nreferences: []\n";
 
-  expect(setVersions(text, [{ tool: "opencode", to: "2.3.5" }])).toBe("name: t\ntools:\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n  opencode: 2.3.5\n# Next.\nreferences: []\n");
-  expect(setVersions("name: t\ntools:\n    opencode: 2.3.2", [{ tool: "sfw", to: "1.17.0" }])).toBe("name: t\ntools:\n    opencode: 2.3.2\n    sfw: 1.17.0\n");
+  expect(edited(text, [{ tool: "opencode", to: "2.3.5" }])).toBe("name: t\ntools:\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n  opencode: 2.3.5\n# Next.\nreferences: []\n");
+  expect(edited("name: t\ntools:\n    opencode: 2.3.2", [{ tool: "sfw", to: "1.17.0" }])).toBe("name: t\ntools:\n    opencode: 2.3.2\n    sfw: 1.17.0\n");
 });
 
 test("a tools block the writer can't edit safely is left for the user", () => {
-  expect(() => setVersions("name: t\ntools: { opencode: 2.3.2 }\n", [{ tool: "sfw", to: "1.17.0" }])).toThrow("set tools.sfw to 1.17.0 in office.yaml by hand");
+  expect(setVersions("name: t\ntools: { opencode: 2.3.2 }\n", [{ tool: "sfw", to: "1.17.0" }])).toEqual(Result.fail("set tools.sfw to 1.17.0 in office.yaml by hand"));
 });
 
 test("batch lookup honors the age and leaves ranges and failed installs alone; machine.toml waits until the packages load", () => {

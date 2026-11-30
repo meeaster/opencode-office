@@ -1,7 +1,8 @@
 import { basename, join, relative } from "node:path";
-import { Config, Effect, FileSystem, type PlatformError } from "effect";
+import { Effect, FileSystem, type PlatformError, Result } from "effect";
 
 import type { GatheredPackage } from "../../gather.ts";
+import { miseConfigOverride } from "../../lib/env.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { type PlanContext, stillRecorded, type WantedFile } from "../machine/owned-files.ts";
@@ -10,13 +11,11 @@ import type { LinkFile, MachineFile } from "../machine/record.ts";
 import { heldKeys } from "../tools/admission.ts";
 import { fragmentOwner, machineFile, machineFiles, ownerProjection } from "./delivery.ts";
 
-export const miseConfigVariable = "OFFICE_MISE_CONFIG_DIR";
-
 const platformFailure = (error: PlatformError.PlatformError) => Effect.fail(new OfficeError({ message: error.message }));
 
 /** mise's global config folder: `$OFFICE_MISE_CONFIG_DIR`, else as mise finds it, `$MISE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/mise`, else `~/.config/mise`. */
 const miseConfigDir = Effect.gen(function* () {
-  return (yield* Config.String(miseConfigVariable).pipe(Config.withDefault(""), Effect.orDie)) || (yield* machineFolders).mise.CONFIG;
+  return (yield* miseConfigOverride) || (yield* machineFolders).mise.CONFIG;
 });
 
 /** Where the office's machine-wide files are linked: the global conf.d, which mise loads in every folder. */
@@ -64,7 +63,10 @@ const ownerFile = Effect.fnUntraced(function* (office: Office, entry: WantedFile
   const held = yield* heldKeys(office, packages);
 
   if (held.size === 0) return entry;
-  const text = ownerProjection(yield* fs.readFileString(entry.file.target), held);
+  const projected = ownerProjection(yield* fs.readFileString(entry.file.target), held);
+
+  if (Result.isFailure(projected)) return yield* new OfficeError({ message: projected.failure });
+  const text = projected.success;
 
   return { file: { kind: "file", path: entry.file.path, package: null, sha256: sha256(text) }, what: `${machineFile} without the shared tools office installs (${[...held].join(", ")})`, made: ", so its other tools apply in every folder on this machine", text } satisfies WantedFile;
 });

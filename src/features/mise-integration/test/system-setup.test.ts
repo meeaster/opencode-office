@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -9,9 +9,13 @@ import { gatherPackages } from "../../../gather.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { releaseMachine } from "../../../commands/compose.ts";
 import { failureOf, run as runEffect } from "../../../../test/support/effect.ts";
-import { systemPlatformVariable } from "../system.ts";
-import { offerRestart, type Run, type RunResult, systemStep, verifySystems } from "../system-setup.ts";
-import { Effect } from "effect";
+import { systemPlatformVariable } from "../../../lib/env.ts";
+import { offerRestart, systemStep, verifySystems } from "../system-setup.ts";
+import { Effect, type Layer } from "effect";
+import { type BootstrapResource, type Mise, MiseUnreadable } from "../../tools/mise/mise.ts";
+import type { GatheredPackage } from "../../../gather.ts";
+import type { Office } from "../../../office.ts";
+import { fakeMise, miseFailure } from "../../../../test/support/mise.ts";
 import { definitionText, settingsSchema, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { readOffice } from "../../../../test/support/office.ts";
 
@@ -76,43 +80,45 @@ async function prepare(consent = true) {
   return { loaded, installed: (await runEffect(gatherPackages(loaded, { machine: true }))).packages };
 }
 
-const plan = (actions: Record<string, string>) =>
-  JSON.stringify({ resources: Object.entries(actions).map(([name, action]) => ({ id: { kind: "package", name }, action, current: action === "noop" ? "installed" : "missing" })), summary: { unchanged: Object.values(actions).filter((action) => action === "noop").length } });
+const plan = (actions: Record<string, string>) => ({ resources: Object.entries(actions).map(([name, action]) => ({ kind: "package", name, action, current: action === "noop" ? "installed" : "missing" })), unchanged: Object.values(actions).filter((action) => action === "noop").length });
 
-type Call = { command: string[]; cwd?: string; terminal?: boolean; links: string[] };
+type Plan = { resources: readonly BootstrapResource[]; unchanged: number };
 
-/**
- * A fake machine: the prepare check, mise's plan and its apply answer from `state`, which an apply
- * moves to `after`. It records each call, with the links of the scoped mise config it saw.
- */
-function machine(state: { check: RunResult; plan: RunResult }, after?: { check: RunResult; plan: RunResult }) {
-  const calls: Call[] = [];
-  let current = state;
+/** What the demo package's prepare script answers to --check: its exit status and what it prints. */
+type Check = { status: number; stdout?: string; stderr?: string };
 
-  const run: Run = (command, { env, cwd, terminal }) => Effect.sync(() => {
-    const conf = env?.MISE_CONFIG_DIR === undefined ? undefined : join(env.MISE_CONFIG_DIR, "conf.d");
-
-    calls.push({ command, cwd, terminal, links: conf === undefined ? [] : readdirSync(conf).sort().map((name) => readlinkSync(join(conf, name))) });
-
-    if (command.at(-1) === "--check") return current.check;
-
-    if (command.includes("plan")) return current.plan;
-
-    if (command.includes("--only")) {
-      current = after ?? current;
-
-      return { status: 0, stdout: "", stderr: "" };
-    }
-
-    return { status: 0, stdout: "verified it\n", stderr: "" };
-  });
-
-  return { run, calls };
+/** Writes the demo package's prepare script so its --check answers `check`. */
+function preparing({ status, stdout = "", stderr = "" }: Check): void {
+  write(join(office, "packages/demo/scripts/prepare.sh"), `printf %b ${JSON.stringify(stdout)}\nprintf %b ${JSON.stringify(stderr)} >&2\nexit ${status}\n`);
 }
 
-const ok = (stdout = ""): RunResult => ({ status: 0, stdout, stderr: "" });
+/**
+ * A fake machine: the prepare check answers `state.check`, mise's plan `state.plan`, and an apply
+ * moves both to `after`. mise records each operation, with the files it was given.
+ */
+function machine(state: { check: Check; plan: Plan }, after?: { check: Check; plan: Plan }, applied = () => {}) {
+  let current = state;
 
-const pendingCheck: RunResult = { status: 100, stdout: "add Google's repository\n", stderr: "" };
+  preparing(current.check);
+
+  const mise = fakeMise({}, {
+    bootstrapPlan: () => Effect.sync(() => current.plan),
+    bootstrap: () => Effect.sync(() => {
+      applied();
+      current = after ?? current;
+      preparing(current.check);
+    }),
+  });
+
+  return { layer: mise.layer, calls: mise.calls };
+}
+
+const ok = (stdout = ""): Check => ({ status: 0, stdout });
+
+const pendingCheck: Check = { status: 100, stdout: "add Google's repository\n" };
+
+/** `systemStep` on `mise`'s machine. */
+const step = (loaded: Office, installed: GatheredPackage[], options: Parameters<typeof systemStep>[2], mise: { layer: Layer.Layer<Mise> }) => systemStep(loaded, installed, options).pipe(Effect.provide(mise.layer));
 
 // These tests share one synced office: none changes it but for the ready path, which each removes.
 describe("in a synced office whose demo system recipe is on", () => {
@@ -152,68 +158,77 @@ describe("in a synced office whose demo system recipe is on", () => {
 
     write(ready(), "");
 
-    const { run, calls } = machine({ check: ok(), plan: ok(plan({ "apt:demo-browser": "noop" })) });
+    const mise = machine({ check: ok(), plan: plan({ "apt:demo-browser": "noop" }) });
     const ask = () => Effect.die(new Error("asked"));
 
-    expect(await runEffect(systemStep(loaded, installed, { mise: "mise", ask, run }))).toBe("ready");
-    expect(calls.some((call) => call.command.includes("--only"))).toBe(false);
+    expect(await runEffect(step(loaded, installed, { mise: "mise", ask }, mise))).toBe("ready");
+    expect(mise.calls.map((call) => call.operation)).toEqual(["bootstrapPlan"]);
     expect(printed).toContain("System setup: nothing to do; the 1 packages and files this office declares are in place");
   });
 
   test("a hook mise lists as run is no change, but a ready path nothing accounts for is", async () => {
     const { loaded, installed } = synced;
-    const withHook = JSON.stringify({ resources: [{ id: { kind: "hook", name: "pre-packages:1" }, action: "run", current: "not run" }, { id: { kind: "package", name: "apt:demo-browser" }, action: "noop" }], summary: { unchanged: 1 } });
-    const { run } = machine({ check: ok(), plan: ok(withHook) });
+    const withHook = { resources: [{ kind: "hook", name: "pre-packages:1", action: "run", current: "not run" }, { kind: "package", name: "apt:demo-browser", action: "noop" }], unchanged: 1 };
+    const mise = machine({ check: ok(), plan: withHook });
 
-    expect(await runEffect(systemStep(loaded, installed, { mise: "mise", ask: undefined, run }))).toBe("deferred");
+    expect(await runEffect(step(loaded, installed, { mise: "mise", ask: undefined }, mise))).toBe("deferred");
     expect(printed[0]).toBe(`System setup: the office's packages and machine.toml declare system packages and files this machine lacks:\n  - package demo: ${ready()} is missing, though mise has nothing left to install`);
 
     write(ready(), "");
 
-    expect(await runEffect(systemStep(loaded, installed, { mise: "mise", ask: undefined, run }))).toBe("ready");
+    expect(await runEffect(step(loaded, installed, { mise: "mise", ask: undefined }, mise))).toBe("ready");
   });
 
   test("declined, or without a terminal, setup applies nothing, even though the machine record holds unattended consent", async () => {
     const { loaded, installed } = synced;
-    const { run, calls } = machine({ check: pendingCheck, plan: ok(plan({ "apt:demo-browser": "create" })) });
+    const mise = machine({ check: pendingCheck, plan: plan({ "apt:demo-browser": "create" }) });
 
-    expect(await runEffect(systemStep(loaded, installed, { mise: "mise", ask: () => Effect.succeed("no"), run }))).toBe("deferred");
-    expect(await runEffect(systemStep(loaded, installed, { mise: "mise", ask: undefined, run }))).toBe("deferred");
-    expect(calls.some((call) => call.command.includes("--only"))).toBe(false);
+    expect(await runEffect(step(loaded, installed, { mise: "mise", ask: () => Effect.succeed("no") }, mise))).toBe("deferred");
+    expect(await runEffect(step(loaded, installed, { mise: "mise", ask: undefined }, mise))).toBe("deferred");
+    expect(mise.calls.some((call) => call.operation === "bootstrap")).toBe(false);
     expect(printed).toContain("System setup: not applied without a terminal, as it needs sudo; rerun office setup in a terminal to apply it. Tools that build against these packages can fail to install until then");
   });
 
   test("an apply that leaves something pending, or a check that fails, fails setup", async () => {
     const { loaded, installed } = synced;
-    const stuck = machine({ check: ok(), plan: ok(plan({ "apt:demo-browser": "create" })) });
+    const stuck = machine({ check: ok(), plan: plan({ "apt:demo-browser": "create" }) });
 
-    expect((await failureOf(systemStep(loaded, installed, { mise: "mise", ask: () => Effect.succeed("yes"), run: stuck.run }))).message).toContain("System setup: applied, but these are still pending:");
+    expect((await failureOf(step(loaded, installed, { mise: "mise", ask: () => Effect.succeed("yes") }, stuck))).message).toContain("System setup: applied, but these are still pending:");
 
-    const broken = machine({ check: { status: 1, stdout: "", stderr: "not an apt machine" }, plan: ok(plan({})) });
+    const broken = machine({ check: { status: 1, stderr: "not an apt machine" }, plan: plan({}) });
 
-    expect((await failureOf(systemStep(loaded, installed, { mise: "mise", ask: () => Effect.succeed("yes"), run: broken.run }))).message).toContain("package demo's scripts/prepare.sh --check failed: not an apt machine");
-    expect(broken.calls.some((call) => call.command.includes("--only"))).toBe(false);
+    expect((await failureOf(step(loaded, installed, { mise: "mise", ask: () => Effect.succeed("yes") }, broken))).message).toContain("package demo's scripts/prepare.sh --check failed: not an apt machine");
+    expect(broken.calls.some((call) => call.operation === "bootstrap")).toBe(false);
+    preparing(ok());
+  });
+
+  test("a plan mise fails or prints unreadably is a check that fails, naming what mise said", async () => {
+    const { loaded, installed } = synced;
+    const failed = fakeMise({}, { bootstrapPlan: () => Effect.fail(miseFailure("mise ERROR no bootstrap\n")) });
+    const unreadable = fakeMise({}, { bootstrapPlan: () => Effect.fail(new MiseUnreadable({ json: true, issues: ["resources: Missing key"], stderr: "" })) });
+
+    expect((await failureOf(step(loaded, installed, { mise: "mise", ask: undefined }, failed))).message).toBe("System setup: couldn't tell what is pending:\n  - mise bootstrap plan failed: mise ERROR no bootstrap");
+    expect((await failureOf(step(loaded, installed, { mise: "mise", ask: undefined }, unreadable))).message).toBe("System setup: couldn't tell what is pending:\n  - mise bootstrap plan printed no plan office reads: resources: Missing key");
   });
 
   test("verification runs each block's verify script in a fresh shell holding only the office's environment file", async () => {
     const { loaded, installed } = synced;
-    const { run, calls } = machine({ check: ok(), plan: ok(plan({})) });
+    const verify = join(office, "packages/demo/scripts/verify.sh");
 
-    expect(await runEffect(verifySystems(loaded, installed, run))).toEqual({ ok: true, lines: ["package demo: not verified, as its system setup isn't applied"] });
+    // What the fresh shell has: the variables the environment file sets, and nothing of this process's.
+    write(verify, 'printf "verified it with PATH=%s and %s\\n" "$PATH" "${OFFICE_TEST_ROOT:-no test root}"\n');
+    expect(await runEffect(verifySystems(loaded, installed))).toEqual({ ok: true, lines: ["package demo: not verified, as its system setup isn't applied"] });
 
     write(ready(), "");
 
-    expect(await runEffect(verifySystems(loaded, installed, run))).toEqual({ ok: true, lines: ["package demo: verified: verified it"] });
+    const verified = await runEffect(verifySystems(loaded, installed));
 
-    const command = calls.at(-1)?.command ?? [];
+    expect(verified.ok).toBe(true);
+    expect(verified.lines).toEqual([expect.stringMatching(/^package demo: verified: verified it with PATH=\S*\/usr\/bin:\/bin\S* and no test root$/)]);
 
-    expect(command.slice(0, 2)).toEqual(["env", "-i"]);
-    expect(command).toContain("PATH=/usr/bin:/bin");
-    expect(command.slice(-5)).toEqual(["-c", '. "$1" && exec bash "$2"', "sh", hostFolders().envFile, join(office, "packages/demo/scripts/verify.sh")]);
-
-    const failing: Run = () => Effect.succeed({ status: 1, stdout: "", stderr: "launched something else\n" });
-
-    expect(await runEffect(verifySystems(loaded, installed, failing))).toEqual({ ok: false, lines: ["package demo: FAILED: launched something else"] });
+    write(verify, 'echo "launched something else" >&2\nexit 1\n');
+    expect(await runEffect(verifySystems(loaded, installed))).toEqual({ ok: false, lines: ["package demo: FAILED: launched something else"] });
+    write(verify, "");
   });
 });
 
@@ -222,25 +237,18 @@ test("a fresh machine: setup lists what is pending, applies it in the office's s
   write(join(office, "machine.toml"), '[tools]\n\n[bootstrap.packages]\n"apt:libclang-dev" = { os = "linux" }\n');
 
   const { loaded, installed } = await prepare();
-  const { run, calls } = machine({ check: pendingCheck, plan: ok(plan({ "apt:demo-browser": "create", "apt:libclang-dev": "create" })) }, { check: ok(), plan: ok(plan({ "apt:demo-browser": "noop", "apt:libclang-dev": "noop" })) });
+  // The apply installs what the ready path stands for.
+  const applying = machine({ check: pendingCheck, plan: plan({ "apt:demo-browser": "create", "apt:libclang-dev": "create" }) }, { check: ok(), plan: plan({ "apt:demo-browser": "noop", "apt:libclang-dev": "noop" }) }, () => write(ready(), ""));
   const questions: string[] = [];
 
-  // The apply installs what the ready path stands for.
-  const applying: Run = (command, options) => {
-    if (command.includes("--only")) write(ready(), "");
-
-    return run(command, options);
-  };
-
-  expect(await runEffect(systemStep(loaded, installed, { mise: "/opt/mise", ask: (text) => (questions.push(text), Effect.succeed("yes")), run: applying }))).toBe("applied");
+  expect(await runEffect(step(loaded, installed, { mise: "/opt/mise", ask: (text) => (questions.push(text), Effect.succeed("yes")) }, applying))).toBe("applied");
   expect(printed[0]).toBe(`System setup: the office's packages and machine.toml declare system packages and files this machine lacks:\n  - package demo: add Google's repository\n  - package apt:demo-browser: create (now missing)\n  - package apt:libclang-dev: create (now missing)`);
   expect(questions).toHaveLength(1);
 
-  const apply = calls.find((call) => call.command.includes("--only"));
+  // mise reads only the office's files, in the order its global conf.d links them, to plan and to apply.
+  const files = [join(office, ".office/mise/demo.toml"), join(office, "machine.toml")];
 
-  expect(apply).toEqual({ command: ["/opt/mise", "bootstrap", "--only", "packages,files", "--yes"], cwd: "/", terminal: true, links: [join(office, ".office/mise/demo.toml"), join(office, "machine.toml")] });
-  // mise read only the office's files when it planned, too.
-  expect(calls.filter((call) => call.command.includes("plan")).every((call) => call.links.every((link) => link.startsWith(office)))).toBe(true);
+  expect(applying.calls).toEqual([{ operation: "bootstrapPlan", args: ["/opt/mise", files] }, { operation: "bootstrap", args: ["/opt/mise", files] }, { operation: "bootstrapPlan", args: ["/opt/mise", files] }]);
   expect(printed.at(-1)).toBe("System setup: applied, and nothing is left to do");
 });
 
@@ -249,27 +257,27 @@ test("machine.toml's packages alone are offered, without any package recipe", as
   write(join(office, "machine.toml"), '[tools]\n\n[bootstrap.packages]\n"apt:nasm" = { os = "linux" }\n');
 
   const { loaded, installed } = await prepare();
-  const { run, calls } = machine({ check: ok(), plan: ok(plan({ "apt:nasm": "create" })) });
+  const mise = fakeMise({ bootstrap: plan({ "apt:nasm": "create" }) });
 
-  expect(await runEffect(systemStep(loaded, installed, { mise: "mise", ask: undefined, run }))).toBe("deferred");
-  expect(calls.map((call) => call.command[0])).toEqual(["mise"]);
+  expect(await runEffect(step(loaded, installed, { mise: "mise", ask: undefined }, mise))).toBe("deferred");
+  expect(mise.calls).toEqual([{ operation: "bootstrapPlan", args: ["mise", [join(office, "machine.toml")]] }]);
 });
 
 test("setup leaves the machine alone without consent, or with nothing declared", async () => {
-  const { run, calls } = machine({ check: pendingCheck, plan: ok(plan({ x: "create" })) });
-
   makeOffice();
+  const mise = machine({ check: pendingCheck, plan: plan({ x: "create" }) });
+
   // The machine stays the office's from the tests before: release it first.
   await runEffect(releaseMachine(await readOffice(office)));
   let state = await prepare(false);
 
-  expect(await runEffect(systemStep(state.loaded, state.installed, { mise: "mise", ask: undefined, run }))).toBe("skipped");
+  expect(await runEffect(step(state.loaded, state.installed, { mise: "mise", ask: undefined }, mise))).toBe("skipped");
 
   makeOffice({ demo: false });
   state = await prepare();
 
-  expect(await runEffect(systemStep(state.loaded, state.installed, { mise: "mise", ask: undefined, run }))).toBe("skipped");
-  expect(calls).toEqual([]);
+  expect(await runEffect(step(state.loaded, state.installed, { mise: "mise", ask: undefined }, mise))).toBe("skipped");
+  expect(mise.calls).toEqual([]);
   expect(printed).toEqual(["System setup: none here (this office doesn't manage this machine)", "System setup: none here (the office declares none)"]);
 });
 

@@ -5,9 +5,8 @@ import { dirname, join } from "node:path";
 
 import { gatherPackages } from "../../src/gather.ts";
 import { machineReport } from "../../src/features/machine/owned-files.ts";
-import { machineDirVariable, machineRecordVariable } from "../../src/features/machine/paths.ts";
+import { machineDirVariable, machineRecordVariable, miseConfigVariable } from "../../src/lib/env.ts";
 import { machineReconciliation } from "../../src/features/machine/plan.ts";
-import { miseConfigVariable } from "../../src/features/mise-integration/machine-files.ts";
 import { definitionText, sharedToolsLock, writePackage } from "./test-package.ts";
 import { run } from "./effect.ts";
 import { readOffice } from "./office.ts";

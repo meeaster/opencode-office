@@ -375,10 +375,10 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
   reported.push(...cloned.changes);
 
   // Only after this sync's own admission and application succeeded, every package loaded and no step failed.
-  if (applied.selection !== undefined) {
-    const selection = applied.selection;
+  if (applied.set !== undefined) {
+    const set = applied.set;
 
-    reported.push(...yield* fullSyncStep(office, selection, stage, cloned.parts, verbose));
+    reported.push(...yield* fullSyncStep(office, set, stage, cloned.parts, verbose));
   } else yield* stage.note("no package's full-sync work ran: this sync didn't apply the package set whole without a failure");
 
   if (applied.committed) {
@@ -404,9 +404,9 @@ const syncPackages = Effect.fnUntraced(function* (office: Office, changes: { pus
 
   yield* changes.push(...result.lines);
 
-  const selection = result.lines.some(isFailure) ? undefined : result.applied;
+  const set = result.lines.some(isFailure) || result.applied === undefined ? undefined : { selection: result.applied, fullSync: result.fullSync !== false };
 
-  return { recorded: result.recorded === true, stopped: result.stopped, committed: result.committed, excluded: result.excluded ?? [], selection };
+  return { recorded: result.recorded === true, stopped: result.stopped, committed: result.committed, excluded: result.excluded ?? [], set };
 });
 
 /** A sync stage's end: its summary, or a failure when any change failed. */

@@ -11,15 +11,16 @@
 //   missing the same way, installs what is missing and, with --upgrade, stages every change before
 //   switching any (src/features/tools/apply.ts).
 //
-// Each operation runs one mise, the exact version the office pins, by its real absolute path, for
+// Each operation runs one mise, the exact version the office applied, by its real absolute path, for
 // its registry, planning and staging (officeMise), and runs it for planning and staging only behind
 // the office's own Socket Firewall: never bare, whatever office.yaml says. It hands an isolated mise
 // run the node and pnpm the host's own toolchain resolves, by their folders.
 import { dirname } from "node:path";
 
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 
 import type { Gathered, GatheredPackage } from "../../gather.ts";
+import { path as pathVariable } from "../../lib/env.ts";
 import { hostLayout, hostWrappers } from "./sfw.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";
@@ -27,30 +28,15 @@ import { fileState } from "../machine/owned-files.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { lockFile } from "../../versions.ts";
 import { type Application, applyTools, checkTools, stagingNeeded } from "./apply.ts";
-import { runCommand } from "./process.ts";
+import { Mise, type MiseOperations } from "./mise/mise.ts";
 import { type AttestedMise, miseRegistry, officeMise } from "./registry.ts";
-import { planTools, type Run, type SelectionInputs, selectTools, type ToolSelection, unmetTools } from "./selection.ts";
-
-/** Runs a command with exactly the environment given and returns its status and output. */
-export function spawnRun(): Run {
-  return (argv, { cwd, env }) => runCommand(argv, { cwd, env });
-}
+import { planTools, type SelectionInputs, selectTools, type ToolSelection, unmetTools } from "./selection.ts";
 
 /** The runtimes an isolated mise run needs from the host, such as npm tools' node and pnpm. */
 const runtimeCommands = ["node", "pnpm"];
 
-const miseWhich = Effect.fnUntraced(function* (office: Pick<Office, "dir">, mise: string, env: Readonly<Record<string, string | undefined>>, command: string) {
-  const result = yield* runCommand([mise, "which", command], { cwd: office.dir, timeout: 60_000, env: { ...env, MISE_AUTO_INSTALL: "0" } });
-  const resolved = result.stdout.trim();
-
-  // mise doesn't resolve it here otherwise.
-  return result.status === 0 && resolved.startsWith("/") ? resolved : undefined;
-});
-
-function onPath(env: Readonly<Record<string, string | undefined>>, skip: readonly string[], command: string): string | undefined {
-  const path = (env.PATH ?? "").split(":").filter(dir => dir !== "" && !skip.includes(dir)).join(":");
-
-  return Bun.which(command, { PATH: path }) ?? undefined;
+function onPath(path: string, skip: readonly string[], command: string): string | undefined {
+  return Bun.which(command, { PATH: path.split(":").filter(dir => dir !== "" && !skip.includes(dir)).join(":") }) ?? undefined;
 }
 
 /**
@@ -59,37 +45,39 @@ function onPath(env: Readonly<Record<string, string | undefined>>, skip: readonl
  * the office's Socket Firewall wrappers, which aren't runtimes.
  * A runtime the host has neither way is left out; an install that needs it then fails, naming it.
  */
-export const runtimeFolders = Effect.fn("host.runtimeFolders")(function* (office: Pick<Office, "dir">, mise: string, env: Readonly<Record<string, string | undefined>>) {
+export const runtimeFolders = Effect.fn("host.runtimeFolders")(function* (office: Pick<Office, "dir">, mise: string) {
   const folders = yield* machineFolders;
+  const service = yield* Mise;
   const skip = [folders.miseShims, hostWrappers(folders)];
-  const found = yield* Effect.forEach(runtimeCommands, command => miseWhich(office, mise, env, command).pipe(Effect.map(resolved => resolved ?? onPath(env, skip, command))));
+  const path = yield* pathVariable;
+  const found = yield* Effect.forEach(runtimeCommands, command => service.resolve(mise, office.dir, command).pipe(Effect.map(resolved => resolved ?? onPath(path, skip, command))));
 
   return [...new Set(found.flatMap(file => file ?? []).map(file => dirname(file)))];
 });
 
 /** What an operation on the shared tools runs: its one mise, attested, and the command and inputs it gives selection and staging. */
-export type ToolsRun = { mise: AttestedMise; inputs: Pick<SelectionInputs, "mise" | "registry" | "runtimes">; runtimes: string[] };
+export type ToolsRun = { mise: AttestedMise; inputs: SelectionInputs; runtimes: string[] };
 
-/** The operation's protected mise, or why there is none: the office's Socket Firewall can't run it. */
-export type Firewalled = { ok: true; tools: ToolsRun } | { ok: false; reason: string };
+/** Why an operation on the shared tools runs no mise: the office's Socket Firewall can't run it. */
+export class FirewallMissing extends Schema.TaggedError<FirewallMissing>()("FirewallMissing", { reason: Schema.String }) {}
 
 /**
  * The operation's one mise (officeMise) behind the office's Socket Firewall: refused while the
  * firewall is off in office.yaml, or isn't the copy office installed (missing, changed, or a file
  * the office's machine record doesn't list). Planning and staging never run mise without it.
  */
-export const firewalledMise = Effect.fn("host.firewalledMise")(function* (office: Office, env: Readonly<Record<string, string | undefined>> = process.env, attested?: AttestedMise) {
+export const firewalledMise = Effect.fn("host.firewalledMise")(function* (office: Office, attested?: AttestedMise) {
   const mise = attested ?? (yield* officeMise(office));
   const { sfw } = hostLayout(yield* machineFolders, mise.path);
 
-  if (!office.tools.socketFirewall) return { ok: false, reason: `Socket Firewall is off for this office (sfw enabled: false in office.yaml), and office selects and installs shared tools only behind it; turn it on, then run office up` } satisfies Firewalled;
+  if (!office.tools.socketFirewall) return yield* new FirewallMissing({ reason: `Socket Firewall is off for this office (sfw enabled: false in office.yaml), and office selects and installs shared tools only behind it; turn it on, then run office up` });
   const current = yield* claim(office);
   const installed = current.kind === "ours" ? current.record.files.find(file => file.path === sfw) : undefined;
 
-  if (installed === undefined || (yield* fileState(installed)) !== "present") return { ok: false, reason: `Socket Firewall at ${sfw} isn't the copy office installed (missing, changed or not in the machine record), and office selects and installs shared tools only behind it; run office up, which installs it` } satisfies Firewalled;
-  const runtimes = yield* runtimeFolders(office, mise.path, env);
+  if (installed === undefined || (yield* fileState(installed)) !== "present") return yield* new FirewallMissing({ reason: `Socket Firewall at ${sfw} isn't the copy office installed (missing, changed or not in the machine record), and office selects and installs shared tools only behind it; run office up, which installs it` });
+  const runtimes = yield* runtimeFolders(office, mise.path);
 
-  return { ok: true, tools: { mise, runtimes, inputs: { registry: miseRegistry(mise.path), runtimes, mise: [sfw, mise.path] } } } satisfies Firewalled;
+  return { mise, runtimes, inputs: { registry: miseRegistry(mise.path), runtimes, mise: { argv: [sfw, mise.path] } } } satisfies ToolsRun;
 });
 
 /** The line naming what an operation ran mise with, for its output. */
@@ -97,35 +85,37 @@ export function attestation({ mise, runtimes }: Pick<ToolsRun, "mise" | "runtime
   return `shared tools: mise ${mise.version} at ${mise.path}; runtimes from ${runtimes.length ? runtimes.join(", ") : "nowhere on this host"}`;
 }
 
-/** A run, and whether it was called. */
-type Counted = { run: Run; used: () => boolean };
+/** `mise`, calling `ran` whenever it runs an isolated mise, which planning and staging do. */
+function counting(mise: MiseOperations, ran: () => void): MiseOperations {
+  const counted = <A extends unknown[], B, E>(operation: (...args: A) => Effect.Effect<B, E>) => (...args: A) => Effect.suspend(() => {
+    ran();
 
-/** `run`, and whether it was called. */
-function counted(run: Run): Counted {
-  let calls = 0;
+    return operation(...args);
+  });
 
-  return { run: (argv, options) => Effect.suspend(() => (calls++, run(argv, options))), used: () => calls > 0 };
+  return { ...mise, listsRelease: counted(mise.listsRelease), plan: counted(mise.plan), installExact: counted(mise.installExact), where: counted(mise.where), toolExecutable: counted(mise.toolExecutable), taskSource: counted(mise.taskSource), runTask: counted(mise.runTask) };
 }
 
 /** Plans a desired release for each tool whose recorded one no longer serves it. */
-export const planUnmet = Effect.fn("host.planUnmet")(function* (office: Office, packages: readonly GatheredPackage[], { run = spawnRun(), env = process.env }: { run?: Run; env?: Readonly<Record<string, string | undefined>> } = {}) {
+export const planUnmet = Effect.fn("host.planUnmet")(function* (office: Office, packages: readonly GatheredPackage[]) {
   const mise = yield* Effect.cached(officeMise(office));
   const unmet = yield* unmetTools(office, packages, Effect.flatMap(mise, found => miseRegistry(found.path)));
 
-  if (unmet.length === 0) return { ok: true, lines: [] } satisfies ToolSelection;
-  const firewalled = yield* firewalledMise(office, env, yield* mise);
+  if (unmet.length === 0) return { lines: [], failures: [] } satisfies ToolSelection;
+  const firewalled = yield* firewalledMise(office, yield* mise).pipe(Effect.catchTag("FirewallMissing", Effect.succeed));
 
-  if (!firewalled.ok) {
+  if (firewalled instanceof FirewallMissing) {
+    const { reason } = firewalled;
     const recorded = unmet.filter(tool => tool.recorded !== undefined);
 
-    if (recorded.length > 0) return { ok: false, lines: recorded.map(tool => `FAILED ${lockFile} records tool ${tool.name} ${tool.recorded}, which no longer serves its packages, and no other is selected: ${firewalled.reason}, then office sync`) } satisfies ToolSelection;
+    if (recorded.length > 0) return { lines: [], failures: recorded.map(tool => `${lockFile} records tool ${tool.name} ${tool.recorded}, which no longer serves its packages, and no other is selected: ${reason}, then office sync`) } satisfies ToolSelection;
 
-    return { ok: true, lines: [`not selecting releases of tool ${unmet.map(tool => tool.name).join(", ")} yet: ${firewalled.reason}`] } satisfies ToolSelection;
+    return { lines: [`not selecting releases of tool ${unmet.map(tool => tool.name).join(", ")} yet: ${reason}`], failures: [] } satisfies ToolSelection;
   }
 
-  const selection: ToolSelection = yield* planTools(office, packages, { ...firewalled.tools.inputs, run, env, unmet: true });
+  const selection: ToolSelection = yield* planTools(office, packages, { ...firewalled.inputs, unmet: true });
 
-  selection.lines.unshift(attestation(firewalled.tools));
+  selection.lines.unshift(attestation(firewalled));
 
   return selection;
 });
@@ -136,20 +126,24 @@ export const precheckTools = Effect.fn("host.precheckTools")(function* (office: 
 });
 
 /** Up's part: records what is still missing, then installs, and with `upgrade` switches, the shared tools. */
-export const reconcileTools = Effect.fn("host.reconcileTools")(function* (office: Office, gathered: Pick<Gathered, "packages">, { upgrade, run = spawnRun(), env = process.env }: { upgrade: boolean; run?: Run; env?: Readonly<Record<string, string | undefined>> }) {
-  const firewalled = yield* firewalledMise(office, env);
+export const reconcileTools = Effect.fn("host.reconcileTools")(function* (office: Office, gathered: Pick<Gathered, "packages">, { upgrade }: { upgrade: boolean }) {
+  const tools = yield* firewalledMise(office).pipe(Effect.catchTag("FirewallMissing", Effect.succeed));
 
-  if (!firewalled.ok) {
+  if (tools instanceof FirewallMissing) {
     const idle = (yield* unmetTools(office, gathered.packages)).length === 0 && !(yield* stagingNeeded(office, gathered.packages, { upgrade }));
 
-    return (idle ? { ok: true, lines: [] } : { ok: false, lines: [`FAILED ${firewalled.reason}; no shared tool was selected, installed or switched`] }) satisfies Application;
+    return (idle ? { lines: [], failures: [] } : { lines: [], failures: [`${tools.reason}; no shared tool was selected, installed or switched`] }) satisfies Application;
   }
 
-  const { tools } = firewalled;
-  const calls = counted(run);
-  const recorded = yield* selectTools(office, gathered.packages, { ...tools.inputs, run: calls.run, env, unmet: true });
-  const applied: Application = recorded.ok ? yield* applyTools(office, gathered.packages, { ...tools.inputs, run: calls.run, env, upgrade }) : recorded;
-  const lines = recorded.ok ? [...recorded.lines, ...applied.lines] : recorded.lines;
+  let ran = false;
+  const counted = counting(yield* Mise, () => { ran = true; });
 
-  return { ok: applied.ok, lines: calls.used() ? [attestation(tools), ...lines] : lines } satisfies Application;
+  const outcome = yield* Effect.gen(function* () {
+    const recorded = yield* selectTools(office, gathered.packages, { ...tools.inputs, unmet: true });
+    const applied: Application = recorded.failures.length === 0 ? yield* applyTools(office, gathered.packages, { ...tools.inputs, upgrade }) : { lines: [], failures: [] };
+
+    return { lines: [...recorded.lines, ...applied.lines], failures: [...recorded.failures, ...applied.failures] } satisfies Application;
+  }).pipe(Effect.provideService(Mise, counted));
+
+  return { ...outcome, lines: ran ? [attestation(tools), ...outcome.lines] : outcome.lines } satisfies Application;
 });

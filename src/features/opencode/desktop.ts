@@ -1,22 +1,17 @@
 import { failure, type Change } from "../../lib/change.ts";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { Clock, Config, Effect, FileSystem, Result, Schema, SchemaGetter, Stream } from "effect";
+import { Clock, Effect, FileSystem, Result, Schema, SchemaGetter, Stream } from "effect";
 import * as Digest from "effect/crypto/Digest";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { appConfigDir, appConfigDirVariable as configDirVariable, appPanelsDir, appPanelsDirVariable as panelsDirVariable, home, xdgConfigHome, xdgDataHome } from "../../lib/env.ts";
 import { OfficeError } from "../../office.ts";
-import { decode, openDecodeOptions } from "../../parse.ts";
+import { decode, openDecodeOptions, parseJson } from "../../parse.ts";
 import { looseStruct } from "../../schema.ts";
 import { exists, officeFailure, readText, typeAt } from "./files.ts";
 import { PluginSource as NativePluginSource } from "./native.ts";
-
-/** The app machine's folders, overridable so tests and scratch runs never touch the real config. */
-export const configDirVariable = "OFFICE_APP_CONFIG_DIR";
-
-export const panelsDirVariable = "OFFICE_APP_PANELS_DIR";
 
 /** A machine whose desktop app can load panels, with its folders as this machine sees them. */
 export type AppMachine = {
@@ -43,20 +38,18 @@ export type Probe = {
   run(command: string, args: string[]): Effect.Effect<string, { readonly message: string }>;
 };
 
-const optional = (name: string) => Config.String(name).pipe(Config.withDefault(undefined));
-
-const probeVariables = Config.all({
-  [configDirVariable]: optional(configDirVariable),
-  [panelsDirVariable]: optional(panelsDirVariable),
-  XDG_CONFIG_HOME: optional("XDG_CONFIG_HOME"),
-  XDG_DATA_HOME: optional("XDG_DATA_HOME"),
-  home: Config.String("HOME").pipe(Config.withDefault(homedir())),
+const probeVariables = Effect.all({
+  [configDirVariable]: appConfigDir,
+  [panelsDirVariable]: appPanelsDir,
+  XDG_CONFIG_HOME: xdgConfigHome,
+  XDG_DATA_HOME: xdgDataHome,
+  home,
 });
 
 const systemProbe = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const { home, ...env } = yield* probeVariables.pipe(Effect.orDie);
+  const { home, ...env } = yield* probeVariables;
 
   const run = (command: string, args: string[]) => Effect.scoped(Effect.gen(function* () {
     // Windows commands run from a Windows folder, so cmd.exe doesn't warn about a UNC current folder.
@@ -408,10 +401,8 @@ export const readPanelRecord = Effect.fn("opencode.readPanelRecord")(function* (
   return yield* Effect.gen(function* () {
     if ((yield* typeAt(path)) !== "File") return undefined;
 
-    const read = decode(PanelRecord, JSON.parse(yield* fs.readFileString(path)), openDecodeOptions);
-
-    return Result.isSuccess(read) ? read.success : undefined;
-  }).pipe(Effect.catchDefect(() => Effect.succeed(undefined)), Effect.orElseSucceed(() => undefined));
+    return Result.getOrUndefined(Result.flatMap(parseJson(yield* fs.readFileString(path)), document => decode(PanelRecord, document, openDecodeOptions)));
+  }).pipe(Effect.orElseSucceed(() => undefined));
 });
 
 /** An installed panel against the office's copy. */

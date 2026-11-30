@@ -1,4 +1,6 @@
-import { Config, Effect } from "effect";
+import { Effect } from "effect";
+
+import { miseGlobalConfigFile } from "../../lib/env.ts";
 
 import { globalConfD, miseRemovalReason, prepareConfD, wantedMiseFiles } from "../mise-integration/machine-files.ts";
 import { isCurrentServerUnit, removeServerFile, serverRemovalReason } from "../opencode/server-units.ts";
@@ -8,6 +10,7 @@ import { wantedEnvironment } from "./host-env.ts";
 import type { MachineLine, PlanContext, Reconciliation, WantedFiles } from "./owned-files.ts";
 import { machineFolders } from "./paths.ts";
 import { consentCommand } from "./record.ts";
+import { Mise } from "../tools/mise/mise.ts";
 
 export const machinePlan = Effect.fn("machine.machinePlan")(function* (context: PlanContext) {
   const environment = yield* wantedEnvironment(context);
@@ -20,9 +23,9 @@ export const machinePlan = Effect.fn("machine.machinePlan")(function* (context: 
   } satisfies WantedFiles;
 });
 
-/** The machine's reconciliation hooks, on the caller's user manager: the record runs them with files and processes only. */
-export const machineReconciliation = Effect.map(UserSystemd, systemd => ({
-  plan: machinePlan,
+/** The machine's reconciliation hooks, on the caller's user manager and mise (the registry for machine.toml's holds, the mise the firewall's wrapper runs): the record runs them with files and processes only. */
+export const machineReconciliation = Effect.map(Effect.all([UserSystemd, Mise]), ([systemd, mise]) => ({
+  plan: (context: PlanContext) => machinePlan(context).pipe(Effect.provideService(Mise, mise)),
   currentManagedFile: isCurrentServerUnit,
   removeManagedFile: (file, missing) => removeServerFile(file, missing).pipe(Effect.provideService(UserSystemd, systemd)),
   removalReason: (office, file) => Effect.gen(function* () {
@@ -37,7 +40,7 @@ export const machineReconciliation = Effect.map(UserSystemd, systemd => ({
   }),
   afterPlacement: firstFirewallInstallNotice,
   initialReport: () => Effect.gen(function* () {
-    if (!(yield* Config.String("MISE_GLOBAL_CONFIG_FILE").pipe(Config.withDefault(""), Effect.orDie))) return [];
+    if (!(yield* miseGlobalConfigFile)) return [];
 
     return [{ ok: "warn", name: "machine", detail: "MISE_GLOBAL_CONFIG_FILE is set here, which makes mise ignore its global conf.d and so the office's linked tools; unset it" } satisfies MachineLine];
   }),

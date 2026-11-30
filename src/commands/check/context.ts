@@ -15,7 +15,10 @@ export function messageOf(error: unknown): string {
 }
 
 /** Prints one check; "warn" is shown but doesn't fail `office check`. */
-export type Report = (ok: boolean | "warn", name: string, detail: string) => void;
+export type Report = (ok: boolean | "warn", name: string, detail: string) => Effect.Effect<void>;
+
+/** One check as `office check` prints it. */
+export const checkLine = (ok: boolean | "warn", name: string, detail: string) => `${ok === "warn" ? "WARN" : ok ? "ok  " : "FAIL"} ${name}: ${detail}`;
 
 /**
  * What one `office check` gathered, shared by every check: the packages with their plugin plan

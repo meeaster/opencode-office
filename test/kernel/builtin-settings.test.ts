@@ -63,7 +63,7 @@ test("browser: tool profiles, Browse off and system Chrome on; its recipe's sett
   const added = await additions(item);
 
   // The contributed recipe passes the default-off rule as sync projects it.
-  expect(project(item, added).system?.setting).toBe("system_chrome");
+  expect(Result.getOrThrow(project(item, added)).system?.setting).toBe("system_chrome");
   // Projection reads claims without changing the definition.
 });
 

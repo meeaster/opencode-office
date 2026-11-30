@@ -4,10 +4,11 @@
 // (`PackageServices`, which the CLI provides once), and fails with an Error whose message is the
 // package's. A definition's inputs are what office builds for it; its setup fails when it built an
 // Effect of its context and never ran it.
-import { Context, Effect, FileSystem, Path, Schema, Tracer } from "effect";
-import { ChildProcessSpawner } from "effect/process";
+import { Context, type Duration, Effect, FileSystem, Path, Schema, Tracer } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { CheckInputs, CommandInputs, Definition, DownInputs, FullSyncInputs, IntegrationContext, PackageInputs, PackageServices, Run, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
 import { type Called, EffectSettings, MalformedSettings } from "../sources/manifest-schema.ts";
+import { ActiveTrace } from "../../lib/trace.ts";
 import { Unrun } from "./unrun.ts";
 
 type Settings = SettingsSchema["Type"];
@@ -23,8 +24,28 @@ function asError(error: unknown): Error {
   return error instanceof Error ? error : new Error(messageOf(error), { cause: error });
 }
 
-// Only the platform services reach a package's code, and the span it runs in, whatever else its caller has.
-const packageContext = Context.pick(FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, Tracer.ParentSpan);
+// Only the platform services reach a package's code, and the span it runs in and the tracing, whatever else its caller has.
+const packageContext = Context.pick(FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, Tracer.ParentSpan, Tracer.Tracer, ActiveTrace);
+
+// A package process that ignores SIGTERM would hold its reader open for ever once office stops it;
+// one that needs longer to stop says so with its own `forceKillAfter`.
+const forceKillAfter: Duration.Input = "2 seconds";
+
+/** `command` with the default grace before SIGKILL wherever it names none. */
+function graced(command: ChildProcess.Command): ChildProcess.Command {
+  if (ChildProcess.isPipedCommand(command)) return ChildProcess.pipeTo(graced(command.left), graced(command.right), command.options);
+
+  if (command.options.forceKillAfter !== undefined) return command;
+
+  return ChildProcess.make(command.command, command.args, { ...command.options, forceKillAfter });
+}
+
+/** The context package code runs in: the platform services, the spawner granting each child the default grace. */
+function packageServices(context: Context.Context<FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner>) {
+  const { spawn } = Context.get(context, ChildProcessSpawner.ChildProcessSpawner);
+
+  return Context.add(packageContext(context), ChildProcessSpawner.ChildProcessSpawner, ChildProcessSpawner.make(command => spawn(graced(command))));
+}
 
 // What a package's code returned can't show its requirements at run time: one that needs a service
 // it isn't given dies naming the service, which its caller reports as the function's failure.
@@ -39,7 +60,7 @@ function ran(call: () => unknown): Called {
 
     if (!isEffect(returned)) return Effect.fail(new Error("it returned something other than an Effect"));
 
-    return returned.pipe(Effect.updateContext((context: Context.Context<FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner>) => packageContext(context)));
+    return returned.pipe(Effect.updateContext(packageServices));
   }).pipe(Effect.catchDefect(defect => Effect.fail(defect)), Effect.mapError(asError));
 }
 

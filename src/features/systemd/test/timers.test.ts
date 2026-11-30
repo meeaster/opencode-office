@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 import { Effect } from "effect";
 
-import { unitDirVariable } from "../systemd.ts";
+import { unitDirVariable } from "../../../lib/env.ts";
 import { hostTimers } from "../timers.ts";
 import { failureOf as cliFailureOf, run as cliRun } from "../../../../test/support/effect.ts";
 import { readOffice } from "../../../../test/support/office.ts";

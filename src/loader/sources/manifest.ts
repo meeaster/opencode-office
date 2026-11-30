@@ -3,12 +3,12 @@
 // Bun enforces `exports` when another package imports this one; office passes it through.
 import { isAbsolute, join, normalize, relative, sep } from "node:path";
 import { Effect, FileSystem, type PlatformError, Result, Schema } from "effect";
-import { decode } from "../../parse.ts";
+import { decode, parseJson } from "../../parse.ts";
 import { looseStruct, recordOf } from "../../schema.ts";
 
 export const scope = "@office/";
 
-type PackageJson = {
+export type PackageJson = {
   /** What the package is for, when it says. */
   description?: string;
   /** The definition's path inside the package, normalized (`office.ts`, `src/definition.ts`). */
@@ -136,15 +136,10 @@ const readChecked = Effect.fnUntraced(function* (dir: string, name: string, kind
   const text = yield* fs.readFile(path).pipe(Effect.map(bytes => utf8.decode(bytes)), Effect.result);
 
   if (Result.isFailure(text)) return fail(`package.json: ${text.failure.message}`);
-  let document;
+  const document = parseJson(text.success);
 
-  try {
-    document = JSON.parse(text.success);
-  } catch (error) {
-    return fail(`package.json: ${error instanceof Error ? error.message : String(error)}`);
-  }
-
-  const read = decode(schema, document);
+  if (Result.isFailure(document)) return fail(`package.json: ${document.failure}`);
+  const read = decode(schema, document.success);
 
   if (Result.isFailure(read)) return fail(...read.failure.map(error => `package.json: ${error}`));
   const { name: found, description, office, exports } = read.success;

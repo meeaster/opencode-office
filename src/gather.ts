@@ -128,7 +128,7 @@ export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (offi
     if (!rows) continue;
 
     const projected = yield* Effect.result(Effect.gen(function* () {
-      const projection = yield* Effect.try({ try: () => project(item, rows.filter(row => machineCollection(row.id))), catch: message });
+      const projection = yield* Effect.fromResult(project(item, rows.filter(row => machineCollection(row.id))));
 
       if (machine && projection.claims.recipe) projection.system = yield* recipeSystem(item, projection.claims.recipe).pipe(Effect.mapError(message));
 
@@ -189,14 +189,14 @@ export function readEntries<T>(entries: readonly Entry[], registry: RegistryRef<
   return entries.flatMap(({ id, value, owner, namespace, settings, folder, root }) => id === registry.id ? [{ value: value as T, owner, namespace, settings: structuredClone(settings), folder, root }] : []);
 }
 
-/** The objects an entry's value holds, itself included; throws for a value that isn't plain data. */
-function entryData(value: unknown, objects = new Set<object>(), path = ""): Set<object> {
-  if (typeof value === "number" && !Number.isFinite(value)) throw new Error(`${path || "value"} must be finite`);
+/** The objects an entry's value holds, itself included, or why the value isn't plain data. */
+function entryData(value: unknown, objects = new Set<object>(), path = ""): Result.Result<Set<object>, string> {
+  if (typeof value === "number" && !Number.isFinite(value)) return Result.fail(`${path || "value"} must be finite`);
 
-  if (value === null || typeof value !== "object" || objects.has(value)) return objects;
+  if (value === null || typeof value !== "object" || objects.has(value)) return Result.succeed(objects);
   const prototype = Object.getPrototypeOf(value);
 
-  if (prototype !== null && prototype !== Object.prototype && prototype !== Array.prototype) throw new Error(`${path || "value"} must be a data object or array`);
+  if (prototype !== null && prototype !== Object.prototype && prototype !== Array.prototype) return Result.fail(`${path || "value"} must be a data object or array`);
   objects.add(value);
 
   for (const property of Reflect.ownKeys(value)) {
@@ -204,47 +204,51 @@ function entryData(value: unknown, objects = new Set<object>(), path = ""): Set<
     const descriptor = Object.getOwnPropertyDescriptor(value, property);
     const field = path ? `${path}.${String(property)}` : String(property);
 
-    if (!descriptor || !Object.hasOwn(descriptor, "value")) throw new Error(`${field} must be a data property`);
+    if (!descriptor || !Object.hasOwn(descriptor, "value")) return Result.fail(`${field} must be a data property`);
 
-    if (!descriptor.enumerable || typeof property === "symbol") throw new Error(`${field} must be an enumerable string property`);
+    if (!descriptor.enumerable || typeof property === "symbol") return Result.fail(`${field} must be an enumerable string property`);
+    const inner = entryData(descriptor.value, objects, field);
 
-    entryData(descriptor.value, objects, field);
+    if (Result.isFailure(inner)) return inner;
   }
 
-  return objects;
+  return Result.succeed(objects);
 }
 
-function freeze(value: unknown): void {
-  for (const object of entryData(value)) Object.freeze(object);
+/** Freezes plain data `value` through, or says why it isn't plain data. */
+function frozen(value: unknown): Result.Result<void, string> {
+  return Result.map(entryData(value), objects => {
+    for (const object of objects) Object.freeze(object);
+  });
+}
+
+/** What a package's own code (a registry's schema or key) returned, or what it threw, as text. */
+function packageCode<A>(code: () => A): Result.Result<A, string> {
+  try {
+    return Result.succeed(code());
+  } catch (error) {
+    return Result.fail(message(error));
+  }
 }
 
 type Candidate = { provider: RegistryHandle; entry: Entry };
 
-/** Decodes a candidate's entry with its registry's schema and freezes the decoded value in its place. */
-function validateEntry({ provider, entry }: Candidate): void {
+/** Decodes a candidate's entry with its registry's schema and freezes the decoded value in its place; a failure names the entry. */
+function validateEntry({ provider, entry }: Candidate): Result.Result<void, string> {
   // The schema checked the value its key reads.
   const handle: RegistryRef<unknown> = provider;
-
-  try {
-    freeze(entry.value);
-    const decoded = decodeEntry(provider.schema, entry.value);
-
-    if (!decoded.ok) throw new Error(decoded.error);
+  const validated = Result.flatMap(frozen(entry.value), () => Result.flatMap(packageCode(() => decodeEntry(provider.schema, entry.value)), decoded => {
+    if (!decoded.ok) return Result.fail(decoded.error);
     entry.value = decoded.value;
-    freeze(entry.value);
-  } catch (error) {
-    let key: string | undefined;
 
-    try {
-      const candidate = Object.isFrozen(entry.value) ? handle.key?.(entry.value) : undefined;
+    return frozen(entry.value);
+  }));
 
-      if (typeof candidate === "string") key = candidate;
-    } catch {
-      // An invalid entry may not have the fields its key needs.
-    }
+  if (Result.isSuccess(validated)) return validated;
+  // An invalid entry may not have the fields its key needs.
+  const key = Object.isFrozen(entry.value) ? Result.getOrUndefined(packageCode(() => handle.key?.(entry.value))) : undefined;
 
-    throw new Error(`${provider.id}${key === undefined ? "" : ` ${key}`}: ${message(error)}`);
-  }
+  return Result.fail(`${provider.id}${typeof key === "string" ? ` ${key}` : ""}: ${validated.failure}`);
 }
 
 /**
@@ -264,46 +268,35 @@ export function parseEntries(office: Pick<Office, "dir" | "references">, setUp: 
   const entries: Entry[] = office.references.map(reference => {
     const value = structuredClone(reference);
 
-    freeze(value);
+    // office.yaml's references are decoded data.
+    Result.getOrThrow(frozen(value));
 
     return { id: references.id, value, owner: "office.yaml", namespace: "office.yaml", settings: {}, folder: office.dir, root: office.dir };
   });
 
   for (const { name, namespace, settings, folder, root, registered } of setUp) {
-    try {
-      const additions = registered.additions.map(({ id, value }) => {
-        const provider = providers.get(id);
+    const additions = Result.all(registered.additions.map(({ id, value }): Result.Result<Candidate, string> => {
+      const provider = providers.get(id);
 
-        if (!provider) throw new Error(`no provider registered ${id}`);
+      if (!provider) return Result.fail(`no provider registered ${id}`);
 
-        try {
-          entryData(value);
+      return Result.mapBoth(entryData(value), { onFailure: failure => `${id}: ${failure}`, onSuccess: () => ({ provider, entry: { id, value, owner: name, namespace, settings, folder, root } }) });
+    }));
 
-          return { provider, entry: { id, value, owner: name, namespace, settings, folder, root } };
-        } catch (error) {
-          throw new Error(`${id}: ${message(error)}`);
-        }
-      });
-
-      prepared.set(name, additions);
-    } catch (error) {
-      problems.push({ packages: [name], message: message(error) });
-    }
+    if (Result.isFailure(additions)) problems.push({ packages: [name], message: additions.failure });
+    else prepared.set(name, additions.success);
   }
 
   for (const [name, additions] of prepared) {
-    try {
-      const own = additions.map(candidate => {
-        validateEntry(candidate);
+    const own = Result.all(additions.map(candidate => Result.map(validateEntry(candidate), () => candidate.entry)));
 
-        return candidate.entry;
-      });
-
-      entries.push(...own);
-      rows.set(name, own);
-    } catch (error) {
-      problems.push({ packages: [name], message: message(error) });
+    if (Result.isFailure(own)) {
+      problems.push({ packages: [name], message: own.failure });
+      continue;
     }
+
+    entries.push(...own.success);
+    rows.set(name, own.success);
   }
 
   problems.push(...keyProblems(entries, providers));

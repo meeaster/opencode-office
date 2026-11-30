@@ -45,13 +45,6 @@ const asset = Effect.fnUntraced(function* (item: InstalledPackage, file: string)
 /** A recipe without its ready paths, which its bootstrap file adds to; decoded with `openDecodeOptions`, which drop the recipe's name and ready paths. */
 const RecipeBlock = SystemBlock.mapFields(Struct.omit(["ready"]));
 
-/** `result`'s value, or an error naming each problem. */
-function decoded<T>(result: Result.Result<T, string[]>): T {
-  if (Result.isFailure(result)) throw new Error(result.failure.join("; "));
-
-  return result.success;
-}
-
 type ClaimRow = { id: string; value: unknown };
 
 /** Gathering already validated each value against its registry id. */
@@ -60,11 +53,11 @@ function isClaim<Value>(row: ClaimRow, registry: RegistryRef<Value>): row is { i
 }
 
 /**
- * Project a package's machine entries without reading a file; throws naming what is wrong.
+ * Project a package's machine entries without reading a file, or say what is wrong.
  * A recipe holds only the ready paths it names: `recipeSystem` adds its
  * bootstrap file's. The manifest is not changed.
  */
-export function project(item: InstalledPackage, rows: readonly ClaimRow[]): Projection {
+export function project(item: InstalledPackage, rows: readonly ClaimRow[]): Result.Result<Projection, string> {
   const claims: MachineClaims = { required: [], provided: [], tasks: [] };
   const names = new Set<string>();
   let system: SystemBlock | undefined;
@@ -75,31 +68,33 @@ export function project(item: InstalledPackage, rows: readonly ClaimRow[]): Proj
     else if (isClaim(row, mise.tasks) || isClaim(row, mise.installs)) {
       const task = row.value;
 
-      if (names.has(task.name)) throw new Error(`duplicate task ${item.entry.name}:${task.name}`);
+      if (names.has(task.name)) return Result.fail(`duplicate task ${item.entry.name}:${task.name}`);
       names.add(task.name);
 
       if (isClaim(row, mise.installs)) {
-        if (claims.install) throw new Error(`duplicate host install of ${item.entry.name}`);
+        if (claims.install) return Result.fail(`duplicate host install of ${item.entry.name}`);
 
         claims.install = row.value;
       } else claims.tasks.push(task);
     } else if (isClaim(row, mise.recipes)) {
-      if (system) throw new Error(`duplicate system setup of ${item.entry.name}`);
+      if (system) return Result.fail(`duplicate system setup of ${item.entry.name}`);
       const recipe = row.value;
+      const block = decode(RecipeBlock, recipe, openDecodeOptions);
 
-      system = { ...decoded(decode(RecipeBlock, recipe, openDecodeOptions)), ready: [...recipe.ready] };
+      if (Result.isFailure(block)) return Result.fail(block.failure.join("; "));
+      system = { ...block.success, ready: [...recipe.ready] };
 
-      if (!defaultOffSetting(item.manifest.settings, system.setting)) throw new Error(`system recipe ${recipe.name}: its setting ${system.setting} must be declared type: boolean with default: false, so it defaults to off`);
+      if (!defaultOffSetting(item.manifest.settings, system.setting)) return Result.fail(`system recipe ${recipe.name}: its setting ${system.setting} must be declared type: boolean with default: false, so it defaults to off`);
       claims.recipe = recipe;
     }
   }
 
-  return { claims, system };
+  return Result.succeed({ claims, system });
 }
 
 /**
  * A recipe's effective setup, for what applies or checks the machine: its ready
- * paths and each file its bootstrap file makes present. Reads that file; throws naming what is wrong.
+ * paths and each file its bootstrap file makes present. Reads that file; fails naming what is wrong.
  */
 export const recipeSystem = Effect.fn("mise.recipeSystem")(function* (item: InstalledPackage, { name, ...block }: Recipe) {
   yield* asset(item, block.bootstrap);
