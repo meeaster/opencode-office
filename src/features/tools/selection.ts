@@ -21,11 +21,9 @@
 // active mise config; installed paths are machine state (src/features/tools/applied.ts).
 import { join } from "node:path";
 
-import { Effect, FileSystem } from "effect";
-import type { ChildProcessSpawner } from "effect/process";
+import { Effect, FileSystem, Result } from "effect";
 
 import type { GatheredPackage } from "../../gather.ts";
-import { machineFolders } from "../machine/paths.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import type { ToolLock } from "../../lock-schema.ts";
 import { ageHours } from "./sfw.ts";
@@ -34,26 +32,28 @@ import { machineFile } from "../mise-integration/delivery.ts";
 import { compareToolVersions } from "./versions.ts";
 import { type Admission, admitTools, type Consumer, consumersOf, consumersThat, type Demand } from "./admission.ts";
 import { officeRegistry, type RegistryRead } from "./registry.ts";
-import type { Ran } from "./process.ts";
-
-/** The variables a planning run of mise gets. */
-export type PlanningEnvironment = Readonly<Record<string, string>>;
-
-/** How mise runs: its whole argument list, folder and environment; succeeds with its exit status and output (status 1 when it didn't start). */
-export type Run = (argv: readonly string[], options: { cwd: string; env: PlanningEnvironment }) => Effect.Effect<Ran, never, ChildProcessSpawner.ChildProcessSpawner>;
+import { type Isolation, Mise, miseWarnings, type Program } from "./mise/mise.ts";
 
 /**
  * What selecting needs: the mise command (the office's Socket Firewall, then the operation's one
- * mise, at the office's pin, by absolute path), how to run it, the environment to start from, mise's
- * registry, and the folders of the runtimes an isolated run of mise needs, such as node and pnpm
- * for npm tools, as the host's own toolchain resolves them (src/features/tools/host.ts).
+ * mise, at the office's pin, by absolute path), mise's registry, and the folders of the runtimes an
+ * isolated run of mise needs, such as node and pnpm for npm tools, as the host's own toolchain
+ * resolves them (src/features/tools/host.ts).
  */
-export type SelectionInputs = { mise: readonly string[]; run: Run; env: Readonly<Record<string, string | undefined>>; registry?: RegistryRead; runtimes?: readonly string[] };
+export type SelectionInputs = { mise: Program; registry?: RegistryRead; runtimes?: readonly string[] };
 
-/** What a selection said, one line each; with `ok` false, office.lock is left as it was. */
-export type Selection = { ok: boolean; lines: string[] };
+/** What a step on the shared tools said, one line each, and what failed, each without its FAILED; with a failure, nothing changed. */
+export type ToolOutcome = { lines: string[]; failures: string[] };
+
+/** A selection's outcome; with a failure, office.lock is left as it was. */
+export type Selection = ToolOutcome;
 
 export type ToolSelection = Selection & { edit?: (previous: ToolLock) => ToolLock };
+
+/** The lines of `outcome` as office prints them: what it said, then each failure after FAILED. */
+export function outcomeLines({ lines, failures }: ToolOutcome): string[] {
+  return [...lines, ...failures.map(failure => `FAILED ${failure}`)];
+}
 
 /** A tool the batch asks mise for, with its effective age. */
 type Planned = { demand: Demand; age: string };
@@ -68,69 +68,6 @@ export function effectiveAge(blanket: string, consumers: readonly Consumer[], ov
 /** Each package entry's own release age in office.yaml. */
 export function packageAges(office: Pick<Office, "packages">): Map<string, string> {
   return new Map(office.packages.flatMap(entry => entry.minimumReleaseAge === undefined ? [] : [[entry.name, entry.minimumReleaseAge]]));
-}
-
-/** The planning mise.toml: the blanket age, then every planned tool at `latest`, with its own age where that differs. */
-export function planningToml(blanket: string, planned: readonly Planned[]): string {
-  const tools = planned.map(({ demand, age }) => ageHours(age) === ageHours(blanket)
-    ? `${JSON.stringify(demand.name)} = "latest"`
-    : `${JSON.stringify(demand.name)} = { version = "latest", minimum_release_age = ${JSON.stringify(age)} }`);
-
-  return ["[settings]", `minimum_release_age = ${JSON.stringify(blanket)}`, "", "[tools]", ...tools, ""].join("\n");
-}
-
-/** The exact release of each tool a dry run would install, by the name the planning file gives it; a tool named twice is an error. */
-function plannedInstalls(stdout: string): Map<string, string> {
-  const selected = new Map<string, string>();
-
-  for (const line of stdout.split("\n")) {
-    const match = /^Would install (\S+)@([^@\s]+)$/.exec(line.trim());
-
-    if (match === null) continue;
-
-    if (selected.has(match[1])) throw new Error(`mise planned ${match[1]} twice`);
-    selected.set(match[1], match[2]);
-  }
-
-  return selected;
-}
-
-/**
- * The environment of an isolated mise run: the caller's without any MISE_ variable, every mise
- * folder inside `root`, and only `trusted` trusted. A run that installs passes its own data folder
- * after this. The caller's mise shims leave PATH too: a shim resolves its tool through the config
- * this run hides. The `runtimes` folders come first instead, so a program the run needs, such as
- * npm tools' node and pnpm, is the one the host's toolchain resolved before isolating.
- */
-export function isolatedEnvironment(base: SelectionInputs["env"], shims: string, root: string, trusted: string, runtimes: readonly string[] = []) {
-  const env: Record<string, string> = {};
-
-  for (const [key, value] of Object.entries(base)) {
-    // __MISE_ too: an activated shell's __MISE_DIFF makes mise strip the PATH entries it thinks it
-    // added, the runtimes' folders among them.
-    if (value !== undefined && !key.startsWith("MISE_") && !key.startsWith("__MISE_")) env[key] = value;
-  }
-
-  const path = [...runtimes, ...(env.PATH ?? "").split(":").filter(dir => dir !== "" && dir !== shims && !runtimes.includes(dir))].join(":");
-
-  return {
-    ...env,
-    PATH: path,
-    MISE_CONFIG_DIR: join(root, "config"),
-    MISE_GLOBAL_CONFIG_FILE: join(root, "config/config.toml"),
-    MISE_SYSTEM_CONFIG_DIR: join(root, "system"),
-    MISE_DATA_DIR: join(root, "data"),
-    MISE_STATE_DIR: join(root, "state"),
-    MISE_CACHE_DIR: join(root, "cache"),
-    MISE_CEILING_PATHS: root,
-    MISE_TRUSTED_CONFIG_PATHS: trusted,
-    MISE_AUTO_INSTALL: "0",
-  };
-}
-
-/** The mise output lines worth passing on: its warnings, such as a release its age left out or a missing date. */
-function diagnostics(stderr: string): string[] {
-  return stderr.split("\n").map(line => line.trim()).filter(line => /^mise\s+WARN\b/.test(line));
 }
 
 /** Whether office.lock's `locked` version no longer serves `demand`: missing, below its floor, or not the owner's `held` version. */
@@ -166,54 +103,53 @@ function stopped(failure: string) {
   return { ok: false, failure } satisfies Step<never>;
 }
 
-/** How a selection runs mise: the command, how to run it, and the lines mise's warnings go to. */
-type MiseRuns = Pick<SelectionInputs, "mise" | "run"> & { lines: string[] };
-
-const runMise = Effect.fnUntraced(function* ({ mise, run, lines }: MiseRuns, argv: readonly string[], cwd: string, env: PlanningEnvironment) {
-  const result = yield* run([...mise, ...argv], { cwd, env });
-
-  lines.push(...diagnostics(result.stderr));
-
-  return result;
-});
+/** How a selection runs mise: the command, and the lines mise's warnings go to. */
+type MiseRuns = { mise: Program; lines: string[] };
 
 /** Each held tool's version, once mise lists it among the tool's releases at no age limit, as exact requests aren't age-filtered. */
-const heldReleases = Effect.fnUntraced(function* (demands: readonly Demand[], holds: Admission["holds"], runs: MiseRuns, cwd: string, env: PlanningEnvironment) {
+const heldReleases = Effect.fnUntraced(function* (demands: readonly Demand[], holds: Admission["holds"], { mise, lines }: MiseRuns, isolation: Isolation) {
+  const service = yield* Mise;
   const selected = new Map<string, string>();
 
   for (const demand of demands) {
     const hold = holds.get(demand.name);
 
     if (hold === undefined) continue;
-    const listed = yield* runMise(runs, ["ls-remote", demand.name, hold.version], cwd, { ...env, MISE_MINIMUM_RELEASE_AGE: "0d" });
+    const listed = yield* service.listsRelease(mise, isolation, demand.name, hold.version).pipe(Effect.result);
 
-    if (listed.status !== 0) return stopped(`mise couldn't list the releases of tool ${demand.name} to check ${machineFile}'s ${hold.key} = ${hold.version} (exit ${listed.status}): ${listed.stderr.trim()}`);
+    if (Result.isFailure(listed)) {
+      lines.push(...miseWarnings(listed.failure.stderr));
 
-    if (!listed.stdout.split("\n").some(line => line.trim() === hold.version)) return stopped(`${machineFile} holds tool ${hold.key} at ${hold.version}, which isn't one of the releases mise lists for ${demand.name}; ${consumersThat(demand, "requires", "require")} it: pin one exact release there, or remove the entry`);
+      return stopped(`mise couldn't list the releases of tool ${demand.name} to check ${machineFile}'s ${hold.key} = ${hold.version} (exit ${listed.failure.status}): ${listed.failure.stderr.trim()}`);
+    }
+
+    lines.push(...listed.success.warnings);
+
+    if (!listed.success.listed) return stopped(`${machineFile} holds tool ${hold.key} at ${hold.version}, which isn't one of the releases mise lists for ${demand.name}; ${consumersThat(demand, "requires", "require")} it: pin one exact release there, or remove the entry`);
     selected.set(demand.name, hold.version);
   }
 
   return { ok: true, value: selected } satisfies Step<Map<string, string>>;
 });
 
-/** Each planned tool's release from one `mise upgrade --bump --dry-run` of the planning mise.toml in `dir`, each at or above its floor. */
-const plannedReleases = Effect.fnUntraced(function* (planned: readonly Planned[], blanket: string, runs: MiseRuns, dir: string, env: PlanningEnvironment) {
-  const fs = yield* FileSystem.FileSystem;
+/** Each planned tool's release from one `mise upgrade --bump --dry-run` of the planning mise.toml, each at or above its floor; a tool's own age only where it differs from the blanket one. */
+const plannedReleases = Effect.fnUntraced(function* (planned: readonly Planned[], blanket: string, { mise, lines }: MiseRuns, isolation: Isolation) {
   const selected = new Map<string, string>();
 
   if (planned.length === 0) return { ok: true, value: selected } satisfies Step<Map<string, string>>;
-  yield* fs.writeFileString(join(dir, "mise.toml"), planningToml(blanket, planned));
-  const result = yield* runMise(runs, ["upgrade", "--bump", "--dry-run"], dir, env);
+  const tools = planned.map(({ demand, age }) => ageHours(age) === ageHours(blanket) ? { name: demand.name } : { name: demand.name, age });
+  const result = yield* (yield* Mise).plan(mise, isolation, blanket, tools).pipe(Effect.result);
 
-  if (result.status !== 0) return stopped(`mise couldn't plan the tools' releases (exit ${result.status}): ${result.stderr.trim()}`);
+  if (Result.isFailure(result)) {
+    const failure = result.failure;
 
-  let installs: Map<string, string>;
+    lines.push(...miseWarnings(failure.stderr));
 
-  try {
-    installs = plannedInstalls(result.stdout);
-  } catch (error) {
-    return stopped(error instanceof Error ? error.message : String(error));
+    return stopped(failure._tag === "MiseFailed" ? `mise couldn't plan the tools' releases (exit ${failure.status}): ${failure.stderr.trim()}` : failure.issues.join("; "));
   }
+
+  lines.push(...result.success.warnings);
+  const installs = result.success.installs;
 
   for (const { demand } of planned) {
     // mise prints a tool of its core backend by its short name: core:bun as bun.
@@ -240,23 +176,23 @@ type Chosen = { demand: Demand; version: string };
  * them (none, one below a raised minimum, or not the owner's hold), asks mise nothing when there
  * are none, and leaves every other entry as it is.
  */
-export const planTools = Effect.fn("selection.planTools")(function* (office: Office, packages: readonly GatheredPackage[], { mise, run, env, registry = officeRegistry(office), runtimes = [], unmet = false }: SelectionInputs & { unmet?: boolean }) {
+export const planTools = Effect.fn("selection.planTools")(function* (office: Office, packages: readonly GatheredPackage[], { mise, registry = officeRegistry(office), runtimes = [], unmet = false }: SelectionInputs & { unmet?: boolean }) {
   const lines: string[] = [];
-  const failed = (line: string): ToolSelection => ({ ok: false, lines: [...lines, `FAILED ${line}; ${lockFile} is left as it was`] });
+  const failed = (line: string): ToolSelection => ({ lines, failures: [`${line}; ${lockFile} is left as it was`] });
   const admission = yield* admitTools(office, packages, registry);
 
-  if (admission.problems.length) return { ok: false, lines: [...admission.problems.map(problem => `FAILED ${problem.message}`), `FAILED the packages' tools don't pass admission; ${lockFile} is left as it was`] } satisfies ToolSelection;
+  if (admission.problems.length) return { lines: [], failures: [...admission.problems.map(problem => problem.message), `the packages' tools don't pass admission; ${lockFile} is left as it was`] } satisfies ToolSelection;
 
   const read = lockSections(yield* readLockText(office.dir)).tools;
 
   if (!read.ok) return failed(read.error.message);
   const demands = (unmet ? unmetDemands(admission, read.value) : admission.managed).toSorted((a, b) => a.name.localeCompare(b.name));
 
-  if (demands.length === 0 && unmet) return { ok: true, lines } satisfies ToolSelection;
+  if (demands.length === 0 && unmet) return { lines, failures: [] } satisfies ToolSelection;
   const blanket = office.tools.minimumReleaseAge;
   const overrides = packageAges(office);
   const planned: Planned[] = demands.flatMap(demand => admission.holds.has(demand.name) ? [] : [{ demand, age: effectiveAge(blanket, demand.consumers, overrides) }]);
-  const runs: MiseRuns = { mise, run, lines };
+  const runs: MiseRuns = { mise, lines };
   const fs = yield* FileSystem.FileSystem;
 
   return yield* Effect.scoped(Effect.gen(function* () {
@@ -266,11 +202,10 @@ export const planTools = Effect.fn("selection.planTools")(function* (office: Off
 
     yield* fs.makeDirectory(plan);
     yield* fs.makeDirectory(releases);
-    const environment = isolatedEnvironment(env, (yield* machineFolders).miseShims, root, plan, runtimes);
-    const held = yield* heldReleases(demands, admission.holds, runs, releases, environment);
+    const held = yield* heldReleases(demands, admission.holds, runs, { root, dir: releases, trusted: plan, runtimes });
 
     if (!held.ok) return failed(held.failure);
-    const batch = yield* plannedReleases(planned, blanket, runs, plan, environment);
+    const batch = yield* plannedReleases(planned, blanket, runs, { root, dir: plan, trusted: plan, runtimes });
 
     if (!batch.ok) return failed(batch.failure);
 
@@ -306,15 +241,15 @@ export const planTools = Effect.fn("selection.planTools")(function* (office: Off
       return tools;
     };
 
-    return { ok: true, lines, edit } satisfies ToolSelection;
+    return { lines, failures: [], edit } satisfies ToolSelection;
   }));
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Plans the tools' releases (`planTools`) and records them in office.lock in one edit. */
 export const selectTools = Effect.fn("selection.selectTools")(function* (office: Office, packages: readonly GatheredPackage[], inputs: SelectionInputs & { unmet?: boolean }) {
-  const { ok, lines, edit } = yield* planTools(office, packages, inputs);
+  const { lines, failures, edit } = yield* planTools(office, packages, inputs);
 
   if (edit) yield* editLock(office.dir, sections => { sections.tools = edit(sections.tools); });
 
-  return { ok, lines } satisfies Selection;
+  return { lines, failures } satisfies Selection;
 });

@@ -18,7 +18,7 @@ test("a newer desired release waits for an upgrade, which stages every change be
   select("alpha", "gamma");
   await sync(await readOffice(office), { scope: "packages" });
   await lock({ "core:bun": { version: "1.4.4" } });
-  expect((await apply(fakeMise())).ok).toBe(true);
+  expect((await apply(fakeMise())).failures).toEqual([]);
 
   // A bump and the owner's new provider version: plain apply keeps what is active; a consumer needing the newer one is told to upgrade.
   select("alpha", "gamma, settings: {version: 1.1.0}");
@@ -26,22 +26,20 @@ test("a newer desired release waits for an upgrade, which stages every change be
   await lock({ "core:bun": { version: "1.4.5" } });
   const held = await active();
 
-  expect(await apply(fakeMise())).toEqual({ ok: true, lines: ["tool widget 1.0.0 stays active; 1.1.0 is desired: office up --upgrade switches to it", "tool core:bun 1.4.4 stays active; 1.4.5 is desired: office up --upgrade switches to it"] });
+  expect(await apply(fakeMise())).toEqual({ failures: [], lines: ["tool widget 1.0.0 stays active; 1.1.0 is desired: office up --upgrade switches to it", "tool core:bun 1.4.4 stays active; 1.4.5 is desired: office up --upgrade switches to it"] });
   expect(await active()).toEqual(held);
   expect(await resolved("core:bun", "bun", "1.4.5")).toEqual({ status: "upgrade-pending", version: "1.4.4" });
 
   // A staging task that fails, before the other tool: nothing staged, nothing switched.
   const broken = await apply(fakeMise({ failing: ["widget"] }), true);
 
-  expect(broken.lines.slice(-2)).toEqual(["FAILED staging tool widget@1.1.0 with its package's task stage failed (exit 1): task stage failed", "FAILED nothing was staged or switched"]);
+  expect(broken.failures).toEqual(["staging tool widget@1.1.0 with its package's task stage failed (exit 1): task stage failed", "nothing was staged or switched"]);
   expect(await active()).toEqual(held);
 
   // The widget stages, then mise's own verification of bun's download fails: neither switches, and mise's words are what fails.
   const failed = await apply(fakeMise({ broken: { "core:bun": "Checksum mismatch for file bun-linux-x64.zip" } }), true);
 
-  expect(failed.ok).toBe(false);
-  expect(failed.lines.at(-1)).toBe("FAILED staged widget, but no tool was switched");
-  expect(failed.lines.at(-2)).toBe("FAILED installing tool core:bun@1.4.5 failed (exit 1): mise ERROR Failed to install core:bun@1.4.5: Checksum mismatch for file bun-linux-x64.zip");
+  expect(failed.failures).toEqual(["installing tool core:bun@1.4.5 failed (exit 1): mise ERROR Failed to install core:bun@1.4.5: Checksum mismatch for file bun-linux-x64.zip", "staged widget, but no tool was switched"]);
   expect(await active()).toEqual(held);
 
   const upgraded = await apply(fakeMise(), true);
@@ -58,14 +56,14 @@ test("an upgrade refuses a downgrade, a desired release below a minimum or off t
   select("alpha");
   await sync(await readOffice(office), { scope: "packages" });
   await lock({ "core:bun": { version: "1.4.5" } });
-  expect((await apply(fakeMise())).ok).toBe(true);
+  expect((await apply(fakeMise())).failures).toEqual([]);
   const before = await active();
 
   const refusals: [() => Promise<void>, string][] = [
-    [() => lock({ "core:bun": { version: "1.4.4" } }), "FAILED refused tool core:bun 1.4.4: it is older than 1.4.5, the highest version applied here, and a tool is never downgraded"],
-    [() => lock({ "core:bun": { version: "1.4.3" } }), "FAILED office.lock records tool core:bun 1.4.3, below the 1.4.4 package alpha needs; run office bump"],
-    [() => lock({}), "FAILED office.lock has no release of tool core:bun, which package alpha requires; run office bump"],
-    [async () => { await lock({ "core:bun": { version: "1.4.6" } }); write(join(office, "machine.toml"), '[tools]\nbun = "1.4.5"\n'); }, "FAILED machine.toml holds tool bun at 1.4.5, but office.lock records 1.4.6; run office bump"],
+    [() => lock({ "core:bun": { version: "1.4.4" } }), "refused tool core:bun 1.4.4: it is older than 1.4.5, the highest version applied here, and a tool is never downgraded"],
+    [() => lock({ "core:bun": { version: "1.4.3" } }), "office.lock records tool core:bun 1.4.3, below the 1.4.4 package alpha needs; run office bump"],
+    [() => lock({}), "office.lock has no release of tool core:bun, which package alpha requires; run office bump"],
+    [async () => { await lock({ "core:bun": { version: "1.4.6" } }); write(join(office, "machine.toml"), '[tools]\nbun = "1.4.5"\n'); }, "machine.toml holds tool bun at 1.4.5, but office.lock records 1.4.6; run office bump"],
   ];
 
   for (const [arrange, refusal] of refusals) {
@@ -73,8 +71,7 @@ test("an upgrade refuses a downgrade, a desired release below a minimum or off t
     const mise = fakeMise();
     const result = await apply(mise, true);
 
-    expect(result.ok).toBe(false);
-    expect(result.lines).toEqual([refusal, "FAILED no tool was installed or switched"]);
+    expect(result).toEqual({ lines: [], failures: [refusal, "no tool was installed or switched"] });
     expect(mise.calls).toEqual([]);
     expect(await active()).toEqual(before);
   }
@@ -85,8 +82,8 @@ test("an upgrade refuses a downgrade, a desired release below a minimum or off t
   const missing = fakeMise({ broken: { "core:bun": "unzip is required to extract bun-linux-x64.zip but was not found" } });
   const prerequisite = await apply(missing, true);
 
-  expect(prerequisite.lines).toEqual(["FAILED installing tool core:bun@1.4.6 failed (exit 1): mise ERROR Failed to install core:bun@1.4.6: unzip is required to extract bun-linux-x64.zip but was not found", "FAILED nothing was staged or switched"]);
-  expect(missing.calls.map(call => call.argv[2])).toEqual(["install"]);
+  expect(prerequisite.failures).toEqual(["installing tool core:bun@1.4.6 failed (exit 1): mise ERROR Failed to install core:bun@1.4.6: unzip is required to extract bun-linux-x64.zip but was not found", "nothing was staged or switched"]);
+  expect(missing.calls.map(call => call.operation)).toEqual(["installExact"]);
   expect(readdirSync(join(dir, "state/tools/managed/core%3Abun")).filter(name => name.startsWith("1.4.6"))).toEqual([]);
   expect(await active()).toEqual(before);
 });
@@ -103,7 +100,7 @@ test("each run reconciles executables with the current consumers: nothing stages
   const unchanged = fakeMise();
 
   // Every executable the consumers name is applied already: nothing stages.
-  expect(await apply(unchanged)).toEqual({ ok: true, lines: [] });
+  expect(await apply(unchanged)).toEqual({ lines: [], failures: [] });
   expect(unchanged.calls).toEqual([]);
 
   // A package needing a third executable of the same version: plain up stages it.
@@ -126,7 +123,7 @@ test("each run reconciles executables with the current consumers: a deselected t
   select("alpha", "gamma");
   await sync(await readOffice(office), { scope: "packages" });
   await lock({ "core:bun": { version: "1.4.5" } });
-  expect((await apply(fakeMise())).ok).toBe(true);
+  expect((await apply(fakeMise())).failures).toEqual([]);
   select("alpha");
   await sync(await readOffice(office), { scope: "packages" });
   expect((await apply(fakeMise())).lines).toEqual(["tool core:bun left PATH: no package requires it here any more"]);
@@ -140,6 +137,6 @@ test("each run reconciles executables with the current consumers: a deselected t
   await lock({ "core:bun": { version: "1.4.4" } });
   const lower = fakeMise();
 
-  expect((await apply(lower)).lines).toEqual(["FAILED refused tool core:bun 1.4.4: it is older than 1.4.5, the highest version applied here, and a tool is never downgraded", "FAILED no tool was installed or switched"]);
+  expect((await apply(lower)).failures).toEqual(["refused tool core:bun 1.4.4: it is older than 1.4.5, the highest version applied here, and a tool is never downgraded", "no tool was installed or switched"]);
   expect(lower.calls).toEqual([]);
 });

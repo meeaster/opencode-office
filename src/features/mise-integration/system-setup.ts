@@ -23,10 +23,10 @@
 // never `office up --upgrade`, never another process, never a pin. Declining keeps it serving as it
 // was. A terminal inside the server can't restart it synchronously, so the restart is queued as
 // setup's last act.
-import { basename, join } from "node:path";
+import { join } from "node:path";
 
-import { Config, Effect, FileSystem, Option, type PlatformError, Result, Schema, Stream } from "effect";
-import { ChildProcess, type ChildProcessSpawner } from "effect/process";
+import { Config, Effect, FileSystem, Option, type PlatformError, Result } from "effect";
+import type { ChildProcessSpawner } from "effect/process";
 
 import type { StaleServer } from "../opencode/host-server.ts";
 import { machineFolders } from "../machine/paths.ts";
@@ -36,39 +36,12 @@ import { systemApplies } from "./system.ts";
 import { destinationProblems } from "./projection.ts";
 import { machineFiles } from "./delivery.ts";
 import type { GatheredPackage } from "../../gather.ts";
-import { decode, openDecodeOptions } from "../../parse.ts";
+import { Mise } from "../tools/mise/mise.ts";
+import { runCommand } from "../tools/process.ts";
 import { type Ask, inherit, progress, say, warn } from "../../report/index.ts";
-
-/** A command's outcome: its exit status and what it printed, when it didn't print to the terminal. */
-export type RunResult = { status: number; stdout: string; stderr: string };
-
-/**
- * Runs a command; `env` adds to this process's environment, and a variable set to undefined is
- * left out; `terminal` gives it this terminal, for sudo's password prompt.
- */
-export type Run = (command: string[], options: { env?: Record<string, string | undefined>; cwd?: string; terminal?: boolean }) => Effect.Effect<RunResult, never, ChildProcessSpawner.ChildProcessSpawner>;
-
-// Not detached, so a Ctrl+C in the terminal reaches it, and mise's sudo prompt gets the terminal.
-const runCommand: Run = (command, { env, cwd, terminal = false }) => Effect.scoped(Effect.gen(function* () {
-  const options = { env, extendEnv: true, cwd, detached: false } as const;
-
-  if (terminal) {
-    const child = yield* ChildProcess.make(command[0], command.slice(1), { ...options, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
-
-    return { status: Number(yield* child.exitCode), stdout: "", stderr: "" } satisfies RunResult;
-  }
-
-  const child = yield* ChildProcess.make(command[0], command.slice(1), { ...options, stdin: "ignore" });
-  const [stdout, stderr, status] = yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr)), child.exitCode], { concurrency: "unbounded" });
-
-  return { status: Number(status), stdout, stderr } satisfies RunResult;
-})).pipe(Effect.catchTag("PlatformError", (error) => Effect.succeed({ status: 1, stdout: "", stderr: error.message } satisfies RunResult)));
 
 /** What a prepare script's --check exits with when a run would change something. */
 const prepareWouldChange = 100;
-
-/** Variables that would point mise at other config than the scope's. */
-const foreignConfig = ["MISE_GLOBAL_CONFIG_FILE", "MISE_CONFIG_FILE", "MISE_ENV", "MISE_OVERRIDE_CONFIG_FILENAMES", "MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES"];
 
 const platformFailure = (error: PlatformError.PlatformError) => Effect.fail(new OfficeError({ message: error.message }));
 
@@ -79,28 +52,6 @@ const declaresBootstrap = (path: string) => FileSystem.FileSystem.pipe(
   Effect.flatMap(fs => fs.readFileString(path)),
   Effect.map(text => /^\s*\[\s*bootstrap[.\]\s]/m.test(text)),
 );
-
-/**
- * Runs `body` with an environment in which mise reads only the office's machine-wide files, in
- * the order mise's global conf.d holds their links. The scratch folder goes when it returns.
- */
-const inScope = <A>(office: Office, body: (env: Record<string, string | undefined>) => Effect.Effect<A, never, ChildProcessSpawner.ChildProcessSpawner>) => Effect.scoped(Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "office-system-" });
-  const conf = join(dir, "conf.d");
-
-  yield* fs.makeDirectory(conf);
-  yield* fs.makeDirectory(join(dir, "system"));
-
-  for (const [index, file] of (yield* machineFiles(office)).entries()) yield* fs.symlink(file, join(conf, `${String(index).padStart(2, "0")}-${basename(file)}`));
-
-  return yield* body({ MISE_CONFIG_DIR: dir, MISE_SYSTEM_CONFIG_DIR: join(dir, "system"), ...Object.fromEntries(foreignConfig.map(name => [name, undefined])) });
-}));
-
-const Plan = Schema.Struct({
-  resources: Schema.Array(Schema.Struct({ id: Schema.Struct({ kind: Schema.String, name: Schema.String }), action: Schema.String, current: Schema.optionalKey(Schema.NullOr(Schema.String)) })),
-  summary: Schema.Struct({ unchanged: Schema.Number.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))) }),
-});
 
 /** Where the office's system setup stands on this machine. */
 type SystemStatus =
@@ -130,7 +81,7 @@ const notOurs = Effect.fnUntraced(function* (office: Office) {
 });
 
 /** What the office's system setup would change here, asked without sudo, network or changes. */
-const systemStatus = (office: Office, installed: GatheredPackage[], mise: string, run: Run): Effect.Effect<SystemStatus, OfficeError | PlatformError.PlatformError, FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner> => Effect.gen(function* () {
+const systemStatus = (office: Office, installed: GatheredPackage[], mise: string): Effect.Effect<SystemStatus, OfficeError | PlatformError.PlatformError, FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner | Mise> => Effect.gen(function* () {
   const reason = yield* notOurs(office);
 
   if (reason !== undefined) return { kind: "skipped", reason };
@@ -145,7 +96,7 @@ const systemStatus = (office: Office, installed: GatheredPackage[], mise: string
     const system = item.system;
 
     if (system?.prepare !== undefined) {
-      const result = yield* run(["bash", join(item.dir, system.prepare), "--check"], {});
+      const result = yield* runCommand(["bash", join(item.dir, system.prepare), "--check"], { extendEnv: true });
 
       if (result.status === prepareWouldChange) pending.push(...result.stdout.split("\n").filter((line) => line.trim() !== "").map((line) => `package ${item.entry.name}: ${line.trim()}`));
       else if (result.status !== 0) problems.push(`package ${item.entry.name}'s ${system.prepare} --check failed: ${(result.stderr || result.stdout).trim()}`);
@@ -154,29 +105,19 @@ const systemStatus = (office: Office, installed: GatheredPackage[], mise: string
     for (const path of system?.ready ?? []) if (!(yield* exists(path))) missing.push(`package ${item.entry.name}: ${path} is missing, though mise has nothing left to install`);
   }
 
-  const planned = yield* inScope(office, (env) => run([mise, "bootstrap", "plan", "--json"], { env, cwd: "/" }));
+  const planned = yield* (yield* Mise).bootstrapPlan(mise, yield* machineFiles(office)).pipe(Effect.result);
   let unchanged = 0;
 
-  if (planned.status !== 0) problems.push(`mise bootstrap plan failed: ${planned.stderr.trim()}`);
-  else {
-    let document: unknown;
+  if (Result.isFailure(planned)) {
+    const failure = planned.failure;
 
-    try {
-      document = JSON.parse(planned.stdout);
-    } catch {
-      document = undefined;
-    }
+    problems.push(failure._tag === "MiseFailed" ? `mise bootstrap plan failed: ${failure.stderr.trim()}` : `mise bootstrap plan printed no plan office reads: ${failure.issues.join("; ")}`);
+  } else {
+    unchanged = planned.success.unchanged;
 
-    const plan = decode(Plan, document, openDecodeOptions);
-
-    if (Result.isFailure(plan)) problems.push(`mise bootstrap plan printed no plan office reads: ${plan.failure.join("; ")}`);
-    else {
-      unchanged = plan.success.summary.unchanged;
-
-      for (const resource of plan.success.resources) {
-        // A hook runs on every apply, so mise lists it as `run`, which isn't a change.
-        if (resource.action !== "noop" && resource.action !== "run") pending.push(`${resource.id.kind} ${resource.id.name}: ${resource.action}${resource.current ? ` (now ${resource.current})` : ""}`);
-      }
+    for (const resource of planned.success.resources) {
+      // A hook runs on every apply, so mise lists it as `run`, which isn't a change.
+      if (resource.action !== "noop" && resource.action !== "run") pending.push(`${resource.kind} ${resource.name}: ${resource.action}${resource.current ? ` (now ${resource.current})` : ""}`);
     }
   }
 
@@ -201,10 +142,10 @@ const list = (lines: string[]) => lines.map((line) => `  - ${line}`).join("\n");
  * pending and the user agrees in a terminal, applies it through mise in the office's scope, then
  * checks that nothing is left. Throws when a check fails or the apply leaves something undone.
  */
-export const systemStep = Effect.fn("mise.systemStep")(function* (office: Office, installed: GatheredPackage[], { mise, ask, run = runCommand }: { mise: string; ask: Ask | undefined; run?: Run }) {
+export const systemStep = Effect.fn("mise.systemStep")(function* (office: Office, installed: GatheredPackage[], { mise, ask }: { mise: string; ask: Ask | undefined }) {
   yield* progress("asking mise what would change (no sudo, no network)");
 
-  const status = yield* systemStatus(office, installed, mise, run);
+  const status = yield* systemStatus(office, installed, mise);
 
   if (status.kind === "skipped") {
     yield* say(`none here (${status.reason})`, "System setup: ");
@@ -238,13 +179,13 @@ export const systemStep = Effect.fn("mise.systemStep")(function* (office: Office
 
   // mise and the prepare scripts ask for sudo's password on this terminal, and mise refuses sudo
   // when its output isn't one; so mise gets the terminal itself, with the live display paused.
-  const applied = yield* inherit("mise bootstrap --only packages,files: mise asks for your sudo password itself; its output follows",
-    inScope(office, (env) => run([mise, "bootstrap", "--only", "packages,files", "--yes"], { env, cwd: "/", terminal: true })),
+  const files = yield* machineFiles(office);
+
+  yield* inherit("mise bootstrap --only packages,files: mise asks for your sudo password itself; its output follows", (yield* Mise).bootstrap(mise, files)).pipe(
+    Effect.catchTag("MiseFailed", () => Effect.fail(new OfficeError({ message: "System setup: mise bootstrap failed (above); fix it and rerun office setup" }))),
   );
 
-  if (applied.status !== 0) return yield* new OfficeError({ message: "System setup: mise bootstrap failed (above); fix it and rerun office setup" });
-
-  const after = yield* systemStatus(office, installed, mise, run);
+  const after = yield* systemStatus(office, installed, mise);
 
   if (after.kind === "failed") return yield* new OfficeError({ message: `System setup: applied, but couldn't check it:\n${list(after.problems)}` });
 
@@ -259,7 +200,7 @@ export const systemStep = Effect.fn("mise.systemStep")(function* (office: Office
 export type Verification = { ok: boolean; lines: string[] };
 
 /** Runs each applying block's verify script in a fresh shell that has sourced only the office's environment file. */
-export const verifySystems = Effect.fn("mise.verifySystems")(function* (office: Office, installed: GatheredPackage[], run: Run = runCommand) {
+export const verifySystems = Effect.fn("mise.verifySystems")(function* (office: Office, installed: GatheredPackage[]) {
   if ((yield* notOurs(office)) !== undefined) return { ok: true, lines: [] } satisfies Verification;
 
   const lines: string[] = [];
@@ -288,7 +229,7 @@ export const verifySystems = Effect.fn("mise.verifySystems")(function* (office: 
       continue;
     }
 
-    const result = yield* run(["env", "-i", `HOME=${folder}`, ...keep, "PATH=/usr/bin:/bin", "/bin/sh", "-c", '. "$1" && exec bash "$2"', "sh", envFile, join(item.dir, system.verify)], {});
+    const result = yield* runCommand(["env", "-i", `HOME=${folder}`, ...keep, "PATH=/usr/bin:/bin", "/bin/sh", "-c", '. "$1" && exec bash "$2"', "sh", envFile, join(item.dir, system.verify)], { extendEnv: true });
     const said = (result.status === 0 ? result.stdout : result.stderr || result.stdout).trim().split("\n").at(-1) ?? "";
 
     if (result.status !== 0) ok = false;

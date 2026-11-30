@@ -112,8 +112,8 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
 
     const tools = yield* planUnmet(office, gathered.packages);
 
-    if (!tools.ok) {
-      lines.push(...tools.lines.map(line => line.startsWith("FAILED") ? failure(line) : line));
+    if (tools.failures.length > 0) {
+      lines.push(...tools.lines, ...tools.failures.map(text => failure(`FAILED ${text}`)));
 
       return yield* new OfficeError({ message: "no package set was published, and office.lock's shared tools are as they were" });
     }

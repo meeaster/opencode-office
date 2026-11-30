@@ -34,8 +34,9 @@ import { compareToolVersions } from "./versions.ts";
 import { admitTools, consumersThat, type Demand } from "./admission.ts";
 import { driftMessage, driftOf } from "../../../packages/tools/applied.ts";
 import { activate, type Applied, type AppliedTool, readApplied, toolsState } from "./applied.ts";
+import type { Mise } from "./mise/mise.ts";
 import { officeRegistry, type RegistryRead } from "./registry.ts";
-import { effectiveAge, packageAges } from "./selection.ts";
+import { effectiveAge, packageAges, type ToolOutcome } from "./selection.ts";
 import { providedDestination, type Staged, stageManaged, stageProvided, type StagingInputs } from "./staging.ts";
 
 /** What checking the shared tools needs: whether the run upgrades, and mise's registry. */
@@ -44,8 +45,8 @@ export type CheckInputs = { upgrade: boolean; registry?: RegistryRead };
 /** What applying needs: staging's inputs and checking's. */
 export type ApplyInputs = StagingInputs & CheckInputs;
 
-/** What applying said, one line each; with `ok` false, nothing was activated. */
-export type Application = { ok: boolean; lines: string[] };
+/** What applying said, one line each, and what failed; with a failure, nothing was activated. */
+export type Application = ToolOutcome;
 
 const ReleaseList = Schema.Array(Schema.Struct({ version: Schema.String, published: Schema.optionalKey(Schema.String), digests: Schema.Record(Schema.String, Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/, { message: "must be sha256:<hex>" }))) }));
 
@@ -64,7 +65,7 @@ const providerReleases = Effect.fn("apply.providerReleases")(function* (provisio
 });
 
 /** What checking and staging a target need from the platform. */
-type Needs = FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner;
+type Needs = FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner | Mise;
 
 /** A tool this run brings to its desired release: the names its consumers require it by, its executables, what refuses it before anything stages, and how it stages. */
 type Target = { tool: string; version: string; names: string[]; bin: readonly string[]; check: Effect.Effect<string | undefined, OfficeError, Needs>; stage: (staging: StagingInputs) => Effect.Effect<Staged, OfficeError, Needs> };
@@ -114,11 +115,11 @@ function namesOf(demand: Demand | undefined, own: readonly string[] = []): strin
 const planTools = Effect.fnUntraced(function* (office: Office, packages: readonly GatheredPackage[], inputs: CheckInputs, selecting: boolean) {
   const admission = yield* admitTools(office, packages, inputs.registry ?? officeRegistry(office));
 
-  if (admission.problems.length) return { ok: false, lines: [...admission.problems.map(problem => `FAILED ${problem.message}`), "FAILED the packages' tools don't pass admission; no tool was installed or switched"] } satisfies Application;
+  if (admission.problems.length) return { lines: [], failures: [...admission.problems.map(problem => problem.message), "the packages' tools don't pass admission; no tool was installed or switched"] } satisfies Application;
 
   const locked = lockSections(yield* readLockText(office.dir)).tools;
 
-  if (!locked.ok) return { ok: false, lines: [`FAILED ${locked.error.message}`] } satisfies Application;
+  if (!locked.ok) return { lines: [], failures: [locked.error.message] } satisfies Application;
   const applied = yield* readApplied(office);
   const ages = packageAges(office);
   const plan: Plan = { lines: [], refused: [], targets: [], kept: new Map(), applied };
@@ -225,16 +226,16 @@ const planTools = Effect.fnUntraced(function* (office: Office, packages: readonl
 export const checkTools = Effect.fn("apply.checkTools")(function* (office: Office, packages: readonly GatheredPackage[], inputs: CheckInputs) {
   const plan = yield* planTools(office, packages, inputs, true);
 
-  if ("ok" in plan) return plan;
+  if ("failures" in plan) return plan;
 
-  return (plan.refused.length ? { ok: false, lines: [...plan.refused.map(line => `FAILED ${line}`), "FAILED no tool was installed or switched"] } : { ok: true, lines: [] }) satisfies Application;
+  return (plan.refused.length ? { lines: [], failures: [...plan.refused, "no tool was installed or switched"] } : { lines: [], failures: [] }) satisfies Application;
 });
 
 /** Whether up would stage anything for `packages`, by the same checks; a refusal counts, since up would report it. Asks mise nothing. */
 export const stagingNeeded = Effect.fn("apply.stagingNeeded")(function* (office: Office, packages: readonly GatheredPackage[], inputs: CheckInputs) {
   const plan = yield* planTools(office, packages, inputs, true);
 
-  return "ok" in plan || plan.refused.length > 0 || plan.targets.length > 0;
+  return "failures" in plan || plan.refused.length > 0 || plan.targets.length > 0;
 });
 
 function recordText(applied: Applied): string {
@@ -247,17 +248,17 @@ function recordText(applied: Applied): string {
 export const applyTools = Effect.fn("apply.applyTools")(function* (office: Office, packages: readonly GatheredPackage[], inputs: ApplyInputs) {
   const plan = yield* planTools(office, packages, inputs, false);
 
-  if ("ok" in plan) return plan;
+  if ("failures" in plan) return plan;
   const { lines, refused, targets, kept, applied } = plan;
 
-  if (refused.length) return { ok: false, lines: [...lines, ...refused.map(line => `FAILED ${line}`), "FAILED no tool was installed or switched"] } satisfies Application;
+  if (refused.length) return { lines, failures: [...refused, "no tool was installed or switched"] } satisfies Application;
 
   const staged = new Map<string, Staged & { names: string[] }>();
 
   for (const target of targets) {
     const result = yield* Effect.result(target.stage(inputs));
 
-    if (Result.isFailure(result)) return { ok: false, lines: [...lines, `FAILED ${result.failure.message}`, staged.size === 0 ? "FAILED nothing was staged or switched" : `FAILED staged ${[...staged.keys()].join(", ")}, but no tool was switched`] } satisfies Application;
+    if (Result.isFailure(result)) return { lines, failures: [result.failure.message, staged.size === 0 ? "nothing was staged or switched" : `staged ${[...staged.keys()].join(", ")}, but no tool was switched`] } satisfies Application;
     staged.set(target.tool, { ...result.success, names: target.names });
   }
 
@@ -279,5 +280,5 @@ export const applyTools = Effect.fn("apply.applyTools")(function* (office: Offic
 
   if (recordText(next) !== recordText(applied)) yield* activate(office, next);
 
-  return { ok: true, lines } satisfies Application;
+  return { lines, failures: [] } satisfies Application;
 });

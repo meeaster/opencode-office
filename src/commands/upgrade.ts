@@ -12,13 +12,12 @@
 // entries in machine.toml are the owner's holds, which this job leaves as they are, and their
 // desired releases in office.lock are bumped as `office bump` bumps them, installing nothing.
 import { dirname, join, relative } from "node:path";
-import { Effect, FileSystem, Result, Schema, Stream } from "effect";
+import { Effect, FileSystem, Option, Result } from "effect";
 import { Command, Flag } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { git } from "../git.ts";
 import { entryPattern, toolPins } from "../features/mise-integration/mise-toml.ts";
-import { miseExecutable } from "../features/tools/mise-bootstrap.ts";
+import { firstError, Mise } from "../features/tools/mise/mise.ts";
 import { miseInstallCommand } from "../features/tools/firewall.ts";
 import { machineFile, pinnedMachineFiles } from "../features/mise-integration/delivery.ts";
 import { type Document, isMap, isNode, isScalar, parseDocument } from "yaml";
@@ -27,14 +26,13 @@ import { type Office, OfficeError } from "../office.ts";
 import { newestRelease, pinFor } from "../features/tools/releases.ts";
 import { atomicWrite } from "../lib/atomic-write.ts";
 import type { Stage } from "../report/index.ts";
-import { decode, openDecodeOptions } from "../parse.ts";
 import type { LockedTool } from "../lock-schema.ts";
 import { type PinnedTool, pinnedTools } from "../schema.ts";
 import { compareVersions as compareSemver, editLock, lockFile, lockSections, readLockText } from "../versions.ts";
 import { wantedPins } from "../features/tools/runtime-pins.ts";
 import { type GatheredPackage, gatherPackages, problemLines } from "../gather.ts";
 import { admitTools, heldKeys } from "../features/tools/admission.ts";
-import { attestation, firewalledMise, spawnRun } from "../features/tools/host.ts";
+import { attestation, FirewallMissing, firewalledMise } from "../features/tools/host.ts";
 import { selectTools } from "../features/tools/selection.ts";
 import { up } from "./compose.ts";
 import { commandOffice, inReader, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
@@ -59,27 +57,6 @@ function committer(office: Office) {
 /** A pin the job moved. */
 type Move = { tool: string; from: string; to: string };
 
-/** What a mise run said: whether it succeeded, its trimmed output, its standard error, and its first error line. */
-type MiseRun = { ok: boolean; out: string; stderr: string; error: string };
-
-/** Runs mise (or the command that runs it) in `cwd`, never asking: mise's own output is kept, not shown. */
-const mise = Effect.fnUntraced(function* (executable: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv = {}) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  // Not detached, as mise stops with a Ctrl+C in the terminal.
-  const command = ChildProcess.make(executable, args, { cwd, env: { ...env, MISE_YES: "1" }, extendEnv: true, detached: false, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-
-  const [stdout, stderr, status] = yield* Effect.scoped(Effect.gen(function* () {
-    const child = yield* spawner.spawn(command);
-
-    return yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr)), child.exitCode], { concurrency: "unbounded" });
-  })).pipe(Effect.catch((error) => Effect.succeed(["", error.message, 1] as const)));
-
-  const errors = stderr.split("\n").filter((line) => line.includes("ERROR") && !line.includes("MISE_VERBOSE"));
-
-  // mise ends every failure with a hint to rerun verbosely; the first error line says what failed.
-  return { ok: status === 0, out: stdout.trim(), stderr, error: errors[0]?.replace(/^.*?ERROR\s*/, "") ?? (stderr.trim() || `exit ${status}`) } satisfies MiseRun;
-});
-
 /** Compares dotted versions part by part, numerically where both parts are numbers. */
 function compareVersions(left: string, right: string): number {
   const a = left.replace(/^v/, "").split(/[.+-]/);
@@ -99,8 +76,6 @@ function compareVersions(left: string, right: string): number {
 export function withVersion(line: string, version: string): string {
   return line.replace(entryPattern, (_, indent: string, name: string, middle: string, _version: string, rest: string) => `${indent}${name}${middle}${version}${rest}`);
 }
-
-const Outdated = Schema.Record(Schema.String, Schema.Struct({ requested: Schema.String, current: Schema.NullOr(Schema.String), latest: Schema.String }));
 
 /** A file's text as it is, a byte order mark included, so a rewrite changes only what it edits. */
 const readText = Effect.fnUntraced(function* (path: string) {
@@ -125,26 +100,18 @@ const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, s
 
   yield* stage.detail(`${relative(office.dir, path)}: checking ${pins.length} tool pins`);
   const age = ageFor(office);
-  const batch = yield* mise(executable, ["outdated", "--bump", "--json", "--", ...pins.map(pin => `${pin.tool}@${pin.version}`)], dir, { MISE_MINIMUM_RELEASE_AGE: age });
+  const service = yield* Mise;
+  const batch = yield* service.outdated(executable, dir, pins.map(pin => `${pin.tool}@${pin.version}`), age).pipe(Effect.result);
 
-  if (!batch.ok) return { moves, failures: [`mise outdated: ${batch.error}`] };
+  if (Result.isFailure(batch)) {
+    const failure = batch.failure;
 
-  let parsed;
-
-  try {
-    parsed = decode(Outdated, JSON.parse(batch.out), openDecodeOptions);
-  } catch {
-    return { moves, failures: ["mise outdated returned invalid JSON"] };
+    return { moves, failures: [failure._tag === "MiseFailed" ? `mise outdated: ${firstError(failure)}` : failure.json ? `mise outdated: ${failure.issues[0]}` : "mise outdated returned invalid JSON"] };
   }
 
-  if (Result.isFailure(parsed)) return { moves, failures: [`mise outdated: ${parsed.failure[0]}`] };
+  failures.push(...batch.success.unchecked);
 
-  // mise can return successful JSON for the other tools when one backend failed.
-  for (const line of batch.stderr.split("\n")) {
-    if (/could not check .* for updates/i.test(line)) failures.push(line.trim());
-  }
-
-  const outdated = parsed.success;
+  const outdated = batch.success.rows;
   const renamed = new Set(Object.entries(outdated).flatMap(([key, row]) => pins.some(pin => pin.tool === key) ? [] : [row.requested]));
 
   for (const pin of pins) {
@@ -154,14 +121,14 @@ const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, s
     // mise keys aliases like "nodejs" by canonical name ("node"). Resolve ambiguous rows
     // through the original name rather than applying another tool's version.
     if (!row && renamed.has(pin.version)) {
-      const resolved = yield* mise(executable, ["latest", pin.tool, "--minimum-release-age", age], dir);
+      const resolved = yield* service.latest(executable, dir, pin.tool, age).pipe(Effect.result);
 
-      if (!resolved.ok) {
-        failures.push(`${pin.tool}: ${resolved.error}`);
+      if (Result.isFailure(resolved)) {
+        failures.push(`${pin.tool}: ${firstError(resolved.failure)}`);
         continue;
       }
 
-      latest = resolved.out;
+      latest = resolved.success;
     }
 
     if (!latest || (row && row.requested !== pin.version) || compareVersions(latest, pin.version) <= 0) continue;
@@ -171,17 +138,16 @@ const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, s
     if (row?.current !== pin.version) {
       if (row?.current != null) continue;
 
-      const exact = yield* mise(executable, ["latest", `${pin.tool}@${pin.version}`], dir);
+      const exact = yield* service.latest(executable, dir, `${pin.tool}@${pin.version}`).pipe(Effect.option);
 
-      if (!exact.ok || exact.out !== pin.version) continue;
+      if (Option.getOrUndefined(exact) !== pin.version) continue;
     }
 
     yield* stage.detail(`Installing ${pin.tool} ${latest}`);
-    const { command, prefix, env } = yield* miseInstallCommand(office, executable);
-    const installed = yield* mise(command, [...prefix, "install", `${pin.tool}@${latest}`], dir, env);
+    const installed = yield* service.install(yield* miseInstallCommand(office, executable), dir, [`${pin.tool}@${latest}`]).pipe(Effect.result);
 
-    if (!installed.ok) {
-      failures.push(`${pin.tool} ${pin.version} → ${latest}: install failed: ${installed.error}`);
+    if (Result.isFailure(installed)) {
+      failures.push(`${pin.tool} ${pin.version} → ${latest}: install failed: ${firstError(installed.failure)}`);
       continue;
     }
 
@@ -356,14 +322,13 @@ const bumpShared = Effect.fnUntraced(function* (office: Office, packages: readon
 
   if ((yield* admitTools(office, packages)).managed.length === 0) return { moves: [], failures: [], notes: [] };
   const before = yield* read;
-  const firewalled = yield* firewalledMise(office);
+  const tools = yield* firewalledMise(office).pipe(Effect.catchTag("FirewallMissing", Effect.succeed));
 
-  if (!firewalled.ok) return { moves: [], failures: [`the packages' shared tools aren't bumped: ${firewalled.reason}`], notes: [] };
-  const { tools } = firewalled;
-  const selection = yield* selectTools(office, packages, { ...tools.inputs, run: spawnRun(), env: process.env });
-  const notes = [attestation(tools), ...selection.lines.filter(line => !line.startsWith("FAILED"))];
+  if (tools instanceof FirewallMissing) return { moves: [], failures: [`the packages' shared tools aren't bumped: ${tools.reason}`], notes: [] };
+  const selection = yield* selectTools(office, packages, tools.inputs);
+  const notes = [attestation(tools), ...selection.lines];
 
-  if (!selection.ok) return { moves: [], failures: selection.lines.filter(line => line.startsWith("FAILED")).map(line => line.slice("FAILED ".length)), notes };
+  if (selection.failures.length > 0) return { moves: [], failures: selection.failures, notes };
 
   const moves = [...(yield* read)].flatMap(([tool, { version }]) => {
     const from = before.get(tool)?.version;
@@ -380,7 +345,7 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
   // versions of the packages' tools are the office's too, with the same ages.
   const officeToml = join(office.dir, "mise.toml");
   const files = [...((yield* fs.exists(officeToml)) ? [officeToml] : []), ...(yield* pinnedMachineFiles(office))];
-  const executable = yield* miseExecutable();
+  const executable = yield* (yield* Mise).executable;
 
   const changed: string[] = [];
   const report: (Move & { file: string })[] = [];
@@ -422,12 +387,12 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
     // The lock file, when the office uses one, follows the pins of the mise.toml beside it. The
     // machine-wide files apply through the global conf.d, which no lock in the office covers.
     if (before) {
-      const locked = yield* mise(executable, ["lock"], project);
+      const locked = yield* (yield* Mise).lock(executable, project).pipe(Effect.result);
 
-      if (!locked.ok) {
+      if (Result.isFailure(locked)) {
         yield* fs.writeFile(path, before.pins);
         yield* fs.writeFile(lock, before.lock);
-        failures.push(`${name}: mise lock failed: ${locked.error}`);
+        failures.push(`${name}: mise lock failed: ${firstError(locked.failure)}`);
         continue;
       }
 

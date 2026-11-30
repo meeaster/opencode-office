@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { hostFolders } from "../support/machine-folders.ts";
-import { hostToolsRoot } from "../../src/features/tools/mise-bootstrap.ts";
+import { hostToolsRoot } from "../../src/features/tools/tools-root.ts";
 import { applyOfficeTools } from "../support/test-package.ts";
 import { toolPath } from "../../src/tool.ts";
 
