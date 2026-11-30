@@ -1,6 +1,7 @@
 // `office packages update`, run in-process against local Git repositories (and `office refresh` as
 // the CLI, for its output): it moves only package pins, along branches and stable SemVer tags, and a
 // failure leaves a package as it was.
+import { officeCommand } from "../../support/cli.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Cause, Effect, Exit, Option } from "effect";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -16,7 +17,6 @@ import { run, runExit, failureOf } from "../../support/effect.ts";
 import { syncLines as sync } from "../../support/sync.fixture.ts";
 import { definitionText, markingDefinition, packageJsonText, settingsSchema } from "../../support/test-package.ts";
 import { readAppliedSettings } from "../../../sdk/applied-settings.ts";
-import { toolPath } from "../../../src/tool.ts";
 import { readOffice } from "../../support/office.ts";
 
 /** office.lock's `packages:` section in the office at `dir`, as an object. */
@@ -61,7 +61,7 @@ function commit(repo: string, files: Record<string, string | null>, tag?: string
 }
 
 function office(...args: string[]) {
-  const run = Bun.spawnSync([process.execPath, toolPath("src/cli.ts"), "--office", join(dir, "office"), ...args], { env: { ...process.env, NO_COLOR: "1" }, cwd: dir });
+  const run = Bun.spawnSync([...officeCommand(), "--office", join(dir, "office"), ...args], { env: { ...process.env, NO_COLOR: "1" }, cwd: dir });
 
   return { status: run.exitCode, out: run.stdout.toString(), err: run.stderr.toString() };
 }

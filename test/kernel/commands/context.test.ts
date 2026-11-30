@@ -1,3 +1,4 @@
+import { officeCommand } from "../../support/cli.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +8,6 @@ import { Effect, Result, Schema } from "effect";
 
 import { contextReport, parseModel, probeTitle, removeStrayProbes } from "../../../src/commands/context.ts";
 import { httpClient } from "../../../src/lib/http.ts";
-import { toolPath } from "../../../src/tool.ts";
 import { run } from "../../support/effect.ts";
 import { readOffice } from "../../support/office.ts";
 
@@ -208,7 +208,7 @@ test("context requires --model, rejects a folder argument and measures the worki
 
   const office = await officeAt(server);
   const cwd = join(office.dir, "repos/notes");
-  const command = [process.execPath, toolPath("src/cli.ts"), "--office", office.dir, "context"];
+  const command = [...officeCommand(), "--office", office.dir, "context"];
 
   for (const [args, message] of [[[], "Missing required flag: --model"], [[office.dir, "--model", "provider/one"], "Unexpected positional argument"], [["--model", "one"], "must be a model such as openai/gpt-6-luna#low"]] as const) {
     const invalid = Bun.spawnSync([...command, ...args], { cwd });

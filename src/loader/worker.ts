@@ -1,14 +1,27 @@
 import { constants } from "node:os";
-import { Effect } from "effect";
+import { Effect, FileSystem } from "effect";
 import { ChildProcess, type ChildProcessSpawner } from "effect/process";
 import { resultDescriptor } from "../command-stdout.ts";
-import { bunOptions } from "../lib/env.ts";
+import { bunOptions, evaluatorExecutable, evaluatorVariable } from "../lib/env.ts";
 import { OfficeError } from "../office.ts";
 import { toolPath } from "../tool.ts";
 
-function program() {
-  return Bun.isStandaloneExecutable ? [process.execPath] : [process.execPath, "--no-install", toolPath("src/cli.ts")];
-}
+type Evaluator = { readonly command: readonly [string, ...string[]]; readonly compiled: boolean };
+
+/**
+ * The program a worker runs: the executable itself, or from source the checkout's CLI, or the
+ * compiled `evaluatorVariable` executable when it is set. Whoever prepares a worker's input asks this too.
+ */
+export const evaluator: Effect.Effect<Evaluator, OfficeError, FileSystem.FileSystem> = Effect.gen(function* () {
+  if (Bun.isStandaloneExecutable) return { command: [process.execPath] as const, compiled: true };
+  const executable = yield* evaluatorExecutable;
+
+  if (executable === undefined) return { command: [process.execPath, "--no-install", toolPath("src/cli.ts")] as const, compiled: false };
+
+  if (!(yield* (yield* FileSystem.FileSystem).exists(executable))) return yield* new OfficeError({ message: `${evaluatorVariable} is ${executable}, which doesn't exist` });
+
+  return { command: [executable] as const, compiled: true };
+}).pipe(Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 const callerOptions = "OFFICE_CALLER_BUN_OPTIONS";
 
@@ -17,8 +30,8 @@ const callerOptions = "OFFICE_CALLER_BUN_OPTIONS";
  * resolves its imports inside that set. The checkout's pnpm-installed dependencies don't
  * resolve under the flag.
  */
-const evaluatorEnv = Effect.gen(function* () {
-  if (!Bun.isStandaloneExecutable) return undefined;
+const evaluatorEnv = Effect.fnUntraced(function* ({ compiled }: Evaluator) {
+  if (!compiled) return undefined;
   const caller = yield* bunOptions;
 
   return { BUN_OPTIONS: [caller, "--preserve-symlinks"].filter(Boolean).join(" "), [callerOptions]: caller ?? "" };
@@ -101,15 +114,15 @@ export const spawnWorker = Effect.fn("worker.spawn")(function* (command: readonl
 
 /** Runs an evaluator to completion with no result pipe; its exit status. */
 export const runEvaluator = Effect.fn("worker.runEvaluator")(function* (args: readonly string[]) {
-  const [file, ...rest] = program();
-  const handle = yield* spawnWorker([file, ...rest, ...args], yield* evaluatorEnv);
+  const program = yield* evaluator;
+  const handle = yield* spawnWorker([...program.command, ...args], yield* evaluatorEnv(program));
 
   return yield* workerStatus(handle);
 }, Effect.scoped, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Starts a reader bound to the office at `dir` with a result pipe on descriptor 4, which stays open with the scope. */
 export const startReader = Effect.fn("worker.startReader")(function* (dir: string, args: readonly string[]) {
-  const [file, ...rest] = program();
+  const program = yield* evaluator;
 
-  return yield* spawnWorker([file, ...rest, "--package-reader", dir, ...args], yield* evaluatorEnv, true);
+  return yield* spawnWorker([...program.command, "--package-reader", dir, ...args], yield* evaluatorEnv(program), true);
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

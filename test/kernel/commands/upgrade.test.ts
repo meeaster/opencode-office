@@ -1,3 +1,4 @@
+import { officeCommand } from "../../support/cli.ts";
 import { Result } from "effect";
 import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -9,7 +10,6 @@ import { parse } from "yaml";
 import { decode } from "../../../src/parse.ts";
 import { OfficeConfig, resolveTools } from "../../../src/schema.ts";
 import { ageFor, setVersions } from "../../../src/commands/upgrade.ts";
-import { toolPath } from "../../../src/tool.ts";
 import { readOffice } from "../../support/office.ts";
 
 /** `setVersions`' text, for an edit it can make. */
@@ -101,7 +101,7 @@ case "$1" in
 esac
 `, { mode: 0o755 });
 
-    const result = Bun.spawnSync([process.execPath, toolPath("src/cli.ts"), "upgrade-tools"], {
+    const result = Bun.spawnSync([...officeCommand(), "upgrade-tools"], {
       cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, XDG_DATA_HOME: dir },
     });
 
