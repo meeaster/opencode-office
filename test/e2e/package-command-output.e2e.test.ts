@@ -49,7 +49,7 @@ const probe = definitionText(`{
           writeFileSync(join(office.dir, "reader-pid"), String(process.pid));
           return "buffered result";
         }
-        return { lines: "one\\ntwo", terminated: "one\\ntwo\\n", empty: "", large, status: large }[args[0]];
+        return { lines: "one\\ntwo", terminated: "one\\ntwo\\n", empty: "", exact: { exact: "one\\ntwo" }, large, status: large }[args[0]];
       }, catch: error => new PackageError({ message: error.message }) }),
     },
     "probe act": {
@@ -138,7 +138,8 @@ for (const launcher of ["compiled", "source"] as const) {
     const after = "handler log\nlate log\nlate write\nlate helper\n";
     let count = f.setups();
 
-    for (const [kind, stdout] of [["lines", "one\ntwo\n"], ["terminated", "one\ntwo\n"], ["empty", ""]]) {
+    // An exact result is written as it is; any other gets a newline when it has none.
+    for (const [kind, stdout] of [["lines", "one\ntwo\n"], ["terminated", "one\ntwo\n"], ["empty", ""], ["exact", "one\ntwo"]]) {
       expect(f.streams(launcher, ["probe", "text", kind], late)).toEqual({ status: 0, stdout, stderr: noise + after });
       expect(f.setups()).toBe(++count);
     }

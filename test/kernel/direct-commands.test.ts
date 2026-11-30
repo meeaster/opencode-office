@@ -2,12 +2,15 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Stream } from "effect";
 import { Registry } from "../../sdk/index.ts";
 import { references } from "../../packages/references/repositories.ts";
+import { secrets } from "../../packages/secrets/handles.ts";
+import type { Secret } from "../../packages/secrets/generated.ts";
 import { opencode } from "../../packages/opencode/handles.ts";
 import { contributedAssets } from "../../src/features/opencode/assets.ts";
 import { commandHelp, dispatchCommand } from "../../src/direct-commands.ts";
+import { runPackageHooks } from "../../src/lifecycle-inputs.ts";
 import { gatherPackages, parseEntries, readEntries, type SetUp } from "../../src/gather.ts";
 import { definitionGate } from "../../src/loader/definitions/inventory.ts";
 import type { Registered } from "../../src/loader/definitions/registration.ts";
@@ -65,6 +68,21 @@ async function printed(words: string[]) {
 
 /** A prelude whose `mark()` leaves a marker file for package `name`, under $OFFICE_TEST_MARKER. */
 const marker = (name: string) => `import {appendFileSync} from "node:fs"; const mark = () => appendFileSync(process.env.OFFICE_TEST_MARKER + ${JSON.stringify(`-${name}`)}, "set up\\n");`;
+
+test("each package's commands and lifecycle functions get its own machine folder, never another's", async () => {
+  const where = (name: string) => `{commands:{"${name} where":{summary:"Where",run: ({machineData}) => Effect.sync(() => console.log(machineData))}},sync: ({machineData}) => Effect.succeed([machineData])}`;
+
+  office({ alpha: { body: where("alpha") }, beta: { body: where("beta") } });
+  const loaded = await readOffice(dir);
+
+  expect(await printed(["alpha", "where"])).toEqual([join(loaded.state, "data/alpha")]);
+  expect(await printed(["beta", "where"])).toEqual([join(loaded.state, "data/beta")]);
+
+  const gathered = await run(gatherPackages(loaded));
+  const synced = await run(Stream.runCollect(runPackageHooks(loaded, gathered, { phase: "sync", exclude: () => Effect.void })));
+
+  expect(synced).toEqual([{ ok: true, lines: [`package alpha: ${join(loaded.state, "data/alpha")}`] }, { ok: true, lines: [`package beta: ${join(loaded.state, "data/beta")}`] }]);
+});
 
 test("a definition's commands run by name or alias with its settings as office.yaml has them, and help lists them, with or without a setup", async () => {
   const label = settingsSchema({ label: "plain" });
@@ -351,6 +369,20 @@ const setUp = (name: string, part: Registered, contributor: Pick<SetUp, "namespa
 const own = (references: { name: string; url: string }[]) => ({ dir: "/office", references });
 const add = (id: string, ...values: object[]) => registered({ additions: values.map(value => ({ id, value })) });
 const messages = (load: ReturnType<typeof parseEntries>) => load.problems.map(problem => [problem.packages, problem.message]);
+
+test("each package's secrets field fills the secrets registry as that package, and a package's own addition to it is refused", () => {
+  const declared = new Map<string, Record<string, Secret>>([["notes", { NOTES_KEY: { generate: "hex", bytes: 16 } }], ["doop", { DOOP_AUTH: { generate: "base64", bytes: 32, prefix: "k1:" } }]]);
+  const load = parseEntries(own([]), [setUp("secrets", provider(secrets)), setUp("notes", registered({})), setUp("doop", registered({}), { namespace: "doop", settings: { port: 1 } })], declared);
+
+  expect(load.problems).toEqual([]);
+  expect(readEntries(load.entries, secrets)).toEqual([
+    { value: { name: "NOTES_KEY", generate: "hex", bytes: 16 }, owner: "notes", namespace: "notes", settings: {}, folder: "/set/notes", root: "/packages/notes" },
+    { value: { name: "DOOP_AUTH", generate: "base64", bytes: 32, prefix: "k1:" }, owner: "doop", namespace: "doop", settings: { port: 1 }, folder: "/set/doop", root: "/packages/doop" },
+  ]);
+  // Office fills it without the secrets package's registration too, as it does the references.
+  expect(readEntries(parseEntries(own([]), [setUp("notes", registered({}))], declared).entries, secrets)).toHaveLength(1);
+  expect(messages(parseEntries(own([]), [setUp("secrets", provider(secrets)), setUp("rogue", add(secrets.id, { name: "ROGUE_KEY", generate: "hex", bytes: 16 }))]))).toEqual([[["rogue"], "secrets: only a definition's secrets field adds to it"]]);
+});
 
 test("reads share one deeply frozen decoded value, with schema defaults and live functions kept; contributor settings still get a copy", () => {
   const run = Object.assign(() => "ran", { data: { calls: 0 } });

@@ -261,12 +261,13 @@ const office = { dir: "", name: "t", mode: "host" as const, launcher: "office" }
 /** A full sync's items as the loader gives them: each `run` a Called. */
 const Items = Schema.Array(Schema.Struct({ item: Schema.String, run: Schema.declare((value: unknown): value is (output: (line: string) => void) => Called => typeof value === "function") }));
 const entries = () => [];
+const machineData = "/no-such-state/data/notes";
 
 test("lifecycle functions run as Effects with the platform services, and get each capability office builds as an Effect", async () => {
   pkg("notes", definitionText(lifecycle));
   select({ notes: "{label: edited}" });
   const { manifest: definition, settings: decoded } = await manifest();
-  const inputs = { office: { ...office, dir }, entries, settings: decoded };
+  const inputs = { office: { ...office, dir }, machineData, entries, settings: decoded };
   const excluded: string[] = [];
   const timers = { set: () => Effect.succeed(["set tick"]), clear: () => Effect.succeed(["cleared"]), status: () => Effect.succeed([]) };
   const updateExcluded = (change: { add?: readonly string[] }) => Effect.succeed((change.add ?? []).map(path => `excluded ${path}`));
@@ -282,14 +283,14 @@ test("lifecycle functions run as Effects with the platform services, and get eac
   const refused = { ...timers, set: () => Effect.fail(new PackageError({ message: "host timers refused" })) };
 
   expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers: refused }, updateExcluded })))).toEqual({ ok: false, problem: "package notes: its up failed: host timers refused" });
-  expect(await run(packageLines("notes", "down", () => definition.down?.({ office: inputs.office, settings: decoded, host: { timers } })))).toEqual({ ok: true, lines: ["package notes: cleared"] });
+  expect(await run(packageLines("notes", "down", () => definition.down?.({ office: inputs.office, machineData, settings: decoded, host: { timers } })))).toEqual({ ok: true, lines: ["package notes: cleared"] });
 
   // Executor's error status reaches the package on its typed error.
   expect(await run(definition.check?.({ ...inputs, host: { timers }, executor }) ?? Effect.void)).toEqual([{ level: "warning", message: "0 timers; Executor answered 404" }]);
-  expect(await run(definition.session?.({ office: inputs.office, settings: decoded }) ?? Effect.void)).toBe("notes labelled edited");
+  expect(await run(definition.session?.({ office: inputs.office, machineData, settings: decoded }) ?? Effect.void)).toBe("notes labelled edited");
 
   const output: string[] = [];
-  const items = Schema.decodeUnknownSync(Items)(await run(definition.fullSync?.({ office: inputs.office, settings: decoded, verbose: true }) ?? Effect.succeed([])));
+  const items = Schema.decodeUnknownSync(Items)(await run(definition.fullSync?.({ office: inputs.office, machineData, settings: decoded, verbose: true }) ?? Effect.succeed([])));
 
   expect(items.map(item => item.item)).toEqual(["notes/one", "notes/two"]);
   expect(await run(items[0].run(line => output.push(line)))).toEqual({ ok: true, summary: "done" });
@@ -301,7 +302,7 @@ test("a function that returns something other than an Effect fails naming that, 
   pkg("notes", definitionText('{ sync: () => ["not an Effect"], up: () => Effect.gen(function* () { yield* Terminal.Terminal; return []; }) }', 'import { Terminal } from "effect";'));
   select({ notes: undefined });
   const { manifest: definition } = await manifest();
-  const inputs = { office: { ...office, dir }, entries, settings: {}, updateExcluded: () => Effect.succeed([]) };
+  const inputs = { office: { ...office, dir }, machineData, entries, settings: {}, updateExcluded: () => Effect.succeed([]) };
   const timers = { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) };
 
   expect(await run(packageLines("notes", "sync", () => definition.sync?.({ ...inputs, exclude: () => Effect.void })))).toEqual({ ok: false, problem: "package notes: its sync failed: it returned something other than an Effect" });
@@ -316,7 +317,7 @@ test("a process package code starts that ignores SIGTERM is killed 2 seconds aft
   pkg("notes", definitionText(`{ sync: () => ${hold(own.script, ', forceKillAfter: "100 millis"')}, session: () => ${hold(plain.script)} }`));
   select({ notes: undefined });
   const { manifest: definition } = await manifest();
-  const inputs = { office: { ...office, dir }, entries, settings: {} };
+  const inputs = { office: { ...office, dir }, machineData, entries, settings: {} };
 
   /** Milliseconds from interrupting `called` once its child runs until it has stopped. */
   const stopping = (called: Called<unknown> | undefined, helper: ReturnType<typeof hangingCommand>) => run(Effect.gen(function* () {
@@ -376,5 +377,5 @@ test("a command's result and run are Effects: a typed failure, or any failure wi
   select({ notes: "{sources: [a, b]}" });
   const { manifest: definition, settings: decoded } = await manifest();
 
-  expect(await run(definition.commands["notes list"].result?.({ office: { ...office, dir }, entries, settings: decoded, args: [], replaceSetting: () => Effect.succeed(decoded), updateExcluded: () => Effect.succeed([]) }) ?? Effect.void)).toBe("a\nb");
+  expect(await run(definition.commands["notes list"].result?.({ office: { ...office, dir }, machineData, entries, settings: decoded, args: [], replaceSetting: () => Effect.succeed(decoded), updateExcluded: () => Effect.succeed([]) }) ?? Effect.void)).toBe("a\nb");
 });

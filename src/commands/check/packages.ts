@@ -18,7 +18,7 @@ import { officeInfo, packageHost } from "../../lifecycle-inputs.ts";
 import { packageLockProblems } from "../../loader/publication/publish.ts";
 import { sourceDrift } from "../../loader/sources/drift.ts";
 import { localFolders, pulledFolders, resolvePackages } from "../../loader/sources/selection.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { machineData, type Office, OfficeError } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { builtinPackages } from "../../tool.ts";
 import { anyFailure, type Context, messageOf, type Report } from "./context.ts";
@@ -220,6 +220,7 @@ const packageCheckFunctions = Effect.fnUntraced(function* (office: Office, repor
     const result = yield* Effect.result(anyFailure(Effect.gen(function* () {
       const inputs = {
         office: officeInfo(office),
+        machineData: machineData(office, item.entry.name),
         entries: gathered.entries,
         settings: structuredClone(item.settings),
         host: yield* packageHost(office, item.entry.name, { readOnly: true }),

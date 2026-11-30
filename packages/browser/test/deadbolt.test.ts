@@ -9,6 +9,7 @@ import browser from "../office.ts";
 test("Deadbolt leaves Windows and the vault alone when disabled", async () => {
   const inputs = {
     office: { dir: "/no-such-office", mode: "host" as const, name: "test", launcher: "office" },
+    machineData: "/no-such-office/state/data/browser",
     settings: { deadbolt: false, browse: true, agent_browser_tools: "core", system_chrome: false },
     entries: () => [],
     host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
@@ -22,6 +23,7 @@ test("a Deadbolt script that fails is check's failed problem and stops up, in th
   // No script at this office, so python itself refuses and nothing of Deadbolt's runs.
   const inputs = {
     office: { dir: "/no-such-office", mode: "host" as const, name: "test", launcher: "office" },
+    machineData: "/no-such-office/state/data/browser",
     settings: { deadbolt: true, browse: true, agent_browser_tools: "core", system_chrome: false },
     entries: () => [],
     host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },

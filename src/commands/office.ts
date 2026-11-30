@@ -23,7 +23,6 @@ import { pairCommand } from "./pair.ts";
 import { pinCommand } from "./pin.ts";
 import { packagesCommand } from "./pins.ts";
 import { refreshCommand } from "./refresh.ts";
-import { secretsCommand } from "./secrets.ts";
 import { settingsCommand } from "./settings.ts";
 import { setupCommand } from "./setup.ts";
 import { syncCommand } from "./sync.ts";
@@ -38,7 +37,6 @@ export const office = Command.make("office").pipe(
     initCommand,
     setupCommand,
     executorCommand,
-    secretsCommand,
     settingsCommand,
     syncCommand,
     packagesCommand,

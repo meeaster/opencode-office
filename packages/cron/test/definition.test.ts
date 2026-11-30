@@ -59,7 +59,7 @@ function inputs(mode: Mode, list: Job[], settings: Settings = {}, args: string[]
   const entries: Entries = registry => readEntries(rows, registry);
   const refuse = () => Effect.die("not in these tests");
 
-  return { office: { dir: root, name: "test", mode, launcher: "/bin/false" }, entries, settings, args, replaceSetting: refuse, exclude: refuse, updateExcluded: refuse, ...fakeHost() };
+  return { office: { dir: root, name: "test", mode, launcher: "/bin/false" }, machineData: join(root, "state/data/cron"), entries, settings, args, replaceSetting: refuse, exclude: refuse, updateExcluded: refuse, ...fakeHost() };
 }
 
 const digest: Job = { name: "digest", schedule: "15 6 * * *", script: "digest.sh" };
@@ -82,12 +82,15 @@ async function command(name: string, given: ReturnType<typeof inputs>): Promise<
 }
 
 /** A result command's returned text. */
-function text(name: string, given: ReturnType<typeof inputs>): Promise<string> {
+async function text(name: string, given: ReturnType<typeof inputs>): Promise<string> {
   const result = definition.commands?.[name]?.result;
 
   if (result === undefined) throw new Error(`no result command ${name}`);
+  const returned = await run(result(given));
 
-  return run(result(given));
+  if (typeof returned !== "string") throw new Error(`${name} returned exact text`);
+
+  return returned;
 }
 
 /** The message of the PackageError `effect` fails with. */

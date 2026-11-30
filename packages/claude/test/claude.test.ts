@@ -105,6 +105,7 @@ test("another launcher, or none, fails the job without running anything", () => 
 function checkInputs(office: string) {
   return {
     office: { dir: office, mode: "host" as const, name: "test", launcher: "office" },
+    machineData: join(office, "state/data/claude"),
     settings: {},
     entries: () => [],
     host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },

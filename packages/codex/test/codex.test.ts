@@ -138,6 +138,7 @@ test("check fails only a launcher that is there but isn't the standalone one", a
   const office = join(root, "office");
   const inputs = {
     office: { dir: office, mode: "host" as const, name: "test", launcher: "office" },
+    machineData: join(office, "state/data/codex"),
     settings: {},
     entries: () => [],
     host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },

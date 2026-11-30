@@ -8,13 +8,25 @@ import { parse } from "yaml";
 import { compose, composeArguments } from "../../../commands/compose.ts";
 import { type Office } from "../../../office.ts";
 import { composeProblems, planServices, settingsEnv as composeVariables } from "../services.ts";
-import { ensureSecrets, packageSecret, preparePackageServices, secretsPath } from "../package-services.ts";
+import { generatedPath, preparePackageServices } from "../package-services.ts";
+import { get } from "../../../../packages/secrets/commands.ts";
+import { gatherPackages } from "../../../gather.ts";
+import { machineData } from "../../../office.ts";
 import { EffectSettings, parseManifest } from "../../../loader/sources/manifest-schema.ts";
 import { Effect, Result, Schema } from "effect";
 import { failureOf, run } from "../../../../test/support/effect.ts";
 import { recordRequiredBuiltins } from "../../../../test/support/test-builtin-record.ts";
 import { definitionText, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
 import { readOffice } from "../../../../test/support/office.ts";
+
+/** What `office secrets get <name> <key>` writes, with the declarations of a fresh gathering. */
+const packageSecret = (office: Office, name: string, key: string) => Effect.gen(function* () {
+  const { entries } = yield* gatherPackages(office);
+  const refuse = () => Effect.die("not in these tests");
+  const result = yield* get.result!({ office: { dir: office.dir, name: office.name, mode: "host", launcher: "office" }, machineData: machineData(office, "secrets"), entries, settings: {}, args: [name, key], replaceSetting: refuse, updateExcluded: refuse });
+
+  return typeof result === "string" ? result : result.exact;
+});
 
 /** Prepares the office's package services and applies them, as `office up` does; the spawns labels it dropped. */
 const applyServices = (office: Office, upgrade: boolean) => run(preparePackageServices(office, upgrade).pipe(Effect.flatMap(services => services.apply)));
@@ -129,31 +141,13 @@ test("a package without services gets declared secrets on up, and get reveals on
   const key = await run(packageSecret(office, "notes", "NOTES_KEY"));
 
   expect(key).toMatch(/^[0-9a-f]{64}$/);
-  expect(existsSync(secretsPath(office, "plain"))).toBe(false);
+  expect(readFileSync(join(office.state, "data/secrets/generated/notes.env"), "utf8")).toBe(`NOTES_KEY=${key}\n`);
+  expect(existsSync(generatedPath(office, "plain"))).toBe(false);
   expect(existsSync(join(office.state, "packages/notes/include.yaml"))).toBe(false);
   await applyServices(office, false);
   expect(await run(packageSecret(office, "notes", "NOTES_KEY"))).toBe(key);
   writePackage(join(dir, "packages/notes/revised.ts"), definitionText("{}"));
   expect((await failureOf(packageSecret(office, "notes", "NOTES_KEY"))).message).toContain("declares");
-});
-
-test("secrets are generated once: a later run adds only new ones and keeps every value", async () => {
-  const path = join(dir, "doop.env");
-
-  expect(await run(ensureSecrets(path, { DOOP_AUTH: { generate: "hex", bytes: 32 } }))).toEqual(["DOOP_AUTH"]);
-
-  const first = readFileSync(path, "utf8");
-
-  expect(first).toMatch(/^DOOP_AUTH=[0-9a-f]{64}\n$/);
-  expect(statSync(path).mode & 0o777).toBe(0o600);
-
-  expect(await run(ensureSecrets(path, { DOOP_AUTH: { generate: "hex", bytes: 32 }, DOOP_KEYS: { generate: "base64", bytes: 32, prefix: "k1:" } }))).toEqual(["DOOP_KEYS"]);
-
-  const [auth, keys] = readFileSync(path, "utf8").split("\n");
-
-  expect(`${auth}\n`).toBe(first);
-  expect(Buffer.from(keys.replace(/^DOOP_KEYS=k1:/, ""), "base64")).toHaveLength(32);
-  expect(await run(ensureSecrets(path, { DOOP_AUTH: { generate: "hex", bytes: 32 } }))).toEqual([]);
 });
 
 test.skipIf(Bun.which("docker") === null)("Compose uses applied package settings despite conflicting shell and project env values", async () => {
@@ -233,7 +227,7 @@ test("office up runs the applied copy through an include in the package's folder
   const state = join(office, "state/packages");
   const include = parse(readFileSync(join(state, "demo/include.yaml"), "utf8"));
 
-  expect(include).toEqual({ include: [{ path: join(state, "demo/compose.yaml"), project_directory: join(office, "packages/demo"), env_file: [join(state, "demo.env"), join(state, "demo/settings.env")] }] });
+  expect(include).toEqual({ include: [{ path: join(state, "demo/compose.yaml"), project_directory: join(office, "packages/demo"), env_file: [join(office, "state/data/secrets/generated/demo.env"), join(state, "demo/settings.env")] }] });
   expect(readFileSync(join(state, "demo/settings.env"), "utf8")).toBe("DEMO_URL='https://example.com'\n");
   expect(statSync(state).mode & 0o777).toBe(0o700);
 
@@ -268,7 +262,7 @@ test("office up runs the applied copy through an include in the package's folder
   write(join(office, "packages/zeta/compose.yaml"), services.replaceAll("demo", "zeta"));
   await applyServices(await readOffice(office), false);
   expect((await run(composeArguments(await readOffice(office), []))).filter((arg) => arg.includes("include.yaml"))).toEqual([join(state, "zeta/include.yaml")]);
-  expect(readFileSync(secretsPath(loaded, "demo"), "utf8")).toMatch(/^DEMO_KEY=[0-9a-f]{32}\n$/);
+  expect(readFileSync(generatedPath(loaded, "demo"), "utf8")).toMatch(/^DEMO_KEY=[0-9a-f]{32}\n$/);
 });
 
 test("a schema's top-level text, numbers and booleans reach the compose file as variables; lists, objects and null don't", async () => {

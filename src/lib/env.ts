@@ -138,6 +138,9 @@ export const codexHome = text("CODEX_HOME");
 /** The age identity SOPS decrypts with, when set. */
 export const sopsAgeKeyFile = optional("SOPS_AGE_KEY_FILE");
 
+/** What selects SOPS's age identity: SOPS_AGE_KEY_FILE, else keys.txt under XDG_CONFIG_HOME or the home folder. */
+export const sopsIdentityEnvironment = Effect.all({ explicit: sopsAgeKeyFile, xdgConfigHome, home });
+
 /** OpenCode's own config folder, when set. */
 export const opencodeConfigDir = optional("OPENCODE_CONFIG_DIR");
 

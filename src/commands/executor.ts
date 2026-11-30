@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Redacted, Schema } from "effect";
+import { Effect, FileSystem, Redacted, Result, Schema, type SchemaAST } from "effect";
 import { Command, Flag } from "effect/cli";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -7,9 +7,12 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { executorEnvFile, type Office, OfficeError, readEnvFile } from "../office.ts";
-import { openDecodeOptions } from "../parse.ts";
+import { decode, openDecodeOptions } from "../parse.ts";
 import { emailPattern } from "../schema.ts";
-import { ownerRecord, parsed, saveOwner, source } from "../features/secrets/secrets.ts";
+import { ownerRecord, saveOwner } from "../../packages/secrets/owner.ts";
+import { source } from "../../packages/secrets/store.ts";
+import { secretsTools } from "../features/tools/host-tools.ts";
+import { fromPackage } from "../office-error.ts";
 import { atomicWrite } from "../lib/atomic-write.ts";
 import { executorPort } from "../lib/env.ts";
 import { currentReporter, progress, say } from "../report/index.ts";
@@ -23,6 +26,18 @@ const Configuration = Schema.Struct({ setup: Schema.Boolean });
 const Organizations = Schema.Array(Schema.Struct({ id: Id, name: Schema.String }));
 const Token = Schema.Struct({ key: Id });
 const isEmail = Schema.is(Schema.String.check(Schema.isPattern(emailPattern)));
+
+/** Executor's JSON answer `text` read with `schema`; a failure names `label` and withholds the contents. */
+function parsed<S extends Schema.ConstraintDecoder<unknown>>(schema: S, text: string, label: string, options?: SchemaAST.ParseOptions): Effect.Effect<S["Type"], OfficeError> {
+  return Effect.gen(function* () {
+    const document: unknown = yield* Effect.try({ try: () => JSON.parse(text), catch: () => new OfficeError({ message: `${label}: expected valid JSON (contents withheld)` }) });
+    const result = decode(schema, document, options);
+
+    if (Result.isFailure(result)) return yield* new OfficeError({ message: `${label}: invalid fields (contents withheld)` });
+
+    return result.success;
+  });
+}
 
 /** An answer from Executor: its status, its body and the cookies it set, read within the request's time. */
 type Answer = { status: number; ok: boolean; body: string; cookie: string };
@@ -95,10 +110,10 @@ type OwnerLogin = { email: string; password: Redacted.Redacted<string>; name: st
  */
 const ownerLogin = Effect.fnUntraced(function* (office: Office, file: string, fresh: boolean, email: string | undefined) {
   const fs = yield* FileSystem.FileSystem;
-  const stored = yield* source(office, file);
+  const stored = yield* fromPackage(source(office.dir, file));
 
   if (yield* fs.exists(stored).pipe(Effect.orElseSucceed(() => false))) {
-    return yield* ownerRecord(office);
+    return yield* fromPackage(ownerRecord(office.dir, file, secretsTools(office), emailPattern));
   }
 
   if (!fresh) return yield* new OfficeError({ message: `Executor already has accounts. Preserve them: use sops to create ${file} with the existing owner's email, password, name and organization, or save an existing organization-bound EXECUTOR_TOKEN in the local office-executor.env. No account was reset` });
@@ -107,7 +122,7 @@ const ownerLogin = Effect.fnUntraced(function* (office: Office, file: string, fr
 
   const created = { email, password: yield* newPassword, name: `${office.name} owner`, organization: office.name } satisfies OwnerLogin;
 
-  yield* saveOwner(office, file, created);
+  yield* fromPackage(saveOwner(office.dir, file, created, yield* secretsTools(office), emailPattern));
   yield* say(`Encrypted owner credentials saved to ${file}; review and commit this file with .sops.yaml and office.yaml`);
 
   // Deliberate terminal-only reveal; never send it to redirected logs or an agent transcript.
@@ -168,7 +183,7 @@ export const bootstrapExecutor = Effect.fn("executor.bootstrap")(function* (offi
 });
 
 export const credentials = Effect.fn("executor.credentials")(function* (office: Office, passwordOnly: boolean) {
-  const owner = yield* ownerRecord(office);
+  const owner = yield* fromPackage(ownerRecord(office.dir, office.secrets?.executor_owner, secretsTools(office), emailPattern));
   const password = owner.password;
 
   if (passwordOnly) return yield* write(Redacted.value(password));

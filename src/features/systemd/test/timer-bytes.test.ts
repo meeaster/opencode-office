@@ -10,7 +10,7 @@ import { run as cliRun } from "../../../../test/support/effect.ts";
 import { fakeUserSystemd } from "../../../../test/support/user-systemd.ts";
 import cron from "../../../../packages/cron/office.ts";
 import { officeInfo, packageHost } from "../../../lifecycle-inputs.ts";
-import { type Office } from "../../../office.ts";
+import { machineData, type Office } from "../../../office.ts";
 import { officeCommand } from "../../../tool.ts";
 import { writeMachine } from "../../machine/record.ts";
 import { readOffice } from "../../../../test/support/office.ts";
@@ -80,7 +80,7 @@ test("a host cron job keeps the same units and Git identity across caller paths 
   const packageBin = join(dir, "packages/demo/bin");
 
   const host = await run(packageHost(office, "cron"));
-  const install = () => run(cron.up!({ office: officeInfo(office), entries, settings: { jobs: { digest: { schedule: "15 6 * * 1", script: "run.sh" } } }, host, updateExcluded: () => Effect.succeed([]) }));
+  const install = () => run(cron.up!({ office: officeInfo(office), machineData: machineData(office, "cron"), entries, settings: { jobs: { digest: { schedule: "15 6 * * 1", script: "run.sh" } } }, host, updateExcluded: () => Effect.succeed([]) }));
 
   await run(writeMachine({
     office: { name: office.name, dir: office.dir },

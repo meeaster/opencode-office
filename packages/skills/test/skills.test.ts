@@ -93,7 +93,7 @@ const updateExcluded = (change: ExclusionChange) => Effect.sync(() => {
 
 function syncInputs(settings: Given, offered: Offered[] = []) {
   const excluded: string[] = [];
-  const inputs: SyncInputs<Given> = { office: office_(), entries: entriesOf(offered), settings, exclude: paths => Effect.sync(() => void excluded.push(...paths)), updateExcluded };
+  const inputs: SyncInputs<Given> = { office: office_(), machineData: join(office, "state/data/skills"), entries: entriesOf(offered), settings, exclude: paths => Effect.sync(() => void excluded.push(...paths)), updateExcluded };
 
   return { inputs, excluded };
 }
@@ -104,7 +104,7 @@ function command(name: string, settings: Given, offered: Offered[] = [], replace
   const found = definition.commands?.[name];
 
   if (found === undefined) throw new Error(`no command ${name}`);
-  const inputs: CommandInputs<Given> = { office: office_(), entries: entriesOf(offered), settings, args: [], replaceSetting, updateExcluded };
+  const inputs: CommandInputs<Given> = { office: office_(), machineData: join(office, "state/data/skills"), entries: entriesOf(offered), settings, args: [], replaceSetting, updateExcluded };
 
   return { found, inputs };
 }

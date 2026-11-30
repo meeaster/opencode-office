@@ -10,7 +10,7 @@ import { Console, Effect, FileSystem, Result, Schema } from "effect";
 import { readAppliedSnapshot } from "../../../sdk/applied-settings.ts";
 import { installedPackages, problemLine } from "../definitions/inventory.ts";
 import { officeInfo } from "../../lifecycle-inputs.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { machineData, type Office, OfficeError } from "../../office.ts";
 import { selectionFile } from "../installed/paths.ts";
 import { importEdges, readPackageJson } from "../sources/manifest.ts";
 import { type PackageProblem, type ResolvedPackage, resolvePackages } from "../sources/selection.ts";
@@ -107,7 +107,7 @@ export const packageSessionText = Effect.fn("session.packageSessionText")(functi
 
     if (settings === undefined || !session || !isSettings(settings)) continue;
 
-    const returned = yield* Effect.result(session({ office: officeInfo(office), settings }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.String)), Effect.mapError(messageOf)));
+    const returned = yield* Effect.result(session({ office: officeInfo(office), machineData: machineData(office, name), settings }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.String)), Effect.mapError(messageOf)));
 
     if (Result.isFailure(returned)) yield* Console.error(`office: package ${name}: its session text failed: ${returned.failure}`);
     else if (returned.success.trim()) texts.push(returned.success.trim());

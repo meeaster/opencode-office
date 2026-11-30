@@ -10,7 +10,7 @@ import { failure, type Change } from "../../lib/change.ts";
 import { resultDescriptor } from "../../command-stdout.ts";
 import { gatherPackages, problemLines } from "../../gather.ts";
 import { officeInfo } from "../../lifecycle-inputs.ts";
-import { loadOffice, type Office, OfficeError } from "../../office.ts";
+import { loadOffice, machineData, type Office, OfficeError } from "../../office.ts";
 import { installedSelection, selectionFile } from "../installed/paths.ts";
 import { selectionText } from "../installed/reader.ts";
 import { startReader, workerStatus } from "../worker.ts";
@@ -84,7 +84,7 @@ export const runFullSync = Effect.fn("fullSync.run")(function* (office: Office, 
     if (!fullSync) continue;
 
     const listed = yield* Effect.result(Effect.gen(function* () {
-      const listed = decode(Items, yield* fullSync({ office: officeInfo(office), settings: structuredClone(settings), verbose }), openDecodeOptions);
+      const listed = decode(Items, yield* fullSync({ office: officeInfo(office), machineData: machineData(office, name), settings: structuredClone(settings), verbose }), openDecodeOptions);
 
       if (Result.isFailure(listed)) return yield* Effect.fail("its fullSync must return a list of { item, run }");
       const seen = new Set<string>();

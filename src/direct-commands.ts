@@ -7,11 +7,14 @@ import { divertStdout, writeResult } from "./command-stdout.ts";
 import { type DeclaredCommand, gatherPackages, problemLines } from "./gather.ts";
 import { executorAccess } from "./features/executor/executor.ts";
 import { exclusionUpdate, officeInfo } from "./lifecycle-inputs.ts";
-import { loadOffice, OfficeError, replacePackageSetting } from "./office.ts";
+import { loadOffice, machineData, OfficeError, replacePackageSetting } from "./office.ts";
 import { schemaSettings } from "./loader/definitions/settings.ts";
 import { relative } from "node:path";
 import { Effect, FileSystem, Result, Schema } from "effect";
 import { type CommandInputs, PackageError } from "../sdk/index.ts";
+
+/** A result written exactly as it is (`ResultText`). */
+const ExactText = Schema.Struct({ exact: Schema.String });
 
 /** A reader process: the office it is bound to (`bindReader` recorded the set's rejected packages). */
 export type Reader = { dir: string };
@@ -91,7 +94,7 @@ export const dispatchCommand = Effect.fn("directCommands.dispatchCommand")(funct
       Effect.provide(services),
     );
 
-  const inputs: CommandInputs = { office: officeInfo(office), entries: load.entries, settings: structuredClone(settings), args: match.args, executor: yield* executorAccess(office), replaceSetting, updateExcluded: yield* exclusionUpdate(office) };
+  const inputs: CommandInputs = { office: officeInfo(office), machineData: machineData(office, owner), entries: load.entries, settings: structuredClone(settings), args: match.args, executor: yield* executorAccess(office), replaceSetting, updateExcluded: yield* exclusionUpdate(office) };
 
   if (command.run) yield* restore;
 
@@ -102,10 +105,11 @@ export const dispatchCommand = Effect.fn("directCommands.dispatchCommand")(funct
 
   if (command.result) {
     // An untyped definition's handler can return anything.
-    const text = Schema.decodeUnknownResult(Schema.String)(result);
+    const exact = Schema.decodeUnknownResult(ExactText)(result);
+    const text = Result.isSuccess(exact) ? Result.succeed(exact.success.exact) : Schema.decodeUnknownResult(Schema.String)(result);
 
     if (Result.isFailure(text)) return yield* new OfficeError({ message: `${match.name}: its result must be text: ${text.failure.message}` });
-    yield* writeResult(text.success);
+    yield* writeResult(text.success, { exact: Result.isSuccess(exact) });
   }
 
   return { found: true } satisfies Dispatch;

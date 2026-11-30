@@ -149,7 +149,8 @@ export type OpenCodeLink = { outcome: "not-required" } | { outcome: "unchanged" 
 
 /**
  * The office's Executor, reached through the runtime, which keeps its token and the OpenCode
- * password: a package never reads either, or the office's state folder.
+ * password: a package never reads either. Of the office's state folder, a package gets only its own
+ * machine folder (`machineData`).
  */
 export type ExecutorAccess = {
   /**
@@ -185,12 +186,22 @@ export type ExecutorInputs = {
 /** Returns a registry's entries, each with its owner and folder. The frozen values are shared. */
 export type Entries = <Value>(registry: RegistryRef<Value>) => readonly Entry<Value>[];
 
-/** What a package's `sync` and `check` get: the office, the registries to read, and its settings. */
+/**
+ * A package's own folder on this machine, `<state>/data/<package>/` in the office's state folder,
+ * outside the office's folder and never committed: for what it keeps for this machine only, such as
+ * values it generates. Office doesn't create it. Only the package's own functions and commands get
+ * it; no package gets another's.
+ */
+export type MachineData = {
+  readonly machineData: string;
+};
+
+/** What a package's `sync` and `check` get: the office, the registries to read, its settings, and its machine folder. */
 export type Lifecycle<Settings = Readonly<Record<string, SettingValue>>> = {
   readonly office: OfficeInfo;
   readonly entries: Entries;
   readonly settings: Settings;
-};
+} & MachineData;
 
 /** What a package's `sync`, `up` and its commands get: a way to change their own exclusions at once. */
 export type ExclusionUpdate = {
@@ -227,11 +238,11 @@ export type SyncItem = {
   run(output: (line: string) => void): Run<ItemResult>;
 };
 
-/** What a package's `fullSync` and `session` get: the office and its settings. */
+/** What a package's `fullSync` and `session` get: the office, its settings and its machine folder. */
 export type PackageInputs<Settings = Readonly<Record<string, SettingValue>>> = {
   readonly office: OfficeInfo;
   readonly settings: Settings;
-};
+} & MachineData;
 
 /** What a package's `fullSync` gets: its inputs, and whether the sync shows full progress (`--verbose`), such as Git's progress meter, in its items' output. */
 export type FullSyncInputs<Settings = Readonly<Record<string, SettingValue>>> = PackageInputs<Settings> & {
@@ -276,7 +287,7 @@ export type DownInputs<Settings = Readonly<Record<string, SettingValue>>> = {
   readonly office: OfficeInfo;
   readonly settings: Settings;
   readonly host: Host;
-};
+} & MachineData;
 
 /** A problem a package's `check` reports: a warning leaves `office check`'s exit status alone; a failure makes it 1. */
 export type Problem = { level: "warning" | "failed"; message: string };
@@ -297,9 +308,16 @@ export type CommandInputs<Settings = Readonly<Record<string, SettingValue>>> = L
 } & ExclusionUpdate;
 
 /**
+ * What a `result` handler succeeds with: text, which `office` prints with a newline added when it
+ * doesn't end in one, or `{ exact }`, text printed exactly as it is, such as a value a caller reads
+ * whole.
+ */
+export type ResultText = string | { readonly exact: string };
+
+/**
  * A command a package declares under its name: `office <name>` runs it. It has one handler:
- * `result` succeeds with the text `office` prints on standard output, or `run` acts with the
- * terminal. A failure reports its message on standard error and exits 1.
+ * `result` succeeds with the text `office` prints on standard output (see `ResultText`), or `run`
+ * acts with the terminal. A failure reports its message on standard error and exits 1.
  */
 export type Command<Settings = Readonly<Record<string, SettingValue>>> = {
   /** One line for `office --help`. */
@@ -308,7 +326,7 @@ export type Command<Settings = Readonly<Record<string, SettingValue>>> = {
   usage?: string;
   aliases?: readonly string[];
 } & (
-  | { result(inputs: CommandInputs<Settings>): Run<string>; run?: never }
+  | { result(inputs: CommandInputs<Settings>): Run<ResultText>; run?: never }
   | { run(inputs: CommandInputs<Settings>): Run<void>; result?: never }
 );
 

@@ -39,9 +39,10 @@ function checked(result: number, what: string) {
 }
 
 /** In a reader: leaves `text`, ending in a newline unless empty, for the first process to print if this one exits 0. */
-export const writeResult = (text: string) => Effect.sync(() => {
+/** Writes a result's text, with a newline added when it has none, unless it is `exact`. */
+export const writeResult = (text: string, { exact = false }: { exact?: boolean } = {}) => Effect.sync(() => {
   // The pipe is a descriptor the reader inherited, which FileSystem can't open by path.
-  writeFileSync(resultDescriptor, text && !text.endsWith("\n") ? `${text}\n` : text);
+  writeFileSync(resultDescriptor, exact || !text || text.endsWith("\n") ? text : `${text}\n`);
 });
 
 /**

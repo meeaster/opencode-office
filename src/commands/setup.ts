@@ -13,14 +13,17 @@ import { hostLayout } from "../features/tools/sfw.ts";
 import { sourceLine } from "../features/machine/host-env.ts";
 import { globalConfD } from "../features/mise-integration/machine-files.ts";
 import { planServer, queueStaleRestart, restartStaleServer, type ServerPlan, serverUnit, staleServer } from "../features/opencode/host-server.ts";
-import { hostTool, onboardHostTools, requireOfficeTool } from "../features/tools/host-tools.ts";
+import { hostIdentity, hostTool, onboardHostTools, requireOfficeTool, secretsTools } from "../features/tools/host-tools.ts";
 import { appliedReferences } from "../features/references/applied-references.ts";
 import { gatherPackages, problemText } from "../gather.ts";
 import { claim, consentCommand, grantConsent, ownedElsewhere } from "../features/machine/record.ts";
 import { writeServerUnit } from "../features/opencode/server-units.ts";
 import { executorEnvFile, type Office, OfficeError, readEnvFile, updateConfig } from "../office.ts";
 import { type Ask, type NextStep, type Reporter, say, terminalAsk } from "../report/index.ts";
-import { decrypt, encrypt, initializeIdentity, prepareSecrets, requireTool } from "../features/secrets/secrets.ts";
+import { decrypt, encrypt, initializeIdentity } from "../../packages/secrets/store.ts";
+import { prepareSecrets } from "../../packages/secrets/owner.ts";
+import { emailPattern } from "../schema.ts";
+import { fromPackage } from "../office-error.ts";
 import { configureStartup, interactiveShell } from "../features/machine/shell-startup.ts";
 import { offerRestart, systemStep, verifySystems } from "../features/mise-integration/system-setup.ts";
 import { check } from "./check/run.ts";
@@ -45,6 +48,27 @@ type SetupOptions = {
 const exists = (path: string) => Effect.gen(function* () {
   return yield* (yield* FileSystem.FileSystem).exists(path);
 }).pipe(Effect.orElseSucceed(() => false));
+
+/** Fails unless `tool` runs on the host with `args` and exits 0. */
+const requireTool = Effect.fnUntraced(function* (tool: string, args: readonly string[] = ["--version"]) {
+  const status = yield* Effect.scoped(Effect.gen(function* () {
+    const child = yield* ChildProcess.make(tool, args, { stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: false });
+
+    return Number(yield* child.exitCode);
+  })).pipe(Effect.orElseSucceed(() => 1));
+
+  if (status !== 0) return yield* new OfficeError({ message: `install/enable ${tool} on the host first; see README.md prerequisites. No Node/npm runtime is needed` });
+});
+
+/** With consent only: this machine's age identity, created if missing, and a .sops.yaml naming it if the office has none. */
+const ageIdentity = Effect.fnUntraced(function* (office: Office) {
+  const keygen = yield* requireOfficeTool(office, "age-keygen");
+  const { recipient, sopsConfig } = yield* fromPackage(initializeIdentity(office.dir, yield* hostIdentity(office), keygen));
+
+  yield* say(`Public age recipient: ${recipient}`);
+
+  if (sopsConfig === "preserved") yield* say("Existing .sops.yaml preserved. An authorized host must enroll this public recipient and run sops updatekeys on every selected encrypted file.");
+});
 
 /** A question setup can't go on without: on a terminal a prompt, otherwise setup stops, naming the options. */
 const question = Effect.fnUntraced(function* (ask: Ask | undefined, text: string) {
@@ -95,7 +119,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
   // Secrets: the age identity and the Executor owner secret.
   stage = yield* reporter.stage("Secrets", { key: "secrets" });
 
-  if (options.generateAgeKey) yield* initializeIdentity(tooled);
+  if (options.generateAgeKey) yield* ageIdentity(tooled);
 
   // An office with a token needs no new secrets configuration. Bootstrap does need portable
   // owner persistence; opt in without replacing unrelated YAML or any existing source.
@@ -108,7 +132,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
       if (answer !== "yes") return yield* new OfficeError({ message: "setup paused; configure .sops.yaml with authorized age recipients, then rerun (or use --generate-age-key to consent)" });
 
       yield* stage.detail("generating the age identity");
-      yield* initializeIdentity(tooled);
+      yield* ageIdentity(tooled);
     }
 
     office = yield* updateConfig(tooled, [[["secrets", "executor_owner"], "secrets/executor-owner.enc.json"]]);
@@ -121,15 +145,15 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
     yield* stage.detail("checking this machine can encrypt and decrypt");
 
     // Prove both recipient encryption and this host's identity before starting any service.
-    const probe = yield* encrypt(secured, ownerFile, Redacted.make('{"readiness":"office setup"}'));
+    const probe = yield* fromPackage(encrypt(secured.dir, ownerFile, Redacted.make('{"readiness":"office setup"}'), yield* requireOfficeTool(secured, "sops")));
 
     if (!(yield* sopsDecrypts(secured, probe))) return yield* new OfficeError({ message: `SOPS recovery is not ready for ${ownerFile}; enroll this host's public age recipient on an authorized host first` });
   } else if (ownerFile !== undefined) {
     yield* stage.detail(`decrypting ${ownerFile}`);
-    yield* decrypt(secured, ownerFile);
+    yield* fromPackage(decrypt(secured.dir, ownerFile, yield* secretsTools(secured)));
   }
 
-  yield* prepareSecrets(secured, { allowMissingOwner: true });
+  yield* fromPackage(prepareSecrets(secured.dir, ownerFile, secretsTools(secured), emailPattern, { allowMissingOwner: true }));
   yield* stage.done(ownerFile === undefined ? "the office's Executor key" : `SOPS and age ready for ${ownerFile}`);
 
   // Git and GitHub: the commit identity, then a GitHub login only if sources need one.

@@ -53,6 +53,7 @@ test("an entry without repo is built-in when shipped and local otherwise; the re
     ["references", "built-in", ".office/packages/references"],
     ["seeds", "built-in", ".office/packages/seeds"],
     ["cron", "built-in", ".office/packages/cron"],
+    ["secrets", "built-in", ".office/packages/secrets"],
     ["knowledge", "built-in", ".office/packages/knowledge"],
     ["mine", "local", "packages/mine"],
     ["shared", "remote", ".office/packages/shared"],

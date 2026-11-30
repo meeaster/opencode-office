@@ -13,7 +13,7 @@ import cron from "../../../packages/cron/office.ts";
 import { gatherPackages } from "../../../src/gather.ts";
 import { hostEnvironment } from "../../../src/features/machine/host-env.ts";
 import { officeInfo } from "../../../src/lifecycle-inputs.ts";
-import { type Office } from "../../../src/office.ts";
+import { machineData, type Office } from "../../../src/office.ts";
 import { shellQuote } from "../../../src/features/tools/sfw.ts";
 import { recordRequiredFixtures } from "../../support/test-builtin-record.ts";
 import { opencodeUpgradeJob } from "../../../src/commands/opencode-upgrade.ts";
@@ -253,7 +253,7 @@ test.skipIf(process.platform !== "linux")("with its job disabled, the scheduled 
   const refuse = () => Effect.die("not in this test");
 
   // What the job's timer runs: `office cron run <id>`, which reads the job's eligibility now.
-  const failure = await run(Effect.flip(runJob!({ office: officeInfo(office), entries: gathered.entries, settings, args: [opencodeUpgradeJob], replaceSetting: refuse, updateExcluded: refuse })));
+  const failure = await run(Effect.flip(runJob!({ office: officeInfo(office), machineData: machineData(office, "cron"), entries: gathered.entries, settings, args: [opencodeUpgradeJob], replaceSetting: refuse, updateExcluded: refuse })));
 
   expect(failure.message).toStartWith(`cron ${opencodeUpgradeJob}: not enabled for this office`);
   expect(calls()).toEqual([]);

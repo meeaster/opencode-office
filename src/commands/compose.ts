@@ -12,7 +12,9 @@ import * as HttpClient from "effect/http/HttpClient";
 import { ChildProcess } from "effect/process";
 import { join } from "node:path";
 
-import { hostTool } from "../features/tools/host-tools.ts";
+import { hostTool, secretsTools } from "../features/tools/host-tools.ts";
+import { emailPattern } from "../schema.ts";
+import { fromPackage } from "../office-error.ts";
 import { releaseMachine as releaseOwnedMachine } from "../features/machine/owned-files.ts";
 import { machineReconciliation } from "../features/machine/plan.ts";
 import { progress, say, streamChecked, warn } from "../report/index.ts";
@@ -32,7 +34,7 @@ import { preparePackageServices } from "../features/compose/package-services.ts"
 import { sweepSpawned } from "../features/compose/package-spawns.ts";
 import { precheckUnits, reconcileUnits, removeUnits } from "../features/systemd/units.ts";
 import type { Lock } from "../lock-schema.ts";
-import { prepareSecrets } from "../features/secrets/secrets.ts";
+import { prepareSecrets } from "../../packages/secrets/owner.ts";
 import { unpackedCompose } from "../tool.ts";
 import { changes, describeMove, executorImage, readApplied, wantedPins, writeApplied } from "../features/tools/runtime-pins.ts";
 import { compareVersions, defaultPins } from "../versions.ts";
@@ -356,13 +358,12 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
   const packages = gathered ?? (yield* gatherPackages(office));
 
   if (!packages.complete) return yield* new OfficeError({ message: `packages didn't load, so nothing was started: ${problemLines(packages.problems).join("; ") || `not loaded: ${[...packages.unread].join(", ")}`}; fix them and run office sync, then office up` });
-  const inventory = packages.inventory;
   const managed = office.opencode.managed !== undefined;
 
   if (managed) yield* requireServerConsent(office);
 
   yield* progress("checking secrets, state and versions");
-  yield* prepareSecrets(office);
+  yield* fromPackage(prepareSecrets(office.dir, office.secrets?.executor_owner, secretsTools(office), emailPattern));
   yield* prepareState(office);
   // What the shared tools would refuse from this machine's files alone stops up before any service starts.
   yield* sharedToolsOutcome(yield* precheckTools(office, packages, { upgrade }));
@@ -382,7 +383,7 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
 
   yield* guardDowngrade(office, pins);
 
-  const services = yield* preparePackageServices(office, upgrade, inventory);
+  const services = yield* preparePackageServices(office, upgrade, packages);
 
   if (upgrade) {
     const text = (move: (typeof moved)[number]) => `${move.tool} ${move.from} → ${move.to}`;
@@ -463,7 +464,7 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
 
 /** Setup starts only Executor until its local token exists; OpenCode then starts once. */
 export const startExecutor = Effect.fn("compose.startExecutor")(function* (office: Office) {
-  yield* prepareSecrets(office, { allowMissingOwner: true });
+  yield* fromPackage(prepareSecrets(office.dir, office.secrets?.executor_owner, secretsTools(office), emailPattern, { allowMissingOwner: true }));
   yield* prepareState(office);
 
   const { pins } = yield* choosePins(office, false);

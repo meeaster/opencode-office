@@ -17,7 +17,10 @@ import { dirname, join } from "node:path";
 import { Effect, FileSystem } from "effect";
 
 import { type Office, OfficeError } from "../../office.ts";
+import { fromPackage } from "../../office-error.ts";
 import { floors } from "../../../packages/office/floors.ts";
+import { identityFile, requireHostIdentity, type Tools } from "../../../packages/secrets/store.ts";
+import { sopsIdentityEnvironment } from "../../lib/env.ts";
 import { hostToolsRoot } from "./tools-root.ts";
 import { installMise, type InstalledTool, reported, unsupportedHost } from "./mise-bootstrap.ts";
 import { lockedDigest, miseRelease, pinnedMise } from "./mise/pinned.ts";
@@ -136,6 +139,18 @@ export const requireOfficeTool = Effect.fn("hostTools.requireOfficeTool")(functi
   if (found === undefined) return yield* new OfficeError({ message: `${command} isn't installed on this host: office setup --install-deps installs the office package's version (office up then applies the office's shared tool), or install it on PATH` });
 
   return found.path;
+});
+
+/** The age identity this machine selects for the office, refused inside the office or its state. */
+export const hostIdentity = Effect.fn("hostTools.hostIdentity")(function* (office: Office) {
+  return yield* fromPackage(requireHostIdentity(office, identityFile(yield* sopsIdentityEnvironment)));
+});
+
+/** What the secrets package decrypts with: the office's SOPS and this machine's age identity. */
+export const secretsTools = Effect.fn("hostTools.secretsTools")(function* (office: Office) {
+  const sops = yield* requireOfficeTool(office, "sops");
+
+  return { sops, identity: yield* hostIdentity(office) } satisfies Tools;
 });
 
 /** Points `link` at `target`, replacing what was there in one rename. */

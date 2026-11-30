@@ -10,7 +10,7 @@ import { readRecord } from "./records.ts";
 const sdkReserved = `the name ${sdkName} is reserved for ${scope}${sdkName}; rename the package`;
 
 /** The built-in packages every office has, without an entry in office.yaml. */
-export const requiredPackages = ["tools", "mise-integration", "opencode", "office", "references", "seeds", "cron"];
+export const requiredPackages = ["tools", "mise-integration", "opencode", "office", "references", "seeds", "cron", "secrets"];
 
 /** The names of the packages `office` selects: the required built-ins and each office.yaml entry, whether or not it resolves or loads. */
 export function selectedNames(office: Pick<Office, "packages">): Set<string> {

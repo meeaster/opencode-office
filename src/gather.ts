@@ -9,6 +9,7 @@ import { Effect, Result } from "effect";
 
 import type { Entries, RegistryRef, SettingValue } from "../sdk/index.ts";
 import { references } from "../packages/references/repositories.ts";
+import { secrets } from "../packages/secrets/handles.ts";
 import { type AssetPaths, contributedAssets } from "./features/opencode/assets.ts";
 import { machineCollection, project, type ProjectedPackage, recipeSystem } from "./features/mise-integration/projection.ts";
 import { toolProblems } from "./features/tools/admission.ts";
@@ -116,7 +117,7 @@ export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (offi
     problems.push({ packages: [name], message: message(error) });
   });
 
-  const parsed = parseEntries(office, setUp);
+  const parsed = parseEntries(office, setUp, new Map(inventory.installed.map(item => [item.entry.name, item.manifest.secrets])));
   const packages: GatheredPackage[] = [];
 
   problems.push(...parsed.problems);
@@ -254,10 +255,11 @@ function validateEntry({ provider, entry }: Candidate): Result.Result<void, stri
 /**
  * Validates each package's additions with their provider, once every setup has run, then checks each
  * registry's key. The office's own references come first, owned by office.yaml, whose namespace is
- * `office.yaml` and whose settings are empty. A problem names the
- * package it belongs to; `rows` holds the entries of each package whose additions all passed.
+ * `office.yaml` and whose settings are empty. Each package's `secrets` field, from `declared`, adds
+ * to the secrets registry as that package; a package's own addition to it is refused. A problem
+ * names the package it belongs to; `rows` holds the entries of each package whose additions all passed.
  */
-export function parseEntries(office: Pick<Office, "dir" | "references">, setUp: SetUp[]) {
+export function parseEntries(office: Pick<Office, "dir" | "references">, setUp: SetUp[], declared: ReadonlyMap<string, PackageManifest["secrets"]> = new Map()) {
   const providers = new Map<string, RegistryHandle>();
   const problems: GatherProblem[] = [];
   const rows = new Map<string, Entry[]>();
@@ -275,13 +277,20 @@ export function parseEntries(office: Pick<Office, "dir" | "references">, setUp: 
   });
 
   for (const { name, namespace, settings, folder, root, registered } of setUp) {
-    const additions = Result.all(registered.additions.map(({ id, value }): Result.Result<Candidate, string> => {
+    const own = registered.additions.map(({ id, value }): Result.Result<Candidate, string> => {
       const provider = providers.get(id);
 
       if (!provider) return Result.fail(`no provider registered ${id}`);
 
+      if (id === secrets.id) return Result.fail(`${id}: only a definition's secrets field adds to it`);
+
       return Result.mapBoth(entryData(value), { onFailure: failure => `${id}: ${failure}`, onSuccess: () => ({ provider, entry: { id, value, owner: name, namespace, settings, folder, root } }) });
-    }));
+    });
+
+    const provider = providers.get(secrets.id) ?? secrets;
+    const fromField = Object.entries(declared.get(name) ?? {}).map(([key, secret]): Result.Result<Candidate, string> =>
+      Result.succeed({ provider, entry: { id: secrets.id, value: { name: key, ...secret }, owner: name, namespace, settings, folder, root } }));
+    const additions = Result.all([...own, ...fromField]);
 
     if (Result.isFailure(additions)) problems.push({ packages: [name], message: additions.failure });
     else prepared.set(name, additions.success);
@@ -311,7 +320,7 @@ function keyProblems(entries: Entry[], providers: Map<string, RegistryHandle>): 
   const claimant = (owner: string) => owner === "office.yaml" ? owner : `package ${owner}`;
 
   for (const { id, value, owner } of entries) {
-    const provider: (RegistryRef<unknown> & { readonly keyScope?: "office" | "package" }) | undefined = providers.get(id) ?? (id === references.id ? references : undefined);
+    const provider: (RegistryRef<unknown> & { readonly keyScope?: "office" | "package" }) | undefined = providers.get(id) ?? (id === references.id ? references : id === secrets.id ? secrets : undefined);
 
     if (!provider?.key) continue;
     let key: unknown;

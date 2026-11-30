@@ -334,6 +334,11 @@ export function executorEnvFile(office: Office): string {
   return join(office.state, "office-executor.env");
 }
 
+/** Package `name`'s own folder on this machine, which only its own functions and commands get. */
+export function machineData(office: Pick<Office, "state">, name: string): string {
+  return join(office.state, "data", name);
+}
+
 /** Reads KEY=value lines from a state file such as secrets.env; a missing file, or one that can't be told, is empty. */
 export const readEnvFile = Effect.fn("office.readEnvFile")(function* (path: string) {
   const fs = yield* FileSystem.FileSystem;

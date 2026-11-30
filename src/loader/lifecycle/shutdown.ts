@@ -9,7 +9,7 @@
 import { Effect, Result } from "effect";
 
 import { officeInfo, packageHost, packageLines } from "../../lifecycle-inputs.ts";
-import type { Office } from "../../office.ts";
+import { machineData, type Office } from "../../office.ts";
 import { definitionGate, installedDefinition } from "../definitions/inventory.ts";
 import { schemaSettings } from "../definitions/settings.ts";
 import { importEdges, readPackageJson } from "../sources/manifest.ts";
@@ -129,7 +129,7 @@ export const shutdownPackages = Effect.fn("shutdown.shutdownPackages")(function*
     }
 
     const host = yield* packageHost(office, name);
-    const result = yield* packageLines(name, "down", () => down({ office: officeInfo(office), settings: settings.success, host }));
+    const result = yield* packageLines(name, "down", () => down({ office: officeInfo(office), machineData: machineData(office, name), settings: settings.success, host }));
 
     if (!result.ok) {
       yield* say(result.problem);

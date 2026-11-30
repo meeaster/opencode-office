@@ -9,7 +9,7 @@ import type { Called } from "./loader/sources/manifest-schema.ts";
 import { executorAccess } from "./features/executor/executor.ts";
 import { updateExcluded } from "./exclude-plumbing.ts";
 import type { Gathered } from "./gather.ts";
-import { type Office, OfficeError } from "./office.ts";
+import { machineData, type Office, OfficeError } from "./office.ts";
 import { hostTimers } from "./features/systemd/timers.ts";
 import type { UserSystemd } from "./features/systemd/user-systemd.ts";
 import { officeCommand } from "./tool.ts";
@@ -90,7 +90,7 @@ type HookRun = SyncRun | UpRun;
 type HookPackage = Pick<Gathered, "packages">["packages"][number];
 
 const runHook = Effect.fnUntraced(function* (office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: HookRun, { entry: { name }, manifest, settings }: HookPackage) {
-  const inputs = () => ({ office: officeInfo(office), entries: gathered.entries, settings: structuredClone(settings) });
+  const inputs = () => ({ office: officeInfo(office), entries: gathered.entries, settings: structuredClone(settings), machineData: machineData(office, name) });
 
   const updateExcluded = yield* exclusionUpdate(office);
 

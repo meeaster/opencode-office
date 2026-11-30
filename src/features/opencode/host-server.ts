@@ -13,18 +13,21 @@ import { profileEnvironment, systemBinDirs } from "../systemd/host-profile.ts";
 import { UserSystemd } from "../systemd/user-systemd.ts";
 import { machineFolders, type MachineFolders } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";
-import { officeTool, requireOfficeTool } from "../tools/host-tools.ts";
+import { hostIdentity, officeTool, requireOfficeTool } from "../tools/host-tools.ts";
 import { type Office, OfficeError, readEnvFile } from "../../office.ts";
 import { ghConfigOverride, tmpdir } from "../../lib/env.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
-import { looseStruct, Version } from "../../schema.ts";
-import { requireHostIdentity, source, validateServerSecrets } from "../secrets/secrets.ts";
+import { looseStruct, ServerVariable, Version } from "../../schema.ts";
+import { source } from "../../../packages/secrets/store.ts";
+import { validateServerSecrets } from "../../../packages/secrets/server.ts";
 import { shellQuote } from "../tools/sfw.ts";
+import { fromPackage } from "../../office-error.ts";
 import { compareVersions } from "../../versions.ts";
 import { say } from "../../report/index.ts";
 import { exists, officeFailure, typeAt } from "./files.ts";
 
 const legacyUnit = "opencode-serve.service";
+const isServerVariable = Schema.is(ServerVariable);
 const revisionVariable = "OFFICE_SERVER_REVISION";
 
 export function serverUnit(office: Office): string {
@@ -153,8 +156,8 @@ export const planServer = Effect.fn("opencode.planServer")(function* (office: Of
   const program = yield* opencodePath(office, servicePath);
   const file = office.secrets?.server;
   const sops = file === undefined ? undefined : yield* absoluteProgram(yield* requireOfficeTool(office, "sops"));
-  const identity = file === undefined ? undefined : yield* requireHostIdentity(office);
-  const encrypted = file === undefined ? undefined : yield* source(office, file);
+  const identity = file === undefined ? undefined : yield* hostIdentity(office);
+  const encrypted = file === undefined ? undefined : yield* fromPackage(source(office.dir, file));
   const env = folders.envFile;
 
   const listenHost = office.opencode.managed.listenHost;
@@ -164,7 +167,7 @@ export const planServer = Effect.fn("opencode.planServer")(function* (office: Of
   if (file !== undefined && sops !== undefined && identity !== undefined) {
     if (!(yield* exists(identity))) return yield* new OfficeError({ message: "managed OpenCode server secrets require an authorized age identity file (SOPS_AGE_KEY_FILE or the standard SOPS age keys.txt)" });
 
-    yield* validateServerSecrets(office, file, sops, identity);
+    yield* fromPackage(validateServerSecrets(office.dir, file, { sops, identity }, { allowed: isServerVariable, taken: Object.keys(office.opencode.managed.envCommands) }));
   }
 
   const commands = Object.entries(office.opencode.managed.envCommands);
