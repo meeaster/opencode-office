@@ -31,6 +31,7 @@ export const instructionsCommand = Command.make(
       if ((yield* Invocation).reader === undefined) return;
 
       // Whatever the packages print while they load goes to standard error; only the text is output.
+      // @effect-diagnostics-next-line floatingEffect:off -- stdout stays diverted to the end, as for a package command's result
       yield* divertStdout;
       const office = yield* commandOffice;
       const text = yield* packageSessionText(office);
