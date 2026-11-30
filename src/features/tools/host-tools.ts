@@ -1,7 +1,7 @@
 // The programs the office CLI runs on the host. A tool the CLI itself calls belongs to the CLI:
 //
 // - mise, which installs everything else, is the one program it keeps privately, in host-tools, off
-//   PATH, at the newest stable release three days old: it is needed before any office exists.
+//   PATH, at the version the office's shared tools run (src/features/tools/mise/pinned.ts).
 // - SOPS, age (with age-keygen), gh and pre-commit are the required `office` package's tools, which
 //   `office up` applies as the office's shared tools (src/features/tools/). The CLI runs the applied
 //   one; until there is one, the newest copy found serves: one mise installed, found through `mise
@@ -18,9 +18,9 @@ import { Effect, FileSystem } from "effect";
 
 import { type Office, OfficeError } from "../../office.ts";
 import { floors } from "../../../packages/office/floors.ts";
-import { newestRelease } from "./releases.ts";
 import { hostToolsRoot } from "./tools-root.ts";
 import { installMise, type InstalledTool, reported, unsupportedHost } from "./mise-bootstrap.ts";
+import { lockedDigest, miseRelease, pinnedMise } from "./mise/pinned.ts";
 import { appliedExecutable } from "./applied.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { Mise } from "./mise/mise.ts";
@@ -138,10 +138,6 @@ export const requireOfficeTool = Effect.fn("hostTools.requireOfficeTool")(functi
   return found.path;
 });
 
-export function needsInstall(installed: InstalledTool | undefined, candidate: string): boolean {
-  return installed === undefined || compareVersions(installed.version, candidate) < 0;
-}
-
 /** Points `link` at `target`, replacing what was there in one rename. */
 const relink = Effect.fnUntraced(function* (link: string, target: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -190,27 +186,28 @@ export const onboardHostTools = Effect.fn("hostTools.onboard")(function* (
 ) {
   const wanted = startingVersions();
   const names = Object.entries(wanted).map(([tool, version]) => `${tool} ${version}`).join(", ");
-  const { chosen: candidate } = yield* newestRelease("mise", "3d");
+  // The version the office's shared tools run, so the mise setup installs is one they accept.
+  const pin = yield* pinnedMise(office);
   const ask = (text: string) => confirm === undefined ? Effect.succeed(undefined) : confirm(text);
 
-  if (candidate === undefined) return yield* new OfficeError({ message: "no stable mise release at least three days old was found" });
-
   let mise = yield* installedTool("mise");
-  const miseNeeded = needsInstall(mise, candidate.version);
+  const miseNeeded = mise?.version !== pin.version;
   let authorized = installDeps;
 
   // Bootstrap/update mise first: the office's tools install through it. One consent covers both.
   if (miseNeeded) {
+    const candidate = yield* miseRelease(pin.version);
+
     yield* describe("mise", mise, candidate.version);
     const root = hostToolsRoot(yield* machineFolders);
 
-    yield* say(`Office can install verified mise ${candidate.version} (published ${candidate.published}) in ${root}, then the office package's tools (${names}) with it, into mise's own install folder. No mise config, global selection or shell profile changes.`);
+    yield* say(`Office can install verified mise ${candidate.version} (published ${candidate.published}), the version this office runs, in ${root}, then the office package's tools (${names}) with it, into mise's own install folder. No mise config, global selection or shell profile changes.`);
 
     if (!authorized && confirm !== undefined) authorized = (yield* ask("Install these host dependencies? [yes/no]")) === "yes";
 
     if (authorized) {
       yield* progress(`installing mise ${candidate.version}`);
-      yield* installMise(candidate);
+      yield* installMise(candidate, lockedDigest(pin));
       mise = yield* installedTool("mise");
     }
   }

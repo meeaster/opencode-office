@@ -9,6 +9,7 @@ import { machineFolders } from "../machine/paths.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { defaultPins } from "../../versions.ts";
 import { Mise, type ToolRegistry } from "./mise/mise.ts";
+import { readApplied } from "./runtime-pins.ts";
 
 export type { ToolRegistry } from "./mise/mise.ts";
 
@@ -26,37 +27,56 @@ export const miseRegistry = (mise: string) => Mise.use(service => service.regist
 /** The mise an operation on the shared tools runs, by its real absolute path, and the version that file reports. */
 export type AttestedMise = { path: string; version: string };
 
-/** The mise version an office pins: office.yaml's `tools.mise`, else the release's default. */
-function misePin(office: Pick<Office, "tools">): string {
-  return office.tools.runtimes.mise.version ?? defaultPins.mise.version;
-}
+/** The mise version the shared tools of `office` run: the one office up applied, else, before anything is applied, office.yaml's `tools.mise` or the release's default. */
+export const misePin = Effect.fn("registry.misePin")(function* (office: Pick<Office, "tools" | "state">) {
+  const applied = (yield* readApplied(office))?.pins.mise.version;
+
+  return applied === undefined ? { version: office.tools.runtimes.mise.version ?? defaultPins.mise.version, applied: false } : { version: applied, applied: true };
+});
 
 /**
- * The one mise every step of an operation on the shared tools runs (registry, planning and
- * staging): the office's private copy when installed, else the copy on PATH outside its wrappers
- * and mise's shims. Use its real absolute path and require it to report exactly `pin`.
+ * The mise an operation on the shared tools finds: the office's private copy when installed, else
+ * the copy on PATH outside its wrappers and mise's shims, by its real absolute path, with the
+ * version that file reports; `executable` is the path as found.
  */
-const toolsMise = Effect.fnUntraced(function* (pin: string) {
+export const hostMise = Effect.fnUntraced(function* () {
   const fs = yield* FileSystem.FileSystem;
   const mise = yield* Mise;
   const executable = yield* mise.executable;
   const path = executable === undefined ? undefined : yield* fs.realPath(executable).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
   const version = path === undefined ? undefined : yield* mise.version(path);
 
-  if (path !== undefined && version === pin) return { path, version } satisfies AttestedMise;
-  const found = path === undefined ? "there is no mise on PATH or in office's host tools" : `${path} reports ${version ?? "no version"}`;
-
-  const remedy = executable === managedMisePath(yield* machineFolders) ? `install mise ${pin} in the office's host-tools, or pin its installed version` : `install mise ${pin} on the host PATH, or pin the version you run`;
-
-  return yield* new OfficeError({ message: `the shared tools run only mise ${pin}, the version this office pins (office.yaml tools.mise), but ${found}; office doesn't install, replace or repin your mise for them: ${remedy} in office.yaml and run office pin` });
+  return { executable, path, version };
 });
 
-/** The mise the shared tools of `office` run: its pin (`toolsMise`). */
-export const officeMise = Effect.fn("registry.officeMise")(function* (office: Pick<Office, "tools">) {
-  return yield* toolsMise(misePin(office));
+/**
+ * The one mise every step of an operation on the shared tools runs (registry, planning and
+ * staging): the host's mise (`hostMise`), required to report exactly `pin`.
+ */
+const toolsMise = Effect.fnUntraced(function* (pin: { version: string; applied: boolean }) {
+  const { executable, path, version } = yield* hostMise();
+
+  if (path !== undefined && version === pin.version) return { path, version } satisfies AttestedMise;
+  const found = path === undefined ? "there is no mise on PATH or in office's host tools" : `${path} reports ${version ?? "no version"}`;
+  const managed = executable === managedMisePath(yield* machineFolders);
+
+  if (pin.applied) {
+    const remedy = managed ? `office setup --install-deps installs mise ${pin.version} in the office's host-tools` : `install mise ${pin.version} on the host PATH, or office setup --install-deps installs it in the office's host-tools`;
+
+    return yield* new OfficeError({ message: `the shared tools run only mise ${pin.version}, the version office up applied for this office (office up --upgrade applies office.yaml tools.mise), but ${found}; office doesn't install, replace or repin your mise for them: ${remedy}` });
+  }
+
+  const remedy = managed ? `install mise ${pin.version} in the office's host-tools, or pin its installed version` : `install mise ${pin.version} on the host PATH, or pin the version you run`;
+
+  return yield* new OfficeError({ message: `the shared tools run only mise ${pin.version}, the version this office pins (office.yaml tools.mise), but ${found}; office doesn't install, replace or repin your mise for them: ${remedy} in office.yaml and run office pin` });
+});
+
+/** The mise the shared tools of `office` run: its applied pin (`misePin`, `toolsMise`). */
+export const officeMise = Effect.fn("registry.officeMise")(function* (office: Pick<Office, "tools" | "state">) {
+  return yield* toolsMise(yield* misePin(office));
 });
 
 /** The registry of the mise the shared tools of `office` run (`officeMise`). */
-export const officeRegistry = Effect.fn("registry.officeRegistry")(function* (office: Pick<Office, "tools">) {
+export const officeRegistry = Effect.fn("registry.officeRegistry")(function* (office: Pick<Office, "tools" | "state">) {
   return yield* miseRegistry((yield* officeMise(office)).path);
 });

@@ -60,11 +60,11 @@ const Applied = Schema.Struct({
 
 export type Applied = typeof Applied.Type;
 
-function appliedPath(office: Office): string {
+function appliedPath(office: Pick<Office, "state">): string {
   return join(office.state, "applied.json");
 }
 
-export const readApplied = Effect.fn("runtimePins.readApplied")(function* (office: Office) {
+export const readApplied = Effect.fn("runtimePins.readApplied")(function* (office: Pick<Office, "state">) {
   const fs = yield* FileSystem.FileSystem;
   const path = appliedPath(office);
   const text = yield* fs.readFileString(path).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
@@ -80,7 +80,7 @@ export const readApplied = Effect.fn("runtimePins.readApplied")(function* (offic
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Records `pins` as what `office up` applied, keeping the highest OpenCode and Executor ever applied. */
-export const writeApplied = Effect.fn("runtimePins.writeApplied")(function* (office: Office, pins: Lock) {
+export const writeApplied = Effect.fn("runtimePins.writeApplied")(function* (office: Pick<Office, "state">, pins: Lock) {
   const fs = yield* FileSystem.FileSystem;
   const before = yield* readApplied(office);
 
@@ -94,9 +94,9 @@ export const writeApplied = Effect.fn("runtimePins.writeApplied")(function* (off
   yield* fs.writeFileString(appliedPath(office), `${JSON.stringify({ pins, highest: { opencode: higher("opencode"), executor: higher("executor") } }, null, 2)}\n`);
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
-/** The tools whose applied pin differs from the wanted one, among those `office up` applies. */
+/** The tools whose applied pin differs from the wanted one, among those `office up --upgrade` moves: what `office up` applies, and the mise the shared tools run. */
 export function changes(office: Office, from: Lock, to: Lock): { tool: PinnedTool; from: string; to: string }[] {
-  return toolsFor(office).flatMap((tool) => (from[tool].version === to[tool].version && from[tool].digest === to[tool].digest ? [] : [{ tool, from: from[tool].version, to: to[tool].version }]));
+  return [...toolsFor(office), "mise" as const].flatMap((tool) => (from[tool].version === to[tool].version && from[tool].digest === to[tool].digest ? [] : [{ tool, from: from[tool].version, to: to[tool].version }]));
 }
 
 export function executorImage(pin: Pin): string {

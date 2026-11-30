@@ -11,7 +11,7 @@
 //   missing the same way, installs what is missing and, with --upgrade, stages every change before
 //   switching any (src/features/tools/apply.ts).
 //
-// Each operation runs one mise, the exact version the office pins, by its real absolute path, for
+// Each operation runs one mise, the exact version the office applied, by its real absolute path, for
 // its registry, planning and staging (officeMise), and runs it for planning and staging only behind
 // the office's own Socket Firewall: never bare, whatever office.yaml says. It hands an isolated mise
 // run the node and pnpm the host's own toolchain resolves, by their folders.
