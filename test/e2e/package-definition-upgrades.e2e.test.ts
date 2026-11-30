@@ -39,7 +39,7 @@ test("tracked updates validate the consuming settings and staged assets before p
   select(`  - {name: shared, repo: ${repo}, ref: ${first}, path: shared, track: main, settings: {title: Mine}}\nstate: ./state\n`);
   cli(0, "sync", "--packages");
   await applyServices(await readOffice(dir), false);
-  const paths = ["office.yaml", ".office/resolved/references.json", "seeded/shared.md", ".office/seeds/receipts.json", ".opencode/plugins/shared/index.ts", "state/packages/shared/compose.yaml", "state/packages/shared/settings.env", "state/packages/shared/include.yaml"].map(path => join(dir, path));
+  const paths = ["office.yaml", ".office/resolved/references.json", "seeded/shared.md", ".office/seeds/receipts.json", ".opencode/plugins/shared/index.js", "state/packages/shared/compose.yaml", "state/packages/shared/settings.env", "state/packages/shared/include.yaml"].map(path => join(dir, path));
   paths.push(join(dir, "office.lock"), join(dir, ".office/runtime/settings.json"), ...[".source.json", "base.env", "compose.yaml", "office.ts"].map(file => join(installed, file)));
   const before = paths.map(read);
   write(join(source, "seed/extra.md"), "new seed");

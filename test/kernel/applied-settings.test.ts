@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, realpathSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Exit, Option, Queue, Result, Schema, Stream } from "effect";
-import { type AppliedSettings, AppliedSettingsError, AppliedSettingsWatchError, appliedSettingsFile, canonicalJson, officeRootAt, officeRootOf, PackageFolderError, parseAppliedSnapshot, readAppliedSettings, readAppliedSettingsAs, readAppliedSnapshot, watchAppliedSettings, watchAppliedSettingsAs, watchPackageFolder } from "../../sdk/applied-settings.ts";
+import { type AppliedSettings, AppliedSettingsError, AppliedSettingsWatchError, appliedSettingsFile, canonicalJson, officeRootAt, officeRootOf, packageFolderOf, PackageFolderError, parseAppliedSnapshot, readAppliedSettings, readAppliedSettingsAs, readAppliedSnapshot, watchAppliedSettings, watchAppliedSettingsAs, watchPackageFolder } from "../../sdk/applied-settings.ts";
 import { publishAppliedSettings, writeAppliedSnapshot } from "../../src/applied-settings.ts";
 import { run, runExit, failureOf } from "../support/effect.ts";
 
@@ -211,6 +211,31 @@ test("the office of a package is found from its real folder, not the working fol
   expect(noOffice).toBeInstanceOf(PackageFolderError);
   expect(noOffice).toMatchObject({ path: join(dir, "loose"), message: `no office.yaml above ${join(dir, "loose")}` });
   expect((await failure(officeRootOf(join(dir, "absent")))).message).toStartWith(`${join(dir, "absent")} can't be resolved: `);
+});
+
+test("a plugin finds its package's folder: a local package's through sync's link into packages/, a delivered plugin's installed copy", async () => {
+  const office = join(realpathSync(dir), "office");
+  const local = join(office, "packages/demo");
+  const plugins = join(office, ".opencode/plugins");
+
+  mkdirSync(join(local, "extensions/server"), { recursive: true });
+  mkdirSync(join(office, ".office/packages/pulled"), { recursive: true });
+  mkdirSync(join(plugins, "pulled"), { recursive: true });
+  writeFileSync(join(office, "office.yaml"), "");
+  symlinkSync("../../packages/demo/extensions/server", join(plugins, "demo"));
+
+  expect(await run(packageFolderOf(join(plugins, "demo"), "demo"))).toBe(local);
+  expect(await run(packageFolderOf(join(local, "extensions/server"), "demo"))).toBe(local);
+  expect(await run(packageFolderOf(join(plugins, "pulled"), "pulled"))).toBe(join(office, ".office/packages/pulled"));
+
+  // A delivered folder of a package not installed, and a plugin with no office above it.
+  mkdirSync(join(plugins, "gone"));
+  const missing = await failure(packageFolderOf(join(plugins, "gone"), "gone"));
+
+  expect(missing).toBeInstanceOf(PackageFolderError);
+  expect(missing).toMatchObject({ path: join(office, ".office/packages/gone"), message: `package gone's folder ${join(office, ".office/packages/gone")} isn't there; run office sync` });
+  mkdirSync(join(dir, "loose"));
+  expect(await failure(packageFolderOf(join(dir, "loose"), "loose"))).toMatchObject({ _tag: "PackageFolderError", message: `no office.yaml above ${join(realpathSync(dir), "loose")}` });
 });
 
 /** Runs a package's settings watch into a queue for the test's scope. */

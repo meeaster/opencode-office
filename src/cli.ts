@@ -13,6 +13,7 @@ import { emitEvent, runFullSync } from "./loader/lifecycle/full-sync.ts";
 import { evaluateAccess } from "./loader/access.ts";
 import { untilSignal } from "./report/signals.ts";
 import { version } from "./tool.ts";
+import { bundleChild } from "./lib/plugin-bundle.ts";
 import { cliLayer } from "./lib/services.ts";
 import { traced } from "./lib/traced.ts";
 
@@ -114,6 +115,8 @@ const workerCommand = Effect.fnUntraced(function* (args: string[]) {
 
   if (args[0] === "--package-access") return yield* evaluateAccess(args[1]);
 
+  if (args[0] === "--bundle-plugin") return yield* bundleChild(args.slice(1));
+
   const [, dir, ...rest] = args;
   yield* bindReader(dir);
   const flag = rest[1] === dir ? rest[0] : undefined;
@@ -141,7 +144,7 @@ const workerCommand = Effect.fnUntraced(function* (args: string[]) {
   yield* officeCommand(rest, { dir });
 });
 
-const workerFlags: ReadonlySet<string | undefined> = new Set(["--package-reader", "--package-admission", "--package-access"]);
+const workerFlags: ReadonlySet<string | undefined> = new Set(["--package-reader", "--package-admission", "--package-access", "--bundle-plugin"]);
 
 /**
  * Runs a worker's work until the first process forwards a signal, which interrupts it so what

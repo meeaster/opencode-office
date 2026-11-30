@@ -177,10 +177,11 @@ test("changing a package between managed and local switches its plugin between a
 
   expect(lstatSync(link).isDirectory()).toBe(true);
   expect(receipt()).toContain(".opencode/plugins/press");
+  const delivered = readFileSync(join(link, "index.js"), "utf8");
   write(join(link, "index.js"), "// edited copy");
-  expect(await f.run(["check"], 1)).toContain(".opencode/plugins/press/index.js");
+  expect(await f.run(["check"], 1)).toContain(".opencode/plugins/press differs from the package's plugin (.opencode/plugins/press/index.js); office sync restores it");
   await f.run(["sync", "--packages"]);
-  expect(readFileSync(join(link, "index.js"), "utf8")).toBe(command("press"));
+  expect(readFileSync(join(link, "index.js"), "utf8")).toBe(delivered);
 
   // The owner takes the package local: same name, another directory.
   writePackage(join(f.dir, "packages/press/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });

@@ -5,7 +5,7 @@ import { findOffice, loadOffice, OfficeError, readOfficeFields, type Office } fr
 import { requiredPackages, resolvePackages } from "../../loader/sources/selection.ts";
 import { separateFolders } from "../../layout.ts";
 import { OfficeConfig } from "../../schema.ts";
-import { cloneTarget, declarationBinding, pluginClones, pluginProblem } from "./delivery.ts";
+import { cloneTarget, declarationBinding, pluginClones, pluginOf, pluginProblem } from "./delivery.ts";
 import { configSources, conventionSources, projectDirectories, type Source } from "./native.ts";
 import { readDeclarations } from "./declarations.ts";
 import { officeTarget, pluginFolder, readCopies } from "./ownership.ts";
@@ -153,9 +153,7 @@ const inventory = Effect.fnUntraced(function* (office: Office, folder: string) {
         describe(office.dir, { origin, description: `last synced registration: server ${server ? "declared" : "withheld"}, desktop ${panel ? "declared" : "withheld"}` });
 
         if (server) {
-          const plugin = item.kind === "local"
-            ? { kind: "link", target: relative(managed, join(dir, server)) } as const
-            : { kind: "copy", source: join(dir, server) } as const;
+          const plugin = pluginOf(office, item, join(dir, server));
 
           const problem = yield* pluginProblem(office, entry.name, plugin, copies);
 
