@@ -20,7 +20,7 @@ done
 export HOME=$root/home TMPDIR=$root OFFICE_TEST_ROOT=$root PATH=$root/bin:$root/zz-registry:/usr/bin:/bin
 export XDG_RUNTIME_DIR=$root DOCKER_HOST=unix://$root/absent DBUS_SESSION_BUS_ADDRESS=unix:path=$root/absent
 export GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file SHELL=/bin/sh
-vars=(HOME TMPDIR OFFICE_TEST_ROOT PATH XDG_RUNTIME_DIR DOCKER_HOST DBUS_SESSION_BUS_ADDRESS GIT_CONFIG_NOSYSTEM GIT_ALLOW_PROTOCOL SHELL LANG TERM TZ OFFICE_TEST_OPENCODE OFFICE_TEST_EXECUTABLE OFFICE_TEST_PLUGIN_CONTROL)
+vars=(HOME TMPDIR OFFICE_TEST_ROOT PATH XDG_RUNTIME_DIR DOCKER_HOST DBUS_SESSION_BUS_ADDRESS GIT_CONFIG_NOSYSTEM GIT_ALLOW_PROTOCOL SHELL LANG TERM TZ OFFICE_TEST_OPENCODE OFFICE_TEST_EXECUTABLE OFFICE_TEST_PLUGIN_CONTROL OFFICE_EVALUATOR)
 environment=()
 for key in "${vars[@]}"; do
   if [[ -v $key ]]; then environment+=("$key=${!key}"); fi
@@ -29,7 +29,8 @@ env -i "${environment[@]}" "$root/bin/bun" --no-install --no-env-file -e 'import
 if [[ ${1:-} == --compile ]]; then
   shift
   env -i "${environment[@]}" "$root/bin/bun" --no-install --no-env-file -e 'import { compile } from "./src/build.ts"; import { run } from "./test/support/effect.ts"; await run(compile(process.env.OFFICE_TEST_ROOT + "/compiled-office"));'
-  environment+=("OFFICE_TEST_DISTRIBUTION=$root/compiled-office")
+  # Unit tests' in-process syncs start it for their workers (src/lib/env.ts), and test/support/cli.ts for the CLI.
+  environment+=("OFFICE_TEST_DISTRIBUTION=$root/compiled-office" "OFFICE_EVALUATOR=$root/compiled-office")
 fi
 # Each file gets a fresh module registry and its own run of the preload, so its own machine state,
 # as --parallel gives it.

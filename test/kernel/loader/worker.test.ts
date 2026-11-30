@@ -3,8 +3,9 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { spawnWorker, workerStatus } from "../../../src/loader/worker.ts";
-import { run } from "../../support/effect.ts";
+import { evaluator, spawnWorker, workerStatus } from "../../../src/loader/worker.ts";
+import { toolPath } from "../../../src/tool.ts";
+import { failureOf, run } from "../../support/effect.ts";
 
 // Bun's test runner never reports the first spawn of a process with an extra pipe as started, so
 // the worker runs in a Bun process of its own, as it does in office.
@@ -25,6 +26,25 @@ test("a worker gets the caller's environment with its own over it, and leaves it
 
   expect(await parent.exited).toBe(0);
   expect(JSON.parse(await new Response(parent.stdout).text())).toEqual(["in the worker for the caller\n", 23]);
+});
+
+test("from source a worker runs the checkout's CLI, or the absolute OFFICE_EVALUATOR executable, which must exist", async () => {
+  const saved = process.env.OFFICE_EVALUATOR;
+  const missing = join(tmpdir(), "office-evaluator-missing");
+
+  try {
+    delete process.env.OFFICE_EVALUATOR;
+    expect(await run(evaluator)).toEqual({ command: [process.execPath, "--no-install", toolPath("src/cli.ts")], compiled: false });
+    process.env.OFFICE_EVALUATOR = "/bin/sh";
+    expect(await run(evaluator)).toEqual({ command: ["/bin/sh"], compiled: true });
+    process.env.OFFICE_EVALUATOR = "office";
+    expect(await failureOf(evaluator)).toMatchObject({ _tag: "OfficeError", message: 'OFFICE_EVALUATOR is "office", not an absolute path' });
+    process.env.OFFICE_EVALUATOR = missing;
+    expect(await failureOf(evaluator)).toMatchObject({ _tag: "OfficeError", message: `OFFICE_EVALUATOR is ${missing}, which doesn't exist` });
+  } finally {
+    if (saved === undefined) delete process.env.OFFICE_EVALUATOR;
+    else process.env.OFFICE_EVALUATOR = saved;
+  }
 });
 
 test("a worker ended by a signal reads as 128 and the signal, as a shell reports it", async () => {

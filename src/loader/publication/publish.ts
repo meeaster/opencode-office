@@ -13,7 +13,7 @@ import { installedRoot, installedSelection } from "../installed/paths.ts";
 import { readRecord, sourceDifferences } from "../sources/copies.ts";
 import { importEdges, readPackageJson, sdkName } from "../sources/manifest.ts";
 import { type ResolvedPackage, resolvePackages } from "../sources/selection.ts";
-import { runEvaluator } from "../worker.ts";
+import { evaluator, runEvaluator } from "../worker.ts";
 import { candidatePackageLock } from "./candidate-lock.ts";
 import { checkDestinations } from "./install.ts";
 import { type Admission, Outcome } from "./protocol.ts";
@@ -59,8 +59,9 @@ export const publishPackages = Effect.fn("publication.publishPackages")(function
     if (update && rejected.length) return asOutcome({ published: false, lines, rejected: yield* coupled(rejected) });
     const packages = yield* candidatePackageLock(selection.packages, join(folder, "packages"), rejected, locked);
 
+    const { compiled } = yield* evaluator;
     const evaluation = yield* Effect.forEach(selection.packages, item => Effect.gen(function* () {
-      if (Bun.isStandaloneExecutable || item.kind !== "local" || !(yield* fs.exists(item.dir))) return item;
+      if (compiled || item.kind !== "local" || !(yield* fs.exists(item.dir))) return item;
       const dir = join(transaction.folder, "local", item.entry.name);
 
       // Source Bun follows symlinks to load pnpm's dependencies. Give local modules a real

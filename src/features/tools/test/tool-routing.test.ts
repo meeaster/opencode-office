@@ -1,3 +1,4 @@
+import { officeCommand } from "../../../../test/support/cli.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -18,7 +19,6 @@ import { hostToolsRoot } from "../tools-root.ts";
 import { officeTool } from "../host-tools.ts";
 import { globalConfD, linkName } from "../../mise-integration/machine-files.ts";
 import { grantConsent } from "../../machine/record.ts";
-import { toolPath } from "../../../tool.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { failureOf, run as runEffect } from "../../../../test/support/effect.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
@@ -213,7 +213,7 @@ test("with Socket Firewall turned off in office.yaml, sync leaves a new tool uns
 
   expect(await run()).toContain(`not selecting releases of tool core:bun yet: ${off}`);
   expect(await failureOf(bump(await readOffice(office)))).toMatchObject({ _tag: "OfficeError", message: `office bump asked mise nothing: ${off}` });
-  const job = Bun.spawnSync([process.execPath, toolPath("src/cli.ts"), "upgrade-tools"], { cwd: office, env: { ...process.env, XDG_DATA_HOME: dir } });
+  const job = Bun.spawnSync([...officeCommand(), "upgrade-tools"], { cwd: office, env: { ...process.env, XDG_DATA_HOME: dir } });
 
   expect(job.exitCode).not.toBe(0);
   expect(`${job.stdout}${job.stderr}`).toContain(`the packages' shared tools aren't bumped: ${off}`);
@@ -359,7 +359,7 @@ async function upgradeOffice(bun: string): Promise<void> {
   git(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "start"], office);
 }
 
-const upgradeTools = (...args: string[]) => Bun.spawnSync([process.execPath, toolPath("src/cli.ts"), "upgrade-tools", ...args], { cwd: office, env: { ...process.env, XDG_DATA_HOME: dir } });
+const upgradeTools = (...args: string[]) => Bun.spawnSync([...officeCommand(), "upgrade-tools", ...args], { cwd: office, env: { ...process.env, XDG_DATA_HOME: dir } });
 
 const miseWarning = "mise WARN  aws-cli: no release dates; minimum_release_age not applied\n";
 

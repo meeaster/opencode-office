@@ -165,6 +165,16 @@ export const buildxNoDefaultAttestations = Effect.map(optional("BUILDX_NO_DEFAUL
 /** The caller's Bun flags, which the compiled evaluator keeps under its own. */
 export const bunOptions = optional("BUN_OPTIONS");
 
+/** A compiled office executable that a run from source starts its workers with, as `bin/test --compile` sets it. */
+export const evaluatorVariable = "OFFICE_EVALUATOR";
+
+/** The `evaluatorVariable` executable, an absolute path, when set. */
+export const evaluatorExecutable: Effect.Effect<string | undefined, OfficeError> = Effect.flatMap(optional(evaluatorVariable), value => {
+  if (value === undefined || value.startsWith("/")) return Effect.succeed(value);
+
+  return Effect.fail(new OfficeError({ message: `${evaluatorVariable} is ${JSON.stringify(value)}, not an absolute path` }));
+});
+
 /**
  * The variables of `names` that are set, unset or empty ones left out: for a child that gets these
  * as they are and nothing else of the caller's. Any text is a value.

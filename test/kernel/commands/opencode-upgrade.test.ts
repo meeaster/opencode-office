@@ -1,3 +1,4 @@
+import { officeCommand } from "../../support/cli.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -141,7 +142,7 @@ esac
 
 /** `office host-opencode-upgrade`, as the job's script runs it, in the fixture's environment. */
 function direct() {
-  return Bun.spawn([process.execPath, toolPath("src/cli.ts"), "--office", root, "host-opencode-upgrade"], {
+  return Bun.spawn([...officeCommand(), "--office", root, "host-opencode-upgrade"], {
     stdout: "pipe", stderr: "pipe",
     env: {
       HOME: join(root, "home"), PATH: `${join(root, "bin")}:${dirname(process.execPath)}:/usr/bin:/bin`,

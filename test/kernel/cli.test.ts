@@ -1,18 +1,18 @@
 // The command line as declared with effect/cli, outside any office: generated help reaches every
 // command, and a bad command line gets the parser's message on standard error with its status.
+import { officeCommand } from "../support/cli.ts";
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { office } from "../../src/commands/office.ts";
-import { toolPath } from "../../src/tool.ts";
 
 const outside = mkdtempSync(join(tmpdir(), "office-cli-"));
 
 afterAll(() => rmSync(outside, { recursive: true, force: true }));
 
 function cli(...args: string[]) {
-  const result = Bun.spawnSync([process.execPath, "--no-install", toolPath("src/cli.ts"), ...args], { cwd: outside });
+  const result = Bun.spawnSync([...officeCommand(), ...args], { cwd: outside });
 
   return { status: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
 }

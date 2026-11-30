@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { Effect, Schema, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -193,8 +193,10 @@ test("a sync's admission evaluator joins the first process's trace under the spa
 
   expect(new Set(written.map(span => span.traceId)).size).toBe(1);
   expect(admission?.pid).not.toBe(process.pid);
-  // From sources the program is Bun, and its arguments the CLI's path.
-  expect(runs).toMatchObject({ name: "process.run", pid: process.pid, role: "first", attributes: { "process.command": "bun" } });
+  // From sources the program is Bun, and its arguments the CLI's path; OFFICE_EVALUATOR when set.
+  const program = process.env.OFFICE_EVALUATOR ? basename(process.env.OFFICE_EVALUATOR) : "bun";
+
+  expect(runs).toMatchObject({ name: "process.run", pid: process.pid, role: "first", attributes: { "process.command": program } });
 });
 
 test("the CLI's services built on the platform run in the trace: UserSystemd's systemctl, Mise's runs and GitHubReleases' requests", async () => {

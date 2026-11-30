@@ -150,9 +150,18 @@ export const checkoutCommit = Effect.fn("tool.checkoutCommit")(function* () {
   return `${yield* checkoutGit(["rev-parse", "HEAD"])}${(yield* checkoutGit(["status", "--porcelain"])) === "" ? "" : "+uncommitted"}`;
 });
 
+let runCommit: string | undefined;
+
+/** The checkout's commit as this process first read it: a run from source reads it once. */
+const sourceCommit = Effect.fn("tool.sourceCommit")(function* () {
+  runCommit ??= yield* checkoutCommit();
+
+  return runCommit;
+});
+
 /** The full commit the tool was built from (run from a checkout, its HEAD), and whether the tree had changes. */
 export const buildCommit = Effect.fn("tool.buildCommit")(function* () {
-  const [sha = "", dirty] = (Bun.isStandaloneExecutable ? OFFICE_COMMIT : yield* checkoutCommit()).split("+");
+  const [sha = "", dirty] = (Bun.isStandaloneExecutable ? OFFICE_COMMIT : yield* sourceCommit()).split("+");
 
   return { sha, dirty: dirty !== undefined };
 });
