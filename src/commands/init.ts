@@ -9,6 +9,7 @@ import { basename, join, resolve } from "node:path";
 import { git } from "../git.ts";
 import { installHook } from "../features/machine/hook.ts";
 import { installedTool } from "../features/tools/host-tools.ts";
+import { OfficeFlagUse } from "../help.ts";
 import { OfficeFlag } from "./invocation.ts";
 import { loadOffice, OfficeError } from "../office.ts";
 import { defaultPins, writeLock } from "../versions.ts";
@@ -80,4 +81,5 @@ export const initCommand = Command.make(
   Command.withDescription("create an office from the template"),
   // Accepted, as every command but update accepts it, though init acts on no existing office.
   Command.withGlobalFlags([OfficeFlag]),
+  Command.annotate(OfficeFlagUse, "unused"),
 );

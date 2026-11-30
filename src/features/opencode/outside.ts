@@ -2,7 +2,7 @@
 // compatibility skill folders in the home, the system config folder and the folders above the office,
 // as OpenCode discovers them. `office check` lists these for information only.
 import { homedir } from "node:os";
-import { dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 
 import { Config, Effect, FileSystem, Result, Schema, SchemaGetter } from "effect";
 
@@ -385,7 +385,7 @@ export const scanOutside = Effect.fn("opencode.scanOutside")(function* (places: 
 export type Provided = { skills: Map<string, string>; plugins: Map<string, string> };
 
 /** What the session's server reported loading, as paths on this machine where it can read them. */
-export type Loaded = { skills: Map<string, string>; plugins: { id: string; path: string; active: boolean }[] };
+export type Loaded = { skills: Map<string, string>; plugins: { id?: string; path: string; active: boolean }[] };
 
 /**
  * One warning per outside skill or plugin that has the name of one the office provides, saying
@@ -464,7 +464,7 @@ export const withLoaded = Effect.fn("opencode.withLoaded")(function* (items: Out
         }
       }
 
-      result.push(match === undefined ? { ...entry, notes: [...entry.notes, "not loaded"] } : { ...entry, name: match.id, notes: [...entry.notes, ...(match.active ? [] : ["failed to load"])] });
+      result.push(match === undefined ? { ...entry, notes: [...entry.notes, "not loaded"] } : { ...entry, name: match.id ?? entry.name, notes: [...entry.notes, ...(match.active ? [] : ["failed to load"])] });
 
       continue;
     }
@@ -493,7 +493,7 @@ export const withLoaded = Effect.fn("opencode.withLoaded")(function* (items: Out
 
     if (listed) continue;
 
-    result.push({ kind: "plugin", name: plugin.id, path: plugin.path, notes: ["reported by the server", ...(plugin.active ? [] : ["failed to load"])] });
+    result.push({ kind: "plugin", name: plugin.id ?? basename(plugin.path).replace(/\.(ts|js)$/, ""), path: plugin.path, notes: ["reported by the server", ...(plugin.active ? [] : ["failed to load"])] });
   }
 
   return result;

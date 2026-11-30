@@ -188,7 +188,9 @@ test("the server's answer marks shadowed and failed items and adds what the scan
       ]),
       plugins: [
         { id: "acme.notify", path: join(home, ".config/opencode/plugins/notify.js"), active: true },
-        { id: "acme.broken", path: join(home, ".config/opencode/plugins/broken.js"), active: false },
+        // A plugin that failed to load has no ID.
+        { path: join(home, ".config/opencode/plugins/broken.js"), active: false },
+        { path: join(dir, "shared/plugins/lost.ts"), active: false },
         { id: "office", path: join(office, ".opencode/plugins/office"), active: true },
       ],
     },
@@ -200,9 +202,10 @@ test("the server's answer marks shadowed and failed items and adds what the scan
     "skill unused: ~/.claude/skills/unused (not loaded)",
     "skill review: ~/.agents/skills/review",
     `skill extra: ${join(dir, "shared/extra")} (reported by the server)`,
-    "plugin acme.broken: ~/.config/opencode/plugins/broken.js (failed to load)",
+    "plugin broken: ~/.config/opencode/plugins/broken.js (failed to load)",
     "plugin idle: ~/.config/opencode/plugins/idle.js (not loaded)",
     "plugin acme.notify: ~/.config/opencode/plugins/notify.js",
+    `plugin lost: ${join(dir, "shared/plugins/lost.ts")} (reported by the server; failed to load)`,
   ]);
 });
 

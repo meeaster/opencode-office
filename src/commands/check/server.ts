@@ -1,12 +1,11 @@
 import { Effect, FileSystem, Result, Schedule, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { join } from "node:path";
 
 import { cloneTarget } from "../../features/opencode/delivery.ts";
 import { cloneFolder, entry as entryAt } from "../../features/opencode/ownership.ts";
 import { executorEnvFile, type Office, OfficeError } from "../../office.ts";
-import { openDecodeOptions } from "../../parse.ts";
+import { issueLines, openDecodeOptions } from "../../parse.ts";
 import type { Stage } from "../../report/index.ts";
 import { anyFailure, type Context, LoadedPlugin, LoadedSkill, type Report, type RootAnswer } from "./context.ts";
 
@@ -22,7 +21,7 @@ const McpServers = Listing(Schema.Struct({ name: Schema.String, status: Schema.S
  * What the OpenCode server loads at the office root: agents, plugins and the office-executor MCP.
  * Succeeds with the root's skills and plugins once the server listed them.
  */
-export const rootSession = Effect.fn("check.rootSession")(function* (office: Office, report: Report, run: Context, { auth, opencode, hasToken }: { auth: { authorization: string }; opencode: string; hasToken: boolean }, stage?: Stage) {
+export const rootSession = Effect.fn("check.rootSession")(function* (office: Office, report: Report, run: Pick<Context, "loaded">, { auth, opencode, hasToken }: { auth: { authorization: string }; opencode: string; hasToken: boolean }, stage?: Stage) {
   const fs = yield* FileSystem.FileSystem;
   const base = office.opencode.directory;
   const headers = { ...auth, "x-opencode-directory": base };
@@ -91,14 +90,18 @@ export const rootSession = Effect.fn("check.rootSession")(function* (office: Off
   return root;
 });
 
-/** GETs `url` within 10 seconds and decodes its JSON with `schema`; any status but 2xx fails, naming it. */
+/** GETs `url` within 10 seconds and decodes its JSON with `schema`; any status but 2xx, or an answer `schema` can't read, fails as one line naming the URL. */
 export function getJson<S extends Schema.Codec<unknown, unknown>>(url: string, schema: S, headers: Record<string, string> = {}) {
   return Effect.gen(function* () {
     const response = yield* HttpClient.get(url, { headers }).pipe(Effect.timeout("10 seconds"));
 
     if (response.status < 200 || response.status > 299) return yield* new OfficeError({ message: `${url}: HTTP ${response.status}` });
 
-    return yield* HttpClientResponse.schemaBodyJson(schema, openDecodeOptions)(response);
+    const answer = Schema.decodeUnknownResult(Schema.fromJsonString(schema), openDecodeOptions)(yield* response.text);
+
+    if (Result.isFailure(answer)) return yield* new OfficeError({ message: `${url}: ${issueLines(answer.failure.issue, ["answer"]).join("; ")}` });
+
+    return answer.success;
   });
 }
 

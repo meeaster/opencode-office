@@ -1,10 +1,27 @@
 // office's help and usage errors, generated from the command declarations (effect/cli): plain text
 // fitted to the terminal, help on standard output and a usage error on standard error.
-import { Console, Match, Option } from "effect";
+import { Console, Context, Match, Option } from "effect";
 import { CliError, type CliOutput, type Command, Completions, type HelpDoc } from "effect/cli";
 
 /** The flags every command has, which only the root's help lists. */
 const builtIn = new Set(["help", "version", "completions"]);
+
+/**
+ * How a command takes the one global `--office` flag, for its help: `required` where it doesn't look
+ * for the office and must be told its folder, `unused` where it acts on no existing office (accepted
+ * there, as everywhere, but not offered). effect/cli refuses a second `--office` on a command path, so
+ * these commands share the optional global one and say how they take it here.
+ */
+export const OfficeFlagUse = Context.Reference<"optional" | "required" | "unused">("office/OfficeFlagUse", { defaultValue: () => "optional" });
+
+/** `flags` as this command takes them: `--office` per its `OfficeFlagUse`. */
+function asTaken(flags: readonly HelpDoc.FlagDoc[], use: "optional" | "required" | "unused"): HelpDoc.FlagDoc[] {
+  return flags.flatMap(flag => {
+    if (flag.name !== "office" || use === "optional") return [flag];
+
+    return use === "unused" ? [] : [{ ...flag, required: true, description: Option.some("the office's folder") }];
+  });
+}
 
 function width(): number {
   return Math.min(100, process.stdout.isTTY ? process.stdout.columns || 100 : 100);
@@ -84,7 +101,7 @@ export function helpText(root: Command.Command.Any, doc: HelpDoc.HelpDoc): strin
   const columns = width();
   const commandPath = doc.commandPath ?? [root.name];
   const atRoot = commandPath.length === 1;
-  const flags = [...doc.flags, ...(doc.inheritedFlags ?? []), ...(doc.globalFlags ?? []).filter(flag => atRoot || !builtIn.has(flag.name))];
+  const flags = asTaken([...doc.flags, ...(doc.inheritedFlags ?? []), ...(doc.globalFlags ?? []).filter(flag => atRoot || !builtIn.has(flag.name))], Context.get(doc.annotations, OfficeFlagUse));
   const commands = doc.subcommands === undefined ? [] : commandRows(descriptorAt(root, commandPath) ?? { name: "", description: undefined, flags: [], arguments: [], subcommands: [] }, atRoot ? [] : commandPath.slice(1));
   const words = [...commandPath, ...(commands.length > 0 ? ["<command>"] : []), ...(doc.args ?? []).map(argumentUsage), ...(atRoot ? [] : flags.map(flagUsage))];
   const sections = [wrap(`usage: ${words.join(" ")}`, columns).join(`\n${" ".repeat(`usage: ${commandPath.join(" ")} `.length)}`)];

@@ -48,6 +48,16 @@ test("help lists every command office declares but the job's own, and a command'
   expect(cli("--version").stdout).toMatch(/^office \S+ \(commit [0-9a-f]{12}/);
 });
 
+test("help shows --office as required where a command doesn't look for the office, and doesn't offer it to init, which still accepts it", () => {
+  const settings = cli("settings", "get", "--help");
+
+  expect(settings).toMatchObject({ status: 0, stderr: "" });
+  expect(settings.stdout).toStartWith("usage: office settings get <package> --office <dir>\n");
+  expect(settings.stdout).toMatch(/^ {2}--office <dir> +the office's folder$/m);
+  expect(cli("init", "--help").stdout).not.toContain("--office");
+  expect(cli("init", "--office", "x")).toEqual({ status: 1, stdout: "", stderr: "office: Missing required argument: dir\nsee office init --help\n" });
+});
+
 test("a bad command line gets the parser's words and where help is, on standard error: 2 for an unknown command, 1 otherwise", () => {
   for (const [args, message, status] of [
     [["packages", "bogus"], 'office: Unknown subcommand "bogus" for "office packages"\nsee office packages --help', 2],

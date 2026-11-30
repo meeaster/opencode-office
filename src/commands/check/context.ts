@@ -37,9 +37,9 @@ export const context = Effect.fn("check.context")(function* (office: Office, gat
   } satisfies Context;
 });
 
-/** A plugin as OpenCode's server lists it, with only the fields the check reads. */
+/** A plugin as OpenCode's server lists it, with only the fields the check reads; one that failed to load can have no `id`. */
 export const LoadedPlugin = Schema.Struct({
-  id: Schema.String,
+  id: Schema.optionalKey(Schema.String),
   source: Schema.Struct({ type: Schema.String, path: Schema.optionalKey(Schema.String) }),
   state: Schema.Struct({ status: Schema.String, error: Schema.optionalKey(Schema.String) }),
 });
