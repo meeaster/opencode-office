@@ -30,7 +30,11 @@ export const defaultPins: Lock = {
   },
 };
 
-/** Compares two versions by semver precedence: numbers numerically, a pre-release before its release. */
+/**
+ * Compares two versions by semver precedence: numbers numerically, a pre-release before its release.
+ * Total over any text, for ordering release tags and pins; packages' tool versions use
+ * compareToolVersions (packages/tools/versions.ts), which refuses what isn't a version.
+ */
 export function compareVersions(left: string, right: string): number {
   const [leftCore = "", leftPre] = splitPrerelease(left);
   const [rightCore = "", rightPre] = splitPrerelease(right);

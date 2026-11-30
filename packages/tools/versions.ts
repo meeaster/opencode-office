@@ -25,7 +25,8 @@ function compareParts(left: string[], right: string[]): number {
 /**
  * Orders two versions SemVer-like: release numbers part by part (1.10 after 1.9, 1.2 before
  * 1.2.1), a prerelease before its release, build metadata ignored. Undefined when either isn't
- * such a version: office then doesn't guess, and keeps the office's line.
+ * such a version: office then doesn't guess, and keeps the office's line. The CLI's own pins and
+ * release tags use the total compareVersions (src/versions.ts) instead.
  */
 export function compareToolVersions(left: string, right: string): number | undefined {
   const [a, b] = [orderable.exec(left), orderable.exec(right)];
