@@ -15,12 +15,12 @@ export const servicesRunning = Effect.fn("check.servicesRunning")(function* (off
  * One warning per package whose services are stopped while containers or networks carrying its
  * spawns label remain, which office down removes. Its volumes are expected to stay.
  */
-export const spawnChecks = Effect.fn("check.spawnChecks")(function* (office: Office, report: Report) {
+export const spawnChecks = Effect.fn("check.spawnChecks")(function* (office: Office, report: Report, runningServices: ReturnType<typeof servicesRunning>) {
   const labels = yield* appliedSpawns(office);
 
   if (labels.size === 0) return;
 
-  const running = yield* anyFailure(servicesRunning(office)).pipe(Effect.orElseSucceed((): string[] => []));
+  const running = yield* anyFailure(runningServices).pipe(Effect.orElseSucceed((): string[] => []));
   const applied = yield* appliedServices(office);
 
   for (const [name, label] of labels) {

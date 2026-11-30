@@ -12,7 +12,8 @@ export type InstalledTool = { path: string; version: string };
 
 /** The version the program at `path` reports (any of the office's tools but mise, which `Mise.version` reads); undefined for a missing, non-executable or broken installation. */
 export const reported = Effect.fn("miseBootstrap.reported")(function* (path: string) {
-  const ran = yield* runCommand([path, "--version"], { env: {}, extendEnv: true, timeout: 30_000 });
+  // Without the variable, sops asks GitHub for its latest release before printing its version; no other tool reads it.
+  const ran = yield* runCommand([path, "--version"], { env: { SOPS_DISABLE_VERSION_CHECK: "1" }, extendEnv: true, timeout: 30_000 });
   const version = ran.status === 0 ? /(?:^|\s)v?(\d+\.\d+\.\d+(?:-[\w.-]+)?)/.exec(ran.stdout)?.[1] : undefined;
 
   return version === undefined ? undefined : { path, version } satisfies InstalledTool;

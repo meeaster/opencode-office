@@ -10,6 +10,7 @@ import type { Stage } from "../../report/index.ts";
 import { compose, runningPins } from "../compose.ts";
 import { keyOrganization } from "../executor.ts";
 import { anyFailure, type Context, messageOf, type Report } from "./context.ts";
+import type { OfficeToolLookup } from "./host.ts";
 import { accessChecks, gitChecks } from "./repository.ts";
 import { getJson, rootSession, settle } from "./server.ts";
 import { servicesRunning } from "./services.ts";
@@ -17,21 +18,21 @@ import { servicesRunning } from "./services.ts";
 const Info = Schema.Struct({ version: Schema.String });
 
 /** The runtime checks; succeeds with the root session's skills and plugins when the server listed them. */
-export const runtime = Effect.fn("check.runtime")(function* (office: Office, report: Report, run: Context, stage?: Stage) {
+export const runtime = Effect.fn("check.runtime")(function* (office: Office, report: Report, run: Context, asked: { running: ReturnType<typeof servicesRunning>; lookup: OfficeToolLookup }, stage?: Pick<Stage, "detail">) {
   yield* stage?.detail("containers and Executor") ?? Effect.void;
-  const running = yield* servicesRunning(office);
+  const running = yield* asked.running;
   // Only a shared gh login has hosts to check, the ones packages' declared repositories are on included.
   const declared = office.git?.credentials === "gh" ? yield* accessChecks(office, report) : [];
 
   if (!running.includes("executor")) {
     yield* report(true, "containers", `not running (start them with office up)`);
-    yield* gitChecks(office, report, run.references, declared);
+    yield* gitChecks(office, report, run.references, declared, asked.lookup);
 
     return undefined;
   }
 
   yield* report(true, "containers", `running: ${running.join(", ")} (OpenCode on the host at ${office.opencode.url})`);
-  yield* gitChecks(office, report, run.references, declared);
+  yield* gitChecks(office, report, run.references, declared, asked.lookup);
   yield* runningImages(office, report);
 
   const port = yield* executorPort;

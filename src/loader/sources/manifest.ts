@@ -8,7 +8,7 @@ import { looseStruct, recordOf } from "../../schema.ts";
 
 export const scope = "@office/";
 
-type PackageJson = {
+export type PackageJson = {
   /** What the package is for, when it says. */
   description?: string;
   /** The definition's path inside the package, normalized (`office.ts`, `src/definition.ts`). */

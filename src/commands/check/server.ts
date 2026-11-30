@@ -21,7 +21,7 @@ const McpServers = Listing(Schema.Struct({ name: Schema.String, status: Schema.S
  * What the OpenCode server loads at the office root: agents, plugins and the office-executor MCP.
  * Succeeds with the root's skills and plugins once the server listed them.
  */
-export const rootSession = Effect.fn("check.rootSession")(function* (office: Office, report: Report, run: Pick<Context, "loaded">, { auth, opencode, hasToken }: { auth: { authorization: string }; opencode: string; hasToken: boolean }, stage?: Stage) {
+export const rootSession = Effect.fn("check.rootSession")(function* (office: Office, report: Report, run: Pick<Context, "loaded">, { auth, opencode, hasToken }: { auth: { authorization: string }; opencode: string; hasToken: boolean }, stage?: Pick<Stage, "detail">) {
   const fs = yield* FileSystem.FileSystem;
   const base = office.opencode.directory;
   const headers = { ...auth, "x-opencode-directory": base };

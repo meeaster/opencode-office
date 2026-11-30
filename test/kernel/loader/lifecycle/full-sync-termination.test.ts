@@ -44,7 +44,7 @@ for (const [signal, status] of [["SIGTERM", 143], ["SIGINT", 130]] as const) tes
     import { currentOffice } from "./src/office.ts";
     import { fullSyncStep } from "./src/loader/lifecycle/full-sync.ts";
     import { silentStage } from "./src/report/index.ts";
-    const step = Effect.flatMap(currentOffice({ office: ${JSON.stringify(dir)} }), office => fullSyncStep(office, ${JSON.stringify(applied)}, silentStage, 0));
+    const step = Effect.flatMap(currentOffice({ office: ${JSON.stringify(dir)} }), office => fullSyncStep(office, { selection: ${JSON.stringify(applied)}, fullSync: true }, silentStage, 0));
     const lines = await Effect.runPromise(step.pipe(Effect.provide(BunServices.layer)));
     console.log(JSON.stringify(lines));
   `;
