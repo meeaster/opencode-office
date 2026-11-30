@@ -19,11 +19,11 @@ import { type Office, OfficeError } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { argument, quoted, requireLocalUnit, systemctl, unitDirVariable } from "./systemd.ts";
 import { officeCommand } from "../../tool.ts";
+import { runGit } from "../../git.ts";
 import { executorPort } from "../../lib/ports.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";
 import { projectionPath } from "../tools/applied.ts";
-import { runCommand } from "../tools/process.ts";
 import { hostWrappers } from "../tools/sfw.ts";
 import { hostBinDirs, profileEnvironment, systemBinDirs } from "./host-profile.ts";
 
@@ -146,7 +146,7 @@ const serviceGitConfig = Effect.fnUntraced(function* (office: Office) {
   const own = global._tag === "None" ? [join(folders.xdg.CONFIG, "git/config"), join(folders.home, ".gitconfig")] : [global.value];
 
   const set = Effect.fnUntraced(function* (...args: string[]) {
-    const result = yield* runCommand(["git", "config", "--file", path, ...args]);
+    const result = yield* runGit(["config", "--file", path, ...args]).pipe(Effect.catchTag("OfficeError", error => Effect.succeed({ status: 1, stdout: "", stderr: error.message })));
 
     if (result.status !== 0) return yield* new OfficeError({ message: `git config --file ${path} ${args.join(" ")} failed: ${result.stderr.trim()}` });
   });
