@@ -1,7 +1,7 @@
 // What makes a job well formed, shared by the registry and the office's own jobs in the
 // cron package's settings.
 import { Schema } from "effect";
-import { validSchedule } from "./schedule.ts";
+import { parseSchedule } from "./schedule.ts";
 
 /** A settings value as the cron package's commands and functions get it, and as the office CLI passes it: plain data. */
 export type Given = null | undefined | boolean | number | string | readonly Given[] | { readonly [key: string]: Given };
@@ -45,7 +45,7 @@ export const Job = Schema.Struct({
 export type Job = typeof Job.Type;
 
 export function scheduleProblem(schedule: Given): string | undefined {
-  if (typeof schedule !== "string" || !validSchedule(schedule)) return `schedule must be five UTC cron fields or a macro such as @daily, not ${JSON.stringify(schedule)}`;
+  if (typeof schedule !== "string" || parseSchedule(schedule) === undefined) return `schedule must be five UTC cron fields or a macro such as @daily, not ${JSON.stringify(schedule)}`;
 }
 
 /** The problem with a job's name, schedule and script as written, or undefined; `what` names it. */

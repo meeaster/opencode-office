@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Effect, FileSystem } from "effect";
 import { PackageError } from "@office/sdk";
 import { type Given, type GivenSettings, type Job, jobProblem, nameProblem } from "./rules.ts";
-import { calendar, type ScheduleFields, scheduleFields, validSchedule } from "./schedule.ts";
+import { calendar, parseSchedule } from "./schedule.ts";
 
 /** The office as `effectiveJobs` needs it: the SDK's office has these and more. */
 export type JobOffice = { readonly dir: string; readonly name: string; readonly mode: "host" | "managed-host" };
@@ -88,7 +88,7 @@ function overrides(settings: GivenSettings, errors: string[]): Map<string, Overr
       continue;
     }
 
-    if (schedule !== undefined && (typeof schedule !== "string" || !validSchedule(schedule))) {
+    if (schedule !== undefined && (typeof schedule !== "string" || parseSchedule(schedule) === undefined)) {
       errors.push(`cron override ${id}: schedule must be five UTC cron fields or a macro such as @daily, not ${JSON.stringify(schedule)}`);
       continue;
     }
@@ -117,14 +117,6 @@ function applies(mode: JobOffice["mode"], when: Job["when"]): boolean {
   if (when === undefined || when === mode) return true;
 
   return when === "host" && mode === "managed-host";
-}
-
-function fieldsOf(expression: string): ScheduleFields | undefined {
-  try {
-    return scheduleFields(expression);
-  } catch {
-    return undefined;
-  }
 }
 
 /**
@@ -164,7 +156,7 @@ export const effectiveJobs = Effect.fn("cron.effectiveJobs")(function* (office: 
 
   for (const job of candidates) {
     const script = yield* scriptFile(job.folder, job.script);
-    const fields = fieldsOf(job.schedule);
+    const fields = parseSchedule(job.schedule);
 
     if (script === undefined) errors.push(`cron ${job.id}: ${job.script} must be an existing regular script inside ${job.owner === "office" ? "the office folder" : `package ${job.owner}'s folder`}, with no symlink`);
 
@@ -172,7 +164,7 @@ export const effectiveJobs = Effect.fn("cron.effectiveJobs")(function* (office: 
 
     if (script === undefined || fields === undefined || !job.enabled || !applies(office.mode, job.when)) continue;
 
-    if (fields.day !== undefined && fields.weekday !== undefined) {
+    if (fields.days.size > 0 && fields.weekdays.size > 0) {
       errors.push(`cron ${job.id}: "${job.schedule}" restricts both the day of the month and the weekday, which a systemd timer can't express`);
     } else if (`${timerUnit(office, job.id)}.service`.length > 255) {
       errors.push(`cron ${job.id}: its systemd unit name is too long; shorten the office or package name`);
