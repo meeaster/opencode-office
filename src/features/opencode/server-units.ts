@@ -105,7 +105,7 @@ export const writeServerUnit = Effect.fn("opencode.writeServerUnit")(function* (
 
   if (present && running(state) && !upgrade) return "held" satisfies ServerUnitWrite;
   yield* writeUnit(manager, dirname(plan.path), basename(plan.path), plan.text, { record: recordFile });
-  yield* plain(() => say(`${previous === undefined ? "wrote" : "updated"} ${file.path}`, "office: "));
+  yield* say(`${previous === undefined ? "wrote" : "updated"} ${file.path}`, "office: ");
 
   return "written" satisfies ServerUnitWrite;
 }, holdingRecord);
@@ -161,7 +161,7 @@ export const removeUnwantedServer = Effect.fn("opencode.removeUnwantedServer")(f
 
     const { line } = result;
 
-    if (line !== undefined) yield* plain(() => say(changeText(line)));
+    if (line !== undefined) yield* say(changeText(line));
   }
 }, holdingRecord);
 

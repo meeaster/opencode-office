@@ -34,22 +34,30 @@ export const restoreCallerEnv = Effect.sync(() => {
   else delete process.env.BUN_OPTIONS;
 });
 
-/** Sends Ctrl+C on to the worker `pid` until the scope closes. */
+/**
+ * Sends Ctrl+C (SIGINT) and SIGTERM on to the worker `pid` until the scope closes, so a worker
+ * that reports a command stops its children and ends it; this process then ends with its status.
+ */
 const forwardInterrupts = (pid: number) => Effect.acquireRelease(
   Effect.sync(() => {
-    const stop = () => {
+    const forward = (signal: "SIGINT" | "SIGTERM") => () => {
       try {
-        process.kill(pid, "SIGINT");
+        process.kill(pid, signal);
       } catch {
         // The worker has exited: there is nothing to forward to.
       }
     };
+    const stops = { SIGINT: forward("SIGINT"), SIGTERM: forward("SIGTERM") };
 
-    process.once("SIGINT", stop);
+    process.once("SIGINT", stops.SIGINT);
+    process.once("SIGTERM", stops.SIGTERM);
 
-    return stop;
+    return stops;
   }),
-  stop => Effect.sync(() => process.off("SIGINT", stop)),
+  stops => Effect.sync(() => {
+    process.off("SIGINT", stops.SIGINT);
+    process.off("SIGTERM", stops.SIGTERM);
+  }),
 );
 
 const signalled = /receipt of signal: '(\w+)'/;

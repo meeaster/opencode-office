@@ -11,7 +11,7 @@ import { loadOffice } from "../../../office.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { defaultPins } from "../../../versions.ts";
 import type { Run } from "../selection.ts";
-import { active, apply, dir, fakeMise, lock, measured, office, openspec, provides, published, requires, resolved, script, select, sha, stagingOffice, write } from "./tool-staging.fixture.ts";
+import { active, apply, dir, fakeMise, lock, measured, office, openspec, provides, requires, resolved, script, seeded, select, sha, stagingOffice, write } from "./tool-staging.fixture.ts";
 import { run } from "../../../../test/support/effect.ts";
 
 stagingOffice();
@@ -20,7 +20,7 @@ stagingOffice();
 const resolveBun = (minimum = "1.4.4") => Effect.runSync(resolveTool(office, { name: "bun", minimum, bin: "bun" }));
 
 test("plain apply installs what is missing, verified against office.lock, and a handle resolves only once it is active; a repeat stages nothing", async () => {
-  await published();
+  await seeded();
   requires("alpha", "core:bun", "1.4.4", "bun");
   requires("beta", openspec, "2.1.0", "openspec");
   select("alpha", "beta");
@@ -59,7 +59,7 @@ test("plain apply installs what is missing, verified against office.lock, and a 
 });
 
 test("a provider's task must be its own package's, and it runs behind the firewall with the applied tools first on PATH", async () => {
-  await published();
+  await seeded();
   // Only the office package's tools are active, as the fixture applied them.
   const fixture = active();
   provides("alpha", "widget", "1.0.0", ["1.0.0"]);
@@ -80,7 +80,7 @@ test("a provider's task must be its own package's, and it runs behind the firewa
 });
 
 test("a handle resolves through the office's tools as sync located them: an alias its consumer used, and a raised minimum as pending whatever else is on PATH", async () => {
-  await published();
+  await seeded();
   requires("alpha", "bun", "1.4.4", "bun");
   select("alpha");
   await sync(loadOffice(office), { scope: "packages" });
@@ -111,7 +111,7 @@ test("a handle resolves through the office's tools as sync located them: an alia
 });
 
 test("an applied executable that changed, went missing or resolves outside the tools folder is drift: never ready, never replaced by up, with its activated identity and no copy on PATH in its place", async () => {
-  await published();
+  await seeded();
   requires("alpha", "bun", "1.4.4", "bun");
   select("alpha");
   await sync(loadOffice(office), { scope: "packages" });
@@ -196,7 +196,7 @@ test("records that aren't the office's fail resolving with AppliedToolsError nam
 });
 
 test("a managed install is fresh and contained: mise naming a file outside its new data folder stages nothing", async () => {
-  await published();
+  await seeded();
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
   await sync(loadOffice(office), { scope: "packages" });
@@ -219,7 +219,7 @@ test("a managed install is fresh and contained: mise naming a file outside its n
 });
 
 test("activation switches one link: the record and PATH name the same generation, and a link office doesn't own stops it", async () => {
-  await published();
+  await seeded();
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
   await sync(loadOffice(office), { scope: "packages" });

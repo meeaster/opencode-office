@@ -6,7 +6,6 @@ import type { Requirement } from "../../../packages/tools/handles.ts";
 import { canonicalJson, readAppliedSettings } from "../../../sdk/applied-settings.ts";
 import type { GatheredPackage } from "../../gather.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
-import { plain, plainPromise } from "../../lib/plain.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { progress, say, stream, warn } from "../../report/index.ts";
@@ -135,9 +134,9 @@ const runScript = Effect.fnUntraced(function* (office: Office, record: AppliedRe
   }
 
   yield* fs.makeDirectory(receipt.data, { recursive: true });
-  yield* plain(() => progress(`running package ${owner}'s postinstall for ${requirement.name}`));
+  yield* progress(`running package ${owner}'s postinstall for ${requirement.name}`);
 
-  const result = yield* plainPromise(() => stream(runner, [path], {
+  const result = yield* stream(runner, [path], {
     cwd: office.dir,
     env: {
       ...process.env,
@@ -146,7 +145,7 @@ const runScript = Effect.fnUntraced(function* (office: Office, record: AppliedRe
       OFFICE_ROOT: office.dir,
       OFFICE_PACKAGE_DATA: receipt.data,
     },
-  }));
+  });
 
   if (result.status !== 0) {
     const detail = result.stderr.trim().split(/\r?\n/).at(-1);
@@ -158,7 +157,7 @@ const runScript = Effect.fnUntraced(function* (office: Office, record: AppliedRe
 
   updated.keys.set(requirement.name, key);
   yield* writeReceipt(updated);
-  yield* plain(() => say(`package ${owner}: tool ${requirement.name} ${tool.version} postinstall ran ${script}`));
+  yield* say(`package ${owner}: tool ${requirement.name} ${tool.version} postinstall ran ${script}`);
 }, Effect.catchTag("PlatformError", error => Effect.fail(failure(error.message))));
 
 /** Runs declared host hooks after tool application or on demand. Each failed hook can be retried. */
@@ -180,14 +179,14 @@ export const runToolPostinstalls = Effect.fn("postinstall.runToolPostinstalls")(
   const record = yield* Effect.result(checkedRecord(office));
 
   if (Result.isFailure(record)) {
-    yield* plain(() => warn(`no tool postinstall ran: ${record.failure.message}`));
+    yield* warn(`no tool postinstall ran: ${record.failure.message}`);
 
     return new Set(hooks.map(({ item }) => item.entry.name)) satisfies ReadonlySet<string>;
   }
 
   for (const { item, requirement, script } of hooks) {
     yield* runScript(office, record.success, item, requirement, script, force).pipe(Effect.catch(error => Effect.gen(function* () {
-      yield* plain(() => warn(`package ${item.entry.name}: tool ${requirement.name} postinstall ${script} failed: ${error.message}`));
+      yield* warn(`package ${item.entry.name}: tool ${requirement.name} postinstall ${script} failed: ${error.message}`);
       failed.add(item.entry.name);
     })));
   }

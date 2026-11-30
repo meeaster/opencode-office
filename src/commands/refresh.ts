@@ -20,28 +20,28 @@ import { finishSync, sync } from "./sync.ts";
  * Without the package there is nothing to update.
  */
 const refreshSkills = Effect.fnUntraced(function* (office: Office, stage: Stage) {
-  if (!office.packages.some(entry => entry.name === "skills")) return stage.done("the skills package isn't selected");
+  if (!office.packages.some(entry => entry.name === "skills")) return yield* stage.done("the skills package isn't selected");
 
-  stage.detail("office skills update");
+  yield* stage.detail("office skills update");
   const status = yield* runReader(office.dir, ["skills", "update"]);
 
   if (status !== 0) {
-    stage.fail(status === undefined ? "no package set is published yet" : "office skills update failed");
+    yield* stage.fail(status === undefined ? "no package set is published yet" : "office skills update failed");
 
     return yield* new OfficeError({ message: status === undefined ? "run office sync first: no package set is published, so office skills update can't run" : "office skills update failed, so refresh stopped; fix the failure above and run office refresh again" });
   }
 
-  stage.done("office skills update finished");
+  yield* stage.done("office skills update finished");
 });
 
 /** The finishing reader's part of refresh: one gathering for office up and the health check. */
 export function finishRefresh(office: Office, verbose: boolean) {
   return withReporter("refresh", office, reporter => Effect.gen(function* () {
     const gathered = yield* gatherPackages(office, { machine: true });
-    const services = reporter.stage("Services", { key: "services" });
-    services.done(yield* up(office, { gathered }));
+    const services = yield* reporter.stage("Services", { key: "services" });
+    yield* services.done(yield* up(office, { gathered }));
     yield* checkStage(office, reporter, verbose, gathered);
-    reporter.finish([]);
+    yield* reporter.finish([]);
   }), { verbose }).pipe(Effect.provide(httpClient));
 }
 
@@ -50,9 +50,9 @@ export const refreshCommand = Command.make("refresh", {}, () => Effect.gen(funct
   const office = yield* commandOffice;
 
   yield* withReporter("refresh", office, reporter => Effect.gen(function* () {
-    yield* updatePackages(office, reporter.stage("Remote packages", { key: "packages" }), { apply: false });
-    yield* refreshSkills(yield* commandOffice, reporter.stage("Skills", { key: "skills" }));
-    const stage = reporter.stage("Repositories and packages", { key: "sync" });
+    yield* updatePackages(office, yield* reporter.stage("Remote packages", { key: "packages" }), { apply: false });
+    yield* refreshSkills(yield* commandOffice, yield* reporter.stage("Skills", { key: "skills" }));
+    const stage = yield* reporter.stage("Repositories and packages", { key: "sync" });
     const synced = yield* commandOffice;
 
     yield* finishSync(stage, yield* sync(synced, { stage, verbose }));

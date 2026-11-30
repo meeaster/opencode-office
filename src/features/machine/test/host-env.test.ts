@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
+import { Effect } from "effect";
 
 import { machineFixture, makeEnvironmentOffice as makeOffice, write } from "../../../../test/support/machine.fixture.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
@@ -25,9 +26,9 @@ test("setup adds bash activation before an existing office source and doesn't pr
   const file = join(dir, "home/.bashrc");
   const original = `# eval "$(mise activate bash)"\nsource '${hostFolders().envFile}'\n`;
   write(file, original);
-  expect(await run(configureStartup("bash", "mise", async () => "no"))).toBe(true);
+  expect(await run(configureStartup("bash", "mise", () => Effect.succeed("no")))).toBe(true);
   expect(readFileSync(file, "utf8")).toBe(original);
-  expect(await run(configureStartup("bash", "mise", async () => "yes"))).toBe(false);
+  expect(await run(configureStartup("bash", "mise", () => Effect.succeed("yes")))).toBe(false);
   expect(readFileSync(file, "utf8")).toBe(original.replace("\nsource", '\neval "$(mise activate bash)"\nsource'));
   expect(await run(configureStartup("bash", "mise"))).toBe(false);
 });
@@ -41,10 +42,13 @@ test("setup follows zsh's sourced activation and updates the linked rc in ZDOTDI
   write(join(dir, "home/tools"), 'eval "$(mise activate zsh)"\n');
   write(linked, 'source "$HOME/tools"');
   symlinkSync(linked, join(folder, ".zshrc"));
-  expect(await run(configureStartup("zsh", "mise", async () => "yes"))).toBe(false);
+  expect(await run(configureStartup("zsh", "mise", () => Effect.succeed("yes")))).toBe(false);
   expect(readFileSync(linked, "utf8")).toBe(`source "$HOME/tools"\n${await run(sourceLine())}\n`);
   expect(await run(configureStartup("zsh", "mise"))).toBe(false);
 });
+
+/** The release-age variables the environment file sets, as a shell that sources it sees them. */
+const ageVariables = () => Bun.spawnSync(["sh", "-c", `. '${hostFolders().envFile}'; printf '%s|%s|%s|%s|%s' "$NPM_CONFIG_MIN_RELEASE_AGE" "$pnpm_config_minimum_release_age" "\${UV_EXCLUDE_NEWER-unset}" "\${PIP_UPLOADED_PRIOR_TO-unset}" "$MISE_MINIMUM_RELEASE_AGE"`], { env: { PATH: "/usr/bin:/bin" } }).stdout.toString();
 
 test("the environment file carries the office's minimum release age, and sync rewrites it when the age changes", async () => {
   const { office } = fixture;
@@ -53,18 +57,20 @@ test("the environment file carries the office's minimum release age, and sync re
   await run(grantConsent(loadOffice(office), ""));
   await sync(loadOffice(office));
 
-  const variables = () => Bun.spawnSync(["sh", "-c", `. '${hostFolders().envFile}'; printf '%s|%s|%s|%s|%s' "$NPM_CONFIG_MIN_RELEASE_AGE" "$pnpm_config_minimum_release_age" "\${UV_EXCLUDE_NEWER-unset}" "\${PIP_UPLOADED_PRIOR_TO-unset}" "$MISE_MINIMUM_RELEASE_AGE"`], { env: { PATH: "/usr/bin:/bin" } }).stdout.toString();
-
-  expect(variables()).toBe("2|2160|36 hours|P2D|36h");
+  expect(ageVariables()).toBe("2|2160|36 hours|P2D|36h");
 
   makeOffice(office, { tools: "minimum_release_age: 0d\n" });
   expect(await sync(loadOffice(office))).toContain(`rewrote ${hostFolders().envFile}, the office's environment file`);
-  expect(variables()).toBe("0|0|unset|unset|0d");
+  expect(ageVariables()).toBe("0|0|unset|unset|0d");
+});
 
-  // With the firewall off the ages still apply.
+test("with the firewall off, the environment file still carries the office's minimum release age", async () => {
+  const { office } = fixture;
+
   makeOffice(office, { firewall: false });
+  await run(grantConsent(loadOffice(office), ""));
   await sync(loadOffice(office));
-  expect(variables()).toBe("3|4320|3 days|P3D|3d");
+  expect(ageVariables()).toBe("3|4320|3 days|P3D|3d");
 });
 
 test("a package's host PATH entries add package-relative, home-relative and absolute folders", async () => {

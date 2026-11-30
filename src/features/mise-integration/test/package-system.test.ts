@@ -86,18 +86,28 @@ test("a recipe applies only when office.yaml explicitly enables its setting", as
   expect(await runEffect(systemApplies(loaded, projected))).toBe(false);
 });
 
-test("recipes validate bootstrap paths, prepare scripts, platforms, readiness paths and environment", async () => {
+/** Syncs with each recipe override in turn and expects the sync to name `reason`. */
+async function refusesRecipes(cases: [Partial<Recipe>, string][]) {
   mode(on);
 
-  for (const [overrides, reason] of [
-    [{ bootstrap: "../b.toml" }, "must not climb out with .."],
-    [{ prepare: "scripts/p.ts" }, "must be a .sh file in the package"],
-    [{ platforms: ["Ubuntu 24.04"] }, "must be a platform such as ubuntu-24.04-amd64-wsl"],
-    [{ ready: ["usr/bin/d"] }, "must be an absolute path"],
-    [{ env: { PATH: "/bin" } }, "is set by office itself"],
-    [{ env: { DEMO_BROWSER: "one\ntwo" } }, "must be one line of plain text"],
-  ] satisfies [Partial<Recipe>, string][]) {
+  for (const [overrides, reason] of cases) {
     demo(recipe(overrides));
     expect((await sync(loadOffice(office))).join("\n")).toContain(reason);
   }
+}
+
+test("recipes validate bootstrap paths, prepare scripts and platforms", async () => {
+  await refusesRecipes([
+    [{ bootstrap: "../b.toml" }, "must not climb out with .."],
+    [{ prepare: "scripts/p.ts" }, "must be a .sh file in the package"],
+    [{ platforms: ["Ubuntu 24.04"] }, "must be a platform such as ubuntu-24.04-amd64-wsl"],
+  ]);
+});
+
+test("recipes validate readiness paths and environment", async () => {
+  await refusesRecipes([
+    [{ ready: ["usr/bin/d"] }, "must be an absolute path"],
+    [{ env: { PATH: "/bin" } }, "is set by office itself"],
+    [{ env: { DEMO_BROWSER: "one\ntwo" } }, "must be one line of plain text"],
+  ]);
 });

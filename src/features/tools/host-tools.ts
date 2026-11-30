@@ -17,7 +17,6 @@ import { dirname, join } from "node:path";
 import { Effect, FileSystem, Schema } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
 
-import { plain, plainPromise } from "../../lib/plain.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { floors } from "../../../packages/office/floors.ts";
 import { newestRelease, type Candidate } from "./releases.ts";
@@ -193,7 +192,7 @@ const linkGh = Effect.fnUntraced(function* (installed: Map<OfficeCommand, Instal
 });
 
 function describe(tool: string, installed: InstalledTool | undefined, version: string) {
-  return plain(() => say(`${tool}: ${installed?.version ?? "missing"} -> ${version}${installed === undefined ? "" : ` (current: ${installed.path})`}`));
+  return say(`${tool}: ${installed?.version ?? "missing"} -> ${version}${installed === undefined ? "" : ` (current: ${installed.path})`}`);
 }
 
 type InstallCommand = Effect.Success<ReturnType<typeof miseInstallCommand>>;
@@ -215,13 +214,13 @@ type Proposal = { tool: string; version: string; current: InstalledTool | undefi
 export const onboardHostTools = Effect.fn("hostTools.onboard")(function* (
   office: Office,
   installDeps: boolean,
-  confirm: ((text: string) => Promise<string>) | undefined,
+  confirm: ((text: string) => Effect.Effect<string>) | undefined,
   { installer = (mise, env) => miseInstallCommand(office, mise, env), lookupMise = () => newestRelease("mise", "3d").pipe(Effect.map(found => found.chosen)) }: OnboardOptions = {},
 ) {
   const wanted = startingVersions();
   const names = Object.entries(wanted).map(([tool, version]) => `${tool} ${version}`).join(", ");
   const candidate = yield* lookupMise();
-  const ask = (text: string) => confirm === undefined ? Effect.succeed(undefined) : plainPromise(() => confirm(text));
+  const ask = (text: string) => confirm === undefined ? Effect.succeed(undefined) : confirm(text);
 
   if (candidate === undefined) return yield* new OfficeError({ message: "no stable mise release at least three days old was found" });
 
@@ -234,12 +233,12 @@ export const onboardHostTools = Effect.fn("hostTools.onboard")(function* (
     yield* describe("mise", mise, candidate.version);
     const root = hostToolsRoot(yield* machineFolders);
 
-    yield* plain(() => say(`Office can install verified mise ${candidate.version} (published ${candidate.published}) in ${root}, then the office package's tools (${names}) with it, into mise's own install folder. No mise config, global selection or shell profile changes.`));
+    yield* say(`Office can install verified mise ${candidate.version} (published ${candidate.published}) in ${root}, then the office package's tools (${names}) with it, into mise's own install folder. No mise config, global selection or shell profile changes.`);
 
     if (!authorized && confirm !== undefined) authorized = (yield* ask("Install these host dependencies? [yes/no]")) === "yes";
 
     if (authorized) {
-      yield* plain(() => progress(`installing mise ${candidate.version}`));
+      yield* progress(`installing mise ${candidate.version}`);
       yield* installMise(candidate);
       mise = yield* installedTool("mise");
     }
@@ -276,7 +275,7 @@ export const onboardHostTools = Effect.fn("hostTools.onboard")(function* (
     for (const proposal of proposals) yield* describe(proposal.tool, proposal.current, proposal.version);
 
     if (!authorized) {
-      yield* plain(() => say(`mise (${mise?.path ?? "missing"}) installs them into its own install folder; no mise config, global selection or shell profile changes.`));
+      yield* say(`mise (${mise?.path ?? "missing"}) installs them into its own install folder; no mise config, global selection or shell profile changes.`);
 
       if (confirm !== undefined) authorized = (yield* ask("Install the office's tools? [yes/no]")) === "yes";
     }
@@ -287,14 +286,14 @@ export const onboardHostTools = Effect.fn("hostTools.onboard")(function* (
 
     if (missing.length > 0) return yield* new OfficeError({ message: `required host dependencies (${missing.join(", ")}) are missing; rerun office setup --install-deps, or install them manually on PATH` });
 
-    yield* plain(() => say("Installation not authorized; continuing with the installed tools. Nothing was changed."));
+    yield* say("Installation not authorized; continuing with the installed tools. Nothing was changed.");
 
     return;
   }
 
   const installedMise = mise;
 
-  if (miseNeeded && !authorized) yield* plain(() => say(`Keeping mise ${installedMise.version}; its update wasn't authorized.`));
+  if (miseNeeded && !authorized) yield* say(`Keeping mise ${installedMise.version}; its update wasn't authorized.`);
 
   // mise's last lines when it failed, for a reporter to show with the warning.
   let said: string[] = [];
@@ -304,11 +303,11 @@ export const onboardHostTools = Effect.fn("hostTools.onboard")(function* (
 
     if (unsupported !== undefined) return yield* unsupported;
 
-    yield* plain(() => progress(`installing ${proposals.map((proposal) => `${proposal.tool} ${proposal.version}`).join(", ")} with mise`));
+    yield* progress(`installing ${proposals.map((proposal) => `${proposal.tool} ${proposal.version}`).join(", ")} with mise`);
 
     // Checked command by command below; a required one missing fails setup.
     const { command, prefix, env } = yield* installer(installedMise.path, miseEnvironment());
-    const result = yield* plainPromise(() => stream(command, [...prefix, "install", ...proposals.map((proposal) => `${proposal.tool}@${proposal.version}`)], { cwd: "/", timeout: 600_000, env }));
+    const result = yield* stream(command, [...prefix, "install", ...proposals.map((proposal) => `${proposal.tool}@${proposal.version}`)], { cwd: "/", timeout: 600_000, env });
 
     if (result.status !== 0) said = displayLines(`${result.stdout}\n${result.stderr}`).slice(-5);
   }
@@ -330,10 +329,10 @@ export const onboardHostTools = Effect.fn("hostTools.onboard")(function* (
     }
   }
 
-  for (const line of yield* linkGh(installed)) yield* plain(() => say(line));
+  for (const line of yield* linkGh(installed)) yield* say(line);
 
   if (failed.length === 0 && broken.length === 0) {
-    yield* plain(() => say(`The office's tools: ${names}, installed by mise`));
+    yield* say(`The office's tools: ${names}, installed by mise`);
 
     return;
   }
@@ -348,7 +347,9 @@ export const onboardHostTools = Effect.fn("hostTools.onboard")(function* (
   // A reporter keeps mise's output with the stage, shown if it fails; the console gets none of it.
   const withheld = failed.length > 0 ? `${message} (mise's output withheld)` : message;
 
-  if (missing.length > 0) return yield* new OfficeError({ message: currentReporter() === undefined ? withheld : message });
+  const reporting = (yield* currentReporter) !== undefined;
 
-  yield* plain(() => warn(said.length > 0 && currentReporter() !== undefined ? `${message}. mise said:\n${said.join("\n")}` : message, `Warning: ${withheld}`));
+  if (missing.length > 0) return yield* new OfficeError({ message: reporting ? message : withheld });
+
+  yield* warn(said.length > 0 && reporting ? `${message}. mise said:\n${said.join("\n")}` : message, `Warning: ${withheld}`);
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));

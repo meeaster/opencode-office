@@ -36,9 +36,9 @@ import { systemApplies } from "./system.ts";
 import { destinationProblems } from "./projection.ts";
 import { machineFiles } from "./delivery.ts";
 import type { GatheredPackage } from "../../gather.ts";
-import { plain, plainPromise } from "../../lib/plain.ts";
+import { plain } from "../../lib/plain.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
-import { inherit, progress, say, warn } from "../../report/index.ts";
+import { type Ask, inherit, progress, say, warn } from "../../report/index.ts";
 
 /** A command's outcome: its exit status and what it printed, when it didn't print to the terminal. */
 export type RunResult = { status: number; stdout: string; stderr: string };
@@ -64,8 +64,6 @@ const runCommand: Run = (command, { env, cwd, terminal = false }) => Effect.scop
 
   return { status: Number(status), stdout, stderr } satisfies RunResult;
 })).pipe(Effect.catchTag("PlatformError", (error) => Effect.succeed({ status: 1, stdout: "", stderr: error.message } satisfies RunResult)));
-
-export type Ask = (text: string) => Promise<string>;
 
 /** What a prepare script's --check exits with when a run would change something. */
 const prepareWouldChange = 100;
@@ -205,12 +203,12 @@ const list = (lines: string[]) => lines.map((line) => `  - ${line}`).join("\n");
  * checks that nothing is left. Throws when a check fails or the apply leaves something undone.
  */
 export const systemStep = Effect.fn("mise.systemStep")(function* (office: Office, installed: GatheredPackage[], { mise, ask, run = runCommand }: { mise: string; ask: Ask | undefined; run?: Run }) {
-  yield* plain(() => progress("asking mise what would change (no sudo, no network)"));
+  yield* progress("asking mise what would change (no sudo, no network)");
 
   const status = yield* systemStatus(office, installed, mise, run);
 
   if (status.kind === "skipped") {
-    yield* plain(() => say(`none here (${status.reason})`, "System setup: "));
+    yield* say(`none here (${status.reason})`, "System setup: ");
 
     return "skipped" satisfies SystemOutcome;
   }
@@ -218,34 +216,32 @@ export const systemStep = Effect.fn("mise.systemStep")(function* (office: Office
   if (status.kind === "failed") return yield* new OfficeError(`System setup: couldn't tell what is pending:\n${list(status.problems)}`);
 
   if (status.kind === "ready") {
-    yield* plain(() => say(`nothing to do; the ${status.unchanged} packages and files this office declares are in place`, "System setup: "));
+    yield* say(`nothing to do; the ${status.unchanged} packages and files this office declares are in place`, "System setup: ");
 
     return "ready" satisfies SystemOutcome;
   }
 
-  yield* plain(() => say(`the office's packages and machine.toml declare system packages and files this machine lacks:\n${list(status.pending)}`, "System setup: "));
+  yield* say(`the office's packages and machine.toml declare system packages and files this machine lacks:\n${list(status.pending)}`, "System setup: ");
 
   if (ask === undefined) {
-    yield* plain(() => deferred("not applied without a terminal, as it needs sudo; rerun office setup in a terminal to apply it. Tools that build against these packages can fail to install until then"));
+    yield* deferred("not applied without a terminal, as it needs sudo; rerun office setup in a terminal to apply it. Tools that build against these packages can fail to install until then");
 
     return "deferred" satisfies SystemOutcome;
   }
 
-  const answer = yield* plainPromise(() => ask("Apply it now? mise installs them from this terminal, reading only this office's files, and asks for your sudo password itself. [yes/no]"));
+  const answer = yield* ask("Apply it now? mise installs them from this terminal, reading only this office's files, and asks for your sudo password itself. [yes/no]");
 
   if (answer !== "yes") {
-    yield* plain(() => deferred("left as it is; rerun office setup to apply it. Tools that build against these packages can fail to install until then"));
+    yield* deferred("left as it is; rerun office setup to apply it. Tools that build against these packages can fail to install until then");
 
     return "deferred" satisfies SystemOutcome;
   }
 
   // mise and the prepare scripts ask for sudo's password on this terminal, and mise refuses sudo
   // when its output isn't one; so mise gets the terminal itself, with the live display paused.
-  const runApply = Effect.runPromiseWith(yield* Effect.context<FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner>());
-
-  const applied = yield* plainPromise(() => inherit("mise bootstrap --only packages,files: mise asks for your sudo password itself; its output follows", () =>
-    runApply(inScope(office, (env) => run([mise, "bootstrap", "--only", "packages,files", "--yes"], { env, cwd: "/", terminal: true }))),
-  ));
+  const applied = yield* inherit("mise bootstrap --only packages,files: mise asks for your sudo password itself; its output follows",
+    inScope(office, (env) => run([mise, "bootstrap", "--only", "packages,files", "--yes"], { env, cwd: "/", terminal: true })),
+  );
 
   if (applied.status !== 0) return yield* new OfficeError("System setup: mise bootstrap failed (above); fix it and rerun office setup");
 
@@ -255,7 +251,7 @@ export const systemStep = Effect.fn("mise.systemStep")(function* (office: Office
 
   if (after.kind === "pending") return yield* new OfficeError(`System setup: applied, but these are still pending:\n${list(after.pending)}`);
 
-  yield* plain(() => say("applied, and nothing is left to do", "System setup: "));
+  yield* say("applied, and nothing is left to do", "System setup: ");
 
   return "applied" satisfies SystemOutcome;
 }, Effect.catchTag("PlatformError", platformFailure));
@@ -321,27 +317,27 @@ export const offerRestart = <R>(ask: Ask | undefined, ops: RestartOps<R>) => Eff
   const later = "rerun office setup to restart it; until then it keeps serving as before (office check shows the restart as pending, not as a failure)";
 
   if (ask === undefined) {
-    yield* plain(() => say(`OpenCode: ${what}. Not restarted without a terminal: ${later}`));
+    yield* say(`OpenCode: ${what}. Not restarted without a terminal: ${later}`);
 
     return undefined;
   }
 
   const inside = stale.inside ? " This terminal runs inside it, so the restart is queued as setup's last step and this terminal closes." : "";
-  const answer = yield* plainPromise(() => ask(`${what}. Restart it now? Its sessions disconnect and reconnect.${inside} [yes/no]`));
+  const answer = yield* ask(`${what}. Restart it now? Its sessions disconnect and reconnect.${inside} [yes/no]`);
 
   if (answer !== "yes") {
-    yield* plain(() => say(`OpenCode: restart deferred; ${later}`));
+    yield* say(`OpenCode: restart deferred; ${later}`);
 
     return undefined;
   }
 
   if (stale.inside) return "queue" as const;
 
-  yield* plain(() => progress("restarting OpenCode"));
+  yield* progress("restarting OpenCode");
 
   const pid = yield* ops.restart(stale);
 
-  yield* plain(() => say(`OpenCode: restarted; PID ${pid} serves with the current settings`));
+  yield* say(`OpenCode: restarted; PID ${pid} serves with the current settings`);
 
   return undefined;
 }).pipe(Effect.withSpan("mise.offerRestart"));

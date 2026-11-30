@@ -1,34 +1,41 @@
 import { expect, test } from "bun:test";
+import { Deferred, Effect, Fiber } from "effect";
 
 import { CommandFailed, stream, streamChecked } from "../../../src/report/index.ts";
 import { PlainReporter } from "../../../src/report/plain.ts";
 import { displayLines } from "../../../src/report/reporter.ts";
+import { failureOf, run } from "../../support/effect.ts";
 
 function plain(verbose = false) {
   const out: string[] = [];
   const err: string[] = [];
+  const into = (lines: string[]) => (line: string) => Effect.sync(() => {
+    lines.push(line);
+  });
 
-  return { out, err, reporter: new PlainReporter("office setup", verbose, (line) => out.push(line), (line) => err.push(line)) };
+  return { out, err, reporter: new PlainReporter("office setup", verbose, into(out), into(err)) };
 }
 
 test("the plain renderer writes one line per event, prefixed with the stage's key, and nothing else", async () => {
   const { out, err, reporter } = plain();
 
-  reporter.begin("office personal · ~/office");
+  await run(Effect.gen(function* () {
+    yield* reporter.begin("office personal · ~/office");
 
-  const stage = reporter.stage("Tools", { key: "tools" });
+    const stage = yield* reporter.stage("Tools", { key: "tools" });
 
-  expect(reporter.active).toBe(stage);
-  stage.detail("checking docker");
-  stage.output("mise node@24 download");
-  stage.note("installed\nby mise");
-  stage.warn("one tool is missing");
-  stage.error("FAILED package demo: broken");
-  expect(await stage.inherit("office check", () => 42)).toBe(42);
-  stage.done("3 tools");
-  expect(reporter.active).toBeUndefined();
-  reporter.note("between stages");
-  reporter.finish([{ title: "Next steps", items: [{ label: "Pair", value: "office pair" }, { label: "Add this line:" }, { label: "", value: "source ~/env.sh" }] }]);
+    expect(reporter.active).toBe(stage);
+    yield* stage.detail("checking docker");
+    yield* stage.output("mise node@24 download");
+    yield* stage.note("installed\nby mise");
+    yield* stage.warn("one tool is missing");
+    yield* stage.error("FAILED package demo: broken");
+    expect(yield* stage.inherit("office check", Effect.succeed(42))).toBe(42);
+    yield* stage.done("3 tools");
+    expect(reporter.active).toBeUndefined();
+    yield* reporter.note("between stages");
+    yield* reporter.finish([{ title: "Next steps", items: [{ label: "Pair", value: "office pair" }, { label: "Add this line:" }, { label: "", value: "source ~/env.sh" }] }]);
+  }));
 
   expect(out).toEqual([
     "office setup: office personal · ~/office",
@@ -50,28 +57,33 @@ test("the plain renderer writes one line per event, prefixed with the stage's ke
   expect(out.join("\n")).not.toMatch(/\u001b/);
 });
 
-test("the plain renderer keeps subprocess output back unless the stage or part fails, then shows its last lines", () => {
+test("the plain renderer keeps subprocess output back unless the stage or part fails, then shows its last lines", async () => {
   const { out, reporter } = plain();
-  const stage = reporter.stage("Services", { key: "services" });
 
-  for (let index = 1; index <= 15; index++) stage.output(`line ${index}`);
+  await run(Effect.gen(function* () {
+    const stage = yield* reporter.stage("Services", { key: "services" });
 
-  expect(out).toEqual([]);
-  stage.fail("docker compose failed");
+    for (let index = 1; index <= 15; index++) yield* stage.output(`line ${index}`);
+
+    expect(out).toEqual([]);
+    yield* stage.fail("docker compose failed");
+  }));
   expect(out.slice(0, 2)).toEqual(["services: | line 4", "services: | line 5"]);
   expect(out).toHaveLength(13);
   expect(out.at(-1)).toBe("services: FAILED: docker compose failed");
 
   out.length = 0;
 
-  const repos = reporter.stage("Repositories and packages", { key: "repos" });
-  const good = repos.part("references/a", "cloning");
-  const bad = repos.part("references/b", "updating");
+  await run(Effect.gen(function* () {
+    const repos = yield* reporter.stage("Repositories and packages", { key: "repos" });
+    const good = yield* repos.part("references/a", "cloning");
+    const bad = yield* repos.part("references/b", "updating");
 
-  good.output("hidden");
-  bad.output("fatal: couldn't find remote ref dev");
-  good.done("cloned");
-  bad.fail("Command failed: git fetch");
+    yield* good.output("hidden");
+    yield* bad.output("fatal: couldn't find remote ref dev");
+    yield* good.done("cloned");
+    yield* bad.fail("Command failed: git fetch");
+  }));
 
   expect(out).toEqual([
     "repos: cloning references/a",
@@ -82,12 +94,15 @@ test("the plain renderer keeps subprocess output back unless the stage or part f
   ]);
 });
 
-test("verbose plain output prints every subprocess line as it comes", () => {
+test("verbose plain output prints every subprocess line as it comes", async () => {
   const { out, reporter } = plain(true);
-  const stage = reporter.stage("Services", { key: "services" });
 
-  stage.output("Container office-t-executor-1 Started");
-  stage.part("references/a", "cloning").output("Receiving objects: 100%");
+  await run(Effect.gen(function* () {
+    const stage = yield* reporter.stage("Services", { key: "services" });
+
+    yield* stage.output("Container office-t-executor-1 Started");
+    yield* Effect.flatMap(stage.part("references/a", "cloning"), part => part.output("Receiving objects: 100%"));
+  }));
 
   expect(out).toEqual(["services: | Container office-t-executor-1 Started", "services: cloning references/a", "services: | references/a: Receiving objects: 100%"]);
 });
@@ -95,9 +110,8 @@ test("verbose plain output prints every subprocess line as it comes", () => {
 test("the plain renderer never prompts, and a stop or an interruption goes to stderr", async () => {
   const { out, err, reporter } = plain();
 
-  await expect(reporter.ask({ kind: "confirm", message: "Install?" })).rejects.toThrow("no prompt opens without a terminal");
-  reporter.stopped("sync failed\n  - references/b");
-  reporter.interrupted();
+  await expect(run(reporter.ask({ kind: "confirm", message: "Install?" }))).rejects.toThrow("no prompt opens without a terminal");
+  await run(Effect.andThen(reporter.stopped("sync failed\n  - references/b"), reporter.interrupted()));
 
   expect(out).toEqual([]);
   expect(err).toEqual(["office setup: stopped: sync failed", "office setup:   - references/b", "office setup: interrupted; run office setup again to continue"]);
@@ -109,16 +123,87 @@ test("display lines split progress meters on carriage returns and drop escape co
 
 test("stream gives each line to its callback as the command runs and returns the whole output", async () => {
   const lines: string[] = [];
-  const result = await stream("sh", ["-c", "printf 'one\\rtwo\\rthree\\n'; printf 'err\\n' >&2; printf 'tail'"], { line: (text) => lines.push(text) });
+  const line = (text: string) => Effect.sync(() => {
+    lines.push(text);
+  });
+  const result = await run(stream("sh", ["-c", "printf 'one\\rtwo\\rthree\\n'; printf 'err\\n' >&2; printf 'tail'"], { line }));
 
   expect(result.status).toBe(0);
   // A meter's updates (carriage returns) at most once a second; whole lines always.
   expect(lines.sort()).toEqual(["err", "one", "tail", "three"]);
   expect(result.stderr).toBe("err\n");
 
-  const failing = streamChecked("sh", ["-c", "echo fatal: no >&2; exit 3"]);
+  const failed = await failureOf(streamChecked("sh", ["-c", "echo fatal: no >&2; exit 3"]));
 
-  await expect(failing).rejects.toBeInstanceOf(CommandFailed);
-  await expect(failing).rejects.toThrow(/^Command failed: sh -c echo fatal: no >&2; exit 3\nfatal: no$/);
-  expect((await stream("/nonexistent/command", [])).status).toBe(1);
+  expect(failed).toBeInstanceOf(CommandFailed);
+  expect(failed.message).toMatch(/^Command failed: sh -c echo fatal: no >&2; exit 3\nfatal: no$/);
+  expect((await run(stream("/nonexistent/command", []))).status).toBe(1);
+});
+
+test("stream stops its command past the timeout, and when its fiber is interrupted", async () => {
+  const started = Date.now();
+  const timedOut = await run(stream("sh", ["-c", "echo begun; exec sleep 30"], { timeout: 300 }));
+
+  expect(timedOut).toEqual({ status: 1, stdout: "begun\n", stderr: "" });
+  expect(Date.now() - started).toBeLessThan(5000);
+
+  const pid = await run(Effect.gen(function* () {
+    const begun = yield* Deferred.make<string>();
+    const fiber = yield* stream("sh", ["-c", "echo $$; exec sleep 30"], { line: text => Deferred.succeed(begun, text).pipe(Effect.asVoid) }).pipe(Effect.forkChild({ startImmediately: true }));
+    const pid = yield* Deferred.await(begun);
+
+    yield* Fiber.interrupt(fiber);
+
+    return Number(pid);
+  }));
+
+  expect(() => process.kill(pid, 0)).toThrow();
+});
+
+/** Runs `body`, the source of an Effect over `reporter`, under `reported` in a Bun process of its own, as `office sync` would without a terminal. */
+function reportedProcess(body: string) {
+  const program = `
+    import * as BunServices from "@effect/platform-bun/BunServices";
+    import { Effect } from "effect";
+    import { OfficeError } from "./src/office.ts";
+    import { reported, say, stream } from "./src/report/index.ts";
+    await Effect.runPromise(reported("sync", "office t · ~/t", reporter => Effect.gen(function* () { ${body} })).pipe(Effect.provide(BunServices.layer))).catch(() => {});
+  `;
+
+  return Bun.spawn([process.execPath, "--no-install", "-e", program], { stdout: "pipe", stderr: "pipe" });
+}
+
+test("a reported command that stops says why on stderr with status 1; a cancelled prompt ends it with 130", async () => {
+  const stopped = reportedProcess(`yield* reporter.stage("Packages", { key: "packages" }); yield* say("noted"); return yield* new OfficeError({ message: "sync failed\\n  - references/b" });`);
+
+  expect(await stopped.exited).toBe(1);
+  expect(await new Response(stopped.stdout).text()).toBe("office sync: office t · ~/t\npackages: noted\npackages: FAILED\n");
+  expect(await new Response(stopped.stderr).text()).toBe("office sync: stopped: sync failed\noffice sync:   - references/b\n");
+
+  const cancelled = reportedProcess(`yield* Effect.interrupt;`);
+
+  expect(await cancelled.exited).toBe(130);
+  expect(await new Response(cancelled.stderr).text()).toBe("");
+});
+
+test("SIGTERM to a reported command stops the children it started, says it was interrupted and dies of the signal", async () => {
+  const child = reportedProcess(`yield* reporter.stage("Services", { key: "services" }); yield* stream("sh", ["-c", "echo $$ >&2; exec sleep 30"], { line: text => Effect.sync(() => console.log("child " + text)) });`);
+  const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
+  let seen = "";
+
+  while (!/child \d+\n/.test(seen)) {
+    const { value, done } = await reader.read();
+
+    if (done) break;
+    seen += value;
+  }
+
+  const pid = Number(/child (\d+)/.exec(seen)?.[1]);
+
+  child.kill("SIGTERM");
+
+  await child.exited;
+  expect(child.signalCode).toBe("SIGTERM");
+  expect(await new Response(child.stderr).text()).toBe("office sync: interrupted; run office sync again to continue\n");
+  expect(() => process.kill(pid, 0)).toThrow();
 });

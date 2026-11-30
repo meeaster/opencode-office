@@ -114,7 +114,7 @@ export const shutdownPackages = Effect.fn("shutdown.shutdownPackages")(function*
   let ok = left.size === 0;
 
   // What a package left out installed, such as its host timers, stays until its down runs.
-  for (const [name, why] of left) yield* plain(() => say(`package ${name}: left out of shutdown, so what it installed, such as its timers, stays installed: ${why}`));
+  for (const [name, why] of left) yield* say(`package ${name}: left out of shutdown, so what it installed, such as its timers, stays installed: ${why}`);
 
   for (const { item, manifest, file } of imported) {
     const name = item.entry.name;
@@ -124,7 +124,7 @@ export const shutdownPackages = Effect.fn("shutdown.shutdownPackages")(function*
     const settings = schemaSettings(item, manifest, file);
 
     if (!settings.ok) {
-      yield* plain(() => say(`package ${name}: its down didn't run: ${settings.errors.join("; ")}`));
+      yield* say(`package ${name}: its down didn't run: ${settings.errors.join("; ")}`);
       ok = false;
       continue;
     }
@@ -133,12 +133,12 @@ export const shutdownPackages = Effect.fn("shutdown.shutdownPackages")(function*
     const result = yield* packageLines(name, "down", () => down({ office: officeInfo(office), settings: settings.value, host }));
 
     if (!result.ok) {
-      yield* plain(() => say(result.problem));
+      yield* say(result.problem);
       ok = false;
       continue;
     }
 
-    for (const line of result.lines) yield* plain(() => say(line));
+    for (const line of result.lines) yield* say(line);
   }
 
   return ok;

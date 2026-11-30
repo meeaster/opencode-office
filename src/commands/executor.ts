@@ -109,16 +109,16 @@ const ownerLogin = Effect.fnUntraced(function* (office: Office, file: string, fr
   const created = { email, password: yield* newPassword, name: `${office.name} owner`, organization: office.name } satisfies OwnerLogin;
 
   yield* saveOwner(office, file, created);
-  yield* plain(() => say(`Encrypted owner credentials saved to ${file}; review and commit this file with .sops.yaml and office.yaml`));
+  yield* say(`Encrypted owner credentials saved to ${file}; review and commit this file with .sops.yaml and office.yaml`);
 
   // Deliberate terminal-only reveal; never send it to redirected logs or an agent transcript.
   // A reporter on a terminal shows it among the stage's notes.
   if (process.stdout.isTTY && process.stdin.isTTY) {
     const revealed = `Generated Executor owner password (copy now): ${Redacted.value(created.password)}`;
 
-    if (yield* plain(() => currentReporter()?.interactive)) yield* plain(() => say(revealed));
+    if ((yield* currentReporter)?.interactive) yield* say(revealed);
     else yield* write(`${revealed}\n`);
-  } else yield* plain(() => say("Owner password withheld from noninteractive output; retrieve deliberately with office executor credentials"));
+  } else yield* say("Owner password withheld from noninteractive output; retrieve deliberately with office executor credentials");
 
   return created;
 });
@@ -133,7 +133,7 @@ export const bootstrapExecutor = Effect.fn("executor.bootstrap")(function* (offi
     // A key saved before the file held its organization; the key itself tells which one it is.
     if (saved.EXECUTOR_ORGANIZATION !== working) yield* saveKey(office, Redacted.make(saved.EXECUTOR_TOKEN), working);
 
-    yield* plain(() => say("reusing the working local office key", "Executor: "));
+    yield* say("reusing the working local office key", "Executor: ");
 
     return;
   }
@@ -146,7 +146,7 @@ export const bootstrapExecutor = Effect.fn("executor.bootstrap")(function* (offi
 
   const owner = yield* ownerLogin(office, file, configuration.setup, email);
 
-  yield* plain(() => progress(configuration.setup ? `creating the Executor owner (${owner.email}) and its key` : "signing in to Executor for a new key"));
+  yield* progress(configuration.setup ? `creating the Executor owner (${owner.email}) and its key` : "signing in to Executor for a new key");
 
   const path = configuration.setup ? "/api/auth/self-host/setup" : "/api/auth/sign-in/email";
 
@@ -165,7 +165,7 @@ export const bootstrapExecutor = Effect.fn("executor.bootstrap")(function* (offi
   const { key } = yield* parsed(Token, created.body, "Executor token", openDecodeOptions);
 
   yield* saveKey(office, Redacted.make(key), organization.id);
-  yield* plain(() => say("saved the instance-local office key", "Executor: "));
+  yield* say("saved the instance-local office key", "Executor: ");
 });
 
 export const credentials = Effect.fn("executor.credentials")(function* (office: Office, passwordOnly: boolean) {

@@ -7,12 +7,12 @@ import { loadOffice } from "../../../office.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { officeTools } from "../../../../test/support/test-package.ts";
 import { run } from "../../../../test/support/effect.ts";
-import { active, apply, dir, fakeMise, lock, measured, office, provides, published, requires, resolved, script, select, sha, stagingOffice, write } from "./tool-staging.fixture.ts";
+import { active, apply, dir, fakeMise, lock, measured, office, provides, requires, resolved, script, seeded, select, sha, stagingOffice, write } from "./tool-staging.fixture.ts";
 
 stagingOffice();
 
 test("a newer desired release waits for an upgrade, which stages every change before switching any; a failed stage switches nothing", async () => {
-  await published();
+  await seeded();
   requires("alpha", "core:bun", "1.4.4", "bun");
   provides("gamma", "widget", "1.0.0", ["1.0.0", "1.1.0"]);
   select("alpha", "gamma");
@@ -53,7 +53,7 @@ test("a newer desired release waits for an upgrade, which stages every change be
 });
 
 test("an upgrade refuses a downgrade, a desired release below a minimum or off the owner's hold before staging anything, and a stage mise can't complete switches nothing", async () => {
-  await published();
+  await seeded();
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
   await sync(loadOffice(office), { scope: "packages" });
@@ -91,8 +91,8 @@ test("an upgrade refuses a downgrade, a desired release below a minimum or off t
   expect(active()).toEqual(before);
 });
 
-test("each run reconciles executables with the current consumers: a new executable of the same version is staged, a deselected tool leaves PATH, and its highest version still bars a downgrade", async () => {
-  await published();
+test("each run reconciles executables with the current consumers: nothing stages while every executable they name is applied, and a new executable of the same version is staged", async () => {
+  await seeded();
   requires("alpha", "aqua:FiloSottile/age", "1.3.2", "age");
   select("alpha");
   await sync(loadOffice(office), { scope: "packages" });
@@ -115,14 +115,19 @@ test("each run reconciles executables with the current consumers: a new executab
   expect(more.lines).toHaveLength(1);
   expect(more.lines[0]).toStartWith(`added executables of tool aqua:FiloSottile/age ${version}: ${measured("aqua:FiloSottile/age", version)}, `);
   expect(existsSync(join(projectionPath(loadOffice(office)), "age-plugin"))).toBe(true);
+});
+
+test("each run reconciles executables with the current consumers: a deselected tool leaves PATH, and its highest version still bars a downgrade", async () => {
+  await seeded();
+  requires("alpha", "aqua:FiloSottile/age", "1.3.2", "age");
 
   // bun, applied and then deselected, leaves PATH; its highest version is still recorded.
   requires("gamma", "core:bun", "1.4.5", "bun");
-  select("alpha", "beta", "gamma");
+  select("alpha", "gamma");
   await sync(loadOffice(office), { scope: "packages" });
-  await lock({ "aqua:FiloSottile/age": { version }, "core:bun": { version: "1.4.5" } });
+  await lock({ "core:bun": { version: "1.4.5" } });
   expect((await apply(fakeMise())).ok).toBe(true);
-  select("alpha", "beta");
+  select("alpha");
   await sync(loadOffice(office), { scope: "packages" });
   expect((await apply(fakeMise())).lines).toEqual(["tool core:bun left PATH: no package requires it here any more"]);
   expect(existsSync(join(projectionPath(loadOffice(office)), "bun"))).toBe(false);
@@ -130,9 +135,9 @@ test("each run reconciles executables with the current consumers: a new executab
 
   // Selected again at a lower release, it is refused before staging.
   requires("delta", "core:bun", "1.4.4", "bun");
-  select("alpha", "beta", "delta");
+  select("alpha", "delta");
   await sync(loadOffice(office), { scope: "packages" });
-  await lock({ "aqua:FiloSottile/age": { version }, "core:bun": { version: "1.4.4" } });
+  await lock({ "core:bun": { version: "1.4.4" } });
   const lower = fakeMise();
 
   expect((await apply(lower)).lines).toEqual(["FAILED refused tool core:bun 1.4.4: it is older than 1.4.5, the highest version applied here, and a tool is never downgraded", "FAILED no tool was installed or switched"]);

@@ -11,7 +11,6 @@ import { ChildProcess, type ChildProcessSpawner } from "effect/process";
 
 import type { ReferenceGit } from "../packages/references/tasks/refresh.ts";
 import { type RenameError, renameNoReplace } from "./lib/no-replace.ts";
-import { plainPromise } from "./lib/plain.ts";
 import { OfficeError } from "./office.ts";
 import { streamChecked } from "./report/index.ts";
 import { decode } from "./parse.ts";
@@ -227,20 +226,20 @@ const copyFolder = Effect.fnUntraced(function* (checkout: string, path: string, 
 // shows them. Each line git prints goes to `line`; on failure the error carries git's stderr, as
 // execFileSync's does. `verbose` asks git for its progress meter, which it prints only on request
 // when its output isn't a terminal; otherwise git stays quiet and prints only what went wrong.
-type GitOptions = { line?: (text: string) => void; verbose?: boolean };
+type GitOptions = { line?: (text: string) => Effect.Effect<void>; verbose?: boolean };
 
 /** `checkoutFd`, a checkout's held lease, is inherited by Git, as `gitHolding` does. */
-async function gitStreamed(args: string[], cwd: string | undefined, { line = () => {}, verbose = false }: GitOptions, checkoutFd?: number): Promise<void> {
+function gitStreamed(args: string[], cwd: string | undefined, { line = () => Effect.void, verbose = false }: GitOptions, checkoutFd?: number) {
   const [command, ...rest] = args;
   const flags = verbose && (command === "fetch" || command === "clone") ? ["--progress"] : command === "fetch" || command === "clone" ? ["--quiet"] : [];
 
-  await streamChecked("git", [command, ...flags, ...rest], { cwd, line, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, fd: checkoutFd });
+  return Effect.asVoid(streamChecked("git", [command, ...flags, ...rest], { cwd, line, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, fd: checkoutFd }));
 }
 
 const fetchNewShallow = Effect.fnUntraced(function* (url: string, ref: string | undefined, dir: string, options: GitOptions) {
   yield* git(["init", "--quiet", dir]);
   yield* git(["remote", "add", "origin", url], dir);
-  yield* plainPromise(() => gitStreamed(["fetch", "--depth", "1", "origin", ref ?? "HEAD"], dir, options));
+  yield* gitStreamed(["fetch", "--depth", "1", "origin", ref ?? "HEAD"], dir, options);
 });
 
 /** The device and inode of what is at `path` (undefined: nothing), as bigints: FileSystem's numbers could round a 64-bit inode. */
@@ -405,7 +404,7 @@ export function clonePluginStreamed<E, R>(
       yield* publish(rename, claim, dir);
       published = true;
       yield* verify;
-      yield* plainPromise(() => gitStreamed(["fetch", "--depth", "1", "origin", ref ?? "HEAD"], dir, {}));
+      yield* gitStreamed(["fetch", "--depth", "1", "origin", ref ?? "HEAD"], dir, {});
       yield* verify;
       yield* fs.makeDirectory(tree);
       yield* git(["--work-tree", tree, "checkout", "--quiet", "--detach", "FETCH_HEAD"], dir);
@@ -456,7 +455,7 @@ export function refreshCloneStreamed<E, R>(ref: string | undefined, dir: string,
     const before = yield* verifiedHead(dir);
 
     if (!before) return yield* new PluginCheckoutProblem({ message: "plugin checkout has no commit; left unchanged" });
-    yield* plainPromise(() => gitStreamed(["fetch", "--depth", "1", "origin", ref ?? "HEAD"], dir, options));
+    yield* gitStreamed(["fetch", "--depth", "1", "origin", ref ?? "HEAD"], dir, options);
     yield* verifyCheckout(); // The fetch may have waited while another process redirected the checkout.
     yield* git(["checkout", "--quiet", "--force", "--detach", "FETCH_HEAD"], dir);
 
@@ -499,7 +498,7 @@ export function referenceGit({ dir, url, ref = "HEAD" }: { dir: string; url: str
     const pending = `refs/office-fetch/${yield* uuid}`;
 
     const outcome = yield* Effect.exit(Effect.gen(function* () {
-      yield* plainPromise(() => gitStreamed(["fetch", "--depth", "1", "--no-write-fetch-head", "--no-tags", "--refmap=", "--", "origin", `${ref}:${pending}`], dir, options, fd));
+      yield* gitStreamed(["fetch", "--depth", "1", "--no-write-fetch-head", "--no-tags", "--refmap=", "--", "origin", `${ref}:${pending}`], dir, options, fd);
       yield* verify;
       const commit = yield* git(["rev-parse", "--verify", `${pending}^{commit}`], dir);
       const before = (yield* unbornClone(dir)) ? undefined : yield* headOf(dir);

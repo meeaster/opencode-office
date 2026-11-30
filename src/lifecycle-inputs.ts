@@ -82,7 +82,7 @@ export const packageLines = Effect.fn("lifecycleInputs.packageLines")(function* 
 
 type SyncRun = { phase: "sync" } & Pick<SyncInputs, "exclude">;
 
-type UpRun = { phase: "up"; starting: (name: string) => void } & Pick<UpInputs, "toolPostinstallFailed">;
+type UpRun = { phase: "up"; starting: (name: string) => Effect.Effect<void> } & Pick<UpInputs, "toolPostinstallFailed">;
 
 type HookRun = SyncRun | UpRun;
 
@@ -95,7 +95,7 @@ const runHook = Effect.fnUntraced(function* (office: Office, gathered: Pick<Gath
 
   if (run.phase === "sync") return yield* packageLines(name, run.phase, () => manifest.sync?.({ ...inputs(), exclude: run.exclude, updateExcluded }));
 
-  yield* Effect.sync(() => run.starting(name));
+  yield* run.starting(name);
   // Reading the access was part of calling the package's up, so a failure is its problem too.
   const executor = yield* Effect.result(executorAccess(office).pipe(Effect.catchDefect(defect => Effect.fail(defect))));
 

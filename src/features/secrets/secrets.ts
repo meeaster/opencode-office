@@ -168,14 +168,14 @@ export const initializeIdentity = Effect.fn("secrets.initializeIdentity")(functi
   if (derived.status !== 0) return yield* new OfficeError({ message: "cannot derive a public recipient from the selected age identity (contents withheld)" });
   const recipient = derived.stdout.trim();
 
-  yield* plain(() => say(`Public age recipient: ${recipient}`));
+  yield* say(`Public age recipient: ${recipient}`);
 
   const config = join(office.dir, ".sops.yaml");
 
   if (!(yield* exists(config))) {
     yield* atomicWrite(config, `creation_rules:\n  - path_regex: secrets/.*\\.enc\\.(json|yaml)$\n    age: ${recipient}\n`, 0o644);
   } else {
-    yield* plain(() => say("Existing .sops.yaml preserved. An authorized host must enroll this public recipient and run sops updatekeys on every selected encrypted file."));
+    yield* say("Existing .sops.yaml preserved. An authorized host must enroll this public recipient and run sops updatekeys on every selected encrypted file.");
   }
 });
 

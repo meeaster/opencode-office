@@ -281,10 +281,10 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
   if (plan.pending.length > 0) {
     const invalid = plan.pending.filter((name) => composeProblems(namespaceOf(name), current.get(name) ?? "").length > 0);
 
-    yield* plain(() => say(
+    yield* say(
       `running the applied compose files of packages ${plan.pending.join(", ")}; office up --upgrade applies their changes${invalid.length > 0 ? ` (${invalid.join(", ")} must be fixed first; office check names the problems)` : ""}`,
       "office: ",
-    ));
+    );
   }
 
   const upgraded: UpgradedServices[] = plan.apply.flatMap((change) => {
@@ -331,19 +331,19 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
         if (label !== undefined) dropped.push(label);
 
         yield* fs.remove(dir, { recursive: true, force: true });
-        yield* plain(() => say(
+        yield* say(
           listed.has(change.name)
             ? `package ${change.name} no longer has a ${packageComposeFile}, so its services stop; their volumes stay`
             : `package ${change.name} left office.yaml, so its services stop; their volumes and ${environmentPath(change.name)} stay`,
           "office: ",
-        ));
+        );
 
         continue;
       }
 
       yield* fs.makeDirectory(dir, { recursive: true });
       yield* fs.writeFileString(join(dir, packageComposeFile), change.to);
-      yield* plain(() => say(`applied package ${change.name}'s ${packageComposeFile}${change.from === undefined ? "" : " (upgraded)"}`, "office: "));
+      yield* say(`applied package ${change.name}'s ${packageComposeFile}${change.from === undefined ? "" : " (upgraded)"}`, "office: ");
     }
 
     const running = yield* appliedServices(office);
