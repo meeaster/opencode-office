@@ -5,7 +5,8 @@
 // folder's pins reads that folder's, and an isolated one gets an `Isolation`, the folders that are
 // the only config, data and trust that run of mise sees. The live layer builds each command line,
 // environment and parse (live.ts, loaded on the first operation); methods need nothing.
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, FileSystem, Layer, Path } from "effect";
+import { ChildProcessSpawner } from "effect/process";
 
 import type { MiseOperations, MiseServices } from "./data.ts";
 
@@ -13,34 +14,38 @@ export { type BootstrapResource, firstError, type Isolation, lastLines, MiseFail
 
 export class Mise extends Context.Service<Mise, MiseOperations>()("office/Mise") {
   static readonly layer = Layer.effect(Mise, Effect.gen(function* () {
-    const services = yield* Effect.context<MiseServices>();
+    // Only these, never the context the layer was built in: a captured tracer span or reference would replace the caller's.
+    const services: Context.Context<MiseServices> = Context.make(ChildProcessSpawner.ChildProcessSpawner, yield* ChildProcessSpawner.ChildProcessSpawner).pipe(
+      Context.add(FileSystem.FileSystem, yield* FileSystem.FileSystem),
+      Context.add(Path.Path, yield* Path.Path),
+    );
     // Every command builds this layer: the live code loads on the first operation, so a command that runs no mise pays for none.
     const live = yield* Effect.cached(Effect.promise(() => import("./live.ts")).pipe(Effect.map(module => module.make(services))));
-    const on = <A, E>(use: (mise: MiseOperations) => Effect.Effect<A, E>) => Effect.flatMap(live, use);
+    const on = <A, E>(name: string, use: (mise: MiseOperations) => Effect.Effect<A, E>) => Effect.flatMap(live, use).pipe(Effect.withSpan(`Mise.${name}`));
 
     return Mise.of({
-      executable: on(mise => mise.executable),
-      version: path => on(mise => mise.version(path)),
-      registry: path => on(mise => mise.registry(path)),
-      resolve: (path, dir, command) => on(mise => mise.resolve(path, dir, command)),
-      installed: (path, tool) => on(mise => mise.installed(path, tool)),
-      installedExecutable: (path, tool, version, command) => on(mise => mise.installedExecutable(path, tool, version, command)),
-      installHost: (program, specs) => on(mise => mise.installHost(program, specs)),
-      trust: (path, config) => on(mise => mise.trust(path, config)),
-      installConfig: (program, dir) => on(mise => mise.installConfig(program, dir)),
-      outdated: (path, dir, pins, age) => on(mise => mise.outdated(path, dir, pins, age)),
-      latest: (path, dir, spec, age) => on(mise => mise.latest(path, dir, spec, age)),
-      install: (program, dir, specs) => on(mise => mise.install(program, dir, specs)),
-      lock: (path, dir) => on(mise => mise.lock(path, dir)),
-      listsRelease: (program, isolation, tool, version) => on(mise => mise.listsRelease(program, isolation, tool, version)),
-      plan: (program, isolation, age, tools) => on(mise => mise.plan(program, isolation, age, tools)),
-      installExact: (program, isolation, tool, version) => on(mise => mise.installExact(program, isolation, tool, version)),
-      where: (program, isolation, spec) => on(mise => mise.where(program, isolation, spec)),
-      toolExecutable: (program, isolation, spec, name) => on(mise => mise.toolExecutable(program, isolation, spec, name)),
-      taskSource: (program, isolation, task) => on(mise => mise.taskSource(program, isolation, task)),
-      runTask: (program, isolation, task) => on(mise => mise.runTask(program, isolation, task)),
-      bootstrapPlan: (path, files) => on(mise => mise.bootstrapPlan(path, files)),
-      bootstrap: (path, files) => on(mise => mise.bootstrap(path, files)),
+      executable: on("executable", mise => mise.executable),
+      version: path => on("version", mise => mise.version(path)),
+      registry: path => on("registry", mise => mise.registry(path)),
+      resolve: (path, dir, command) => on("resolve", mise => mise.resolve(path, dir, command)),
+      installed: (path, tool) => on("installed", mise => mise.installed(path, tool)),
+      installedExecutable: (path, tool, version, command) => on("installedExecutable", mise => mise.installedExecutable(path, tool, version, command)),
+      installHost: (program, specs) => on("installHost", mise => mise.installHost(program, specs)),
+      trust: (path, config) => on("trust", mise => mise.trust(path, config)),
+      installConfig: (program, dir) => on("installConfig", mise => mise.installConfig(program, dir)),
+      outdated: (path, dir, pins, age) => on("outdated", mise => mise.outdated(path, dir, pins, age)),
+      latest: (path, dir, spec, age) => on("latest", mise => mise.latest(path, dir, spec, age)),
+      install: (program, dir, specs) => on("install", mise => mise.install(program, dir, specs)),
+      lock: (path, dir) => on("lock", mise => mise.lock(path, dir)),
+      listsRelease: (program, isolation, tool, version) => on("listsRelease", mise => mise.listsRelease(program, isolation, tool, version)),
+      plan: (program, isolation, age, tools) => on("plan", mise => mise.plan(program, isolation, age, tools)),
+      installExact: (program, isolation, tool, version) => on("installExact", mise => mise.installExact(program, isolation, tool, version)),
+      where: (program, isolation, spec) => on("where", mise => mise.where(program, isolation, spec)),
+      toolExecutable: (program, isolation, spec, name) => on("toolExecutable", mise => mise.toolExecutable(program, isolation, spec, name)),
+      taskSource: (program, isolation, task) => on("taskSource", mise => mise.taskSource(program, isolation, task)),
+      runTask: (program, isolation, task) => on("runTask", mise => mise.runTask(program, isolation, task)),
+      bootstrapPlan: (path, files) => on("bootstrapPlan", mise => mise.bootstrapPlan(path, files)),
+      bootstrap: (path, files) => on("bootstrap", mise => mise.bootstrap(path, files)),
     });
   }));
 }

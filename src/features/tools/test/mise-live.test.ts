@@ -2,7 +2,7 @@
 // and environment, and how it reads what mise prints. Logic above mise is tested with the
 // in-memory layer (test/support/mise.ts).
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -89,6 +89,28 @@ test("version and registry are read without config; the registry once per execut
   expect((await failureOf(live(m => m.registry(mise)))).message).toBe(`${mise} registry --json failed: mise ERROR offline`);
   answer("registry", "[{}]");
   expect((await failureOf(live(m => m.registry(mise)))).message).toStartWith("mise registry --json: ");
+});
+
+test("within one command each file's version and registry are asked once; a mise replaced in place is asked again", async () => {
+  answer("version", "2026.11.7\n");
+  answer("registry", "[]");
+  const replaced = join(dir, "fake/mise.new");
+
+  const versions = await run(Effect.gen(function* () {
+    const first = yield* live(m => m.version(mise));
+    const again = yield* live(m => m.version(mise));
+
+    yield* live(m => m.registry(mise));
+    // As setup's install does: a new file renamed over the old one, which answers another version.
+    answer("version", "2026.11.14\n");
+    writeFileSync(replaced, script(join(dir, "fake")), { mode: 0o755 });
+    renameSync(replaced, mise);
+
+    return [first, again, yield* live(m => m.version(mise)), yield* live(m => m.registry(mise)).pipe(Effect.as("read"))];
+  }));
+
+  expect(versions).toEqual(["2026.11.7", "2026.11.7", "2026.11.14", "read"]);
+  expect(calls().map(call => call.args[0])).toEqual(["--version", "registry", "--version", "registry"]);
 });
 
 test("resolve asks which in the office's folder under the caller's config, installing nothing; only an absolute path counts", async () => {

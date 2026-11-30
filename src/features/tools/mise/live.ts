@@ -175,9 +175,36 @@ export function make(services: Context.Context<MiseServices>): MiseOperations {
     return yield* succeeded(result);
   });
 
-  const version = (path: string) => ran([path, "--version"], { timeout: 30_000, env: { MISE_NO_CONFIG: "1" }, extendEnv: true }).pipe(
-    Effect.map(result => result.status === 0 ? /^(\d+\.\d+\.\d+(?:-[\w.-]+)?)/.exec(result.stdout)?.[1] : undefined),
+  /**
+   * `path` as the file it is now: its device, inode, size and modification time, or undefined when
+   * it can't be read. A mise replaced in place (setup's install renames a new file over the old)
+   * is another file, so an answer remembered for the old one is never given for it.
+   */
+  const fileIdentity = (path: string) => provided(FileSystem.FileSystem.use(fs => fs.stat(path))).pipe(
+    Effect.map(info => `${path}\0${info.dev}:${Option.getOrElse(info.ino, () => "")}:${info.size}:${Option.getOrElse(Option.map(info.mtime, date => date.getTime()), () => "")}`),
+    Effect.orElseSucceed(() => undefined),
   );
+
+  /** `read`'s answer for the file at `path`, asked once per file this layer sees: one command, one process. Unreadable files are always asked. */
+  const oncePerFile = <A, E>(answers: Map<string, Effect.Effect<A, E>>, path: string, read: Effect.Effect<A, E>) => Effect.gen(function* () {
+    const key = yield* fileIdentity(path);
+
+    if (key === undefined) return yield* read;
+    let answer = answers.get(key);
+
+    if (answer === undefined) {
+      answer = yield* Effect.cached(read);
+      answers.set(key, answer);
+    }
+
+    return yield* answer;
+  });
+
+  const versions = new Map<string, Effect.Effect<string | undefined>>();
+
+  const version = (path: string) => oncePerFile(versions, path, ran([path, "--version"], { timeout: 30_000, env: { MISE_NO_CONFIG: "1" }, extendEnv: true }).pipe(
+    Effect.map(result => result.status === 0 ? /^(\d+\.\d+\.\d+(?:-[\w.-]+)?)/.exec(result.stdout)?.[1] : undefined),
+  ));
 
   /** Runs mise without config from `/`; what it printed, trimmed, or undefined when it failed. */
   const hostAnswer = (mise: string, args: readonly string[]) => ran([mise, ...args], { cwd: "/", timeout: 600_000, env: noConfig, extendEnv: true }).pipe(
@@ -221,7 +248,7 @@ export function make(services: Context.Context<MiseServices>): MiseOperations {
     return yield* body(env);
   }));
 
-  const registries = new Map<string, ToolRegistry>();
+  const registries = new Map<string, Effect.Effect<ToolRegistry, OfficeError>>();
 
   return {
     executable: provided(Effect.gen(function* () {
@@ -251,20 +278,16 @@ export function make(services: Context.Context<MiseServices>): MiseOperations {
 
     version,
 
-    registry: mise => Effect.gen(function* () {
-      const known = registries.get(mise);
-
-      if (known !== undefined) return known;
+    registry: mise => oncePerFile(registries, mise, Effect.gen(function* () {
       const result = yield* ran([mise, "registry", "--json"], { cwd: "/", timeout: 60_000, env: { MISE_NO_CONFIG: "1" }, extendEnv: true });
 
       if (result.status !== 0) return yield* new OfficeError({ message: `${mise} registry --json failed: ${result.stderr.trim() || `exit status ${result.status}`}` });
       const registry = parseRegistry(result.stdout);
 
       if (Result.isFailure(registry)) return yield* new OfficeError({ message: registry.failure });
-      registries.set(mise, registry.success);
 
       return registry.success;
-    }),
+    })),
 
     resolve: (mise, dir, command) => Effect.gen(function* () {
       const result = yield* ran([mise, "which", command], { cwd: dir, timeout: 60_000, env: { ...(yield* callerEnvironment), MISE_AUTO_INSTALL: "0" } });
