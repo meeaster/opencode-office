@@ -9,6 +9,7 @@ import { registryProblem } from "../../../test/support/registries.fixture.ts";
 import { effectiveJobs as effective } from "../effective.ts";
 import { cron, type GivenSettings, type Job } from "../handles.ts";
 import { runJob } from "../runner.ts";
+import { calendar, parseSchedule } from "../schedule.ts";
 
 let root: string;
 
@@ -74,6 +75,9 @@ test("the registry validates declared jobs and names the job and rejected field"
     [{ ...job, schedule: "*/0 * * * *" }, "schedule must be"],
     [{ ...job, schedule: "0 99 * * *" }, "schedule must be"],
     [{ ...job, schedule: "@reboot" }, "schedule must be"],
+    [{ ...job, schedule: "0 0 0 * * *" }, "schedule must be"],
+    [{ ...job, schedule: "0 0 ? * *" }, "schedule must be"],
+    [{ ...job, schedule: "*/60 * * * *" }, "schedule must be"],
     [{ ...job, schedule: "0 0 * * *\n* * * * * touch x" }, "schedule must be"],
     [{ ...job, schedule: 6 }, "cron.jobs digest: schedule: Expected string"],
     [{ ...job, script: "../outside.sh" }, "cron.jobs digest: script: Expected a string matching the RegExp"],
@@ -92,6 +96,20 @@ test("the registry validates declared jobs and names the job and rejected field"
   expect(registryProblem(cron.jobs, { ...job, name: "a".repeat(48) })).toBe("");
 
   for (const [input, message] of refused) expect(registryProblem(cron.jobs, input)).toContain(message);
+});
+
+test("a schedule's OnCalendar: the built-in and office schedules as before, macros, names and 7 for Sunday, and a field every value fills as *", () => {
+  const rendered = (schedule: string) => {
+    const fields = parseSchedule(schedule);
+
+    return fields === undefined ? undefined : calendar(fields);
+  };
+
+  expect(["30 7 * * *", "30 6 * * *", "0 6 * * *"].map(rendered)).toEqual(["*-*-* 07:30:00 UTC", "*-*-* 06:30:00 UTC", "*-*-* 06:00:00 UTC"]);
+  expect(rendered("@weekly")).toBe("Sun *-*-* 00:00:00 UTC");
+  expect(rendered("*/20 1,3 * jan-MAR 5-7")).toBe("Sun,Fri,Sat *-01,02,03-* 01,03:00,20,40:00 UTC");
+  expect(rendered(" 0 6 * * * ")).toBe("*-*-* 06:00:00 UTC");
+  expect(rendered("*/1 *,5 * * *")).toBe("*-*-* *:*:00 UTC");
 });
 
 test("effective jobs: the office's own first, then packages'; when decides by mode, and host covers a managed host", async () => {

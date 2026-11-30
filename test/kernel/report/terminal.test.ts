@@ -1,16 +1,17 @@
 import { expect, test } from "bun:test";
 
-/** Runs `body`, the source of an Effect over `reporter` (the terminal renderer for office setup), in a Bun process of its own; its output. */
+/** Runs `body`, the source of an Effect over `reporter` (the terminal renderer for office setup), in a Bun process of its own on a test clock; its output. */
 async function rendered(body: string, before = "") {
   const program = `
     import * as BunServices from "@effect/platform-bun/BunServices";
     import { Effect } from "effect";
+    import { TestClock } from "effect/testing";
     import { terminalReporter } from "./src/report/terminal.ts";
     ${before}
     await Effect.runPromise(Effect.gen(function* () {
       const reporter = yield* terminalReporter("office setup", "rerun");
       ${body}
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)));
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.provide(BunServices.layer)));
   `;
 
   const run = Bun.spawn([process.execPath, "--no-install", "-e", program], { stdout: "pipe" });
@@ -26,7 +27,7 @@ test("a burst paints one three-line log frame, and failure keeps output newer th
     const stage = yield* reporter.stage("Tools", { key: "tools" });
     yield* stage.detail("installing packages");
     for (let i = 0; i < 100; i++) yield* stage.output("package-" + i + " downloaded");
-    yield* Effect.sleep(200);
+    yield* TestClock.adjust(200);
     yield* stage.output("installer exited unexpectedly");
     yield* stage.fail("install failed");
   `);
@@ -42,12 +43,12 @@ test("rapid repo replacements share a frame sized in terminal columns", async ()
     const stage = yield* reporter.stage("Repos", { key: "repos" });
     yield* stage.expect(26);
     let repo = yield* stage.part("first", "cloning");
-    yield* Effect.sleep(300);
+    yield* TestClock.adjust(300);
     for (let i = 0; i < 25; i++) {
       yield* repo.done("ok");
       repo = yield* stage.part("界".repeat(24), "cloning");
     }
-    yield* Effect.sleep(200);
+    yield* TestClock.adjust(200);
     yield* repo.done("ok");
     yield* stage.done();
   `, `Object.defineProperty(process.stdout, "columns", { value: 40 });`);
@@ -63,7 +64,7 @@ test("the Tools indicator animates without erasing or repeating an unchanged lab
   const output = await rendered(`
     const tools = yield* reporter.stage("Tools", { key: "tools" });
     yield* tools.detail("checking the office's tools");
-    yield* Effect.sleep(1100);
+    yield* TestClock.adjust(1100);
     yield* tools.done();
   `);
   const label = "Tools: checking the office's tools";
@@ -79,7 +80,7 @@ test("a stage's lines wait until something pauses it, and a long value wraps ins
     const stage = yield* reporter.stage("Checks", { key: "checks" });
     yield* stage.note("System check: ok");
     yield* stage.warn("one tool is missing");
-    yield* Effect.sleep(200);
+    yield* TestClock.adjust(200);
     yield* stage.inherit("office check", Effect.sync(() => process.stdout.write("check output\\n")));
     yield* stage.done("passed");
     yield* reporter.finish([{ title: "Next steps", items: [{ label: "Open", value: "https://example.com/" + "a".repeat(40) }] }]);
