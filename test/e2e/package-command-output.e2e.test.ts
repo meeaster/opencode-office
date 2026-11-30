@@ -13,7 +13,8 @@ const { root, exe, write, fixture } = definitionFixture({ second: false });
 const checkout = toolPath(".");
 
 // Prints every way package code can reach descriptor 1 while it is imported and set up, counts its
-// setups, with NOISY_LATE prints again after gathering, and with NOISY_FAIL throws after gathering.
+// setups, and once a handler has run (the probe's handler emits probe-handled), with NOISY_LATE prints
+// again, and with NOISY_FAIL throws.
 const noisy = definitionText(`{
   setup: () => Effect.tryPromise({ try: async () => {
     appendFileSync(process.env.PROBE + ".setups", "setup\\n");
@@ -22,12 +23,13 @@ const noisy = definitionText(`{
     writeSync(1, "setup fd\\n");
     const helper = Bun.spawn(["/bin/sh", "-c", 'printf "%s\\\\n" "helper stdout"'], { stdout: "inherit", stderr: "inherit" });
     if (await helper.exited !== 0) throw Error("helper failed");
-    if (process.env.NOISY_LATE) setTimeout(() => {
+    // On the next turn of the event loop, once the handler has returned.
+    if (process.env.NOISY_LATE) process.once("probe-handled", () => setTimeout(() => {
       console.log("late log");
       process.stdout.write("late write\\n");
       Bun.spawn(["/bin/sh", "-c", "echo late helper"], { stdout: "inherit", stderr: "inherit" });
-    }, 50);
-    if (process.env.NOISY_FAIL) setTimeout(() => { throw Error("late failure"); }, 50);
+    }));
+    if (process.env.NOISY_FAIL) process.once("probe-handled", () => setTimeout(() => { throw Error("late failure"); }));
   }, catch: error => new PackageError({ message: error.message }) }),
 }`, 'import { appendFileSync, writeSync } from "node:fs";\nconsole.log("module log");');
 
@@ -39,6 +41,7 @@ const probe = definitionText(`{
       result: ({ args, office }) => Effect.tryPromise({ try: async () => {
         await Promise.resolve();
         console.log("handler log");
+        process.emit("probe-handled");
         if (args[0] === "fail") throw Error("result failed");
         if (args[0] === "number") return 7;
         if (args[0] === "status") process.exitCode = 23;
