@@ -27,7 +27,31 @@
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
     "verbatimModuleSyntax": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    // The Effect diagnostics `effect-tsgo tsc` reports with the type errors (pnpm run typecheck).
+    // Suggestions stay editor hints; every reported warning or error fails the typecheck.
+    "plugins": [{
+      "name": "@effect/language-service",
+      "includeSuggestionsInTsc": false,
+      "diagnosticSeverity": {
+        "floatingEffect": "error",
+        "returnEffectInGen": "error",
+        "missingReturnYieldStar": "error",
+        "missingStarInYieldEffectGen": "error",
+        "effectInVoidSuccess": "error",
+        "promiseInEffectSuccess": "error",
+        "lazyPromiseInEffectSync": "error",
+        "runEffectInsideEffect": "error",
+        "nestedEffectGenYield": "error",
+        "unsafeEffectTypeAssertion": "error",
+        "duplicatePackage": "error",
+        "outdatedApi": "error",
+        "unstableApiUsage": "off",
+        "globalErrorInEffectCatch": "off",
+        "globalErrorInEffectFailure": "off",
+        "unknownInEffectCatch": "off"
+      }
+    }]
   },
   "include": ["src", "test", "packages", "sdk", "bin/office", "bin/vendor-artifact-share.ts"],
   // Executor app sources a package ships: `office apps deploy` type-checks them against the `apps`

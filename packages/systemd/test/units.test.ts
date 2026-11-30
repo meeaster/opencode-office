@@ -46,10 +46,9 @@ function inputs(root: string, declared: Record<string, UserUnitOptions[]>, packa
   const setUp: SetUp[] = Object.entries(declared).map(([name, units]) => {
     const folder = join(root, "packages", name);
     const registered: SetUp["registered"] = { additions: [], registries: new Map() };
-    // The handle calls its context's add at once; this context records the entry then.
-    const ctx: AddContext = { add: (handle, value) => { registered.additions.push({ id: handle.id, value }); return Effect.void; } };
+    const ctx: AddContext = { add: (handle, value) => Effect.sync(() => { registered.additions.push({ id: handle.id, value }); }) };
 
-    for (const unit of units) systemd.userUnits.add(ctx, unit);
+    for (const unit of units) Effect.runSync(systemd.userUnits.add(ctx, unit));
 
     return { name, namespace: name, settings: {}, folder, root: folder, registered };
   });
