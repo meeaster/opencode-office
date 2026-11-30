@@ -34,29 +34,30 @@ export const restoreCallerEnv = Effect.sync(() => {
   else delete process.env.BUN_OPTIONS;
 });
 
+const forwarded = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
 /**
- * Sends Ctrl+C (SIGINT) and SIGTERM on to the worker `pid` until the scope closes, so a worker
- * that reports a command stops its children and ends it; this process then ends with its status.
+ * Sends Ctrl+C (SIGINT), SIGTERM and a closed terminal's SIGHUP on to the worker `pid` until the
+ * scope closes, so the worker stops what it started and ends; this process then ends with its status.
  */
 const forwardInterrupts = (pid: number) => Effect.acquireRelease(
   Effect.sync(() => {
-    const forward = (signal: "SIGINT" | "SIGTERM") => () => {
+    const forward = (signal: (typeof forwarded)[number]) => () => {
       try {
         process.kill(pid, signal);
       } catch {
         // The worker has exited: there is nothing to forward to.
       }
     };
-    const stops = { SIGINT: forward("SIGINT"), SIGTERM: forward("SIGTERM") };
 
-    process.once("SIGINT", stops.SIGINT);
-    process.once("SIGTERM", stops.SIGTERM);
+    const stops = forwarded.map(signal => [signal, forward(signal)] as const);
+
+    for (const [signal, stop] of stops) process.once(signal, stop);
 
     return stops;
   }),
   stops => Effect.sync(() => {
-    process.off("SIGINT", stops.SIGINT);
-    process.off("SIGTERM", stops.SIGTERM);
+    for (const [signal, stop] of stops) process.off(signal, stop);
   }),
 );
 

@@ -16,8 +16,9 @@ import { OfficeError } from "../../../../src/office.ts";
 import { recordRequiredBuiltins } from "../../../support/test-builtin-record.ts";
 import { definitionText } from "../../../support/test-package.ts";
 import { run, failureOf } from "../../../support/effect.ts";
+import { hangingCommand } from "../../../support/hanging.ts";
 import { ExecutorRequestError, PackageError } from "../../../../sdk/index.ts";
-import { Effect, Schema } from "effect";
+import { Effect, Fiber, Schema } from "effect";
 import type { Called } from "../../../../src/loader/sources/manifest-schema.ts";
 import { readOffice } from "../../../support/office.ts";
 
@@ -305,6 +306,38 @@ test("a function that returns something other than an Effect fails naming that, 
 
   expect(await run(packageLines("notes", "sync", () => definition.sync?.({ ...inputs, exclude: () => Effect.void })))).toEqual({ ok: false, problem: "package notes: its sync failed: it returned something other than an Effect" });
   expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers } })))).toEqual({ ok: false, problem: "package notes: its up failed: Service not found: effect/Terminal" });
+});
+
+test("a process package code starts that ignores SIGTERM is killed 2 seconds after its scope closes, or after the grace it names", async () => {
+  const own = hangingCommand(dir, { name: "own", ignoreTerm: true });
+  const plain = hangingCommand(dir, { name: "plain", ignoreTerm: true });
+  const hold = (script: string, options = "") => `Effect.scoped(Effect.flatMap(ChildProcess.make(${JSON.stringify(script)}, [], { stdin: "ignore"${options} }), child => child.exitCode))`;
+
+  pkg("notes", definitionText(`{ sync: () => ${hold(own.script, ', forceKillAfter: "100 millis"')}, session: () => ${hold(plain.script)} }`));
+  select({ notes: undefined });
+  const { manifest: definition } = await manifest();
+  const inputs = { office: { ...office, dir }, entries, settings: {} };
+
+  /** Milliseconds from interrupting `called` once its child runs until it has stopped. */
+  const stopping = (called: Called<unknown> | undefined, helper: ReturnType<typeof hangingCommand>) => run(Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(called ?? Effect.void);
+
+    yield* Effect.promise(() => helper.started);
+    const interrupted = performance.now();
+    yield* Fiber.interrupt(fiber);
+
+    return performance.now() - interrupted;
+  }));
+
+  try {
+    expect(await stopping(definition.sync?.({ ...inputs, exclude: () => Effect.void, updateExcluded: () => Effect.succeed([]) }), own)).toBeLessThan(1500);
+    expect(await own.exitedWithin(1000)).toBe(true);
+    expect(await stopping(definition.session?.(inputs), plain)).toBeGreaterThanOrEqual(2000);
+    expect(await plain.exitedWithin(1000)).toBe(true);
+  } finally {
+    await own.cleanup();
+    await plain.cleanup();
+  }
 });
 
 test("a command's result and run are Effects: a typed failure, or any failure with a message, fails the command with that message; replaceSetting gives the settings as they now read", async () => {
