@@ -24,6 +24,7 @@ import { markServerStopped, planServer, serverIncumbent, startServer } from "../
 import { claim } from "../features/machine/record.ts";
 import { globalConfD } from "../features/mise-integration/machine-files.ts";
 import { installSfw, miseInstallCommand } from "../features/tools/firewall.ts";
+import { applyMise } from "../features/tools/mise/pinned.ts";
 import { removeUnwantedServer, requireServerConsent, stopRecordedServer, writeServerUnit } from "../features/opencode/server-units.ts";
 import { machineFiles } from "../features/mise-integration/delivery.ts";
 import { appliedSpawns, packageComposeFile, serviceFiles, serviceSettings, type UpgradedServices } from "../features/compose/services.ts";
@@ -387,6 +388,10 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
     const what = [...moved.map((move) => `${move.tool} ${move.from} → ${move.to}`), ...services.upgraded.map((item) => `package ${item.name}'s ${packageComposeFile}`)];
 
     yield* say(what.length === 0 ? "nothing to upgrade" : `upgrading ${what.join(", ")}`, "office: ");
+    const mise = moved.find((move) => move.tool === "mise");
+
+    // Before anything stops: a mise that can't be installed leaves the office running as it was.
+    if (mise !== undefined) for (const line of yield* applyMise(office, mise.from, pins.mise)) yield* say(line, "office: ");
 
     if (moved.length > 0 && from !== undefined) {
       for (const path of yield* backUp(office, new Set(moved.map((move) => move.tool)), from)) yield* say(`backed up to ${path}`, "office: ");

@@ -5,21 +5,25 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 
-import { ghLink, installedTool, needsInstall, officeTool, officeToolNamed, onboardHostTools, requireOfficeTool, startingVersions } from "../host-tools.ts";
+import { ghLink, installedTool, officeTool, officeToolNamed, onboardHostTools, requireOfficeTool, startingVersions } from "../host-tools.ts";
 import { hostToolsRoot } from "../tools-root.ts";
 import { authoritativeDigest, installMise, miseAsset, unsupportedHost } from "../mise-bootstrap.ts";
 import { loadOffice, type Office } from "../../../office.ts";
 import { toolPath } from "../../../tool.ts";
 import type { Release } from "../github-releases.ts";
 import { type Candidate, selectToolRelease } from "../releases.ts";
-import { fakeGitHubReleases } from "../../../../test/support/github-releases.ts";
+import { fakeGitHubReleases, githubRelease } from "../../../../test/support/github-releases.ts";
 import { activate } from "../applied.ts";
 import { wantedFirewall } from "../firewall.ts";
 import { hostWrappers } from "../sfw.ts";
 import { atTime, failureOf, run } from "../../../../test/support/effect.ts";
 import { fakeMise as inMemory, miseFailure } from "../../../../test/support/mise.ts";
 import { Effect, Layer } from "effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { readOffice } from "../../../../test/support/office.ts";
+import { hostPlatform, writeApplied } from "../runtime-pins.ts";
+import { defaultPins, writeLock } from "../../../versions.ts";
 
 let dir: string;
 const previous = { PATH: process.env.PATH, XDG_DATA_HOME: process.env.XDG_DATA_HOME };
@@ -125,10 +129,15 @@ const commandsOf = (tool: string) => tool === "age" ? ["age", "age-keygen"] : [t
 
 /**
  * mise in memory, at `at` reporting `version`: it installs a tool's commands in a folder of its
- * own (but `fail`'s), and finds and lists what is there, as mise does.
+ * own (but `fail`'s), and finds and lists what is there, as mise does. Once host-tools holds a
+ * mise, that copy is the host's, reporting the version its file echoes.
  */
 function memoryMise({ at = join(dir, "path/mise"), version = "2026.11.7", fail = "" } = {}) {
+  const managed = () => join(hostToolsRoot(hostFolders()), "bin/mise");
+
   return inMemory({ executable: at, versions: { [at]: version } }, {
+    executable: Effect.sync(() => existsSync(managed()) ? managed() : at),
+    version: path => Effect.sync(() => path === at ? version : /^echo (\S+)$/m.exec(readFileSync(path, "utf8"))?.[1]),
     installed: (_mise, tool) => Effect.sync(() => existsSync(join(installs(), tool)) ? readdirSync(join(installs(), tool)) : []),
     installedExecutable: (_mise, tool, release, command) => Effect.sync(() => existsSync(join(installs(), tool, release, command)) ? join(installs(), tool, release, command) : undefined),
     installHost: (_program, specs) => Effect.sync(() => {
@@ -164,17 +173,70 @@ test("three days means 72 hours inclusive; prereleases, drafts, invalid dates an
 
   expect(chosen.chosen?.version).toBe("2026.11.8");
   expect(chosen.tooNew).toEqual(["2026.11.9"]);
-  expect(needsInstall({ path: "mise", version: "2026.11.9" }, "2026.11.8")).toBe(false);
 });
 
-test("setup looks up mise's releases on GitHub and installs nothing when none is three days old at the time", async () => {
-  const github = fakeGitHubReleases({ releases: { "jdx/mise": [release("2026.11.9", "2026-11-14T12:00:00Z")] } });
-  const mise = memoryMise();
-  const setup = onboardHostTools(await office(), true, undefined).pipe(Effect.provide(Layer.merge(github.layer, mise.layer)));
+/** mise `version`'s release file, the GitHub release publishing it for linux-x64, and an HTTP client serving it that records each URL asked for. */
+function miseDownload(version: string) {
+  const text = `#!/bin/sh\necho ${version}\n`;
+  const digest = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+  const urls: string[] = [];
+  const http = Layer.succeed(HttpClient.HttpClient, HttpClient.make(request => Effect.sync(() => {
+    urls.push(request.url);
 
-  expect(await failureOf(atTime(Date.parse("2026-11-16T12:00:00Z"), setup))).toMatchObject({ message: "no stable mise release at least three days old was found" });
-  expect(github.asked).toEqual(["releases jdx/mise"]);
-  expect(mise.calls).toEqual([]);
+    return HttpClientResponse.fromWeb(request, new Response(text));
+  })));
+
+  return { text, digest, urls, http, release: githubRelease(`v${version}`, "2026-11-29T00:00:00Z", { assets: { [miseAsset(version)]: digest } }) };
+}
+
+/** An office pinning mise `version`, its office.lock recording `digest` for it, its state in ./state. */
+async function pinningOffice(version: string, digest: string): Promise<Office> {
+  const root = join(dir, "office");
+
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, "office.yaml"), `name: t\nstate: ./state\nopencode: { mode: host, url: http://127.0.0.1:49374 }\ntools:\n  mise: ${version}\n`);
+  await run(writeLock(root, { ...defaultPins, mise: { version, digest } }));
+
+  return readOffice(root);
+}
+
+test.skipIf(hostPlatform() !== "linux-x64")("setup installs the mise the office's shared tools run, office.yaml's pin before anything is applied, not the newest release, checked against office.lock", async () => {
+  const pinned = miseDownload("2026.11.15");
+  const github = fakeGitHubReleases({ releases: { "jdx/mise": [miseDownload("2026.11.16").release, pinned.release] } });
+  const managed = join(hostToolsRoot(hostFolders()), "bin/mise");
+  const setup = (office: Office, mise = memoryMise({ version: "2026.11.14" })) => onboardHostTools(office, true, undefined).pipe(Effect.provide(Layer.mergeAll(github.layer, mise.layer, pinned.http)));
+
+  // A release file office.lock doesn't record installs nothing.
+  expect(await failureOf(setup(await pinningOffice("2026.11.15", `sha256:${"0".repeat(64)}`)))).toMatchObject({ message: `${miseAsset("2026.11.15")} doesn't match office.lock's SHA-256; nothing was installed` });
+  expect(existsSync(managed)).toBe(false);
+
+  const mise = memoryMise({ version: "2026.11.14" });
+
+  await run(setup(await pinningOffice("2026.11.15", pinned.digest), mise));
+
+  expect(github.asked).toEqual(["release jdx/mise v2026.11.15", "release jdx/mise v2026.11.15"]);
+  expect(pinned.urls).toEqual([pinned.release.assets[0]?.browser_download_url, pinned.release.assets[0]?.browser_download_url]);
+  expect(readFileSync(managed, "utf8")).toBe(pinned.text);
+  // The office's tools install with the mise it just installed.
+  expect(mise.asked("installHost").map(call => call.args[0])).toEqual([{ argv: [managed] }]);
+});
+
+test.skipIf(hostPlatform() !== "linux-x64")("once office up applied a mise, setup installs that one, with applied.json's digest, while office.yaml's bump waits for office up --upgrade", async () => {
+  const applied = miseDownload("2026.11.14");
+  const bump = miseDownload("2026.11.15");
+  const github = fakeGitHubReleases({ releases: { "jdx/mise": [bump.release, applied.release] } });
+  const office = await pinningOffice("2026.11.15", bump.digest);
+  const setup = (mise: ReturnType<typeof memoryMise>) => onboardHostTools(office, true, undefined).pipe(Effect.provide(Layer.mergeAll(github.layer, mise.layer, applied.http)));
+
+  await run(writeApplied(office, { ...defaultPins, mise: { version: "2026.11.14", digest: applied.digest } }));
+
+  // The host's mise reports the applied version: nothing to install, nothing asked of GitHub.
+  await run(setup(memoryMise({ version: "2026.11.14" })));
+  expect(github.asked).toEqual([]);
+
+  await run(setup(memoryMise({ version: "2026.11.13" })));
+  expect(github.asked).toEqual(["release jdx/mise v2026.11.14"]);
+  expect(readFileSync(join(hostToolsRoot(hostFolders()), "bin/mise"), "utf8")).toBe(applied.text);
 });
 
 test("the office package starts every office at exact versions of the tools the CLI runs", () => {

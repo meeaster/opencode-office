@@ -39,10 +39,11 @@ export function authoritativeDigest(digest: string | null | undefined): string |
 }
 
 /**
- * Installs `candidate`'s mise in host-tools, checked against the release's SHA-256 and its own
- * `--version` before it replaces anything (`downloadFile`): an existing mise stays unless every check passed.
+ * Installs `candidate`'s mise in host-tools, checked against `locked` (office.lock's SHA-256 of this
+ * machine's file, in hex) when given, else the release's, and its own `--version`, before it
+ * replaces anything (`downloadFile`): an existing mise stays unless every check passed.
  */
-export const installMise = Effect.fn("miseBootstrap.installMise")(function* (candidate: Candidate) {
+export const installMise = Effect.fn("miseBootstrap.installMise")(function* (candidate: Pick<Candidate, "version" | "release">, locked?: string) {
   const unsupported = unsupportedHost(process.platform, process.arch);
 
   if (unsupported !== undefined) return yield* unsupported;
@@ -52,9 +53,9 @@ export const installMise = Effect.fn("miseBootstrap.installMise")(function* (can
 
   if (asset === undefined) return yield* new OfficeError({ message: `mise ${candidate.version} publishes no ${name}; install mise manually on PATH` });
 
-  if (!asset.digest) return yield* new OfficeError({ message: `${name} has no authoritative digest; nothing was installed` });
+  if (locked === undefined && !asset.digest) return yield* new OfficeError({ message: `${name} has no authoritative digest; nothing was installed` });
 
-  const wanted = authoritativeDigest(asset.digest);
+  const wanted = locked ?? authoritativeDigest(asset.digest);
 
   if (wanted === undefined) return yield* new OfficeError({ message: `${name} has no authoritative SHA-256 digest; nothing was installed` });
 
@@ -63,7 +64,7 @@ export const installMise = Effect.fn("miseBootstrap.installMise")(function* (can
   yield* downloadFile(asset.browser_download_url, path, {
     what: name,
     mode: 0o755,
-    sha256: { expected: wanted, mismatch: () => new OfficeError({ message: `${name} failed SHA-256 verification; nothing was installed` }) },
+    sha256: { expected: wanted, mismatch: () => new OfficeError({ message: locked === undefined ? `${name} failed SHA-256 verification; nothing was installed` : `${name} doesn't match office.lock's SHA-256; nothing was installed` }) },
     check: (staged) => Effect.gen(function* () {
       if ((yield* (yield* Mise).version(staged)) !== candidate.version) return yield* new OfficeError({ message: `downloaded mise does not report ${candidate.version}; existing mise preserved` });
     }),
