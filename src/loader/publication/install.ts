@@ -1,7 +1,7 @@
 import { dirname, join, relative } from "node:path";
-import { Effect, FileSystem, Stream } from "effect";
-import { ChildProcess } from "effect/process";
+import { Effect, FileSystem } from "effect";
 import { checkoutLease, publicationLease } from "../../checkout-lease.ts";
+import { runGit } from "../../git.ts";
 import { gitMarkerAbove } from "../../exclude-plumbing.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { OfficeError } from "../../office.ts";
@@ -43,12 +43,10 @@ export const checkDestinations = Effect.fn("publication.checkDestinations")(func
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Git's paths of `paths` it tracks in `dir`'s index, with how `git ls-files` ended. */
-const trackedPaths = (dir: string, paths: string[]) => Effect.scoped(Effect.gen(function* () {
-  const child = yield* ChildProcess.make("git", ["ls-files", "-z", "--", ...paths], { cwd: dir, stdin: "ignore", detached: false });
-  const [stdout, stderr, status] = yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr)), child.exitCode], { concurrency: "unbounded" });
-
-  return { status: Number(status), stdout, problem: stderr.trim() };
-})).pipe(Effect.catchTag("PlatformError", error => Effect.succeed({ status: 1, stdout: "", problem: error.message })));
+const trackedPaths = (dir: string, paths: string[]) => runGit(["ls-files", "-z", "--", ...paths], dir).pipe(
+  Effect.map(({ status, stdout, stderr }) => ({ status, stdout, problem: stderr.trim() })),
+  Effect.catchTag("OfficeError", error => Effect.succeed({ status: 1, stdout: "", problem: error.message })),
+);
 
 const refuseTrackedCopies = Effect.fnUntraced(function* (dir: string) {
   const read = yield* trackedPaths(dir, [".office/packages", ...layout.map(([, target]) => `.office/${target}`)]);

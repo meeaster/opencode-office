@@ -5,11 +5,11 @@
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import { Config, Effect, FileSystem, Stream } from "effect";
+import { Config, Effect, FileSystem } from "effect";
 import type { PlatformError } from "effect/PlatformError";
-import { ChildProcess } from "effect/process";
 
 import manifest from "../package.json";
+import { git } from "./git.ts";
 import { sha256 } from "./lib/hash.ts";
 import { OfficeError } from "./office.ts";
 
@@ -143,17 +143,7 @@ export const toolFiles = Effect.fn("tool.toolFiles")(function* (folder: string) 
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** git's trimmed output in the checkout; a failure quotes its standard error, as execFileSync's did. */
-const checkoutGit = Effect.fnUntraced(function* (args: string[]) {
-  const [stdout, stderr, status] = yield* Effect.scoped(Effect.gen(function* () {
-    const child = yield* ChildProcess.make("git", args, { cwd: root, detached: false, stdin: "ignore" });
-
-    return yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr)), child.exitCode], { concurrency: "unbounded" });
-  }));
-
-  if (Number(status) !== 0) return yield* new OfficeError({ message: `Command failed: git ${args.join(" ")}\n${stderr}` });
-
-  return stdout.trim();
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
+const checkoutGit = (args: string[]) => git(args, root);
 
 /** The full commit of the checkout, for a run from source; "+uncommitted" when the tree has changes. */
 export const checkoutCommit = Effect.fn("tool.checkoutCommit")(function* () {
@@ -175,6 +165,9 @@ export const build = Effect.fn("tool.build")(function* () {
 
   return { version: Bun.isStandaloneExecutable ? OFFICE_VERSION : manifest.version, commit: sha.slice(0, 12), dirty } satisfies Build;
 });
+
+/** The `effect` the tool carries and gives every package definition: its manifest's exact pin. */
+export const effectVersion: string = manifest.dependencies.effect;
 
 /** `office --version`: the version and the commit it was built from. */
 export const version = Effect.fn("tool.version")(function* () {

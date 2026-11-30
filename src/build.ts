@@ -49,8 +49,10 @@ export const compile = Effect.fn("build.compile")(function* (outfile: string, ve
 
   const result = yield* Effect.promise(() => Bun.build({
     entrypoints: [join(root, "src/cli.ts")],
-    // Keeps what a process imports only when it needs it, such as definitions' effect, out of every start.
-    splitting: true,
+    // Bytecode spares every start parsing the bundle, all of effect included, which definitions
+    // share; Bun compiles it for ESM only without splitting.
+    format: "esm",
+    bytecode: true,
     compile: { outfile, ...runtime, assets: [...assets.map((path) => join(root, path)), staged] },
     define: { OFFICE_COMMIT: JSON.stringify(commit), OFFICE_VERSION: JSON.stringify(version) },
   }));

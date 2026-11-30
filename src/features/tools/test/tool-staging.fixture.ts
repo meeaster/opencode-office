@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Effect, Schema } from "effect";
 
-import { applyTools, liveReleases } from "../apply.ts";
+import { applyTools } from "../apply.ts";
 import { activeRecord, currentLink, readRecord, resolveIn } from "../../../../packages/tools/applied.ts";
 import { toolsState } from "../applied.ts";
 import type { Run } from "../selection.ts";
@@ -154,7 +154,7 @@ export async function apply(mise: ReturnType<typeof fakeMise>, upgrade = false) 
 
   expect(gathered.problems).toEqual([]);
 
-  return run(applyTools(config, gathered.packages, { mise: ["sfw", "mise"], run: mise.run, env: process.env, upgrade, releases: liveReleases }));
+  return run(applyTools(config, gathered.packages, { mise: ["sfw", "mise"], run: mise.run, env: process.env, upgrade }));
 }
 
 /** What activation owns: the applied record and the generation the current link names. */

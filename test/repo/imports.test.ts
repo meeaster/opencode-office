@@ -30,6 +30,7 @@ const allowed: readonly Allowed[] = [
   { from: "src/lifecycle-inputs.ts", to: "features/executor", needsApi: true },
   { from: "src/lifecycle-inputs.ts", to: "features/systemd", needsApi: true },
   { from: "src/lib/services.ts", to: "features/systemd", needsApi: true },
+  { from: "src/lib/services.ts", to: "features/tools" },
   { from: "src/loader/publication/application.ts", to: "features/machine", needsApi: true },
   { from: "src/loader/publication/application.ts", to: "features/mise-integration", needsApi: true },
   { from: "src/loader/publication/application.ts", to: "features/opencode", needsApi: true },

@@ -106,7 +106,7 @@ export function executorImage(pin: Pin): string {
 /** A move as `office up` and `office check` show it, naming a downgrade `office up --upgrade` refuses. */
 export const describeMove = Effect.fn("runtimePins.describeMove")(function* (office: Office, move: { tool: PinnedTool; from: string; to: string }) {
   const highest = (yield* readApplied(office))?.highest;
-  const ceiling = move.tool === "opencode" || move.tool === "executor" ? highest?.[move.tool] : undefined;
+  const ceiling = move.tool === "executor" ? highest?.executor : undefined;
   const refused = ceiling !== undefined && compareVersions(move.to, ceiling) < 0;
 
   return `${move.tool} ${move.from} → ${move.to}${refused ? ` (refused: older than the ${ceiling} this office has run)` : ""}`;

@@ -11,6 +11,7 @@ import { restoreCallerEnv } from "./loader/worker.ts";
 import { shutdownPackages } from "./loader/lifecycle/shutdown.ts";
 import { emitEvent, runFullSync } from "./loader/lifecycle/full-sync.ts";
 import { evaluateAccess } from "./loader/access.ts";
+import { untilSignal } from "./report/signals.ts";
 import { version } from "./tool.ts";
 import { cliLayer } from "./lib/services.ts";
 
@@ -64,8 +65,11 @@ const workerFlags = Effect.fnUntraced(function* (args: string[]) {
 
   if (rest[0] === "--full-sync" && rest[1] === dir) {
     const office = yield* officeAt(dir);
+    // Interrupted by a signal, so what packages' work started stops before the reader exits; the
+    // first process names the signal.
+    const { exit } = yield* Effect.scoped(untilSignal(runFullSync(office, rest[2] === "verbose", emitEvent)));
 
-    yield* runFullSync(office, rest[2] === "verbose", emitEvent);
+    yield* exit;
 
     return { done: true as const };
   }

@@ -152,9 +152,9 @@ export function readLockSection<Key extends keyof Sections>(dir: string, key: Ke
 }
 
 const runtimeHeader = [
-  "# Written by `office pin` from office.yaml's versions; don't edit. For each tool, the SHA-256 of",
-  "# the release file the image downloads (Executor: the image's digest), and for sfw, which a",
-  "# host-mode office also installs on its machine, that of each platform's release file.",
+  "# Written by `office pin` from office.yaml's versions; don't edit. For each tool, the SHA-256 GitHub",
+  "# reports for its linux-x64 release file (Executor: the digest of the image office up runs), and",
+  "# for sfw, which office up installs and verifies on the machine, that of each platform's file.",
 ];
 
 const packagesHeader = [

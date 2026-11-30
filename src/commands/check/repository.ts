@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Result } from "effect";
+import { Effect, FileSystem, Result, Schema } from "effect";
 import { join } from "node:path";
 
 import { describeIgnoredSkills, ignoredFolders, ignoredSkills } from "../../../packages/office/plugin/ignored-skills.ts";
@@ -8,7 +8,10 @@ import { changes, describeMove, readApplied, toolsFor, wantedPins } from "../../
 import { describeOutside, type Loaded, type Provided, scanOutside, sessionPlaces, shadowing, withLoaded } from "../../features/opencode/outside.ts";
 import { ghLogin, githubHosts, gitHelper, isGhHelper, loginProblem } from "../../github.ts";
 import { declaredAccess, type DeclaredAccess } from "../../loader/access.ts";
+import { resolvePackages } from "../../loader/sources/selection.ts";
 import { type Office, OfficeError, type Repository } from "../../office.ts";
+import { issueLines } from "../../parse.ts";
+import { effectVersion } from "../../tool.ts";
 import type { defaultPins } from "../../versions.ts";
 import { anyFailure, type Context, messageOf, type Report, type RootAnswer } from "./context.ts";
 
@@ -31,6 +34,40 @@ export const versionChecks = Effect.fn("check.versionChecks")(function* (office:
 
     report("warn", "pending upgrade", `${described}; office up --upgrade applies it`);
   }
+});
+
+const EffectManifest = Schema.fromJsonString(Schema.Struct({ version: Schema.String }));
+
+/**
+ * Whether the `effect` installed at the office's root, which `tsc`, the editor and the office's
+ * scripts use, is the executable's. A difference is a warning: definitions always get the
+ * executable's copy. No copy is a warning only when the office writes packages of its own.
+ */
+export const effectCheck = Effect.fn("check.effectCheck")(function* (office: Office, report: Report) {
+  const fs = yield* FileSystem.FileSystem;
+  const file = join(office.dir, "node_modules/effect/package.json");
+  const fix = `pnpm add --save-dev --save-exact effect@${effectVersion}`;
+
+  if (!(yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false)))) {
+    const { packages } = yield* resolvePackages(office, undefined, true).pipe(Effect.orElseSucceed(() => ({ packages: [] })));
+    const own = yield* Effect.filter(packages, item => item.kind === "local" ? fs.exists(join(item.dir, "office.ts")).pipe(Effect.orElseSucceed(() => false)) : Effect.succeed(false));
+
+    if (own.length > 0) report("warn", "effect", `not installed at the office's root, which tsc and the editor need for the office's own packages; ${fix} installs the executable's ${effectVersion}`);
+
+    return;
+  }
+
+  const read = yield* Effect.result(fs.readFileString(file).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(EffectManifest)),
+    Effect.catchTag("SchemaError", error => Effect.fail(issueLines(error.issue).join("; "))),
+    Effect.catchTag("PlatformError", error => Effect.fail(error.message)),
+  ));
+
+  if (Result.isFailure(read)) return report("warn", "effect", `can't read node_modules/effect/package.json (${read.failure}); ${fix} installs the executable's ${effectVersion}`);
+  const installed = read.success.version;
+
+  if (installed === effectVersion) report(true, "effect", `${installed} at the office's root, the executable's`);
+  else report("warn", "effect", `the office's root has ${installed} and the executable carries ${effectVersion}; ${fix} installs the executable's`);
 });
 
 /** The repositories packages declare, each declaration that fails a failed check. */

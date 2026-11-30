@@ -273,15 +273,15 @@ function failureText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** What bumping the runtimes' versions moved and couldn't, and the files it changed. */
+type VersionBump = { moves: Move[]; failures: string[]; changed: string[] };
+
 /**
  * Bumps the runtimes' versions office.yaml pins to the highest release of each line at least its age
  * old, rewriting office.yaml (keeping its comments and layout) and office.lock. A lookup that
  * fails (GitHub's rate limit, no network) skips that tool and is reported.
  */
-/** What bumping the runtimes' versions moved and couldn't, and the files it changed. */
-type VersionBump = { moves: Move[]; failures: string[]; changed: string[] };
-
-const upgradeVersions = Effect.fnUntraced(function* (office: Office, stage: Stage) {
+export const upgradeVersions = Effect.fnUntraced(function* (office: Office, stage: Stage) {
   const none: VersionBump = { moves: [], failures: [], changed: [] };
 
   if (!office.tools.pinsVersions) {
@@ -300,12 +300,11 @@ const upgradeVersions = Effect.fnUntraced(function* (office: Office, stage: Stag
   const next = { ...lock };
 
   const cache = join(office.state, "release-pages");
-  const now = new Date();
   const errors = new Map<PinnedTool, string>();
 
   yield* stage.detail("Checking runtime releases in office.yaml");
   yield* Effect.forEach(pinnedTools, (tool) => Effect.gen(function* () {
-    const { chosen } = yield* newestRelease(tool, ageFor(office, tool), now, cache).pipe(Effect.mapError(failureText));
+    const { chosen } = yield* newestRelease(tool, ageFor(office, tool), cache).pipe(Effect.mapError(failureText));
 
     if (chosen && compareSemver(chosen.version, next[tool].version) > 0) {
       next[tool] = yield* pinFor(tool, chosen.version, chosen.release).pipe(Effect.mapError(failureText));

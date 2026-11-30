@@ -13,7 +13,7 @@ import { commandOffice, exitStatus, inReader, OfficeFlag, VerboseFlag, withRepor
 import { anyFailure, context, messageOf, type Report } from "./context.ts";
 import { firewallChecks, officeToolChecks, shellCheck, toolsNotes } from "./host.ts";
 import { drift, packageChecks, panelChecks, withdrawnClones } from "./packages.ts";
-import { outsideSection, versionChecks } from "./repository.ts";
+import { effectCheck, outsideSection, versionChecks } from "./repository.ts";
 import { runtime } from "./runtime.ts";
 import { spawnChecks } from "./services.ts";
 
@@ -89,6 +89,7 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
   yield* panelChecks(office, report, run);
 
   yield* versionChecks(office, report);
+  yield* effectCheck(office, report);
   const root = yield* runtime(office, report, run, stage);
 
   yield* detail("outside skills and plugins");

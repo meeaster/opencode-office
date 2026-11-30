@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../support/git.ts";
+import { alive } from "../support/hanging.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 
@@ -237,8 +238,11 @@ test("check compares a checkout with the last applied origin, ref and commit", (
   expect(record()).toEqual({ origin: repo, ref: "main", commit: main });
 }, 60_000);
 
+// SIGKILL leaves Office no chance to stop Git, which keeps the lease to the end of its checkout.
+// On SIGTERM Office stops Git and the filter it started, and only then lets the lease go; the
+// interrupted checkout isn't recorded as applied, and the next sync applies the reference.
 for (const signal of ["SIGTERM", "SIGKILL"] as const) {
-  test(`a checkout's lease stays with real Git after parent-only ${signal}`, async () => {
+  test(signal === "SIGKILL" ? "a checkout's lease stays with real Git after parent-only SIGKILL" : "SIGTERM to sync stops Git on a leased checkout before the lease is let go", async () => {
     const f = fixture(`orphan-${signal.toLowerCase()}`);
     const upstream = join(f.home, "source");
     const other = join(f.home, "other-source");
@@ -310,6 +314,15 @@ exec /bin/cat
       await parent.exited;
       expect(parent.signalCode).toBe(signal);
       expect(existsSync(exited)).toBe(false);
+
+      if (signal === "SIGTERM") {
+        expect(alive(Number(read(pid).trim()))).toBe(false);
+        expect(git(["config", "office.appliedReference"], docs)).toBe("null");
+        f.cli(0, "sync", "--references");
+        expect(git(["rev-parse", "HEAD"], docs)).toBe(expected);
+
+        return;
+      }
 
       if (process.platform === "linux") {
         const proc = `/proc/${read(pid).trim()}`;
