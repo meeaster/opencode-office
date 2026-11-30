@@ -38,6 +38,7 @@ async function started(settings: { ignore_claude_synced_skills: boolean; ignore_
   const transforms: ((editor: SkillEditor) => void)[] = [];
   const registrations: (() => void)[] = [];
   const reloads: (() => void)[] = [];
+  const mcpReloads: (() => void)[] = [];
   const prompts: ((event: SessionHooks["prompt"]) => Effect.Effect<void>)[] = [];
   const puts: { key: string; value: unknown }[] = [];
   const tools: Tool.Info[] = [];
@@ -81,7 +82,10 @@ async function started(settings: { ignore_claude_synced_skills: boolean; ignore_
       compact: () => Effect.die("not called"),
     },
     tool: { transform: callback => Effect.sync(() => (callback({ add: (info: Tool.Info) => void tools.push(info) } as ToolEditor), { dispose: Effect.void })) },
-    mcp: { transform: callback => Effect.sync(() => ((mcp = callback), { dispose: Effect.void })) },
+    mcp: {
+      transform: callback => Effect.sync(() => ((mcp = callback), { dispose: Effect.void })),
+      reload: () => Effect.sync(() => mcpReloads.splice(0).forEach(resolve => resolve())),
+    },
   }));
 
   return {
@@ -89,6 +93,7 @@ async function started(settings: { ignore_claude_synced_skills: boolean; ignore_
     load,
     registered: () => next(registrations),
     reloaded: () => next(reloads),
+    mcpReloaded: () => next(mcpReloads),
     prompt: (sessionID: string) => Effect.runPromise(Effect.forEach(prompts, hook => hook({ sessionID } as SessionHooks["prompt"]), { discard: true })),
     puts,
     tools,
@@ -129,7 +134,7 @@ test("skills in the ignored folders are removed after a load, even ones a later 
   expect(plugin.load().has("mine")).toBe(false);
 });
 
-test("a session gets the office's guidance once while it is unchanged, the compact_session tool, and the office's Executor once up has written its address", async () => {
+test("a session gets the office's guidance once while it is unchanged and the compact_session tool", async () => {
   const plugin = await started({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
 
   await plugin.prompt("ses_one");
@@ -138,10 +143,44 @@ test("a session gets the office's guidance once while it is unchanged, the compa
   // No `office` on the test's PATH, so packages add no text.
   expect(plugin.puts).toEqual([{ key: "office", value: await Effect.runPromise(officeInstructions(office)) }]);
   expect(plugin.tools.map(tool => [tool.name, tool.options])).toEqual([["compact_session", { codemode: false }]]);
-  expect(plugin.servers().size).toBe(0);
+});
 
-  mkdirSync(join(office, ".opencode"), { recursive: true });
-  writeFileSync(join(office, ".opencode/office-executor.url"), "http://127.0.0.1:49375\n");
-  writeFileSync(join(office, ".opencode/office-executor.token"), "key\n");
-  expect(plugin.servers().get("office-executor")).toEqual({ type: "remote", url: "http://127.0.0.1:49375/mcp?elicitation_mode=browser", oauth: false, headers: { Authorization: "Bearer key" } });
+test("the office's Executor is served once up has written its address, with the key office executor token gives; a new key reloads the servers, and a key office can't give removes it", async () => {
+  const bin = join(dir, "bin");
+  const key = join(dir, "key");
+  const address = join(office, ".opencode/office-executor.url");
+  const path = process.env.PATH;
+
+  // A stand-in for the `office` on the server's PATH, which prints the key's bytes as they are.
+  mkdirSync(bin);
+  writeFileSync(join(bin, "office"), `#!/bin/sh\n[ "$1 $2 $3 $4" = "--office ${office} executor token" ] || exit 0\n[ -f ${key} ] && exec cat ${key}\necho "office: no Executor token" >&2\nexit 1\n`, { mode: 0o755 });
+  writeFileSync(key, "first key");
+  process.env.PATH = `${bin}:${path}`;
+
+  try {
+    const plugin = await started({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
+    const served = (bearer: string): Mcp.ServerConfig => ({ type: "remote", url: "http://127.0.0.1:49375/mcp?elicitation_mode=browser", oauth: false, headers: { Authorization: `Bearer ${bearer}` } });
+
+    expect(plugin.servers().size).toBe(0);
+
+    let reloaded = plugin.mcpReloaded();
+    writeFileSync(address, "http://127.0.0.1:49375\n");
+    await reloaded;
+    expect(plugin.servers().get("office-executor")).toEqual(served("first key"));
+
+    // Saving a key writes the address again.
+    reloaded = plugin.mcpReloaded();
+    writeFileSync(key, "second key");
+    writeFileSync(address, "http://127.0.0.1:49375\n");
+    await reloaded;
+    expect(plugin.servers().get("office-executor")).toEqual(served("second key"));
+
+    reloaded = plugin.mcpReloaded();
+    rmSync(key);
+    writeFileSync(address, "http://127.0.0.1:49375\n");
+    await reloaded;
+    expect(plugin.servers().size).toBe(0);
+  } finally {
+    process.env.PATH = path;
+  }
 });

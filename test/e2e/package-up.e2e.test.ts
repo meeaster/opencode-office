@@ -2,7 +2,7 @@
 // package or a throwing `up` stops, the gathering the finishing readers hand to `up`, and the
 // office's name and mode in a command. systemd and Docker are fakes that record their calls.
 import { expect, test } from "bun:test";
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { definitionFixture, type DefinitionFixture } from "../support/package-definition.fixture.ts";
 import { applyOfficeTools, builtinTools, definitionText, fakeRegistry, writePackage } from "../support/test-package.ts";
@@ -20,12 +20,12 @@ function rig(f: DefinitionFixture) {
 }
 
 /** An office ready for up: a server nothing answers at, its state in the office, the server password up needs, and the built-ins' shared tools applied. */
-async function hostMode(f: DefinitionFixture, entries: string) {
+async function hostMode(f: DefinitionFixture, entries: string, state = join(f.dir, "state")) {
   const initial = read(join(f.dir, "office.yaml"));
 
-  write(join(f.dir, "office.yaml"), `${initial.replace(/^opencode:\n {2}mode: host\n {2}url: \S+\n/m, "opencode: { mode: host, url: 'http://127.0.0.1:1' }\n")}${entries}state: ./state\n`);
-  write(join(f.dir, "state/secrets.env"), "OPENCODE_PASSWORD=fixture-only\n");
-  await applyOfficeTools(join(f.dir, "state"), builtinTools);
+  write(join(f.dir, "office.yaml"), `${initial.replace(/^opencode:\n {2}mode: host\n {2}url: \S+\n/m, "opencode: { mode: host, url: 'http://127.0.0.1:1' }\n")}${entries}state: ${state}\n`);
+  write(join(state, "secrets.env"), "OPENCODE_PASSWORD=fixture-only\n");
+  await applyOfficeTools(state, builtinTools);
 }
 
 const calls = (f: DefinitionFixture) => existsSync(join(f.home, "calls")) ? read(join(f.home, "calls")).split("\n").filter(Boolean) : [];
@@ -148,3 +148,48 @@ test("the readers that finish setup and refresh gather once and hand that gather
     await executor.stop(true);
   }
 }, 90_000);
+
+/** The files under `dir` whose bytes contain `text`. */
+const holding = (dir: string, text: string) => readdirSync(dir, { recursive: true, withFileTypes: true })
+  .filter(entry => entry.isFile() && readFileSync(join(entry.parentPath, entry.name)).includes(text))
+  .map(entry => join(entry.parentPath, entry.name));
+
+test("up gives sessions Executor's address but never its key, which office executor token writes exactly, for a pipe, with packages that fail to load", async () => {
+  const f = fixture("executor-key");
+  rig(f);
+  const state = join(f.home, "state");
+  const key = `fixture-key-${crypto.randomUUID()}`;
+  const trace = join(f.home, "trace.jsonl");
+
+  await hostMode(f, "", state);
+  write(join(state, "office-executor.env"), `EXECUTOR_TOKEN=${key}\nEXECUTOR_ORGANIZATION=org\n`);
+  f.cli(0, "sync", "--packages");
+
+  const office = (...args: string[]) => {
+    const result = Bun.spawnSync([exe, "--office", f.dir, ...args], { cwd: f.dir, env: { ...f.env, OFFICE_TRACE: trace } });
+
+    return { status: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+  };
+
+  const up = office("up");
+  expect(up.status, up.stderr).toBe(0);
+  expect(read(join(f.dir, ".opencode/office-executor.url"))).toMatch(/^http:\/\/localhost:\d+\n$/);
+  expect(existsSync(join(f.dir, ".opencode/office-executor.token"))).toBe(false);
+  expect(holding(f.dir, key)).toEqual([]);
+
+  // Packages that don't load don't stop it: it reads only the office's state.
+  writePackage(join(f.dir, "packages/thrower/office.ts"), definitionText('{setup: () => Effect.fail(new PackageError({message: "setup boom"}))}'));
+  write(join(f.dir, "office.yaml"), read(join(f.dir, "office.yaml")).replace(`state: ${state}\n`, `  - name: thrower\nstate: ${state}\n`));
+  const token = office("executor", "token");
+  expect(token).toEqual({ status: 0, stdout: key, stderr: "" });
+
+  const terminal = Bun.spawnSync(["/usr/bin/script", "-qec", `${exe} --office ${f.dir} executor token`, "/dev/null"], { cwd: f.dir, env: f.env });
+  expect(terminal.exitCode).toBe(1);
+  expect(terminal.stdout.toString()).toContain("for a program to read");
+  expect(terminal.stdout.toString()).not.toContain(key);
+
+  // The trace of every run above, up's output and the refusals never hold it.
+  expect(`${up.stdout}${up.stderr}${read(trace)}`).not.toContain(key);
+  rmSync(join(state, "office-executor.env"));
+  expect(office("executor", "token")).toEqual({ status: 1, stdout: "", stderr: expect.stringContaining("no Executor token") });
+}, 60_000);

@@ -42,13 +42,14 @@ afterAll(() => {
   server.stop(true);
 });
 
-test("healthy setup rerun reuses its local key, saving its organization, without owner credentials or auth mutations", async () => {
+test("healthy setup rerun reuses its local key, saving its organization and writing Executor's address for the office plugin, without owner credentials or auth mutations", async () => {
   writeFileSync(tokenFile, "EXECUTOR_TOKEN=fake-instance-token\n", { mode: 0o600 });
   requests.length = 0;
   status = 200;
   await run(bootstrapExecutor(office).pipe(Effect.provide(httpClient)));
   expect(requests).toEqual(["GET /api/context"]);
   expect(readFileSync(tokenFile, "utf8")).toBe("EXECUTOR_TOKEN=fake-instance-token\nEXECUTOR_ORGANIZATION=fake-organization\n");
+  expect(readFileSync(join(state, ".opencode/office-executor.url"), "utf8")).toBe(`http://localhost:${server.port}\n`);
 });
 
 test("an auth denial allows recovery but a service failure must not trigger replacement", async () => {

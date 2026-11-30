@@ -36,6 +36,21 @@ export const connection = Effect.fn("executor.connection")(function* (office: Of
   return found;
 });
 
+/**
+ * Executor's published address, in the office's gitignored `.opencode/office-executor.url`, where
+ * the office package's plugin finds it. The plugin asks `office executor token` for the key each time
+ * the file changes, so whatever saves a key writes it again.
+ */
+export const executorAddressFile = ".opencode/office-executor.url";
+
+export const writeExecutorAddress = Effect.fn("executor.writeAddress")(function* (office: Office) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = join(office.dir, executorAddressFile);
+
+  yield* fs.makeDirectory(join(office.dir, ".opencode"), { recursive: true });
+  yield* fs.writeFileString(path, `http://localhost:${yield* executorPort}\n`);
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
+
 /** Calls Executor's HTTP API: the parsed JSON answer, or null for an empty one; the caller decodes it. */
 export type Call = (method: string, path: string, body?: JsonValue, options?: { timeout?: number }) => Effect.Effect<JsonValue, ExecutorRequestError, HttpClient.HttpClient>;
 

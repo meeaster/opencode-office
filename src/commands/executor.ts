@@ -13,6 +13,7 @@ import { ownerRecord, saveOwner } from "../../packages/secrets/owner.ts";
 import { source } from "../../packages/secrets/store.ts";
 import { secretsTools } from "../features/tools/host-tools.ts";
 import { fromPackage } from "../office-error.ts";
+import { connection, writeExecutorAddress } from "../features/executor/executor.ts";
 import { atomicWrite } from "../lib/atomic-write.ts";
 import { executorPort } from "../lib/env.ts";
 import { currentReporter, progress, say } from "../report/index.ts";
@@ -90,9 +91,11 @@ export const keyOrganization = Effect.fn("executor.keyOrganization")(function* (
   return (yield* parsed(Context, answer.body, "Executor context", openDecodeOptions)).organization;
 });
 
-function saveKey(office: Office, token: Redacted.Redacted<string>, organization: string) {
-  return atomicWrite(executorEnvFile(office), `EXECUTOR_TOKEN=${Redacted.value(token)}\nEXECUTOR_ORGANIZATION=${organization}\n`);
-}
+/** Saves the key, then writes the address again, which tells the office plugin to read the key anew. */
+const saveKey = Effect.fnUntraced(function* (office: Office, token: Redacted.Redacted<string>, organization: string) {
+  yield* atomicWrite(executorEnvFile(office), `EXECUTOR_TOKEN=${Redacted.value(token)}\nEXECUTOR_ORGANIZATION=${organization}\n`);
+  yield* writeExecutorAddress(office);
+});
 
 /** A new owner password: 32 random bytes, base64url. */
 const newPassword = Effect.gen(function* () {
@@ -201,8 +204,29 @@ const credentialsCommand = Command.make(
   })),
 ).pipe(Command.withDescription("deliberately reveal the stored encrypted owner login, even offline"));
 
+/** The key's exact bytes, for a program reading a pipe; refused on a terminal. */
+export const token = Effect.fn("executor.token")(function* (office: Office) {
+  if (yield* Effect.sync(() => process.stdout.isTTY === true)) {
+    return yield* new OfficeError({ message: "office executor token writes the office's Executor key for a program to read, such as the office plugin; pipe it to one instead of a terminal" });
+  }
+
+  const { token } = yield* connection(office);
+
+  yield* write(Redacted.value(token));
+});
+
+// Reads only the office's state, so it runs here, not in a reader: it works with no published
+// package set, or one whose packages fail to load.
+const tokenCommand = Command.make(
+  "token",
+  {},
+  () => Effect.gen(function* () {
+    yield* token(yield* commandOffice);
+  }),
+).pipe(Command.withDescription("write the office's Executor key, exactly as stored, for a program to read from a pipe; refused on a terminal"));
+
 export const executorCommand = Command.make("executor").pipe(
   Command.withDescription("the office's Executor"),
-  Command.withSubcommands([credentialsCommand]),
+  Command.withSubcommands([credentialsCommand, tokenCommand]),
   Command.withGlobalFlags([OfficeFlag]),
 );

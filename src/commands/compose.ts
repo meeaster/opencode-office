@@ -6,7 +6,7 @@
 // `office up` runs the versions it last applied (the state folder's applied.json) and says what
 // office.yaml has moved to since; `office up --upgrade` applies those, after backing up what the
 // upgrade migrates. Neither ever runs an older Executor than the office has run.
-import { Cause, Clock, Console, Effect, Exit, FileSystem, Option, type PlatformError, Redacted, Schedule, Stream } from "effect";
+import { Cause, Clock, Console, Effect, Exit, FileSystem, Option, type PlatformError, Schedule, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
 import * as HttpClient from "effect/http/HttpClient";
 import { ChildProcess } from "effect/process";
@@ -38,7 +38,7 @@ import { prepareSecrets } from "../../packages/secrets/owner.ts";
 import { unpackedCompose } from "../tool.ts";
 import { changes, describeMove, executorImage, readApplied, wantedPins, writeApplied } from "../features/tools/runtime-pins.ts";
 import { compareVersions, defaultPins } from "../versions.ts";
-import { connection } from "../features/executor/executor.ts";
+import { connection, executorAddressFile, writeExecutorAddress } from "../features/executor/executor.ts";
 import { precheckTools, reconcileTools } from "../features/tools/host.ts";
 import { Mise, MiseFailed } from "../features/tools/mise/mise.ts";
 import type { ToolOutcome } from "../features/tools/selection.ts";
@@ -149,24 +149,19 @@ const prepareState = Effect.fnUntraced(function* (office: Office) {
   }
 });
 
-// The office package's plugin reads the office-executor MCP server's address (Executor's published
-// loopback port) and token from these files. They are gitignored.
-const executorFiles = { url: ".opencode/office-executor.url", token: ".opencode/office-executor.token" };
+/** Executor's address for the office plugin, once office setup has saved a key. */
+const offerExecutorAddress = Effect.fnUntraced(function* (office: Office) {
+  const key = yield* anyFailure(connection(office)).pipe(Effect.orElseSucceed(() => undefined));
 
-const writeExecutorFiles = Effect.fnUntraced(function* (office: Office) {
-  const fs = yield* FileSystem.FileSystem;
-  const executor = yield* anyFailure(connection(office)).pipe(Effect.orElseSucceed(() => undefined));
+  if (key === undefined) return yield* say("no Executor token yet, so sessions can't reach the office-executor MCP server; see README.md", "office: ");
 
-  if (executor === undefined) return yield* say("no Executor token yet, so sessions can't reach the office-executor MCP server; see README.md", "office: ");
-
-  yield* fs.writeFileString(join(office.dir, executorFiles.url), `${executor.url}\n`).pipe(Effect.mapError(platformFailure));
-  yield* fs.writeFileString(join(office.dir, executorFiles.token), `${Redacted.value(executor.token)}\n`, { mode: 0o600 }).pipe(Effect.mapError(platformFailure));
+  yield* writeExecutorAddress(office);
 });
 
-const removeExecutorFiles = Effect.fnUntraced(function* (office: Office) {
+const removeExecutorAddress = Effect.fnUntraced(function* (office: Office) {
   const fs = yield* FileSystem.FileSystem;
 
-  for (const file of Object.values(executorFiles)) yield* fs.remove(join(office.dir, file), { force: true }).pipe(Effect.mapError(platformFailure));
+  yield* fs.remove(join(office.dir, executorAddressFile), { force: true }).pipe(Effect.mapError(platformFailure));
 });
 
 /**
@@ -411,7 +406,7 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
   yield* progress("starting the containers");
   yield* composeStreamed(office, ["up", "-d", "--build", "--remove-orphans"], { pins });
   yield* finishSweep;
-  yield* writeExecutorFiles(office);
+  yield* offerExecutorAddress(office);
 
   // Before the tools, so their installs go through it.
   yield* progress("installing Socket Firewall");
@@ -511,7 +506,7 @@ export const down = Effect.fn("compose.down")(function* (office: Office) {
 
   yield* finishSweep;
   yield* stopped;
-  yield* removeExecutorFiles(office);
+  yield* removeExecutorAddress(office);
 });
 
 export const upCommand = Command.make(

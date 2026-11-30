@@ -129,7 +129,9 @@ test("the office plugin's bundle loads in a fresh process and gives the guidance
   cli(0, "sync", "--packages");
   expect(read(join(dir, ".opencode/plugins/office/index.js"))).not.toContain("@office/sdk");
 
-  // OpenCode supplies effect and @opencode/plugin to a plugin by name; so does this process.
+  // OpenCode supplies effect and @opencode/plugin to a plugin by name; so does this process. The
+  // guidance goes to a file: the plugin's log lines go to standard output here.
+  const out = join(root, "bundle-guidance.txt");
   const script = `
     (await import(${JSON.stringify(Bun.resolveSync("@opencode/plugin/runtime", import.meta.dir))})).ensurePluginRuntime();
     const { Effect, Exit, Scope } = await import(${JSON.stringify(Bun.resolveSync("effect", import.meta.dir))});
@@ -147,13 +149,13 @@ test("the office plugin's bundle loads in a fresh process and gives the guidance
     }).pipe(Scope.provide(scope)));
     for (const hook of hooks) await Effect.runPromise(hook({ sessionID: "fixture" }));
     await Effect.runPromise(Scope.close(scope, Exit.void));
-    process.stdout.write(text);
+    (await import("node:fs")).writeFileSync(${JSON.stringify(out)}, text);
   `;
 
   const fresh = Bun.spawnSync([process.execPath, "--no-install", "-e", script], { cwd: root, env: { ...env, PATH: `${env.PATH}:${join(process.execPath, "..")}` } });
-  const guidance = fresh.stdout.toString();
-
   expect(fresh.exitCode, fresh.stderr.toString()).toBe(0);
+  const guidance = read(out);
+
   expect(guidance).toBe(cli(0, "instructions", dir).trimEnd());
   expect(guidance).toMatch(/`references\/floci\/`: .*\(package aws-emulator\)/);
   expect(JSON.parse(readFileSync(join(dir, ".office/resolved/references.json"), "utf8")).references).toContainEqual(expect.objectContaining({ name: "floci", owner: "aws-emulator", ref: "main" }));

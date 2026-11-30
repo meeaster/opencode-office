@@ -13,15 +13,16 @@
 // imports into the one index.js delivered to OpenCode, leaving `effect` and `@opencode/plugin` to
 // OpenCode; `office sync` restores that copy. OpenCode gives a plugin no platform services, so its
 // file reads are Node's, inside named Effects.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Config, Deferred, Effect, Option, Queue, Ref, Result, Schema, Scope, Semaphore, Stream } from "effect";
-import { type Mcp, Plugin, Skill } from "@opencode/plugin/effect";
+import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { Registration } from "@opencode/plugin/effect/registration";
 import { officeRootAt, officeRootOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/sdk/applied-settings";
 import { compactSessionTool } from "./compact-session.ts";
+import { serveExecutor } from "./executor.ts";
 import { expandFolder, ignoredFolders, inFolders } from "./ignored-skills.ts";
 import { officeInstructions } from "./instructions.ts";
 import { packageText } from "./package-text.ts";
@@ -66,26 +67,6 @@ const readSkill = Effect.fn("office.readSkill")(function* (skillsDir: string, id
 
 const listSkills = Effect.fn("office.listSkills")(function* (skillsDir: string) {
   return yield* Effect.try({ try: () => readdirSync(skillsDir), catch: error => new OfficeFileError({ path: skillsDir, message: errorMessage(error) }) });
-});
-
-/**
- * The office's Executor address or key, which `office up` writes to the gitignored
- * `.opencode/office-executor.url` and `.opencode/office-executor.token`, with Executor's published
- * loopback address.
- */
-const executorValue = Effect.fn("office.executorValue")(function* (office: string, file: string) {
-  const path = join(office, ".opencode", file);
-
-  return yield* Effect.try({ try: () => existsSync(path) ? readFileSync(path, "utf8").trim() || undefined : undefined, catch: error => new OfficeFileError({ path, message: errorMessage(error) }) });
-});
-
-/** The office-executor server, or none before `office up` has written an address. */
-const executorServer = Effect.fn("office.executorServer")(function* (office: string) {
-  const url = yield* executorValue(office, "office-executor.url");
-  const token = (yield* executorValue(office, "office-executor.token")) ?? "";
-
-  // Browser elicitation turns approvals into links for the user.
-  return url === undefined ? Option.none<Mcp.ServerConfig>() : Option.some<Mcp.ServerConfig>({ type: "remote", url: `${url}/mcp?elicitation_mode=browser`, oauth: false, headers: { Authorization: `Bearer ${token}` } });
 });
 
 export default Plugin.define({
@@ -239,19 +220,7 @@ export default Plugin.define({
       if (text !== "") yield* ctx.session.instructions.entry.put({ sessionID, key: "packages", value: text });
     }).pipe(Effect.catch(error => Effect.logError(`office plugin: cannot attach the packages' text: ${errorMessage(error)}`))));
 
-    // Read on each load of the MCP servers. Without an address there is nothing to connect to
-    // yet; `office check` says what is missing.
-    const lastServer = yield* Ref.make(Option.none<Mcp.ServerConfig>());
-
-    yield* ctx.mcp.transform((editor) => {
-      const server = run(executorServer(office).pipe(
-        Effect.flatMap(server => Ref.set(lastServer, server)),
-        Effect.catch(() => Effect.logError("office plugin: cannot read the Executor connection files")),
-        Effect.andThen(Ref.get(lastServer)),
-      ));
-
-      if (Option.isSome(server)) editor.set("office-executor", server.value);
-    });
+    yield* serveExecutor(ctx.mcp, office);
 
     yield* Deferred.succeed(registered, undefined);
   }),
