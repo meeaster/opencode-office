@@ -157,6 +157,7 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
  * cut; the stage already shows the rest of the output.
  */
 export class CommandFailed extends OfficeError {
+  // @effect-diagnostics-next-line overriddenSchemaConstructor:off -- raised in this process, never decoded
   constructor(readonly command: string[], readonly result: Streamed) {
     const line = command.join(" ");
     const said = displayLines(result.stderr).at(-1) ?? "";

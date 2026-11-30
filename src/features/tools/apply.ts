@@ -20,7 +20,7 @@
 //   identity activation recorded; office neither replaces it nor lets another copy stand in.
 // - Every change is staged and checked first; when any staging fails, nothing is activated. Then
 //   every change is activated at once, in one switch of the applied generation.
-import { Effect, type FileSystem, Option, Result, Schema } from "effect";
+import { Clock, Effect, type FileSystem, Option, Result, Schema } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 
 import type { Provision } from "../../../packages/tools/handles.ts";
@@ -38,11 +38,8 @@ import { officeRegistry, type RegistryRead } from "./registry.ts";
 import { effectiveAge, packageAges } from "./selection.ts";
 import { providedDestination, type Staged, stageManaged, stageProvided, type StagingInputs } from "./staging.ts";
 
-/** What checking the shared tools needs: whether the run upgrades, the providers' release lists, mise's registry and the time now. */
-export type CheckInputs = { upgrade: boolean; releases: ReleaseReader; registry?: RegistryRead; now?: number };
-
-/** A provider's release list as office checks it: publication time is checked for the version installed. */
-export type ReleaseReader = (provision: Provision) => Effect.Effect<readonly ListedRelease[], OfficeError>;
+/** What checking the shared tools needs: whether the run upgrades, and mise's registry. */
+export type CheckInputs = { upgrade: boolean; registry?: RegistryRead };
 
 /** What applying needs: staging's inputs and checking's. */
 export type ApplyInputs = StagingInputs & CheckInputs;
@@ -55,8 +52,8 @@ const ReleaseList = Schema.Array(Schema.Struct({ version: Schema.String, publish
 /** A release as a provider's list gives it, before its publication time is checked. */
 type ListedRelease = (typeof ReleaseList.Type)[number];
 
-/** The release list `provision`'s provider gives, checked; fails with what went wrong, its provider's own failure included. */
-export const liveReleases = Effect.fn("apply.liveReleases")(function* (provision: Provision) {
+/** The release list `provision`'s provider gives, checked; fails with what went wrong, its provider's own failure included. Publication time is checked for the version installed. */
+const providerReleases = Effect.fn("apply.providerReleases")(function* (provision: Provision) {
   const { releases } = provision;
   const listed = yield* Effect.tryPromise({ try: async () => releases(), catch: error => new OfficeError({ message: error instanceof Error ? error.message : String(error) }) });
   const read = decode(ReleaseList, listed, openDecodeOptions);
@@ -180,12 +177,12 @@ const planTools = Effect.fnUntraced(function* (office: Office, packages: readonl
         tool: provision.name, version, names: namesOf(demand, [provision.name]), bin: provision.bin,
         stage: staging => stageProvided(office, release(), staging),
         check: Effect.gen(function* () {
-          const listed = yield* Effect.result(inputs.releases(provision));
+          const listed = yield* Effect.result(providerReleases(provision));
 
           if (Result.isFailure(listed)) return listed.failure.message;
           releases = listed.success;
 
-          return releaseRefusal(provision.name, version, releases, age, inputs.now ?? Date.now()) ?? (yield* providedDestination(office, release()));
+          return releaseRefusal(provision.name, version, releases, age, yield* Clock.currentTimeMillis) ?? (yield* providedDestination(office, release()));
         }),
       });
     }

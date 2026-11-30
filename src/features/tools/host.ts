@@ -26,7 +26,7 @@ import { claim } from "../machine/record.ts";
 import { fileState } from "../machine/owned-files.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { lockFile } from "../../versions.ts";
-import { type Application, applyTools, checkTools, liveReleases, stagingNeeded } from "./apply.ts";
+import { type Application, applyTools, checkTools, stagingNeeded } from "./apply.ts";
 import { runCommand } from "./process.ts";
 import { type AttestedMise, miseRegistry, officeMise } from "./registry.ts";
 import { planTools, type Run, type SelectionInputs, selectTools, type ToolSelection, unmetTools } from "./selection.ts";
@@ -132,7 +132,7 @@ export const planUnmet = Effect.fn("host.planUnmet")(function* (office: Office, 
 
 /** Up's checks before any service starts: what applying would refuse from this machine's files alone (checkTools). */
 export const precheckTools = Effect.fn("host.precheckTools")(function* (office: Office, gathered: Pick<Gathered, "packages">, { upgrade }: { upgrade: boolean }) {
-  return yield* checkTools(office, gathered.packages, { upgrade, releases: liveReleases });
+  return yield* checkTools(office, gathered.packages, { upgrade });
 });
 
 /** Up's part: records what is still missing, then installs, and with `upgrade` switches, the shared tools. */
@@ -140,7 +140,7 @@ export const reconcileTools = Effect.fn("host.reconcileTools")(function* (office
   const firewalled = yield* firewalledMise(office, env);
 
   if (!firewalled.ok) {
-    const idle = (yield* unmetTools(office, gathered.packages)).length === 0 && !(yield* stagingNeeded(office, gathered.packages, { upgrade, releases: liveReleases }));
+    const idle = (yield* unmetTools(office, gathered.packages)).length === 0 && !(yield* stagingNeeded(office, gathered.packages, { upgrade }));
 
     return (idle ? { ok: true, lines: [] } : { ok: false, lines: [`FAILED ${firewalled.reason}; no shared tool was selected, installed or switched`] }) satisfies Application;
   }
@@ -148,7 +148,7 @@ export const reconcileTools = Effect.fn("host.reconcileTools")(function* (office
   const { tools } = firewalled;
   const calls = counted(run);
   const recorded = yield* selectTools(office, gathered.packages, { ...tools.inputs, run: calls.run, env, unmet: true });
-  const applied: Application = recorded.ok ? yield* applyTools(office, gathered.packages, { ...tools.inputs, run: calls.run, env, upgrade, releases: liveReleases }) : recorded;
+  const applied: Application = recorded.ok ? yield* applyTools(office, gathered.packages, { ...tools.inputs, run: calls.run, env, upgrade }) : recorded;
   const lines = recorded.ok ? [...recorded.lines, ...applied.lines] : recorded.lines;
 
   return { ok: applied.ok, lines: calls.used() ? [attestation(tools), ...lines] : lines } satisfies Application;

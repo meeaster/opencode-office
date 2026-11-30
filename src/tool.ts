@@ -166,6 +166,9 @@ export const build = Effect.fn("tool.build")(function* () {
   return { version: Bun.isStandaloneExecutable ? OFFICE_VERSION : manifest.version, commit: sha.slice(0, 12), dirty } satisfies Build;
 });
 
+/** The `effect` the tool carries and gives every package definition: its manifest's exact pin. */
+export const effectVersion: string = manifest.dependencies.effect;
+
 /** `office --version`: the version and the commit it was built from. */
 export const version = Effect.fn("tool.version")(function* () {
   const { version: built, commit, dirty } = yield* build();
