@@ -70,9 +70,10 @@ test("tools takes a version or a mapping per runtime, and refuses unknown keys a
 });
 
 test("unknown keys in office.yaml are refused", () => {
-  expect(errors("versions:\n  opencode: 2.3.2\n")).toEqual(["versions: must be a mapping of name, state, opencode, executor, git, secrets, minimum_release_age, tools, references, plugins and packages"]);
+  expect(errors("versions:\n  opencode: 2.3.2\n")).toEqual(["versions: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, references, plugins and packages"]);
   // Cron's configuration is the cron package's settings: the keys before it are unknown like any other.
-  expect(errors("cron:\n  heartbeat: { schedule: '@hourly', script: heartbeat.sh }\n")).toEqual(["cron: must be a mapping of name, state, opencode, executor, git, secrets, minimum_release_age, tools, references, plugins and packages"]);
+  expect(errors("cron:\n  heartbeat: { schedule: '@hourly', script: heartbeat.sh }\n")).toEqual(["cron: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, references, plugins and packages"]);
+  expect(errors("executor:\n  notifications: assistant\n")).toEqual(["executor: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, references, plugins and packages"]);
 
   expect(errors("packages:\n  - name: office\n    cron: { upgrade-tools: { enabled: false } }\n")).toEqual(["packages[0].cron: must be a mapping of the fields this schema knows"]);
 });

@@ -347,12 +347,6 @@ export const OfficeConfig = mappingOf(
     name: Name,
     state: Schema.optionalKey(Text),
     opencode: Opencode,
-    executor: Schema.optionalKey(
-      mappingOf({
-        // The app whose `notifications.send` gets the office's own job notifications, by slug.
-        notifications: Schema.optionalKey(Name),
-      }),
-    ),
     git: Schema.optionalKey(Git),
     secrets: Schema.optionalKey(Schema.Struct({ executor_owner: Schema.optionalKey(Text), server: Schema.optionalKey(Text) })),
     // How old a release must be before anything takes it: package managers, mise and its tools, and
@@ -363,7 +357,7 @@ export const OfficeConfig = mappingOf(
     plugins: namedList(Plugin),
     packages: PackageEntries,
   },
-  "must be a mapping of name, state, opencode, executor, git, secrets, minimum_release_age, tools, references, plugins and packages",
+  "must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, references, plugins and packages",
 ).check(
   Schema.makeFilter(({ secrets, opencode }) => secrets?.server === undefined || opencode.managed || { path: ["secrets", "server"], issue: "requires opencode.managed: true" }),
 );

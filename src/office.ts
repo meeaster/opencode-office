@@ -30,8 +30,6 @@ export type Office = {
   name: string;
   state: string;
   opencode: OpencodeServer;
-  /** The Executor app, by slug, whose `notifications.send` gets the office's own job notifications (`executor.notifications`). */
-  notificationsApp?: string;
   /** The commit identity and HTTPS credentials office.yaml sets; undefined leaves git's own config. */
   git: OfficeConfig["git"];
   secrets?: OfficeConfig["secrets"];
@@ -128,7 +126,6 @@ function officeFrom(dir: string, config: OfficeConfig, home: string): Office {
     name: config.name,
     state: config.state === undefined ? join(home, ".local/share/office", config.name) : resolve(dir, expandHome(config.state, home)),
     opencode: opencodeServer(config.opencode, dir),
-    notificationsApp: config.executor?.notifications,
     git: config.git,
     secrets: config.secrets,
     tools,

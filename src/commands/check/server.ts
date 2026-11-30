@@ -7,7 +7,7 @@ import { cloneFolder, entry as entryAt } from "../../features/opencode/ownership
 import { executorEnvFile, type Office, OfficeError } from "../../office.ts";
 import { issueLines, openDecodeOptions } from "../../parse.ts";
 import type { Stage } from "../../report/index.ts";
-import { anyFailure, type Context, LoadedPlugin, LoadedSkill, type Report, type RootAnswer } from "./context.ts";
+import { anyFailure, type Context, LoadedPlugin, messageOf, LoadedSkill, type Report, type RootAnswer } from "./context.ts";
 
 // OpenCode's list responses, with only the fields the check reads.
 const Listing = <S extends Schema.Top>(item: S) => Schema.Struct({ data: Schema.Array(item) });
@@ -85,7 +85,7 @@ export const rootSession = Effect.fn("check.rootSession")(function* (office: Off
       "root: office-executor MCP",
       hasToken ? `${status}${executor?.status.error === undefined ? "" : ` ${executor.status.error}`}` : `no token yet: office setup saves one in ${executorEnvFile(office)}`,
     );
-  }).pipe(anyFailure, Effect.catch(error => Effect.sync(() => report(false, "root: OpenCode", error instanceof OfficeError ? `Error: ${error.message}` : String(error)))));
+  }).pipe(anyFailure, Effect.catch(error => Effect.sync(() => report(false, "root: OpenCode", messageOf(error)))));
 
   return root;
 });
