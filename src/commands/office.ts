@@ -7,7 +7,7 @@ import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effec
 import type { Reader } from "../direct-commands.ts";
 import { presenter, usageErrorText } from "../help.ts";
 import { version } from "../tool.ts";
-import { agentCliUpdateCommand } from "./agent-cli-update.ts";
+import { opencodeUpgradeCommand } from "./opencode-upgrade.ts";
 import { bumpCommand } from "./bump.ts";
 import { checkCommand } from "./check/run.ts";
 import { downCommand, upCommand } from "./compose.ts";
@@ -57,7 +57,7 @@ export const office = Command.make("office").pipe(
     upgradeToolsCommand,
     updateCommand,
     envCommand,
-    agentCliUpdateCommand,
+    opencodeUpgradeCommand,
   ]),
 );
 

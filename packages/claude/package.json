@@ -1,0 +1,14 @@
+{
+  "name": "@office/claude",
+  "description": "Claude Code's native launcher, ~/.local/bin/claude, installed by Anthropic's own installer and updated daily by `claude update` on a managed host.",
+  "private": true,
+  "exports": {},
+  "office": {
+    "definition": "./office.ts",
+    "dependencies": [
+      "@office/cron",
+      "@office/mise-integration",
+      "@office/tools"
+    ]
+  }
+}

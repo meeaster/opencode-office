@@ -51,8 +51,8 @@ export const matchesServerUnit = Effect.fn("opencode.matchesServerUnit")(functio
   return (file.sha256 === sha256(plan.text) ? "current" : "pending") satisfies ServerUnitMatch;
 });
 
-/** The recorded launch paths, unchanged on disk. The updater does not plan or rewrite the unit. */
-export const recordedAgentUpdate = Effect.fn("opencode.recordedAgentUpdate")(function* (office: Office) {
+/** The recorded launch paths, unchanged on disk. The upgrade does not plan or rewrite the unit. */
+export const recordedUpgradeLaunch = Effect.fn("opencode.recordedUpgradeLaunch")(function* (office: Office) {
   const { files } = yield* requireServerConsent(office);
   const folders = yield* machineFolders;
   const unitPath = serverUnitPath(folders, office);
@@ -66,7 +66,7 @@ export const recordedAgentUpdate = Effect.fn("opencode.recordedAgentUpdate")(fun
 
   if (env === undefined || (yield* fileState(env)) !== "present") return yield* new OfficeError({ message: "the host environment needs to match the machine record; run office sync first" });
 
-  // Clause applies to OpenCode only; an unreadable firewall must not prevent Claude's update.
+  // An unreadable firewall counts as unavailable, which the upgrade names as its reason to refuse.
   const screened = office.socketFirewall && sfw !== undefined && (yield* fileState(sfw).pipe(Effect.orElseSucceed(() => undefined))) === "present" ? sfw.path : undefined;
 
   return { program: server.program, env: env.path, sfw: screened };

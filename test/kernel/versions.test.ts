@@ -151,6 +151,10 @@ test("a top-level key office.lock doesn't know fails every read naming it, and n
   expect(await failureOf(versions.editLock(dir, () => { edited = true; }, { replacing: "packages" }))).toMatchObject(unknown);
   expect(edited).toBe(false);
   expect(readFileSync(lock, "utf8")).toBe(text);
+
+  // An earlier release's Claude Code and Codex pins are such keys: tools pins neither any more.
+  writeFileSync(lock, text.replace("\nextra:\n  kept: true\n", `claude:\n  version: 2.1.322\n  digest: sha256:${"a".repeat(64)}\ncodex:\n  version: 0.170.0\n  digest: sha256:${"b".repeat(64)}\n`));
+  expect(await failureOf(versions.readLock(dir))).toMatchObject(refused("office.lock has a top-level key office doesn't know: claude, codex"));
 });
 
 test("a package named like an Object property round-trips through office.lock", async () => {

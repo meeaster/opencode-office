@@ -8,8 +8,8 @@ name: __OFFICE__
 
 # The OpenCode server on this machine that the office's sessions run on, at url. The office attaches
 # to it unless `managed: true` opts in to its systemd user service (Linux, with consent from office
-# setup). The required office package schedules native Claude Code and OpenCode updates only for a
-# managed server. Executor and the office's other services run in containers, which reach the server
+# setup). The required office package schedules the native OpenCode upgrade only for a managed
+# server. Executor and the office's other services run in containers, which reach the server
 # through host.docker.internal.
 opencode:
   mode: host
@@ -38,8 +38,8 @@ opencode:
 minimum_release_age: 3d
 
 # The runtimes' versions: Executor's, which office up runs; mise's, which installs the packages'
-# shared tools; and sfw's, which office up installs on the machine. opencode, claude and codex are
-# recorded with their checksums too, but office installs none of them. office.lock (its runtime pins
+# shared tools; and sfw's, which office up installs on the machine. opencode is recorded with its
+# checksum too, but office doesn't install it. office.lock (its runtime pins
 # written by `office pin`; don't edit it) holds their checksums: run `office pin` after changing a
 # version by hand. The daily upgrade-tools job bumps them; `office up --upgrade` applies a bump,
 # `office up` never does. Give a runtime its own age with the mapping form, as executor has: it
@@ -51,8 +51,6 @@ minimum_release_age: 3d
 # { version: ..., enabled: false }; the release age still applies.
 tools:
   opencode: __OPENCODE_VERSION__
-  claude: __CLAUDE_VERSION__
-  codex: __CODEX_VERSION__
   executor: { version: __EXECUTOR_VERSION__, minimum_release_age: 7d }
   mise: __MISE_VERSION__
   sfw: __SFW_VERSION__
@@ -72,7 +70,7 @@ plugins: []
 # and gives it the package's skills, tools and MCP servers, and each file it declares as a seed is
 # laid down once in the office (a file you delete stays deleted). A package is one of three kinds:
 # - official, listed by name alone: shipped inside the office executable (executor, knowledge,
-#   browser, artifact-share, design, aws-emulator, repos, skills), installed in
+#   browser, artifact-share, design, aws-emulator, repos, skills, claude, codex), installed in
 #   .office/packages/<name>/ and updated along with office. The core packages (office, opencode,
 #   references, seeds, cron and the rest) are always installed: a core package need not be listed;
 #   list it once to configure it, as cron below.
@@ -98,6 +96,10 @@ packages:
   # Browser automation: agent-browser (headless Chromium, a shared tool) and Browse (the user's own
   # Chrome, installed once, self-updating), each an MCP server.
   - name: browser
+# Claude Code and Codex: each installs the vendor's native launcher in ~/.local/bin with the
+# vendor's own installer, and on a managed host runs the vendor's updater daily.
+#  - name: claude
+#  - name: codex
 #  - name: artifact-share
 #    settings:
 #      url: https://<owner>.github.io/<repository>

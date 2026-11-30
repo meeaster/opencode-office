@@ -1,0 +1,15 @@
+#!/bin/sh
+# The claude package's daily job: Claude Code's own updater, `claude update`, on the native launcher
+# only. It runs with the variables below and none of the caller's others, so no provider key or
+# proxy setting reaches it, even from a terminal's `office cron run`.
+set -eu
+launcher=$(/bin/sh "$(dirname "$0")/launcher.sh")
+set -- CI=1 DISABLE_AUTOUPDATER=1 "PATH=${launcher%/*}:$PATH"
+
+for name in HOME LANG LC_ALL USER LOGNAME TMPDIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_RUNTIME_DIR; do
+  if value=$(printenv "$name"); then set -- "$@" "$name=$value"; fi
+done
+
+echo "running $launcher update"
+cd /
+exec env -i "$@" "$launcher" update </dev/null

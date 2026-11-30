@@ -32,8 +32,6 @@ export const init = Effect.fn("init.init")(function* (target: string, name: stri
   yield* copyTemplate("template/office", dir, {
     OFFICE: officeName,
     OPENCODE_VERSION: defaultPins.opencode.version,
-    CLAUDE_VERSION: defaultPins.claude.version,
-    CODEX_VERSION: defaultPins.codex.version,
     EXECUTOR_VERSION: defaultPins.executor.version,
     MISE_VERSION: defaultPins.mise.version,
     SFW_VERSION: defaultPins.sfw.version,

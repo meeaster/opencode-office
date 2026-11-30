@@ -1,4 +1,4 @@
-// Looks up the releases of the five tools office.yaml pins, on GitHub and (for Executor's image)
+// Looks up the releases of the four tools office.yaml pins, on GitHub and (for Executor's image)
 // its registry, without a login. Each tool's releases are filtered by tag to the line the office
 // runs, aged against the office's minimum release age, and the highest version wins.
 import { join } from "node:path";
@@ -28,9 +28,7 @@ type Source = {
 };
 
 const sources: Record<PinnedTool, Source> = {
-  codex: { repo: "openai/codex", tag: /^rust-v(\d+\.\d+\.\d+)$/, prereleases: false, asset: () => "codex-package-x86_64-unknown-linux-musl.tar.gz", platforms: undefined },
   opencode: { repo: "anomalyco/opencode", tag: /^v(\d+\.\d+\.\d+)$/, prereleases: false, asset: () => "opencode-linux-x64.tar.gz", platforms: undefined },
-  claude: { repo: "anthropics/claude-code", tag: /^v(\d+\.\d+\.\d+)$/, prereleases: false, asset: () => "claude-linux-x64.tar.gz", platforms: undefined },
   mise: { repo: "jdx/mise", tag: /^v(\d+\.\d+\.\d+)$/, prereleases: false, asset: (version) => `mise-v${version}-linux-x64`, platforms: undefined },
   executor: { repo: "UsefulSoftwareCo/executor", tag: /^executor@(2\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)$/, prereleases: true, asset: undefined, platforms: undefined },
   // Socket Firewall publishes no checksum file; GitHub's digest of each release file is what the lock holds.
@@ -109,15 +107,11 @@ function githubAnswer<S extends Schema.ConstraintDecoder<unknown>>({ status, bod
   });
 }
 
-/**
- * A repository's newest releases, in batches of a hundred. Codex has enough assets per
- * release that GitHub times out serving a hundred at once, so fetch each batch in smaller pages.
- */
+/** A repository's newest releases, `pages` pages of a hundred. */
 export const releases = Effect.fn("releases.releases")(function* (repo: string, pages = 1, cacheDir?: string) {
-  const perPage = repo === sources.codex.repo ? 10 : 100;
   const api = yield* githubApi.pipe(Effect.orDie);
 
-  return yield* releasePages(`${api}/repos/${repo}/releases?per_page=${perPage}`, pages * (100 / perPage), repo, cacheDir);
+  return yield* releasePages(`${api}/repos/${repo}/releases?per_page=100`, pages, repo, cacheDir);
 });
 
 const Page = Schema.mutable(Schema.Array(Release));

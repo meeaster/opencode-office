@@ -56,17 +56,19 @@ function tools(rest: string) {
 }
 
 test("tools takes a version or a mapping per runtime, and refuses unknown keys and enabled outside sfw", () => {
-  expect(errors("minimum_release_age: 3d\ntools:\n  opencode: { version: 2.3.2, minimum_release_age: 0d }\n  claude: 2.1.327\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n  sfw: { version: 1.16.0, enabled: false }\n")).toEqual([]);
-  expect(errors("tools:\n  node: 26.0.0\n")).toEqual(["tools: has an unknown key node: tools maps opencode, claude, codex, executor, mise and sfw"]);
+  expect(errors("minimum_release_age: 3d\ntools:\n  opencode: { version: 2.3.2, minimum_release_age: 0d }\n  mise: 2026.11.9\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n  sfw: { version: 1.16.0, enabled: false }\n")).toEqual([]);
+  expect(errors("tools:\n  node: 26.0.0\n")).toEqual(["tools: has an unknown key node: tools maps opencode, executor, mise and sfw"]);
+  // Claude Code and Codex are packages now, which install and update them; tools pins neither.
+  expect(errors("tools:\n  claude: 2.1.327\n  codex: { version: 0.170.0 }\n")).toEqual(["tools: has an unknown key claude: tools maps opencode, executor, mise and sfw", "tools: has an unknown key codex: tools maps opencode, executor, mise and sfw"]);
   expect(errors("tools:\n  opencode: { version: 2.3.2, age: 1d }\n")).toEqual(["tools.opencode: has an unknown key age: an entry maps version and minimum_release_age"]);
   expect(errors("tools:\n  executor: { version: 2.0.0-beta.49, enabled: false }\n")).toEqual(["tools.executor: has enabled, which only sfw (Socket Firewall) has"]);
   expect(errors("tools:\n  sfw: { version: 1.16.0, pinned: true }\n")).toEqual(["tools.sfw: has an unknown key pinned: an entry maps version, minimum_release_age and enabled"]);
   expect(errors("minimum_release_age: 3 days\n")).toEqual(["minimum_release_age: must be an age such as 36h, 1d or 2w"]);
   // The office's age is top-level; under tools it is an unknown key like any other.
-  expect(errors("tools:\n  minimum_release_age: 3d\n")).toEqual(["tools: has an unknown key minimum_release_age: tools maps opencode, claude, codex, executor, mise and sfw"]);
+  expect(errors("tools:\n  minimum_release_age: 3d\n")).toEqual(["tools: has an unknown key minimum_release_age: tools maps opencode, executor, mise and sfw"]);
   expect(errors("packages:\n  - name: demo\n    minimum_release_age: 0d\n  - name: other\n    minimum_release_age: soon\n")).toEqual(["packages[1].minimum_release_age: must be an age such as 36h, 1d or 2w"]);
   expect(errors("tools:\n  mise: 2026.11\n")).toEqual(["tools.mise: must be a version such as 2.3.0, or a mapping of version and minimum_release_age"]);
-  expect(errors("tools:\n  claude: { version: latest }\n")).toEqual(["tools.claude.version: must be a version such as 2.3.0"]);
+  expect(errors("tools:\n  opencode: { version: latest }\n")).toEqual(["tools.opencode.version: must be a version such as 2.3.0"]);
 });
 
 test("unknown keys in office.yaml are refused", () => {
@@ -104,11 +106,11 @@ test("tools defaults to a three-day age for everything, and a runtime without it
 
   expect(tools("")).toEqual({ minimumReleaseAge: "3d", runtimes: defaults, pinsVersions: false, socketFirewall: true } satisfies ResolvedTools);
 
-  const resolved = tools("minimum_release_age: 1d\ntools:\n  opencode: { version: 2.3.2, minimum_release_age: 0d }\n  claude: 2.1.327\n  sfw:\n    enabled: false\n");
+  const resolved = tools("minimum_release_age: 1d\ntools:\n  opencode: { version: 2.3.2, minimum_release_age: 0d }\n  mise: 2026.11.9\n  sfw:\n    enabled: false\n");
 
   expect(resolved.minimumReleaseAge).toBe("1d");
   expect(resolved.runtimes.opencode).toEqual({ version: "2.3.2", minimumReleaseAge: "0d" });
-  expect(resolved.runtimes.claude).toEqual({ version: "2.1.327", minimumReleaseAge: "1d" });
+  expect(resolved.runtimes.mise).toEqual({ version: "2026.11.9", minimumReleaseAge: "1d" });
   expect(resolved.runtimes.sfw).toEqual({ version: undefined, minimumReleaseAge: "1d" });
   expect(resolved.pinsVersions).toBe(true);
   expect(resolved.socketFirewall).toBe(false);

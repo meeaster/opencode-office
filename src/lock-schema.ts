@@ -24,7 +24,7 @@ const LockEntry = Schema.Struct({
 });
 
 // Mutable keys: `office pin` builds a lock tool by tool.
-export const Lock = Schema.Struct(Struct.map({ opencode: LockEntry, claude: LockEntry, codex: LockEntry, executor: LockEntry, mise: LockEntry, sfw: LockEntry }, Schema.mutableKey));
+export const Lock = Schema.Struct(Struct.map({ opencode: LockEntry, executor: LockEntry, mise: LockEntry, sfw: LockEntry }, Schema.mutableKey));
 
 export type Lock = typeof Lock.Type;
 

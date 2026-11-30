@@ -156,7 +156,7 @@ const Opencode = Schema.Struct({
  * The tools whose versions an office pins in office.yaml. sfw is Socket Firewall, which every
  * package download goes through (src/features/tools/sfw.ts).
  */
-export const pinnedTools = ["opencode", "claude", "codex", "executor", "mise", "sfw"] as const;
+export const pinnedTools = ["opencode", "executor", "mise", "sfw"] as const;
 
 export type PinnedTool = (typeof pinnedTools)[number];
 
@@ -187,19 +187,17 @@ function runtimeEntry(tool: PinnedTool) {
   return Schema.Union([entry, pinned]).annotate({ message });
 }
 
-const toolsMessage = "must be a mapping of opencode, claude, codex, executor, mise and sfw";
+const toolsMessage = "must be a mapping of opencode, executor, mise and sfw";
 
 /**
  * The runtimes an office runs: each a version or a mapping with its own release age, which
  * otherwise is the office's `minimum_release_age` (default 3d).
  */
 const Tools = Schema.NullOr(
-  mappingKeys(toolsMessage, pinnedTools, (key) => `has an unknown key ${key}: tools maps opencode, claude, codex, executor, mise and sfw`).pipe(
+  mappingKeys(toolsMessage, pinnedTools, (key) => `has an unknown key ${key}: tools maps opencode, executor, mise and sfw`).pipe(
     Schema.decodeTo(
       Schema.Struct({
         opencode: Schema.optionalKey(runtimeEntry("opencode")),
-        claude: Schema.optionalKey(runtimeEntry("claude")),
-        codex: Schema.optionalKey(runtimeEntry("codex")),
         executor: Schema.optionalKey(runtimeEntry("executor")),
         mise: Schema.optionalKey(runtimeEntry("mise")),
         sfw: Schema.optionalKey(runtimeEntry("sfw")),

@@ -15,7 +15,7 @@ import { officeInfo } from "../../../src/lifecycle-inputs.ts";
 import { type Office } from "../../../src/office.ts";
 import { shellQuote } from "../../../src/features/tools/sfw.ts";
 import { recordRequiredFixtures } from "../../support/test-builtin-record.ts";
-import { agentUpdateJob } from "../../../src/commands/agent-cli-update.ts";
+import { opencodeUpgradeJob } from "../../../src/commands/opencode-upgrade.ts";
 import { toolPath } from "../../../src/tool.ts";
 import { run } from "../../support/effect.ts";
 import { readOffice } from "../../support/office.ts";
@@ -95,27 +95,13 @@ test "$OPENCODE_DISABLE_AUTOUPDATE" = 1
 test -z "\${NO_PROXY-}"
 test -z "\${PROVIDER_FIXTURE-}"
 printf 'opencode upgrade\\n' >> "$r/calls"
+if [ -f "$r/hold-open" ]; then
+  touch "$r/open-entered"
+  for i in $(seq 1 100); do test -f "$r/hold-open" || break; sleep .05; done
+fi
 if [ -f "$r/fail-open" ]; then exit 5; fi
 if [ -f "$r/next" ]; then cp "$r/next" "$r/installed"; fi
 `, 0o755);
-  write("xdg-data/claude/versions/2.1.325", `#!/bin/sh\nset -eu\nr=${place}
-test "$1" = update
-test "$DISABLE_AUTOUPDATER" = 1
-printf 'claude update\\n' >> "$r/calls"
-if [ -f "$r/hold-claude" ]; then
-  touch "$r/claude-entered"
-  for i in $(seq 1 100); do test -f "$r/hold-claude" || break; sleep .05; done
-fi
-if [ -f "$r/fail-claude" ]; then exit 4; fi
-if [ -f "$r/claude-next" ]; then ln -sfn "$r/xdg-data/claude/versions/2.1.327" "$r/home/.local/bin/claude"; fi
-`, 0o755);
-  copyFileSync(join(root, "xdg-data/claude/versions/2.1.325"), join(root, "xdg-data/claude/versions/2.1.327"));
-  mkdirSync(join(root, "home/.local/bin"), { recursive: true });
-  symlinkSync(join(root, "xdg-data/claude/versions/2.1.325"), join(root, "home/.local/bin/claude"));
-  const codex = "home/.codex/packages/standalone/current/bin/codex";
-
-  write(codex, `#!/bin/sh\nset -eu\ntest "$1" = update\nprintf 'codex update\\n' >> ${place}/calls\n`, 0o755);
-  symlinkSync(join(root, codex), join(root, "home/.local/bin/codex"));
   write("machine/sfw/sfw", `#!/bin/sh
 test "$#" = 2 && test "$1" = opencode && test "$2" = upgrade || exit 9
 printf 'screened\\n' >> ${place}/calls
@@ -153,9 +139,9 @@ esac
   }));
 }
 
-/** `office host-agent-cli-update`, as the job's script runs it, in the fixture's environment. */
+/** `office host-opencode-upgrade`, as the job's script runs it, in the fixture's environment. */
 function direct() {
-  return Bun.spawn([process.execPath, toolPath("src/cli.ts"), "--office", root, "host-agent-cli-update"], {
+  return Bun.spawn([process.execPath, toolPath("src/cli.ts"), "--office", root, "host-opencode-upgrade"], {
     stdout: "pipe", stderr: "pipe",
     env: {
       HOME: join(root, "home"), PATH: `${join(root, "bin")}:${dirname(process.execPath)}:/usr/bin:/bin`,
@@ -165,7 +151,7 @@ function direct() {
       OFFICE_SYSTEMD_USER_DIR: join(root, "units"), OFFICE_MISE_CONFIG_DIR: join(root, "mise-config"),
       MISE_CONFIG_DIR: join(root, "mise-config"), MISE_DATA_DIR: join(root, "mise-data"), MISE_STATE_DIR: join(root, "mise-state"), MISE_CACHE_DIR: join(root, "mise-cache"),
       OFFICE_APP_CONFIG_DIR: join(root, "app-config"), OFFICE_APP_PANELS_DIR: join(root, "app-panels"),
-      BUN_CONFIG_NO_INSTALL: "1", PROVIDER_FIXTURE: "not sent to updaters", NO_PROXY: "*",
+      BUN_CONFIG_NO_INSTALL: "1", PROVIDER_FIXTURE: "not sent to the upgrade", NO_PROXY: "*",
     },
   });
 }
@@ -191,18 +177,17 @@ function calls(): string[] {
   return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n") : [];
 }
 
-test.skipIf(process.platform !== "linux")("a manual update screens the native update, restarts only for changed OpenCode and verifies the new PID", async () => {
+test.skipIf(process.platform !== "linux")("a manual upgrade screens the native upgrade, restarts only for changed OpenCode and verifies the new PID", async () => {
   fixture();
-  expect((await cronJobs()).find(job => job.id === agentUpdateJob)?.calendar).toBe("*-*-* 07:30:00 UTC");
+  expect((await cronJobs()).find(job => job.id === opencodeUpgradeJob)?.calendar).toBe("*-*-* 07:30:00 UTC");
   const office = await readOffice(root);
   const vars = Object.fromEntries((await run(hostEnvironment(office, []))).environment.variables);
 
   expect(vars).toMatchObject({ DISABLE_AUTOUPDATER: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", NPM_CONFIG_MIN_RELEASE_AGE: "3" });
-  write("claude-next", "");
   const unchanged = await result();
 
   expect(unchanged).toMatchObject({ code: 0, out: expect.stringContaining("already current at PID 2200") });
-  expect(calls()).toEqual(["claude update", "codex update", "screened", "opencode upgrade"]);
+  expect(calls()).toEqual(["screened", "opencode upgrade"]);
 
   write("next", "2.3.2\n");
   const changed = await result();
@@ -214,47 +199,32 @@ test.skipIf(process.platform !== "linux")("a manual update screens the native up
 test.skipIf(process.platform !== "linux")("the package schedule can change, but its predicate and managed-only environment policy stay fixed", async () => {
   fixture();
   const yaml = readFileSync(join(root, "office.yaml"), "utf8");
-  const override = `packages: [{name: cron, settings: {overrides: {${agentUpdateJob}: {schedule: '15 9 * * *'}}}}]\n`;
+  const override = `packages: [{name: cron, settings: {overrides: {${opencodeUpgradeJob}: {schedule: '15 9 * * *'}}}}]\n`;
 
   write("office.yaml", yaml + override);
-  expect((await cronJobs()).find(job => job.id === agentUpdateJob)?.calendar).toBe("*-*-* 09:15:00 UTC");
+  expect((await cronJobs()).find(job => job.id === opencodeUpgradeJob)?.calendar).toBe("*-*-* 09:15:00 UTC");
   write("office.yaml", yaml.replace(", managed: true", "") + override);
   expect((await cronJobs()).map(job => job.id).sort()).toEqual(["package.office.update-references", "package.office.upgrade-tools"]);
   expect(Object.fromEntries((await run(hostEnvironment(await readOffice(root), []))).environment.variables)).not.toHaveProperty("DISABLE_AUTOUPDATER");
   expect(calls()).toEqual([]);
 });
 
-test.skipIf(process.platform !== "linux")("CLI failures are independent and missing or failing sfw never falls back to a raw upgrade", async () => {
+test.skipIf(process.platform !== "linux")("a failed upgrade fails the job, and missing sfw never falls back to a raw upgrade", async () => {
   fixture();
-  write("fail-claude", "");
-  write("next", "2.3.2\n");
-  const claude = await result();
-
-  expect(claude).toMatchObject({ code: 1, error: expect.stringContaining("Claude Code update failed"), out: expect.stringContaining("2.3.2 verified") });
-
-  rmSync(join(root, "fail-claude"));
   write("fail-open", "");
   const open = await result();
 
   expect(open).toMatchObject({ code: 1, error: expect.stringContaining("OpenCode update failed") });
-  expect(calls().slice(-4)).toEqual(["claude update", "codex update", "screened", "opencode upgrade"]);
+  expect(calls()).toEqual(["screened", "opencode upgrade"]);
 
   rmSync(join(root, "machine/sfw/sfw"));
   const unavailable = await result();
 
   expect(unavailable).toMatchObject({ code: 1, error: expect.stringContaining("not upgraded without screening") });
-  expect(calls().slice(-2)).toEqual(["claude update", "codex update"]);
+  expect(calls()).toEqual(["screened", "opencode upgrade"]);
 });
 
-test.skipIf(process.platform !== "linux")("an unsupported Codex launcher fails independently without updating via PATH", async () => {
-  fixture();
-  rmSync(join(root, "home/.local/bin/codex"));
-  write("home/.local/bin/codex", "#!/bin/sh\nexit 0\n", 0o755);
-  expect(await result()).toMatchObject({ code: 1, error: expect.stringContaining("Codex needs its standalone") });
-  expect(calls()).toEqual(["claude update", "screened", "opencode upgrade"]);
-});
-
-test.skipIf(process.platform !== "linux")("a stopped office or an unregistered listener runs neither updater", async () => {
+test.skipIf(process.platform !== "linux")("a stopped office or an unregistered listener runs no upgrade", async () => {
   fixture();
   state(2200, "2.3.1", false);
   expect(await result()).toMatchObject({ code: 0, out: expect.stringContaining("OpenCode is stopped") });
@@ -270,11 +240,11 @@ test.skipIf(process.platform !== "linux")("a stopped office or an unregistered l
   expect(calls()).toEqual([]);
 });
 
-test.skipIf(process.platform !== "linux")("with its job disabled, the scheduled run refuses and runs nothing, while running the updater directly still updates", async () => {
+test.skipIf(process.platform !== "linux")("with its job disabled, the scheduled run refuses and runs nothing, while running the upgrade directly still upgrades", async () => {
   fixture();
   const yaml = readFileSync(join(root, "office.yaml"), "utf8");
 
-  write("office.yaml", `${yaml}packages: [{name: cron, settings: {overrides: {${agentUpdateJob}: {enabled: false}}}}]\n`);
+  write("office.yaml", `${yaml}packages: [{name: cron, settings: {overrides: {${opencodeUpgradeJob}: {enabled: false}}}}]\n`);
   const office = await readOffice(root);
   const gathered = await run(gatherPackages(office));
   const settings = Schema.decodeUnknownSync(cron.settings!)(gathered.packages.find(item => item.entry.name === "cron")?.settings ?? {});
@@ -282,30 +252,30 @@ test.skipIf(process.platform !== "linux")("with its job disabled, the scheduled 
   const refuse = () => Effect.die("not in this test");
 
   // What the job's timer runs: `office cron run <id>`, which reads the job's eligibility now.
-  const failure = await run(Effect.flip(runJob!({ office: officeInfo(office), entries: gathered.entries, settings, args: [agentUpdateJob], replaceSetting: refuse, updateExcluded: refuse })));
+  const failure = await run(Effect.flip(runJob!({ office: officeInfo(office), entries: gathered.entries, settings, args: [opencodeUpgradeJob], replaceSetting: refuse, updateExcluded: refuse })));
 
-  expect(failure.message).toStartWith(`cron ${agentUpdateJob}: not enabled for this office`);
+  expect(failure.message).toStartWith(`cron ${opencodeUpgradeJob}: not enabled for this office`);
   expect(calls()).toEqual([]);
 
   expect(await result()).toMatchObject({ code: 0, out: expect.stringContaining("already current at PID 2200") });
-  expect(calls()).toEqual(["claude update", "codex update", "screened", "opencode upgrade"]);
+  expect(calls()).toEqual(["screened", "opencode upgrade"]);
 });
 
 test.skipIf(process.platform !== "linux")("overlapping manual runs share one OS lock", async () => {
   fixture();
-  write("hold-claude", "");
+  write("hold-open", "");
   const first = result();
 
   try {
-    for (let i = 0; i < 80 && !existsSync(join(root, "claude-entered")); i++) await Bun.sleep(50);
+    for (let i = 0; i < 80 && !existsSync(join(root, "open-entered")); i++) await Bun.sleep(50);
 
-    expect(existsSync(join(root, "claude-entered"))).toBe(true);
+    expect(existsSync(join(root, "open-entered"))).toBe(true);
     expect(await result()).toMatchObject({ code: 0, out: expect.stringContaining("already running") });
   } finally {
-    rmSync(join(root, "hold-claude"));
+    rmSync(join(root, "hold-open"));
     await first;
   }
 
   expect((await first).code).toBe(0);
-  expect(calls()).toEqual(["claude update", "codex update", "screened", "opencode upgrade"]);
+  expect(calls()).toEqual(["screened", "opencode upgrade"]);
 });

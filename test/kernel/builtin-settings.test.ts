@@ -83,8 +83,21 @@ test("artifact-share: the site's address is required; a title and theme replace 
   await expect(read("artifact-share", {})).rejects.toThrow("packages.artifact-share.settings.url: is required");
 });
 
-test("knowledge, references, tools and mise-integration accept no settings", async () => {
-  for (const name of ["knowledge", "references", "tools", "mise-integration"]) {
+test("claude and codex: no settings; Bun, the vendor's installer for the launcher and a managed host's daily update", async () => {
+  for (const [name, description] of [["claude", "Claude Code"], ["codex", "Codex"]] as const) {
+    const item = await read(name, {});
+
+    expect(item.settings).toEqual({});
+    expect((await additions(item)).map(row => [row.id, row.value])).toEqual([
+      ["tools.requirements", expect.objectContaining({ name: "bun", minimum: "1.4.4", bin: ["bun"] })],
+      ["mise-integration.installs", expect.objectContaining({ name: "install", destination: `~/.local/bin/${name}`, ready: `~/.local/bin/${name}`, executable: true, script: "scripts/install.ts", description })],
+      ["cron.jobs", expect.objectContaining({ name: "update", schedule: "30 7 * * *", script: "scripts/update.sh", when: "managed-host" })],
+    ]);
+  }
+});
+
+test("knowledge, references, tools, mise-integration, claude and codex accept no settings", async () => {
+  for (const name of ["knowledge", "references", "tools", "mise-integration", "claude", "codex"]) {
     expect((await read(name, {})).settings).toEqual({});
     await expect(read(name, { extra: true })).rejects.toThrow(`packages.${name}.settings.extra: the package declares no such setting`);
   }

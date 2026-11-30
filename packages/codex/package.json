@@ -1,0 +1,14 @@
+{
+  "name": "@office/codex",
+  "description": "Codex's standalone launcher, ~/.local/bin/codex, installed by OpenAI's own installer and updated daily by `codex update` on a managed host.",
+  "private": true,
+  "exports": {},
+  "office": {
+    "definition": "./office.ts",
+    "dependencies": [
+      "@office/cron",
+      "@office/mise-integration",
+      "@office/tools"
+    ]
+  }
+}

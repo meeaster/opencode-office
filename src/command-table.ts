@@ -6,7 +6,7 @@ import type { PackageManifest } from "./loader/sources/manifest-schema.ts";
  * The first words of the CLI's own commands (src/cli.ts declares them; a test keeps the two equal),
  * with help and version: no package command starts with one.
  */
-export const reservedWords: readonly string[] = ["help", "version", "init", "setup", "executor", "secrets", "settings", "sync", "packages", "check", "refresh", "instructions", "context", "up", "down", "pin", "pair", "gui", "bump", "upgrade-tools", "update", "env", "host-agent-cli-update"];
+export const reservedWords: readonly string[] = ["help", "version", "init", "setup", "executor", "secrets", "settings", "sync", "packages", "check", "refresh", "instructions", "context", "up", "down", "pin", "pair", "gui", "bump", "upgrade-tools", "update", "env", "host-opencode-upgrade"];
 
 /** The CLI's commands under a first word packages may use too: packages can name others under it. */
 export const reservedSubcommands: readonly (readonly [string, string])[] = [["opencode", "inspect"], ["tools", "postinstall"]];
