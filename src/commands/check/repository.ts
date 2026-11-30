@@ -186,7 +186,7 @@ export const outsideSection = Effect.fn("check.outsideSection")(function* (offic
 
   const claude = yield* claudeNote(office.packages);
 
-  if (claude !== undefined) info(`info outside the office: ${claude}`);
+  if (claude !== undefined) yield* info(`info outside the office: ${claude}`);
 
   const provided: Provided = {
     skills: yield* officeSkills(office),

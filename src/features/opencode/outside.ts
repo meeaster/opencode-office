@@ -6,7 +6,7 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { Effect, FileSystem, Result, Schema, SchemaGetter } from "effect";
 
 import type { Office } from "../../office.ts";
-import { home as homeFolder, opencodeConfigDir, programData, xdgConfigHome } from "../../lib/env.ts";
+import { home as homeFolder, opencodeConfigDir, path as searchPath, programData, xdgConfigHome } from "../../lib/env.ts";
 import { decode, parseJson } from "../../parse.ts";
 import { looseStruct } from "../../schema.ts";
 import { exists } from "./files.ts";
@@ -112,7 +112,7 @@ export const claudeNote = Effect.fn("opencode.claudeNote")(function* (packages: 
   if (packages.some((entry) => entry.name === "claude")) return undefined;
 
   const fs = yield* FileSystem.FileSystem;
-  const path = given ?? (yield* Config.String("PATH").pipe(Config.withDefault(""), Effect.orDie));
+  const path = given ?? (yield* searchPath);
 
   for (const dir of path.split(":")) {
     const candidate = join(dir || ".", "claude");
