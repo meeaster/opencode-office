@@ -385,9 +385,12 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
   const services = yield* preparePackageServices(office, upgrade, inventory);
 
   if (upgrade) {
-    const what = [...moved.map((move) => `${move.tool} ${move.from} → ${move.to}`), ...services.upgraded.map((item) => `package ${item.name}'s ${packageComposeFile}`)];
+    const text = (move: (typeof moved)[number]) => `${move.tool} ${move.from} → ${move.to}`;
+    const down = moved.filter((move) => compareVersions(move.to, move.from) < 0);
+    const what = [...moved.filter((move) => !down.includes(move)).map(text), ...services.upgraded.map((item) => `package ${item.name}'s ${packageComposeFile}`)];
+    const said = [...what.length > 0 ? [`upgrading ${what.join(", ")}`] : [], ...down.length > 0 ? [`downgrading ${down.map(text).join(", ")}`] : []];
 
-    yield* say(what.length === 0 ? "nothing to upgrade" : `upgrading ${what.join(", ")}`, "office: ");
+    yield* say(said.length === 0 ? "nothing to upgrade" : said.join("; "), "office: ");
     const mise = moved.find((move) => move.tool === "mise");
 
     // Before anything stops: a mise that can't be installed leaves the office running as it was.
