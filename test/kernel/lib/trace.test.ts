@@ -227,12 +227,19 @@ test("the CLI's services built on the platform run in the trace: UserSystemd's s
 test("a signal untilSignal answers ends the open spans before the process ends by it", async () => {
   const file = join(folder(), "trace.jsonl");
   const script = `
-    import { Effect } from "effect";
+    import { Effect, Runtime } from "effect";
     import { cliLayer } from "./src/lib/services.ts";
     import { withTracing } from "./src/lib/tracing.ts";
     import { untilSignal } from "./src/report/signals.ts";
     const body = Effect.sync(() => console.log("ready")).pipe(Effect.andThen(Effect.never), Effect.withSpan("command.body"));
-    Effect.runFork(withTracing({ kind: "file", path: ${JSON.stringify(file)} }, Effect.scoped(untilSignal(body)).pipe(Effect.withSpan("reported"))).pipe(Effect.provide(cliLayer)));
+    // The runner cli.ts uses, which keeps the process alive while the program runs: with a bare
+    // runFork nothing holds the event loop, and the child could end on its own before the signal.
+    const runMain = Runtime.makeRunMain(({ fiber, teardown }) => {
+      fiber.addObserver(exit => teardown(exit, code => {
+        if (code !== 0) process.exit(code);
+      }));
+    });
+    runMain(withTracing({ kind: "file", path: ${JSON.stringify(file)} }, Effect.scoped(untilSignal(body)).pipe(Effect.withSpan("reported"))).pipe(Effect.provide(cliLayer)), { disableErrorReporting: true });
   `;
   const child = Bun.spawn([process.execPath, "--no-install", "-e", script], { cwd: toolPath(""), stdout: "pipe" });
   const reader = child.stdout.getReader();
@@ -241,7 +248,7 @@ test("a signal untilSignal answers ends the open spans before the process ends b
   child.kill("SIGTERM");
   await child.exited;
 
-  // Bun may end the process by the re-raised signal or with its status, as a shell reports it.
+  // untilSignal ends the process by the signal, or with 143 when something else still answers it.
   expect(child.signalCode === "SIGTERM" || child.exitCode === 143).toBe(true);
   expect(spans(file).map(span => [span.name, span.status, span.attributes["office.processExited"]])).toEqual([["command.body", "interrupted", undefined], ["reported", "interrupted", true], ["office", "interrupted", true]]);
 });
