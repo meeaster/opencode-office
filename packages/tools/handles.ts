@@ -2,7 +2,7 @@
 // `tools.provide` for one a package installs itself. Each gives a handle that names the tool; the
 // office resolves one exact release per tool, which every handle of that tool shares.
 import { Effect, Predicate, Schema } from "effect";
-import { type AddContext, Registry, type RegistryRef } from "@office/sdk";
+import { type AddContext, Registry } from "@office/sdk";
 
 const ToolName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_.:@/-]+$/));
 const ExactVersion = Schema.String.check(Schema.isPattern(/^v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?$/));
@@ -71,43 +71,24 @@ export type RequireOptions = { name: string; minimum: string; bin: string | stri
 /** What a package's `setup` passes to `tools.provide`. */
 export type ProvideOptions = { name: string; versionSetting: string; install: TaskBinding; releases: Releases; bin: string | string[] };
 
-/** A legacy package's context, which records an entry at once. */
-type RecordingContext<Input> = { add(registry: RegistryRef<Input>, value: Input): void };
-
-/** Either kind of context: an Effect package's `add` returns the Effect that adds the entry. */
-type EitherContext<Input> = { add(registry: RegistryRef<Input>, value: Input): Effect.Effect<void> | void };
-
-/** A provision as `tools.provide` adds it: its `releases` a function, as a legacy context's entries must type it. */
-type ProvisionInput = Omit<typeof Provision.Encoded, "releases"> & { readonly releases: Releases };
-
-/** `tool` once `added` has run, for an Effect package's context; `tool` itself after a legacy one recorded the entry. */
-function giving(added: Effect.Effect<void> | void, tool: ToolHandle): Effect.Effect<ToolHandle> | ToolHandle {
-  return Effect.isEffect(added) ? Effect.as(added, tool) : tool;
-}
-
 /**
  * Declares a tool mise installs through its own backend; no package registers releases or an
- * installer for it. In an Effect package's `setup`, `yield*` it: it adds the requirement and
- * succeeds with the handle. A legacy package's call records it at once and returns the handle.
+ * installer for it. `yield*` it in `setup`: it adds the requirement and succeeds with the handle.
  */
-function requireTool(ctx: AddContext, options: RequireOptions): Effect.Effect<ToolHandle>;
-function requireTool(ctx: RecordingContext<typeof Requirement.Encoded>, options: RequireOptions): ToolHandle;
-function requireTool(ctx: EitherContext<typeof Requirement.Encoded>, options: RequireOptions): Effect.Effect<ToolHandle> | ToolHandle {
+function requireTool(ctx: AddContext, options: RequireOptions): Effect.Effect<ToolHandle> {
   const bin = [...new Set([options.bin].flat())];
 
-  return giving(ctx.add(requirements, { ...options, bin }), handle(options.name, bin, options.minimum));
+  return Effect.as(ctx.add(requirements, { ...options, bin }), handle(options.name, bin, options.minimum));
 }
 
 /**
  * Declares the one custom installation of a tool, which this package's task stages at the version
- * its setting holds. In an Effect package's `setup`, `yield*` it, as `tools.require`.
+ * its setting holds. `yield*` it in `setup`, as `tools.require`.
  */
-function provideTool(ctx: AddContext, options: ProvideOptions): Effect.Effect<ToolHandle>;
-function provideTool(ctx: RecordingContext<ProvisionInput>, options: ProvideOptions): ToolHandle;
-function provideTool(ctx: EitherContext<ProvisionInput>, { name, versionSetting, install, releases, bin: names }: ProvideOptions): Effect.Effect<ToolHandle> | ToolHandle {
+function provideTool(ctx: AddContext, { name, versionSetting, install, releases, bin: names }: ProvideOptions): Effect.Effect<ToolHandle> {
   const bin = [...new Set([names].flat())];
 
-  return giving(ctx.add(providers, { name, versionSetting, install: { task: install.task }, releases, bin }), handle(name, bin));
+  return Effect.as(ctx.add(providers, { name, versionSetting, install: { task: install.task }, releases, bin }), handle(name, bin));
 }
 
 /** The tools registries, with `require` and `provide`, which a package calls from its `setup`. */

@@ -121,7 +121,7 @@ export const firewallChecks = Effect.fn("check.firewallChecks")(function* (offic
     return;
   }
 
-  if ((yield* plain(() => claim(office))).kind !== "ours") {
+  if ((yield* claim(office)).kind !== "ours") {
     report("warn", "Socket Firewall", "on in office.yaml, but nothing is installed on this machine until the office may manage it (see the machine line), so package downloads here aren't checked");
 
     return;

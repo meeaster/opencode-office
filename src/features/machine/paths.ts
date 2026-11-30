@@ -108,11 +108,3 @@ export const machineFolders: Effect.Effect<MachineFolders> = Effect.gen(function
 
   return foldersOf({ ...env, HOME: env.HOME ?? (yield* Effect.sync(homedir)) });
 }).pipe(Effect.orDie, Effect.withSpan("machine.machineFolders"));
-
-/**
- * This machine's folders, read from `process.env` now: only for code a still-plain caller holds
- * (a package's `host.timers`, the machine record's reads under them). Effect code reads `machineFolders`.
- */
-export function hostFolders(): MachineFolders {
-  return foldersOf({ ...process.env, HOME: process.env.HOME || homedir() });
-}

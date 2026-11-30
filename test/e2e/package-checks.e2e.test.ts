@@ -17,7 +17,7 @@ test("a consumer earlier in the selection never runs a pulled-in provider's edit
   write(join(repo, "provider/index.ts"), 'export const value = "clean";');
   commit(repo);
   select(`  - name: consumer\n  - {name: provider, repo: ${repo}, path: provider, ref: main}\n`);
-  writePackage(join(dir, "packages/consumer/office.ts"), definitionText(`{commands:{"consumer show":{summary:"show",run(){console.log(value)}}}}`, `import {value} from "@office/provider";`), { dependencies: ["provider"] });
+  writePackage(join(dir, "packages/consumer/office.ts"), definitionText(`{commands:{"consumer show":{summary:"show",run: () => Effect.sync(() => console.log(value))}}}`, `import {value} from "@office/provider";`), { dependencies: ["provider"] });
   cli(0, "sync", "--packages");
   expect(cli(0, "consumer", "show")).toContain("clean");
 
@@ -46,7 +46,7 @@ test("a declared dependency that isn't selected stops sync and commands before a
   // A valid package earlier in the selection doesn't load either.
   select("  - name: early\n  - name: needy\n");
   writePackage(join(dir, "packages/early/office.ts"), definitionText('{}', 'import {appendFileSync} from "node:fs"; appendFileSync(process.env.PROBE + "-early", "imported\\n");'));
-  writePackage(join(dir, "packages/needy/office.ts"), definitionText(`{commands:{"needy run":{summary:"run",run(){}}}}`, `${marker}`), { dependencies: ["absent", "references"] });
+  writePackage(join(dir, "packages/needy/office.ts"), definitionText(`{commands:{"needy run":{summary:"run",run: () => Effect.void}}}`, `${marker}`), { dependencies: ["absent", "references"] });
   const problem = "package needy: depends on @office/absent, which isn't selected; add it to office.yaml";
 
   expect(cli(1, "sync", "--packages")).toContain(problem);

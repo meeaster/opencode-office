@@ -12,22 +12,22 @@ const { root, exe, write, read, commit, fixture } = definitionFixture({ second: 
 const fs = 'import {appendFileSync, mkdirSync, writeFileSync} from "node:fs"; import {join} from "node:path";';
 
 /** A definition whose `sync` appends `name` to $PROBE and returns `lines`, plus `extra` fields. */
-const probed = (name: string, lines = "[]", extra = "") => definitionText(`{sync(){appendFileSync(process.env.PROBE, ${JSON.stringify(`${name}\n`)}); return ${lines}}${extra}}`, fs);
+const probed = (name: string, lines = "[]", extra = "") => definitionText(`{sync: () => Effect.sync(() => { appendFileSync(process.env.PROBE, ${JSON.stringify(`${name}\n`)}); return ${lines}; })${extra}}`, fs);
 
 const probe = (path: string) => existsSync(path) ? read(path).split("\n").filter(Boolean) : [];
 
 test("sync functions run after every setup in loading order and print their lines under the package's name; check functions report, never sync", () => {
   const f = fixture("lifecycle");
   const provider = join(f.dir, "packages/provider");
-  write(join(provider, "items.ts"), 'import {Registry} from "@office/sdk"; export const items = Registry.legacy({id: "provider.items", schema: {type: "object"}});');
+  write(join(provider, "items.ts"), 'import {Registry} from "@office/sdk"; import {Schema} from "effect"; export const items = Registry.define({id: "provider.items", schema: Schema.Struct({name: Schema.String})});');
 
-  const definition = (check: string) => definitionText(`{setup(c){c.registry(items)},
-    sync({office, entries}){mkdirSync(join(office.dir, "notes"), {recursive: true}); writeFileSync(join(office.dir, "notes/x"), "x"); return ["wrote notes/x", ...entries(items).map(e => "entry from " + e.owner)]},
-    check(){${check}}}`, `${fs} import {items} from "./items.ts";`);
+  const definition = (check: string) => definitionText(`{setup: c => c.registry(items),
+    sync: ({office, entries}) => Effect.sync(() => { mkdirSync(join(office.dir, "notes"), {recursive: true}); writeFileSync(join(office.dir, "notes/x"), "x"); return ["wrote notes/x", ...entries(items).map(e => "entry from " + e.owner)]; }),
+    check: () => ${check}}`, `${fs} import {items} from "./items.ts";`);
 
-  writePackage(join(provider, "office.ts"), definition('return [{level: "warning", message: "watch out"}]'), { exports: { "./items": "./items.ts" } });
+  writePackage(join(provider, "office.ts"), definition('Effect.succeed([{level: "warning", message: "watch out"}])'), { exports: { "./items": "./items.ts" } });
 
-  for (const name of ["early", "late"]) writePackage(join(f.dir, `packages/${name}/office.ts`), definitionText(`{setup(c){items.add(c, {name: "${name}"})}}`, 'import {items} from "@office/provider/items";'), { dependencies: ["provider"] });
+  for (const name of ["early", "late"]) writePackage(join(f.dir, `packages/${name}/office.ts`), definitionText(`{setup: c => items.add(c, {name: "${name}"})}`, 'import {items} from "@office/provider/items";'), { dependencies: ["provider"] });
   f.select("  - name: early\n  - name: provider\n  - name: late\n");
 
   const synced = f.cli(0, "sync");
@@ -41,12 +41,12 @@ test("sync functions run after every setup in loading order and print their line
   expect(f.cli(0, "check")).toMatch(/^WARN package provider: watch out$/m);
   expect(existsSync(join(f.dir, "notes/x"))).toBe(false);
 
-  writePackage(join(provider, "office.ts"), definition('return [{level: "failed", message: "broken now"}]'), { exports: { "./items": "./items.ts" } });
+  writePackage(join(provider, "office.ts"), definition('Effect.succeed([{level: "failed", message: "broken now"}])'), { exports: { "./items": "./items.ts" } });
   expect(f.cli(1, "check")).toMatch(/^FAIL package provider: broken now$/m);
 
-  // A throw is a failed line naming the package; the next package's check still runs.
-  writePackage(join(provider, "office.ts"), definition('throw Error("check boom")'), { exports: { "./items": "./items.ts" } });
-  writePackage(join(f.dir, "packages/late/office.ts"), definitionText('{setup(c){items.add(c, {name: "late"})}, check: () => [{level: "warning", message: "late warning"}]}', 'import {items} from "@office/provider/items";'), { dependencies: ["provider"] });
+  // A failure is a failed line naming the package; the next package's check still runs.
+  writePackage(join(provider, "office.ts"), definition('Effect.fail(new PackageError({message: "check boom"}))'), { exports: { "./items": "./items.ts" } });
+  writePackage(join(f.dir, "packages/late/office.ts"), definitionText('{setup: c => items.add(c, {name: "late"}), check: () => Effect.succeed([{level: "warning", message: "late warning"}])}', 'import {items} from "@office/provider/items";'), { dependencies: ["provider"] });
   const thrown = f.cli(1, "check");
   expect(thrown).toMatch(/^FAIL package provider: its check failed: check boom$/m);
   expect(thrown).toMatch(/^WARN package late: late warning$/m);
@@ -63,7 +63,7 @@ test("a sync function that throws stops the sync there: earlier lines print, lat
   expect(probe(path)).toEqual(["first", "thrower", "after"]);
   const exclude = read(join(dir, ".git/info/exclude"));
 
-  writePackage(join(dir, "packages/thrower/office.ts"), definitionText('{sync(){throw Error("sync boom")}}'));
+  writePackage(join(dir, "packages/thrower/office.ts"), definitionText('{sync: () => Effect.fail(new PackageError({message: "sync boom"}))}'));
   // A package-only sync, then a full one, whose later steps (the new plugin's link, the clones, the
   // exclude block) must not run.
   writePackage(join(dir, "packages/linked/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
@@ -105,7 +105,7 @@ test("no sync function runs on a rejected candidate or with a package unfetched,
   git(["init", "-qb", "main", repo]);
   writePackage(join(repo, "remote/office.ts"), definitionText("{}"), { name: "remote" });
   const pinned = commit(repo);
-  writePackage(join(dir, "packages/marker/office.ts"), probed("marker", "[]", ', check(){appendFileSync(process.env.PROBE, "checked\\n"); return []}'));
+  writePackage(join(dir, "packages/marker/office.ts"), probed("marker", "[]", ', check: () => Effect.sync(() => { appendFileSync(process.env.PROBE, "checked\\n"); return []; })'));
   select(`  - {name: remote, repo: ${repo}, path: remote, ref: ${pinned}}\n  - name: marker\n`);
   cli(0, "sync");
   rmSync(path);
@@ -122,7 +122,7 @@ test("no sync function runs on a rejected candidate or with a package unfetched,
 
   // A rejected candidate: one package's setup throws.
   select(`  - name: marker\n  - name: broken\n`);
-  writePackage(join(dir, "packages/broken/office.ts"), definitionText('{setup(){throw Error("broken setup")}}'));
+  writePackage(join(dir, "packages/broken/office.ts"), definitionText('{setup: () => Effect.fail(new PackageError({message: "broken setup"}))}'));
   expect(cli(1, "sync")).toContain("broken setup");
   expect(probe(path)).toEqual([]);
 

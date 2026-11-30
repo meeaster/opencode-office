@@ -15,7 +15,7 @@ import { updatePackages } from "../../../src/commands/pins.ts";
 import { run, runExit } from "../../support/effect.ts";
 import { syncLines as sync } from "../../support/sync.fixture.ts";
 import { definitionText, markingDefinition, packageJsonText, settingsSchema } from "../../support/test-package.ts";
-import { readAppliedSettings } from "../../../sdk/applied-settings-legacy.ts";
+import { readAppliedSettings } from "../../../sdk/applied-settings.ts";
 import { toolPath } from "../../../src/tool.ts";
 
 /** office.lock's `packages:` section in the office at `dir`, as an object. */
@@ -217,10 +217,10 @@ test("a pending peer setting and duplicate requirements reject the staged tree; 
   const yaml = join(root, "office.yaml");
   const names = ["alpha", "bravo"];
 
-  const installer = (destination: string, extra = "") => definitionText(`{setup(c){
-    mise.installs.add(c, {name:"install",description:"Install",script:"run.ts",destination:"${destination}",ready:"${destination}",executable:false});
+  const installer = (destination: string, extra = "") => definitionText(`{setup: c => Effect.gen(function* () {
+    yield* mise.installs.add(c, {name:"install",description:"Install",script:"run.ts",destination:"${destination}",ready:"${destination}",executable:false});
     ${extra}
-  }}`, `import { mise } from "@office/mise-integration"; import {tools} from "@office/tools";`);
+  })}`, `import { mise } from "@office/mise-integration"; import {tools} from "@office/tools";`);
 
   const alpha = installer("~/.local/alpha");
   const dependencies = ["mise-integration", "tools"];
@@ -238,7 +238,7 @@ test("a pending peer setting and duplicate requirements reject the staged tree; 
 
   const candidates: [code: string, problem: string, script: string | null][] = [
     [installer("~/.local/bin/browse"), "claimed by both package browser and package alpha", "// rejected"],
-    [installer("~/.local/alpha", `for(const minimum of ["1.1","1.2"])tools.require(c,{name:"bun",minimum,bin:["bun"]})`), "tools.requirements bun added twice by package alpha", "// rejected"],
+    [installer("~/.local/alpha", `for(const minimum of ["1.1","1.2"])yield* tools.require(c,{name:"bun",minimum,bin:["bun"]})`), "tools.requirements bun added twice by package alpha", "// rejected"],
     // The install's script is gone from the candidate.
     [alpha, "run.ts must be a file inside package alpha", null],
   ];
@@ -323,12 +323,12 @@ test("packages update retries without a provider whose newer commit fails setup 
   const repo = join(dir, "coupled");
   const yaml = join(dir, "office", "office.yaml");
   const names = ["provider", "consumer", "healthy"];
-  const provider = (extra: string) => definitionText(`{setup(c){c.registry(items);${extra}},commands:{"provider show":{summary:"show",run({entries}){console.log("entries:" + entries(items).map(e => e.value.name).join(","))}}}}`, 'import {items} from "./items.ts";');
-  const consumer = (name: string) => definitionText(`{setup(c){items.add(c, {name:"${name}"})}}`, 'import {items} from "@office/provider/items";');
+  const provider = (extra: string) => definitionText(`{setup: c => Effect.gen(function* () {yield* c.registry(items);${extra}}),commands:{"provider show":{summary:"show",run: ({entries}) => Effect.sync(() => console.log("entries:" + entries(items).map(e => e.value.name).join(",")))}}}`, 'import {items} from "./items.ts";');
+  const consumer = (name: string) => definitionText(`{setup: c => items.add(c, {name:"${name}"})}`, 'import {items} from "@office/provider/items";');
 
   const first = commit(repo, {
     "provider/package.json": packageJsonText("provider", "office.ts", { exports: { "./items": "./items.ts" } }),
-    "provider/items.ts": 'import {Registry} from "@office/sdk"; export const items = Registry.legacy({id: "provider.items", schema: {type: "object"}});',
+    "provider/items.ts": 'import {Schema} from "effect"; import {Registry} from "@office/sdk"; export const items = Registry.define({id: "provider.items", schema: Schema.Struct({name: Schema.String})});',
     "provider/office.ts": provider(""),
     "consumer/package.json": packageJsonText("consumer", "office.ts", { dependencies: ["provider"] }),
     "consumer/office.ts": consumer("one"),
@@ -339,7 +339,7 @@ test("packages update retries without a provider whose newer commit fails setup 
   write(yaml, `name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n${names.map(name => `  - {name: ${name}, repo: ${repo}, ref: ${first}, track: main, path: ${name}}`).join("\n")}\n`);
   await synced("packages");
   expect(office("provider", "show").out).toBe("entries:one\n");
-  const next = commit(repo, { "provider/office.ts": provider('throw Error("broken provider")'), "consumer/office.ts": consumer("two"), "healthy/office.ts": definitionText("{}", "// Two.") });
+  const next = commit(repo, { "provider/office.ts": provider('return yield* new PackageError({message: "broken provider"});'), "consumer/office.ts": consumer("two"), "healthy/office.ts": definitionText("{}", "// Two.") });
 
   const updated = await update();
   expect(updated.ok).toBe(false);
@@ -361,7 +361,7 @@ test("packages update retries without a provider whose newer commit fails setup 
 test("an update that doesn't apply still records the references its switch resolved, and publishes no settings", async () => {
   const repo = join(dir, "recorded");
   const yaml = join(dir, "office", "office.yaml");
-  const docs = (name: string) => definitionText(`{settings:{type:"object",properties:{edition:{type:"string",default:"${name}"}}},setup(c){references.add(c, {name:"${name}",url:"https://example.invalid/${name}.git"})}}`, 'import { references } from "@office/references";');
+  const docs = (name: string) => definitionText(`{settings:Schema.Struct({edition:Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("${name}")))}),setup: c => references.add(c, {name:"${name}",url:"https://example.invalid/${name}.git"})}`, 'import { references } from "@office/references";');
   const first = commit(repo, { "docs/package.json": packageJsonText("docs", "office.ts", { dependencies: ["references"] }), "docs/office.ts": docs("old-docs") });
   write(yaml, `name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - {name: docs, repo: ${repo}, ref: ${first}, track: main, path: docs}\n`);
   await synced("packages");
@@ -372,7 +372,7 @@ test("an update that doesn't apply still records the references its switch resol
   await run(updatePackages(loadOffice(join(dir, "office")), silentStage, { apply: false }));
   expect(read(applied)).toContain("new-docs");
   expect(read(applied)).not.toContain("old-docs");
-  expect(readAppliedSettings(join(dir, "office"), "docs")).toEqual({ edition: "old-docs" });
+  expect(await run(readAppliedSettings(join(dir, "office"), "docs"))).toEqual({ edition: "old-docs" });
   await synced("packages");
-  expect(readAppliedSettings(join(dir, "office"), "docs")).toEqual({ edition: "new-docs" });
+  expect(await run(readAppliedSettings(join(dir, "office"), "docs"))).toEqual({ edition: "new-docs" });
 });

@@ -14,8 +14,8 @@ import { readReceipts, sha256 } from "../../packages/seeds/store.ts";
 import { run } from "../support/effect.ts";
 import { PlainReporter } from "../../src/report/plain.ts";
 import { silentStage } from "../../src/report/reporter.ts";
-import { pluginDefinition, seedingDefinition, writePackage } from "../support/test-package.ts";
-import { readAppliedSettings } from "../../sdk/applied-settings-legacy.ts";
+import { pluginDefinition, seedingDefinition, settingsSchema, writePackage } from "../support/test-package.ts";
+import { readAppliedSettings } from "../../sdk/applied-settings.ts";
 
 let dir: string;
 
@@ -175,7 +175,7 @@ test("packages-only sync applies changed settings and plugin links without visit
   const upstream = join(dir, "unavailable");
 
   mkdirSync(join(pkg, "plugin"), { recursive: true });
-  writePackage(join(pkg, "office.ts"), pluginDefinition("plugin", { fields: "settings: { type: \"object\", additionalProperties: false, properties: { title: { type: \"string\", default: \"Before\" } } }," }), { dependencies: ["opencode"] });
+  writePackage(join(pkg, "office.ts"), pluginDefinition("plugin", { fields: `settings: ${settingsSchema({ title: "Before" })},` }), { dependencies: ["opencode"] });
   // From source, a local package resolves its @office imports through the published set.
   writeFileSync(join(dir, "office.yaml"), "name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   await sync(loadOffice(dir), { scope: "packages" });
@@ -184,7 +184,7 @@ test("packages-only sync applies changed settings and plugin links without visit
   const changes = await sync(loadOffice(dir), { scope: "packages" });
 
   expect(changes.filter(line => line.startsWith("FAILED"))).toEqual([]);
-  expect(readAppliedSettings(dir, "demo").title).toBe("After");
+  expect((await run(readAppliedSettings(dir, "demo"))).title).toBe("After");
   // Settings are the office's runtime state, not the local package's source.
   expect(existsSync(join(pkg, ".settings.json"))).toBe(false);
   expect(existsSync(join(dir, ".opencode/plugins/demo"))).toBe(true);

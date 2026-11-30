@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Effect, Redacted, Schema } from "effect";
 
 import type { JsonValue, OpenCodeLink } from "../../../sdk/index.ts";
-import type { ExecutorAccess } from "../../../sdk/legacy.ts";
+import type { PlainExecutorAccess } from "../../loader/sources/manifest-schema.ts";
 import { plain } from "../../lib/plain.ts";
 import { ports } from "../../lib/ports.ts";
 import { executorEnvFile, type Office, OfficeError, readEnvFile } from "../../office.ts";
@@ -172,7 +172,7 @@ export const executorAccess = Effect.fn("executor.executorAccess")(function* (of
   const call = client(found);
   const refuse = (what: string) => new OfficeError(`${what}: a package's check only reports; it can't change Executor`);
 
-  const access: ExecutorAccess = {
+  const access: PlainExecutorAccess = {
     request: <Result>(method: string, path: string, body?: JsonValue, options?: { timeout?: number }) => {
       if (readOnly && method.toUpperCase() !== "GET") return Promise.reject(refuse(`${method} ${path}`));
 

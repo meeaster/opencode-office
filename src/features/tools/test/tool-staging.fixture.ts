@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { Effect, Schema } from "effect";
 
 import { applyTools, liveReleases } from "../apply.ts";
-import { activeRecord, currentLink, readRecord, resolveIn } from "../../../../packages/tools/applied-legacy.ts";
+import { activeRecord, currentLink, readRecord, resolveIn } from "../../../../packages/tools/applied.ts";
 import { toolsState } from "../applied.ts";
 import type { Run } from "../selection.ts";
 import { gatherPackages } from "../../../gather.ts";
@@ -16,7 +16,7 @@ import { grantConsent } from "../../machine/record.ts";
 import { loadOffice } from "../../../office.ts";
 import type { LockedTool } from "../../../lock-schema.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
-import { applyOfficeTools, definitionText, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
+import { applyOfficeTools, definitionText, settingsSchema, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { editLock } from "../../../versions.ts";
 import { run } from "../../../../test/support/effect.ts";
 
@@ -45,7 +45,7 @@ export function write(path: string, content: string): void {
 }
 
 export function toolPackage(name: string, body: string, settings = "", prelude = 'import { tools } from "@office/tools";'): void {
-  writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{${settings ? `settings:${settings},` : ""}setup(ctx){${body}}}`, prelude), { dependencies: ["tools", "mise-integration"] });
+  writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{${settings ? `settings:${settings},` : ""}setup: ctx => ${body}}`, prelude), { dependencies: ["tools", "mise-integration"] });
 }
 
 export function requires(name: string, tool: string, minimum: string, bin: string): void {
@@ -63,7 +63,7 @@ export function provides(name: string, tool: string, version: string, listed: re
 
   write(join(office, `packages/${name}/mise.toml`), '[tasks.stage]\nrun = "true"\n');
 
-  toolPackage(name, `tools.provide(ctx,{name:${JSON.stringify(tool)},versionSetting:"version",install:mise.task("stage"),releases:function(){if (this !== undefined) throw Error("unexpected receiver"); return ${JSON.stringify(releases)}},bin:${JSON.stringify(bin)}})`, `{type:"object",additionalProperties:false,properties:{version:{type:"string",default:${JSON.stringify(version)}}}}`, 'import { tools } from "@office/tools";\nimport { mise } from "@office/mise-integration";');
+  toolPackage(name, `tools.provide(ctx,{name:${JSON.stringify(tool)},versionSetting:"version",install:mise.task("stage"),releases:function(){if (this !== undefined) throw Error("unexpected receiver"); return ${JSON.stringify(releases)}},bin:${JSON.stringify(bin)}})`, settingsSchema({ version }), 'import { tools } from "@office/tools";\nimport { mise } from "@office/mise-integration";');
 }
 
 export function select(...entries: string[]): void {
@@ -166,7 +166,7 @@ export function active() {
 }
 
 /** What `bin` of `name` resolves to for a consumer needing `minimum`. */
-export const resolved = (name: string, bin: string, minimum: string) => resolveIn(readRecord(toolsState(loadOffice(office))), { name, minimum, bin }, toolsState(loadOffice(office)));
+export const resolved = (name: string, bin: string, minimum: string) => run(readRecord(toolsState(loadOffice(office))).pipe(Effect.flatMap(record => resolveIn(record, { name, minimum, bin }, toolsState(loadOffice(office))))));
 
 /** What a managed tool's identity is once staged by the fake: its executable's name and SHA-256. */
 export const measured = (tool: string, version: string, bin = tool.split(/[:/]/).at(-1) ?? tool) => `${bin} ${sha(script(tool, version))}`;

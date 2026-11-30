@@ -7,7 +7,7 @@
 // withdraws it. What a package says of files is read as the session starts.
 import { Console, Effect, FileSystem, Result, Schema } from "effect";
 
-import { readAppliedSnapshot } from "../../../sdk/applied-settings-legacy.ts";
+import { readAppliedSnapshot } from "../../../sdk/applied-settings.ts";
 import { installedPackages, problemLine } from "../definitions/inventory.ts";
 import { officeInfo } from "../../lifecycle-inputs.ts";
 import { type Office, OfficeError } from "../../office.ts";
@@ -16,7 +16,10 @@ import { selectionFile } from "../installed/paths.ts";
 import { importEdges, readPackageJson } from "../sources/manifest.ts";
 import { type PackageProblem, type ResolvedPackage, resolvePackages } from "../sources/selection.ts";
 import { decode } from "../../parse.ts";
-import { PackageEntries } from "../../schema.ts";
+import { PackageEntries, SettingValue } from "../../schema.ts";
+
+// Parsed JSON is always settings; this gives the snapshot's entries their type.
+const isSettings = Schema.is(Schema.Record(Schema.String, SettingValue));
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -89,7 +92,7 @@ export const packageSessionText = Effect.fn("session.packageSessionText")(functi
   const withText = installed.installed.filter(item => item.manifest.session);
 
   if (withText.length === 0) return "";
-  const applied = yield* Effect.result(Effect.try({ try: () => readAppliedSnapshot(office.dir), catch: messageOf }));
+  const applied = yield* Effect.result(readAppliedSnapshot(office.dir).pipe(Effect.mapError(error => error.message)));
 
   if (Result.isFailure(applied)) {
     yield* Console.error(`office: no package's session text: ${applied.failure}`);
@@ -103,7 +106,7 @@ export const packageSessionText = Effect.fn("session.packageSessionText")(functi
     const settings = applied.success.get(name);
     const session = manifest.session?.bind(manifest);
 
-    if (settings === undefined || !session) continue;
+    if (settings === undefined || !session || !isSettings(settings)) continue;
 
     const returned = yield* Effect.result(session({ office: officeInfo(office), settings }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.String)), Effect.mapError(messageOf)));
 

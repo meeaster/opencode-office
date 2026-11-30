@@ -12,7 +12,7 @@ import { globalConfD } from "../../mise-integration/machine-files.ts";
 import { projectionPath } from "../../tools/applied.ts";
 import { hostWrappers } from "../../tools/sfw.ts";
 import { hostEnvironment, sourcedBy, sourceLine } from "../host-env.ts";
-import { hostFolders } from "../paths.ts";
+import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { grantConsent } from "../record.ts";
 import { configureStartup } from "../shell-startup.ts";
 import { run } from "../../../../test/support/effect.ts";
@@ -112,10 +112,8 @@ test("a package that fails to read stops sync: a deselected package's machine in
 
   const host = (name: string) => definitionText(`{
     host: { path: ["${name}-bin"] },
-    setup(ctx) {
-      installs.add(ctx, { name: "install", description: "Install", destination: "~/.local/bin/${name}", ready: "~/.local/bin/${name}", script: "install.ts", executable: true });
-    },
-  }`, 'const installs = Registry.legacy({ id: "mise-integration.installs", schema: { type: "object" } });');
+    setup: ctx => installs.add(ctx, { name: "install", description: "Install", destination: "~/.local/bin/${name}", ready: "~/.local/bin/${name}", script: "install.ts", executable: true }),
+  }`, 'const installs = Registry.define({ id: "mise-integration.installs", schema: Schema.Struct({}) });');
 
   makeOffice(office, { firewall: false });
   const config = join(office, "office.yaml");

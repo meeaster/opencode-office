@@ -20,7 +20,7 @@
 //   identity activation recorded; office neither replaces it nor lets another copy stand in.
 // - Every change is staged and checked first; when any staging fails, nothing is activated. Then
 //   every change is activated at once, in one switch of the applied generation.
-import { Effect, type FileSystem, Result, Schema } from "effect";
+import { Effect, type FileSystem, Option, Result, Schema } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 
 import type { Provision } from "../../../packages/tools/handles.ts";
@@ -33,7 +33,7 @@ import { lockFile, lockSections, readLockText } from "../../versions.ts";
 import { machineFile } from "../mise-integration/delivery.ts";
 import { compareToolVersions } from "./versions.ts";
 import { admitTools, consumersThat, type Demand } from "./admission.ts";
-import { driftMessage, driftOf } from "../../../packages/tools/applied-legacy.ts";
+import { driftMessage, driftOf } from "../../../packages/tools/applied.ts";
 import { activate, type Applied, type AppliedTool, readApplied, toolsState } from "./applied.ts";
 import { officeRegistry, type RegistryRead } from "./registry.ts";
 import { effectiveAge, packageAges } from "./selection.ts";
@@ -134,9 +134,9 @@ const planTools = Effect.fnUntraced(function* (office: Office, packages: readonl
 
     const keep = Effect.fnUntraced(function* (kept: AppliedTool) {
       for (const [name, executable] of Object.entries(kept.bin)) {
-        const drift = yield* plain(() => driftOf(toolsState(office), name, executable));
+        const drift = yield* driftOf(toolsState(office), name, executable).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
 
-        if (drift !== undefined) plan.refused.push(driftMessage(tool, kept.version, drift, toolsState(office)));
+        if (Option.isSome(drift)) plan.refused.push(driftMessage(tool, kept.version, drift.value, toolsState(office)));
       }
 
       plan.kept.set(tool, kept);

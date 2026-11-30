@@ -90,7 +90,7 @@ test("up installs the tool and copies the example's enabled skill, with retries 
   await stageTools(f);
 
   write(config, read(config).replace(/^state: .*$/m, "  - name: shell-kit\n$&"));
-  writePackage(join(f.dir, "packages/shell-kit/office.ts"), definitionText('{setup(ctx){tools.require(ctx,{name:"jq",minimum:"1.8.1",bin:["jq","helper"],postinstall:"verify.sh"})}}', 'import { tools } from "@office/tools";'), { dependencies: ["tools"] });
+  writePackage(join(f.dir, "packages/shell-kit/office.ts"), definitionText('{setup: ctx => tools.require(ctx,{name:"jq",minimum:"1.8.1",bin:["jq","helper"],postinstall:"verify.sh"})}', 'import { tools } from "@office/tools";'), { dependencies: ["tools"] });
   write(join(f.dir, "packages/shell-kit/verify.sh"), `set -eu
 test "$PWD" = "$OFFICE_ROOT"
 test "$HOME" = '${f.home}'

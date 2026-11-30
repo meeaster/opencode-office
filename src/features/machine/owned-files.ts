@@ -127,7 +127,7 @@ const release = Effect.fnUntraced(function* (record: MachineRecord, why: string,
 
 /** `office sync --release-machine`: removes everything this office wrote on the machine and its consent. */
 export const releaseMachine = Effect.fn("machine.releaseMachine")(function* (office: Office, hooks: ReleaseHooks) {
-  const current = yield* plain(() => claim(office));
+  const current = yield* claim(office);
 
   if (current.kind === "free") return [`office ${office.name} doesn't manage this machine; nothing to remove`];
 
@@ -212,7 +212,7 @@ const place = Effect.fnUntraced(function* (wanted: WantedFile, recorded: Machine
  * Returns one line per change; a refusal starts with FAILED.
  */
 export const syncMachine = Effect.fn("machine.syncMachine")(function* (office: Office, hooks: Reconciliation, packages?: MachinePackages) {
-  const current = yield* plain(() => claim(office));
+  const current = yield* claim(office);
 
   const recordPath = (yield* machineFolders).machineRecord;
 
@@ -270,7 +270,7 @@ export const syncMachine = Effect.fn("machine.syncMachine")(function* (office: O
  * recorded file is still checked against the record.
  */
 export const machineReport = Effect.fn("machine.machineReport")(function* (office: Office, hooks: Reconciliation, packages?: MachinePackages) {
-  const current = yield* plain(() => claim(office));
+  const current = yield* claim(office);
   const lines = yield* hooks.initialReport();
   const recordPath = (yield* machineFolders).machineRecord;
 

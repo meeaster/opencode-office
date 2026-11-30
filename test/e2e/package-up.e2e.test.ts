@@ -35,18 +35,18 @@ const units = (f: DefinitionFixture) => existsSync(join(f.home, "units")) ? read
 
 /** A package whose `up` sets one or two timers and writes a marker with the mode, whose `down` clears them, whose `check` reports inactive ones, and whose command prints the office's mode and name. */
 const notes = definitionText(`{
-  settings: {type: "object", additionalProperties: false, properties: {two: {type: "boolean", default: true}, at: {type: "string", default: "*-*-* 06:00:00 UTC"}}},
-  setup() { appendFileSync(join(process.env.HOME, "counter"), "notes setup\\n") },
-  up({office, settings, host}) {
+  settings: Schema.Struct({two: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))), at: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("*-*-* 06:00:00 UTC")))}),
+  setup: () => Effect.sync(() => appendFileSync(join(process.env.HOME, "counter"), "notes setup\\n")),
+  up: ({office, settings, host}) => Effect.gen(function* () {
     writeFileSync(join(office.dir, "notes-up"), office.mode);
-    return ["up as " + office.name, ...host.timers.set([{id: "a", calendar: settings.at, run: ["notes", "say", "100%", "$HOME"]}, ...(settings.two ? [{id: "b", calendar: "*-*-* 07:00:00 UTC", run: ["notes"]}] : [])])];
-  },
-  down({office, host}) { rmSync(join(office.dir, "notes-up"), {force: true}); return ["marker removed", ...host.timers.clear()] },
-  check({host}) { return host.timers.status().flatMap(t => t.active ? [] : [{level: "warning", message: t.id + " inactive at " + t.calendar}]) },
-  commands: {"notes mode": {summary: "Print the mode", run({office}) { console.log(office.mode + " " + office.name) }}},
+    return ["up as " + office.name, ...yield* host.timers.set([{id: "a", calendar: settings.at, run: ["notes", "say", "100%", "$HOME"]}, ...(settings.two ? [{id: "b", calendar: "*-*-* 07:00:00 UTC", run: ["notes"]}] : [])])];
+  }),
+  down: ({office, host}) => Effect.gen(function* () { rmSync(join(office.dir, "notes-up"), {force: true}); return ["marker removed", ...yield* host.timers.clear()]; }),
+  check: ({host}) => host.timers.status().pipe(Effect.map(timers => timers.flatMap(t => t.active ? [] : [{level: "warning", message: t.id + " inactive at " + t.calendar}]))),
+  commands: {"notes mode": {summary: "Print the mode", run: ({office}) => Effect.sync(() => console.log(office.mode + " " + office.name))}},
 }`, fs);
 
-const other = definitionText('{up({host}) { return host.timers.set([{id: "x", calendar: "Mon *-*-* 05:00:00 UTC", run: ["other"]}]) }}');
+const other = definitionText('{up: ({host}) => host.timers.set([{id: "x", calendar: "Mon *-*-* 05:00:00 UTC", run: ["other"]}])}');
 
 test("up functions run last and set their own timers; a second up changes them; check reads them; down clears only the caller's; a command gets the mode", async () => {
   const f = fixture("timers");
@@ -92,9 +92,9 @@ test("up functions run last and set their own timers; a second up changes them; 
 test("a package that doesn't load stops up before anything starts; an up that throws stops the later ones and leaves what started", async () => {
   const f = fixture("stops");
   rig(f);
-  const marking = (name: string) => definitionText(`{up({office}) { writeFileSync(join(office.dir, "${name}-up"), "") }}`, fs);
+  const marking = (name: string) => definitionText(`{up: ({office}) => Effect.sync(() => { writeFileSync(join(office.dir, "${name}-up"), ""); })}`, fs);
   writePackage(join(f.dir, "packages/first/office.ts"), marking("first"));
-  writePackage(join(f.dir, "packages/thrower/office.ts"), definitionText('{up() { throw Error("up boom") }}'));
+  writePackage(join(f.dir, "packages/thrower/office.ts"), definitionText('{up: () => Effect.fail(new PackageError({message: "up boom"}))}'));
   writePackage(join(f.dir, "packages/after/office.ts"), marking("after"));
   await hostMode(f, "  - name: first\n  - name: thrower\n  - name: after\n");
   f.cli(0, "sync", "--packages");
@@ -108,7 +108,7 @@ test("a package that doesn't load stops up before anything starts; an up that th
 
   rmSync(join(f.dir, "first-up"));
   rmSync(join(f.home, "calls"));
-  writePackage(join(f.dir, "packages/thrower/office.ts"), definitionText('{setup() { throw Error("setup boom") }}'));
+  writePackage(join(f.dir, "packages/thrower/office.ts"), definitionText('{setup: () => Effect.fail(new PackageError({message: "setup boom"}))}'));
   const broken = f.cli(1, "up");
   expect(broken).toContain("packages didn't load, so nothing was started");
   expect(broken).toContain("setup boom");
@@ -120,7 +120,7 @@ test("a package that doesn't load stops up before anything starts; an up that th
 test("the readers that finish setup and refresh gather once and hand that gathering to up", async () => {
   const f = fixture("finishing");
   rig(f);
-  const counted = definitionText(`{setup() { appendFileSync(join(process.env.HOME, "counter"), "setup\\n") }, up({office}) { appendFileSync(join(office.dir, "up-ran"), "up\\n") }}`, fs);
+  const counted = definitionText(`{setup: () => Effect.sync(() => appendFileSync(join(process.env.HOME, "counter"), "setup\\n")), up: ({office}) => Effect.sync(() => { appendFileSync(join(office.dir, "up-ran"), "up\\n"); })}`, fs);
   writePackage(join(f.dir, "packages/counted/office.ts"), counted);
   write(join(f.dir, "office.yaml"), read(join(f.dir, "office.yaml")).replace(/\ntools:\n(?: {2}.*\n)+/, "\ntools:\n  sfw: { enabled: false }\n") + "  - name: counted\nstate: ./state\n");
   write(join(f.dir, "state/secrets.env"), "OPENCODE_PASSWORD=fixture-only\n");

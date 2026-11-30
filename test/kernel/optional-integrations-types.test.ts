@@ -18,10 +18,10 @@ function typecheck(project: string, folder = example) {
 test("the author example typechecks; a misspelled setting, in an adapter or a base setup, a wrongly typed app tool, an unknown skill field and a forged contributor field don't; a missing provider fails only its adapter's import", () => {
   expect(typecheck(".")).toEqual({ status: 0, diagnostics: [] });
   expect(typecheck("negative")).toEqual({ status: 1, diagnostics: [
-    "examples/optional-integrations/negative/executor.ts(10,106) TS2769",
+    "examples/optional-integrations/negative/executor.ts(10,106) TS2322",
     "examples/optional-integrations/negative/executor.ts(11,59) TS2551",
-    "examples/optional-integrations/negative/executor.ts(12,30) TS2769",
-    "examples/optional-integrations/negative/executor.ts(13,65) TS2769",
+    "examples/optional-integrations/negative/executor.ts(12,30) TS2353",
+    "examples/optional-integrations/negative/executor.ts(13,65) TS2353",
     "examples/optional-integrations/negative/executor.ts(20,22) TS2551",
   ] });
   expect(typecheck("no-provider-types")).toEqual({ status: 1, diagnostics: ["examples/optional-integrations/packages/chatgpt-routing/executor.ts(2,30) TS2307"] });

@@ -12,10 +12,8 @@ const { root, write, read, commit, fixture, published } = definitionFixture();
 
 /** A consumer that adds a reference named after what it imports, and prints it from a command. */
 function consumer(imports: string, value: string) {
-  return definitionText(`{setup(ctx){
-      references.add(ctx, {name:${value},url:"https://example.invalid/r.git"});
-    },
-    commands:{"consumer show":{summary:"show",run(){console.log("value", ${value})}}}}`, `import { references } from "@office/references"; ${imports}`);
+  return definitionText(`{setup: ctx => references.add(ctx, {name:${value},url:"https://example.invalid/r.git"}),
+    commands:{"consumer show":{summary:"show",run: () => Effect.sync(() => console.log("value", ${value}))}}}`, `import { references } from "@office/references"; ${imports}`);
 }
 
 const dependencies = ["provider", "references"];
@@ -34,7 +32,7 @@ for (const launcher of ["compiled", "source"] as const) test(`${launcher}: a fir
   rmSync(join(dir, ".opencode/plugins"), { recursive: true });
   select("  - name: consumer\n  - name: provider\n");
   // The provider has libraries of its own (devDependencies, a node_modules folder) and imports a built-in's export.
-  write(join(provider, "office.ts"), definitionText(`{commands:{"provider show":{summary:"show",run(){console.log("tools", typeof tools.require)}}}}`, `import {tools} from "@office/tools";`));
+  write(join(provider, "office.ts"), definitionText(`{commands:{"provider show":{summary:"show",run: () => Effect.sync(() => console.log("tools", typeof tools.require))}}}`, `import {tools} from "@office/tools";`));
   write(join(provider, "package.json"), JSON.stringify({ name: "@office/provider", private: true, exports: { ".": "./index.ts", "./token": "./lib/token.ts" }, devDependencies: { typescript: "5.9.3" }, office: { definition: "./office.ts", dependencies: ["@office/tools"] } }));
   write(join(provider, "node_modules/typescript/package.json"), '{"name":"typescript"}');
   write(join(provider, "index.ts"), 'export const value = "first";');
@@ -102,8 +100,8 @@ test("a provider's shared module is evaluated once in a run, and a definition re
   write(join(dir, "packages/provider/count.ts"), 'import {appendFileSync} from "node:fs"; appendFileSync(process.env.PROBE, "evaluated\\n"); export const counter = {n: 0};');
 
   for (const side of ["left", "right"]) {
-    writePackage(join(dir, `packages/${side}/office.ts`), definitionText(`{setup(){counter.n++},
-        commands:{"${side} count":{summary:"count",run(){console.log("${side}", counter.n, note)}}}}`, `import {counter} from "@office/provider/count"; import {readFileSync} from "node:fs";
+    writePackage(join(dir, `packages/${side}/office.ts`), definitionText(`{setup: () => Effect.sync(() => { counter.n++; }),
+        commands:{"${side} count":{summary:"count",run: () => Effect.sync(() => console.log("${side}", counter.n, note))}}}`, `import {counter} from "@office/provider/count"; import {readFileSync} from "node:fs";
         const note = readFileSync(new URL("./note.txt", import.meta.url), "utf8").trim();`), { dependencies: ["provider"] });
     write(join(dir, `packages/${side}/note.txt`), `${side} note\n`);
   }
@@ -136,7 +134,7 @@ test("the editor link stays out of Git without a node_modules rule, and check re
 
   // The template's tsconfig.json follows the same imports through the editor link, and leaves working repositories out.
   // A local package's typed definition: Package from @office/sdk, a handle from another package.
-  write(join(dir, "packages/consumer/typed.ts"), 'import { Package } from "@office/sdk"; import { references } from "@office/references"; import { value } from "@office/provider";\nexport default Package.legacy({ settings: { type: "object", additionalProperties: false, properties: { url: { type: "string", default: "u" } } }, setup(ctx) { references.add(ctx, { name: value, url: ctx.settings.url }); } });\n');
+  write(join(dir, "packages/consumer/typed.ts"), 'import { Package } from "@office/sdk"; import { references } from "@office/references"; import { value } from "@office/provider";\nimport { Effect, Schema } from "effect";\nexport default Package.define({ settings: Schema.Struct({ url: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("u"))) }), setup: ctx => references.add(ctx, { name: value, url: ctx.settings.url }) });\n');
   write(join(dir, "repos/example/broken.ts"), 'const broken: number = "not a number";');
   const checkout = toolPath(".");
   // The SDK's types import effect, which an office installs for its editor and tsc.

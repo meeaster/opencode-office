@@ -15,7 +15,7 @@ import { removePackage } from "../sources/copies.ts";
 import { prepareAppliedSettings, publishAppliedSettings } from "../../applied-settings.ts";
 import { publishToolsLocation } from "../../features/tools/applied.ts";
 import { failure, isFailure, type Change } from "../../lib/change.ts";
-import { appliedSettingsPath } from "../../../sdk/applied-settings-legacy.ts";
+import { appliedSettingsPath } from "../../../sdk/applied-settings.ts";
 import { excludeAppliedSettings, excludedPath, excludePlumbing, updateExcludedOrThrow } from "../../exclude-plumbing.ts";
 
 /**

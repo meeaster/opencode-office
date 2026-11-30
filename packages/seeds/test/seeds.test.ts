@@ -7,7 +7,6 @@ import { dirname, join } from "node:path";
 import type { BunServices } from "@effect/platform-bun/BunServices";
 import { Effect } from "effect";
 import type { Entry } from "@office/sdk";
-import type { AddContext } from "@office/sdk/legacy";
 import { run } from "../../../test/support/effect.ts";
 import { registryProblem } from "../../../test/support/registries.fixture.ts";
 import { type Seed, seeds } from "../handles.ts";
@@ -79,16 +78,13 @@ async function failsWith(effect: Effect.Effect<unknown, { readonly _tag: string;
 
 const stored = () => (existsSync(join(office, ".office/seeds")) ? readdirSync(join(office, ".office/seeds")).filter(name => /^[0-9a-f]{64}$/.test(name)).sort() : []);
 
-test("seeds.add declares one seed, at once for a legacy package and as an Effect for an Effect one; gathering requires a destination and exactly one of source and text", async () => {
+test("seeds.add declares one seed when its Effect runs; gathering requires a destination and exactly one of source and text", async () => {
   const added: unknown[] = [];
-  const legacy: AddContext = { add: (_registry, value) => void added.push(value) };
-
-  seeds.add(legacy, { destination: "notes/AGENTS.md", source: "guidance/notes.md" });
   const later = seeds.add({ add: (_registry, value) => Effect.sync(() => void added.push(value)) }, { destination: "previews/.gitignore", text: "*\n" });
 
-  expect(added).toHaveLength(1);
+  expect(added).toHaveLength(0);
   await run(later);
-  expect(added).toEqual([{ destination: "notes/AGENTS.md", source: "guidance/notes.md" }, { destination: "previews/.gitignore", text: "*\n" }]);
+  expect(added).toEqual([{ destination: "previews/.gitignore", text: "*\n" }]);
   expect(registryProblem(seeds, { destination: "a.md", source: "a.md" })).toBe("");
   expect(registryProblem(seeds, { destination: "a.md", text: "" })).toBe("");
   expect(registryProblem(seeds, { destination: "a.md", source: "a.md", text: "x" })).toBe("package demo: seeds: source or text: give exactly one");

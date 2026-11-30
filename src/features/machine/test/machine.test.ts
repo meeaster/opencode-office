@@ -8,7 +8,7 @@ import { changeText } from "../../../lib/change.ts";
 import { loadOffice, OfficeError } from "../../../office.ts";
 import { releaseMachine, syncMachine } from "../owned-files.ts";
 import { machineReconciliation } from "../plan.ts";
-import { hostFolders } from "../paths.ts";
+import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { claim, grantConsent, readMachine, serviceEnvironment } from "../record.ts";
 import { failureOf, run } from "../../../../test/support/effect.ts";
 
@@ -25,7 +25,7 @@ test("without consent, sync writes nothing outside the office and says what to r
   expect(changes).toContain(`not linking machine.toml and .office/mise/ into ${confD} or writing ${join(dir, "data/env.sh")} yet, so the office's tools apply nowhere: office writes outside its folder only once you agree; run office setup (unattended: office setup --manage-machine)`);
   expect(existsSync(join(dir, "data"))).toBe(false);
   expect(existsSync(confD)).toBe(false);
-  expect(readMachine()).toBeUndefined();
+  expect(await run(readMachine())).toBeUndefined();
   expect(await report(office)).toEqual([{ ok: false, name: "machine", detail: expect.stringContaining(`no consent for this office to manage this machine, so machine.toml and the packages' setup in .office/mise/ apply nowhere and ${join(dir, "data/env.sh")} isn't written; run office setup`) }]);
 });
 
@@ -42,12 +42,12 @@ test("office sync --release-machine removes everything and the consent, keeping 
 
   expect(first).toContain(`FAILED to remove ${confD}/office-t-1-demo.toml: it changed since office wrote it, so it stays; delete it yourself`);
   expect(links()).toEqual(["office-t-1-demo.toml"]);
-  expect(readMachine()?.files.map((file) => file.path)).toEqual([join(confD, "office-t-1-demo.toml")]);
+  expect((await run(readMachine()))?.files.map((file) => file.path)).toEqual([join(confD, "office-t-1-demo.toml")]);
 
   rmSync(join(confD, "office-t-1-demo.toml"));
 
   expect(await run(releaseMachine(loadOffice(office), machineReconciliation))).toEqual([expect.stringMatching(/^office t no longer manages this machine/)]);
-  expect(readMachine()).toBeUndefined();
+  expect(await run(readMachine())).toBeUndefined();
   expect(await sync(loadOffice(office))).toEqual(expect.arrayContaining([expect.stringMatching(/^not linking/)]));
   expect(links()).toEqual([]);
 });
@@ -73,7 +73,7 @@ test("a second office is refused, naming the one that manages the machine", asyn
 
   makeOffice(copy);
 
-  expect(claim(loadOffice(copy)).kind).toBe("other");
+  expect((await run(claim(loadOffice(copy)))).kind).toBe("other");
 });
 
 test("an office that moved takes its record along and relinks its tools", async () => {
@@ -99,7 +99,7 @@ test("an office that moved takes its record along and relinks its tools", async 
   expect(changes).toContain(`office t moved from ${office}; ${join(dir, "record/machine.json")} now names ${moved}`);
   expect(changes).toContain(`relinked ${confD}/office-t-1-demo.toml to .office/mise/demo.toml (package demo)`);
   expect(readlinkSync(join(confD, "office-t-2-machine.toml"))).toBe(join(moved, "machine.toml"));
-  expect(readMachine()?.office).toEqual({ name: "t", dir: moved });
+  expect((await run(readMachine()))?.office).toEqual({ name: "t", dir: moved });
   expect((await report(moved)).every((line) => line.ok === true)).toBe(true);
 });
 

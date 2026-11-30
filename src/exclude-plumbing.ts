@@ -8,7 +8,7 @@ import { atomicWrite } from "./lib/atomic-write.ts";
 import { type Office, OfficeError } from "./office.ts";
 import { changeText, failure, isFailure, type Change } from "./lib/change.ts";
 import { Schema } from "effect";
-import { appliedSettingsPath } from "../sdk/applied-settings-legacy.ts";
+import { appliedSettingsPath } from "../sdk/applied-settings.ts";
 
 // A package's code gives the path: its type is checked here, not trusted.
 const isExcludable = Schema.is(Schema.String.check(Schema.makeFilter(path => {

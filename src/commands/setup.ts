@@ -159,7 +159,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
     shell = yield* configureStartup(detected, mise, ask);
   }
 
-  stage.done((yield* plain(() => claim(configured))).kind === "ours" ? `managed by office ${configured.name}` : "not managed by this office");
+  stage.done((yield* claim(configured)).kind === "ours" ? `managed by office ${configured.name}` : "not managed by this office");
 
   // Repositories and packages: the sources and packages office.yaml declares, the skills package's Git sources among them.
   stage = reporter.stage("Repositories and packages", { key: "repos" });
@@ -355,7 +355,7 @@ const consentQuestion = Effect.fnUntraced(function* (office: Office) {
  * machine, so setup's closing steps include the shell line.
  */
 const machineConsent = Effect.fnUntraced(function* (office: Office, granted: boolean, ask: Ask | undefined) {
-  const current = yield* plain(() => claim(office));
+  const current = yield* claim(office);
 
   if (current.kind === "other") {
     const recordPath = (yield* machineFolders).machineRecord;

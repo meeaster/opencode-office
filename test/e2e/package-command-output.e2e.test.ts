@@ -15,7 +15,7 @@ const checkout = toolPath(".");
 // Prints every way package code can reach descriptor 1 while it is imported and set up, counts its
 // setups, with NOISY_LATE prints again after gathering, and with NOISY_FAIL throws after gathering.
 const noisy = definitionText(`{
-  async setup() {
+  setup: () => Effect.tryPromise({ try: async () => {
     appendFileSync(process.env.PROBE + ".setups", "setup\\n");
     console.log("setup log");
     process.stdout.write("setup write\\n");
@@ -28,7 +28,7 @@ const noisy = definitionText(`{
       Bun.spawn(["/bin/sh", "-c", "echo late helper"], { stdout: "inherit", stderr: "inherit" });
     }, 50);
     if (process.env.NOISY_FAIL) setTimeout(() => { throw Error("late failure"); }, 50);
-  },
+  }, catch: error => new PackageError({ message: error.message }) }),
 }`, 'import { appendFileSync, writeSync } from "node:fs";\nconsole.log("module log");');
 
 const probe = definitionText(`{
@@ -36,7 +36,7 @@ const probe = definitionText(`{
     "probe text": {
       summary: "Returns text",
       usage: "<kind>",
-      async result({ args, office }) {
+      result: ({ args, office }) => Effect.tryPromise({ try: async () => {
         await Promise.resolve();
         console.log("handler log");
         if (args[0] === "fail") throw Error("result failed");
@@ -50,16 +50,16 @@ const probe = definitionText(`{
           return "buffered result";
         }
         return { lines: "one\\ntwo", terminated: "one\\ntwo\\n", empty: "", large, status: large }[args[0]];
-      },
+      }, catch: error => new PackageError({ message: error.message }) }),
     },
     "probe act": {
       summary: "Runs a script",
-      async run() {
+      run: () => Effect.promise(async () => {
         console.log("handler tty " + (process.stdout.isTTY === true));
         process.stdout.write("handler write\\n");
         const script = Bun.spawn(["/bin/sh", "-c", 'echo "script stdout"; echo "script stderr" >&2; [ -t 1 ] && echo "script tty"; while [ ! -f "$GATE" ]; do sleep 0.02; done; exit 23'], { stdio: ["inherit", "inherit", "inherit"] });
         process.exitCode = await script.exited;
-      },
+      }),
     },
   },
 }`, 'import { spawnSync } from "node:child_process";\nimport { writeFileSync } from "node:fs";\nimport { join } from "node:path";\nconst large = "x".repeat(1 << 20);');
@@ -273,14 +273,14 @@ test("an ordinary command keeps its SIGINT handler while a descendant still hold
 
 // Declares two cron jobs and two references, through handles with the registries' ids, when its setup runs with REPORT_FULL.
 const report = definitionText(`{
-  setup(c) {
+  setup: c => Effect.gen(function* () {
     if (!process.env.REPORT_FULL) return;
-    jobs.add(c, { name: "digest", schedule: "@daily", script: "scripts/job.sh" });
-    jobs.add(c, { name: "hourly", schedule: "@hourly", script: "scripts/job.sh" });
-    references.add(c, { name: "zeta", url: "https://example.invalid/zeta.git", ref: "main" });
-    references.add(c, { name: "alpha", url: "https://example.invalid/alpha.git" });
-  },
-}`, 'const jobs = Registry.legacy({ id: "cron.jobs", schema: { type: "object" } });\nconst references = Registry.legacy({ id: "references", schema: { type: "object" } });');
+    yield* jobs.add(c, { name: "digest", schedule: "@daily", script: "scripts/job.sh" });
+    yield* jobs.add(c, { name: "hourly", schedule: "@hourly", script: "scripts/job.sh" });
+    yield* references.add(c, { name: "zeta", url: "https://example.invalid/zeta.git", ref: "main" });
+    yield* references.add(c, { name: "alpha", url: "https://example.invalid/alpha.git" });
+  }),
+}`, 'const jobs = Registry.define({ id: "cron.jobs", schema: Schema.Struct({}) });\nconst references = Registry.define({ id: "references", schema: Schema.Struct({}) });');
 
 for (const launcher of ["compiled", "source"] as const) {
   test(`${launcher}: cron list and references list print only their text beside a noisy package`, () => {

@@ -3,10 +3,9 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { appliedSettingsPath } from "../../../../sdk/applied-settings-legacy.ts";
+import { appliedSettingsPath } from "../../../../sdk/applied-settings.ts";
 import { Effect } from "effect";
-import type { AddContext as EffectAddContext } from "../../../../sdk/index.ts";
-import type { AddContext } from "../../../../sdk/legacy.ts";
+import type { AddContext } from "../../../../sdk/index.ts";
 import { mise } from "../../../../packages/mise-integration/handles.ts";
 import { tools, type ToolHandle } from "../../../../packages/tools/handles.ts";
 import { withoutTools } from "../../mise-integration/delivery.ts";
@@ -16,14 +15,14 @@ import { effectiveAge, type PlanningEnvironment, planningToml, type Run } from "
 import { reservedWord } from "../../../command-table.ts";
 import { bump } from "../../../commands/bump.ts";
 import { gatherPackages } from "../../../gather.ts";
-import { hostFolders } from "../../machine/paths.ts";
+import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { globalConfD } from "../../mise-integration/machine-files.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { loadOffice } from "../../../office.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { registryProblem } from "../../../../test/support/registries.fixture.ts";
 import { run as runEffect } from "../../../../test/support/effect.ts";
-import { applyOfficeTools, definitionText, isOfficeTool, officePlan, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
+import { applyOfficeTools, definitionText, settingsSchema, isOfficeTool, officePlan, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { lockSections, readLockText } from "../../../versions.ts";
 
 let dir: string;
@@ -46,9 +45,9 @@ function write(path: string, content: string): void {
 
 const openspec = "npm:@fission-ai/openspec";
 
-/** A local package whose setup runs `body` with `tools` imported; `settings` is its settings schema's source, if any. */
+/** A local package whose setup is the Effect `body`, with `tools` imported; `settings` is its settings schema's source, if any. */
 function toolPackage(name: string, body: string, settings = ""): void {
-  writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{${settings ? `settings:${settings},` : ""}setup(ctx){${body}}}`, 'import { tools } from "@office/tools";'), { dependencies: ["tools"] });
+  writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{${settings ? `settings:${settings},` : ""}setup: ctx => ${body}}`, 'import { tools } from "@office/tools";'), { dependencies: ["tools"] });
 }
 
 function requires(name: string, tool: string, minimum: string, bin: string | string[] = "openspec"): void {
@@ -56,7 +55,7 @@ function requires(name: string, tool: string, minimum: string, bin: string | str
 }
 
 function provides(name: string, tool: string, version: string, bin: string): void {
-  toolPackage(name, `tools.provide(ctx,{name:${JSON.stringify(tool)},versionSetting:"version",install:{task:"stage"},releases:()=>[],bin:${JSON.stringify(bin)}})`, `{type:"object",additionalProperties:false,properties:{version:{type:"string",default:${JSON.stringify(version)}}}}`);
+  toolPackage(name, `tools.provide(ctx,{name:${JSON.stringify(tool)},versionSetting:"version",install:{task:"stage"},releases:()=>[],bin:${JSON.stringify(bin)}})`, settingsSchema({ version }));
 }
 
 /** office.yaml selecting each entry (`name`, or `name, <more keys>`), in an office with a three-day age. */
@@ -141,21 +140,15 @@ const lockedTools = () => {
   return Object.fromEntries([...read.value].filter(([tool]) => !isOfficeTool(tool)));
 };
 
-test("a handle names its tool and executables: a legacy setup records it at once, an Effect setup only when it yields it", async () => {
+test("a handle names its tool and executables, once the setup yields it", async () => {
   const added: unknown[] = [];
-  const legacy: AddContext = { add: (_registry, value) => void added.push(value) };
-  const current: EffectAddContext = { add: (_registry, value) => Effect.sync(() => void added.push(value)) };
+  const ctx: AddContext = { add: (_registry, value) => Effect.sync(() => void added.push(value)) };
   const releases = () => [{ version: "1.0.0", published: "2026-11-01T00:00:00Z", digests: { widget: `sha256:${"a".repeat(64)}` } }];
   const widget = { name: "widget", versionSetting: "version", install: mise.task("stage-widget"), releases, bin: ["widget", "widgetd", "widget"] };
 
-  expect(tools.require(legacy, { name: openspec, minimum: "2.1.0", bin: ["openspec", "openspec"] })).toEqual({ name: openspec, bin: ["openspec"], minimum: "2.1.0" });
-  expect(tools.provide(legacy, widget)).toEqual({ name: "widget", bin: ["widget", "widgetd"] });
-  expect(added).toEqual([{ name: openspec, minimum: "2.1.0", bin: ["openspec"] }, { name: "widget", versionSetting: "version", install: { task: "stage-widget" }, releases, bin: ["widget", "widgetd"] }]);
-
-  added.length = 0;
-  const requiring = tools.require(current, { name: "bun", minimum: "1.4.4", bin: "bun", postinstall: "scripts/after.ts" });
-  const providing = tools.provide(current, widget);
-  // @ts-expect-error In an Effect setup it is the Effect to yield, not the handle.
+  const requiring = tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: ["bun", "bun"], postinstall: "scripts/after.ts" });
+  const providing = tools.provide(ctx, widget);
+  // @ts-expect-error It is the Effect to yield, not the handle.
   const forgotten: ToolHandle = requiring;
 
   expect(forgotten).not.toHaveProperty("name");

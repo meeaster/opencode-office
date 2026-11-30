@@ -12,15 +12,15 @@ const { root, exe, marker, write, read, commit, fixture, collector } = definitio
 const installed = (dir: string) => lstatSync(join(dir, ".office/packages/office")).ino;
 
 /** A definition declaring `jobs` to the cron registry (handles match by id, so it needs no import). */
-const handle = 'const cron = { jobs: Registry.legacy({id:"cron.jobs",schema:{type:"object"}}) };';
-const declaring = (jobs: object[], extra = "") => definitionText(`{setup(c){for (const job of ${JSON.stringify(jobs)}) cron.jobs.add(c, job); ${extra}}}`, handle);
+const handle = 'const cron = { jobs: Registry.define({id:"cron.jobs",schema:Schema.Struct({})}) };';
+const declaring = (jobs: object[], extra = "") => definitionText(`{setup: c => Effect.gen(function* () {for (const job of ${JSON.stringify(jobs)}) yield* cron.jobs.add(c, job); ${extra}})}`, handle);
 
 /** office.yaml's cron entry, keeping the office's two default jobs off unless asked. */
 const cronEntry = (settings = "") => `  - name: cron\n    settings: {overrides: {package.office.update-references: {enabled: false}, package.office.upgrade-tools: {enabled: false}}${settings}}\n`;
 
 /** Like `declaring`, printing to standard output as the module loads and while its setup runs, awaited parts included. */
 const noisy = (jobs: object[]) => definitionText(
-  `{async setup(c){for (const job of ${JSON.stringify(jobs)}) cron.jobs.add(c, job); console.log("setup log"); process.stdout.write("setup write\\n"); await Promise.resolve(); console.info("setup later");}}`,
+  `{setup: c => Effect.gen(function* () {for (const job of ${JSON.stringify(jobs)}) yield* cron.jobs.add(c, job); console.log("setup log"); process.stdout.write("setup write\\n"); yield* Effect.promise(() => Promise.resolve()); console.info("setup later");})}`,
   `${handle}\nconsole.log("module log");`,
 );
 
@@ -153,7 +153,7 @@ test("a broken package stops a named run, of a package's job and of the office's
   expect(git(["rev-parse", "HEAD"], checkout)).not.toBe(advanced);
 
   // A definition that imports but whose setup throws, after writing a marker that shows it ran, stops them too.
-  writePackage(module, definitionText('{setup() { appendFileSync(process.env.PROBE, "set up\\n"); throw Error("docs setup broken"); }}', 'import {appendFileSync} from "node:fs";'));
+  writePackage(module, definitionText('{setup: () => Effect.sync(() => appendFileSync(process.env.PROBE, "set up\\n")).pipe(Effect.andThen(Effect.fail(new PackageError({message: "docs setup broken"}))))}', 'import {appendFileSync} from "node:fs";'));
   rmSync(probe, { force: true });
 
   for (const id of [job, "office.mine"]) expect(cli(1, "cron", "run", id)).toContain("package docs: docs setup broken");

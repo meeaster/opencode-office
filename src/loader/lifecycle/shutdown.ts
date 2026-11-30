@@ -129,7 +129,8 @@ export const shutdownPackages = Effect.fn("shutdown.shutdownPackages")(function*
       continue;
     }
 
-    const result = yield* packageLines(name, "down", () => down({ office: officeInfo(office), settings: settings.value, host: packageHost(office, name) }));
+    const host = yield* packageHost(office, name);
+    const result = yield* packageLines(name, "down", () => down({ office: officeInfo(office), settings: settings.value, host }));
 
     if (!result.ok) {
       yield* plain(() => say(result.problem));

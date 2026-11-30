@@ -1,32 +1,33 @@
-import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { Effect } from "effect";
 
 import { OfficeError } from "../../office.ts";
 import { runCommand } from "../tools/process.ts";
-import { hostFolders } from "../machine/paths.ts";
+import { machineFolders } from "../machine/paths.ts";
 
 export { unitDirVariable } from "../machine/paths.ts";
 
-/** The systemd user unit folder, for the host timers a plain caller holds; Effect code reads `machineFolders`' `systemdUser`. */
-export function unitDir(): string {
-  return hostFolders().systemdUser;
-}
+/** `systemctl --user` with `args`, its standard output kept; a failure carries systemctl's own message. */
+export const systemctl = Effect.fn("systemd.systemctl")(function* (args: readonly string[]) {
+  const result = yield* runCommand(["systemctl", "--user", ...args]);
 
-export function systemctl(args: string[], { capture = false } = {}): string {
-  return execFileSync("systemctl", ["--user", ...args], { encoding: "utf8", stdio: capture ? ["ignore", "pipe", "pipe"] : "inherit" }) ?? "";
-}
+  if (result.status !== 0) return yield* new OfficeError({ message: `systemctl --user ${args.join(" ")} failed: ${result.stderr.trim() || "see systemd's user journal"}` });
+
+  return result.stdout;
+});
 
 /** Whether this machine has a systemd user manager; macOS and some WSL setups don't. */
 export const hasSystemd = Effect.fn("systemd.hasSystemd")(function* () {
   return (yield* runCommand(["systemctl", "--user", "show", "--property=Version"])).status === 0;
 });
 
-export function requireLocalUnit(file: string): void {
-  const fragment = systemctl(["show", "--property=FragmentPath", "--value", file], { capture: true }).trim();
+/** Fails when systemd loads `file` from anywhere but the user unit folder office writes. */
+export const requireLocalUnit = Effect.fn("systemd.requireLocalUnit")(function* (file: string) {
+  const fragment = (yield* systemctl(["show", "--property=FragmentPath", "--value", file])).trim();
+  const { systemdUser } = yield* machineFolders;
 
-  if (fragment !== "" && fragment !== join(unitDir(), file)) throw new OfficeError(`${file} is loaded from ${fragment}; office leaves it alone`);
-}
+  if (fragment !== "" && fragment !== join(systemdUser, file)) return yield* new OfficeError({ message: `${file} is loaded from ${fragment}; office leaves it alone` });
+});
 
 // systemd splits these lines on spaces and expands % specifiers, and ExecStart also $ variables.
 export function quoted(text: string): string {

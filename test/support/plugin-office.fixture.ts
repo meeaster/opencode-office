@@ -6,7 +6,7 @@ import type { SkillEditor } from "@opencode/plugin/effect/skill";
 import { ensurePluginRuntime } from "@opencode/plugin/runtime";
 import { Effect, Exit, Scope } from "effect";
 
-import type { AppliedSettings } from "../../sdk/applied-settings-legacy.ts";
+import type { AppliedSettings } from "../../sdk/applied-settings.ts";
 import { writeAppliedSnapshot } from "../../src/applied-settings.ts";
 import { bundlePlugin, toolPath } from "../../src/tool.ts";
 import { run } from "./effect.ts";

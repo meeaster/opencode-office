@@ -25,7 +25,7 @@ test("with consent, sync links the package fragment before the owner's machine.t
   expect(readlinkSync(join(confD, "office-t-2-machine.toml"))).toBe(join(office, "machine.toml"));
   // The office package has tools only, so no fragment of its own.
   expect(existsSync(join(office, ".office/mise/office.toml"))).toBe(false);
-  expect(readMachine()).toEqual({
+  expect(await run(readMachine())).toEqual({
     office: { name: "t", dir: office },
     consented: expect.any(String),
     files: [
@@ -48,7 +48,7 @@ test("removing a package removes its link", async () => {
 
   expect(await sync(loadOffice(office))).toContain(`removed ${confD}/office-t-1-demo.toml, as package demo no longer has a fragment`);
   expect(links()).toEqual(["office-t-2-machine.toml"]);
-  expect(readMachine()?.files.map((file) => file.package)).toEqual([null, null]);
+  expect((await run(readMachine()))?.files.map((file) => file.package)).toEqual([null, null]);
 });
 
 test("sync never replaces a path the record doesn't list, and check reports dangling and hand-edited links", async () => {

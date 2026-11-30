@@ -10,7 +10,7 @@ import { gatherPackages } from "../../../gather.ts";
 import { hostLayout } from "../sfw.ts";
 import { globalConfD } from "../../mise-integration/machine-files.ts";
 import { grantConsent } from "../../machine/record.ts";
-import { hostFolders } from "../../machine/paths.ts";
+import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { toolPins } from "../../mise-integration/mise-toml.ts";
 import { loadOffice } from "../../../office.ts";
 import { fragmentNotes, machineFiles, orphanFragments, strayFragments } from "../../mise-integration/delivery.ts";
@@ -110,10 +110,8 @@ function installDemo({ executable = true, ready = "~/.local/bin/demo" } = {}) {
 
   writePackage(join(office, "packages/demo/office.ts"), definitionText(`{
     settings: ${settingsSchema({ extra: true })},
-    setup(ctx) {
-      if (ctx.settings.extra) installs.add(ctx, ${JSON.stringify(install)});
-    },
-  }`, 'const installs = Registry.legacy({ id: "mise-integration.installs", schema: { type: "object" } });'));
+    setup: ctx => ctx.settings.extra ? installs.add(ctx, ${JSON.stringify(install)}) : Effect.void,
+  }`, 'const installs = Registry.define({ id: "mise-integration.installs", schema: Schema.Struct({}) });'));
   write(join(office, "packages/demo/scripts/install.ts"), "");
 }
 
@@ -263,9 +261,9 @@ test("exclusive install roots are independent of task and readiness names", asyn
   const run = () => sync(loadOffice(office), { scope: "packages" });
 
   for (const name of ["first", "second"]) {
-    writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{setup(ctx){
-      mise.installs.add(ctx, {name:"${name}", description:"Install", script:"run.ts", destination:"~/.local/share/release", ready:"~/.local/share/${name}.json", executable:false});
-    }}`, `import { mise } from "@office/mise-integration";`), { dependencies: ["mise-integration"] });
+    writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{setup: ctx =>
+      mise.installs.add(ctx, {name:"${name}", description:"Install", script:"run.ts", destination:"~/.local/share/release", ready:"~/.local/share/${name}.json", executable:false}),
+    }`, `import { mise } from "@office/mise-integration";`), { dependencies: ["mise-integration"] });
     write(join(office, `packages/${name}/run.ts`), 'throw Error("setup must not execute me")');
   }
 
@@ -290,9 +288,9 @@ test("a rejected candidate applies nothing: it keeps the machine record, the glo
   const run = () => sync(loadOffice(office), { scope: "packages" });
 
   for (const name of ["first", "second"]) {
-    writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{setup(c){
-      references.add(c, {name:"guide",url:"https://example.invalid/guide"})
-    }}`, `import { references } from "@office/references";`), { dependencies: ["references"] });
+    writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{setup: c =>
+      references.add(c, {name:"guide",url:"https://example.invalid/guide"}),
+    }`, `import { references } from "@office/references";`), { dependencies: ["references"] });
   }
 
   // From source, a local package resolves its @office imports through the published set.

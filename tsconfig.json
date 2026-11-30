@@ -5,9 +5,7 @@
     "moduleResolution": "bundler",
     "paths": {
       "@office/sdk": ["./sdk/index.ts"],
-      "@office/sdk/legacy": ["./sdk/legacy.ts"],
       "@office/sdk/applied-settings": ["./sdk/applied-settings.ts"],
-      "@office/sdk/applied-settings-legacy": ["./sdk/applied-settings-legacy.ts"],
       "@office/sdk/copy-tree": ["./sdk/copy-tree.ts"],
       "@office/sdk/git-tags": ["./sdk/git-tags.ts"],
       "@office/sdk/redact-url": ["./sdk/redact-url.ts"],
@@ -20,7 +18,6 @@
       "@office/executor": ["./packages/executor/handles.ts"],
       "@office/tools": ["./packages/tools/handles.ts"],
       "@office/tools/applied": ["./packages/tools/applied.ts"],
-      "@office/tools/applied-legacy": ["./packages/tools/applied-legacy.ts"],
       "@office/mise-integration": ["./packages/mise-integration/handles.ts"]
     },
     "lib": ["esnext"],

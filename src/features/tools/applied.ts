@@ -8,14 +8,14 @@
 // Desired pins in office.lock never reach either.
 import { basename, join, relative } from "node:path";
 
-import { Effect, FileSystem, type PlatformError } from "effect";
+import { Effect, FileSystem, Option, type PlatformError } from "effect";
 
-import { activeBin, type AppliedRecord, type AppliedTool, currentLink, driftMessage, driftOf, readRecord, toolsLocationPath, type ToolsLocation } from "../../../packages/tools/applied-legacy.ts";
+import { activeBin, type AppliedRecord, type AppliedTool, currentLink, driftMessage, driftOf, readRecord, toolsLocationPath, type ToolsLocation } from "../../../packages/tools/applied.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { plain } from "../../lib/plain.ts";
 
-export type { AppliedExecutable, AppliedTool } from "../../../packages/tools/applied-legacy.ts";
+export type { AppliedExecutable, AppliedTool } from "../../../packages/tools/applied.ts";
 
 /** The applied tools, and the highest version ever applied of each tool. */
 export type Applied = { tools: Map<string, AppliedTool>; highest: Map<string, string> };
@@ -48,11 +48,10 @@ export const ownedFolder = Effect.fn("applied.ownedFolder")(function* (path: str
 
 /** The applied tools; empty before the first activation. Fails naming the file when it can't be read. */
 export const readApplied = Effect.fn("applied.readApplied")(function* (office: Pick<Office, "state">) {
-  // `@office/tools/applied` throws a plain Error naming the file.
-  const record = yield* Effect.try({ try: () => readRecord(toolsState(office)), catch: error => new OfficeError({ message: error instanceof Error ? error.message : String(error) }) });
+  const record = yield* readRecord(toolsState(office));
 
   return { tools: new Map(Object.entries(record.tools)), highest: new Map(Object.entries(record.highest)) } satisfies Applied;
-});
+}, Effect.catchTag("AppliedToolsError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 function sorted<T>(map: ReadonlyMap<string, T>): Record<string, T> {
   return Object.fromEntries([...map].toSorted(([a], [b]) => a.localeCompare(b)));
@@ -109,15 +108,15 @@ export const appliedExecutable = Effect.fn("applied.appliedExecutable")(function
     const executable = tool.bin[bin];
 
     if (executable === undefined) continue;
-    const drift = yield* plain(() => driftOf(tools, bin, executable));
+    const drift = yield* driftOf(tools, bin, executable);
 
-    if (drift !== undefined) return yield* new OfficeError({ message: driftMessage(name, tool.version, drift, tools) });
+    if (Option.isSome(drift)) return yield* new OfficeError({ message: driftMessage(name, tool.version, drift.value, tools) });
 
     return { path: executable.path, version: tool.version };
   }
 
   return undefined;
-});
+}, Effect.catchTag("AppliedToolsError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Tells the office's scripts where its tools are (`@office/tools/applied`); writes only when that changes. */
 export const publishToolsLocation = Effect.fn("applied.publishToolsLocation")(function* (office: Pick<Office, "dir" | "state" | "opencode">) {

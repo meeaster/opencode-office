@@ -5,7 +5,7 @@
 // package's settings whether to add anything, as its package.
 import { join } from "node:path";
 import { scope } from "../sources/manifest.ts";
-import { markedIntegration as integrationWithSdk } from "../../../sdk/mark.ts";
+import { markedIntegration } from "../../../sdk/mark.ts";
 import { Effect } from "effect";
 import type { PackageServices } from "../../../sdk/index.ts";
 import type { PlainSetupContext } from "../sources/manifest-schema.ts";
@@ -66,15 +66,13 @@ export const loadIntegrations = Effect.fn("integrations.loadIntegrations")(funct
     catch: error => failure(integration, "its module failed to load", error),
   }).pipe(Effect.flatMap(exported => {
     const malformed = "its default export must be the result of Package.integration from @office/sdk, with a setup function";
-    const kind = integrationWithSdk(exported);
-
-    if (kind === undefined || !(exported instanceof Object)) return Effect.fail(problem(integration, malformed));
+    if (!markedIntegration(exported)) return Effect.fail(problem(integration, malformed));
     const loaded = exported;
 
     // Read once: a getter could give a different function, or throw, on a second read.
     return Effect.try({ try: (): unknown => "setup" in loaded ? loaded.setup : undefined, catch: error => failure(integration, "its setup failed", error) }).pipe(Effect.flatMap(setup => {
       if (!isFunction(setup)) return Effect.fail(problem(integration, malformed));
-      const run = integrationSetup(name, integration.provider, loaded, setup, kind);
+      const run = integrationSetup(name, integration.provider, loaded, setup);
 
       return Effect.succeed<Integration>({ setup: ctx => run(ctx).pipe(Effect.mapError(error => failure(integration, "its setup failed", error))) });
     }));

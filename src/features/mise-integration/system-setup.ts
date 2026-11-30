@@ -125,7 +125,7 @@ const applying = Effect.fnUntraced(function* (office: Office, installed: Gathere
 const notOurs = Effect.fnUntraced(function* (office: Office) {
   if (process.platform !== "linux") return "only Linux machines have it";
 
-  if ((yield* plain(() => claim(office))).kind !== "ours") return "this office doesn't manage this machine";
+  if ((yield* claim(office)).kind !== "ours") return "this office doesn't manage this machine";
 
   for (const file of yield* machineFiles(office)) if (yield* declaresBootstrap(file)) return undefined;
 

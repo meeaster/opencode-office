@@ -1,22 +1,21 @@
 import { Option, Result, Schema, SchemaGetter } from "effect";
 
 import type { Effect } from "effect";
-import type { EntrySchema, FullSyncInputs, JsonValue, PackageInputs, PackageServices, RegistryDefinition, SettingsSchema } from "../../../sdk/index.ts";
-import type { CheckInputs, CommandInputs, DownInputs, RegistryDefinition as LegacyRegistryDefinition, RegistryEntry, SyncInputs, UpInputs } from "../../../sdk/legacy.ts";
+import type { EntrySchema, ExecutorAccess, FullSyncInputs, Host, JsonValue, Lifecycle, OfficeInfo, OpenCodeLink, PackageInputs, PackageServices, RegistryDefinition, SettingsSchema } from "../../../sdk/index.ts";
 import { decode } from "../../parse.ts";
 import { jsonValue, managedAgentEnvironment, mappingOf, mapping, Name, recordOf, type SettingValue, Text } from "../../schema.ts";
 
 /**
- * One of a definition's functions as the loader calls it, whichever API made it: an Effect in a
- * span named for its package and function, needing only the platform services, failing with an
- * Error whose message is the package's (loader/definitions/effect-definition.ts reads both APIs into this).
+ * One of a definition's functions as the loader calls it: an Effect in a span named for its
+ * package and function, needing only the platform services, failing with an Error whose message
+ * is the package's (loader/definitions/effect-definition.ts reads a definition into this).
  */
 export type Called<A = unknown> = Effect.Effect<A, Error, PackageServices>;
 
-/** A registry handle of either API, as `ctx.registry` takes it. */
-export type RegistryHandle = RegistryDefinition<EntrySchema> | LegacyRegistryDefinition<RegistryEntry>;
+/** A registry handle, as `ctx.registry` takes it. */
+export type RegistryHandle = RegistryDefinition<EntrySchema>;
 
-/** The setup context office implements: plain functions, taking a handle of either API. */
+/** The setup context office implements: plain functions, which effect-definition.ts gives a definition as Effects. */
 export type PlainSetupContext = {
   readonly settings: Record<string, SettingValue>;
   registry(handle: RegistryHandle): void;
@@ -26,6 +25,34 @@ export type PlainSetupContext = {
     require(name: string, what: string): void;
   };
 };
+
+/** The access to the office's Executor that office implements for a package, Promise-based. */
+export type PlainExecutorAccess = {
+  request<Result = unknown>(method: string, path: string, body?: JsonValue, options?: { timeout?: number }): Promise<Result>;
+  readonly opencode: ExecutorAccess["opencode"];
+  linkOpenCode(slug: string): Promise<OpenCodeLink>;
+};
+
+type PlainExclusionUpdate = { updateExcluded(change: { add?: readonly string[]; remove?: readonly string[] }): readonly string[] };
+
+/** What office passes a definition's `sync`, its capabilities plain. */
+export type PlainSyncInputs = Lifecycle & { exclude(paths: readonly string[]): void } & PlainExclusionUpdate;
+
+/** What office passes a definition's `check`, its capabilities plain. */
+export type PlainCheckInputs = Lifecycle & { readonly executor?: PlainExecutorAccess; readonly host: Host };
+
+/** What office passes a definition's `up`, its capabilities plain. */
+export type PlainUpInputs = PlainCheckInputs & { toolPostinstallFailed?(packageName: string): boolean } & PlainExclusionUpdate;
+
+/** What office passes a definition's `down`, its capabilities plain. */
+export type PlainDownInputs = { readonly office: OfficeInfo; readonly settings: Lifecycle["settings"]; readonly host: Host };
+
+/** What office passes a command's handler, its capabilities plain. */
+export type PlainCommandInputs = Lifecycle & {
+  readonly executor?: PlainExecutorAccess;
+  readonly args: readonly string[];
+  replaceSetting(path: readonly (string | number)[], value: string | number | boolean): Lifecycle["settings"];
+} & PlainExclusionUpdate;
 
 // A definition is a JavaScript object, whose optional fields may be present and undefined: such a
 // field reads as absent, or as its default.
@@ -172,24 +199,20 @@ function spawnsNamesNamespace(label: string, namespace: string): boolean {
   return new RegExp(`(?:^|[-_.\\0])${namespace}(?:$|[-_.\\0])`).test(value);
 }
 
-/** The settings of a package that declares none: it accepts none. */
-const noSettings = { type: "object", additionalProperties: false } satisfies Record<string, SettingValue>;
-
-/** A settings schema as a definition writes it (readonly) or office reads it. */
+/** A JSON Schema's properties, as Effect derives them from a settings struct. */
 type SchemaSource = { readonly [keyword: string]: JsonValue };
 
 /**
- * A definition's `settings` that isn't a JSON-compatible mapping (`null`, `false`, a number, text,
- * a list, or a value JSON can't hold). Kept, rather than failing the definition, so its commands
- * still read; reading the settings reports `problem` and stops every setup.
+ * A definition's `settings` that isn't a `Schema.Struct`. Kept, rather than failing the
+ * definition, so its commands still read; reading the settings reports `problem` and stops every setup.
  */
 export class MalformedSettings {
-  constructor(readonly problem = "must be a JSON Schema object") {}
+  constructor(readonly problem = "must be a Schema.Struct from effect") {}
 }
 
 /**
- * The settings of a definition made with `Package.define`: its `Schema.Struct`, and the JSON Schema
- * Effect derives from it, which says which settings it declares and of which type.
+ * A definition's settings: its `Schema.Struct`, and the JSON Schema Effect derives from it, which
+ * says which settings it declares and of which type.
  */
 export class EffectSettings {
   readonly properties: SchemaSource;
@@ -222,32 +245,26 @@ function derivedProperties(schema: SettingsSchema): SchemaSource {
   return Object.fromEntries(Object.keys(schema.fields).map(key => [key, {}]));
 }
 
-/** A definition's settings schema as read: a mapping, an Effect struct, or what stands for one that isn't either. */
-export type DeclaredSettings = SchemaSource | EffectSettings | MalformedSettings;
+/** The settings of a package that declares none: it accepts none. */
+const noSettings = new EffectSettings(Schema.Struct({}));
+
+/** A definition's settings as read: its struct, or what stands for one that isn't. */
+export type DeclaredSettings = EffectSettings | MalformedSettings;
 
 function isMapping(value: JsonValue | undefined): value is SchemaSource {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** The top-level properties a settings schema declares, by name; a malformed one declares none. */
+/** The top-level properties a definition's settings declare, by name; malformed ones declare none. */
 export function settingProperties(schema: DeclaredSettings): SchemaSource {
-  if (schema instanceof EffectSettings) return schema.properties;
-
-  return !(schema instanceof MalformedSettings) && isMapping(schema.properties) ? schema.properties : {};
-}
-
-/** The top-level setting `name` when the schema declares it `type: "boolean"`. */
-function booleanProperty(schema: DeclaredSettings, name: string): SchemaSource | undefined {
-  const property = settingProperties(schema)[name];
-
-  return isMapping(property) && property.type === "boolean" ? property : undefined;
+  return schema instanceof EffectSettings ? schema.properties : {};
 }
 
 /** Whether `name` is a top-level boolean setting whose default is false: what gates a machine's system setup, so an office opts in. */
 export function defaultOffSetting(schema: DeclaredSettings, name: string): boolean {
-  const property = booleanProperty(schema, name);
+  const property = settingProperties(schema)[name];
 
-  return property !== undefined && (schema instanceof EffectSettings ? schema.defaultsOff(name) : property.default === false);
+  return isMapping(property) && property.type === "boolean" && schema instanceof EffectSettings && schema.defaultsOff(name);
 }
 
 /** A package command's name or alias: lowercase words separated by spaces. */
@@ -263,8 +280,8 @@ const PackageCommand = mappingOf({
   summary: singleLine("expected a single-line command summary"),
   usage: optionalField(singleLine("expected a single-line usage")),
   aliases: withDefault(Schema.mutable(Schema.Array(CommandRoute)), () => []),
-  result: optionalField(handler<(inputs: CommandInputs) => Called>("expected a command handler")),
-  run: optionalField(handler<(inputs: CommandInputs) => Called>("expected a command handler")),
+  result: optionalField(handler<(inputs: PlainCommandInputs) => Called>("expected a command handler")),
+  run: optionalField(handler<(inputs: PlainCommandInputs) => Called>("expected a command handler")),
 }).check(Schema.makeFilter((command) => (command.result === undefined) !== (command.run === undefined), { message: "must declare exactly one of result or run" }));
 
 const commandsMessage = "must map command names to commands";
@@ -293,12 +310,12 @@ function shadowedSettings(manifest: { namespace: string; settings: DeclaredSetti
 }
 
 function isDeclaredSettings(value: unknown): value is DeclaredSettings {
-  return value instanceof EffectSettings || value instanceof MalformedSettings || (jsonValue(value) && isMapping(value));
+  return value instanceof EffectSettings || value instanceof MalformedSettings;
 }
 
-// Its shape, its root's type and its validity are settings problems, checked when the settings are
-// read (loader/definitions/settings.ts), so the rest of the definition, its commands included, still reads. An absent
-// `settings` is the package declaring none; an explicit null is malformed.
+// Settings that aren't a struct are a settings problem, reported when the settings are read
+// (loader/definitions/settings.ts), so the rest of the definition, its commands included, still
+// reads. An absent `settings` is the package declaring none; an explicit null is malformed.
 const SettingsField = Schema.Unknown.pipe(
   Schema.decodeTo(Schema.declare(isDeclaredSettings), {
     decode: SchemaGetter.transform((value) => (isDeclaredSettings(value) ? value : new MalformedSettings())),
@@ -318,14 +335,14 @@ export function packageManifestSchema(packageName: string) {
       // What its services, volumes and variables are named after, when that isn't its name.
       namespace: withDefault(Name, () => packageName, "must be a name"),
       setup: optionalField(handler<(ctx: PlainSetupContext) => Called>(functionMessage)),
-      settings: withDefault(SettingsField, () => noSettings, "must be a JSON Schema object"),
+      settings: withDefault(SettingsField, () => noSettings, "must be a Schema.Struct from effect"),
       commands: withDefault(PackageCommands, () => ({}), commandsMessage),
-      sync: optionalField(handler<(inputs: SyncInputs) => Called>(functionMessage)),
+      sync: optionalField(handler<(inputs: PlainSyncInputs) => Called>(functionMessage)),
       fullSync: optionalField(handler<(inputs: FullSyncInputs) => Called>(functionMessage)),
       session: optionalField(handler<(inputs: PackageInputs) => Called>(functionMessage)),
-      check: optionalField(handler<(inputs: CheckInputs) => Called>(functionMessage)),
-      up: optionalField(handler<(inputs: UpInputs) => Called>(functionMessage)),
-      down: optionalField(handler<(inputs: DownInputs) => Called>(functionMessage)),
+      check: optionalField(handler<(inputs: PlainCheckInputs) => Called>(functionMessage)),
+      up: optionalField(handler<(inputs: PlainUpInputs) => Called>(functionMessage)),
+      down: optionalField(handler<(inputs: PlainDownInputs) => Called>(functionMessage)),
       committed: withDefault(Schema.mutable(Schema.Array(CommittedFolder)).annotate({ message: committedMessage }).check(Schema.makeFilter((list) => new Set(list).size === list.length, { message: "lists a folder twice" })), () => [], committedMessage),
       secrets: withDefault(recordOf(Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]*$/, { message: "must be an environment variable name in capitals" })), PackageSecret, secretsMessage), () => ({}), secretsMessage, true),
       host: optionalField(mappingOf({ path: withDefault(Schema.mutable(Schema.Array(HostPathEntry)).annotate({ message: hostPathMessage }), () => [], hostPathMessage, true) }), mapping),

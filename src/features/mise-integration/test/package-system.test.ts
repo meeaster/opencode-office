@@ -30,7 +30,7 @@ test("native directories allow children; absent and conditional files own paths 
   expect(fragment()).toBe(original);
   // A contributed recipe's setting must default to off too.
   write(file, readFileSync(file, "utf8").replace(`[bootstrap.directories.${JSON.stringify(target)}]\nmode="0755"\n`, ""));
-  write(manifest, readFileSync(manifest, "utf8").replace('"system":{"type":"boolean","default":false}', '"system":{"type":"boolean","default":true}'));
+  write(manifest, readFileSync(manifest, "utf8").replace('"system": Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)))', '"system": Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)))'));
   expect((await run()).join("\n")).toContain("system recipe demo: its setting system must be declared type: boolean with default: false, so it defaults to off");
   expect(fragment()).toBe(original);
 });
@@ -60,7 +60,7 @@ test("the machine's platform comes from os-release and the kernel, unless the va
   else expect(detected).toBeUndefined();
 });
 
-test("a recipe applies only when office.yaml explicitly enables its setting and rejects an implicit true default", async () => {
+test("a recipe applies only when office.yaml explicitly enables its setting", async () => {
   const read = async () => {
     const loaded = loadOffice(office);
     const inventory = await runEffect(installedPackages(loaded, new Set(requiredPackages)));
@@ -71,14 +71,12 @@ test("a recipe applies only when office.yaml explicitly enables its setting and 
     return { loaded, item };
   };
 
-  demo(recipe(), `{type:"object",properties:{system:{type:"boolean",default:false}},allOf:[{properties:{system:{default:true}}}]}`);
+  demo();
   mode();
   const rows = [{ id: mise.recipes.id, value: recipe() }];
-  const problem = "packages.demo.settings.system: resolves to true though office.yaml doesn't set it; the setting of a system setup must default to off, so an office opts in";
+  const { loaded: unset, item: first } = await read();
 
-  const { item: first } = await read();
-
-  expect(() => project(first, rows)).toThrow(`system recipe demo: ${problem}`);
+  expect(await runEffect(systemApplies(unset, { ...first, ...project(first, rows) }))).toBe(false);
 
   mode(on);
   const { loaded, item } = await read();

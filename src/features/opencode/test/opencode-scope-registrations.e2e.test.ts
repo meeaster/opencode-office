@@ -7,18 +7,18 @@ import { definitionText, pluginDefinition, writePackage } from "../../../../test
 const { office, fixture } = scopeFixture();
 
 /** A definition whose `edition` setting decides what it registers with the opencode package. */
-const editions = definitionText(`{settings:{type:"object",additionalProperties:false,properties:{edition:{type:"string",default:"both"}}},
-    setup(ctx) {
+const editions = definitionText(`{settings:Schema.Struct({edition:Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("both")))}),
+    setup: ctx => Effect.gen(function* () {
       appendFileSync(process.env.SCOPE_IMPORTS, "setup\\n");
       const edition = ctx.settings.edition;
       if (edition === "none") return;
-      if (edition !== "panel") opencode.plugins.add(ctx, {directory: "extensions/server"});
-      if (edition === "duplicate") opencode.plugins.add(ctx, {directory: "plugin"});
-      if (edition === "escape") opencode.panels.add(ctx, {file: "../outside.cjs"});
-      if (edition === "missing") opencode.panels.add(ctx, {file: "missing.cjs"});
-      if (edition === "both" || edition === "panel") opencode.panels.add(ctx, {file: "desktop/built.cjs"});
-    },
-    commands:{"folio edition":{summary:"fixture",run(){console.log("fiction")}}}}`, `import {opencode} from "@office/opencode";
+      if (edition !== "panel") yield* opencode.plugins.add(ctx, {directory: "extensions/server"});
+      if (edition === "duplicate") yield* opencode.plugins.add(ctx, {directory: "plugin"});
+      if (edition === "escape") yield* opencode.panels.add(ctx, {file: "../outside.cjs"});
+      if (edition === "missing") yield* opencode.panels.add(ctx, {file: "missing.cjs"});
+      if (edition === "both" || edition === "panel") yield* opencode.panels.add(ctx, {file: "desktop/built.cjs"});
+    }),
+    commands:{"folio edition":{summary:"fixture",run: () => Effect.sync(() => console.log("fiction"))}}}`, `import {opencode} from "@office/opencode";
   import {appendFileSync} from "node:fs";`);
 
 test("explicit registrations: one owned link and an isolated panel; nothing by folder name; a failed registration keeps the last good ones; gui dev and inspect run no package code", async () => {
@@ -240,7 +240,7 @@ test("deselecting a pulled package notes its retained panel at the registered bu
   const f = fixture("authored-deselect", "http://127.0.0.1:1");
   const upstream = join(f.home, "upstream");
   const git = (...args: string[]) => gitAt(upstream, f.env, ...args);
-  writePackage(join(upstream, "pkg/office.ts"), definitionText(`{setup(ctx){opencode.panels.add(ctx, {file: "dist/panel.cjs"})}}`, 'import {opencode} from "@office/opencode";'), { name: "folio", dependencies: ["opencode"] });
+  writePackage(join(upstream, "pkg/office.ts"), definitionText(`{setup: ctx => opencode.panels.add(ctx, {file: "dist/panel.cjs"})}`, 'import {opencode} from "@office/opencode";'), { name: "folio", dependencies: ["opencode"] });
   write(join(upstream, "pkg/dist/panel.cjs"), "// registered only");
   git("init", "-q");
   git("add", ".");

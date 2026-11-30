@@ -64,7 +64,7 @@ export const miseInstallCommand = Effect.fn("firewall.miseInstallCommand")(funct
   const direct: InstallCommand = { command: mise, prefix: [], env };
 
   if (!office.socketFirewall) return direct;
-  const current = yield* plain(() => claim(office));
+  const current = yield* claim(office);
   const folders = yield* machineFolders;
   const sfw = hostLayout(folders, "").sfw;
   const installed = current.kind === "ours" ? current.record.files.find(file => file.path === sfw) : undefined;
@@ -148,7 +148,7 @@ export const sfwLine = Effect.fn("firewall.sfwLine")(function* (office: Office, 
 export const installSfw = Effect.fn("firewall.installSfw")(function* (office: Office, pin: Lock["sfw"]) {
   if (!office.socketFirewall) return [];
 
-  const current = yield* plain(() => claim(office));
+  const current = yield* claim(office);
 
   if (current.kind !== "ours") return [`office: Socket Firewall isn't installed: office writes outside its folder only once you agree; run ${consentCommand}, then office sync and office up`];
 

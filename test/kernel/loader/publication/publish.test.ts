@@ -140,7 +140,7 @@ test("a rejected candidate holds back a consumer whose published copy depended o
   const update = (revision: string) => run(publishPackages(loadOffice(dir), false, { yaml: text => text, apply: false, names, commits: new Map(names.map(name => [name, revision])) }));
 
   writePackage(join(repo, "consumer/office.ts"), definitionText("{}"));
-  writePackage(join(repo, "provider/office.ts"), definitionText('{ setup() { throw Error("rejected provider"); } }'));
+  writePackage(join(repo, "provider/office.ts"), definitionText('{ setup: () => Effect.fail(new PackageError({ message: "rejected provider" })) }'));
   const rejected = await update(commit(repo));
 
   expect(rejected).toMatchObject({ published: false });
@@ -150,7 +150,7 @@ test("a rejected candidate holds back a consumer whose published copy depended o
   expect(lockEntries()).toEqual(locked);
 
   writePackage(join(repo, "provider/office.ts"), definitionText("{}"));
-  writePackage(join(repo, "consumer/office.ts"), definitionText('{ setup() { throw Error("rejected consumer"); } }'));
+  writePackage(join(repo, "consumer/office.ts"), definitionText('{ setup: () => Effect.fail(new PackageError({ message: "rejected consumer" })) }'));
   const reverse = await update(commit(repo));
 
   expect(reverse).toMatchObject({ published: false });
@@ -183,7 +183,7 @@ test("a selected optional provider couples an update even if the provider has no
   expect(existsSync(join(dir, ".office/selection.json"))).toBe(false);
 
   select(consumer, peer);
-  writeFileSync(join(repo, "consumer/office.ts"), definitionText('{ setup() { throw Error("rejected consumer"); } }'));
+  writeFileSync(join(repo, "consumer/office.ts"), definitionText('{ setup: () => Effect.fail(new PackageError({ message: "rejected consumer" })) }'));
   commit(repo);
   const independent = await run(publishPackages(loadOffice(dir), false, { yaml: text => text, apply: false, names: ["consumer", "peer"] }));
 

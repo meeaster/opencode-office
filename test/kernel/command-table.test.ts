@@ -49,7 +49,7 @@ test("a command declares exactly one handler, result or run; sync names the pack
 
   try {
     writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: untyped\n");
-    writePackage(join(office, "packages/untyped/office.ts"), definitionText('{commands:{"untyped both":{summary:"Both",result(){return ""},run(){}}}}'));
+    writePackage(join(office, "packages/untyped/office.ts"), definitionText('{commands:{"untyped both":{summary:"Both",result: () => Effect.succeed(""),run: () => Effect.void}}}'));
     git(["init", "--quiet", office]);
     const changes = await sync(loadOffice(office), { scope: "packages" });
 
@@ -138,13 +138,13 @@ test("sync reports a reserved name, or one claimed twice, by command-only packag
   try {
     write("office.yaml", "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: notes\n  - name: pages\n  - name: quill\n  - name: alpha\n  - name: beta\n");
     // Any registry with a key, not only the built-ins': both packages add docs.
-    writePackage(join(office, "packages/alpha/office.ts"), definitionText('{setup(c){c.registry(shared); shared.add(c, {name: "docs"})}}', 'const shared = Registry.legacy({id: "alpha.shared", key: e => e.name, schema: {type: "object"}});'));
-    writePackage(join(office, "packages/beta/office.ts"), definitionText('{setup(c){c.add({id: "alpha.shared"}, {name: "docs"})}}'));
+    writePackage(join(office, "packages/alpha/office.ts"), definitionText('{setup: c => Effect.all([c.registry(shared), shared.add(c, {name: "docs"})], {discard: true})}', 'const shared = Registry.define({id: "alpha.shared", key: e => e.name, schema: Schema.Struct({name: Schema.String})});'));
+    writePackage(join(office, "packages/beta/office.ts"), definitionText('{setup: c => c.add({id: "alpha.shared"}, {name: "docs"})}'));
     // Neither has a setup: their commands are still checked.
-    writePackage(join(office, "packages/notes/office.ts"), definitionText('{commands:{"sync extra":{summary:"Extra",run(){}},"shared show":{summary:"Show",run(){}}}}'));
-    writePackage(join(office, "packages/pages/office.ts"), definitionText('{commands:{"shared show":{summary:"Show",run(){}}}}'));
+    writePackage(join(office, "packages/notes/office.ts"), definitionText('{commands:{"sync extra":{summary:"Extra",run: () => Effect.void},"shared show":{summary:"Show",run: () => Effect.void}}}'));
+    writePackage(join(office, "packages/pages/office.ts"), definitionText('{commands:{"shared show":{summary:"Show",run: () => Effect.void}}}'));
     // A failed setup doesn't withdraw a claim.
-    writePackage(join(office, "packages/quill/office.ts"), definitionText('{setup(){throw Error("setup failed")},commands:{"gui extra":{summary:"Extra",run(){}}}}'));
+    writePackage(join(office, "packages/quill/office.ts"), definitionText('{setup: () => Effect.fail(new PackageError({message: "setup failed"})),commands:{"gui extra":{summary:"Extra",run: () => Effect.void}}}'));
     git(["init", "--quiet", office]);
     const changes = await sync(loadOffice(office), { scope: "packages" });
 

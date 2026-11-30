@@ -1,5 +1,5 @@
-import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
-import { Clock, Context, Effect, Schema, SchemaGetter, Semaphore } from "effect";
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
+import { Clock, Context, Effect, FileSystem, Result, Schema, SchemaGetter, Semaphore } from "effect";
 
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { sha256 } from "../../lib/hash.ts";
@@ -8,7 +8,7 @@ import { type Office, OfficeError, readConfig } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { looseStruct } from "../../schema.ts";
 import { HostVariable } from "../../loader/sources/manifest-schema.ts";
-import { hostFolders, machineFolders } from "./paths.ts";
+import { machineFolders } from "./paths.ts";
 
 const Absolute = Schema.String.check(Schema.makeFilter((path) => path.startsWith("/"), { message: "must be an absolute path" }));
 
@@ -48,29 +48,31 @@ export type RealFile = Extract<MachineFile, { kind: "file" }>;
 
 export type MachineRecord = typeof MachineRecord.Type;
 
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
+
 /** The machine record, or undefined when no office manages this machine. */
-export function readMachine(): MachineRecord | undefined {
-  const path = hostFolders().machineRecord;
+export const readMachine = Effect.fn("machine.readMachine")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = (yield* machineFolders).machineRecord;
+  const bytes = yield* fs.readFile(path).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
 
-  if (!existsSync(path)) return undefined;
+  if (bytes === undefined) return undefined;
 
-  return parseRecord(readFileSync(path, "utf8"), path);
-}
+  return yield* Effect.fromResult(parseRecord(utf8.decode(bytes), path));
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
-function parseRecord(text: string, path: string): MachineRecord {
-  let data;
+const parseJson = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Unknown));
 
-  try {
-    data = JSON.parse(text);
-  } catch {
-    throw new OfficeError(`${path} is not JSON; fix or delete it`);
-  }
+/** A machine record's text, read from `path`, or the failure naming it. */
+function parseRecord(text: string, path: string): Result.Result<MachineRecord, OfficeError> {
+  const data = parseJson(text);
 
-  const result = decode(MachineRecord, data);
+  if (Result.isFailure(data)) return Result.fail(new OfficeError(`${path} is not JSON; fix or delete it`));
+  const result = decode(MachineRecord, data.success);
 
-  if (!result.ok) throw new OfficeError(`${path} is not a machine record office can read: ${result.errors.join("; ")}; fix or delete it`);
+  if (!result.ok) return Result.fail(new OfficeError(`${path} is not a machine record office can read: ${result.errors.join("; ")}; fix or delete it`));
 
-  return result.value;
+  return Result.succeed(result.value);
 }
 
 // These bytes authorize a shell at unit startup. Check the open file, not a prior stat of its
@@ -100,7 +102,7 @@ export const serviceEnvironment = Effect.fn("machine.serviceEnvironment")(functi
   const text = yield* readLaunchFile(recordPath);
 
   if (!text) return "";
-  const record = yield* plain(() => parseRecord(text.toString("utf8"), recordPath));
+  const record = yield* Effect.fromResult(parseRecord(text.toString("utf8"), recordPath));
 
   if (record.office.dir !== office.dir || record.office.name !== office.name) return "";
   const path = folders.envFile;
@@ -145,27 +147,23 @@ export const writeMachine = Effect.fn("machine.writeMachine")(function* (record:
  */
 export type Claim = { kind: "free" } | { kind: "ours"; record: MachineRecord; movedFrom: string | undefined } | { kind: "other"; record: MachineRecord };
 
-/** Whether `dir` holds an office named `name`. */
-function officeAt(dir: string, name: string): boolean {
-  try {
-    return readConfig(dir).name === name;
-  } catch {
-    return false;
-  }
+/** Whether `dir` holds an office named `name`: one whose config doesn't read holds none. */
+function officeAt(dir: string, name: string): Effect.Effect<boolean> {
+  return Effect.try({ try: () => readConfig(dir).name === name, catch: error => error }).pipe(Effect.orElseSucceed(() => false));
 }
 
-export function claim(office: Office): Claim {
-  const record = readMachine();
+export const claim = Effect.fn("machine.claim")(function* (office: Office) {
+  const record = yield* readMachine();
 
-  if (record === undefined) return { kind: "free" };
+  if (record === undefined) return { kind: "free" } satisfies Claim;
 
-  if (record.office.dir === office.dir) return { kind: "ours", record, movedFrom: undefined };
+  if (record.office.dir === office.dir) return { kind: "ours", record, movedFrom: undefined } satisfies Claim;
 
   // The same office in a new folder, when the old folder no longer holds it; a copy beside it is another office.
-  if (record.office.name === office.name && !officeAt(record.office.dir, office.name)) return { kind: "ours", record, movedFrom: record.office.dir };
+  if (record.office.name === office.name && !(yield* officeAt(record.office.dir, office.name))) return { kind: "ours", record, movedFrom: record.office.dir } satisfies Claim;
 
-  return { kind: "other", record };
-}
+  return { kind: "other", record } satisfies Claim;
+});
 
 /** Why another office's machine refuses this one, for messages; `recordPath` is where the record is. */
 export function ownedElsewhere(record: MachineRecord, recordPath: string): string {
@@ -181,7 +179,7 @@ export const consentCommand = "office setup (unattended: office setup --manage-m
  * a moved office keeps its entries, which the next sync relinks.
  */
 export const grantConsent = Effect.fn("machine.grantConsent")(function* (office: Office, grantedMessage: string) {
-  const current = yield* plain(() => claim(office));
+  const current = yield* claim(office);
   const { machineRecord } = yield* machineFolders;
 
   if (current.kind === "other") return yield* new OfficeError({ message: ownedElsewhere(current.record, machineRecord) });

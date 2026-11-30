@@ -1,28 +1,22 @@
-import { Effect, Result } from "effect";
-import type { EntrySchema, RegistryDefinition, SettingValue } from "../../../sdk/index.ts";
-import type { RegistryDefinition as LegacyDefinition, RegistryEntry } from "../../../sdk/legacy.ts";
-import { effectRegistry } from "../../../sdk/mark.ts";
+import { Effect, Result, Schema } from "effect";
+import type { SettingValue } from "../../../sdk/index.ts";
 import { definitionRoot, packageDeliveryDir } from "../../bound-paths.ts";
 import type { Office } from "../../office.ts";
 import type { PackageManifest } from "../sources/manifest-schema.ts";
 import type { PlainSetupContext, RegistryHandle } from "../sources/manifest-schema.ts";
 import { type Integration, loadIntegrations, selectedIntegrations } from "./integrations.ts";
 import type { InstalledPackages } from "./inventory.ts";
-import { compileSchema } from "./settings.ts";
 
-/** A registry a package registered: one made with `Registry.define` decodes its entries with its Effect Schema; a legacy one validates them in place with Ajv. */
-export type RegisteredRegistry =
-  | { kind: "effect"; handle: RegistryDefinition<EntrySchema> }
-  | { kind: "legacy"; handle: LegacyDefinition<RegistryEntry>; validate: ReturnType<typeof compileSchema> };
+/** Registry `handle`, whose schema gathering decodes its entries with; one whose schema isn't a Schema is refused. */
+export function registeredRegistry(handle: RegistryHandle): RegistryHandle {
+  if (!Schema.isSchema(handle.schema)) throw new Error("its schema must be a Schema from effect");
 
-/** How gathering checks the entries of registry `handle`: by the API that made it. */
-export function registeredRegistry(handle: RegistryHandle): RegisteredRegistry {
-  return effectRegistry(handle) ? { kind: "effect", handle } : { kind: "legacy", handle, validate: compileSchema(handle.schema) };
+  return handle;
 }
 
 export type Registered = {
   /** The registries this package provides, by ID. */
-  registries: Map<string, RegisteredRegistry>;
+  registries: Map<string, RegistryHandle>;
   /** What it added to any registry, not yet validated. */
   additions: { id: string; value: unknown }[];
 };
@@ -68,7 +62,7 @@ type SetupInput = {
  * or a registration call fails, with what it failed with.
  */
 const registerPackage = Effect.fnUntraced(function* ({ name, manifest, settings, integrations, selected }: SetupInput) {
-  const registries = new Map<string, RegisteredRegistry>();
+  const registries = new Map<string, RegistryHandle>();
   const additions: Registered["additions"] = [];
 
   function isSelected(provider: string, method: "selected" | "require"): boolean {

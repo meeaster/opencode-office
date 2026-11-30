@@ -33,7 +33,7 @@ test("list shows sources and enablement under setup noise; sync links whole fold
   write(join(f.dir, "skills/beta/SKILL.md"), skill("beta"));
   write(join(f.dir, ".agents/skills/manual/SKILL.md"), skill("manual"));
   // A package whose setup is noisy offers a skill folder of its own.
-  writePackage(join(f.dir, "packages/noisy/office.ts"), definitionText('{setup(ctx){console.log("noise on stdout"); console.error("noise on stderr"); skills.add(ctx, {directory: "bundled/zeta"})}}', 'import {skills} from "@office/skills";'), { dependencies: ["skills"] });
+  writePackage(join(f.dir, "packages/noisy/office.ts"), definitionText('{setup: ctx => Effect.suspend(() => {console.log("noise on stdout"); console.error("noise on stderr"); return skills.add(ctx, {directory: "bundled/zeta"});})}', 'import {skills} from "@office/skills";'), { dependencies: ["skills"] });
   write(join(f.dir, "packages/noisy/bundled/zeta/SKILL.md"), skill("zeta"));
   const sources = `[{folder: skills}, {repo: ${repo}, ref: ${ref}, skills: [{name: review, path: engineering/review}, {name: lint, path: other/lint}]}]`;
   f.select(`${skillsEntry(sources, "[alpha, review, zeta]")}  - name: noisy\n`);
@@ -142,7 +142,7 @@ test("a managed package skill replaces its recorded legacy link and ignores unch
   const f = fixture("managed-copy");
   git(["init", "-q", f.dir]);
   const { repo, ref } = repository("managed-copy-offer", { "pkg/skills/guide/SKILL.md": skill("guide"), "pkg/skills/guide/notes.md": "one\n" });
-  writePackage(join(repo, "pkg/office.ts"), definitionText('{setup(ctx){skills.add(ctx, {directory: "skills/guide"})}}', 'import {skills} from "@office/skills";'), { name: "guides", dependencies: ["skills"] });
+  writePackage(join(repo, "pkg/office.ts"), definitionText('{setup: ctx => skills.add(ctx, {directory: "skills/guide"})}', 'import {skills} from "@office/skills";'), { name: "guides", dependencies: ["skills"] });
   const first = commit(repo);
   const entry = (pin: string) => `${skillsEntry("[]", "[guide]")}  - {name: guides, repo: ${repo}, path: pkg, ref: ${pin}}\n`;
 

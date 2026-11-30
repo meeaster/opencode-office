@@ -80,6 +80,6 @@ export async function cronOffice(f: DefinitionFixture, write: Write, { overrides
   write(config, `${readFileSync(config, "utf8").replace(/^ {2}- name: cron\n {4}settings: .*\n/m, "")}  - name: report\n  - name: cron\n    settings: {jobs: {mine: {schedule: '15 6 * * *', script: mine.sh}}, overrides: {${overrides}}}\n`);
   await rig(f, write);
   write(join(f.dir, "mine.sh"), "true");
-  writePackage(join(f.dir, "packages/report/office.ts"), definitionText('{setup(c){jobs.add(c, {name:"digest",schedule:"0 7 * * MON",script:"digest.sh"})}}', 'const jobs = Registry.legacy({id:"cron.jobs",schema:{type:"object"}});'));
+  writePackage(join(f.dir, "packages/report/office.ts"), definitionText('{setup: c => jobs.add(c, {name:"digest",schedule:"0 7 * * MON",script:"digest.sh"})}', 'const jobs = Registry.define({id:"cron.jobs",schema:Schema.Struct({})});'));
   write(join(f.dir, "packages/report/digest.sh"), "true");
 }

@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, readlinkSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { readRecord } from "../../../../packages/tools/applied-legacy.ts";
+import { readRecord } from "../../../../packages/tools/applied.ts";
 import { projectionPath, toolsState } from "../applied.ts";
 import { loadOffice } from "../../../office.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { officeTools } from "../../../../test/support/test-package.ts";
+import { run } from "../../../../test/support/effect.ts";
 import { active, apply, dir, fakeMise, lock, measured, office, provides, published, requires, resolved, script, select, sha, stagingOffice, write } from "./tool-staging.fixture.ts";
 
 stagingOffice();
@@ -27,7 +28,7 @@ test("a newer desired release waits for an upgrade, which stages every change be
 
   expect(await apply(fakeMise())).toEqual({ ok: true, lines: ["tool widget 1.0.0 stays active; 1.1.0 is desired: office up --upgrade switches to it", "tool core:bun 1.4.4 stays active; 1.4.5 is desired: office up --upgrade switches to it"] });
   expect(active()).toEqual(held);
-  expect(resolved("core:bun", "bun", "1.4.5")).toEqual({ status: "upgrade-pending", version: "1.4.4" });
+  expect(await resolved("core:bun", "bun", "1.4.5")).toEqual({ status: "upgrade-pending", version: "1.4.4" });
 
   // A staging task that fails, before the other tool: nothing staged, nothing switched.
   const broken = await apply(fakeMise({ failing: ["widget"] }), true);
@@ -46,7 +47,7 @@ test("a newer desired release waits for an upgrade, which stages every change be
   const upgraded = await apply(fakeMise(), true);
 
   expect(upgraded.lines).toEqual([`switched tool widget 1.1.0 (was 1.0.0): widget ${sha(script("widget", "1.1.0"))}`, `switched tool core:bun 1.4.5 (was 1.4.4): ${measured("core:bun", "1.4.5")}`]);
-  expect(resolved("core:bun", "bun", "1.4.5")).toMatchObject({ status: "ready", version: "1.4.5" });
+  expect(await resolved("core:bun", "bun", "1.4.5")).toMatchObject({ status: "ready", version: "1.4.5" });
   expect(readlinkSync(join(projectionPath(loadOffice(office)), "widget"))).toBe(join(dir, "state/tools/provided/widget/1.1.0/widget"));
   expect(existsSync(held.projection ?? "")).toBe(false);
 });
@@ -125,7 +126,7 @@ test("each run reconciles executables with the current consumers: a new executab
   await sync(loadOffice(office), { scope: "packages" });
   expect((await apply(fakeMise())).lines).toEqual(["tool core:bun left PATH: no package requires it here any more"]);
   expect(existsSync(join(projectionPath(loadOffice(office)), "bun"))).toBe(false);
-  expect(readRecord(toolsState(loadOffice(office))).highest["core:bun"]).toBe("1.4.5");
+  expect((await run(readRecord(toolsState(loadOffice(office))))).highest["core:bun"]).toBe("1.4.5");
 
   // Selected again at a lower release, it is refused before staging.
   requires("delta", "core:bun", "1.4.4", "bun");

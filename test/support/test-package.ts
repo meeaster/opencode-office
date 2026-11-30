@@ -28,39 +28,29 @@ export function packageJsonText(name: string, definition = "office.ts", { depend
   return `${JSON.stringify(json, null, 2)}\n`;
 }
 
-type SettingType = "string" | "integer" | "number" | "boolean";
+type SettingType = "string" | "number" | "boolean";
+
+const schemaOf = { string: "Schema.String", number: "Schema.Number", boolean: "Schema.Boolean" } satisfies Record<SettingType, string>;
 
 /**
- * A settings schema as JSON: each of `defaults` typed by its value, and each of `required`
- * with its type and no default.
+ * A settings `Schema.Struct` as source text: each of `defaults` typed by its value, with it as its
+ * default, and each of `required` with its type and no default.
  */
 export function settingsSchema(defaults: Record<string, string | number | boolean>, required: Record<string, SettingType> = {}) {
-  const type = (value: string | number | boolean): SettingType => typeof value === "number" ? Number.isInteger(value) ? "integer" : "number" : typeof value === "string" ? "string" : "boolean";
+  const fields = [
+    ...Object.entries(defaults).map(([key, value]) => `${JSON.stringify(key)}: ${schemaOf[typeof value === "number" ? "number" : typeof value === "string" ? "string" : "boolean"]}.pipe(Schema.withDecodingDefaultKey(Effect.succeed(${JSON.stringify(value)})))`),
+    ...Object.entries(required).map(([key, type]) => `${JSON.stringify(key)}: ${schemaOf[type]}`),
+  ];
 
-  const properties = Object.fromEntries([
-    ...Object.entries(defaults).map(([key, value]) => [key, { type: type(value), default: value }]),
-    ...Object.entries(required).map(([key, value]) => [key, { type: value }]),
-  ]);
-
-  const schema = { type: "object", additionalProperties: false, properties };
-
-  return JSON.stringify(Object.keys(required).length ? { ...schema, required: Object.keys(required) } : schema);
+  return `Schema.Struct({ ${fields.join(", ")} })`;
 }
 
 /**
- * The source of a definition module whose default export is `Package.legacy(<body>)`: `body` is
- * the object's source, and `prelude` any statements before it (imports, a marker).
+ * The source of a definition module whose default export is `Package.define(<body>)`: it imports
+ * `effect` and `effect/process` as a package does, from the executable, and `prelude` holds any
+ * statements before it (imports, a marker).
  */
 export function definitionText(body: string, prelude = "") {
-  return `import { Package, Registry } from "@office/sdk";\n${prelude}\nexport default Package.legacy(${body});\n`;
-}
-
-/**
- * The source of a definition module made with the Effect API, whose default export is
- * `Package.define(<body>)`: it imports `effect` and `effect/process` as a package does, from the
- * executable, and `prelude` holds any statements before it.
- */
-export function effectDefinitionText(body: string, prelude = "") {
   return `import { Effect, FileSystem, Schema } from "effect";\nimport { ChildProcess, ChildProcessSpawner } from "effect/process";\nimport { Package, PackageError, Registry } from "@office/sdk";\n${prelude}\nexport default Package.define(${body});\n`;
 }
 
@@ -83,12 +73,12 @@ export type TestSeed = { destination: string; source: string } | { destination: 
  * (handles match by id), so a package run from source needs no `@office/seeds` import.
  */
 export function seedingDefinition(seeds: TestSeed[]) {
-  return definitionText(`{ setup(ctx) { for (const seed of ${JSON.stringify(seeds)}) seeds.add(ctx, seed); } }`, 'const seeds = Registry.legacy({ id: "seeds", schema: { type: "object" } });');
+  return definitionText(`{ setup: ctx => Effect.forEach(${JSON.stringify(seeds)}, seed => seeds.add(ctx, seed), { discard: true }) }`, 'const seeds = Registry.define({ id: "seeds", schema: Schema.Struct({}) });');
 }
 
 /** A definition whose `sync` writes `text` to `file` in the office, so a test sees whether, and from which version, it ran. */
 export function markingDefinition(file: string, text: string, fields = "") {
-  return definitionText(`{ ${fields}${fields ? ", " : ""}sync({ office }) { mkdirSync(dirname(join(office.dir, ${JSON.stringify(file)})), { recursive: true }); writeFileSync(join(office.dir, ${JSON.stringify(file)}), ${JSON.stringify(text)}); } }`, 'import { mkdirSync, writeFileSync } from "node:fs"; import { dirname, join } from "node:path";');
+  return definitionText(`{ ${fields}${fields ? ", " : ""}sync: ({ office }) => Effect.sync(() => { mkdirSync(dirname(join(office.dir, ${JSON.stringify(file)})), { recursive: true }); writeFileSync(join(office.dir, ${JSON.stringify(file)}), ${JSON.stringify(text)}); }) }`, 'import { mkdirSync, writeFileSync } from "node:fs"; import { dirname, join } from "node:path";');
 }
 
 /**
@@ -97,9 +87,9 @@ export function markingDefinition(file: string, text: string, fields = "") {
  * with `{ dependencies: ["opencode"] }`; from source, its office must have synced once before.
  */
 export function pluginDefinition(directory = "plugin", { panel, fields = "" }: { panel?: string; fields?: string } = {}) {
-  const calls = [`opencode.plugins.add(ctx, ${JSON.stringify({ directory })});`, ...(panel === undefined ? [] : [`opencode.panels.add(ctx, ${JSON.stringify({ file: panel })});`])];
+  const calls = [`opencode.plugins.add(ctx, ${JSON.stringify({ directory })})`, ...(panel === undefined ? [] : [`opencode.panels.add(ctx, ${JSON.stringify({ file: panel })})`])];
 
-  return definitionText(`{ ${fields} setup(ctx) { ${calls.join(" ")} } }`, 'import { opencode } from "@office/opencode";');
+  return definitionText(`{ ${fields} setup: ctx => Effect.all([${calls.join(", ")}], { discard: true }) }`, 'import { opencode } from "@office/opencode";');
 }
 
 /** The office package's shared tools by the backends mise's registry names, each at its floor, with the executables it exposes. */

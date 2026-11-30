@@ -28,7 +28,7 @@ test("plain apply installs what is missing, verified against office.lock, and a 
   lock({ "core:bun": { version: "1.4.4" }, [openspec]: { version: "2.1.1" } });
   const config = loadOffice(office);
 
-  expect(resolved("core:bun", "bun", "1.4.4")).toEqual({ status: "missing" });
+  expect(await resolved("core:bun", "bun", "1.4.4")).toEqual({ status: "missing" });
 
   const mise = fakeMise();
   const first = await apply(mise);
@@ -44,7 +44,7 @@ test("plain apply installs what is missing, verified against office.lock, and a 
   expect(installs.every(call => call.env.pnpm_config_store_dir?.startsWith(dirname(call.cwd)))).toBe(true);
   expect(installs.every(call => call.argv[0] === "sfw" && !call.cwd.startsWith(office) && call.env.MISE_CEILING_PATHS === dirname(call.cwd))).toBe(true);
 
-  const ready = resolved("core:bun", "bun", "1.4.4");
+  const ready = await resolved("core:bun", "bun", "1.4.4");
 
   expect(ready).toMatchObject({ status: "ready", version: "1.4.4", identity: measured("core:bun", "1.4.4") });
   expect(realpathSync(join(projectionPath(config), "bun"))).toBe(realpathSync(ready.status === "ready" ? ready.path : ""));

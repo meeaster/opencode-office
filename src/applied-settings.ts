@@ -2,7 +2,7 @@
 // runtimes through `@office/sdk/applied-settings` and `office settings get`, compared by check.
 import { dirname } from "node:path";
 import { Effect, FileSystem } from "effect";
-import { type AppliedSettings, AppliedSettingsError, appliedSettingsFile, appliedSettingsPath, canonicalJson, readAppliedSnapshot } from "../sdk/applied-settings-legacy.ts";
+import { type AppliedSettings, appliedSettingsFile, appliedSettingsPath, canonicalJson, readAppliedSnapshot } from "../sdk/applied-settings.ts";
 import { type Office, OfficeError } from "./office.ts";
 import { atomicWrite } from "./lib/atomic-write.ts";
 import { plain } from "./lib/plain.ts";
@@ -13,9 +13,7 @@ type PackageSettings = { entry: { name: string }; settings: AppliedSettings };
 const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
 /** The snapshot's path, refused when it would be reached through a link. */
-const ownFile = (officeRoot: string) => Effect.try({ try: () => appliedSettingsFile(officeRoot), catch: error => error }).pipe(
-  Effect.catch(error => error instanceof AppliedSettingsError ? Effect.fail(new OfficeError(error.message)) : Effect.die(error)),
-);
+const ownFile = (officeRoot: string) => appliedSettingsFile(officeRoot).pipe(Effect.mapError(error => new OfficeError(error.message)));
 
 /**
  * Makes the snapshot's folder, `.office/runtime/`, so a plugin linked by this sync can watch it
@@ -53,12 +51,9 @@ export type AppliedState = { ok: true; packages: Map<string, AppliedSettings> } 
 
 /** The published snapshot, or why it can't be read, for check. Never writes. */
 export const appliedState = Effect.fn("appliedSettings.state")(function* (office: Pick<Office, "dir">) {
-  return yield* Effect.try({ try: () => readAppliedSnapshot(office.dir), catch: error => error }).pipe(Effect.match({
+  return yield* readAppliedSnapshot(office.dir).pipe(Effect.match({
     onSuccess: (packages): AppliedState => ({ ok: true, packages }),
-    onFailure: (error): AppliedState => ({
-      ok: false,
-      problem: error instanceof AppliedSettingsError ? error.message : `${appliedSettingsPath} can't be read: ${error instanceof Error ? error.message : String(error)}`,
-    }),
+    onFailure: (error): AppliedState => ({ ok: false, problem: error.message }),
   }));
 });
 

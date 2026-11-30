@@ -10,12 +10,11 @@
 // <site>/artifacts. Files already in <output> are overwritten, never removed.
 //
 // Its settings are the package's entry in the office's applied settings, which `office sync`
-// publishes; `@office/sdk/applied-settings-legacy` resolves from the package set sync installed.
-// --no-install keeps Bun from fetching it from a registry should that ever fail.
-import { execFileSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+// publishes, read with `office settings get`, so `office` must be on PATH. It imports nothing but
+// Node's built-ins and its own files: `effect` needn't resolve under .office/packages/.
+import { execFileSync, spawnSync } from "node:child_process";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
-import { type AppliedSettings, AppliedSettingsError, officeRootOf, readAppliedSettings } from "@office/sdk/applied-settings-legacy";
 import { renderBlocks } from "./blocks.ts";
 import { safeLinks } from "./links.ts";
 import { coverTones, parseTheme, themeCss, type Theme } from "./theme.ts";
@@ -42,6 +41,17 @@ function fail(message: string): never {
 // .office/packages/artifact-share/, or in packages/<name>/ as a copy of the office's own, which
 // its folder names.
 const packageDir = dirname(import.meta.dir);
+
+function officeRootOf(dir: string): string {
+  const start = realpathSync(dir);
+
+  for (let at = start; ; at = dirname(at)) {
+    if (existsSync(join(at, "office.yaml"))) return at;
+
+    if (dirname(at) === at) throw new Error(`no office.yaml above ${start}`);
+  }
+}
+
 let office: string;
 
 try {
@@ -133,19 +143,22 @@ function viewable(name: string): Artifact | undefined {
  * one, or is reached through a link, stops the build.
  */
 function siteSettings() {
-  let settings: AppliedSettings;
+  const read = spawnSync("office", ["settings", "get", packageName, "--office", office], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
-  try {
-    settings = readAppliedSettings(office, packageName);
-  } catch (error) {
-    if (!(error instanceof AppliedSettingsError)) throw error;
+  if (read.error !== undefined) fail(`office settings get can't run: ${read.error.message}; put office on PATH`);
 
-    if (error.problem !== "missing-snapshot" && error.problem !== "missing-package") fail(error.message);
-    console.error(`${error.message}; building with the renderer's defaults`);
+  if (read.status !== 0) {
+    const message = read.stderr.trim().replace(/^office: /, "");
+
+    // A snapshot that isn't there yet, or has no entry for the package: `office settings get`'s two
+    // messages for an office no sync has applied the package in.
+    if (!message.startsWith("no applied settings at ") && !message.includes(` has no settings for package ${packageName}:`)) fail(message || `office settings get exited with status ${read.status}`);
+    console.error(`${message}; building with the renderer's defaults`);
 
     return { source: "the renderer's defaults", url: undefined, title: "Artifacts", theme: "paper" };
   }
 
+  const settings: { [key: string]: unknown } = JSON.parse(read.stdout);
   const source = `package ${packageName}'s applied settings`;
 
   const field = (key: string) => {

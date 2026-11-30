@@ -42,13 +42,13 @@ async function register(...names: string[]) {
   return { setUp, failures };
 }
 
-const offer = `Registry.legacy({ id: "provider.offers", schema: { type: "object" } })`;
-const integration = (body: string) => `import { Package, Registry } from "@office/sdk";\nexport default Package.legacyIntegration()(${body});\n`;
+const offer = `Registry.define({ id: "provider.offers", schema: Schema.Struct({ directory: Schema.optionalKey(Schema.String), title: Schema.optionalKey(Schema.String), receiver: Schema.optionalKey(Schema.Boolean) }) })`;
+const integration = (body: string) => `import { Effect, Schema } from "effect";\nimport { Package, PackageError, Registry } from "@office/sdk";\nexport default Package.integration()(${body});\n`;
 
 test("only selected integrations run, sequentially after their package's setup; an unread provider is a failure", async () => {
-  pkg("consumer", definitionText(`{settings:{type:"object",properties:{title:{type:"string",default:"T"}}},async setup(ctx){await Promise.resolve(); ${offer}.add(ctx, { directory: "own" });}}`), { "@office/provider": "./adapters/skills.ts" });
-  write("packages/consumer/adapters/skills.ts", integration(`{ setup(ctx) { ${offer}.add(ctx, { directory: "skills/review", title: ctx.settings.title }); } }`));
-  pkg("provider", definitionText(`{ setup(ctx) { ctx.registry(${offer}); } }`));
+  pkg("consumer", definitionText(`{settings:Schema.Struct({title:Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("T")))}),setup: ctx => Effect.gen(function* () {yield* Effect.promise(() => Promise.resolve()); yield* ${offer}.add(ctx, { directory: "own" });})}`), { "@office/provider": "./adapters/skills.ts" });
+  write("packages/consumer/adapters/skills.ts", integration(`{ setup: ctx => ${offer}.add(ctx, { directory: "skills/review", title: ctx.settings.title }) }`));
+  pkg("provider", definitionText(`{ setup: ctx => ctx.registry(${offer}) }`));
 
   const absent = await register("consumer");
   expect(absent.failures).toEqual([]);
@@ -75,13 +75,13 @@ test("integration failures name the provider and module, retain the cause, and a
   pkg("provider", definitionText("{}"));
 
   for (const [name, module] of [
-    ["failing", integration('{ setup() { throw new Error("no app name"); } }')],
+    ["failing", integration('{ setup: () => Effect.fail(new PackageError({ message: "no app name" })) }')],
     ["broken", 'import { apps } from "@office/absent-provider/apps";\nexport default apps;\n'],
     ["plain", "export default { setup() {} };\n"],
-    ["getter", `import { Package, Registry } from "@office/sdk";\nlet reads = 0;
-const exported = Package.legacyIntegration()({ get setup() {
+    ["getter", `import { Effect, Schema } from "effect";\nimport { Package, Registry } from "@office/sdk";\nlet reads = 0;
+const exported = Package.integration()({ get setup() {
   if (++reads > 1) throw new Error("read twice");
-  return function (ctx) { ${offer}.add(ctx, { receiver: this === exported }); };
+  return function (ctx) { return ${offer}.add(ctx, { receiver: this === exported }); };
 } });
 export default exported;\n`],
     ["unreadable", integration('{ get setup() { throw new Error("no setup yet"); } }')],
@@ -108,26 +108,27 @@ export default exported;\n`],
   expect(broken).toHaveProperty("cause", expect.any(Error));
   expect(plain).not.toHaveProperty("cause");
   expect(unreadable).toHaveProperty("cause.message", "no setup yet");
-  expect(thrownUndefined).toHaveProperty("cause", undefined);
+  // What was thrown, undefined included, is kept as the cause of the setup's failure.
+  expect(thrownUndefined).toHaveProperty("cause.cause", undefined);
 });
 
-test("registration checks registry ids and compiles schemas; values wait for gathering", async () => {
-  pkg("foreign", definitionText(`{ setup(ctx) { ctx.registry(${offer}); } }`));
-  pkg("malformed", definitionText(`{ setup(ctx) { ctx.registry(Registry.legacy({ id: "malformed", schema: { type: "object", required: "title" } })); } }`));
-  pkg("provider", definitionText(`{ setup(ctx) { ctx.registry(${offer}); } }`));
-  pkg("array", definitionText(`{ setup(ctx) { ${offer}.add(ctx, ["x"]); } }`));
-  pkg("catalog", definitionText(`{ setup(ctx) {
-    const own = Registry.legacy({ id: "catalog", schema: { type: "object", properties: { count: { type: "integer", default: 1 } } } });
-    ctx.registry(own);
-    own.add(ctx, { name: "first" });
-    ${offer}.add(ctx, { title: "x" });
-  } }`));
+test("registration checks registry ids and schemas; values wait for gathering", async () => {
+  pkg("foreign", definitionText(`{ setup: ctx => ctx.registry(${offer}) }`));
+  pkg("malformed", definitionText('{ setup: ctx => ctx.registry(Registry.define({ id: "malformed", schema: { type: "object", required: "title" } })) }'));
+  pkg("provider", definitionText(`{ setup: ctx => ctx.registry(${offer}) }`));
+  pkg("array", definitionText(`{ setup: ctx => ${offer}.add(ctx, ["x"]) }`));
+  pkg("catalog", definitionText(`{ setup: ctx => Effect.gen(function* () {
+    const own = Registry.define({ id: "catalog", schema: Schema.Struct({ name: Schema.String, count: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(1))) }) });
+    yield* ctx.registry(own);
+    yield* own.add(ctx, { name: "first" });
+    yield* ${offer}.add(ctx, { title: "x" });
+  }) }`));
 
   const { setUp, failures } = await register("foreign", "malformed", "array", "catalog", "provider");
 
   expect(failures.map(({ name, cause }) => [name, cause instanceof Error ? cause.message : cause])).toEqual([
     ["foreign", "invalid or duplicate registry provider.offers"],
-    ["malformed", expect.stringContaining("registry malformed: schema is invalid")],
+    ["malformed", "registry malformed: its schema must be a Schema from effect"],
   ]);
   expect(setUp.map(pkg => pkg.name)).toEqual(["array", "catalog", "provider"]);
   expect([...setUp[1].registered.registries.keys()]).toEqual(["catalog"]);
@@ -137,6 +138,6 @@ test("registration checks registry ids and compiles schemas; values wait for gat
   ]);
   const gathered = parseEntries({ dir, references: [] }, setUp);
 
-  expect(problemLines(gathered.problems)).toEqual(["package array: provider.offers: value must be object"]);
+  expect(problemLines(gathered.problems)).toEqual(["package array: provider.offers: Expected object"]);
   expect(gathered.rows.get("catalog")?.[0]?.value).toEqual({ name: "first", count: 1 });
 });

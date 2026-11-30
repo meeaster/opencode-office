@@ -207,7 +207,7 @@ const installTools = Effect.fnUntraced(function* (office: Office) {
 
   if ((yield* machineFiles(office)).length === 0) return;
 
-  if ((yield* plain(() => claim(office))).kind !== "ours") {
+  if ((yield* claim(office)).kind !== "ours") {
     const confD = yield* globalConfD();
 
     return yield* plain(() => say(`machine.toml and the packages' setup in .office/mise/ aren't linked into ${confD}, so they apply nowhere and nothing installs them; run office setup (unattended: office setup --manage-machine), then office sync and office up`, "office: "));

@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { activeRecord } from "../../../../packages/tools/applied-legacy.ts";
+import { activeRecord } from "../../../../packages/tools/applied.ts";
 import { activate, projectionPath, toolsState } from "../applied.ts";
 import { firewalledMise, reconcileTools } from "../host.ts";
 import { officeMise } from "../registry.ts";
@@ -13,11 +13,11 @@ import { isolatedEnvironment } from "../selection.ts";
 import { git } from "../../../git.ts";
 import { hostEnvironment } from "../../machine/host-env.ts";
 import { hostLayout } from "../sfw.ts";
-import { hostFolders } from "../../machine/paths.ts";
+import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { hostToolsRoot } from "../mise-bootstrap.ts";
 import { officeTool } from "../host-tools.ts";
 import { globalConfD, linkName } from "../../mise-integration/machine-files.ts";
-import { grantConsent, readMachine } from "../../machine/record.ts";
+import { grantConsent } from "../../machine/record.ts";
 import { loadOffice } from "../../../office.ts";
 import { toolPath } from "../../../tool.ts";
 import { gatherPackages } from "../../../gather.ts";
@@ -82,7 +82,8 @@ function write(path: string, content: string): void {
 function installSfw(): void {
   const path = hostLayout(hostFolders(), "").sfw;
   const text = '#!/bin/sh\nexec "$@"\n';
-  const record = readMachine();
+  const recordPath = hostFolders().machineRecord;
+  const record: { files: { path: string }[] } | undefined = existsSync(recordPath) ? JSON.parse(readFileSync(recordPath, "utf8")) : undefined;
 
   if (record === undefined) throw new Error("installSfw lists sfw in the machine record, which needs the office's consent first");
   write(path, text);
@@ -101,7 +102,7 @@ function work(): string[] {
 }
 
 function requires(name: string, tool: string, minimum: string, bin: string): void {
-  writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{setup(ctx){tools.require(ctx,{name:${JSON.stringify(tool)},minimum:${JSON.stringify(minimum)},bin:${JSON.stringify(bin)}})}}`, 'import { tools } from "@office/tools";'), { dependencies: ["tools"] });
+  writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{setup: ctx => tools.require(ctx,{name:${JSON.stringify(tool)},minimum:${JSON.stringify(minimum)},bin:${JSON.stringify(bin)}})}`, 'import { tools } from "@office/tools";'), { dependencies: ["tools"] });
 }
 
 function select(...entries: string[]): void {
@@ -241,7 +242,7 @@ test("the CLI's lookups, the environment file and native tasks take the applied 
   await published();
   installSfw();
   requires("alpha", "core:bun", "1.4.4", "bun");
-  writePackage(join(office, "packages/beta/office.ts"), definitionText('{setup(ctx){mise.tasks.add(ctx, {name:"audit",description:"Run audit",script:"audit.sh"})}}', 'import { mise } from "@office/mise-integration";'), { dependencies: ["mise-integration"] });
+  writePackage(join(office, "packages/beta/office.ts"), definitionText('{setup: ctx => mise.tasks.add(ctx, {name:"audit",description:"Run audit",script:"audit.sh"})}', 'import { mise } from "@office/mise-integration";'), { dependencies: ["mise-integration"] });
   write(join(office, "packages/beta/audit.sh"), "true\n");
   select("alpha", "beta");
   const owner = '[settings]\nexperimental = true\n\n[tools]\nbun = "1.4.4" # the owner\'s hold\nzig = "0.15.2"\n';

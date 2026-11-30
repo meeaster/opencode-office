@@ -35,8 +35,8 @@ function office(name: string) {
 
   cpSync(example, join(f.dir, "packages/mirrors"), { recursive: true });
   writePackage(join(f.dir, "packages/tracer/office.ts"), definitionText(`{
-    sync() { appendFileSync(process.env.PROBE, "sync\\n"); },
-    fullSync: () => [{ item: "trace", run(output) { output("traced"); appendFileSync(process.env.PROBE, "full\\n"); return { ok: true, summary: "traced" }; } }],
+    sync: () => Effect.sync(() => { appendFileSync(process.env.PROBE, "sync\\n"); }),
+    fullSync: () => Effect.succeed([{ item: "trace", run: output => Effect.sync(() => { output("traced"); appendFileSync(process.env.PROBE, "full\\n"); return { ok: true, summary: "traced" }; }) }]),
   }`, 'import { appendFileSync } from "node:fs";'));
   // Every Git command of every process, so a test sees which ran.
   write(join(f.home, "bin/git"), `#!/bin/sh\necho "$*" >> "${log}"\nexec "${bin}/git" "$@"\n`, 0o755);
@@ -113,7 +113,7 @@ test("a fatal admission or sync function runs no full-sync work, from this set o
 
   // A sync function that throws keeps stopping the sync there, as before.
   o.yaml(`        - {name: healthy, description: Reachable mirror, url: '${healthy}'}\n`, "  - name: breaker\n");
-  writePackage(join(o.dir, "packages/breaker/office.ts"), definitionText('{ sync() { throw Error("breaker broke"); } }'));
+  writePackage(join(o.dir, "packages/breaker/office.ts"), definitionText('{ sync: () => Effect.fail(new PackageError({ message: "breaker broke" })) }'));
   const stopped = o.cli(1, "sync");
 
   expect(stopped).toContain("package breaker: its sync failed: breaker broke; the new package set is active and the rest of this sync did not run");
@@ -133,7 +133,7 @@ test("a package's session text reaches the office plugin from the applied settin
 
   // An edit sync hasn't applied changes nothing, and a newly selected, unsynced package blocks no other's text.
   o.yaml("        - {name: notes, description: Edited, url: 'https://example.invalid/notes.git'}\n", "  - name: unsynced\n");
-  writePackage(join(o.dir, "packages/unsynced/office.ts"), definitionText("{ session: () => 'unsynced' }"));
+  writePackage(join(o.dir, "packages/unsynced/office.ts"), definitionText("{ session: () => Effect.succeed('unsynced') }"));
   expect(o.cli(0, "instructions", "--packages")).toEndWith(text);
 
   o.yaml("        - {name: notes, description: Edited, url: 'https://example.invalid/notes.git'}\n");
@@ -170,13 +170,13 @@ test("full-sync work that leaves a line sync can't read, or an item unsettled, f
   const o = office("unsettled-work");
 
   writePackage(join(o.dir, "packages/garbler/office.ts"), definitionText(`{
-    fullSync: () => [{ item: "garble", run() { writeSync(4, "not an event\\n"); return { ok: true }; } }],
+    fullSync: () => Effect.succeed([{ item: "garble", run: () => Effect.sync(() => { writeSync(4, "not an event\\n"); return { ok: true }; }) }]),
   }`, 'import { writeSync } from "node:fs";'));
   o.yaml("        - {name: diary, description: Local only}\n", "  - name: garbler\n");
   expect(o.cli(1, "sync")).toContain("FAILED packages' full-sync work: the package reader sent a line sync can't read");
 
   writePackage(join(o.dir, "packages/garbler/office.ts"), definitionText(`{
-    fullSync: () => [{ item: "quit", run(output) { output("leaving"); process.exit(0); } }],
+    fullSync: () => Effect.succeed([{ item: "quit", run: output => Effect.sync(() => { output("leaving"); process.exit(0); }) }]),
   }`));
   expect(o.cli(1, "sync")).toContain("garbler: quit: FAILED: it stopped before it finished");
 });

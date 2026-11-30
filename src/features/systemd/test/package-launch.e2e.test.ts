@@ -71,17 +71,17 @@ esac
 
     const profile = (value: string, extra = "") => definitionText(`{
       settings: ${settingsSchema({ recipe: false })},
-      setup(ctx) {
-        mise.recipes.add(ctx, {
+      setup: ctx => Effect.gen(function* () {
+        yield* mise.recipes.add(ctx, {
           name: "profile", setting: "recipe", description: "Profile", platforms: ["ubuntu-24.04-amd64"],
           bootstrap: "bootstrap.toml", ready: [${JSON.stringify(exe)}], env: { FROM_CLAIM: ${JSON.stringify(value)} },
         });
         ${extra}
-      },
+      }),
     }`, 'import { mise } from "@office/mise-integration";' + (extra ? '\nimport { systemd } from "@office/systemd";' : ""));
 
     writePackage(join(pkg, "office.ts"), profile("visible", `
-      systemd.userUnits.add(ctx, { id: "observe", render: facts => "[Service]\\n" + facts.launch("start.sh") + "\\n[Install]\\nWantedBy=default.target\\n" });
+      yield* systemd.userUnits.add(ctx, { id: "observe", render: facts => "[Service]\\n" + facts.launch("start.sh") + "\\n[Install]\\nWantedBy=default.target\\n" });
     `), { dependencies: ["mise-integration", "systemd"] });
     writeFileSync(join(pkg, "bootstrap.toml"), "[bootstrap.packages]\n");
     writeFileSync(join(pkg, "start.sh"), 'printf "%s\\n" "${FROM_CLAIM-none}:$MISE_AUTO_INSTALL/$MISE_NOT_FOUND_AUTO_INSTALL:$CODEX_HOME"');
