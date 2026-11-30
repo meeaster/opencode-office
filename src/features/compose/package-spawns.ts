@@ -87,6 +87,7 @@ const remove = Effect.fnUntraced(function* (kind: SpawnedKind, args: string[], n
  * are warnings, so Compose still runs.
  */
 export const sweepSpawned = Effect.fn("packageSpawns.sweepSpawned")(function* (labels: string[], why: string) {
+  // @effect-diagnostics-next-line returnEffectInGen:off -- succeeds with the network removal, which the caller runs after Compose
   if (labels.length === 0) return Effect.void;
 
   const { found, errors } = yield* listSpawned(labels);
@@ -100,6 +101,7 @@ export const sweepSpawned = Effect.fn("packageSpawns.sweepSpawned")(function* (l
 
   yield* report([...errors, ...yield* remove("container", ["rm", "--force"], sweep.containers)]);
 
+  // @effect-diagnostics-next-line returnEffectInGen:off -- succeeds with the network removal, which the caller runs after Compose
   return Effect.gen(function* () {
     yield* report(yield* remove("network", ["network", "rm"], sweep.networks));
 

@@ -73,6 +73,7 @@ const interrupted = Effect.gen(function* () {
 
   yield* Effect.acquireRelease(Effect.sync(() => process.once("SIGINT", stop)), () => Effect.sync(() => process.off("SIGINT", stop)));
 
+  // @effect-diagnostics-next-line returnEffectInGen:off -- succeeds with the wait, which the caller runs later
   return Deferred.await(signal);
 });
 

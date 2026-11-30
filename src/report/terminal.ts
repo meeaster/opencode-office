@@ -612,6 +612,7 @@ class TerminalStage implements Stage {
       yield* this.clearLog();
       yield* this.flush();
 
+      // @effect-diagnostics-next-line returnEffectInGen:off -- succeeds with the resume, which the caller runs later
       return Effect.gen({ self: this }, function* () {
         this.paused += performance.now() - at;
 
@@ -726,6 +727,7 @@ class TerminalStage implements Stage {
 
         yield* this.screen.step(wrap(this.screen.columns, what));
 
+        // @effect-diagnostics-next-line returnEffectInGen:off -- succeeds with the resume, which the release runs
         return resume;
       })),
       () => body,
