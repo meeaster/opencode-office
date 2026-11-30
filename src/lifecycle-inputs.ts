@@ -11,6 +11,7 @@ import { updateExcluded } from "./exclude-plumbing.ts";
 import type { Gathered } from "./gather.ts";
 import { type Office, OfficeError } from "./office.ts";
 import { hostTimers } from "./features/systemd/timers.ts";
+import type { UserSystemd } from "./features/systemd/user-systemd.ts";
 import { officeCommand } from "./tool.ts";
 
 /** The office's mode as packages see it: managed host is the host with office managing the server. */
@@ -28,9 +29,9 @@ export function officeInfo(office: Pick<Office, "dir" | "name" | "opencode">): O
  * runs with the services and environment of the caller that built them, not the package's.
  */
 export const packageHost = Effect.fn("lifecycleInputs.packageHost")(function* (office: Office, name: string, { readOnly = false } = {}) {
-  const services = yield* Effect.context<PackageServices>();
+  const services = yield* Effect.context<PackageServices | UserSystemd>();
   const timers = hostTimers(office, name);
-  const own = <A>(effect: Effect.Effect<A, OfficeError, PackageServices>) => effect.pipe(Effect.mapError(error => new PackageError({ message: error.message })), Effect.provide(services));
+  const own = <A>(effect: Effect.Effect<A, OfficeError, PackageServices | UserSystemd>) => effect.pipe(Effect.mapError(error => new PackageError({ message: error.message })), Effect.provide(services));
   const status = () => own(timers.status());
 
   if (readOnly) {
@@ -111,7 +112,7 @@ const runHook = Effect.fnUntraced(function* (office: Office, gathered: Pick<Gath
  * that fails on a problem stops the rest. An `up` reaches Executor with the caller's HTTP client.
  */
 export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: SyncRun): Stream.Stream<PackageLines, never, PackageServices>;
-export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: UpRun): Stream.Stream<PackageLines, never, PackageServices | HttpClient.HttpClient>;
-export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: HookRun): Stream.Stream<PackageLines, never, PackageServices | HttpClient.HttpClient> {
+export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: UpRun): Stream.Stream<PackageLines, never, PackageServices | HttpClient.HttpClient | UserSystemd>;
+export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: HookRun): Stream.Stream<PackageLines, never, PackageServices | HttpClient.HttpClient | UserSystemd> {
   return Stream.fromIterable(gathered.packages.filter(({ manifest }) => manifest[run.phase] !== undefined)).pipe(Stream.mapEffect(item => runHook(office, gathered, run, item)));
 }

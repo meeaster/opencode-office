@@ -1,6 +1,5 @@
 // The `office` command: initialize, sync, check and run an office. See README.md.
-import * as BunServices from "@effect/platform-bun/BunServices";
-import { Console, Effect, Layer, Result, Runtime } from "effect";
+import { Console, Effect, Result, Runtime } from "effect";
 
 import { commandHelp, dispatchCommand, type Reader } from "./direct-commands.ts";
 import { commandWords, packageRoute, reservedWord } from "./command-table.ts";
@@ -13,7 +12,7 @@ import { shutdownPackages } from "./loader/lifecycle/shutdown.ts";
 import { emitEvent, runFullSync } from "./loader/lifecycle/full-sync.ts";
 import { evaluateAccess } from "./loader/access.ts";
 import { version } from "./tool.ts";
-import { httpClient } from "./lib/http.ts";
+import { cliLayer } from "./lib/services.ts";
 
 // The CLI's own commands, with the parser they are declared with, load only when one runs.
 const commands = Effect.promise(() => import("./commands/office.ts"));
@@ -180,4 +179,4 @@ const runMain = Runtime.makeRunMain(({ fiber, teardown }) => {
   }));
 });
 
-runMain(rendered(main).pipe(Effect.provide(Layer.merge(BunServices.layer, httpClient))), { disableErrorReporting: true });
+runMain(rendered(main).pipe(Effect.provide(cliLayer)), { disableErrorReporting: true });

@@ -17,7 +17,8 @@ import { Config, Effect, FileSystem, Result, Schema } from "effect";
 import type { Timer, TimerState } from "../../../sdk/index.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { decode } from "../../parse.ts";
-import { argument, quoted, requireLocalUnit, systemctl, unitDirVariable } from "./systemd.ts";
+import { argument, quoted, requireLocalUnit, unitDirVariable } from "./systemd.ts";
+import { UserSystemd } from "./user-systemd.ts";
 import { officeCommand } from "../../tool.ts";
 import { executorPort } from "../../lib/ports.ts";
 import { machineFolders } from "../machine/paths.ts";
@@ -196,15 +197,16 @@ const requireTimers = Effect.fnUntraced(function* (office: Pick<Office, "name">,
 /** Stops and removes generated unit files; returns the line saying so, or none. */
 const stopUnits = Effect.fnUntraced(function* (files: readonly string[]) {
   const fs = yield* FileSystem.FileSystem;
+  const systemd = yield* UserSystemd;
   const dir = (yield* machineFolders).systemdUser;
   const timers = files.filter((file) => file.endsWith(".timer"));
   const services = files.filter((file) => file.endsWith(".service"));
 
   for (const file of files) yield* requireLocalUnit(file);
 
-  if (timers.length > 0) yield* systemctl(["disable", "--now", ...timers]);
+  if (timers.length > 0) yield* systemd.disable(timers);
 
-  if (services.length > 0) yield* systemctl(["stop", ...services]);
+  if (services.length > 0) yield* systemd.stop(services);
 
   for (const file of files) yield* fs.remove(join(dir, file));
 
@@ -216,7 +218,7 @@ const removeUnits = Effect.fnUntraced(function* (files: readonly string[]) {
   if (files.length === 0) return [];
   const lines = yield* stopUnits(files);
 
-  yield* systemctl(["daemon-reload"]);
+  yield* UserSystemd.use(systemd => systemd.reload);
 
   return lines;
 });
@@ -275,8 +277,10 @@ const writeTimers = Effect.fnUntraced(function* (office: Office, owner: TimerOwn
     );
   }
 
-  yield* systemctl(["daemon-reload"]);
-  yield* systemctl(["enable", "--now", ...wanted.map((timer) => `${timer.unit}.timer`)]);
+  const systemd = yield* UserSystemd;
+
+  yield* systemd.reload;
+  yield* systemd.enable(wanted.map((timer) => `${timer.unit}.timer`), { start: true });
 
   return [...lines, ...wanted.map(timer => `timer ${timer.unit}: ${timer.calendar}, ${timer.description}`)];
 });
@@ -302,19 +306,15 @@ const timerStatus = Effect.fnUntraced(function* (office: Pick<Office, "name">, o
 
     if (!timer) return { id, files: "service", active: false, calendar: "", persistent: false } satisfies TimerState;
     const text = utf8.decode(yield* fs.readFile(join(dir, `${name}.timer`)));
-    const shown = yield* systemctl(["show", `${name}.timer`, "--property=ActiveState,NextElapseUSecRealtime,LastTriggerUSec"]);
-    const property = (key: string) => new RegExp(`^${key}=(.*)$`, "m").exec(shown)?.[1] || undefined;
+    const { active, next, last } = yield* UserSystemd.use(systemd => systemd.timer(`${name}.timer`));
 
     const state: TimerState = {
       id,
       files: service ? "pair" : "timer",
-      active: property("ActiveState") === "active",
+      active,
       calendar: /^OnCalendar=(.*)$/m.exec(text)?.[1] ?? "",
       persistent: /^Persistent=true$/m.test(text),
     };
-
-    const next = property("NextElapseUSecRealtime");
-    const last = property("LastTriggerUSec");
 
     if (next !== undefined) state.next = next;
 

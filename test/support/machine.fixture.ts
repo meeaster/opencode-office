@@ -57,7 +57,7 @@ export async function reportMachine(at: string) {
   const config = await readOffice(at);
   const gathered = await run(gatherPackages(config, { machine: true }));
 
-  return run(machineReport(config, machineReconciliation, gathered.complete ? gathered : undefined));
+  return run(machineReport(config, await run(machineReconciliation), gathered.complete ? gathered : undefined));
 }
 
 export const host = "opencode:\n  mode: host\n  url: http://127.0.0.1:49999\n";

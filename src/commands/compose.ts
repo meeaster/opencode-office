@@ -475,7 +475,7 @@ export const startExecutor = Effect.fn("compose.startExecutor")(function* (offic
 
 /** Removes every file the office wrote on this machine, and its consent; succeeds with what changed. */
 export const releaseMachine = Effect.fn("compose.releaseMachine")(function* (office: Office) {
-  return yield* releaseOwnedMachine(office, machineReconciliation);
+  return yield* releaseOwnedMachine(office, yield* machineReconciliation);
 });
 
 /**
