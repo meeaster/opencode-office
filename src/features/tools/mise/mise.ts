@@ -20,7 +20,7 @@ export class Mise extends Context.Service<Mise, MiseOperations>()("office/Mise")
       Context.add(Path.Path, yield* Path.Path),
     );
     // Every command builds this layer: the live code loads on the first operation, so a command that runs no mise pays for none.
-    const live = yield* Effect.cached(Effect.promise(() => import("./live.ts")).pipe(Effect.map(module => module.make(services))));
+    const live = yield* Effect.cached(Effect.promise(() => import("./live.ts")).pipe(Effect.flatMap(module => module.make(services))));
     const on = <A, E>(name: string, use: (mise: MiseOperations) => Effect.Effect<A, E>) => Effect.flatMap(live, use).pipe(Effect.withSpan(`Mise.${name}`));
 
     return Mise.of({

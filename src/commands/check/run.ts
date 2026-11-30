@@ -67,7 +67,7 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
     stage: stage === undefined ? undefined : { detail: text => emit(stage.detail(text)) },
   }));
 
-  yield* inOrder([
+  const steps = [
     step(output => packageChecks(office, output.report, run, asked.running)),
     step(output => withdrawnClones(office, output.report)),
     step(output => spawnChecks(office, output.report, asked.running)),
@@ -99,7 +99,11 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
       yield* output.detail("outside skills and plugins");
       yield* outsideSection(office, output.report, root, line => output.show("note", line), run);
     })),
-  ], concurrency);
+  ] as const;
+  // The run's errors and services are every step's, which an array of differently typed steps doesn't infer by itself.
+  type Steps = ReturnType<(typeof steps)[number]>;
+
+  yield* inOrder<Effect.Error<Steps>, Effect.Services<Steps>>(steps, concurrency);
   yield* flush;
 
   const { passed, warnings, failed } = yield* Ref.get(counts);

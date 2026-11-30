@@ -113,6 +113,24 @@ test("within one command each file's version and registry are asked once; a mise
   expect(calls().map(call => call.args[0])).toEqual(["--version", "registry", "--version", "registry"]);
 });
 
+test("concurrent askers share one lookup; what is installed is read once per tool until this layer installs", async () => {
+  answer("version", "2026.11.7\n");
+  answer("ls", JSON.stringify([{ version: "1.2.0" }]));
+
+  await run(Effect.gen(function* () {
+    yield* Effect.all([live(m => m.version(mise)), live(m => m.version(mise)), live(m => m.installed(mise, "age")), live(m => m.installed(mise, "age"))], { concurrency: "unbounded" });
+    yield* live(m => m.installed(mise, "gh"));
+    yield* live(m => m.installHost({ argv: [mise] }, ["age@1.3.2"]));
+    yield* live(m => m.installed(mise, "age"));
+  }));
+
+  const asked = calls().map(call => call.args.slice(0, 4).join(" "));
+
+  // The first two ran at once, in either order.
+  expect(asked.slice(0, 2).toSorted()).toEqual(["--version", "ls --installed --json age"]);
+  expect(asked.slice(2)).toEqual(["ls --installed --json gh", "install age@1.3.2", "ls --installed --json age"]);
+});
+
 test("resolve asks which in the office's folder under the caller's config, installing nothing; only an absolute path counts", async () => {
   answer("which", "/opt/node/bin/node\n");
   process.env.MISE_ENV = "work";

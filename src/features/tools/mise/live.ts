@@ -6,7 +6,7 @@
 import { accessSync, constants } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 
-import { Config, type Context, Effect, FileSystem, Option, type PlatformError, Result, Schema } from "effect";
+import { Cache, Config, type Context, Effect, FileSystem, Option, type PlatformError, Result, Schema } from "effect";
 import { ChildProcess } from "effect/process";
 
 import { OfficeError } from "../../../office.ts";
@@ -160,7 +160,7 @@ const isNative = (path: string) => Effect.gen(function* () {
   return Option.isSome(head) && head.value.length === 2 && new TextDecoder("latin1").decode(head.value) !== "#!";
 }).pipe(Effect.orElseSucceed(() => false));
 
-export function make(services: Context.Context<MiseServices>): MiseOperations {
+export const make = (services: Context.Context<MiseServices>): Effect.Effect<MiseOperations> => Effect.gen(function* () {
   const provided = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provideContext(effect, services);
 
   /** Runs `argv` to its end with its output kept: in `cwd`, with exactly `env`, or the caller's environment and `env` over it with `extendEnv`. */
@@ -185,26 +185,23 @@ export function make(services: Context.Context<MiseServices>): MiseOperations {
     Effect.orElseSucceed(() => undefined),
   );
 
-  /** `read`'s answer for the file at `path`, asked once per file this layer sees: one command, one process. Unreadable files are always asked. */
-  const oncePerFile = <A, E>(answers: Map<string, Effect.Effect<A, E>>, path: string, read: Effect.Effect<A, E>) => Effect.gen(function* () {
-    const key = yield* fileIdentity(path);
+  /** The path a key of `fileIdentity`'s names, and what follows it. */
+  const pathOf = (key: string) => key.slice(0, key.indexOf("\0"));
 
-    if (key === undefined) return yield* read;
-    let answer = answers.get(key);
+  /**
+   * The answer `cache` gives for the file at `path`, looked up once per file this layer sees (one
+   * command, one process), concurrent askers waiting for the one lookup. A file that can't be read
+   * is asked every time.
+   */
+  const oncePerFile = <A, E>(cache: Cache.Cache<string, A, E>, path: string, read: (path: string) => Effect.Effect<A, E>, suffix = "") => Effect.flatMap(fileIdentity(path), key => key === undefined ? read(path) : Cache.get(cache, `${key}\0${suffix}`));
 
-    if (answer === undefined) {
-      answer = yield* Effect.cached(read);
-      answers.set(key, answer);
-    }
-
-    return yield* answer;
-  });
-
-  const versions = new Map<string, Effect.Effect<string | undefined>>();
-
-  const version = (path: string) => oncePerFile(versions, path, ran([path, "--version"], { timeout: 30_000, env: { MISE_NO_CONFIG: "1" }, extendEnv: true }).pipe(
+  const readVersion = (path: string) => ran([path, "--version"], { timeout: 30_000, env: { MISE_NO_CONFIG: "1" }, extendEnv: true }).pipe(
     Effect.map(result => result.status === 0 ? /^(\d+\.\d+\.\d+(?:-[\w.-]+)?)/.exec(result.stdout)?.[1] : undefined),
-  ));
+  );
+
+  const versions = yield* Cache.make({ lookup: (key: string) => readVersion(pathOf(key)), capacity: 64 });
+
+  const version = (path: string) => oncePerFile(versions, path, readVersion);
 
   /** Runs mise without config from `/`; what it printed, trimmed, or undefined when it failed. */
   const hostAnswer = (mise: string, args: readonly string[]) => ran([mise, ...args], { cwd: "/", timeout: 600_000, env: noConfig, extendEnv: true }).pipe(
@@ -248,7 +245,29 @@ export function make(services: Context.Context<MiseServices>): MiseOperations {
     return yield* body(env);
   }));
 
-  const registries = new Map<string, Effect.Effect<ToolRegistry, OfficeError>>();
+  const readRegistry = (mise: string) => Effect.gen(function* () {
+    const result = yield* ran([mise, "registry", "--json"], { cwd: "/", timeout: 60_000, env: { MISE_NO_CONFIG: "1" }, extendEnv: true });
+
+    if (result.status !== 0) return yield* new OfficeError({ message: `${mise} registry --json failed: ${result.stderr.trim() || `exit status ${result.status}`}` });
+    const registry = parseRegistry(result.stdout);
+
+    if (Result.isFailure(registry)) return yield* new OfficeError({ message: registry.failure });
+
+    return registry.success;
+  });
+
+  const registries = yield* Cache.make({ lookup: (key: string) => readRegistry(pathOf(key)), capacity: 64 });
+
+  const readInstalled = (mise: string, tool: string) => Effect.gen(function* () {
+    const text = yield* hostAnswer(mise, ["ls", "--installed", "--json", tool]);
+    const read = text === undefined ? undefined : readJson(Installs, text);
+
+    return read === undefined || Result.isFailure(read) ? undefined : read.success.filter(entry => entry.installed !== false).map(entry => entry.version);
+  });
+
+  // What the host has installed changes only when this layer installs, which forgets it all.
+  const installs = yield* Cache.make({ lookup: (key: string) => readInstalled(pathOf(key), key.slice(key.lastIndexOf("\0") + 1)), capacity: 64 });
+  const installing = <A, E>(effect: Effect.Effect<A, E>) => effect.pipe(Effect.ensuring(Cache.invalidateAll(installs)));
 
   return {
     executable: provided(Effect.gen(function* () {
@@ -278,16 +297,7 @@ export function make(services: Context.Context<MiseServices>): MiseOperations {
 
     version,
 
-    registry: mise => oncePerFile(registries, mise, Effect.gen(function* () {
-      const result = yield* ran([mise, "registry", "--json"], { cwd: "/", timeout: 60_000, env: { MISE_NO_CONFIG: "1" }, extendEnv: true });
-
-      if (result.status !== 0) return yield* new OfficeError({ message: `${mise} registry --json failed: ${result.stderr.trim() || `exit status ${result.status}`}` });
-      const registry = parseRegistry(result.stdout);
-
-      if (Result.isFailure(registry)) return yield* new OfficeError({ message: registry.failure });
-
-      return registry.success;
-    })),
+    registry: mise => oncePerFile(registries, mise, readRegistry),
 
     resolve: (mise, dir, command) => Effect.gen(function* () {
       const result = yield* ran([mise, "which", command], { cwd: dir, timeout: 60_000, env: { ...(yield* callerEnvironment), MISE_AUTO_INSTALL: "0" } });
@@ -297,20 +307,15 @@ export function make(services: Context.Context<MiseServices>): MiseOperations {
       return result.status === 0 && path.startsWith("/") ? path : undefined;
     }),
 
-    installed: (mise, tool) => Effect.gen(function* () {
-      const text = yield* hostAnswer(mise, ["ls", "--installed", "--json", tool]);
-      const read = text === undefined ? undefined : readJson(Installs, text);
-
-      return read === undefined || Result.isFailure(read) ? undefined : read.success.filter(entry => entry.installed !== false).map(entry => entry.version);
-    }),
+    installed: (mise, tool) => oncePerFile(installs, mise, path => readInstalled(path, tool), tool),
 
     installedExecutable: (mise, tool, version, command) => hostAnswer(mise, ["which", command, `--tool=${tool}@${version}`]),
 
-    installHost: (program, specs) => streamed([...program.argv, "install", ...specs], { cwd: "/", timeout: 600_000, env: { ...program.env, ...noConfig } }).pipe(Effect.asVoid),
+    installHost: (program, specs) => installing(streamed([...program.argv, "install", ...specs], { cwd: "/", timeout: 600_000, env: { ...program.env, ...noConfig } }).pipe(Effect.asVoid)),
 
     trust: (mise, config) => streamed([mise, "trust", "--quiet", config], {}).pipe(Effect.asVoid),
 
-    installConfig: (program, dir) => streamed([...program.argv, "install", "--quiet"], { cwd: dir, env: program.env }).pipe(Effect.asVoid),
+    installConfig: (program, dir) => installing(streamed([...program.argv, "install", "--quiet"], { cwd: dir, env: program.env }).pipe(Effect.asVoid)),
 
     outdated: (mise, dir, pins, age) => Effect.gen(function* () {
       const result = yield* checked(inFolder({ argv: [mise] }, dir, ["outdated", "--bump", "--json", "--", ...pins], { MISE_MINIMUM_RELEASE_AGE: age }));
@@ -323,7 +328,7 @@ export function make(services: Context.Context<MiseServices>): MiseOperations {
 
     latest: (mise, dir, spec, age) => checked(inFolder({ argv: [mise] }, dir, ["latest", spec, ...(age === undefined ? [] : ["--minimum-release-age", age])])).pipe(Effect.map(result => result.stdout.trim())),
 
-    install: (program, dir, specs) => checked(inFolder(program, dir, ["install", ...specs])).pipe(Effect.asVoid),
+    install: (program, dir, specs) => installing(checked(inFolder(program, dir, ["install", ...specs])).pipe(Effect.asVoid)),
 
     lock: (mise, dir) => checked(inFolder({ argv: [mise] }, dir, ["lock"])).pipe(Effect.asVoid),
 
@@ -378,5 +383,5 @@ export function make(services: Context.Context<MiseServices>): MiseOperations {
       Effect.flatMap(succeeded),
       Effect.asVoid,
     )),
-  };
-}
+  } satisfies MiseOperations;
+});
