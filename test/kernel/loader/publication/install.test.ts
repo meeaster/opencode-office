@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { Deferred, Effect, Fiber, FileSystem } from "effect";
 import { checkoutLease, publicationLease } from "../../../../src/checkout-lease.ts";
 import { installPackages } from "../../../../src/loader/publication/install.ts";
 import { defaultPins, editLock, publicationBusy, readLock, readLockSection, readLockText, writeLock } from "../../../../src/versions.ts";
@@ -56,6 +56,38 @@ test("install replaces package folders and merges only the packages lock section
     ["core:node", { version: "26.13.1" }],
   ]));
   expect(readFileSync(join(dir, "office.yaml"), "utf8")).toBe(updated);
+});
+
+test("an install interrupted once it starts moving folders finishes moving them first", async () => {
+  const installed = join(dir, ".office/packages");
+  mkdirSync(join(installed, "notes"), { recursive: true });
+  writeFileSync(join(installed, "notes/edition"), "old");
+  const candidate = await stage();
+
+  await run(Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const moving = yield* Deferred.make<void>();
+    const gate = yield* Deferred.make<void>();
+
+    // The first move waits for the gate, so the interruption arrives while it is held.
+    const held: FileSystem.FileSystem["rename"] = (from, to) => Deferred.succeed(moving, undefined).pipe(
+      Effect.andThen(Deferred.await(gate)),
+      Effect.andThen(fs.rename(from, to)),
+    );
+
+    const fiber = yield* installPackages(candidate, updated, packages).pipe(Effect.provideService(FileSystem.FileSystem, { ...fs, rename: held }), Effect.forkChild);
+
+    yield* Deferred.await(moving);
+    const interrupted = yield* Fiber.interrupt(fiber).pipe(Effect.forkChild);
+
+    yield* Deferred.succeed(gate, undefined);
+    yield* Fiber.join(interrupted);
+  }));
+
+  expect(readFileSync(join(installed, "notes/edition"), "utf8")).toBe("incoming");
+  expect(readFileSync(join(dir, ".office/selection.json"), "utf8")).toBe("[]");
+  expect(readFileSync(join(dir, "office.yaml"), "utf8")).toBe(updated);
+  expect(await run(readLockSection(dir, "packages"))).toEqual(packages);
 });
 
 test("install refuses independently changed config and lock entries, before moving any folders", async () => {
