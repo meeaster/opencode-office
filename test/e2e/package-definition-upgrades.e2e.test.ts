@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, lstatSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { git } from "../../src/git.ts";
+import { git } from "../support/git.ts";
 import { loadOffice } from "../../src/office.ts";
 import { Effect } from "effect";
 import { preparePackageServices } from "../../src/features/compose/package-services.ts";

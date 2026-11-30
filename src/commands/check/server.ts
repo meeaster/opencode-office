@@ -45,7 +45,7 @@ export const rootSession = Effect.fn("check.rootSession")(function* (office: Off
     const linkedClones: Office["plugins"] = [];
 
     for (const plugin of office.plugins) {
-      const link = yield* plain(() => entryAt(office, plugin.name));
+      const link = yield* entryAt(office, plugin.name);
 
       if (link?.office === true && !link.copied && link.target === cloneTarget(plugin.name) && (yield* fs.exists(join(office.dir, cloneFolder, plugin.name, ".git")).pipe(Effect.orElseSucceed(() => false)))) linkedClones.push(plugin);
     }

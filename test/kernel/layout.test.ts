@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { git } from "../../src/git.ts";
+import { git } from "../support/git.ts";
 import { unignoredFolders } from "../../src/layout.ts";
 import { run } from "../support/effect.ts";
 

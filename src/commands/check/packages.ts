@@ -48,26 +48,26 @@ export const drift = Effect.fn("check.drift")(function* (office: Office, { loade
     }
   }
 
-  const copies = yield* plain(() => readCopies(office));
+  const copies = yield* readCopies(office);
   const cloned = new Set(office.plugins.map(plugin => plugin.name));
 
   for (const name of copies) {
     if (!loaded.unread.has(name) && !loaded.plugins.has(name)) problems.push(`${pluginFolder}/${name} is a copy of no declared package plugin (office sync removes it)`);
   }
 
-  for (const { name, office: owned, target, copied } of yield* plain(() => pluginEntries(office, copies))) {
+  for (const { name, office: owned, target, copied } of yield* pluginEntries(office, copies)) {
     if (copied || !owned || target === undefined || loaded.unread.has(name) || loaded.plugins.has(name) || (cloned.has(name) && target === cloneTarget(name))) continue;
     problems.push(`${pluginFolder}/${name} links to ${target}, the plugin of no declared package or clone (office sync removes it)`);
   }
 
   for (const clone of pluginClones(office)) {
-    const link = yield* plain(() => entryAt(office, clone.name, copies));
+    const link = yield* entryAt(office, clone.name, copies);
 
     if ((yield* exists(join(clone.dir, ".git"))) && !(link?.office && !link.copied && link.target === cloneTarget(clone.name))) problems.push(`plugin ${clone.name} is cloned but ${pluginFolder}/${clone.name} doesn't link to it${link && !link.office ? " (an entry of the office's own is there)" : " (office sync links it)"}`);
   }
 
-  const { packages } = yield* plain(() => resolvePackages(office));
-  const builtins = yield* plain(() => builtinPackages());
+  const { packages } = yield* resolvePackages(office);
+  const builtins = yield* builtinPackages();
 
   for (const folder of yield* localFolders(office)) {
     if (builtins.includes(folder)) problems.push(`packages/${folder}/ has the name of a built-in package, which an entry without repo always means; rename the folder and the package name in its definition and office.yaml`);
@@ -111,8 +111,8 @@ export const packageChecks = Effect.fn("check.packageChecks")(function* (office:
   const { installed, plugins } = loaded;
   const problems = [...gathered.problems, ...loaded.problems.filter(problem => !gathered.problems.some(known => known.message === problem.message))];
   const shared = sharedNamespaces(installed);
-  const copies = yield* plain(() => readCopies(office));
-  const { packages } = yield* plain(() => resolvePackages(office));
+  const copies = yield* readCopies(office);
+  const { packages } = yield* resolvePackages(office);
   const reported = new Set<string>();
   let running: string[] | undefined;
 

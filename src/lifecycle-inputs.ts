@@ -2,11 +2,12 @@
 // registries: the office as the SDK describes it, and the host helpers scoped to the package; and
 // how it reads what `sync`, `up` and `down` return.
 import { Effect, Result, Schema, Stream } from "effect";
+import type * as HttpClient from "effect/http/HttpClient";
 
-import { type Host, type OfficeInfo, PackageError, type PackageServices } from "../sdk/index.ts";
-import type { Called, PlainSyncInputs, PlainUpInputs } from "./loader/sources/manifest-schema.ts";
+import { type ExclusionUpdate, type Host, type OfficeInfo, PackageError, type PackageServices, type SyncInputs, type UpInputs } from "../sdk/index.ts";
+import type { Called } from "./loader/sources/manifest-schema.ts";
 import { executorAccess } from "./features/executor/executor.ts";
-import { updateExcludedOrThrow } from "./exclude-plumbing.ts";
+import { updateExcluded } from "./exclude-plumbing.ts";
 import type { Gathered } from "./gather.ts";
 import { type Office, OfficeError } from "./office.ts";
 import { hostTimers } from "./features/systemd/timers.ts";
@@ -41,6 +42,17 @@ export const packageHost = Effect.fn("lifecycleInputs.packageHost")(function* (o
   return { timers: { set: wanted => own(timers.set(wanted)), clear: () => own(timers.clear()), status } } satisfies Host;
 });
 
+/**
+ * `updateExcluded` as a package's function gets it: a change to the office's exclude block, failing
+ * with the package's error, run with the services of the caller that built it.
+ */
+export const exclusionUpdate = Effect.fn("lifecycleInputs.exclusionUpdate")(function* (office: Office) {
+  const services = yield* Effect.context<PackageServices>();
+  const update: ExclusionUpdate["updateExcluded"] = change => updateExcluded(office, change).pipe(Effect.mapError(error => new PackageError({ message: error.message })), Effect.provide(services));
+
+  return update;
+});
+
 /** What `sync`, `up` and `down` may return: lines, or nothing. */
 const isReturnedLines = Schema.is(Schema.UndefinedOr(Schema.Array(Schema.String)));
 
@@ -68,14 +80,20 @@ export const packageLines = Effect.fn("lifecycleInputs.packageLines")(function* 
   return { ok: true, lines: (returned.success ?? []).map(line => `package ${name}: ${line}`) } satisfies PackageLines;
 });
 
-type HookRun = ({ phase: "sync" } & Pick<PlainSyncInputs, "exclude" | "updateExcluded">) | ({ phase: "up"; starting: (name: string) => void } & Pick<PlainUpInputs, "toolPostinstallFailed">);
+type SyncRun = { phase: "sync" } & Pick<SyncInputs, "exclude">;
+
+type UpRun = { phase: "up"; starting: (name: string) => void } & Pick<UpInputs, "toolPostinstallFailed">;
+
+type HookRun = SyncRun | UpRun;
 
 type HookPackage = Pick<Gathered, "packages">["packages"][number];
 
 const runHook = Effect.fnUntraced(function* (office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: HookRun, { entry: { name }, manifest, settings }: HookPackage) {
   const inputs = () => ({ office: officeInfo(office), entries: gathered.entries, settings: structuredClone(settings) });
 
-  if (run.phase === "sync") return yield* packageLines(name, run.phase, () => manifest.sync?.({ ...inputs(), exclude: run.exclude, updateExcluded: run.updateExcluded }));
+  const updateExcluded = yield* exclusionUpdate(office);
+
+  if (run.phase === "sync") return yield* packageLines(name, run.phase, () => manifest.sync?.({ ...inputs(), exclude: run.exclude, updateExcluded }));
 
   yield* Effect.sync(() => run.starting(name));
   // Reading the access was part of calling the package's up, so a failure is its problem too.
@@ -85,10 +103,15 @@ const runHook = Effect.fnUntraced(function* (office: Office, gathered: Pick<Gath
 
   const host = yield* packageHost(office, name);
 
-  return yield* packageLines(name, run.phase, () => manifest.up?.({ ...inputs(), host, executor: executor.success, toolPostinstallFailed: run.toolPostinstallFailed, updateExcluded: change => updateExcludedOrThrow(office, change) }));
+  return yield* packageLines(name, run.phase, () => manifest.up?.({ ...inputs(), host, executor: executor.success, toolPostinstallFailed: run.toolPostinstallFailed, updateExcluded }));
 });
 
-/** Each package's `sync` or `up`, in load order, one at a time as the stream is pulled: a consumer that fails on a problem stops the rest. */
-export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: HookRun): Stream.Stream<PackageLines, never, PackageServices> {
+/**
+ * Each package's `sync` or `up`, in load order, one at a time as the stream is pulled: a consumer
+ * that fails on a problem stops the rest. An `up` reaches Executor with the caller's HTTP client.
+ */
+export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: SyncRun): Stream.Stream<PackageLines, never, PackageServices>;
+export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: UpRun): Stream.Stream<PackageLines, never, PackageServices | HttpClient.HttpClient>;
+export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: HookRun): Stream.Stream<PackageLines, never, PackageServices | HttpClient.HttpClient> {
   return Stream.fromIterable(gathered.packages.filter(({ manifest }) => manifest[run.phase] !== undefined)).pipe(Stream.mapEffect(item => runHook(office, gathered, run, item)));
 }

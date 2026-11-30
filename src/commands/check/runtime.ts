@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { executorImage, toolsFor } from "../../features/tools/runtime-pins.ts";
 import { plain, plainPromise } from "../../lib/plain.ts";
-import { ports } from "../../lib/ports.ts";
+import { executorPort } from "../../lib/ports.ts";
 import { executorEnvFile, type Office, readEnvFile } from "../../office.ts";
 import type { Stage } from "../../report/index.ts";
 import { compose, runningPins } from "../compose.ts";
@@ -35,10 +35,10 @@ export const runtime = Effect.fn("check.runtime")(function* (office: Office, rep
   yield* gitChecks(office, report, run.references, declared);
   yield* runningImages(office, report);
 
-  const port = yield* plain(() => ports());
+  const port = yield* executorPort;
 
   const health = yield* settle(
-    HttpClient.get(`http://127.0.0.1:${port.executor}/health`).pipe(Effect.timeout("5 seconds"), Effect.map((response) => response.status)),
+    HttpClient.get(`http://127.0.0.1:${port}/health`).pipe(Effect.timeout("5 seconds"), Effect.map((response) => response.status)),
     (status) => status === 200,
   ).pipe(Effect.catch(error => Effect.succeed(String(error))));
 

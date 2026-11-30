@@ -1,13 +1,12 @@
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { Effect, FileSystem, Option, Result, Schema } from "effect";
 import { editorLinks } from "./loader/installed/links.ts";
-import { git } from "./git.ts";
+import { git, runGit } from "./git.ts";
+import { officeFailure } from "./features/opencode/files.ts";
 import { officeEntries } from "./features/opencode/ownership.ts";
 import { atomicWrite } from "./lib/atomic-write.ts";
 import { type Office, OfficeError } from "./office.ts";
 import { changeText, failure, isFailure, type Change } from "./lib/change.ts";
-import { Schema } from "effect";
 import { appliedSettingsPath } from "../sdk/applied-settings.ts";
 
 // A package's code gives the path: its type is checked here, not trusted.
@@ -21,10 +20,10 @@ const isExcludable = Schema.is(Schema.String.check(Schema.makeFilter(path => {
  * An office-relative path a package's sync function excludes from commits, checked: inside the
  * office, outside `.office/` (excluded whole already) and on one line.
  */
-export function excludedPath(path: string): string {
-  if (!isExcludable(path)) throw new OfficeError(`can't exclude ${JSON.stringify(path)}: it must be a normalized path inside the office and outside .office/`);
+export function excludedPath(path: string): Result.Result<string, OfficeError> {
+  if (!isExcludable(path)) return Result.fail(new OfficeError({ message: `can't exclude ${JSON.stringify(path)}: it must be a normalized path inside the office and outside .office/` }));
 
-  return path;
+  return Result.succeed(path);
 }
 
 export const excludeStart = "# office sync: its plumbing, rewritten on each sync. Add your own lines outside this block.";
@@ -36,6 +35,12 @@ export const excludeEnd = "# end of office sync";
  * functions, any of which can stop the rest.
  */
 const runtimeLine = `/${dirname(appliedSettingsPath)}/`;
+
+/** Whether anything is at `path`, following links, as existsSync answers: an error reading it reads as no. */
+const exists = (path: string) => FileSystem.FileSystem.use(fs => fs.exists(path)).pipe(Effect.orElseSucceed(() => false));
+
+// Decoded keeping a byte-order mark, as readFileSync's "utf8" did: the owner's lines stay byte for byte.
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
 const unlocated = "could not locate the office repository's info/exclude; Office's plumbing is not excluded from commits";
 
@@ -55,12 +60,12 @@ const unlocated = "could not locate the office repository's info/exclude; Office
  * writing at once each keep every owner line they read, and the last rename wins; only an owner
  * edit made within that moment, between a sync's read and its rename, can be overwritten.
  */
-export function excludePlumbing(office: Office, committed: readonly string[], excluded: readonly string[] = []): Change[] {
-  const paths = [...new Set([...officeEntries(office), ...excluded])].sort();
+export const excludePlumbing = Effect.fn("excludePlumbing")(function* (office: Office, committed: readonly string[], excluded: readonly string[] = []) {
+  const paths = [...new Set([...yield* officeEntries(office), ...excluded])].sort();
   const wanted = ["/.office/*", runtimeLine, ...[...committed].sort().map(folder => `!/${folder}`), `/${dirname(editorLinks)}/`, ...paths.map(literal)];
 
-  return editExcludeBlock(office, () => wanted);
-}
+  return yield* editExcludeBlock(office, () => wanted);
+}, officeFailure);
 
 /** An office-relative path as an exclude line naming that one path: leading slash, pattern characters escaped. */
 function literal(path: string) {
@@ -73,15 +78,15 @@ function literal(path: string) {
  * the same line in its whole block. Fails, for the caller not to publish, when Git still wouldn't
  * ignore them.
  */
-export function excludeAppliedSettings(office: Office): Change[] {
+export const excludeAppliedSettings = Effect.fn("excludeAppliedSettings")(function* (office: Office) {
   // Unlike the whole block's, an unlocated exclude file fails here: the caller must not publish.
-  const changes = editExcludeBlock(office, block => (block.includes(runtimeLine) ? [...block] : [...block, runtimeLine])).map(change => (change === unlocated ? failure(`FAILED ${unlocated}`) : change));
+  const changes = (yield* editExcludeBlock(office, block => (block.includes(runtimeLine) ? [...block] : [...block, runtimeLine]))).map(change => (change === unlocated ? failure(`FAILED ${unlocated}`) : change));
 
   if (changes.some(isFailure)) return changes;
-  const problem = committable(office, appliedSettingsPath);
+  const problem = yield* committable(office, appliedSettingsPath);
 
   return problem === undefined ? changes : [...changes, failure(`FAILED ${problem}`)];
-}
+}, officeFailure);
 
 /**
  * Why Git would commit the path, asked of Git with the office's real index, or nothing
@@ -90,26 +95,27 @@ export function excludeAppliedSettings(office: Office): Change[] {
  * nothing to commit. When Git can't say whether the office is in a worktree (missing, or failing),
  * a `.git` in its folder or one above means it may be.
  */
-function committable(office: Office, path: string): string | undefined {
-  const ask = (...args: string[]) => spawnSync("git", args, { cwd: office.dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  const unasked = (result: SpawnSyncReturns<string>) => `couldn't ask Git whether it ignores ${path}: ${result.error?.message ?? result.stderr.trim()}`;
+const committable = Effect.fnUntraced(function* (office: Office, path: string) {
+  // A git that doesn't start has no status, and the reason in place of its standard error.
+  const ask = (...args: string[]) => runGit(args, office.dir).pipe(Effect.catch(error => Effect.succeed({ status: -1, stdout: "", stderr: error.message })));
+  const unasked = (result: { stderr: string }) => `couldn't ask Git whether it ignores ${path}: ${result.stderr.trim()}`;
 
-  if (!existsSync(join(office.dir, ".git"))) {
-    const inside = ask("rev-parse", "--is-inside-work-tree");
+  if (!(yield* exists(join(office.dir, ".git")))) {
+    const inside = yield* ask("rev-parse", "--is-inside-work-tree");
 
     if (inside.status !== 0) {
-      const marker = gitMarkerAbove(office.dir);
+      const marker = yield* gitMarkerAbove(office.dir);
 
       return marker === undefined ? undefined : `${unasked(inside)}; ${marker} may make the office part of a Git worktree, so it could be committed. Make Git work there and sync again`;
     }
   }
 
-  const tracked = ask("--literal-pathspecs", "ls-files", "-z", "--cached", "--", path.replace(/\/$/, ""));
+  const tracked = yield* ask("--literal-pathspecs", "ls-files", "-z", "--cached", "--", path.replace(/\/$/, ""));
 
   if (tracked.status !== 0) return unasked(tracked);
 
   if (tracked.stdout !== "") return `${path} is tracked in Git's index, so its changes would be committed; take it out of the index (git rm --cached ${path}) and sync again`;
-  const ignored = ask("check-ignore", "-q", "--", path);
+  const ignored = yield* ask("check-ignore", "-q", "--", path);
 
   if (ignored.status === 0) return undefined;
 
@@ -118,27 +124,31 @@ function committable(office: Office, path: string): string | undefined {
   // Verbose also names a negating rule and exits 0 for it, so it only explains. The rule that
   // re-includes the file can be one on a folder above it, which Git names only for that folder.
   for (let parent = path; parent !== "."; parent = dirname(parent)) {
-    const [rule = ""] = ask("check-ignore", "-v", "-n", "--", parent).stdout.split("\t");
+    const [rule = ""] = (yield* ask("check-ignore", "-v", "-n", "--", parent)).stdout.split("\t");
 
     if (rule !== "" && rule !== "::") return `Git doesn't ignore ${path}: ${rule} re-includes ${parent}, so it would be committed; make Git ignore it and sync again`;
   }
 
   return `Git doesn't ignore ${path}, so it would be committed; make Git ignore it and sync again`;
-}
+});
 
 /**
  * The nearest `.git`, a repository folder or a linked worktree's file, in the folder or one above,
  * found without Git. Walks the real folders, as Git does from its working folder.
  */
-export function gitMarkerAbove(dir: string): string | undefined {
-  for (let at = realpathSync(dir); ; at = dirname(at)) {
-    const marker = statSync(join(at, ".git"), { throwIfNoEntry: false });
+export const gitMarkerAbove = Effect.fn("gitMarkerAbove")(function* (dir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  let at = yield* fs.realPath(dir);
 
-    if (marker?.isDirectory() || marker?.isFile()) return join(at, ".git");
+  while (true) {
+    const marker = yield* fs.stat(join(at, ".git")).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
+
+    if (marker?.type === "Directory" || marker?.type === "File") return join(at, ".git");
 
     if (dirname(at) === at) return undefined;
+    at = dirname(at);
   }
-}
+}, officeFailure);
 
 /**
  * Changes only the given paths' lines in the exclude block, at once: each of `remove` stops being
@@ -146,51 +156,50 @@ export function gitMarkerAbove(dir: string): string | undefined {
  * package that placed or gave up paths outside a whole sync, which rewrites the block from every
  * package's paths: its command, or its sync that is about to stop the rest.
  */
-export function updateExcludedOrThrow(office: Office, change: { add?: readonly string[]; remove?: readonly string[] }): string[] {
-  const changes = exclusionChanges(office, change);
+export const updateExcluded = Effect.fn("updateExcluded")(function* (office: Office, change: { add?: readonly string[]; remove?: readonly string[] }) {
+  const changes = yield* exclusionChanges(office, change);
   const failed = changes.flatMap(each => (isFailure(each) ? [each.failure.replace(/^FAILED /, "")] : each === unlocated ? [unlocated] : []));
 
-  if (failed.length) throw new OfficeError(failed.join("; "));
+  if (failed.length) return yield* new OfficeError({ message: failed.join("; ") });
 
   for (const path of change.add ?? []) {
-    const problem = committable(office, path);
+    const problem = yield* committable(office, path);
 
-    if (problem !== undefined) throw new OfficeError(problem);
+    if (problem !== undefined) return yield* new OfficeError({ message: problem });
   }
 
   return changes.map(changeText);
-}
+}, officeFailure);
 
-function exclusionChanges(office: Office, { add = [], remove = [] }: { add?: readonly string[]; remove?: readonly string[] }): Change[] {
-  const exact = (path: string) => literal(excludedPath(path.replace(/\/$/, "")));
-  const adding = add.map(exact);
-  const removing = new Set(remove.map(exact));
+const exclusionChanges = Effect.fnUntraced(function* (office: Office, { add = [], remove = [] }: { add?: readonly string[]; remove?: readonly string[] }) {
+  const exact = (path: string) => Effect.fromResult(excludedPath(path.replace(/\/$/, ""))).pipe(Effect.map(literal));
+  const adding = yield* Effect.forEach(add, exact);
+  const removing = new Set(yield* Effect.forEach(remove, exact));
 
-  return editExcludeBlock(office, block => {
+  return yield* editExcludeBlock(office, block => {
     const kept = block.filter(line => !removing.has(line) || adding.includes(line));
 
     return [...kept, ...adding.filter(line => !kept.includes(line))];
   });
-}
+});
 
 /**
  * Replaces the lines of Office's block in info/exclude with what `next` makes of them (none when
  * there is no block yet), and returns one line per exclusion added or removed.
  */
-function editExcludeBlock(office: Office, next: (block: readonly string[]) => string[]): Change[] {
-  if (!existsSync(join(office.dir, ".git"))) return [];
+const editExcludeBlock = Effect.fnUntraced(function* (office: Office, next: (block: readonly string[]) => string[]) {
+  const fs = yield* FileSystem.FileSystem;
 
-  let exclude: string;
+  if (!(yield* exists(join(office.dir, ".git")))) return [];
 
-  try {
-    // In a worktree office .git is a file; Git names the exclude file the worktrees share.
-    exclude = resolve(office.dir, git(["rev-parse", "--git-path", "info/exclude"], office.dir));
-  } catch {
-    return [unlocated];
-  }
+  // In a worktree office .git is a file; Git names the exclude file the worktrees share.
+  const located = yield* git(["rev-parse", "--git-path", "info/exclude"], office.dir).pipe(Effect.option);
 
-  if (existsSync(exclude)) exclude = realpathSync(exclude);
-  const text = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
+  if (Option.isNone(located)) return [unlocated];
+  let exclude = resolve(office.dir, located.value);
+
+  if (yield* exists(exclude)) exclude = yield* fs.realPath(exclude);
+  const text = (yield* exists(exclude)) ? utf8.decode(yield* fs.readFile(exclude)) : "";
   const raw = text === "" ? [] : text.replace(/\n$/, "").split("\n");
   const lines = raw.map((line) => line.replace(/\r$/, ""));
   const starts = lines.flatMap((line, index) => (line === excludeStart ? [index] : []));
@@ -215,7 +224,7 @@ function editExcludeBlock(office: Office, next: (block: readonly string[]) => st
 
   if (updated === text) return [];
 
-  atomicWrite(exclude, updated, 0o644);
+  yield* atomicWrite(exclude, updated, 0o644);
 
   const added = wanted.filter((line) => !block.includes(line));
   const removed = block.filter((line) => !wanted.includes(line));
@@ -227,4 +236,4 @@ function editExcludeBlock(office: Office, next: (block: readonly string[]) => st
     ...added.map((line) => describe(line, true)),
     ...removed.map((line) => describe(line, false)),
   ];
-}
+});

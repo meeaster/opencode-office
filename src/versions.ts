@@ -256,7 +256,7 @@ export function editLock<T, E = never, R = never>(
       else {
         const mode = yield* fs.stat(path).pipe(Effect.map(info => info.mode), Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(0o644)), Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
-        yield* plain(() => atomicWrite(path, after, mode & 0o777));
+        yield* atomicWrite(path, after, mode & 0o777);
       }
     }
 

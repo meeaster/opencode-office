@@ -1,7 +1,5 @@
-import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { Effect, FileSystem } from "effect";
-import { plain } from "../../lib/plain.ts";
 import { redactUrl } from "../../../sdk/redact-url.ts";
 import { type PackageKind, packageRoot, pulledFolder } from "../../bound-paths.ts";
 import { type Office, OfficeError, type PackageEntry } from "../../office.ts";
@@ -56,7 +54,10 @@ export const localFolders = Effect.fn("selection.localFolders")(function* (offic
   return (yield* folders(join(office.dir, "packages"))).filter((name) => name !== "node_modules");
 });
 
-function ownershipProblems(office: Pick<Office, "dir" | "packages">, builtins: string[], only?: string, live = false): PackageProblem[] {
+/** Whether anything is at `path`, as existsSync answers: an error reading it reads as no. */
+const exists = (path: string) => FileSystem.FileSystem.use(fs => fs.exists(path)).pipe(Effect.orElseSucceed(() => false));
+
+const ownershipProblems = Effect.fnUntraced(function* (office: Pick<Office, "dir" | "packages">, builtins: string[], only?: string, live = false) {
   const problems: PackageProblem[] = [];
 
   for (const name of selectedNames(office)) {
@@ -67,26 +68,26 @@ function ownershipProblems(office: Pick<Office, "dir" | "packages">, builtins: s
     const entry = office.packages.find(item => item.name === name);
     const local = localDir(office, name);
 
-    if (existsSync(local)) problems.push({ packages: [name], message: `built-in package ${name} conflicts with local ${relative(office.dir, local)}; rename one before syncing` });
+    if (yield* exists(local)) problems.push({ packages: [name], message: `built-in package ${name} conflicts with local ${relative(office.dir, local)}; rename one before syncing` });
 
     if (entry?.source) problems.push({ packages: [name], message: `built-in package ${name} conflicts with ${redactUrl(entry.source.repo)}@${entry.source.ref}:${entry.source.path}; rename one before syncing` });
     else {
-      const installed = readRecord(pulledDir(office, name));
+      const installed = yield* readRecord(pulledDir(office, name));
 
       if (installed && "repo" in installed) problems.push({ packages: [name], message: `built-in package ${name} conflicts with installed ${redactUrl(installed.repo)}@${installed.ref}:${installed.path}; move the existing copy before syncing` });
 
       // A live load leaves such a copy to fail its own source check.
-      if (!live && requiredPackages.includes(name) && name !== "office" && !installed && existsSync(pulledDir(office, name))) {
+      if (!live && requiredPackages.includes(name) && name !== "office" && !installed && (yield* exists(pulledDir(office, name)))) {
         problems.push({ packages: [name], message: `cannot establish ownership of ${pulledFolder}/${name}; restore its source record or move the existing copy before syncing` });
       }
     }
   }
 
   return problems;
-}
+});
 
 export const requirePackageOwnership = Effect.fn("selection.requirePackageOwnership")(function* (office: Office) {
-  const collisions = yield* plain(() => ownershipProblems(office, builtinPackages()));
+  const collisions = yield* ownershipProblems(office, yield* builtinPackages());
 
   if (collisions.length) return yield* new OfficeError(collisions.map(problem => problem.message).join("\n"));
 });
@@ -98,12 +99,12 @@ export const requirePackageOwnership = Effect.fn("selection.requirePackageOwners
  * Ownership problems leave no packages, unless `live` (the gathering): then only the packages
  * they name are left out.
  */
-export function resolvePackages(office: Pick<Office, "dir" | "packages">, only?: string, live = false): ResolvedPackages {
-  const builtins = builtinPackages();
-  const problems = ownershipProblems(office, builtins, only, live);
+export const resolvePackages = Effect.fn("selection.resolvePackages")(function* (office: Pick<Office, "dir" | "packages">, only?: string, live = false) {
+  const builtins = yield* builtinPackages();
+  const problems = yield* ownershipProblems(office, builtins, only, live);
   const excluded = new Set(problems.flatMap(problem => problem.packages));
 
-  if (problems.length && !live) return { packages: [], problems };
+  if (problems.length && !live) return { packages: [], problems } satisfies ResolvedPackages;
 
   const packages: ResolvedPackage[] = requiredPackages.flatMap((name) => (only !== undefined && name !== only) || excluded.has(name) ? [] : [{
     entry: office.packages.find((entry) => entry.name === name) ?? { name, settings: {}, source: undefined },
@@ -131,5 +132,5 @@ export function resolvePackages(office: Pick<Office, "dir" | "packages">, only?:
     packages.push({ entry, kind: "built-in", dir: pulledDir(office, entry.name) });
   }
 
-  return { packages, problems };
-}
+  return { packages, problems } satisfies ResolvedPackages;
+});

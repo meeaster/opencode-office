@@ -127,7 +127,7 @@ export const publishToolsLocation = Effect.fn("applied.publishToolsLocation")(fu
   const info = yield* fs.lstat(path).pipe(notFound);
 
   if (info?.type === "File" && new TextDecoder("utf-8", { ignoreBOM: true }).decode(yield* fs.readFile(path)) === text) return [];
-  yield* plain(() => atomicWrite(path, text, 0o644));
+  yield* atomicWrite(path, text, 0o644);
 
   return [`wrote ${toolsLocationPath}`];
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));

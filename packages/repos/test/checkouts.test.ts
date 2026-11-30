@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { redactUrl } from "@office/sdk/redact-url";
-import { git } from "../../../src/git.ts";
+import { git } from "../../../test/support/git.ts";
 import { run } from "../../../test/support/effect.ts";
 import { inspect, syncCheckout } from "../checkouts.ts";
 

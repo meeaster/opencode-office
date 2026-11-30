@@ -16,7 +16,6 @@ import { Config, ConfigProvider, Effect, FileSystem, Option, type PlatformError 
 import { packageDeliveryDir } from "../../bound-paths.ts";
 import { type Office, OfficeError, type PackageEntry } from "../../office.ts";
 import type { ResolvedPackage } from "../../loader/sources/selection.ts";
-import type { Parsed } from "../../parse.ts";
 import type { SystemBlock } from "../../loader/sources/manifest-schema.ts";
 
 /** A package with its effective system recipe for this run (src/gather.ts). */

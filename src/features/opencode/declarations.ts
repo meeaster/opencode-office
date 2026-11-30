@@ -64,5 +64,5 @@ export const writeDeclarations = Effect.fn("opencode.writeDeclarations")(functio
 
   const current = present ? yield* readText(path) : undefined;
 
-  if (current !== text && (present || collected.size > 0)) yield* plain(() => atomicWrite(path, text, 0o644));
+  if (current !== text && (present || collected.size > 0)) yield* atomicWrite(path, text, 0o644);
 }, officeFailure);

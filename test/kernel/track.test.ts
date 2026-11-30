@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { git } from "../../src/git.ts";
+import { git } from "../support/git.ts";
 import { highestTag } from "../../sdk/git-tags.ts";
 import { resolveRef, resolveTrack } from "../../src/track.ts";
 import { run, runExit } from "../support/effect.ts";

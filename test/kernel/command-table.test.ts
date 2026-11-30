@@ -7,7 +7,7 @@ import { syncLines as sync } from "../support/sync.fixture.ts";
 import { declaredCommands, nameProblems, packageRoute, reservedSubcommands, reservedWords } from "../../src/command-table.ts";
 import { office } from "../../src/commands/office.ts";
 import { OfficeError } from "../../src/office.ts";
-import { git } from "../../src/git.ts";
+import { git } from "../support/git.ts";
 import { loadOffice } from "../../src/office.ts";
 import { parseManifest } from "../../src/loader/sources/manifest-schema.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";

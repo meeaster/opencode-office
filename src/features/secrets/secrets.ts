@@ -130,7 +130,7 @@ export const saveOwner = Effect.fn("secrets.saveOwner")(function* (office: Offic
   const encrypted = yield* encrypt(office, file, Redacted.make(JSON.stringify({ ...owner, password: Redacted.value(owner.password) })));
   const target = yield* source(office, file);
 
-  yield* plain(() => atomicWrite(target, encrypted));
+  yield* atomicWrite(target, encrypted);
 
   const recovered = yield* parsed(Owner, yield* decrypt(office, file), file);
 
@@ -173,7 +173,7 @@ export const initializeIdentity = Effect.fn("secrets.initializeIdentity")(functi
   const config = join(office.dir, ".sops.yaml");
 
   if (!(yield* exists(config))) {
-    yield* plain(() => atomicWrite(config, `creation_rules:\n  - path_regex: secrets/.*\\.enc\\.(json|yaml)$\n    age: ${recipient}\n`, 0o644));
+    yield* atomicWrite(config, `creation_rules:\n  - path_regex: secrets/.*\\.enc\\.(json|yaml)$\n    age: ${recipient}\n`, 0o644);
   } else {
     yield* plain(() => say("Existing .sops.yaml preserved. An authorized host must enroll this public recipient and run sops updatekeys on every selected encrypted file."));
   }

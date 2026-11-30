@@ -139,7 +139,7 @@ export const readReceipts = Effect.fn("units.readReceipts")(function* (office: P
 });
 
 /** Writes a receipt whole, as `writeUnit` records through it at once. `receiptFolder` checks the folder first. */
-const writeReceipt = (office: Pick<Office, "state">, name: string, receipt: Receipt) => plain(() => atomicWrite(join(receiptsDir(office), `${name}.json`), `${JSON.stringify(receipt, null, 2)}\n`));
+const writeReceipt = (office: Pick<Office, "state">, name: string, receipt: Receipt) => atomicWrite(join(receiptsDir(office), `${name}.json`), `${JSON.stringify(receipt, null, 2)}\n`);
 
 const saveReceipt = Effect.fnUntraced(function* (office: Pick<Office, "state">, name: string, receipt: Receipt) {
   yield* receiptFolder(office);

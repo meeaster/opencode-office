@@ -26,7 +26,7 @@ const dependencies = Effect.fnUntraced(function* (packages: ResolvedPackage[], s
   const declared = new Map<string, string[]>();
 
   for (const item of packages) {
-    const json = yield* plain(() => readPackageJson(item.dir, item.entry.name, item.kind));
+    const json = yield* readPackageJson(item.dir, item.entry.name, item.kind);
 
     if (json.ok) declared.set(item.entry.name, importEdges(json.value, selected));
   }
@@ -78,7 +78,7 @@ function loadingOrder(packages: ResolvedPackage[], declared: ReadonlyMap<string,
  * any was left out or its `down` failed or returned something other than lines.
  */
 export const shutdownPackages = Effect.fn("shutdown.shutdownPackages")(function* (office: Office) {
-  const resolved = yield* plain(() => resolvePackages(office, undefined, true));
+  const resolved = yield* resolvePackages(office, undefined, true);
   const left = new Map<string, string>();
   const leave = (name: string, why: string) => left.set(name, left.has(name) ? `${left.get(name)}; ${why}` : why);
 

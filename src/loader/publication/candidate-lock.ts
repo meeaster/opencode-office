@@ -15,7 +15,7 @@ export const candidatePackageLock = Effect.fn("publication.candidatePackageLock"
 
   for (const { entry, kind } of selected) {
     if (kind !== "remote" || !entry.source) continue;
-    const record = rejected.includes(entry.name) ? undefined : yield* plain(() => readRecord(join(staged, entry.name)));
+    const record = rejected.includes(entry.name) ? undefined : yield* readRecord(join(staged, entry.name));
     const { repo, path, ref } = entry.source;
 
     if (record && "repo" in record && !sourceDifferences(record, entry.source).length && verifiedCommit(ref, record.commit)) {

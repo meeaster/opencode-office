@@ -7,13 +7,12 @@ import { join } from "node:path";
 import { scope } from "../sources/manifest.ts";
 import { markedIntegration } from "../../../sdk/mark.ts";
 import { Effect } from "effect";
-import type { PackageServices } from "../../../sdk/index.ts";
-import type { PlainSetupContext } from "../sources/manifest-schema.ts";
+import type { IntegrationContext, PackageServices } from "../../../sdk/index.ts";
 import { integrationSetup } from "./effect-definition.ts";
 import { registerSdk } from "./sdk.ts";
 
 /** An integration as the loader runs it: its setup, adding as its package. */
-export type Integration = { setup(ctx: Pick<PlainSetupContext, "settings" | "add">): Effect.Effect<void, Error, PackageServices> };
+export type Integration = { setup(ctx: IntegrationContext): Effect.Effect<void, Error, PackageServices> };
 
 /** One optional provider of a package, by name without the scope, and its module inside the package. */
 export type OptionalIntegration = { provider: string; module: string };

@@ -8,7 +8,6 @@ import { Effect, FileSystem } from "effect";
 import { ChildProcess } from "effect/process";
 
 import { git } from "../../git.ts";
-import { plain } from "../../lib/plain.ts";
 import { officeTool } from "../tools/host-tools.ts";
 import { type Office, OfficeError } from "../../office.ts";
 
@@ -31,13 +30,12 @@ const exists = (path: string) => FileSystem.FileSystem.pipe(Effect.flatMap(fs =>
 /** Whether the office's folder is the top of a git work tree of its own. */
 const isRepository = (office: Office) => Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  // git throws more than OfficeError when the folder is no repository, which plain() would keep as a defect.
-  const top = yield* Effect.try(() => git(["rev-parse", "--show-toplevel"], office.dir));
+  const top = yield* git(["rev-parse", "--show-toplevel"], office.dir);
 
   return (yield* fs.realPath(top)) === (yield* fs.realPath(office.dir));
 }).pipe(Effect.orElseSucceed(() => false));
 
-const setting = (office: Office, key: string) => Effect.try(() => git(["config", "--get", key], office.dir) || undefined).pipe(Effect.orElseSucceed(() => undefined));
+const setting = (office: Office, key: string) => git(["config", "--get", key], office.dir).pipe(Effect.map(value => value || undefined), Effect.orElseSucceed(() => undefined));
 
 export const hookState = Effect.fn("machine.hookState")(function* (office: Office) {
   const fs = yield* FileSystem.FileSystem;
@@ -50,7 +48,7 @@ export const hookState = Effect.fn("machine.hookState")(function* (office: Offic
 
   if (hooksPath !== undefined) return { kind: "hooks-path" as const, path: hooksPath };
 
-  const relative = yield* plain(() => git(["rev-parse", "--git-path", "hooks/pre-commit"], office.dir));
+  const relative = yield* git(["rev-parse", "--git-path", "hooks/pre-commit"], office.dir);
   const path = isAbsolute(relative) ? relative : join(office.dir, relative);
 
   if (!(yield* exists(path))) return { kind: "missing" as const, path };

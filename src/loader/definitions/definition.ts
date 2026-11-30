@@ -26,7 +26,7 @@ export const readDefinition = Effect.fn("definitions.readDefinition")(function* 
     if (Result.isFailure(verified)) return failed(where, verified.failure);
   }
 
-  const json = yield* plain(() => readPackageJson(dir, name));
+  const json = yield* readPackageJson(dir, name);
 
   if (!json.ok) return { ok: false, errors: json.errors.map(error => `${where}: ${error}`) } satisfies Parsed<Definition>;
   const { definition } = json.value;

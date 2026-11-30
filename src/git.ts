@@ -1,6 +1,6 @@
 // The git operations sync needs: shallow clones of a ref, kept current by fetching that ref, and
 // copies of one folder of a repository.
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { lstatSync, rmdirSync, type BigIntStats } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
@@ -16,34 +16,38 @@ import { OfficeError } from "./office.ts";
 import { streamChecked } from "./report/index.ts";
 import { decode } from "./parse.ts";
 
-export function git(args: string[], cwd?: string): string {
-  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-}
-
 const failed = (args: readonly string[], stderr: string) => new OfficeError({ message: `Command failed: git ${args.join(" ")}\n${stderr}` });
 
+/** How git run to its end went: its exit status and what it printed. */
+export type GitRan = { status: number; stdout: string; stderr: string };
+
 /**
- * Runs git to its end in `cwd`, its stdin closed and not detached: its standard output, or a
- * failure quoting its standard error, as execFileSync's did. `env` is set over this process's.
+ * Runs git to its end in `cwd`, its stdin closed and not detached, and tells how it went, whatever
+ * its exit status; only a git that doesn't start fails. `env` is set over this process's.
  */
-const gitOutput = Effect.fnUntraced(function* (args: readonly string[], cwd?: string, env?: Record<string, string>) {
-  const ran = yield* Effect.scoped(Effect.gen(function* () {
+export const runGit = Effect.fnUntraced(function* (args: readonly string[], cwd?: string, env?: Record<string, string>) {
+  return yield* Effect.scoped(Effect.gen(function* () {
     const child = yield* ChildProcess.make("git", args, { cwd, env, extendEnv: true, detached: false, stdin: "ignore" });
     const [stdout, stderr, status] = yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr)), child.exitCode], { concurrency: "unbounded" });
 
-    return { status: Number(status), stdout, stderr };
+    return { status: Number(status), stdout, stderr } satisfies GitRan;
   })).pipe(Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
+});
+
+/** `runGit`'s standard output, or a failure quoting its standard error when git exits other than 0. */
+const gitOutput = Effect.fnUntraced(function* (args: readonly string[], cwd?: string, env?: Record<string, string>) {
+  const ran = yield* runGit(args, cwd, env);
 
   if (ran.status !== 0) return yield* failed(args, ran.stderr);
 
   return ran.stdout;
 });
 
-/** `gitOutput`, trimmed. */
-const gitRun = (args: readonly string[], cwd?: string, env?: Record<string, string>) => gitOutput(args, cwd, env).pipe(Effect.map(output => output.trim()));
+/** Git's standard output, trimmed, or a failure quoting its standard error (`Command failed: git …`). */
+export const git = (args: readonly string[], cwd?: string, env?: Record<string, string>) => gitOutput(args, cwd, env).pipe(Effect.map(output => output.trim()));
 
 /**
- * `gitRun` for a command that changes a leased checkout: Git gets `fd`, the lease, as its fd 3, a
+ * `git` for a command that changes a leased checkout: Git gets `fd`, the lease, as its fd 3, a
  * duplicate of the locked description that even a SIGKILL of this process can't drop. ChildProcess
  * hands a child none of the parent's descriptors, so this is Node's spawn.
  */
@@ -56,7 +60,7 @@ const gitHolding = (args: readonly string[], cwd: string, fd: number) => Effect.
   child.on("close", status => resume(status === 0 ? Effect.void : Effect.fail(failed(args, Buffer.concat(stderr).toString("utf8")))));
 });
 
-const headOf = (dir: string) => gitRun(["rev-parse", "HEAD"], dir);
+const headOf = (dir: string) => git(["rev-parse", "HEAD"], dir);
 
 /** Whether `path` exists, as existsSync answers: an error reading it reads as no. */
 const exists = (path: string) => FileSystem.FileSystem.use(fs => fs.exists(path)).pipe(Effect.orElseSucceed(() => false));
@@ -104,13 +108,13 @@ const recordReference = Effect.fnUntraced(function* (dir: string, origin: string
   if ((yield* headOf(dir)) !== commit) return yield* new OfficeError({ message: `reference ${dir}: HEAD is not the fetched commit ${commit}; not recording success` });
   const args = ["config", "--local", "--replace-all", appliedReference, JSON.stringify({ origin, ref, commit })];
 
-  yield* fd === undefined ? gitRun(args, dir) : gitHolding(args, dir, fd);
+  yield* fd === undefined ? git(args, dir) : gitHolding(args, dir, fd);
 });
 
 /** Only a recorded origin, ref and commit matching HEAD proves what this worktree applied. */
 export const appliedReferenceProblem = Effect.fn("git.appliedReferenceProblem")(function* (dir: string, origin: string, ref = "HEAD") {
   const missing = `desired ${origin} @ ${ref}, no unambiguous applied origin and ref with a verified commit; run a healthy reference sync`;
-  const recorded = yield* gitRun(["config", "--local", "--get-all", appliedReference], dir).pipe(Effect.option);
+  const recorded = yield* git(["config", "--local", "--get-all", appliedReference], dir).pipe(Effect.option);
 
   if (Option.isNone(recorded)) return missing;
   const read = decode(Schema.fromJsonString(AppliedPair), recorded.value);
@@ -155,7 +159,7 @@ export const isClone = Effect.fn("git.isClone")(function* (dir: string) {
 const unbornClone = Effect.fnUntraced(function* (dir: string) {
   if (!(yield* exists(join(dir, ".git"))) || (yield* FileSystem.FileSystem.use(fs => fs.readDirectory(dir))).some((name) => name !== ".git")) return false;
 
-  return yield* gitRun(["rev-parse", "--verify", "--quiet", "HEAD"], dir).pipe(Effect.as(false), Effect.orElseSucceed(() => true));
+  return yield* git(["rev-parse", "--verify", "--quiet", "HEAD"], dir).pipe(Effect.as(false), Effect.orElseSucceed(() => true));
 });
 
 /**
@@ -169,10 +173,10 @@ export const cloneShallow = Effect.fn("git.cloneShallow")(function* (url: string
   yield* fs.makeDirectory(dirname(dir), { recursive: true });
 
   yield* Effect.gen(function* () {
-    yield* gitRun(["init", "--quiet", dir]);
-    yield* gitRun(["remote", "add", "origin", url], dir);
-    yield* gitRun(["fetch", "--quiet", "--depth", "1", "origin", ref ?? "HEAD"], dir);
-    yield* gitRun(["checkout", "--quiet", "--detach", "FETCH_HEAD"], dir);
+    yield* git(["init", "--quiet", dir]);
+    yield* git(["remote", "add", "origin", url], dir);
+    yield* git(["fetch", "--quiet", "--depth", "1", "origin", ref ?? "HEAD"], dir);
+    yield* git(["checkout", "--quiet", "--detach", "FETCH_HEAD"], dir);
   }).pipe(Effect.onError(() => fs.remove(existed ? join(dir, ".git") : dir, { recursive: true, force: true }).pipe(Effect.ignore)));
 
   return "cloned" as const;
@@ -234,8 +238,8 @@ async function gitStreamed(args: string[], cwd: string | undefined, { line = () 
 }
 
 const fetchNewShallow = Effect.fnUntraced(function* (url: string, ref: string | undefined, dir: string, options: GitOptions) {
-  yield* gitRun(["init", "--quiet", dir]);
-  yield* gitRun(["remote", "add", "origin", url], dir);
+  yield* git(["init", "--quiet", dir]);
+  yield* git(["remote", "add", "origin", url], dir);
   yield* plainPromise(() => gitStreamed(["fetch", "--depth", "1", "origin", ref ?? "HEAD"], dir, options));
 });
 
@@ -266,7 +270,7 @@ export const existingPluginDestination = "existing folder at the plugin destinat
 /** The commit a checkout's HEAD names, read without fetching missing promisor objects; undefined
  * when it names none (an unborn or broken checkout). Changes nothing in the checkout. */
 export const verifiedHead = Effect.fn("git.verifiedHead")(function* (dir: string) {
-  return yield* gitRun(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], dir, { GIT_NO_LAZY_FETCH: "1" }).pipe(
+  return yield* git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], dir, { GIT_NO_LAZY_FETCH: "1" }).pipe(
     Effect.map(commit => commit || undefined),
     Effect.orElseSucceed(() => undefined),
   );
@@ -284,9 +288,9 @@ export const pluginCheckoutVerified = Effect.fn("git.pluginCheckoutVerified")(fu
   return yield* Effect.gen(function* () {
     if ((yield* fs.lstat(metadata)).type !== "Directory" || (yield* referenceOriginProblem(dir, url))) return false;
 
-    return (yield* fs.realPath(yield* gitRun(["rev-parse", "--show-toplevel"], dir))) === (yield* fs.realPath(dir)) &&
-      (yield* fs.realPath(yield* gitRun(["rev-parse", "--absolute-git-dir"], dir))) === (yield* fs.realPath(metadata)) &&
-      (yield* gitRun(["remote", "get-url", "--all", "origin"], dir)) === (yield* gitRun(["config", "--local", "--get", "remote.origin.url"], dir));
+    return (yield* fs.realPath(yield* git(["rev-parse", "--show-toplevel"], dir))) === (yield* fs.realPath(dir)) &&
+      (yield* fs.realPath(yield* git(["rev-parse", "--absolute-git-dir"], dir))) === (yield* fs.realPath(metadata)) &&
+      (yield* git(["remote", "get-url", "--all", "origin"], dir)) === (yield* git(["config", "--local", "--get", "remote.origin.url"], dir));
   }).pipe(Effect.orElseSucceed(() => false));
 });
 
@@ -332,8 +336,8 @@ export function clonePluginStreamed<E, R>(
 
     // Git writes the claim's .git while it is still in staging: never into an owner's folder.
     const [folder, owned] = yield* Effect.gen(function* () {
-      yield* gitRun(["init", "--quiet", claim]);
-      yield* gitRun(["remote", "add", "origin", url], claim);
+      yield* git(["init", "--quiet", claim]);
+      yield* git(["remote", "add", "origin", url], claim);
       yield* fs.writeFileString(join(claim, ".git", claimToken), token, { flag: "wx" });
 
       return [yield* identity(claim), yield* identity(join(claim, ".git"))];
@@ -404,7 +408,7 @@ export function clonePluginStreamed<E, R>(
       yield* plainPromise(() => gitStreamed(["fetch", "--depth", "1", "origin", ref ?? "HEAD"], dir, {}));
       yield* verify;
       yield* fs.makeDirectory(tree);
-      yield* gitRun(["--work-tree", tree, "checkout", "--quiet", "--detach", "FETCH_HEAD"], dir);
+      yield* git(["--work-tree", tree, "checkout", "--quiet", "--detach", "FETCH_HEAD"], dir);
       yield* verify;
 
       // One withdrawal of the whole claim, so nothing can be swapped in between two of them.
@@ -454,7 +458,7 @@ export function refreshCloneStreamed<E, R>(ref: string | undefined, dir: string,
     if (!before) return yield* new PluginCheckoutProblem({ message: "plugin checkout has no commit; left unchanged" });
     yield* plainPromise(() => gitStreamed(["fetch", "--depth", "1", "origin", ref ?? "HEAD"], dir, options));
     yield* verifyCheckout(); // The fetch may have waited while another process redirected the checkout.
-    yield* gitRun(["checkout", "--quiet", "--force", "--detach", "FETCH_HEAD"], dir);
+    yield* git(["checkout", "--quiet", "--force", "--detach", "FETCH_HEAD"], dir);
 
     return (yield* headOf(dir)) === before ? "current" as const : "updated" as const;
   });
@@ -482,7 +486,7 @@ export function referenceGit({ dir, url, ref = "HEAD" }: { dir: string; url: str
 
     return yield* Effect.gen(function* () {
       yield* fetchNewShallow(url, ref, staging, options);
-      yield* gitRun(["checkout", "--quiet", "--detach", "FETCH_HEAD"], staging);
+      yield* git(["checkout", "--quiet", "--detach", "FETCH_HEAD"], staging);
       yield* recordReference(staging, url, ref, yield* headOf(staging));
       yield* verify;
       yield* fs.rename(staging, dir);
@@ -497,7 +501,7 @@ export function referenceGit({ dir, url, ref = "HEAD" }: { dir: string; url: str
     const outcome = yield* Effect.exit(Effect.gen(function* () {
       yield* plainPromise(() => gitStreamed(["fetch", "--depth", "1", "--no-write-fetch-head", "--no-tags", "--refmap=", "--", "origin", `${ref}:${pending}`], dir, options, fd));
       yield* verify;
-      const commit = yield* gitRun(["rev-parse", "--verify", `${pending}^{commit}`], dir);
+      const commit = yield* git(["rev-parse", "--verify", `${pending}^{commit}`], dir);
       const before = (yield* unbornClone(dir)) ? undefined : yield* headOf(dir);
       // A failed/interrupted local checkout cannot leave a previous success as authority.
       yield* gitHolding(["config", "--local", "--replace-all", appliedReference, "null"], dir, fd);

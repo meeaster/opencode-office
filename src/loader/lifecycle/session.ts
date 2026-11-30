@@ -35,7 +35,7 @@ const withImporters = Effect.fnUntraced(function* (blocked: readonly PackageProb
   const edges = new Map<string, string[]>();
 
   for (const pkg of packages) {
-    const json = (yield* fs.exists(pkg.dir)) ? yield* plain(() => readPackageJson(pkg.dir, pkg.entry.name, pkg.kind)) : undefined;
+    const json = (yield* fs.exists(pkg.dir)) ? yield* readPackageJson(pkg.dir, pkg.entry.name, pkg.kind) : undefined;
 
     if (json?.ok) edges.set(pkg.entry.name, importEdges(json.value, selected));
     else left.add(pkg.entry.name);
@@ -73,7 +73,7 @@ export const packageSessionText = Effect.fn("session.packageSessionText")(functi
 
   if (installed.blocked?.length) {
     const blocked = installed.blocked;
-    const left = yield* withImporters(blocked, (yield* plain(() => resolvePackages(view))).packages);
+    const left = yield* withImporters(blocked, (yield* resolvePackages(view)).packages);
     const named = new Set(blocked.flatMap(problem => problem.packages));
 
     for (const problem of blocked) yield* Console.error(`office: no session text from ${problemLine(problem)}`);

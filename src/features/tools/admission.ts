@@ -8,7 +8,8 @@
 // version at or above every minimum: it is then that tool's hold. Gathering reports these problems,
 // so sync refuses the candidate and up refuses to start, both naming who is involved.
 import { join } from "node:path";
-import { Effect, FileSystem, Schema, SchemaGetter } from "effect";
+import { Effect, FileSystem, Result, Schema, SchemaGetter } from "effect";
+import { Toml } from "effect/encoding";
 
 import type { SettingValue } from "../../../sdk/index.ts";
 import type { PackageProblem } from "../../loader/sources/selection.ts";
@@ -88,7 +89,10 @@ const ownerTools = Effect.fnUntraced(function* (office: Office) {
 
   if (bytes === undefined) return undefined;
   const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
-  const read = yield* Effect.try({ try: () => decode(MachineTools, Bun.TOML.parse(text), openDecodeOptions), catch: error => new OfficeError({ message: error instanceof Error ? error.message : String(error) }) });
+  const document = Toml.parse(text);
+
+  if (Result.isFailure(document)) return yield* new OfficeError({ message: document.failure.message });
+  const read = decode(MachineTools, document.success, openDecodeOptions);
 
   if (!read.ok) return yield* new OfficeError({ message: "its [tools] isn't a table" });
 

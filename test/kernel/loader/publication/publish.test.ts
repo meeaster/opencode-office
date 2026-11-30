@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { git } from "../../../../src/git.ts";
+import { git } from "../../../support/git.ts";
 import { changeText, isFailure } from "../../../../src/lib/change.ts";
 import { packageLockProblems, publishPackages } from "../../../../src/loader/publication/publish.ts";
 import { loadOffice } from "../../../../src/office.ts";

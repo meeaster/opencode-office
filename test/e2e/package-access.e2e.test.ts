@@ -5,7 +5,7 @@
 import { expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { git } from "../../src/git.ts";
+import { git } from "../support/git.ts";
 import { definitionFixture, miseRelease as miseVersion } from "../support/package-definition.fixture.ts";
 import { fakeRegistry } from "../support/test-package.ts";
 import { toolPath } from "../../src/tool.ts";

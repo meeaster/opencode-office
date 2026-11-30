@@ -57,7 +57,7 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message.trim() : String(error);
 }
 
-// Plain code (ownership's entries) throws Node's errors, which plain() keeps as defects: a clone's
+// Plain code (git's streamed fetch) throws Node's errors, which plain() keeps as defects: a clone's
 // failure, whatever it is, is that clone's FAILED line, as it was.
 const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
 
@@ -112,7 +112,7 @@ type LinkClaim = {
  */
 const claimPluginLink = Effect.fnUntraced(function* (office: Office, clone: Clone) {
   const at = `${pluginFolder}/${clone.name}`;
-  const existing = yield* plain(() => entryAt(office, clone.name));
+  const existing = yield* entryAt(office, clone.name);
 
   if (!existing) {
     // A present, verified checkout is linked before fetching: a fetch that fails (offline, auth)
@@ -155,7 +155,7 @@ const linkPresent = Effect.fnUntraced(function* (office: Office, clone: Clone) {
 const linkClone = Effect.fnUntraced(function* (office: Office, clone: Clone, remake: boolean) {
   const at = `${pluginFolder}/${clone.name}`;
   const target = cloneTarget(clone.name);
-  const existing = yield* plain(() => entryAt(office, clone.name));
+  const existing = yield* entryAt(office, clone.name);
 
   if (existing && !(existing.office && !existing.copied && existing.target === target)) return yield* new PluginCheckoutProblem({ message: `${at} changed during delivery; kept, and the clone is not linked` });
 
@@ -390,7 +390,7 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
   if (applied.committed) {
     const committed = applied.committed;
 
-    changes.push(...yield* plain(() => excludePlumbing(office, committed, applied.excluded)));
+    changes.push(...yield* excludePlumbing(office, committed, applied.excluded));
   }
 
   return reported;

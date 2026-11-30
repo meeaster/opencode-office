@@ -35,7 +35,7 @@ export const writeAppliedSnapshot = Effect.fn("appliedSettings.writeSnapshot")(f
   const current = yield* fs.readFile(path).pipe(Effect.map(bytes => utf8.decode(bytes)), Effect.orElseSucceed(() => undefined));
 
   if (current === text) return false;
-  yield* plain(() => atomicWrite(path, text, 0o644));
+  yield* atomicWrite(path, text, 0o644);
 
   return true;
 });

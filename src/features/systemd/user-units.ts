@@ -127,8 +127,8 @@ export const unitPresent = Effect.fn("userUnits.unitPresent")(function* (dir: st
  * once. `systemctl enable --no-reload` alone leaves the unit needing a reload, so the reload comes
  * after the enablement. Check `ownershipProblem` first.
  */
-export const writeUnit = Effect.fn("userUnits.writeUnit")(function* (manager: UnitManager, dir: string, name: string, text: string, { enable = false, record }: { enable?: boolean; record: (sha256: string) => Effect.Effect<void, OfficeError> }) {
-  yield* plain(() => atomicWrite(join(dir, name), text, 0o644));
+export const writeUnit = Effect.fn("userUnits.writeUnit")(function* (manager: UnitManager, dir: string, name: string, text: string, { enable = false, record }: { enable?: boolean; record: (sha256: string) => Effect.Effect<void, OfficeError, FileSystem.FileSystem> }) {
+  yield* atomicWrite(join(dir, name), text, 0o644);
   yield* record(unitSha256(text));
 
   if (enable) yield* enableUnit(manager, name);

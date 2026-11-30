@@ -7,7 +7,7 @@ import { plain } from "../../lib/plain.ts";
 import { type Office, OfficeError, type PackageEntry } from "../../office.ts";
 import type { PackageLock } from "../../lock-schema.ts";
 import { materializePackage, readRecord, sourceDifferences, verifiedCommit } from "../sources/copies.ts";
-import type { resolvePackages } from "../sources/selection.ts";
+import type { ResolvedPackages } from "../sources/selection.ts";
 import { applicationLease } from "./lease.ts";
 
 /**
@@ -44,7 +44,7 @@ function boundCommit(lock: PackageLock, entry: PackageEntry): string | undefined
  * lease: a package that fails is rejected with its FAILED line, and the rest still stage. Copies
  * deselected packages' folders to `withdrawals`, for their panels' files.
  */
-export const prepareSources = Effect.fn("publication.prepareSources")(function* (office: Office, selection: ReturnType<typeof resolvePackages>, folder: string, previous: string, lock: PackageLock, commits: ReadonlyMap<string, string>, lines: Change[]) {
+export const prepareSources = Effect.fn("publication.prepareSources")(function* (office: Office, selection: ResolvedPackages, folder: string, previous: string, lock: PackageLock, commits: ReadonlyMap<string, string>, lines: Change[]) {
   const fs = yield* FileSystem.FileSystem;
   const packages = join(folder, "packages");
   yield* fs.makeDirectory(packages);
@@ -83,7 +83,7 @@ export const prepareSources = Effect.fn("publication.prepareSources")(function* 
           if (locked && locked === bound && !(yield* fs.exists(old))) {
             // Exact repair of a lost copy at its locked commit, independently of whether new
             // registrations are admitted. Never at an update's override or a floating tag.
-            const record = yield* plain(() => readRecord(dir));
+            const record = yield* readRecord(dir);
 
             if (record && "repo" in record && record.commit === bound) {
               const repair = join(folder, `repair-${item.entry.name}`);
@@ -117,7 +117,7 @@ export const prepareSources = Effect.fn("publication.prepareSources")(function* 
         if (entry.type !== "Directory" || selected.has(entry.name)) continue;
         const old = join(parent, entry.name);
 
-        if (source === "packages" && (yield* plain(() => readRecord(old))) === undefined) continue;
+        if (source === "packages" && (yield* readRecord(old)) === undefined) continue;
         yield* copyVerbatim(old, join(withdrawals, entry.name));
       }
     }

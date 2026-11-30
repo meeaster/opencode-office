@@ -1,6 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { Effect, FileSystem, type PlatformError, Schema } from "effect";
+import { Effect, FileSystem, type PlatformError, Result, Schema } from "effect";
 import { redactUrl } from "../../../sdk/redact-url.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { decode, openDecodeOptions, type Parsed } from "../../parse.ts";
@@ -55,29 +54,37 @@ export const fileHashes = Effect.fn("records.fileHashes")(function* (dir: string
   return result;
 });
 
-/** A JSON file checked against `schema`, keys it doesn't declare dropped; a file that doesn't parse is an error too. */
-function readJson<S extends Schema.ConstraintDecoder<unknown>>(path: string, schema: S): Parsed<S["Type"]> {
-  let document;
+// Decoded keeping a byte-order mark, as readFileSync's "utf8" did, which JSON.parse then refuses.
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
-  try {
-    document = JSON.parse(readFileSync(path, "utf8"));
-  } catch (error) {
-    return { ok: false, errors: [error instanceof Error ? error.message : String(error)] };
-  }
+/** A JSON file checked against `schema`, keys it doesn't declare dropped; a file that can't be read or doesn't parse is an error too. */
+function readJson<S extends Schema.ConstraintDecoder<unknown>>(path: string, schema: S) {
+  return Effect.gen(function* () {
+    const text = yield* FileSystem.FileSystem.use(fs => fs.readFile(path)).pipe(Effect.map(bytes => utf8.decode(bytes)), Effect.result);
 
-  return decode(schema, document, openDecodeOptions);
+    if (Result.isFailure(text)) return { ok: false, errors: [text.failure.message] } satisfies Parsed<S["Type"]>;
+    let document;
+
+    try {
+      document = JSON.parse(text.success);
+    } catch (error) {
+      return { ok: false, errors: [error instanceof Error ? error.message : String(error)] } satisfies Parsed<S["Type"]>;
+    }
+
+    return decode(schema, document, openDecodeOptions);
+  });
 }
 
 /** The record of a pulled-in package, or undefined for a folder without a readable one. */
-export function readRecord(dir: string): PackageRecord | undefined {
+export const readRecord = Effect.fn("records.readRecord")(function* (dir: string) {
   const path = join(dir, sourceFile);
 
-  if (!existsSync(path)) return undefined;
+  if (!(yield* FileSystem.FileSystem.use(fs => fs.exists(path)).pipe(Effect.orElseSucceed(() => false)))) return undefined;
 
-  const result = readJson(path, PackageRecord);
+  const result = yield* readJson(path, PackageRecord);
 
   return result.ok ? result.value : undefined;
-}
+});
 
 /** Package files that differ from the copy the record describes, each with what happened to it. */
 export const localEdits = Effect.fn("records.localEdits")(function* (dir: string, record: Pick<PackageRecord, "files">) {

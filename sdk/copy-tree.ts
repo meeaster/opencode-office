@@ -46,38 +46,6 @@ function directory(office: string, path: string, create = false) {
   }
 }
 
-/** Checks the future directory's ignore rules before claiming it, even when replacing a link. */
-export function excludeCopy(office: string, path: string, exclude: (path: string) => readonly string[]): readonly string[] {
-  const target = join(office, path);
-  const folder = `${path}/`;
-
-  if (!lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) return exclude(folder);
-
-  // Git cannot check a directory path through an existing link. Keep the link itself for rollback.
-  const lines = [...exclude(path)];
-  const staging = join(office, stagingFolder);
-
-  directory(office, staging, true);
-  directory(office, dirname(target));
-  const previous = join(staging, `link-${randomUUID()}`);
-
-  renameSync(target, previous);
-
-  try {
-    lines.push(...exclude(folder));
-  } catch (error) {
-    directory(office, dirname(target));
-
-    if (lstatSync(target, { throwIfNoEntry: false })) throw new Error(`${path} appeared during sync; the previous link is at ${previous}`, { cause: error });
-    renameSync(previous, target);
-    throw error;
-  }
-
-  unlinkSync(previous);
-
-  return lines;
-}
-
 export function copyExcludePath(office: string, path: string) {
   return lstatSync(join(office, path), { throwIfNoEntry: false })?.isSymbolicLink() ? path : `${path}/`;
 }

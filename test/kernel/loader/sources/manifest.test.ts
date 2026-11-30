@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { readPackageJson } from "../../../../src/loader/sources/manifest.ts";
+import { run } from "../../../support/effect.ts";
 import { definitionText } from "../../../support/test-package.ts";
 
 let root: string;
@@ -32,14 +33,14 @@ type Json = { exports?: Record<string, string>; private?: boolean; description?:
 const json = (name: string, definition: string, extra: Json = {}) => JSON.stringify({ name: `@office/${name}`, office: { definition }, ...extra });
 
 
-test("package.json names the definition, the declared dependencies, what the package shares and, optionally, its description", () => {
+test("package.json names the definition, the declared dependencies, what the package shares and, optionally, its description", async () => {
   const exports = { "./token": "./lib/token.ts" };
   const dir = folder("case", { "package.json": json("case", "./src/definition.ts", { exports, private: true, description: "Notes for the office", office: { definition: "./src/definition.ts", dependencies: ["@office/tools"] } }), "src/definition.ts": valid });
 
-  expect(readPackageJson(dir, "case")).toEqual({ ok: true, value: { description: "Notes for the office", definition: "src/definition.ts", dependencies: ["tools"], integrations: new Map(), exports } });
+  expect(await run(readPackageJson(dir, "case"))).toEqual({ ok: true, value: { description: "Notes for the office", definition: "src/definition.ts", dependencies: ["tools"], integrations: new Map(), exports } });
 });
 
-test("a package.json that can't name the definition says what is wrong, naming the path or the names", () => {
+test("a package.json that can't name the definition says what is wrong, naming the path or the names", async () => {
   const outside = folder("outside", { "office.ts": valid });
 
   for (const [name, files, reason] of [
@@ -51,32 +52,32 @@ test("a package.json that can't name the definition says what is wrong, naming t
     ["absent", { "package.json": json("absent", "./office.ts") }, "office.definition ./office.ts is not a file in the package"],
     ["dependency", { "package.json": json("dependency", "./office.ts", { office: { definition: "./office.ts", dependencies: ["tools"] } }), "office.ts": valid }, "package.json: office.dependencies[0]: must be an @office/<name> string"],
   ] as const) {
-    expect(readPackageJson(folder(name, files), name)).toEqual({ ok: false, errors: [reason] });
+    expect(await run(readPackageJson(folder(name, files), name))).toEqual({ ok: false, errors: [reason] });
   }
 
   const linked = folder("linked", { "package.json": json("linked", "./office.ts") });
   symlinkSync(join(outside, "office.ts"), join(linked, "office.ts"));
-  expect(readPackageJson(linked, "linked")).toEqual({ ok: false, errors: ["office.definition ./office.ts links outside the package"] });
+  expect(await run(readPackageJson(linked, "linked"))).toEqual({ ok: false, errors: ["office.definition ./office.ts links outside the package"] });
 
   // A filesystem error is a problem naming the path, not an exception.
   const loop = folder("loop", { "package.json": json("loop", "./office.ts") });
   symlinkSync("office.ts", join(loop, "office.ts"));
-  const looped = readPackageJson(loop, "loop");
+  const looped = await run(readPackageJson(loop, "loop"));
   expect(looped.ok).toBe(false);
   expect(!looped.ok && looped.errors[0]).toContain(join(loop, "office.ts"));
 
   // The advice for a missing package.json depends on where the package comes from.
   const old = folder("old", { "office.ts": valid });
-  expect(readPackageJson(old, "old", "built-in")).toEqual({ ok: false, errors: ["no package.json; the copy isn't this office executable's; run office sync"] });
-  expect(readPackageJson(old, "old", "remote")).toEqual({ ok: false, errors: ['no package.json; its repository needs a package.json with "name": "@office/old", an optional "description" and "office": { "definition": … }; then run office packages update'] });
+  expect(await run(readPackageJson(old, "old", "built-in"))).toEqual({ ok: false, errors: ["no package.json; the copy isn't this office executable's; run office sync"] });
+  expect(await run(readPackageJson(old, "old", "remote"))).toEqual({ ok: false, errors: ['no package.json; its repository needs a package.json with "name": "@office/old", an optional "description" and "office": { "definition": … }; then run office packages update'] });
 });
 
-test("office.integrations maps each optional provider to a file inside the package, distinct from the package, the SDK and its required dependencies", () => {
+test("office.integrations maps each optional provider to a file inside the package, distinct from the package, the SDK and its required dependencies", async () => {
   const outside = folder("integrations-outside", { "skills.ts": valid });
   const office = (integrations: Record<string, string>, dependencies: string[] = []) => ({ office: { definition: "./office.ts", dependencies, integrations } });
   const mapped = folder("mapped", { "package.json": json("mapped", "./office.ts", office({ "@office/skills": "./adapters/../skills.ts" })), "office.ts": valid, "skills.ts": valid });
 
-  expect(readPackageJson(mapped, "mapped")).toMatchObject({ ok: true, value: { dependencies: [], integrations: new Map([["skills", "skills.ts"]]) } });
+  expect(await run(readPackageJson(mapped, "mapped"))).toMatchObject({ ok: true, value: { dependencies: [], integrations: new Map([["skills", "skills.ts"]]) } });
 
   for (const [name, integrations, reason, dependencies] of [
     ["self", { "@office/self": "./skills.ts" }, "office.integrations @office/self: names the package itself; remove it"],
@@ -86,12 +87,12 @@ test("office.integrations maps each optional provider to a file inside the packa
     ["missing", { "@office/skills": "./absent.ts" }, "office.integrations @office/skills: ./absent.ts is not a file in the package"],
     ["unscoped", { skills: "./skills.ts" }, "package.json: office.integrations.skills: must be an @office/<name> string"],
   ] as const) {
-    expect(readPackageJson(folder(name, { "package.json": json(name, "./office.ts", office(integrations, dependencies && [...dependencies])), "office.ts": valid, "skills.ts": valid }), name)).toEqual({ ok: false, errors: [reason] });
+    expect(await run(readPackageJson(folder(name, { "package.json": json(name, "./office.ts", office(integrations, dependencies && [...dependencies])), "office.ts": valid, "skills.ts": valid }), name))).toEqual({ ok: false, errors: [reason] });
   }
 
   const linked = folder("integration-linked", { "package.json": json("integration-linked", "./office.ts", office({ "@office/skills": "./skills.ts" })), "office.ts": valid });
   symlinkSync(join(outside, "skills.ts"), join(linked, "skills.ts"));
-  expect(readPackageJson(linked, "integration-linked")).toEqual({ ok: false, errors: ["office.integrations @office/skills: ./skills.ts links outside the package"] });
+  expect(await run(readPackageJson(linked, "integration-linked"))).toEqual({ ok: false, errors: ["office.integrations @office/skills: ./skills.ts links outside the package"] });
 
   // Valibot's record would drop these own keys, and take an array for a mapping.
   for (const [name, integrations, reason] of [
@@ -102,16 +103,16 @@ test("office.integrations maps each optional provider to a file inside the packa
   ] as const) {
     const text = `{ "name": "@office/${name}", "office": { "definition": "./office.ts", "integrations": ${integrations} } }`;
 
-    expect(readPackageJson(folder(name, { "package.json": text, "office.ts": valid, "skills.ts": valid }), name)).toEqual({ ok: false, errors: [reason] });
+    expect(await run(readPackageJson(folder(name, { "package.json": text, "office.ts": valid, "skills.ts": valid }), name))).toEqual({ ok: false, errors: [reason] });
   }
 });
 
-test("an integration module is a file of its own: not the definition or another provider's module under another path or through a link, though modules may share helpers", () => {
+test("an integration module is a file of its own: not the definition or another provider's module under another path or through a link, though modules may share helpers", async () => {
   const office = (integrations: Record<string, string>) => ({ office: { definition: "./office.ts", integrations } });
   const helper = 'import { shared } from "./shared.ts"; void shared;';
   const files = (name: string, integrations: Record<string, string>) => folder(name, { "package.json": json(name, "./office.ts", office(integrations)), "office.ts": valid, "skills.ts": helper, "apps.ts": helper, "shared.ts": "export const shared = 1;" });
 
-  expect(readPackageJson(files("distinct", { "@office/skills": "./skills.ts", "@office/apps": "./apps.ts" }), "distinct")).toMatchObject({ ok: true, value: { integrations: new Map([["skills", "skills.ts"], ["apps", "apps.ts"]]) } });
+  expect(await run(readPackageJson(files("distinct", { "@office/skills": "./skills.ts", "@office/apps": "./apps.ts" }), "distinct"))).toMatchObject({ ok: true, value: { integrations: new Map([["skills", "skills.ts"], ["apps", "apps.ts"]]) } });
 
   const definitionLink = files("definition-link", { "@office/skills": "./alias.ts" });
   symlinkSync("office.ts", join(definitionLink, "alias.ts"));
@@ -125,6 +126,6 @@ test("an integration module is a file of its own: not the definition or another 
     [files("module-path", { "@office/skills": "./skills.ts", "@office/apps": "skills.ts" }), "office.integrations @office/apps: skills.ts is the same file as office.integrations @office/skills; give each integration a module of its own"],
     [moduleLink, "office.integrations @office/apps: ./adapters/apps.ts is the same file as office.integrations @office/skills; give each integration a module of its own"],
   ] as const) {
-    expect(readPackageJson(dir, dir.split("/").at(-1) ?? "")).toEqual({ ok: false, errors: [reason] });
+    expect(await run(readPackageJson(dir, dir.split("/").at(-1) ?? ""))).toEqual({ ok: false, errors: [reason] });
   }
 });

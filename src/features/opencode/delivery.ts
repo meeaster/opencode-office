@@ -1,9 +1,9 @@
-import { lstatSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { Effect, FileSystem, Result } from "effect";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { excludeCopy, planCopy, stagingFolder } from "../../../sdk/copy-tree.ts";
+import type { ChildProcessSpawner } from "effect/process";
+import { planCopy, stagingFolder } from "../../../sdk/copy-tree.ts";
 import { renameNoReplace } from "../../lib/no-replace.ts";
 import { plain } from "../../lib/plain.ts";
 import { OfficeError, type Office } from "../../office.ts";
@@ -41,7 +41,7 @@ export function cloneTarget(name: string) {
 
 export const declarationBinding = Effect.fn("opencode.declarationBinding")(function* (item: ResolvedPackage) {
   if (item.kind !== "local" && (yield* typeAt(join(item.dir, sourceFile))) !== "File") return undefined;
-  const record = item.kind === "local" ? undefined : yield* plain(() => readRecord(item.dir));
+  const record = item.kind === "local" ? undefined : yield* readRecord(item.dir);
   let source: string = item.kind;
 
   if (item.kind === "remote") {
@@ -70,7 +70,7 @@ export const withPluginPlan = Effect.fn("opencode.withPluginPlan")(function* (of
   const unread = new Set(installed.unread);
   const saved = collected ? undefined : yield* readDeclarations(office);
   const declarations = new Map<string, Declaration>();
-  const copies = yield* plain(() => readCopies(office));
+  const copies = yield* readCopies(office);
 
   for (const name of unread) {
     // Unknown source: withhold both outputs, never restore a previous declaration as new authority.
@@ -119,7 +119,7 @@ export const withPluginPlan = Effect.fn("opencode.withPluginPlan")(function* (of
     if (!paths.server) continue;
     const plugin = join(item.kind === "local" ? dir : join(office.dir, ".office/packages", entry.name), paths.server);
     const at = `${pluginFolder}/${entry.name}`;
-    const existing = yield* plain(() => entryAt(office, entry.name, copies));
+    const existing = yield* entryAt(office, entry.name, copies);
     const taken = existing !== undefined && !existing.office;
 
     const problem = taken
@@ -148,7 +148,7 @@ export type PluginPlan = Effect.Success<ReturnType<typeof withPluginPlan>>;
 
 export const pluginProblem = Effect.fn("opencode.pluginProblem")(function* (office: Office, name: string, plugin: Plugin, copies: ReadonlySet<string>) {
   const at = `${pluginFolder}/${name}`;
-  const current = yield* plain(() => entryAt(office, name, copies));
+  const current = yield* entryAt(office, name, copies);
 
   if (plugin.kind === "link") {
     if (current?.copied || current?.target !== plugin.target) return `${at} isn't linked to ${plugin.target}; office sync links it${current?.office && !current.copied && current.target !== undefined ? `; ${restartNotice(name)}` : ""}`;
@@ -225,7 +225,57 @@ function restartNotice(name: string) {
   return `restart OpenCode to pick up ${name}: it keeps the previous target of a moved plugin link`;
 }
 
-export const deliverPlugins = Effect.fn("opencode.deliverPlugins")(function* (office: Office, installed: PluginPlan, exclude: (path: string) => readonly string[]) {
+/** Changes the office's exclusions for one path at once: the exclusions capability's `updateExcluded`, adding it. */
+export type ExcludeOne = (path: string) => Effect.Effect<readonly string[], OfficeError, FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner>;
+
+/** Each folder from `office` down to `path` is a real one; `create` makes a missing one. */
+const realFolders = Effect.fnUntraced(function* (office: string, path: string, create = false) {
+  const fs = yield* FileSystem.FileSystem;
+  let folder = office;
+
+  for (const part of relative(office, path).split(sep)) {
+    if (!part) continue;
+    folder = join(folder, part);
+    const type = yield* typeAt(folder);
+
+    if (type === "Directory") continue;
+
+    if (type === undefined && create) yield* fs.makeDirectory(folder);
+    else return yield* new OfficeError({ message: `cannot deliver copy through ${folder}: expected a real folder` });
+  }
+});
+
+/** Excludes a copy's future folder before it is claimed, checking its ignore rules even when it replaces a link. */
+export const excludeCopy = Effect.fn("opencode.excludeCopy")(function* (office: string, path: string, exclude: ExcludeOne) {
+  const fs = yield* FileSystem.FileSystem;
+  const target = join(office, path);
+  const folder = `${path}/`;
+
+  if ((yield* typeAt(target)) !== "SymbolicLink") return yield* exclude(folder);
+
+  // Git cannot check a directory path through an existing link. Keep the link itself for rollback.
+  const lines = [...(yield* exclude(path))];
+  const staging = join(office, stagingFolder);
+
+  yield* realFolders(office, staging, true);
+  yield* realFolders(office, dirname(target));
+  const previous = join(staging, `link-${yield* SecureRandom.SecureRandom.use(random => random.uuidV4()).pipe(Effect.provide(SecureRandom.layerWebCrypto))}`);
+
+  yield* fs.rename(target, previous);
+  lines.push(...yield* exclude(folder).pipe(Effect.catch(error => Effect.gen(function* () {
+    yield* realFolders(office, dirname(target));
+
+    if ((yield* typeAt(target)) !== undefined) return yield* new OfficeError({ message: `${path} appeared during sync; the previous link is at ${previous}` });
+    yield* fs.rename(previous, target);
+
+    return yield* error;
+  }))));
+  yield* fs.remove(previous);
+
+  return lines;
+}, officeFailure);
+
+export const deliverPlugins = Effect.fn("opencode.deliverPlugins")(function* (office: Office, installed: PluginPlan, exclude: ExcludeOne) {
   const fs = yield* FileSystem.FileSystem;
 
   yield* requirePluginDestination(office);
@@ -238,8 +288,8 @@ export const deliverPlugins = Effect.fn("opencode.deliverPlugins")(function* (of
 
   const changes: string[] = [];
   const folder = join(office.dir, pluginFolder);
-  const copies = yield* plain(() => readCopies(office));
-  const current = new Map((yield* plain(() => entries(office, copies))).map(item => [item.name, item]));
+  const copies = yield* readCopies(office);
+  const current = new Map((yield* entries(office, copies)).map(item => [item.name, item]));
   const cloned = new Set(office.plugins.map(plugin => plugin.name));
   const plans = new Map<string, ReturnType<typeof planCopy>>();
 
@@ -283,10 +333,10 @@ export const deliverPlugins = Effect.fn("opencode.deliverPlugins")(function* (of
     if (!plan?.differences.length) continue;
 
     const recorded = copies.has(name);
-    const existing = yield* plain(() => entryAt(office, name, copies));
+    const existing = yield* entryAt(office, name, copies);
 
     if (!recorded && (target === undefined ? existing !== undefined : existing?.target !== target)) return yield* new OfficeError({ message: `kept changed ${at}; retry sync after the edit` });
-    changes.push(...yield* plain(() => excludeCopy(office.dir, at, exclude)));
+    changes.push(...yield* excludeCopy(office.dir, at, exclude));
 
     if (!recorded) {
       copies.add(name);

@@ -46,7 +46,7 @@ export const init = Effect.fn("init.init")(function* (target: string, name: stri
   const failures = changes.filter(isFailure).map(changeText);
 
   // main whatever git's default branch is on this machine.
-  if (!(yield* fs.exists(resolve(dir, ".git")).pipe(Effect.orElseSucceed(() => false)))) yield* plain(() => git(["init", "--quiet", "--initial-branch=main", dir]));
+  if (!(yield* fs.exists(resolve(dir, ".git")).pipe(Effect.orElseSucceed(() => false)))) yield* git(["init", "--quiet", "--initial-branch=main", dir]);
 
   if (failures.length) {
     // The first sync's tools install through mise, which setup installs on a host that has none.

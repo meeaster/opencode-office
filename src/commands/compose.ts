@@ -38,7 +38,7 @@ import { compareVersions, defaultPins } from "../versions.ts";
 import { connection } from "../features/executor/executor.ts";
 import { precheckTools, reconcileTools } from "../features/tools/host.ts";
 import { runToolPostinstalls } from "../features/tools/postinstall.ts";
-import { ports } from "../lib/ports.ts";
+import { executorPort } from "../lib/ports.ts";
 import { httpClient } from "../lib/http.ts";
 import { plain, plainPromise } from "../lib/plain.ts";
 import { runReader } from "../loader/installed/reader.ts";
@@ -306,7 +306,7 @@ const guardDowngrade = Effect.fnUntraced(function* (office: Office, pins: Lock) 
 
 /** Whether Executor's health check answers 200: asked every 2 seconds, each time for up to 5, 60 times at most. */
 const waitForExecutor = Effect.gen(function* () {
-  const { executor } = yield* plain(() => ports());
+  const executor = yield* executorPort;
 
   const healthy = HttpClient.get(`http://127.0.0.1:${executor}/health`).pipe(
     Effect.timeout("5 seconds"),

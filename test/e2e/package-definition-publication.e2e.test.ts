@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, existsSync, readlinkSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { git } from "../../src/git.ts";
+import { git } from "../support/git.ts";
 import { appliedReferences } from "../../src/features/references/applied-references.ts";
 import { readAppliedSettings } from "../../sdk/applied-settings.ts";
 import { run as runEffect } from "../support/effect.ts";

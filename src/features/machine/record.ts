@@ -138,7 +138,7 @@ export function holdingRecord<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.E
 export const writeMachine = Effect.fn("machine.writeMachine")(function* (record: MachineRecord) {
   const { machineRecord } = yield* machineFolders;
 
-  yield* plain(() => atomicWrite(machineRecord, `${JSON.stringify(record, null, 2)}\n`));
+  yield* atomicWrite(machineRecord, `${JSON.stringify(record, null, 2)}\n`);
 }, holdingRecord);
 
 /**

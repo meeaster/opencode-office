@@ -25,7 +25,7 @@ test("a remote copy reports an unreadable record, then reports edits and the ref
 
   writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{ name: shared, repo: ${repo}, path: pkg, ref: v2 }]\n`);
   const office = loadOffice(dir);
-  const [item] = resolvePackages(office, "shared").packages;
+  const [item] = (await run(resolvePackages(office, "shared"))).packages;
 
   mkdirSync(item.dir, { recursive: true });
   const record = join(item.dir, ".source.json");
@@ -53,8 +53,8 @@ test("a remote copy reports an unreadable record, then reports edits and the ref
 test("a built-in whose record still matches can differ from the executable; a local package has no copy to check", async () => {
   writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{ name: own }]\n");
   const office = loadOffice(dir);
-  const [builtin] = resolvePackages(office, "office").packages;
-  const [local] = resolvePackages(office, "own").packages;
+  const [builtin] = (await run(resolvePackages(office, "office"))).packages;
+  const [local] = (await run(resolvePackages(office, "own"))).packages;
 
   mkdirSync(local.dir, { recursive: true });
   await run(materializePackage(office, builtin, join(dir, ".office/packages")));

@@ -5,11 +5,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { Effect } from "effect";
 import { executorAccess } from "../executor.ts";
+import { httpClient } from "../../../lib/http.ts";
 import { loadOffice } from "../../../office.ts";
-import { run } from "../../../../test/support/effect.ts";
+import { failureOf, run } from "../../../../test/support/effect.ts";
 
-const access = (...args: Parameters<typeof executorAccess>) => run(executorAccess(...args));
+const access = (...args: Parameters<typeof executorAccess>) => run(executorAccess(...args).pipe(Effect.provide(httpClient)));
 
 const token = "tok_fixture_secret";
 const password = "pw_fixture_secret";
@@ -91,8 +93,11 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** What a request that should fail rejected with. */
-const failure = (pending: Promise<unknown> | undefined) => pending?.then(() => undefined, (caught: Error & { status?: number }) => caught);
+/** What a capability's Effect that should fail failed with. */
+const failure = <E>(effect: Effect.Effect<unknown, E> | undefined) => effect === undefined ? undefined : failureOf(effect);
+
+/** What a capability's Effect succeeds with. */
+const ran = <A, E>(effect: Effect.Effect<A, E> | undefined) => effect === undefined ? undefined : run(effect);
 
 function withState(files: Record<string, string>) {
   mkdirSync(join(dir, "custom-state"), { recursive: true });
@@ -111,11 +116,11 @@ test("authenticates with the token from a custom state folder and takes only pat
 
   expect(executor).toBeDefined();
   expect(JSON.stringify(executor)).not.toContain(token);
-  expect(await executor?.request("GET", "/api/context")).toEqual({ organization: "org_1" });
+  expect(await ran(executor?.request("GET", "/api/context"))).toEqual({ organization: "org_1" });
   expect(seen[0].authorization).toBe(`Bearer ${token}`);
 
   for (const path of ["http://example.com/api/context", "//example.com/api/context", "@example.com/api/context", "api/context"]) {
-    await expect(executor?.request("GET", path)).rejects.toThrow("path");
+    expect((await failure(executor?.request("GET", path)))?.message).toContain("path");
   }
 
   expect(seen).toHaveLength(1);
@@ -148,7 +153,7 @@ test("a redirect is refused, so neither the token nor the OpenCode password reac
     expect(error?.message).not.toContain(target.url.origin);
     expect(error?.status).toBe(307);
     // The submit carrying the password is redirected too, and fails with its status alone.
-    expect(await executor?.linkOpenCode("assistant").catch((caught: Error) => caught.message)).toBe("connecting assistant's OpenCode account failed: HTTP 307");
+    expect((await failure(executor?.linkOpenCode("assistant")))?.message).toBe("connecting assistant's OpenCode account failed: HTTP 307");
     expect(elsewhere).toEqual([]);
   } finally {
     target.stop(true);
@@ -163,31 +168,31 @@ test("linking reuses another app's account for the host, connects one only when 
   const office = withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n`, "secrets.env": `OPENCODE_PASSWORD=${password}\n` });
   const executor = await access(office);
 
-  expect(await executor?.linkOpenCode("plain")).toEqual({ outcome: "not-required" });
+  expect(await ran(executor?.linkOpenCode("plain"))).toEqual({ outcome: "not-required" });
 
   // An account for another host doesn't count.
   links.app_b = link("acct_old", "127.0.0.1:4096");
-  expect(await executor?.linkOpenCode("assistant")).toEqual({ outcome: "connected", account: "acct_new" });
+  expect(await ran(executor?.linkOpenCode("assistant"))).toEqual({ outcome: "connected", account: "acct_new" });
   expect(seen.find(each => each.path.endsWith("/submit"))?.body).toContain('"label":"OpenCode (proof office at host.docker.internal:4096)"');
   links.app_a = link("acct_new");
 
-  expect(await executor?.linkOpenCode("builder")).toEqual({ outcome: "linked", account: "acct_new" });
+  expect(await ran(executor?.linkOpenCode("builder"))).toEqual({ outcome: "linked", account: "acct_new" });
   seen = [];
-  expect(await executor?.linkOpenCode("builder")).toEqual({ outcome: "unchanged", account: "acct_new" });
+  expect(await ran(executor?.linkOpenCode("builder"))).toEqual({ outcome: "unchanged", account: "acct_new" });
   expect(seen.every(each => each.method === "GET")).toBe(true);
-  await expect(executor?.linkOpenCode("missing")).rejects.toThrow("no Executor app missing");
+  expect((await failure(executor?.linkOpenCode("missing")))?.message).toContain("no Executor app missing");
 });
 
 test("a failed connection doesn't repeat the form carrying the password", async () => {
   const executor = await access(withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n`, "secrets.env": "OPENCODE_PASSWORD=wrong\n" }));
-  const error = await executor?.linkOpenCode("assistant").catch((caught: Error) => caught.message);
+  const error = (await failure(executor?.linkOpenCode("assistant")))?.message;
 
   expect(error).toBe("connecting assistant's OpenCode account failed: HTTP 400");
 });
 
 test("a missing password names the variable, not the state folder", async () => {
   const executor = await access(withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n` }));
-  const error = await executor?.linkOpenCode("assistant").catch((caught: Error) => caught.message);
+  const error = (await failure(executor?.linkOpenCode("assistant")))?.message;
 
   expect(error).toContain("OPENCODE_PASSWORD");
   expect(error).not.toContain(join(dir, "custom-state"));
@@ -196,8 +201,8 @@ test("a missing password names the variable, not the state folder", async () => 
 test("a check's access only reads", async () => {
   const executor = await access(withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n` }), { readOnly: true });
 
-  expect(await executor?.request("get", "/api/context")).toEqual({ organization: "org_1" });
-  await expect(executor?.request("POST", "/api/organizations/org_1/apps", {})).rejects.toThrow("only reports");
-  await expect(executor?.linkOpenCode("assistant")).rejects.toThrow("only reports");
+  expect(await ran(executor?.request("get", "/api/context"))).toEqual({ organization: "org_1" });
+  expect((await failure(executor?.request("POST", "/api/organizations/org_1/apps", {})))?.message).toContain("only reports");
+  expect((await failure(executor?.linkOpenCode("assistant")))?.message).toContain("only reports");
   expect(seen.map(each => each.method)).toEqual(["GET"]);
 });

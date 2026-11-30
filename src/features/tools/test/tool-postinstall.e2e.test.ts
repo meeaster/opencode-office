@@ -3,7 +3,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, realpathSync, renameSync, sym
 import { join } from "node:path";
 
 import type { MachineRecord } from "../../machine/record.ts";
-import { git } from "../../../git.ts";
+import { git } from "../../../../test/support/git.ts";
 import { sha256 } from "../../../lib/hash.ts";
 import { toolPath } from "../../../tool.ts";
 import { defaultPins, editLock } from "../../../versions.ts";

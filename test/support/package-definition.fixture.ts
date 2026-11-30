@@ -10,7 +10,7 @@ import type { SessionHooks } from "@opencode/plugin/effect/session";
 import { Effect } from "effect";
 import { fixtureExecutable } from "./compiled.fixture.ts";
 import { effectPluginContext, importPlugin, startPlugin } from "./plugin-office.fixture.ts";
-import { git } from "../../src/git.ts";
+import { git } from "./git.ts";
 import { definitionText, pinnedMise, sharedToolsLock, writePackage } from "./test-package.ts";
 import type officePlugin from "../../packages/office/plugin/index.ts";
 import { toolPath } from "../../src/tool.ts";

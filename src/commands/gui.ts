@@ -18,7 +18,7 @@ import { readDeclarations } from "../features/opencode/declarations.ts";
 
 /** The bundle the last sync applied for the package's panel, read from that record: no package code runs. */
 const panelSource = Effect.fnUntraced(function* (office: Office, name: string) {
-  const resolved = (yield* plain(() => resolvePackages(office, name))).packages[0];
+  const resolved = (yield* resolvePackages(office, name)).packages[0];
 
   if (resolved === undefined) return yield* new OfficeError({ message: `office.yaml lists no package ${name}` });
 

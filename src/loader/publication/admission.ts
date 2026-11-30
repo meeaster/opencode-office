@@ -77,7 +77,7 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
 
   yield* anyFailure(Effect.scoped(Effect.gen(function* () {
     yield* bindReader(office.dir, folder);
-    const selection = yield* plain(() => resolvePackages(office));
+    const selection = yield* resolvePackages(office);
     // This sync's fetch failures are already FAILED lines: they stay selected and unread.
     const gathered = yield* gatherPackages(office, { skip: new Set(input.rejected), machine: true });
 

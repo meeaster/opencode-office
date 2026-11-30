@@ -53,7 +53,7 @@ const trackedPaths = (dir: string, paths: string[]) => Effect.scoped(Effect.gen(
 
 const refuseTrackedCopies = Effect.fnUntraced(function* (dir: string) {
   const read = yield* trackedPaths(dir, [".office/packages", ...layout.map(([, target]) => `.office/${target}`)]);
-  const marker = read.status === 0 ? undefined : yield* plain(() => gitMarkerAbove(dir));
+  const marker = read.status === 0 ? undefined : yield* gitMarkerAbove(dir);
 
   if (marker !== undefined) {
     return yield* new OfficeError(`cannot inspect Git's index for installed package files at ${marker}: ${read.problem}`);
@@ -116,7 +116,7 @@ export const installPackages = Effect.fn("publication.installPackages")(function
     const names = new Set(incoming);
 
     for (const name of old) {
-      if (!names.has(name) && (yield* plain(() => readRecord(join(installed, name))))) names.add(name);
+      if (!names.has(name) && (yield* readRecord(join(installed, name)))) names.add(name);
     }
 
     for (const name of names) {
@@ -146,7 +146,7 @@ export const installPackages = Effect.fn("publication.installPackages")(function
     if (updated !== original) {
       const mode = (yield* checkPath(yaml, "file"))?.mode;
 
-      yield* plain(() => atomicWrite(yaml, updated, mode));
+      yield* atomicWrite(yaml, updated, mode);
     }
 
     if (pinsChanged || editTools) yield* editLock(dir, sections => {
