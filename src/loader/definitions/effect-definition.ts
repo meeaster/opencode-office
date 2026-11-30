@@ -23,8 +23,8 @@ function asError(error: unknown): Error {
   return error instanceof Error ? error : new Error(messageOf(error), { cause: error });
 }
 
-// Only the platform services reach a package's code, and the span it runs in, whatever else its caller has.
-const packageContext = Context.pick(FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, Tracer.ParentSpan);
+// Only the platform services reach a package's code, and the span it runs in and the tracer, whatever else its caller has.
+const packageContext = Context.pick(FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, Tracer.ParentSpan, Tracer.Tracer);
 
 // What a package's code returned can't show its requirements at run time: one that needs a service
 // it isn't given dies naming the service, which its caller reports as the function's failure.

@@ -11,6 +11,7 @@ import { ChildProcess, type ChildProcessSpawner } from "effect/process";
 
 import type { ReferenceGit } from "../packages/references/tasks/refresh.ts";
 import { type RenameError, renameNoReplace } from "./lib/no-replace.ts";
+import { runAttributes } from "./lib/trace.ts";
 import { OfficeError } from "./office.ts";
 import { streamChecked } from "./report/index.ts";
 import { decode } from "./parse.ts";
@@ -57,7 +58,7 @@ const gitHolding = (args: readonly string[], cwd: string, fd: number) => Effect.
   child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk));
   child.on("error", error => resume(Effect.fail(new OfficeError({ message: error.message }))));
   child.on("close", status => resume(status === 0 ? Effect.void : Effect.fail(failed(args, Buffer.concat(stderr).toString("utf8")))));
-});
+}).pipe(Effect.withSpan("process.run", { attributes: runAttributes("git", args), kind: "client" }));
 
 const headOf = (dir: string) => git(["rev-parse", "HEAD"], dir);
 

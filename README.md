@@ -178,6 +178,10 @@ Run `office refresh` to update tracked package pins and the `office.lock` commit
 
 A failure stops the command with exit code 1; Ctrl+C stops it with 130 and stops the commands it started. Rerunning continues: setup skips what is already in place. `office sync` never lets git prompt for a login (it fails that source instead, naming git's error); `office setup` reads every source with your credentials before it syncs.
 
+### Tracing
+
+To see where a command's time goes, set `OFFICE_TRACE`. An absolute file path appends every finished span (the CLI's named operations, each program it runs and each HTTP request) to that file as one JSON line. Times are epoch milliseconds. An `http://` or `https://` URL sends the spans to an OpenTelemetry collector at that base URL instead (OTLP/JSON, `/v1/traces`). The `office` processes a command starts, such as the reader and the admission evaluator a sync runs, join the same trace: the first process passes it on in `OFFICE_TRACEPARENT`. A program a span shows appears with its first two arguments only, URL credentials hidden. In a checkout, `bin/trace-tree <file> [--min <ms>]` prints the newest trace as a tree by process, each span with its total and self time, then the self time by span name, the time spent in each child program and each process's startup. For example: `OFFICE_TRACE=/tmp/sync.jsonl office sync`, then `bin/trace-tree /tmp/sync.jsonl --min 5`. Left unset, no tracer is loaded or installed.
+
 ## Layout
 
 | Path | What it is |

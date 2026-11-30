@@ -9,6 +9,7 @@ import { Cause, Console, Context, Deferred, Effect, Exit, Fiber, Option, Stream 
 import { ChildProcess } from "effect/process";
 
 import { OfficeError } from "../office.ts";
+import { flushTrace, runAttributes } from "../lib/trace.ts";
 import { PlainReporter } from "./plain.ts";
 import { displayLines, type Reporter } from "./reporter.ts";
 
@@ -120,6 +121,8 @@ type StreamOptions = { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number; 
  * detached, and scoped: interrupting the fiber, past `timeout` milliseconds, stops it.
  */
 export const stream = Effect.fn("report.stream")(function* (command: string, args: string[], { cwd, env, timeout, line = stageOutput, fd }: StreamOptions = {}) {
+  // A child holding a lease is started without ChildProcess, so this span says which program it is.
+  if (fd !== undefined) yield* Effect.annotateCurrentSpan(runAttributes(command, args));
   const collected = { stdout: "", stderr: "" };
   const pending = { stdout: "", stderr: "" };
   // A progress meter rewrites its line after each carriage return, many times a second: such an
@@ -223,6 +226,8 @@ const signals = Effect.gen(function* () {
     }),
   ).pipe(Effect.map(handlers => {
     const end = (signal: Signal) => Effect.gen(function* () {
+      yield* flushTrace;
+
       if (signal === "SIGINT") return yield* Effect.sync(() => process.exit(130));
 
       yield* Effect.sync(() => {
