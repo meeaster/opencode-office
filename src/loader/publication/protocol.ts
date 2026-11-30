@@ -25,12 +25,14 @@ export type Admission = {
  * `committed`, the folders packages declare committed, and `excluded`, the paths their sync
  * functions exclude, are set only when the set was applied with every package loaded and no sync
  * function threw; without them the exclude block is left as it is, and a full sync runs no
- * packages' full-sync work.
+ * packages' full-sync work. `fullSync`, set with `applied`, is whether a package of the applied set
+ * declares full-sync work.
  */
 export const Outcome = Schema.Struct({
   published: Schema.Boolean,
   recorded: Schema.optionalKey(Schema.Boolean),
   applied: Schema.optionalKey(Schema.String),
+  fullSync: Schema.optionalKey(Schema.Boolean),
   stopped: Schema.optionalKey(Schema.Literals(["hook", "plugins"])),
   excluded: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
   committed: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),

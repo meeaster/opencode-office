@@ -6,7 +6,7 @@ import { type Office, OfficeError } from "../../office.ts";
 import { type PackageManifest, settingVariable } from "../sources/manifest-schema.ts";
 import type { SettingValue } from "../../schema.ts";
 import { verifyCopy } from "../sources/copies.ts";
-import { importEdges, readPackageJson, scope, sdkName } from "../sources/manifest.ts";
+import { importEdges, type PackageJson, readPackageJson, scope, sdkName } from "../sources/manifest.ts";
 import { type PackageProblem, type ResolvedPackage, resolvePackages, selectedNames } from "../sources/selection.ts";
 import { readDefinition } from "./definition.ts";
 import type { OptionalIntegration } from "./integrations.ts";
@@ -20,9 +20,11 @@ export type InstalledPackage = ResolvedPackage & {
   integrations: readonly OptionalIntegration[];
 };
 
-/** Check the installed source before importing any code. */
-export const installedDefinition = Effect.fn("inventory.installedDefinition")(function* (office: Pick<Office, "dir">, resolved: ResolvedPackage) {
-  return yield* readDefinition(resolved.dir, resolved.entry.name, relative(office.dir, resolved.dir), { verifyCopy: verifyCopy(resolved), root: definitionRoot(office.dir, resolved) });
+/** Check the installed source before importing any code, unless the definition gate just did: then `checked` is the package.json it read. */
+export const installedDefinition = Effect.fn("inventory.installedDefinition")(function* (office: Pick<Office, "dir">, resolved: ResolvedPackage, checked?: PackageJson) {
+  const root = definitionRoot(office.dir, resolved);
+
+  return yield* readDefinition(resolved.dir, resolved.entry.name, relative(office.dir, resolved.dir), checked ? { checked, root } : { verifyCopy: verifyCopy(resolved), root });
 });
 
 /** The pulled-in packages among `packages` that the set's sync `rejected`: they stay selected, get no link and don't load. */
@@ -34,12 +36,14 @@ function rejectedPackages(packages: ResolvedPackage[], rejected: ReadonlySet<str
  * Every problem in `packages` found without importing anything: a pulled-in package not copied
  * yet, a copy that differs from its record, a package.json that can't be read, and a declared
  * dependency that office.yaml doesn't select (the required built-ins always are). A package in
- * `skip` isn't checked. Each problem names its package; messages don't repeat the name.
+ * `skip` isn't checked. Each problem names its package; messages don't repeat the name. `checked`
+ * holds the package.json of each package without a problem.
  */
 const selectionProblems = Effect.fnUntraced(function* (office: Pick<Office, "packages">, packages: ResolvedPackage[], skip: ReadonlySet<string> = new Set()) {
   const fs = yield* FileSystem.FileSystem;
   const selected = selectedNames(office);
   const problems: PackageProblem[] = [];
+  const checked = new Map<string, PackageJson>();
 
   for (const pkg of packages) {
     const { name } = pkg.entry;
@@ -68,22 +72,27 @@ const selectionProblems = Effect.fnUntraced(function* (office: Pick<Office, "pac
       continue;
     }
 
+    const before = problems.length;
+
     for (const dependency of json.success.dependencies) {
       if (dependency === sdkName) fail(`lists ${scope}${sdkName} in office.dependencies; ${scope}${sdkName} is always available, so remove it`);
       else if (!selected.has(dependency)) fail(`depends on ${scope}${dependency}, which isn't selected; add it to office.yaml`);
     }
+
+    if (problems.length === before) checked.set(name, json.success);
   }
 
-  return problems;
+  return { problems, checked };
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /**
  * The check every reader of definitions runs before its first import: a package named `sdk`, the
  * packages the bound set's sync rejected, `selectionProblems`, and, in a process bound to a set, a
  * package the set has no link (or a wrong link) for. With any problem, the reader imports nothing.
- * A package in `skip` (admission's own rejections, already reported) isn't checked.
+ * A package in `skip` (admission's own rejections, already reported) isn't checked. `checked`
+ * holds the package.json of each package that passed, for its import.
  */
-export const definitionGate = Effect.fn("inventory.definitionGate")(function* (office: Pick<Office, "dir" | "packages">, packages: ResolvedPackage[], skip: ReadonlySet<string> = new Set()) {
+const checkedGate = Effect.fn("inventory.definitionGate")(function* (office: Pick<Office, "dir" | "packages">, packages: ResolvedPackage[], skip: ReadonlySet<string> = new Set()) {
   // Selection can stop at an ownership conflict before it reaches the reserved name.
   const reserved = office.packages.some(entry => entry.name === sdkName) ? (yield* resolvePackages(office, sdkName, true)).problems : [];
   const rejected = rejectedPackages(packages, boundUnavailable(office.dir)).filter(pkg => !skip.has(pkg.entry.name));
@@ -95,13 +104,21 @@ export const definitionGate = Effect.fn("inventory.definitionGate")(function* (o
     return problem ? [{ packages: [pkg.entry.name], message: problem }] : [];
   }))).flat();
 
-  return [
-    ...reserved,
-    ...rejected.map(pkg => ({ packages: [pkg.entry.name], message: "rejected by the last sync; run office sync" })),
-    ...yield* selectionProblems(office, packages, unchecked),
-    ...links,
-  ];
+  const selection = yield* selectionProblems(office, packages, unchecked);
+
+  return {
+    problems: [
+      ...reserved,
+      ...rejected.map(pkg => ({ packages: [pkg.entry.name], message: "rejected by the last sync; run office sync" })),
+      ...selection.problems,
+      ...links,
+    ],
+    checked: selection.checked,
+  };
 });
+
+/** `checkedGate`'s problems. */
+export const definitionGate = (office: Pick<Office, "dir" | "packages">, packages: ResolvedPackage[], skip?: ReadonlySet<string>) => checkedGate(office, packages, skip).pipe(Effect.map(gate => gate.problems));
 
 /** One line for a package problem: `package <name>: <message>`. */
 export function problemLine(problem: PackageProblem) {
@@ -142,8 +159,8 @@ const resolveSettings = Effect.fnUntraced(function* (resolved: ResolvedPackage, 
 type ReadFailure = { ok: false; errors: string[]; manifest?: PackageManifest; settings?: string[] };
 
 /** Validate this office's current entry settings against the installed definition. */
-const readPackage = Effect.fnUntraced(function* (office: Office, resolved: ResolvedPackage) {
-  const read = yield* installedDefinition(office, resolved);
+const readPackage = Effect.fnUntraced(function* (office: Office, resolved: ResolvedPackage, checked?: PackageJson) {
+  const read = yield* installedDefinition(office, resolved, checked);
 
   if (Result.isFailure(read)) {
     const failed: ReadFailure = { ok: false, errors: read.failure };
@@ -198,10 +215,10 @@ const candidateProblems = Effect.fnUntraced(function* (office: Pick<Office, "dir
  */
 export const validateReplacement = Effect.fn("inventory.validateReplacement")(function* (office: Office, resolved: ResolvedPackage) {
   const fs = yield* FileSystem.FileSystem;
-  const problems = yield* candidateProblems(office, resolved);
+  const { problems, checked } = yield* candidateProblems(office, resolved);
 
   if (problems.length) return yield* new OfficeError({ message: problems.map(problemLine).join("; ") });
-  const read = yield* readPackage(office, resolved);
+  const read = yield* readPackage(office, resolved, checked.get(resolved.entry.name));
 
   if (!read.ok) return yield* new OfficeError({ message: read.errors.join("; ") });
 
@@ -230,7 +247,7 @@ export const installedPackages = Effect.fn("inventory.installedPackages")(functi
   const problems = [...resolved.problems];
   const selected = selectedNames(office);
   const unread = new Set(selected);
-  const gate = yield* definitionGate(office, resolved.packages, skip);
+  const { problems: gate, checked } = yield* checkedGate(office, resolved.packages, skip);
   // resolvePackages already names a package called sdk.
   const unknown = gate.filter(problem => !problems.some(known => known.message === problem.message));
   const blocked = live ? [...problems, ...unknown] : gate;
@@ -242,7 +259,7 @@ export const installedPackages = Effect.fn("inventory.installedPackages")(functi
 
   for (const item of resolved.packages) {
     if (skip.has(item.entry.name)) continue;
-    const read = yield* readPackage(office, item);
+    const read = yield* readPackage(office, item, checked.get(item.entry.name));
     const manifest = read.ok ? read.value.manifest : read.manifest;
 
     if (manifest) definitions.set(item.entry.name, manifest);

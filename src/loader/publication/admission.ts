@@ -59,6 +59,7 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
   let published = false;
   let recorded = false;
   let appliedSelection: string | undefined;
+  let fullSync: boolean | undefined;
   let stopped: SyncStopped["step"] | undefined;
   let committed: string[] | undefined;
   let excluded: string[] | undefined;
@@ -76,7 +77,6 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
 
   yield* anyFailure(Effect.scoped(Effect.gen(function* () {
     yield* bindReader(office.dir, folder);
-    const selection = yield* resolvePackages(office);
     // This sync's fetch failures are already FAILED lines: they stay selected and unread.
     const gathered = yield* gatherPackages(office, { skip: new Set(input.rejected), machine: true });
 
@@ -86,7 +86,7 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
     // Every package's settings are checked before any setup runs.
     if (gathered.inventory.invalidSettings.length) return yield* refuse(gathered.inventory.invalidSettings, "no package was set up and no package set was published; fix the settings above and sync again");
 
-    for (const item of selection.packages) {
+    for (const item of input.validate.length ? (yield* resolvePackages(office)).packages : []) {
       if (!input.validate.includes(item.entry.name)) continue;
 
       yield* anyFailure(validateReplacement(office, item)).pipe(
@@ -145,7 +145,10 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
       if (!gathered.unread.size) {
         committed = gathered.committed;
 
-        if (!lines.some(isFailure)) appliedSelection = yield* installedSelection(office.dir);
+        if (!lines.some(isFailure)) {
+          appliedSelection = yield* installedSelection(office.dir);
+          fullSync = gathered.packages.some(item => item.manifest.fullSync !== undefined);
+        }
       }
 
       if (applied.some(isFailure)) lines.push("the new package set is installed; retry the incomplete application with office sync --packages");
@@ -160,5 +163,5 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
     else lines.push(failure(`FAILED ${text}; ${published ? "the new package set is installed; retry application with office sync --packages" : "run office sync again"}`));
   })));
 
-  yield* fs.writeFileString(join(temporary, "output"), JSON.stringify({ published, recorded, applied: appliedSelection, stopped, committed, excluded, lines, rejected: rejectedOwners } satisfies Outcome));
+  yield* fs.writeFileString(join(temporary, "output"), JSON.stringify({ published, recorded, applied: appliedSelection, fullSync, stopped, committed, excluded, lines, rejected: rejectedOwners } satisfies Outcome));
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

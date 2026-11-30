@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { Effect, FileSystem, Result } from "effect";
 import type { OptionalIntegration } from "./integrations.ts";
-import { readPackageJson } from "../sources/manifest.ts";
+import { type PackageJson, readPackageJson } from "../sources/manifest.ts";
 import { markedDefinition } from "../../../sdk/mark.ts";
 import { effectDefinition } from "./effect-definition.ts";
 import { registerSdk } from "./sdk.ts";
@@ -11,10 +11,12 @@ type Definition = { manifest: PackageManifest; file: string; integrations: Optio
 
 /**
  * Read one definition: the file the package's package.json names in `office.definition`, loaded
- * from `root` (the folder itself, or the set's link to it) after `verifyCopy` passes.
+ * from `root` (the folder itself, or the set's link to it) after `verifyCopy` passes. `checked`
+ * is its package.json as the definition gate read it, after verifying the copy, so neither is
+ * done again.
  * Its optional integrations are listed from package.json; no integration module is imported here.
  */
-export const readDefinition = Effect.fn("definitions.readDefinition")(function* (dir: string, name: string, where: string, { verifyCopy, root = dir }: { verifyCopy?: Effect.Effect<unknown, { readonly message: string }, FileSystem.FileSystem>; root?: string } = {}) {
+export const readDefinition = Effect.fn("definitions.readDefinition")(function* (dir: string, name: string, where: string, { verifyCopy, checked, root = dir }: { verifyCopy?: Effect.Effect<unknown, { readonly message: string }, FileSystem.FileSystem>; checked?: PackageJson; root?: string } = {}) {
   const failed = (file: string, error: { readonly message: string }): Result.Result<Definition, string[]> => Result.fail([`${file}: ${error.message}`]);
 
   // A pulled-in copy is checked against its record first, its package.json included.
@@ -24,7 +26,7 @@ export const readDefinition = Effect.fn("definitions.readDefinition")(function* 
     if (Result.isFailure(verified)) return failed(where, verified.failure);
   }
 
-  const json = yield* readPackageJson(dir, name);
+  const json = checked ? Result.succeed(checked) : yield* readPackageJson(dir, name);
 
   if (Result.isFailure(json)) return Result.fail(json.failure.map(error => `${where}: ${error}`));
   const { definition } = json.success;
