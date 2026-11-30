@@ -212,7 +212,7 @@ export const destinationProblems = Effect.fn("mise.destinationProblems")(functio
       }));
 
       if (Result.isFailure(read)) {
-        problems.push(`package ${owner}: invalid native bootstrap ${system.bootstrap}: ${String(read.failure)}`);
+        problems.push(`package ${owner}: invalid native bootstrap ${system.bootstrap}: ${read.failure instanceof OfficeError ? `Error: ${read.failure.message}` : String(read.failure)}`);
         continue;
       }
 

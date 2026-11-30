@@ -28,7 +28,7 @@ import { copyVerbatim, prepareSources } from "./stage.ts";
 export const publishPackages = Effect.fn("publication.publishPackages")(function* (office: Office, exclude: boolean, update?: { yaml: (text: string) => string; apply: boolean; names: string[]; commits?: ReadonlyMap<string, string> }) {
   const fs = yield* FileSystem.FileSystem;
   const lines: Change[] = [];
-  const selection = yield* plain(() => resolvePackages(office));
+  const selection = yield* resolvePackages(office);
 
   if (selection.problems.length) return asOutcome({ published: false, lines: selection.problems.map(p => failure(`FAILED ${p.message}`)) });
   const previous = installedRoot(office.dir);
@@ -115,7 +115,7 @@ export const packageLockProblems = Effect.fn("publication.packageLockProblems")(
 
   if (Result.isFailure(read)) return [read.failure];
   const lock = read.success;
-  const remote = (yield* plain(() => resolvePackages(office, undefined, true))).packages.filter(({ kind, entry }) => kind === "remote" && entry.source !== undefined);
+  const remote = (yield* resolvePackages(office, undefined, true)).packages.filter(({ kind, entry }) => kind === "remote" && entry.source !== undefined);
   // A Git entry a conflict leaves out is still selected: its lock entry isn't stale.
   const selected = new Set(office.packages.flatMap(({ name, source }) => source ? [name] : []));
   const stale = [...lock.keys()].sort().filter((name) => !selected.has(name)).map((name) => `${lockFile} locks package ${name}, which office.yaml no longer selects from a Git repository (office sync removes the entry)`);
@@ -140,7 +140,7 @@ export const packageLockProblems = Effect.fn("publication.packageLockProblems")(
       continue;
     }
 
-    const record = yield* plain(() => readRecord(dir));
+    const record = yield* readRecord(dir);
 
     if (record && "repo" in record && !sourceDifferences(record, entry.source).length && record.commit.toLowerCase() !== locked.commit) {
       problems.push(`package ${entry.name} is installed at ${record.commit.slice(0, 12)}, but ${lockFile} locks ${locked.commit.slice(0, 12)} (office sync installs the locked commit)`);
@@ -162,7 +162,7 @@ const declaredDependencies = Effect.fnUntraced(function* (packages: ResolvedPack
 
   for (const pkg of packages) {
     if (!(yield* fs.exists(pkg.dir))) continue;
-    const read = yield* plain(() => readPackageJson(pkg.dir, pkg.entry.name));
+    const read = yield* readPackageJson(pkg.dir, pkg.entry.name);
 
     if (Result.isFailure(read)) return yield* new OfficeError({ message: read.failure.join("; ") });
     // @office/sdk is no package, so it couples nothing.

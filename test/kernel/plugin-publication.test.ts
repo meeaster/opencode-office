@@ -5,7 +5,8 @@ import { join } from "node:path";
 
 import { Effect } from "effect";
 
-import { clonePluginStreamed, existingPluginDestination, git, type NoReplaceRename, PluginCheckoutProblem } from "../../src/git.ts";
+import { clonePluginStreamed, existingPluginDestination, type NoReplaceRename, PluginCheckoutProblem } from "../../src/git.ts";
+import { git } from "../support/git.ts";
 import { renameNoReplace } from "../../src/lib/no-replace.ts";
 import { failureOf, run } from "../support/effect.ts";
 

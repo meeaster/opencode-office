@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { sha256 } from "../../packages/seeds/store.ts";
-import { git } from "../../src/git.ts";
+import { git } from "../support/git.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 import { toolPath } from "../../src/tool.ts";

@@ -1,18 +1,12 @@
 import { Effect, Result, Schema } from "effect";
-import type { SettingValue } from "../../../sdk/index.ts";
+import { PackageError, type SettingValue, type SetupContext } from "../../../sdk/index.ts";
 import { definitionRoot, packageDeliveryDir } from "../../bound-paths.ts";
 import type { Office } from "../../office.ts";
 import type { PackageManifest } from "../sources/manifest-schema.ts";
-import type { PlainSetupContext, RegistryHandle } from "../sources/manifest-schema.ts";
+import type { RegistryHandle } from "../sources/manifest-schema.ts";
 import { type Integration, loadIntegrations, selectedIntegrations } from "./integrations.ts";
 import type { InstalledPackages } from "./inventory.ts";
 
-/** Registry `handle`, whose schema gathering decodes its entries with; one whose schema isn't a Schema is refused. */
-export function registeredRegistry(handle: RegistryHandle): RegistryHandle {
-  if (!Schema.isSchema(handle.schema)) throw new Error("its schema must be a Schema from effect");
-
-  return handle;
-}
 
 export type Registered = {
   /** The registries this package provides, by ID. */
@@ -71,29 +65,25 @@ const registerPackage = Effect.fnUntraced(function* ({ name, manifest, settings,
     return selected.has(provider);
   }
 
-  const ctx: PlainSetupContext = {
+  const ctx: SetupContext = {
     settings: structuredClone(settings),
-    registry(handle) {
+    registry: (handle: RegistryHandle) => Effect.suspend(() => {
       const { id } = handle;
 
-      if ((id !== name && !(id.startsWith(`${name}.`) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id.slice(name.length + 1)))) || registries.has(id)) throw new Error(`invalid or duplicate registry ${id}`);
+      if ((id !== name && !(id.startsWith(`${name}.`) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id.slice(name.length + 1)))) || registries.has(id)) return Effect.fail(new PackageError({ message: `invalid or duplicate registry ${id}` }));
 
-      try {
-        registries.set(id, registeredRegistry(handle));
-      } catch (error) {
-        throw new Error(`registry ${id}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    },
-    add(handle, value) {
+      // Gathering decodes the registry's entries with its schema.
+      if (!Schema.isSchema(handle.schema)) return Effect.fail(new PackageError({ message: `registry ${id}: its schema must be a Schema from effect` }));
+      registries.set(id, handle);
+
+      return Effect.void;
+    }),
+    add: (handle, value) => Effect.sync(() => {
       additions.push({ id: handle.id, value });
-    },
+    }),
     providers: {
-      selected(provider) {
-        return isSelected(provider, "selected");
-      },
-      require(provider, what) {
-        if (!isSelected(provider, "require")) throw new Error(`${what} needs package ${provider}, which office.yaml doesn't select; add ${provider} to office.yaml, or turn it off`);
-      },
+      selected: provider => isSelected(provider, "selected"),
+      require: (provider, what) => Effect.suspend(() => isSelected(provider, "require") ? Effect.void : Effect.fail(new PackageError({ message: `${what} needs package ${provider}, which office.yaml doesn't select; add ${provider} to office.yaml, or turn it off` }))),
     },
   };
 

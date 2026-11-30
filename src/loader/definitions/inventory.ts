@@ -3,7 +3,6 @@ import { Effect, FileSystem, Result } from "effect";
 import { boundUnavailable, definitionRoot, linkProblem } from "../../bound-paths.ts";
 import { composeProblems, packageComposeFile, settingsEnv } from "../../features/compose/services.ts";
 import { type Office, OfficeError } from "../../office.ts";
-import { plain } from "../../lib/plain.ts";
 import { type PackageManifest, settingVariable } from "../sources/manifest-schema.ts";
 import type { SettingValue } from "../../schema.ts";
 import { verifyCopy } from "../sources/copies.ts";
@@ -62,7 +61,7 @@ const selectionProblems = Effect.fnUntraced(function* (office: Pick<Office, "pac
       }
     }
 
-    const json = yield* plain(() => readPackageJson(pkg.dir, name, pkg.kind));
+    const json = yield* readPackageJson(pkg.dir, name, pkg.kind);
 
     if (Result.isFailure(json)) {
       for (const error of json.failure) fail(error);
@@ -86,7 +85,7 @@ const selectionProblems = Effect.fnUntraced(function* (office: Pick<Office, "pac
  */
 export const definitionGate = Effect.fn("inventory.definitionGate")(function* (office: Pick<Office, "dir" | "packages">, packages: ResolvedPackage[], skip: ReadonlySet<string> = new Set()) {
   // Selection can stop at an ownership conflict before it reaches the reserved name.
-  const reserved = office.packages.some(entry => entry.name === sdkName) ? (yield* plain(() => resolvePackages(office, sdkName, true))).problems : [];
+  const reserved = office.packages.some(entry => entry.name === sdkName) ? (yield* resolvePackages(office, sdkName, true)).problems : [];
   const rejected = rejectedPackages(packages, boundUnavailable(office.dir)).filter(pkg => !skip.has(pkg.entry.name));
   const unchecked = new Set([...skip, ...rejected.map(pkg => pkg.entry.name)]);
 
@@ -172,7 +171,7 @@ const readPackage = Effect.fnUntraced(function* (office: Office, resolved: Resol
 const candidateProblems = Effect.fnUntraced(function* (office: Pick<Office, "dir" | "packages">, candidate: ResolvedPackage) {
   const name = candidate.entry.name;
   const effective = { ...office, packages: office.packages.map(entry => entry.name === name ? candidate.entry : entry) };
-  const peers = new Map((yield* plain(() => resolvePackages(effective))).packages.map(peer => [peer.entry.name, peer]));
+  const peers = new Map((yield* resolvePackages(effective)).packages.map(peer => [peer.entry.name, peer]));
   const selected = selectedNames(effective);
   const reached = new Map<string, ResolvedPackage>();
   const queue = [candidate];
@@ -180,7 +179,7 @@ const candidateProblems = Effect.fnUntraced(function* (office: Pick<Office, "dir
   for (const pkg of queue) {
     if (reached.has(pkg.entry.name)) continue;
     reached.set(pkg.entry.name, pkg);
-    const json = yield* plain(() => readPackageJson(pkg.dir, pkg.entry.name, pkg.kind));
+    const json = yield* readPackageJson(pkg.dir, pkg.entry.name, pkg.kind);
 
     for (const dependency of Result.isSuccess(json) ? importEdges(json.success, selected) : []) {
       const peer = dependency === name ? undefined : peers.get(dependency);
@@ -227,7 +226,7 @@ export const validateReplacement = Effect.fn("inventory.validateReplacement")(fu
  * another package could import the conflicting one's copy. */
 export const installedPackages = Effect.fn("inventory.installedPackages")(function* (office: Office, skip: ReadonlySet<string> = new Set(), live = false) {
   const installed: InstalledPackage[] = [];
-  const resolved = yield* plain(() => resolvePackages(office, undefined, live));
+  const resolved = yield* resolvePackages(office, undefined, live);
   const problems = [...resolved.problems];
   const selected = selectedNames(office);
   const unread = new Set(selected);

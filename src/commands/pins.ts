@@ -15,7 +15,6 @@ import type { Stage } from "../report/index.ts";
 import { resolveRef, resolveTrack, type Resolved, short } from "../track.ts";
 import { publishPackages } from "../loader/publication/publish.ts";
 import { readLockSection } from "../versions.ts";
-import { plain } from "../lib/plain.ts";
 import { commandOffice, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
 type Resolution = ({ ok: true } & Resolved) | { ok: false; reason: string };
@@ -68,7 +67,7 @@ export const updatePackages = Effect.fn("pins.updatePackages")(function* (loaded
   const pending: PackageMove[] = [];
   const lines = new UpdateProgress(stage);
   const tracked = office.packages.flatMap((entry, index) => (entry.source === undefined ? [] : [{ entry, index, source: entry.source }]));
-  const remote = new Map((yield* plain(() => resolvePackages(office))).packages.flatMap(item => item.kind === "remote" ? [[item.entry.name, item.dir]] : []));
+  const remote = new Map((yield* resolvePackages(office)).packages.flatMap(item => item.kind === "remote" ? [[item.entry.name, item.dir]] : []));
   const lock = yield* readLockSection(office.dir, "packages");
 
   for (const { entry, index, source } of tracked) {

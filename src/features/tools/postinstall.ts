@@ -97,7 +97,7 @@ const checkedRecord = Effect.fnUntraced(function* (office: Office) {
 }, Effect.catchTag("PlatformError", error => Effect.fail(failure(error.message))));
 
 function writeReceipt({ path, keys }: { path: string; keys: ReadonlyMap<string, string> }) {
-  return attempt(() => atomicWrite(path, `${JSON.stringify(Object.fromEntries(keys), null, 2)}\n`));
+  return atomicWrite(path, `${JSON.stringify(Object.fromEntries(keys), null, 2)}\n`);
 }
 
 const runScript = Effect.fnUntraced(function* (office: Office, record: AppliedRecord, item: GatheredPackage, requirement: Requirement, script: string, force: boolean) {

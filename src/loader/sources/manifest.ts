@@ -1,9 +1,8 @@
 // A package's package.json: its name and description, where its definition is, which office
 // packages it depends on and what it shares. Office reads it here, once, for sync, the command path and the dependency check.
 // Bun enforces `exports` when another package imports this one; office passes it through.
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, relative, sep } from "node:path";
-import { Result, Schema } from "effect";
+import { Effect, FileSystem, type PlatformError, Result, Schema } from "effect";
 import { decode } from "../../parse.ts";
 import { looseStruct, recordOf } from "../../schema.ts";
 
@@ -59,19 +58,38 @@ export const sdkName = "sdk";
  * `path`, normalized, when it names a file inside the package `dir`, followed through links, with
  * the real file it resolves to; else what is wrong, starting with `path`.
  */
-function packageFile(dir: string, path: string): { ok: true; path: string; real: string } | { ok: false; problem: string } {
+const packageFile = Effect.fnUntraced(function* (dir: string, path: string) {
+  const fs = yield* FileSystem.FileSystem;
   const normalized = normalize(path);
   const file = join(dir, normalized);
 
-  if (outside(normalized)) return { ok: false, problem: `${path} is outside the package` };
+  if (outside(normalized)) return { ok: false, problem: `${path} is outside the package` } satisfies PackageFile;
 
-  if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return { ok: false, problem: `${path} is not a file in the package` };
-  const real = realpathSync(file);
+  if ((yield* statIfAny(file))?.type !== "File") return { ok: false, problem: `${path} is not a file in the package` } satisfies PackageFile;
+  const real = yield* fs.realPath(file);
 
-  if (outside(relative(realpathSync(dir), real))) return { ok: false, problem: `${path} links outside the package` };
+  if (outside(relative(yield* fs.realPath(dir), real))) return { ok: false, problem: `${path} links outside the package` } satisfies PackageFile;
 
-  return { ok: true, path: normalized, real };
+  return { ok: true, path: normalized, real } satisfies PackageFile;
+});
+
+type PackageFile = { ok: true; path: string; real: string } | { ok: false; problem: string };
+
+/** Whether nothing is at `path`, as statSync without throwIfNoEntry reads it: missing, or under something that isn't a folder. */
+function noEntry(error: PlatformError.PlatformError): boolean {
+  const { cause } = error.reason;
+
+  return error.reason._tag === "NotFound" || (cause instanceof Object && "code" in cause && cause.code === "ENOTDIR");
 }
+
+/** What `path` is, following links; undefined when nothing is there. */
+const statIfAny = (path: string) => FileSystem.FileSystem.use(fs => fs.stat(path)).pipe(Effect.catchIf(noEntry, () => Effect.succeed(undefined)));
+
+/** Whether anything is at `path`, as existsSync answers: an error reading it reads as no. */
+const exists = (path: string) => FileSystem.FileSystem.use(fs => fs.exists(path)).pipe(Effect.orElseSucceed(() => false));
+
+// Decoded keeping a byte-order mark, as readFileSync's "utf8" did, which JSON.parse then refuses.
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
 /**
  * The packages whose code this one's may import, given the names `selected`: what it declares in
@@ -105,34 +123,34 @@ function missingHint(name: string, kind: "local" | "built-in" | "remote") {
  * which comes from `kind`. Messages don't repeat the package's name; a filesystem error (such as a
  * link loop) is a problem naming the path, not an exception.
  */
-export function readPackageJson(dir: string, name: string, kind: "local" | "built-in" | "remote" = "local"): Result.Result<PackageJson, string[]> {
-  try {
-    return readChecked(dir, name, kind);
-  } catch (error) {
-    return Result.fail([error instanceof Error ? error.message : String(error)]);
-  }
-}
+export const readPackageJson = Effect.fn("manifest.readPackageJson")(function* (dir: string, name: string, kind: "local" | "built-in" | "remote" = "local") {
+  return yield* readChecked(dir, name, kind).pipe(Effect.catchTag("PlatformError", (error): Effect.Effect<Result.Result<PackageJson, string[]>> => Effect.succeed(Result.fail([error.message]))));
+});
 
-function readChecked(dir: string, name: string, kind: "local" | "built-in" | "remote"): Result.Result<PackageJson, string[]> {
+const readChecked = Effect.fnUntraced(function* (dir: string, name: string, kind: "local" | "built-in" | "remote") {
+  const fs = yield* FileSystem.FileSystem;
   const path = join(dir, "package.json");
-  const fail = (message: string): Result.Result<PackageJson, string[]> => Result.fail([message]);
+  const fail = (...errors: string[]): Result.Result<PackageJson, string[]> => Result.fail(errors);
 
-  if (!existsSync(path)) return fail(`no package.json; ${missingHint(name, kind)}`);
+  if (!(yield* exists(path))) return fail(`no package.json; ${missingHint(name, kind)}`);
+  const text = yield* fs.readFile(path).pipe(Effect.map(bytes => utf8.decode(bytes)), Effect.result);
+
+  if (Result.isFailure(text)) return fail(`package.json: ${text.failure.message}`);
   let document;
 
   try {
-    document = JSON.parse(readFileSync(path, "utf8"));
+    document = JSON.parse(text.success);
   } catch (error) {
     return fail(`package.json: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   const read = decode(schema, document);
 
-  if (Result.isFailure(read)) return Result.fail(read.failure.map(error => `package.json: ${error}`));
+  if (Result.isFailure(read)) return fail(...read.failure.map(error => `package.json: ${error}`));
   const { name: found, description, office, exports } = read.success;
 
   if (found !== `${scope}${name}`) return fail(`package.json names ${found}; expected ${scope}${name}`);
-  const definition = packageFile(dir, office.definition);
+  const definition = yield* packageFile(dir, office.definition);
 
   if (!definition.ok) return fail(`office.definition ${definition.problem}`);
   const dependencies = (office.dependencies ?? []).map(entry => entry.slice(scope.length));
@@ -149,7 +167,7 @@ function readChecked(dir: string, name: string, kind: "local" | "built-in" | "re
     if (key === name) return fail(`${at}: names the package itself; remove it`);
 
     if (dependencies.includes(key)) return fail(`${at}: is also in office.dependencies; a provider is either required or optional, so remove one`);
-    const module = packageFile(dir, path);
+    const module = yield* packageFile(dir, path);
 
     if (!module.ok) return fail(`${at}: ${module.problem}`);
     const owner = claimed.get(module.real);
@@ -165,7 +183,7 @@ function readChecked(dir: string, name: string, kind: "local" | "built-in" | "re
 
   // Run on its own before the package set exists, so it can't be the definition or an integration module.
   if (office.access !== undefined) {
-    const access = packageFile(dir, office.access);
+    const access = yield* packageFile(dir, office.access);
 
     if (!access.ok) return fail(`office.access ${access.problem}`);
     const owner = claimed.get(access.real);
@@ -174,5 +192,5 @@ function readChecked(dir: string, name: string, kind: "local" | "built-in" | "re
     value.access = access.path;
   }
 
-  return Result.succeed(value);
-}
+  return Result.succeed(value) satisfies Result.Result<PackageJson, string[]>;
+});

@@ -1,7 +1,6 @@
 // Finds an office and reads its office.yaml into a checked shape. Everything else takes the
 // value returned here, so office.yaml is validated once, at this boundary, by the schema the
 // office plugin shares.
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { dirname, join, resolve } from "node:path";
@@ -13,17 +12,7 @@ import { decode } from "./parse.ts";
 import { OfficeConfig, type ResolvedTools, resolveTools, ScalarSetting, type SettingValue } from "./schema.ts";
 
 /** A one-line failure the user sees: the CLI prints `office: <message>` and exits 1. */
-export class OfficeError extends Schema.TaggedError<OfficeError>()("OfficeError", { message: Schema.String }) {
-  // The migration's, which slice 08 removes: plain code still throws `new OfficeError(message)`, and
-  // still prints `String(error)` in places, which read `Error: <message>` before the class was a TaggedError.
-  constructor(props: string | { readonly message: string } = "", options?: Schema.MakeOptions) {
-    super(typeof props === "string" ? { message: props } : props, options);
-  }
-
-  static {
-    Object.defineProperty(this.prototype, "name", { value: "Error", writable: true, configurable: true });
-  }
-}
+export class OfficeError extends Schema.TaggedError<OfficeError>()("OfficeError", { message: Schema.String }) {}
 
 export type Repository = OfficeConfig["references"][number];
 
@@ -89,8 +78,8 @@ function expandHome(path: string, home: string): string {
 
 const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
-/** office.yaml's text with every byte kept, a leading BOM included (`readFileString` drops it), since an edit writes it back. */
-const readYamlText = (path: string) => Effect.flatMap(FileSystem.FileSystem, (fs) => Effect.map(fs.readFile(path), (bytes) => utf8.decode(bytes)));
+/** A file's text with every byte kept, a leading BOM included (`readFileString` drops it), as office.yaml's edits write it back. */
+const readText = (path: string) => Effect.flatMap(FileSystem.FileSystem, (fs) => Effect.map(fs.readFile(path), (bytes) => utf8.decode(bytes)));
 
 /** `text` parsed as YAML, or the parser's message. */
 function parsedYaml(text: string, options?: { stringKeys?: boolean; logLevel?: "warn" | "error" }): Result.Result<unknown, string> {
@@ -106,7 +95,7 @@ const indented = (lines: readonly string[]) => lines.map((line) => `  ${line}`).
 /** Parse office.yaml once, validating the fields needed by this reader. */
 export function readOfficeFields<S extends Schema.ConstraintDecoder<unknown>>(dir: string, schema: S, logLevel: "warn" | "error" = "warn"): Effect.Effect<S["Type"], OfficeError, FileSystem.FileSystem> {
   return Effect.gen(function* () {
-    const text = yield* readYamlText(join(dir, "office.yaml")).pipe(Effect.mapError((error) => new OfficeError({ message: `office.yaml: ${error.message}` })));
+    const text = yield* readText(join(dir, "office.yaml")).pipe(Effect.mapError((error) => new OfficeError({ message: `office.yaml: ${error.message}` })));
     const document = parsedYaml(text, { stringKeys: true, logLevel });
 
     if (Result.isFailure(document)) return yield* new OfficeError({ message: `office.yaml: ${document.failure}` });
@@ -232,14 +221,6 @@ function checkedEdit(text: string): Result.Result<OfficeConfig, string> {
   return Result.mapError(decode(OfficeConfig, parsed.success), (lines) => `office.yaml would not be valid:\n${indented(lines)}`);
 }
 
-function decodeConfig(text: string) {
-  const parsed = parsedYaml(text);
-
-  if (Result.isFailure(parsed)) throw new OfficeError({ message: `office.yaml would not parse: ${parsed.failure}` });
-
-  return parsed.success;
-}
-
 /** A path inside a package's settings: keys and list positions, at least one. */
 const isSettingPath = Schema.is(Schema.Array(Schema.Union([Schema.NonEmptyString, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))])).check(Schema.isMinLength(1)));
 
@@ -257,6 +238,51 @@ function withDecoded(root: unknown, path: readonly (string | number)[], value: u
   return { ...root, [part]: withDecoded(Reflect.get(root, part), rest, value) };
 }
 
+/** office.yaml's text with the scalar at `path` in package `name`'s settings replaced, and the settings `validate` gave, or why nothing may be written. */
+function replacedSetting(text: string, name: string, path: readonly (string | number)[], value: string | number | boolean, validate: (entry: PackageEntry) => Result.Result<Record<string, SettingValue>, string[]>): Result.Result<{ text: string; settings: Record<string, SettingValue> }, string> {
+  const at = `packages.${name}.settings${path.map(part => `.${part}`).join("")}`;
+
+  // A package's code calls this: its arguments are checked here, not trusted to their types.
+  if (!isSettingPath(path)) return Result.fail(`${at}: a setting path is one or more keys and list positions`);
+
+  if (!isScalarSetting(value)) return Result.fail(`${at}: the new value must be text, a number or true/false`);
+  const packages = parseDocument(text).get("packages", true);
+  const index = isSeq(packages) ? packages.items.findIndex(item => isMap(item) && item.get("name") === name) : -1;
+
+  if (index === -1) return Result.fail(`${at}: office.yaml has no entry for package ${name}`);
+  const target = ["packages", index, "settings", ...path];
+
+  if (!isScalar(parseDocument(text).getIn(target, true))) return Result.fail(`${at}: office.yaml has no setting there to replace`);
+  const before = parsedYaml(text);
+  let candidate: string;
+  let expected: unknown;
+
+  try {
+    candidate = withScalar(text, target, value);
+    expected = Result.isSuccess(before) ? withDecoded(before.success, target, value) : undefined;
+  } catch (error) {
+    if (error instanceof OfficeError) return Result.fail(error.message);
+    throw error;
+  }
+
+  const decoded = parsedYaml(candidate);
+
+  if (Result.isFailure(decoded)) return Result.fail(`office.yaml would not parse: ${decoded.failure}`);
+
+  if (Result.isFailure(before)) return Result.fail(`office.yaml would not parse: ${before.failure}`);
+
+  if (!isDeepStrictEqual(decoded.success, expected)) return Result.fail(`${at}: office.yaml would change more than that setting (is its value shared through an anchor?); edit it by hand`);
+  const document = decode(OfficeConfig, decoded.success);
+
+  if (Result.isFailure(document)) return Result.fail(`office.yaml would not be valid:\n${indented(document.failure)}`);
+  const entry = document.success.packages.find(item => item.name === name);
+  const settings = entry === undefined ? Result.fail([`office.yaml has no entry for package ${name}`]) : validate(entry);
+
+  if (Result.isFailure(settings)) return Result.fail(`${at}: the package's settings would not be valid:\n${indented(settings.failure)}`);
+
+  return Result.succeed({ text: candidate, settings: settings.success });
+}
+
 /**
  * Replaces the scalar already at `path` in package `name`'s own settings entry, keeping every
  * other character of office.yaml. Nothing is written when the path leads outside that entry's
@@ -265,38 +291,17 @@ function withDecoded(root: unknown, path: readonly (string | number)[], value: u
  * `validate` (the package's settings schema, given the edited entry) rejects the result. Returns
  * the settings `validate` gave.
  */
-export function replacePackageSetting(dir: string, name: string, path: readonly (string | number)[], value: string | number | boolean, validate: (entry: PackageEntry) => Result.Result<Record<string, SettingValue>, string[]>): Record<string, SettingValue> {
-  const at = `packages.${name}.settings${path.map(part => `.${part}`).join("")}`;
-
-  // A package's code calls this: its arguments are checked here, not trusted to their types.
-  if (!isSettingPath(path)) throw new OfficeError({ message: `${at}: a setting path is one or more keys and list positions` });
-
-  if (!isScalarSetting(value)) throw new OfficeError({ message: `${at}: the new value must be text, a number or true/false` });
+export const replacePackageSetting = Effect.fn("office.replacePackageSetting")(function* (dir: string, name: string, path: readonly (string | number)[], value: string | number | boolean, validate: (entry: PackageEntry) => Result.Result<Record<string, SettingValue>, string[]>) {
+  const fs = yield* FileSystem.FileSystem;
   const file = join(dir, "office.yaml");
-  const text = readFileSync(file, "utf8");
-  const packages = parseDocument(text).get("packages", true);
-  const index = isSeq(packages) ? packages.items.findIndex(item => isMap(item) && item.get("name") === name) : -1;
+  const replaced = replacedSetting(yield* readText(file), name, path, value, validate);
 
-  if (index === -1) throw new OfficeError({ message: `${at}: office.yaml has no entry for package ${name}` });
-  const target = ["packages", index, "settings", ...path];
+  if (Result.isFailure(replaced)) return yield* new OfficeError({ message: replaced.failure });
+  yield* fs.writeFileString(`${file}.new`, replaced.success.text);
+  yield* fs.rename(`${file}.new`, file);
 
-  if (!isScalar(parseDocument(text).getIn(target, true))) throw new OfficeError({ message: `${at}: office.yaml has no setting there to replace` });
-  const candidate = withScalar(text, target, value);
-  const decoded = decodeConfig(candidate);
-
-  if (!isDeepStrictEqual(decoded, withDecoded(decodeConfig(text), target, value))) throw new OfficeError({ message: `${at}: office.yaml would change more than that setting (is its value shared through an anchor?); edit it by hand` });
-  const document = decode(OfficeConfig, decoded);
-
-  if (Result.isFailure(document)) throw new OfficeError({ message: `office.yaml would not be valid:\n${indented(document.failure)}` });
-  const entry = document.success.packages.find(item => item.name === name);
-  const settings = entry === undefined ? Result.fail([`office.yaml has no entry for package ${name}`]) : validate(entry);
-
-  if (Result.isFailure(settings)) throw new OfficeError({ message: `${at}: the package's settings would not be valid:\n${indented(settings.failure)}` });
-  writeFileSync(`${file}.new`, candidate);
-  renameSync(`${file}.new`, file);
-
-  return settings.success;
-}
+  return replaced.success.settings;
+}, Effect.catchIf(PlatformError.isPlatformError, (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 /**
  * Sets fields in office.yaml (`[key, field]` → value), keeping every other line as written, and
@@ -305,7 +310,7 @@ export function replacePackageSetting(dir: string, name: string, path: readonly 
 export const updateConfig = Effect.fn("office.updateConfig")(function* (office: Office, values: [[string, string], string][]) {
   const fs = yield* FileSystem.FileSystem;
   const path = join(office.dir, "office.yaml");
-  let text = yield* readYamlText(path);
+  let text = yield* readText(path);
 
   for (const [[key, field], value] of values) {
     const edited = setField(text, key, field, value);
@@ -336,14 +341,16 @@ export function executorEnvFile(office: Office): string {
   return join(office.state, "office-executor.env");
 }
 
-/** Reads KEY=value lines from a state file such as secrets.env; missing file → empty. */
-export function readEnvFile(path: string): Record<string, string> {
-  if (!existsSync(path)) return {};
+/** Reads KEY=value lines from a state file such as secrets.env; a missing file, or one that can't be told, is empty. */
+export const readEnvFile = Effect.fn("office.readEnvFile")(function* (path: string) {
+  const fs = yield* FileSystem.FileSystem;
+
+  if (!(yield* fs.exists(path).pipe(Effect.orElseSucceed(() => false)))) return {};
 
   return Object.fromEntries(
-    readFileSync(path, "utf8")
+    (yield* readText(path))
       .split("\n")
       .filter((line) => line.includes("=") && !line.startsWith("#"))
       .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
   );
-}
+}, Effect.catchIf(PlatformError.isPlatformError, (error) => Effect.fail(new OfficeError({ message: error.message }))));

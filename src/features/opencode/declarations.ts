@@ -6,7 +6,6 @@ import { OfficeError, type Office } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { keysAre, Name } from "../../schema.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
-import { plain } from "../../lib/plain.ts";
 import { AssetPaths } from "./assets.ts";
 import { officeFailure, readText, typeAt } from "./files.ts";
 
@@ -64,5 +63,5 @@ export const writeDeclarations = Effect.fn("opencode.writeDeclarations")(functio
 
   const current = present ? yield* readText(path) : undefined;
 
-  if (current !== text && (present || collected.size > 0)) yield* plain(() => atomicWrite(path, text, 0o644));
+  if (current !== text && (present || collected.size > 0)) yield* atomicWrite(path, text, 0o644);
 }, officeFailure);

@@ -9,7 +9,6 @@ import { dirname, join } from "node:path";
 import { Effect, FileSystem, Result, Schema } from "effect";
 
 import { OfficeError, type Office } from "../office.ts";
-import { plain } from "../lib/plain.ts";
 import { readPackageJson } from "./sources/manifest.ts";
 import { runEvaluator } from "./worker.ts";
 import { resolvePackages } from "./sources/selection.ts";
@@ -76,7 +75,7 @@ const unpack = Effect.fnUntraced(function* (name: string, folder: string) {
  */
 export const declaredAccess = Effect.fn("access.declaredAccess")(function* (office: Office) {
   const fs = yield* FileSystem.FileSystem;
-  const selection = yield* plain(() => resolvePackages(office));
+  const selection = yield* resolvePackages(office);
 
   return yield* Effect.scoped(Effect.gen(function* () {
     const temporary = yield* fs.makeTempDirectoryScoped({ prefix: "office-access-" });
@@ -94,7 +93,7 @@ export const declaredAccess = Effect.fn("access.declaredAccess")(function* (offi
         yield* unpack(name, dir);
       }
 
-      const json = yield* plain(() => readPackageJson(dir, name, item.kind));
+      const json = yield* readPackageJson(dir, name, item.kind);
 
       // A package.json that names an access declaration but doesn't read is no proof the package
       // needs no access: it stops setup. One without the field is sync's to report.

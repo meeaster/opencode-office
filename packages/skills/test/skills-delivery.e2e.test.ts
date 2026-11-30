@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { git } from "../../../src/git.ts";
+import { git } from "../../../test/support/git.ts";
 import { definitionFixture } from "../../../test/support/package-definition.fixture.ts";
 import { definitionText, pluginDefinition, writePackage } from "../../../test/support/test-package.ts";
 

@@ -6,7 +6,6 @@ import { copyFromRepository } from "../../git.ts";
 import { failure, type Change } from "../../lib/change.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { type Office, OfficeError, type PackageEntry } from "../../office.ts";
-import { plain } from "../../lib/plain.ts";
 import { build, buildCommit } from "../../tool.ts";
 import { pulledDir, type ResolvedPackage } from "./selection.ts";
 import { describeRecord, embeddedPackage, fileHashes, localEdits, type PackageRecord, readOnlyNote, readRecord, records, replaceFolder, sourceFile, writeJson } from "./records.ts";
@@ -33,7 +32,7 @@ export function gitSelection(source: NonNullable<PackageEntry["source"]>) {
 const installBuiltinFiles = Effect.fnUntraced(function* (entry: PackageEntry, dir: string, wanted: Map<string, string>, hashes: PackageRecord["files"]) {
   const fs = yield* FileSystem.FileSystem;
   const where = join(".office/packages", entry.name);
-  const record = yield* plain(() => readRecord(dir));
+  const record = yield* readRecord(dir);
   const builtin = yield* builtinRecordFor(hashes);
   // This executable's copy of the built-in packages, for messages.
   const thisCopy = describeRecord(builtin);
@@ -91,7 +90,7 @@ const fetchPackage = Effect.fnUntraced(function* (office: Office, entry: Package
   const { name } = entry;
   const dir = destination ?? pulledDir(office, name);
   const where = join(".office/packages", name);
-  const record = yield* plain(() => readRecord(dir));
+  const record = yield* readRecord(dir);
   const current = record !== undefined && "repo" in record && !sourceDifferences(record, source).length;
   const edits = record === undefined ? [] : yield* localEdits(dir, record);
 
@@ -164,8 +163,8 @@ export const removePackage = Effect.fn("copies.removePackage")(function* (office
 export const verifyCopy = Effect.fn("copies.verifyCopy")(function* ({ kind, entry, dir }: ResolvedPackage) {
   if (kind === "local") return;
 
-  const record = yield* plain(() => readRecord(dir));
-  const refuse = (message: string) => Effect.fail(new OfficeError({ message: message }));
+  const record = yield* readRecord(dir);
+  const refuse = (message: string) => Effect.fail(new OfficeError({ message }));
 
   if (record === undefined) return yield* refuse(`no readable ${sourceFile}; ${kind === "built-in" ? "office sync restores the built-in copy" : "restore it from office history or run office sync with an exact pin"}`);
 

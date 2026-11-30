@@ -16,7 +16,7 @@ import { OfficeError } from "../../../../src/office.ts";
 import { recordRequiredBuiltins } from "../../../support/test-builtin-record.ts";
 import { definitionText } from "../../../support/test-package.ts";
 import { run, failureOf } from "../../../support/effect.ts";
-import { PackageError } from "../../../../sdk/index.ts";
+import { ExecutorRequestError, PackageError } from "../../../../sdk/index.ts";
 import { Effect, Schema } from "effect";
 import type { Called } from "../../../../src/loader/sources/manifest-schema.ts";
 import { readOffice } from "../../../support/office.ts";
@@ -261,18 +261,18 @@ const office = { dir: "", name: "t", mode: "host" as const, launcher: "office" }
 const Items = Schema.Array(Schema.Struct({ item: Schema.String, run: Schema.declare((value: unknown): value is (output: (line: string) => void) => Called => typeof value === "function") }));
 const entries = () => [];
 
-test("lifecycle functions run as Effects with the platform services, and each capability is an Effect around office's own", async () => {
+test("lifecycle functions run as Effects with the platform services, and get each capability office builds as an Effect", async () => {
   pkg("notes", definitionText(lifecycle));
   select({ notes: "{label: edited}" });
   const { manifest: definition, settings: decoded } = await manifest();
   const inputs = { office: { ...office, dir }, entries, settings: decoded };
   const excluded: string[] = [];
   const timers = { set: () => Effect.succeed(["set tick"]), clear: () => Effect.succeed(["cleared"]), status: () => Effect.succeed([]) };
-  const updateExcluded = (change: { add?: readonly string[] }) => (change.add ?? []).map(path => `excluded ${path}`);
-  const request = () => Promise.reject(Object.assign(new OfficeError("GET /api/missing: HTTP 404"), { status: 404 }));
-  const executor = { request, opencode: { url: "", directory: "", mode: "host" as const }, linkOpenCode: () => Promise.reject(new Error("unused")) };
+  const updateExcluded = (change: { add?: readonly string[] }) => Effect.succeed((change.add ?? []).map(path => `excluded ${path}`));
+  const request = () => Effect.fail(new ExecutorRequestError({ message: "GET /api/missing: HTTP 404", status: 404 }));
+  const executor = { request, opencode: { url: "", directory: "" }, linkOpenCode: () => Effect.die("unused") };
 
-  expect(await run(packageLines("notes", "sync", () => definition.sync?.({ ...inputs, exclude: paths => excluded.push(...paths), updateExcluded })))).toEqual({ ok: true, lines: ["package notes: wrote notes/label.txt", "package notes: spawned"] });
+  expect(await run(packageLines("notes", "sync", () => definition.sync?.({ ...inputs, exclude: paths => Effect.sync(() => { excluded.push(...paths); }), updateExcluded })))).toEqual({ ok: true, lines: ["package notes: wrote notes/label.txt", "package notes: spawned"] });
   expect(readFileSync(join(dir, "notes/label.txt"), "utf8")).toBe("edited");
   expect(excluded).toEqual(["notes/label.txt"]);
 
@@ -300,10 +300,10 @@ test("a function that returns something other than an Effect fails naming that, 
   pkg("notes", definitionText('{ sync: () => ["not an Effect"], up: () => Effect.gen(function* () { yield* Terminal.Terminal; return []; }) }', 'import { Terminal } from "effect";'));
   select({ notes: undefined });
   const { manifest: definition } = await manifest();
-  const inputs = { office: { ...office, dir }, entries, settings: {}, updateExcluded: () => [] };
+  const inputs = { office: { ...office, dir }, entries, settings: {}, updateExcluded: () => Effect.succeed([]) };
   const timers = { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) };
 
-  expect(await run(packageLines("notes", "sync", () => definition.sync?.({ ...inputs, exclude: () => {} })))).toEqual({ ok: false, problem: "package notes: its sync failed: it returned something other than an Effect" });
+  expect(await run(packageLines("notes", "sync", () => definition.sync?.({ ...inputs, exclude: () => Effect.void })))).toEqual({ ok: false, problem: "package notes: its sync failed: it returned something other than an Effect" });
   expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers } })))).toEqual({ ok: false, problem: "package notes: its up failed: Service not found: effect/Terminal" });
 });
 
@@ -343,5 +343,5 @@ test("a command's result and run are Effects: a typed failure, or any failure wi
   select({ notes: "{sources: [a, b]}" });
   const { manifest: definition, settings: decoded } = await manifest();
 
-  expect(await run(definition.commands["notes list"].result?.({ office: { ...office, dir }, entries, settings: decoded, args: [], replaceSetting: () => decoded, updateExcluded: () => [] }) ?? Effect.void)).toBe("a\nb");
+  expect(await run(definition.commands["notes list"].result?.({ office: { ...office, dir }, entries, settings: decoded, args: [], replaceSetting: () => Effect.succeed(decoded), updateExcluded: () => Effect.succeed([]) }) ?? Effect.void)).toBe("a\nb");
 });

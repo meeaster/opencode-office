@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Effect } from "effect";
 import { failureOf, run } from "../../../support/effect.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,11 +37,12 @@ test("a replacement is checked with each selected optional provider it can impor
   const candidate = async (yaml: string) => {
     write(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: consumer\n${yaml}`);
     const loaded = await readOffice(office);
-    const item = resolvePackages(loaded).packages.find(pkg => pkg.entry.name === "consumer");
 
-    if (item === undefined) throw new Error("no consumer");
+    return resolvePackages(loaded).pipe(Effect.flatMap(({ packages }) => {
+      const item = packages.find(pkg => pkg.entry.name === "consumer");
 
-    return validateReplacement(loaded, item);
+      return item === undefined ? Effect.die("no consumer") : validateReplacement(loaded, item);
+    }));
   };
 
   expect((await failureOf(await candidate(shared))).message).toBe("package shared: not synced yet; run office sync");

@@ -153,7 +153,7 @@ const releasePage = Effect.fnUntraced(function* (url: string, repo: string, cach
   const { etag } = response;
 
   // Cache writes are optional; the release lookup succeeded.
-  if (path !== undefined && etag) yield* Effect.try(() => atomicWrite(path, JSON.stringify({ ...answer, etag }))).pipe(Effect.ignore);
+  if (path !== undefined && etag) yield* atomicWrite(path, JSON.stringify({ ...answer, etag })).pipe(Effect.ignore);
 
   return answer;
 });

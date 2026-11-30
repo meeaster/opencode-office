@@ -5,7 +5,6 @@ import { join } from "node:path";
 
 import { cloneTarget } from "../../features/opencode/delivery.ts";
 import { cloneFolder, entry as entryAt } from "../../features/opencode/ownership.ts";
-import { plain } from "../../lib/plain.ts";
 import { executorEnvFile, type Office, OfficeError } from "../../office.ts";
 import { openDecodeOptions } from "../../parse.ts";
 import type { Stage } from "../../report/index.ts";
@@ -45,7 +44,7 @@ export const rootSession = Effect.fn("check.rootSession")(function* (office: Off
     const linkedClones: Office["plugins"] = [];
 
     for (const plugin of office.plugins) {
-      const link = yield* plain(() => entryAt(office, plugin.name));
+      const link = yield* entryAt(office, plugin.name);
 
       if (link?.office === true && !link.copied && link.target === cloneTarget(plugin.name) && (yield* fs.exists(join(office.dir, cloneFolder, plugin.name, ".git")).pipe(Effect.orElseSucceed(() => false)))) linkedClones.push(plugin);
     }
@@ -87,7 +86,7 @@ export const rootSession = Effect.fn("check.rootSession")(function* (office: Off
       "root: office-executor MCP",
       hasToken ? `${status}${executor?.status.error === undefined ? "" : ` ${executor.status.error}`}` : `no token yet: office setup saves one in ${executorEnvFile(office)}`,
     );
-  }).pipe(anyFailure, Effect.catch(error => Effect.sync(() => report(false, "root: OpenCode", String(error)))));
+  }).pipe(anyFailure, Effect.catch(error => Effect.sync(() => report(false, "root: OpenCode", error instanceof OfficeError ? `Error: ${error.message}` : String(error)))));
 
   return root;
 });

@@ -8,7 +8,6 @@ import * as Hex from "effect/encoding/Hex";
 
 import * as compose from "./services.ts";
 import { type InstalledPackage, installedPackages, type InstalledPackages } from "../../loader/definitions/inventory.ts";
-import { plain } from "../../lib/plain.ts";
 import { type Office, OfficeError, readEnvFile } from "../../office.ts";
 import { say } from "../../report/index.ts";
 import type { PackageManifest } from "../../loader/sources/manifest-schema.ts";
@@ -21,7 +20,7 @@ export const packageSecret = Effect.fn("packageServices.packageSecret")(function
   const item = (yield* installedPackages(office)).installed.find(({ entry }) => entry.name === name);
 
   if (!item || !Object.hasOwn(item.manifest.secrets, key)) return yield* new OfficeError({ message: `no installed package ${name} declares ${key}` });
-  const values = yield* plain(() => readEnvFile(secretsPath(office, name)));
+  const values = yield* readEnvFile(secretsPath(office, name));
 
   if (!Object.hasOwn(values, key)) return yield* new OfficeError({ message: `${name}: ${key} has not been generated; run office up` });
 
@@ -44,7 +43,7 @@ const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
  */
 export const ensureSecrets = Effect.fn("packageServices.ensureSecrets")(function* (path: string, secrets: PackageManifest["secrets"]) {
   const fs = yield* FileSystem.FileSystem;
-  const existing = yield* plain(() => readEnvFile(path));
+  const existing = yield* readEnvFile(path);
   const missing = Object.keys(secrets).filter((key) => existing[key] === undefined);
   const before = (yield* fs.exists(path)) ? utf8.decode(yield* fs.readFile(path)) : "";
   const lines = yield* Effect.forEach(missing, (key) => generateSecret(secrets[key]).pipe(Effect.map((value) => `${key}=${value}\n`)));

@@ -6,7 +6,6 @@ import { parse, stringify } from "yaml";
 
 import { checkoutLease, publicationLease } from "./checkout-lease.ts";
 import { atomicWrite } from "./lib/atomic-write.ts";
-import { plain } from "./lib/plain.ts";
 import { Lock, type LockedPackage, type PackageLock, parsePackageLock, parseToolLock, type ToolLock } from "./lock-schema.ts";
 import { OfficeError } from "./office.ts";
 import { decode } from "./parse.ts";
@@ -256,7 +255,7 @@ export function editLock<T, E = never, R = never>(
       else {
         const mode = yield* fs.stat(path).pipe(Effect.map(info => info.mode), Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(0o644)), Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
-        yield* plain(() => atomicWrite(path, after, mode & 0o777));
+        yield* atomicWrite(path, after, mode & 0o777);
       }
     }
 

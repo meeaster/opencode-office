@@ -13,7 +13,7 @@ function outcome(exit: Exit.Exit<unknown, unknown>) {
 }
 
 test("plain code reached from an Effect keeps a thrown OfficeError as the failure and dies on anything else", async () => {
-  const office = new OfficeError("no office.yaml here");
+  const office = new OfficeError({ message: "no office.yaml here" });
   const bug = new TypeError("not a function");
 
   expect(outcome(await runExit(plain(() => 1)))).toEqual({ value: 1 });
@@ -24,8 +24,7 @@ test("plain code reached from an Effect keeps a thrown OfficeError as the failur
   expect(outcome(await runExit(plainPromise(async () => { throw bug; })))).toEqual({ defect: bug, message: "not a function" });
 });
 
-test("OfficeError is a tagged error Effect code fails with, and plain code still throws it with its message alone", async () => {
-  const thrown = new OfficeError("plain");
+test("OfficeError is a tagged error Effect code fails with", async () => {
   const yielded = await runExit(Effect.gen(function* () {
     return yield* new OfficeError({ message: "typed" });
   }));
@@ -33,7 +32,5 @@ test("OfficeError is a tagged error Effect code fails with, and plain code still
 
   expect(failure).toBeInstanceOf(OfficeError);
   expect(failure).toMatchObject({ _tag: "OfficeError", message: "typed" });
-  expect({ instance: thrown instanceof Error, tag: thrown._tag, message: thrown.message, text: String(thrown) }).toEqual({ instance: true, tag: "OfficeError", message: "plain", text: "Error: plain" });
-  expect(new OfficeError(undefined).message).toBe("");
   expect(Schema.decodeUnknownSync(OfficeError)({ _tag: "OfficeError", message: "decoded" })).toBeInstanceOf(OfficeError);
 });

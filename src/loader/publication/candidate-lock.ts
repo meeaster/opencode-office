@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import { Effect } from "effect";
 import type { PackageLock } from "../../lock-schema.ts";
-import { plain } from "../../lib/plain.ts";
 import { readRecord, sourceDifferences, verifiedCommit } from "../sources/copies.ts";
 import type { ResolvedPackage } from "../sources/selection.ts";
 
@@ -15,7 +14,7 @@ export const candidatePackageLock = Effect.fn("publication.candidatePackageLock"
 
   for (const { entry, kind } of selected) {
     if (kind !== "remote" || !entry.source) continue;
-    const record = rejected.includes(entry.name) ? undefined : yield* plain(() => readRecord(join(staged, entry.name)));
+    const record = rejected.includes(entry.name) ? undefined : yield* readRecord(join(staged, entry.name));
     const { repo, path, ref } = entry.source;
 
     if (record && "repo" in record && !sourceDifferences(record, entry.source).length && verifiedCommit(ref, record.commit)) {

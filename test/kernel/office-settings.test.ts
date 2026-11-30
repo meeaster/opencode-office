@@ -11,7 +11,7 @@ import { loadOffice, type PackageEntry, replacePackageSetting } from "../../src/
 import { schemaSettings } from "../../src/loader/definitions/settings.ts";
 import { EffectSettings, parseManifest } from "../../src/loader/sources/manifest-schema.ts";
 import { readOffice } from "../support/office.ts";
-import { failureOf } from "../support/effect.ts";
+import { failureOf, run } from "../support/effect.ts";
 
 let dir: string;
 
@@ -60,33 +60,33 @@ function replace(path: (string | number)[], value: string | number | boolean, na
 test("only the targeted scalar changes, comments and every other setting kept, and the settings returned read the new value", async () => {
   writeFileSync(join(dir, "office.yaml"), text);
 
-  const settings = replace(["sources", 1, "ref"], next);
+  const settings = await run(replace(["sources", 1, "ref"], next));
 
   expect(file()).toBe(text.replace(old, next));
   expect(settings).toEqual({ sources: [{ folder: "skills" }, { repo: "https://example.com/handbook.git", ref: next, track: "main", skills: [{ name: "review", path: "engineering/review" }] }], enabled: ["review"] });
   expect((await readOffice(dir)).packages.find(entry => entry.name === "skills")?.settings).toEqual(settings);
 });
 
-test("a value the package's schema refuses, or a document office.yaml's schema refuses, is never written", () => {
+test("a value the package's schema refuses, or a document office.yaml's schema refuses, is never written", async () => {
   writeFileSync(join(dir, "office.yaml"), text);
 
-  expect(() => replace(["sources", 1, "ref"], "main")).toThrow("packages.skills.settings.sources.1.ref: the package's settings would not be valid");
+  expect((await failureOf(replace(["sources", 1, "ref"], "main"))).message).toContain("packages.skills.settings.sources.1.ref: the package's settings would not be valid");
   expect(file()).toBe(text);
 
   // The document breaks elsewhere: the edit checks the whole document.
   writeFileSync(join(dir, "office.yaml"), `${text}minimum_release_age: banana\n`);
-  expect(() => replacePackageSetting(dir, "skills", ["sources", 1, "ref"], next, validate)).toThrow("office.yaml would not be valid");
+  expect((await failureOf(replacePackageSetting(dir, "skills", ["sources", 1, "ref"], next, validate))).message).toContain("office.yaml would not be valid");
   expect(file()).toBe(`${text}minimum_release_age: banana\n`);
 });
 
-test("a path to no scalar, outside the settings or of a package without an entry changes nothing", () => {
+test("a path to no scalar, outside the settings or of a package without an entry changes nothing", async () => {
   writeFileSync(join(dir, "office.yaml"), text);
 
-  expect(() => replace(["sources", 1], next)).toThrow("packages.skills.settings.sources.1: office.yaml has no setting there to replace");
-  expect(() => replace(["sources", 1, "branch"], next)).toThrow("office.yaml has no setting there to replace");
-  expect(() => replace(["..", "name"], next)).toThrow("office.yaml has no setting there to replace");
-  expect(() => replace([], next)).toThrow("a setting path is one or more keys and list positions");
-  expect(() => replace(["enabled", 0], "review", "cron")).toThrow("packages.cron.settings.enabled.0: office.yaml has no entry for package cron");
+  expect((await failureOf(replace(["sources", 1], next))).message).toContain("packages.skills.settings.sources.1: office.yaml has no setting there to replace");
+  expect((await failureOf(replace(["sources", 1, "branch"], next))).message).toContain("office.yaml has no setting there to replace");
+  expect((await failureOf(replace(["..", "name"], next))).message).toContain("office.yaml has no setting there to replace");
+  expect((await failureOf(replace([], next))).message).toContain("a setting path is one or more keys and list positions");
+  expect((await failureOf(replace(["enabled", 0], "review", "cron"))).message).toContain("packages.cron.settings.enabled.0: office.yaml has no entry for package cron");
   expect(file()).toBe(text);
 });
 
@@ -114,13 +114,13 @@ packages:
 `;
 
   writeFileSync(join(dir, "office.yaml"), flow);
-  replacePackageSetting(dir, "notes", ["title"], "x, y: {z} # not a comment", anything);
-  replacePackageSetting(dir, "notes", ["tags", 1], "]&*", anything);
+  await run(replacePackageSetting(dir, "notes", ["title"], "x, y: {z} # not a comment", anything));
+  await run(replacePackageSetting(dir, "notes", ["tags", 1], "]&*", anything));
   expect(file()).toBe(flow.replace("plain", JSON.stringify("x, y: {z} # not a comment")).replace("b]", `${JSON.stringify("]&*")}]`));
   expect((await readOffice(dir)).packages[0].settings).toEqual({ title: "x, y: {z} # not a comment", tags: ["a", "]&*"] });
 
   writeFileSync(join(dir, "office.yaml"), blocks);
-  replacePackageSetting(dir, "notes", ["title"], "one\ntwo", anything);
+  await run(replacePackageSetting(dir, "notes", ["title"], "one\ntwo", anything));
   expect(file()).toBe(blocks.replace("| # kept\n        first\n        second\n", "\"one\\ntwo\" # kept\n"));
   expect((await readOffice(dir)).packages[0].settings).toEqual({ title: "one\ntwo", after: "x" });
 });
@@ -138,7 +138,7 @@ test("a block scalar's header keeps its exact spacing, comment and line ending, 
 
   for (const [before, after] of cases) {
     writeFileSync(join(dir, "office.yaml"), before);
-    replacePackageSetting(dir, "notes", ["title"], "one\ntwo", anything);
+    await run(replacePackageSetting(dir, "notes", ["title"], "one\ntwo", anything));
     expect(file()).toBe(after);
     expect((await readOffice(dir)).packages[0].settings?.title).toBe("one\ntwo");
   }
@@ -157,7 +157,7 @@ test("a block-scalar pin keeps its header's own line ending when its body's diff
 
   for (const [before, after] of cases) {
     writeFileSync(join(dir, "office.yaml"), before);
-    const settings = replace(["sources", 0, "ref"], next);
+    const settings = await run(replace(["sources", 0, "ref"], next));
 
     expect(file()).toBe(after);
     expect(settings.sources).toMatchObject([{ ref: next }]);
@@ -165,7 +165,7 @@ test("a block-scalar pin keeps its header's own line ending when its body's diff
   }
 });
 
-test("a value shared through an anchor, in the same entry or another package's, is never replaced", () => {
+test("a value shared through an anchor, in the same entry or another package's, is never replaced", async () => {
   const scalar = `name: demo
 opencode: { mode: host, url: http://127.0.0.1:49374 }
 packages:
@@ -185,7 +185,7 @@ packages:
 
   for (const shared of [scalar, across]) {
     writeFileSync(join(dir, "office.yaml"), shared);
-    expect(() => replacePackageSetting(dir, "notes", ["ref"], "new", anything)).toThrow("packages.notes.settings.ref: office.yaml would change more than that setting");
+    expect((await failureOf(replacePackageSetting(dir, "notes", ["ref"], "new", anything))).message).toContain("packages.notes.settings.ref: office.yaml would change more than that setting");
     expect(file()).toBe(shared);
   }
 });

@@ -7,7 +7,7 @@ import { loadOffice } from "../../../../src/office.ts";
 import { installedPackages } from "../../../../src/loader/definitions/inventory.ts";
 import { requiredPackages, resolvePackages } from "../../../../src/loader/sources/selection.ts";
 import { recordSharedTools, syncLines as sync, unmanaged } from "../../../support/sync.fixture.ts";
-import { git } from "../../../../src/git.ts";
+import { git } from "../../../support/git.ts";
 import { materializePackage } from "../../../../src/loader/sources/copies.ts";
 import { readAppliedSettings } from "../../../../sdk/applied-settings.ts";
 import { readLockSection } from "../../../../src/versions.ts";
@@ -81,7 +81,7 @@ test("an install ignores the source office's records, an update by full commit S
 
   const materialize = async () => {
     const current = await readOffice(office);
-    const [item] = resolvePackages(current, "demo").packages;
+    const [item] = (await run(resolvePackages(current, "demo"))).packages;
 
     return (await run(materializePackage(current, item, join(office, ".office/packages")))).changes;
   };

@@ -6,7 +6,6 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
-import { plain } from "../../lib/plain.ts";
 import { type Office, OfficeError, readEnvFile } from "../../office.ts";
 
 /** A JSON body to send, and how long to wait for the answer (10 seconds unless set). */
@@ -19,7 +18,7 @@ export type OpenCodeAnswer = { status: number; ok: boolean; body: string; server
 export const requestOpenCode = Effect.fn("opencode.request")(function* (office: Office, method: "GET" | "POST" | "DELETE", path: string, options: OpenCodeRequestOptions = {}) {
   const server = office.opencode.url;
   const secrets = join(office.state, "secrets.env");
-  const password = yield* plain(() => readEnvFile(secrets).OPENCODE_PASSWORD);
+  const password = (yield* readEnvFile(secrets)).OPENCODE_PASSWORD;
 
   if (!password) return yield* new OfficeError({ message: `no OPENCODE_PASSWORD in ${secrets}` });
 

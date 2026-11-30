@@ -4,7 +4,6 @@ import { Argument, Command } from "effect/cli";
 import { resolve } from "node:path";
 
 import { inspect } from "../features/opencode/inspect.ts";
-import { plain } from "../lib/plain.ts";
 import { inReader, OfficeFlag } from "./invocation.ts";
 
 const inspectCommand = Command.make(

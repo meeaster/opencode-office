@@ -23,7 +23,6 @@ import { requireHostIdentity, source, validateServerSecrets } from "../secrets/s
 import { shellQuote } from "../tools/sfw.ts";
 import { compareVersions } from "../../versions.ts";
 import { say } from "../../report/index.ts";
-import { plain } from "../../lib/plain.ts";
 import { exists, officeFailure, typeAt } from "./files.ts";
 
 const legacyUnit = "opencode-serve.service";
@@ -291,7 +290,7 @@ const Registration = Schema.Struct({ pid: Pid, url: Schema.String });
 type ServerInfo = typeof ServerInfo.Type;
 
 const serverInfo = Effect.fnUntraced(function* (office: Office) {
-  const { OPENCODE_PASSWORD: saved } = yield* plain(() => readEnvFile(join(office.state, "secrets.env")));
+  const { OPENCODE_PASSWORD: saved } = yield* readEnvFile(join(office.state, "secrets.env"));
 
   if (saved === undefined) return undefined;
 

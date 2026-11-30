@@ -1,9 +1,9 @@
 import { Option, Result, Schema, SchemaGetter } from "effect";
 
 import type { Effect } from "effect";
-import type { EntrySchema, ExecutorAccess, FullSyncInputs, Host, JsonValue, Lifecycle, OfficeInfo, OpenCodeLink, PackageInputs, PackageServices, RegistryDefinition, SettingsSchema } from "../../../sdk/index.ts";
+import type { CheckInputs, CommandInputs, DownInputs, EntrySchema, FullSyncInputs, JsonValue, PackageInputs, PackageServices, RegistryDefinition, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
 import { decode } from "../../parse.ts";
-import { jsonValue, managedAgentEnvironment, mappingOf, mapping, Name, recordOf, type SettingValue, Text } from "../../schema.ts";
+import { jsonValue, managedAgentEnvironment, mappingOf, mapping, Name, recordOf, Text } from "../../schema.ts";
 
 /**
  * One of a definition's functions as the loader calls it: an Effect in a span named for its
@@ -14,45 +14,6 @@ export type Called<A = unknown> = Effect.Effect<A, Error, PackageServices>;
 
 /** A registry handle, as `ctx.registry` takes it. */
 export type RegistryHandle = RegistryDefinition<EntrySchema>;
-
-/** The setup context office implements: plain functions, which effect-definition.ts gives a definition as Effects. */
-export type PlainSetupContext = {
-  readonly settings: Record<string, SettingValue>;
-  registry(handle: RegistryHandle): void;
-  add(handle: { readonly id: string }, value: unknown): void;
-  readonly providers: {
-    selected(name: string): boolean;
-    require(name: string, what: string): void;
-  };
-};
-
-/** The access to the office's Executor that office implements for a package, Promise-based. */
-export type PlainExecutorAccess = {
-  request<Result = unknown>(method: string, path: string, body?: JsonValue, options?: { timeout?: number }): Promise<Result>;
-  readonly opencode: ExecutorAccess["opencode"];
-  linkOpenCode(slug: string): Promise<OpenCodeLink>;
-};
-
-type PlainExclusionUpdate = { updateExcluded(change: { add?: readonly string[]; remove?: readonly string[] }): readonly string[] };
-
-/** What office passes a definition's `sync`, its capabilities plain. */
-export type PlainSyncInputs = Lifecycle & { exclude(paths: readonly string[]): void } & PlainExclusionUpdate;
-
-/** What office passes a definition's `check`, its capabilities plain. */
-export type PlainCheckInputs = Lifecycle & { readonly executor?: PlainExecutorAccess; readonly host: Host };
-
-/** What office passes a definition's `up`, its capabilities plain. */
-export type PlainUpInputs = PlainCheckInputs & { toolPostinstallFailed?(packageName: string): boolean } & PlainExclusionUpdate;
-
-/** What office passes a definition's `down`, its capabilities plain. */
-export type PlainDownInputs = { readonly office: OfficeInfo; readonly settings: Lifecycle["settings"]; readonly host: Host };
-
-/** What office passes a command's handler, its capabilities plain. */
-export type PlainCommandInputs = Lifecycle & {
-  readonly executor?: PlainExecutorAccess;
-  readonly args: readonly string[];
-  replaceSetting(path: readonly (string | number)[], value: string | number | boolean): Lifecycle["settings"];
-} & PlainExclusionUpdate;
 
 // A definition is a JavaScript object, whose optional fields may be present and undefined: such a
 // field reads as absent, or as its default.
@@ -280,8 +241,8 @@ const PackageCommand = mappingOf({
   summary: singleLine("expected a single-line command summary"),
   usage: optionalField(singleLine("expected a single-line usage")),
   aliases: withDefault(Schema.mutable(Schema.Array(CommandRoute)), () => []),
-  result: optionalField(handler<(inputs: PlainCommandInputs) => Called>("expected a command handler")),
-  run: optionalField(handler<(inputs: PlainCommandInputs) => Called>("expected a command handler")),
+  result: optionalField(handler<(inputs: CommandInputs) => Called>("expected a command handler")),
+  run: optionalField(handler<(inputs: CommandInputs) => Called>("expected a command handler")),
 }).check(Schema.makeFilter((command) => (command.result === undefined) !== (command.run === undefined), { message: "must declare exactly one of result or run" }));
 
 const commandsMessage = "must map command names to commands";
@@ -334,15 +295,15 @@ export function packageManifestSchema(packageName: string) {
     {
       // What its services, volumes and variables are named after, when that isn't its name.
       namespace: withDefault(Name, () => packageName, "must be a name"),
-      setup: optionalField(handler<(ctx: PlainSetupContext) => Called>(functionMessage)),
+      setup: optionalField(handler<(ctx: SetupContext) => Called>(functionMessage)),
       settings: withDefault(SettingsField, () => noSettings, "must be a Schema.Struct from effect"),
       commands: withDefault(PackageCommands, () => ({}), commandsMessage),
-      sync: optionalField(handler<(inputs: PlainSyncInputs) => Called>(functionMessage)),
+      sync: optionalField(handler<(inputs: SyncInputs) => Called>(functionMessage)),
       fullSync: optionalField(handler<(inputs: FullSyncInputs) => Called>(functionMessage)),
       session: optionalField(handler<(inputs: PackageInputs) => Called>(functionMessage)),
-      check: optionalField(handler<(inputs: PlainCheckInputs) => Called>(functionMessage)),
-      up: optionalField(handler<(inputs: PlainUpInputs) => Called>(functionMessage)),
-      down: optionalField(handler<(inputs: PlainDownInputs) => Called>(functionMessage)),
+      check: optionalField(handler<(inputs: CheckInputs) => Called>(functionMessage)),
+      up: optionalField(handler<(inputs: UpInputs) => Called>(functionMessage)),
+      down: optionalField(handler<(inputs: DownInputs) => Called>(functionMessage)),
       committed: withDefault(Schema.mutable(Schema.Array(CommittedFolder)).annotate({ message: committedMessage }).check(Schema.makeFilter((list) => new Set(list).size === list.length, { message: "lists a folder twice" })), () => [], committedMessage),
       secrets: withDefault(recordOf(Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]*$/, { message: "must be an environment variable name in capitals" })), PackageSecret, secretsMessage), () => ({}), secretsMessage, true),
       host: optionalField(mappingOf({ path: withDefault(Schema.mutable(Schema.Array(HostPathEntry)).annotate({ message: hostPathMessage }), () => [], hostPathMessage, true) }), mapping),

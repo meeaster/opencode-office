@@ -10,7 +10,7 @@ import { firewalledMise, reconcileTools } from "../host.ts";
 import { officeMise } from "../registry.ts";
 import { bump } from "../../../commands/bump.ts";
 import { isolatedEnvironment } from "../selection.ts";
-import { git } from "../../../git.ts";
+import { git } from "../../../../test/support/git.ts";
 import { hostEnvironment } from "../../machine/host-env.ts";
 import { hostLayout } from "../sfw.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";

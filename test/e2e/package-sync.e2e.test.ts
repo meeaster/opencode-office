@@ -4,7 +4,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, lstatSync, readlinkSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { git } from "../../src/git.ts";
+import { git } from "../support/git.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, pluginDefinition, writePackage } from "../support/test-package.ts";
 

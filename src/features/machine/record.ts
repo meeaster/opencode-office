@@ -3,7 +3,6 @@ import { Clock, Context, Effect, FileSystem, Result, Schema, SchemaGetter, Semap
 
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { sha256 } from "../../lib/hash.ts";
-import { plain } from "../../lib/plain.ts";
 import { type Office, OfficeError, readConfig } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { looseStruct } from "../../schema.ts";
@@ -138,7 +137,7 @@ export function holdingRecord<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.E
 export const writeMachine = Effect.fn("machine.writeMachine")(function* (record: MachineRecord) {
   const { machineRecord } = yield* machineFolders;
 
-  yield* plain(() => atomicWrite(machineRecord, `${JSON.stringify(record, null, 2)}\n`));
+  yield* atomicWrite(machineRecord, `${JSON.stringify(record, null, 2)}\n`);
 }, holdingRecord);
 
 /**

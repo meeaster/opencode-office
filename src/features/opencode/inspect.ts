@@ -10,7 +10,6 @@ import { configSources, conventionSources, projectDirectories, type Source } fro
 import { readDeclarations } from "./declarations.ts";
 import { officeTarget, pluginFolder, readCopies } from "./ownership.ts";
 import { readPackageJson } from "../../loader/sources/manifest.ts";
-import { plain } from "../../lib/plain.ts";
 import { exists, typeAt } from "./files.ts";
 
 /** What the last sync recorded of a selected package's panel: declared, withheld, or not confirmed for its current inputs. */
@@ -78,8 +77,8 @@ const inventory = Effect.fnUntraced(function* (office: Office, folder: string) {
   const managed = join(office.dir, pluginFolder);
   const matches = new Map<string, string[]>();
   const declarations = yield* readDeclarations(office);
-  const copies = yield* plain(() => readCopies(office));
-  const { packages, problems } = yield* plain(() => resolvePackages(office));
+  const copies = yield* readCopies(office);
+  const { packages, problems } = yield* resolvePackages(office);
   const kinds = new Map(packages.map(item => [item.entry.name, item.kind === "remote" ? "pinned Git" : item.kind]));
   const panels = new Map<string, PanelState>();
 
@@ -138,7 +137,7 @@ const inventory = Effect.fnUntraced(function* (office: Office, folder: string) {
     const declared = declarations.get(entry.name);
 
     if (declared) {
-      const json = yield* plain(() => readPackageJson(dir, entry.name));
+      const json = yield* readPackageJson(dir, entry.name);
       const origin = `${relative(office.dir, dir)}/${Result.isSuccess(json) ? json.success.definition : "package.json"}#setup`;
 
       if (declared.state === "unavailable") {

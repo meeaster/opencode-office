@@ -6,12 +6,13 @@ import { commandNames } from "./command-table.ts";
 import { divertStdout, writeResult } from "./command-stdout.ts";
 import { type DeclaredCommand, gatherPackages, problemLines } from "./gather.ts";
 import { executorAccess } from "./features/executor/executor.ts";
-import { officeInfo } from "./lifecycle-inputs.ts";
-import { updateExcludedOrThrow } from "./exclude-plumbing.ts";
+import { exclusionUpdate, officeInfo } from "./lifecycle-inputs.ts";
 import { loadOffice, OfficeError, replacePackageSetting } from "./office.ts";
 import { schemaSettings } from "./loader/definitions/settings.ts";
+import { httpClient } from "./lib/http.ts";
 import { relative } from "node:path";
-import { Effect, Result, Schema } from "effect";
+import { Effect, FileSystem, Result, Schema } from "effect";
+import { type CommandInputs, PackageError } from "../sdk/index.ts";
 
 /** A reader process: the office it is bound to (`bindReader` recorded the set's rejected packages). */
 export type Reader = { dir: string };
@@ -82,14 +83,16 @@ export const dispatchCommand = Effect.fn("directCommands.dispatchCommand")(funct
   const [{ owner, command, settings = {} }] = match.matches;
   const item = load.inventory.installed.find(each => each.entry.name === owner);
 
+  const services = yield* Effect.context<FileSystem.FileSystem>();
   // Only the owner's own settings entry, validated by its own schema before anything is written.
-  const replaceSetting = (path: readonly (string | number)[], value: string | number | boolean) => {
-    if (item === undefined) throw new OfficeError({ message: `${match.name}: package ${owner} did not read, so its settings can't be changed` });
+  const replaceSetting: CommandInputs["replaceSetting"] = (path, value) => item === undefined
+    ? Effect.fail(new PackageError({ message: `${match.name}: package ${owner} did not read, so its settings can't be changed` }))
+    : replacePackageSetting(dir, owner, path, value, entry => schemaSettings({ entry }, item.manifest, `${relative(dir, item.dir)}/package.json`)).pipe(
+      Effect.mapError(error => new PackageError({ message: error.message })),
+      Effect.provide(services),
+    );
 
-    return replacePackageSetting(dir, owner, path, value, entry => schemaSettings({ entry }, item.manifest, `${relative(dir, item.dir)}/package.json`));
-  };
-
-  const inputs = { office: officeInfo(office), entries: load.entries, settings: structuredClone(settings), args: match.args, executor: yield* executorAccess(office), replaceSetting, updateExcluded: (change: { add?: readonly string[]; remove?: readonly string[] }) => updateExcludedOrThrow(office, change) };
+  const inputs: CommandInputs = { office: officeInfo(office), entries: load.entries, settings: structuredClone(settings), args: match.args, executor: yield* executorAccess(office).pipe(Effect.provide(httpClient)), replaceSetting, updateExcluded: yield* exclusionUpdate(office) };
 
   if (command.run) yield* restore;
 

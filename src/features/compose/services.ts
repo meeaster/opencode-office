@@ -14,7 +14,6 @@ import { Effect, FileSystem, Result, Schema } from "effect";
 import { parse, stringify } from "yaml";
 
 import { settingVariable, spawnsOfficeName } from "../../loader/sources/manifest-schema.ts";
-import { plain } from "../../lib/plain.ts";
 import { OfficeError, readEnvFile } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { say } from "../../report/index.ts";
@@ -210,7 +209,7 @@ export const serviceSettings = Effect.fn("composeServices.serviceSettings")(func
 
   for (const name of (yield* appliedServices(office)).keys()) {
     // settingsEnv writes single-quoted literals, unlike the unquoted secrets files.
-    for (const [key, value] of Object.entries(yield* plain(() => readEnvFile(join(appliedDir(office, name), "settings.env"))))) settings[key] = value.slice(1, -1);
+    for (const [key, value] of Object.entries(yield* readEnvFile(join(appliedDir(office, name), "settings.env")))) settings[key] = value.slice(1, -1);
   }
 
   return settings;

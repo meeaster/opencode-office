@@ -38,7 +38,7 @@ import { compareVersions, defaultPins } from "../versions.ts";
 import { connection } from "../features/executor/executor.ts";
 import { precheckTools, reconcileTools } from "../features/tools/host.ts";
 import { runToolPostinstalls } from "../features/tools/postinstall.ts";
-import { ports } from "../lib/ports.ts";
+import { executorPort } from "../lib/ports.ts";
 import { httpClient } from "../lib/http.ts";
 import { plain } from "../lib/plain.ts";
 import { runReader } from "../loader/installed/reader.ts";
@@ -141,7 +141,7 @@ export const composeArguments = Effect.fn("compose.composeArguments")(function* 
 const prepareState = Effect.fnUntraced(function* (office: Office) {
   const secrets = join(office.state, "secrets.env");
 
-  if ((yield* plain(() => readEnvFile(secrets))).OPENCODE_PASSWORD === undefined) {
+  if ((yield* readEnvFile(secrets)).OPENCODE_PASSWORD === undefined) {
     return yield* new OfficeError({ message: `office needs the password of the OpenCode server at ${office.opencode.url} as OPENCODE_PASSWORD in ${secrets}. For the OpenCode background service:
   mkdir -p ${office.state} && (umask 077; echo "OPENCODE_PASSWORD=$(opencode service get password)" >> ${secrets})` });
   }
@@ -186,7 +186,7 @@ const miseInstall = Effect.fnUntraced(function* (office: Office, dir: string, tr
 
     yield* streamChecked(command, [...prefix, "install", "--quiet"], { cwd: dir, env });
   })).pipe(Effect.catch(error => {
-    const lines = error instanceof CommandFailed ? displayLines(`${error.result.stdout}\n${error.result.stderr}`).slice(-5) : [String(error)];
+    const lines = error instanceof CommandFailed ? displayLines(`${error.result.stdout}\n${error.result.stderr}`).slice(-5) : [error instanceof OfficeError ? `Error: ${error.message}` : String(error)];
 
     return warn(`mise install failed in ${dir}${lines.length > 0 ? `:\n${lines.join("\n")}` : ""}`, `office: mise install failed in ${dir}`);
   }));
@@ -306,7 +306,7 @@ const guardDowngrade = Effect.fnUntraced(function* (office: Office, pins: Lock) 
 
 /** Whether Executor's health check answers 200: asked every 2 seconds, each time for up to 5, 60 times at most. */
 const waitForExecutor = Effect.gen(function* () {
-  const { executor } = yield* plain(() => ports());
+  const executor = yield* executorPort;
 
   const healthy = HttpClient.get(`http://127.0.0.1:${executor}/health`).pipe(
     Effect.timeout("5 seconds"),

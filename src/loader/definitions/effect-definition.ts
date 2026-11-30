@@ -2,12 +2,12 @@
 // function, a command's handler and a full-sync item's `run` included, returns an Effect that runs
 // in a span named for the package and the function, gets only the platform services
 // (`PackageServices`, which the CLI provides once), and fails with an Error whose message is the
-// package's. A definition's inputs get Effects around the plain capabilities office implements; its
-// setup fails when it built one and never ran it.
+// package's. A definition's inputs are what office builds for it; its setup fails when it built an
+// Effect of its context and never ran it.
 import { Context, Effect, FileSystem, Path, Schema, Tracer } from "effect";
 import { ChildProcessSpawner } from "effect/process";
-import { type Definition, ExecutorRequestError, type ExecutorAccess, type FullSyncInputs, type Host, type IntegrationContext, PackageError, type PackageInputs, type PackageServices, type Run, type SettingsSchema, type SetupContext } from "../../../sdk/index.ts";
-import { type Called, EffectSettings, MalformedSettings, type PlainCheckInputs, type PlainCommandInputs, type PlainDownInputs, type PlainExecutorAccess, type PlainSetupContext, type PlainSyncInputs, type PlainUpInputs } from "../sources/manifest-schema.ts";
+import type { CheckInputs, CommandInputs, Definition, DownInputs, FullSyncInputs, IntegrationContext, PackageInputs, PackageServices, Run, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
+import { type Called, EffectSettings, MalformedSettings } from "../sources/manifest-schema.ts";
 import { Unrun } from "./unrun.ts";
 
 type Settings = SettingsSchema["Type"];
@@ -43,41 +43,15 @@ function ran(call: () => unknown): Called {
   }).pipe(Effect.catchDefect(defect => Effect.fail(defect)), Effect.mapError(asError));
 }
 
-const failure = (error: unknown) => new PackageError({ message: messageOf(error) });
-
-function attempt<A>(run: () => A): Effect.Effect<A, PackageError> {
-  return Effect.try({ try: run, catch: failure });
-}
-
-/** A request's failure, keeping the numeric `status` Executor answered with. */
-function requestFailure(error: unknown) {
-  const message = messageOf(error);
-
-  return error instanceof Object && "status" in error && typeof error.status === "number" ? new ExecutorRequestError({ message, status: error.status }) : new ExecutorRequestError({ message });
-}
-
-function executor(access: PlainExecutorAccess | undefined): ExecutorAccess | undefined {
-  if (access === undefined) return;
-
-  return {
-    request: <Result>(...args: Parameters<PlainExecutorAccess["request"]>) => Effect.tryPromise({ try: () => access.request<Result>(...args), catch: requestFailure }),
-    opencode: access.opencode,
-    linkOpenCode: slug => Effect.tryPromise({ try: () => access.linkOpenCode(slug), catch: failure }),
-  };
-}
-
-function updateExcluded(inputs: Pick<PlainSyncInputs, "updateExcluded">) {
-  return (change: { add?: readonly string[]; remove?: readonly string[] }) => attempt(() => inputs.updateExcluded(change));
-}
-
-function setupContext(ctx: PlainSetupContext, unrun: Unrun): SetupContext<Settings> {
+/** `ctx`, each Effect it builds tracked by `unrun`. */
+function setupContext(ctx: SetupContext<Settings>, unrun: Unrun): SetupContext<Settings> {
   return {
     settings: ctx.settings,
-    registry: handle => unrun.track(`registry ${handle.id}`, attempt(() => ctx.registry(handle))),
-    add: (handle, value) => unrun.track(Unrun.addition(handle, value), Effect.sync(() => ctx.add(handle, value))),
+    registry: handle => unrun.track(`registry ${handle.id}`, ctx.registry(handle)),
+    add: (handle, value) => unrun.track(Unrun.addition(handle, value), ctx.add(handle, value)),
     providers: {
       selected: name => ctx.providers.selected(name),
-      require: (name, what) => unrun.track(`providers.require ${name}`, attempt(() => ctx.providers.require(name, what))),
+      require: (name, what) => unrun.track(`providers.require ${name}`, ctx.providers.require(name, what)),
     },
   };
 }
@@ -134,24 +108,15 @@ function commandsOf(commands: unknown, wrap: (route: string, command: object) =>
 }
 
 /** A command of package `name` under `route`, each of its handlers, `result` and `run`, given to `wrap` with its span. */
-function wrapCommand(name: string, route: string, command: object, wrap: (handler: (...args: never[]) => unknown) => (plain: PlainCommandInputs) => Called): object {
+function wrapCommand(name: string, route: string, command: object, wrap: (handler: (...args: never[]) => unknown) => (inputs: CommandInputs) => Called): object {
   const handlers = Object.fromEntries((["result", "run"] as const).flatMap(handler => {
     if (!(handler in command)) return [];
     const span = Effect.withSpan(`package.${name}.command`, { attributes: { command: route, handler } });
 
-    return [[handler, fn(Reflect.get(command, handler), run => (plain: PlainCommandInputs) => wrap(run)(plain).pipe(span))]];
+    return [[handler, fn(Reflect.get(command, handler), run => (inputs: CommandInputs) => wrap(run)(inputs).pipe(span))]];
   }));
 
   return { ...command, ...handlers };
-}
-
-/** The inputs a definition's command gets: Effects around office's plain capabilities. */
-function commandInputs(plain: PlainCommandInputs) {
-  return {
-    office: plain.office, entries: plain.entries, settings: plain.settings, args: plain.args, executor: executor(plain.executor),
-    replaceSetting: (path: readonly (string | number)[], value: string | number | boolean) => attempt(() => plain.replaceSetting(path, value)),
-    updateExcluded: updateExcluded(plain),
-  };
 }
 
 /**
@@ -166,21 +131,14 @@ export function effectDefinition(name: string, definition: Definition<SettingsSc
   return {
     ...rest,
     settings: declaredSettings(settings),
-    commands: commandsOf(commands, (route, command) => wrapCommand(name, route, command, run => plain => ran(() => Reflect.apply(run, command, [commandInputs(plain)])))),
-    setup: fn(setup, run => (ctx: PlainSetupContext) => trackedSetup("its setup", unrun => run.call(definition, setupContext(ctx, unrun))).pipe(span("setup"))),
-    sync: fn(sync, run => (inputs: PlainSyncInputs) => ran(() => run.call(definition, {
-      office: inputs.office, entries: inputs.entries, settings: inputs.settings,
-      exclude: (paths: readonly string[]) => attempt(() => inputs.exclude(paths)),
-      updateExcluded: updateExcluded(inputs),
-    })).pipe(span("sync"))),
+    commands: commandsOf(commands, (route, command) => wrapCommand(name, route, command, run => inputs => ran(() => Reflect.apply(run, command, [inputs])))),
+    setup: fn(setup, run => (ctx: SetupContext<Settings>) => trackedSetup("its setup", unrun => run.call(definition, setupContext(ctx, unrun))).pipe(span("setup"))),
+    sync: fn(sync, run => (inputs: SyncInputs) => ran(() => run.call(definition, inputs)).pipe(span("sync"))),
     fullSync: fn(fullSync, run => (inputs: FullSyncInputs) => ran(() => run.call(definition, inputs)).pipe(Effect.map(items => calledItems(items, name)), span("fullSync"))),
     session: fn(session, run => (inputs: PackageInputs) => ran(() => run.call(definition, inputs)).pipe(span("session"))),
-    check: fn(check, run => (inputs: PlainCheckInputs) => ran(() => run.call(definition, { office: inputs.office, entries: inputs.entries, settings: inputs.settings, host: inputs.host, executor: executor(inputs.executor) })).pipe(span("check"))),
-    up: fn(up, run => (inputs: PlainUpInputs) => ran(() => run.call(definition, {
-      office: inputs.office, entries: inputs.entries, settings: inputs.settings, host: inputs.host, executor: executor(inputs.executor),
-      toolPostinstallFailed: inputs.toolPostinstallFailed, updateExcluded: updateExcluded(inputs),
-    })).pipe(span("up"))),
-    down: fn(down, run => (inputs: PlainDownInputs) => ran(() => run.call(definition, { office: inputs.office, settings: inputs.settings, host: inputs.host })).pipe(span("down"))),
+    check: fn(check, run => (inputs: CheckInputs) => ran(() => run.call(definition, inputs)).pipe(span("check"))),
+    up: fn(up, run => (inputs: UpInputs) => ran(() => run.call(definition, inputs)).pipe(span("up"))),
+    down: fn(down, run => (inputs: DownInputs) => ran(() => run.call(definition, inputs)).pipe(span("down"))),
   };
 }
 
@@ -188,9 +146,9 @@ export function effectDefinition(name: string, definition: Definition<SettingsSc
 export function integrationSetup(name: string, provider: string, integration: object, setup: (...args: never[]) => unknown) {
   const span = Effect.withSpan(`package.${name}.integration.setup`, { attributes: { provider } });
 
-  return (ctx: Pick<PlainSetupContext, "settings" | "add">): Effect.Effect<void, unknown, PackageServices> => {
+  return (ctx: IntegrationContext<Settings>): Effect.Effect<void, unknown, PackageServices> => {
     return trackedSetup("it", unrun => {
-      const context: IntegrationContext<Settings> = { settings: ctx.settings, add: (handle, value) => unrun.track(Unrun.addition(handle, value), Effect.sync(() => ctx.add(handle, value))) };
+      const context: IntegrationContext<Settings> = { settings: ctx.settings, add: (handle, value) => unrun.track(Unrun.addition(handle, value), ctx.add(handle, value)) };
 
       return Reflect.apply(setup, integration, [context]);
     }).pipe(span);

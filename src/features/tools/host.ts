@@ -20,7 +20,6 @@ import { dirname } from "node:path";
 import { Effect } from "effect";
 
 import type { Gathered, GatheredPackage } from "../../gather.ts";
-import { plain } from "../../lib/plain.ts";
 import { hostLayout, hostWrappers } from "./sfw.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";

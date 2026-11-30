@@ -34,7 +34,6 @@ import { type Office, OfficeError } from "../../office.ts";
 import { type LaunchProfile, launchProfile, packageLaunch } from "./package-launch.ts";
 import { decode } from "../../parse.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
-import { plain } from "../../lib/plain.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { activationProblem, enableUnit, installProblem, ownershipProblem, removeUnit, running, type UnitManager, unitPresent, unitSha256, type UnitState, userManager, writeUnit } from "./user-units.ts";
 import { toolsState } from "../tools/applied.ts";
@@ -139,7 +138,7 @@ export const readReceipts = Effect.fn("units.readReceipts")(function* (office: P
 });
 
 /** Writes a receipt whole, as `writeUnit` records through it at once. `receiptFolder` checks the folder first. */
-const writeReceipt = (office: Pick<Office, "state">, name: string, receipt: Receipt) => plain(() => atomicWrite(join(receiptsDir(office), `${name}.json`), `${JSON.stringify(receipt, null, 2)}\n`));
+const writeReceipt = (office: Pick<Office, "state">, name: string, receipt: Receipt) => atomicWrite(join(receiptsDir(office), `${name}.json`), `${JSON.stringify(receipt, null, 2)}\n`);
 
 const saveReceipt = Effect.fnUntraced(function* (office: Pick<Office, "state">, name: string, receipt: Receipt) {
   yield* receiptFolder(office);

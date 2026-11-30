@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { resolvePackages } from "../../../../src/loader/sources/selection.ts";
+import { run } from "../../../support/effect.ts";
 import { readOffice } from "../../../support/office.ts";
 
 let dir: string;
@@ -42,7 +43,7 @@ test("an entry without repo is built-in when shipped and local otherwise; the re
     ].join("\n"),
   );
 
-  const { packages, problems } = resolvePackages(await readOffice(office));
+  const { packages, problems } = await run(resolvePackages(await readOffice(office)));
 
   expect(packages.map((item) => [item.entry.name, item.kind, item.dir.slice(office.length + 1)])).toEqual([
     ["tools", "built-in", ".office/packages/tools"],

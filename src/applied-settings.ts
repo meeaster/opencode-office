@@ -5,7 +5,6 @@ import { Effect, FileSystem } from "effect";
 import { type AppliedSettings, appliedSettingsFile, appliedSettingsPath, canonicalJson, readAppliedSnapshot } from "../sdk/applied-settings.ts";
 import { type Office, OfficeError } from "./office.ts";
 import { atomicWrite } from "./lib/atomic-write.ts";
-import { plain } from "./lib/plain.ts";
 
 /** A selected package's settings, as package application and check hold them. */
 type PackageSettings = { entry: { name: string }; settings: AppliedSettings };
@@ -35,7 +34,7 @@ export const writeAppliedSnapshot = Effect.fn("appliedSettings.writeSnapshot")(f
   const current = yield* fs.readFile(path).pipe(Effect.map(bytes => utf8.decode(bytes)), Effect.orElseSucceed(() => undefined));
 
   if (current === text) return false;
-  yield* plain(() => atomicWrite(path, text, 0o644));
+  yield* atomicWrite(path, text, 0o644);
 
   return true;
 });

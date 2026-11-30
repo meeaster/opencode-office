@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { git } from "../../../src/git.ts";
+import { git } from "../../support/git.ts";
 import { loadOffice } from "../../../src/office.ts";
 import { silentStage, type Stage } from "../../../src/report/index.ts";
 import { editLock, readLockSection } from "../../../src/versions.ts";

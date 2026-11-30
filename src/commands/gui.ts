@@ -5,7 +5,6 @@ import { changeText } from "../lib/change.ts";
 import { Clock, Console, Deferred, Effect, Exit, FileSystem, Stream } from "effect";
 import { Argument, Command } from "effect/cli";
 import * as Digest from "effect/crypto/Digest";
-import { plain } from "../lib/plain.ts";
 import { commandOffice, inReader, OfficeFlag } from "./invocation.ts";
 import { basename, dirname, join, relative } from "node:path";
 
@@ -18,7 +17,7 @@ import { readDeclarations } from "../features/opencode/declarations.ts";
 
 /** The bundle the last sync applied for the package's panel, read from that record: no package code runs. */
 const panelSource = Effect.fnUntraced(function* (office: Office, name: string) {
-  const resolved = (yield* plain(() => resolvePackages(office, name))).packages[0];
+  const resolved = (yield* resolvePackages(office, name)).packages[0];
 
   if (resolved === undefined) return yield* new OfficeError({ message: `office.yaml lists no package ${name}` });
 

@@ -16,7 +16,8 @@ import { prepareAppliedSettings, publishAppliedSettings } from "../../applied-se
 import { publishToolsLocation } from "../../features/tools/applied.ts";
 import { failure, isFailure, type Change } from "../../lib/change.ts";
 import { appliedSettingsPath } from "../../../sdk/applied-settings.ts";
-import { excludeAppliedSettings, excludedPath, excludePlumbing, updateExcludedOrThrow } from "../../exclude-plumbing.ts";
+import { PackageError } from "../../../sdk/index.ts";
+import { excludeAppliedSettings, excludedPath, excludePlumbing, updateExcluded } from "../../exclude-plumbing.ts";
 
 /**
  * Applies a published package set from its gathering. While a selected package is unread (this
@@ -62,7 +63,7 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
     // Before any hook or delivery, so each sees the settings it is applied with. A hook that
     // fails later leaves them published, and excluded from commits. Settings Git wouldn't
     // ignore aren't published: the application stops, any earlier snapshot left as it was.
-    const exclusion = yield* plain(() => excludeAppliedSettings(office));
+    const exclusion = yield* excludeAppliedSettings(office);
 
     changes.push(...exclusion);
 
@@ -70,9 +71,10 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
     changes.push(...yield* publishAppliedSettings(office, installed.installed));
     changes.push(...yield* publishToolsLocation(office));
 
-    const hooks = runPackageHooks(office, gathered, { phase: "sync", exclude: additions => {
-      for (const path of additions) paths.add(excludedPath(path));
-    }, updateExcluded: change => updateExcludedOrThrow(office, change) });
+    const exclude = (additions: readonly string[]) => Effect.forEach(additions, path => Effect.fromResult(excludedPath(path)).pipe(Effect.map(checked => {
+      paths.add(checked);
+    })), { discard: true }).pipe(Effect.mapError(error => new PackageError({ message: error.message })));
+    const hooks = runPackageHooks(office, gathered, { phase: "sync", exclude });
 
     // One package's sync function at a time, in load order; the first that fails stops the rest.
     yield* Stream.runForEach(hooks, result => result.ok ? Effect.sync(() => changes.push(...result.lines)) : Effect.fail(new SyncStopped({ message: result.problem, step: "hook" })));
@@ -87,7 +89,7 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
     changes.push(...plan.problems.map((problem) => failure(`FAILED package ${problem.packages.join(", ")}: ${problem.message}`)));
 
     if (plan.conflict) return yield* new OfficeError({ message: "a plugin destination belongs to the owner" });
-    changes.push(...yield* deliverPlugins(office, plan, path => updateExcludedOrThrow(office, { add: [path] })));
+    changes.push(...yield* deliverPlugins(office, plan, path => updateExcluded(office, { add: [path] })));
 
     return plan;
   })).pipe(Effect.mapError(error => new SyncStopped({ message: error instanceof Error ? error.message : String(error), step: "plugins" })));
@@ -97,7 +99,7 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
 
   const excluded = [...paths].sort();
 
-  if (exclude && !gathered.unread.size) changes.push(...yield* plain(() => excludePlumbing(office, gathered.committed, excluded)));
+  if (exclude && !gathered.unread.size) changes.push(...yield* excludePlumbing(office, gathered.committed, excluded));
 
   return excluded;
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

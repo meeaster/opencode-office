@@ -2,12 +2,14 @@
 // password are read here and never handed out. Core notifications use the connection directly;
 // packages get `ExecutorAccess`, which keeps both secrets inside this module.
 import { join } from "node:path";
-import { Effect, Redacted, Result, Schema } from "effect";
+import { Config, Effect, FileSystem, Option, Redacted, Result, Schema } from "effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpMethod from "effect/http/HttpMethod";
 
-import type { JsonValue, OpenCodeLink } from "../../../sdk/index.ts";
-import type { PlainExecutorAccess } from "../../loader/sources/manifest-schema.ts";
-import { plain } from "../../lib/plain.ts";
-import { ports } from "../../lib/ports.ts";
+import { type ExecutorAccess, ExecutorRequestError, type JsonValue, type OpenCodeLink, PackageError } from "../../../sdk/index.ts";
+import { executorPort } from "../../lib/ports.ts";
 import { executorEnvFile, type Office, OfficeError, readEnvFile } from "../../office.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 
@@ -18,11 +20,11 @@ export type Connection = { url: string; token: Redacted.Redacted<string> };
  * one included, which is what "no Executor configured" means.
  */
 const stored = Effect.fnUntraced(function* (office: Office) {
-  const found = (yield* plain(() => readEnvFile(executorEnvFile(office)))).EXECUTOR_TOKEN;
+  const found = (yield* readEnvFile(executorEnvFile(office))).EXECUTOR_TOKEN;
 
   if (!found?.trim()) return undefined;
 
-  return { url: `http://localhost:${(yield* plain(() => ports())).executor}`, token: Redacted.make(found) } satisfies Connection;
+  return { url: `http://localhost:${yield* executorPort}`, token: Redacted.make(found) } satisfies Connection;
 });
 
 /** Executor's address, on its published port, and the office's key. */
@@ -34,15 +36,11 @@ export const connection = Effect.fn("executor.connection")(function* (office: Of
   return found;
 });
 
-/** Calls Executor's HTTP API; the caller names the shape of the JSON it expects back. */
-export type Call = <Result = null>(method: string, path: string, body?: JsonValue, options?: { timeout?: number }) => Promise<Result>;
-
-/** A request Executor answered with an error status, which `status` holds. */
-class ExecutorHttpError extends OfficeError {
-  constructor(message: string, readonly status: number) {
-    super(message);
-  }
-}
+/**
+ * Calls Executor's HTTP API: the parsed JSON answer, or null for an empty one, which a package's
+ * `request` gives as the type it names, as `JSON.parse` does.
+ */
+export type Call = <Result = unknown>(method: string, path: string, body?: JsonValue, options?: { timeout?: number }) => Effect.Effect<Result, ExecutorRequestError, HttpClient.HttpClient>;
 
 /**
  * Requests against the connection's Executor only: `path` must start with one `/` and stay on its
@@ -51,31 +49,36 @@ class ExecutorHttpError extends OfficeError {
  */
 export function client({ url, token: redacted }: Connection): Call {
   const origin = new URL(url).origin;
-  const token = Redacted.value(redacted);
 
-  return async (method, path, body, { timeout = 300_000 } = {}) => {
-    if (!path.startsWith("/") || path.startsWith("//")) throw new OfficeError(`${method} ${path}: an Executor request takes a path starting with /, not an address`);
-    const target = new URL(`${url}${path}`);
+  return <Result>(method: string, path: string, body?: JsonValue, { timeout = 300_000 }: { timeout?: number } = {}) => Effect.gen(function* () {
+    const refused = (why: string) => new ExecutorRequestError({ message: `${method} ${path}: ${why}` });
 
-    if (target.origin !== origin) throw new OfficeError(`${method} ${path}: the path leaves the office's Executor`);
-    const authorization = `Bearer ${token}`;
+    if (!path.startsWith("/") || path.startsWith("//")) return yield* refused("an Executor request takes a path starting with /, not an address");
+    const target = yield* Effect.try({ try: () => new URL(`${url}${path}`), catch: error => refused(error instanceof Error ? error.message : String(error)) });
 
-    const response = await fetch(target, {
-      method,
-      headers: body === undefined ? { authorization } : { authorization, "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      redirect: "manual",
-      signal: AbortSignal.timeout(timeout),
-    });
+    if (target.origin !== origin) return yield* refused("the path leaves the office's Executor");
+    const verb = method.toUpperCase();
 
-    const text = await response.text();
+    if (!HttpMethod.isHttpMethod(verb)) return yield* refused("not an HTTP method");
+    const token = Redacted.value(redacted);
+    const request = HttpClientRequest.make(verb)(target, { headers: { authorization: `Bearer ${token}` } });
+    const http = yield* HttpClient.HttpClient;
 
-    if (response.status >= 300 && response.status < 400) throw new ExecutorHttpError(`${method} ${path}: HTTP ${response.status}: Executor redirected the request, which is refused`, response.status);
+    const { status, text } = yield* http.execute(body === undefined ? request : HttpClientRequest.bodyText(request, JSON.stringify(body), "application/json")).pipe(
+      Effect.flatMap(response => Effect.map(response.text, text => ({ status: response.status, text }))),
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      Effect.catchTag("HttpClientError", error => Effect.fail(refused(error.reason.cause instanceof Error ? error.reason.cause.message : error.message))),
+      Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.fail(refused(`Executor didn't answer within ${timeout} ms`)) }),
+    );
 
-    if (!response.ok) throw new ExecutorHttpError(`${method} ${path}: HTTP ${response.status} ${text.replaceAll(token, "***")}`, response.status);
+    if (status >= 300 && status < 400) return yield* new ExecutorRequestError({ message: `${method} ${path}: HTTP ${status}: Executor redirected the request, which is refused`, status });
 
-    return text === "" ? null : JSON.parse(text);
-  };
+    if (status < 200 || status >= 300) return yield* new ExecutorRequestError({ message: `${method} ${path}: HTTP ${status} ${text.replaceAll(token, "***")}`, status });
+
+    const parsed: Result = yield* Effect.try({ try: () => JSON.parse(text === "" ? "null" : text), catch: error => refused(error instanceof Error ? error.message : String(error)) });
+
+    return parsed;
+  });
 }
 
 /** The credential host of the OpenCode server as Executor reaches it, such as host.docker.internal:4096. */
@@ -100,13 +103,28 @@ const AppList = Schema.Array(Schema.Struct({
 
 const AccountLinks = Schema.Array(Schema.Struct({ requirement: Schema.String, account: Schema.Struct({ id: Schema.String, label: Schema.String }) }));
 
-function parsed<S extends Schema.ConstraintDecoder<unknown>>(schema: S, value: unknown): S["Type"] {
+const Organization = Schema.Struct({ organization: Schema.String });
+
+const Created = Schema.Struct({ id: Schema.String });
+
+/** Executor's answer `value`, decoded with `schema`. */
+function parsed<S extends Schema.ConstraintDecoder<unknown>>(schema: S, value: unknown) {
   const result = decode(schema, value, openDecodeOptions);
 
-  if (Result.isFailure(result)) throw new OfficeError(`Executor: ${result.failure.join("; ")}`);
-
-  return result.success;
+  return Result.isSuccess(result) ? Effect.succeed(result.success) : Effect.fail(new OfficeError({ message: `Executor: ${result.failure.join("; ")}` }));
 }
+
+/** The OpenCode server's password, from the environment or the office state's secrets.env. */
+const opencodePassword = Effect.fnUntraced(function* (office: Office) {
+  const set = yield* Config.option(Config.Redacted("OPENCODE_PASSWORD")).pipe(Effect.orDie);
+
+  if (Option.isSome(set)) return set.value;
+  const stored = (yield* readEnvFile(join(office.state, "secrets.env"))).OPENCODE_PASSWORD;
+
+  if (stored === undefined) return yield* new OfficeError({ message: "OPENCODE_PASSWORD is missing from the office state's secrets.env" });
+
+  return Redacted.make(stored);
+});
 
 /**
  * Links app `slug` to the OpenCode account for the server's current host when it declares an
@@ -114,72 +132,71 @@ function parsed<S extends Schema.ConstraintDecoder<unknown>>(schema: S, value: u
  * host is reused; one is created only when no app has one, through the same connection form a
  * browser would fill, with the office's server password, which never leaves this function.
  */
-async function linkOpenCode(office: Office, call: Call, slug: string): Promise<OpenCodeLink> {
-  const { organization } = await call<{ organization: string }>("GET", "/api/context");
+const linkOpenCode = Effect.fnUntraced(function* (office: Office, call: Call, slug: string) {
+  const { organization } = yield* parsed(Organization, yield* call("GET", "/api/context"));
   const base = `/api/organizations/${organization}`;
-  const apps = parsed(AppList, await call<unknown>("GET", `${base}/apps`));
+  const apps = yield* parsed(AppList, yield* call("GET", `${base}/apps`));
   const app = apps.find((entry) => entry.slug === slug);
 
-  if (app === undefined) throw new OfficeError(`no Executor app ${slug} to link to OpenCode`);
+  if (app === undefined) return yield* new OfficeError({ message: `no Executor app ${slug} to link to OpenCode` });
 
-  if (app.requirements?.accounts?.opencode?.scope !== "app") return { outcome: "not-required" };
+  if (app.requirements?.accounts?.opencode?.scope !== "app") return { outcome: "not-required" } satisfies OpenCodeLink;
   const host = opencodeHost(office);
-  const linked = async (id: string) => parsed(AccountLinks, await call<unknown>("GET", `${base}/apps/${id}/accounts/app`)).find((link) => link.requirement === "opencode" && accountHost(link.account.label) === host);
-  const own = await linked(app.id);
+  const linked = (id: string) => call("GET", `${base}/apps/${id}/accounts/app`).pipe(Effect.flatMap(answer => parsed(AccountLinks, answer)), Effect.map(links => links.find((link) => link.requirement === "opencode" && accountHost(link.account.label) === host)));
+  const own = yield* linked(app.id);
 
-  if (own !== undefined) return { outcome: "unchanged", account: own.account.id };
+  if (own !== undefined) return { outcome: "unchanged", account: own.account.id } satisfies OpenCodeLink;
 
   for (const other of apps) {
     if (other.id === app.id || other.requirements?.accounts?.opencode?.scope !== "app") continue;
-    const found = await linked(other.id);
+    const found = yield* linked(other.id);
 
     if (found === undefined) continue;
-    await call("PUT", `${base}/apps/${app.id}/accounts/app/opencode/${found.account.id}`);
+    yield* call("PUT", `${base}/apps/${app.id}/accounts/app/opencode/${found.account.id}`);
 
-    return { outcome: "linked", account: found.account.id };
+    return { outcome: "linked", account: found.account.id } satisfies OpenCodeLink;
   }
 
-  const password = process.env.OPENCODE_PASSWORD ?? readEnvFile(join(office.state, "secrets.env")).OPENCODE_PASSWORD;
+  const password = yield* opencodePassword(office);
+  const started = yield* parsed(Created, yield* call("POST", `${base}/apps/${app.id}/accounts/app/opencode/connections`, {}));
 
-  if (password === undefined) throw new OfficeError("OPENCODE_PASSWORD is missing from the office state's secrets.env");
-  const started = await call<{ id: string }>("POST", `${base}/apps/${app.id}/accounts/app/opencode/connections`, {});
-  let created: { id: string };
-
-  try {
-    created = await call<{ id: string }>("POST", `${base}/connections/${started.id}/submit`, {
-      method: "password",
-      label: `OpenCode (${office.name} office at ${host})`,
-      fields: { password },
-    });
-  } catch (error) {
+  const created = yield* call("POST", `${base}/connections/${started.id}/submit`, {
+    method: "password",
+    label: `OpenCode (${office.name} office at ${host})`,
+    fields: { password: Redacted.value(password) },
+  }).pipe(
+    Effect.flatMap(answer => parsed(Created, answer)),
     // The response to a form carrying the password isn't repeated.
-    const status = error instanceof ExecutorHttpError ? `: HTTP ${error.status}` : "";
+    Effect.catch(error => Effect.fail(new OfficeError({ message: `connecting ${slug}'s OpenCode account failed${error instanceof ExecutorRequestError && error.status !== undefined ? `: HTTP ${error.status}` : ""}` }))),
+  );
 
-    throw new OfficeError(`connecting ${slug}'s OpenCode account failed${status}`);
-  }
-
-  return { outcome: "connected", account: created.id };
-}
+  return { outcome: "connected", account: created.id } satisfies OpenCodeLink;
+});
 
 /**
  * What a package's command, `up` or `check` gets to reach the office's Executor, or undefined when
- * the runtime has no Executor token. A check's access only reads: anything but GET throws.
+ * the runtime has no Executor token. A check's access only reads: anything but GET fails. Its
+ * Effects run with the services and environment of the caller that built it, its HTTP client
+ * included, since a package's Effects get only the platform services.
  */
 export const executorAccess = Effect.fn("executor.executorAccess")(function* (office: Office, { readOnly = false }: { readOnly?: boolean } = {}) {
   const found = yield* stored(office);
 
   if (found === undefined) return undefined;
+  const services = yield* Effect.context<HttpClient.HttpClient | FileSystem.FileSystem>();
   const call = client(found);
-  const refuse = (what: string) => new OfficeError(`${what}: a package's check only reports; it can't change Executor`);
+  const refusal = (what: string) => `${what}: a package's check only reports; it can't change Executor`;
 
-  const access: PlainExecutorAccess = {
+  const access: ExecutorAccess = {
     request: <Result>(method: string, path: string, body?: JsonValue, options?: { timeout?: number }) => {
-      if (readOnly && method.toUpperCase() !== "GET") return Promise.reject(refuse(`${method} ${path}`));
+      if (readOnly && method.toUpperCase() !== "GET") return Effect.fail(new ExecutorRequestError({ message: refusal(`${method} ${path}`) }));
 
-      return call<Result>(method, path, body, options);
+      return call<Result>(method, path, body, options).pipe(Effect.provide(services));
     },
     opencode: { url: office.opencode.containerUrl, directory: office.opencode.directory },
-    linkOpenCode: (slug: string) => readOnly ? Promise.reject(refuse(`linking ${slug} to OpenCode`)) : linkOpenCode(office, call, slug),
+    linkOpenCode: (slug: string) => readOnly
+      ? Effect.fail(new PackageError({ message: refusal(`linking ${slug} to OpenCode`) }))
+      : linkOpenCode(office, call, slug).pipe(Effect.mapError(error => new PackageError({ message: error.message })), Effect.provide(services)),
   };
 
   return access;

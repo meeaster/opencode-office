@@ -1,9 +1,9 @@
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { isFailure } from "../lib/change.ts";
-import { Console, Effect, FileSystem, Option, Redacted, Ref, Result } from "effect";
+import { Console, Effect, FileSystem, Option, Redacted, Ref, Result, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
+import { ChildProcess } from "effect/process";
 import { httpClient } from "../lib/http.ts";
-import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
 import { git } from "../git.ts";
@@ -26,7 +26,7 @@ import { configureStartup, interactiveShell } from "../features/machine/shell-st
 import { offerRestart, systemStep, verifySystems } from "../features/mise-integration/system-setup.ts";
 import { check } from "./check/run.ts";
 import { startExecutor, up } from "./compose.ts";
-import { ports } from "../lib/ports.ts";
+import { executorPort } from "../lib/ports.ts";
 import { bootstrapExecutor } from "./executor.ts";
 import { summarize, sync } from "./sync.ts";
 import { runReader } from "../loader/installed/reader.ts";
@@ -57,15 +57,19 @@ const question = Effect.fnUntraced(function* (ask: Ask | undefined, text: string
 
 /**
  * Whether this host's age identity decrypts what SOPS encrypted to the office's recipients: SOPS
- * reads the encrypted `probe` on its stdin, so no plaintext is written anywhere. Not ChildProcess:
- * under Bun its stdin is a socket, and SOPS opens /dev/stdin, which can't open a socket (ENXIO).
+ * reads the encrypted `probe` on its stdin, with no file named, and its output is dropped, so no
+ * plaintext is written anywhere.
  */
 const sopsDecrypts = Effect.fnUntraced(function* (office: Office, probe: string) {
   const sops = yield* requireOfficeTool(office, "sops");
 
-  return yield* Effect.try(() => execFileSync(sops, ["decrypt", "--input-type", "json", "--output-type", "json", "/dev/stdin"], {
-    input: probe, stdio: ["pipe", "ignore", "pipe"], cwd: office.dir,
-  })).pipe(Effect.as(true), Effect.orElseSucceed(() => false));
+  return yield* Effect.scoped(Effect.gen(function* () {
+    const child = yield* ChildProcess.make(sops, ["decrypt", "--input-type", "json", "--output-type", "json"], {
+      cwd: office.dir, stdin: Stream.make(new TextEncoder().encode(probe)), stdout: "ignore", stderr: "ignore", detached: false,
+    });
+
+    return Number(yield* child.exitCode) === 0;
+  })).pipe(Effect.orElseSucceed(() => false));
 });
 
 /**
@@ -97,7 +101,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
 
   // An office with a token needs no new secrets configuration. Bootstrap does need portable
   // owner persistence; opt in without replacing unrelated YAML or any existing source.
-  const hasToken = (yield* plain(() => readEnvFile(executorEnvFile(tooled)))).EXECUTOR_TOKEN;
+  const hasToken = (yield* readEnvFile(executorEnvFile(tooled))).EXECUTOR_TOKEN;
 
   if (office.secrets?.executor_owner === undefined && !hasToken) {
     if (!(yield* exists(join(office.dir, ".sops.yaml")))) {
@@ -219,7 +223,7 @@ const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, sh
   const gathered = yield* gatherPackages(office, { machine: true });
 
   if (!gathered.complete) return yield* new OfficeError({ message: `packages didn't load: ${gathered.problems.map(problemText).join("; ") || [...gathered.unread].join(", ")}; fix them, run office sync, then rerun office setup` });
-  const hasToken = (yield* plain(() => readEnvFile(executorEnvFile(office)))).EXECUTOR_TOKEN;
+  const hasToken = (yield* readEnvFile(executorEnvFile(office))).EXECUTOR_TOKEN;
   const ownerFile = office.secrets?.executor_owner;
 
   // System packages: before office up installs tools, some of which build against them.
@@ -312,7 +316,7 @@ const nextSteps = Effect.fnUntraced(function* (office: Office, shell: boolean) {
       title: "Next steps",
       items: [
         { label: "Pair your browser or the OpenCode app with Executor", value: "office pair" },
-        { label: "Executor dashboard", value: `http://localhost:${(yield* plain(() => ports())).executor}` },
+        { label: "Executor dashboard", value: `http://localhost:${yield* executorPort}` },
         { label: "Connect a model provider in OpenCode (provider logins are yours)", value: "/connect, then /models" },
       ],
     },
@@ -387,11 +391,7 @@ const machineConsent = Effect.fnUntraced(function* (office: Office, granted: boo
 });
 
 /** The host's global git setting `key`, or undefined when it has none or git can't say. */
-const globalGit = (key: string) => anyFailure(plain(() => git(["config", "--global", "--get", key]) || undefined)).pipe(Effect.orElseSucceed(() => undefined));
-
-// Plain code throws more than OfficeError, which plain() keeps as a defect; where setup goes on
-// past any failure of a step, as it did, the failure is data.
-const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
+const globalGit = (key: string) => git(["config", "--global", "--get", key]).pipe(Effect.map(value => value || undefined), Effect.orElseSucceed(() => undefined));
 
 /**
  * The office's commit identity, `git.name` and `git.email` in office.yaml: kept when set, else

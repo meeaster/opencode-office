@@ -4,7 +4,6 @@ import { Argument, Command } from "effect/cli";
 
 import { packageSecret } from "../features/compose/package-services.ts";
 import { decrypt } from "../features/secrets/secrets.ts";
-import { plain } from "../lib/plain.ts";
 import { commandOffice, inReader, OfficeFlag, write } from "./invocation.ts";
 
 const get = Command.make(

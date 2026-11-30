@@ -6,7 +6,6 @@ import { markedDefinition } from "../../../sdk/mark.ts";
 import { effectDefinition } from "./effect-definition.ts";
 import { registerSdk } from "./sdk.ts";
 import { type PackageManifest, parseManifest } from "../sources/manifest-schema.ts";
-import { plain } from "../../lib/plain.ts";
 
 type Definition = { manifest: PackageManifest; file: string; integrations: OptionalIntegration[] };
 
@@ -25,7 +24,7 @@ export const readDefinition = Effect.fn("definitions.readDefinition")(function* 
     if (Result.isFailure(verified)) return failed(where, verified.failure);
   }
 
-  const json = yield* plain(() => readPackageJson(dir, name));
+  const json = yield* readPackageJson(dir, name);
 
   if (Result.isFailure(json)) return Result.fail(json.failure.map(error => `${where}: ${error}`));
   const { definition } = json.success;

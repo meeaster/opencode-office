@@ -11,12 +11,11 @@ import { openDecodeOptions } from "../parse.ts";
 import { emailPattern } from "../schema.ts";
 import { ownerRecord, parsed, saveOwner, source } from "../features/secrets/secrets.ts";
 import { atomicWrite } from "../lib/atomic-write.ts";
-import { ports } from "../lib/ports.ts";
+import { executorPort } from "../lib/ports.ts";
 import { currentReporter, progress, say } from "../report/index.ts";
-import { plain } from "../lib/plain.ts";
 import { commandOffice, inReader, OfficeFlag, write } from "./invocation.ts";
 
-const executorUrl = plain(() => `http://localhost:${ports().executor}`);
+const executorUrl = executorPort.pipe(Effect.map(port => `http://localhost:${port}`));
 
 const Id = Schema.String.check(Schema.isMinLength(1));
 const Context = Schema.Struct({ organization: Id });
@@ -60,7 +59,7 @@ const successful = Effect.fnUntraced(function* (path: string, method: "GET" | "P
  * refuses it. Any other answer fails: a failing Executor must never lead to a new key.
  */
 export const keyOrganization = Effect.fn("executor.keyOrganization")(function* (office: Office) {
-  const saved = yield* plain(() => readEnvFile(executorEnvFile(office)).EXECUTOR_TOKEN);
+  const saved = (yield* readEnvFile(executorEnvFile(office))).EXECUTOR_TOKEN;
 
   if (saved === undefined || saved === "") return undefined;
 
@@ -77,7 +76,7 @@ export const keyOrganization = Effect.fn("executor.keyOrganization")(function* (
 });
 
 function saveKey(office: Office, token: Redacted.Redacted<string>, organization: string) {
-  return plain(() => atomicWrite(executorEnvFile(office), `EXECUTOR_TOKEN=${Redacted.value(token)}\nEXECUTOR_ORGANIZATION=${organization}\n`));
+  return atomicWrite(executorEnvFile(office), `EXECUTOR_TOKEN=${Redacted.value(token)}\nEXECUTOR_ORGANIZATION=${organization}\n`);
 }
 
 /** A new owner password: 32 random bytes, base64url. */
@@ -128,7 +127,7 @@ export const bootstrapExecutor = Effect.fn("executor.bootstrap")(function* (offi
   const working = yield* keyOrganization(office);
 
   if (working !== undefined) {
-    const saved = yield* plain(() => readEnvFile(executorEnvFile(office)));
+    const saved = yield* readEnvFile(executorEnvFile(office));
 
     // A key saved before the file held its organization; the key itself tells which one it is.
     if (saved.EXECUTOR_ORGANIZATION !== working) yield* saveKey(office, Redacted.make(saved.EXECUTOR_TOKEN), working);

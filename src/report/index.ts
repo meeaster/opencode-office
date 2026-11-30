@@ -180,7 +180,7 @@ export class CommandFailed extends OfficeError {
     const line = command.join(" ");
     const said = displayLines(result.stderr).at(-1) ?? "";
 
-    super(`Command failed: ${line.length > 160 ? `${line.slice(0, 159)}…` : line}${said === "" ? "" : `\n${said}`}`);
+    super({ message: `Command failed: ${line.length > 160 ? `${line.slice(0, 159)}…` : line}${said === "" ? "" : `\n${said}`}` });
   }
 }
 

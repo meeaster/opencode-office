@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { git } from "../../../git.ts";
+import { git } from "../../../../test/support/git.ts";
 import { hookNote, hookState, installHook } from "../hook.ts";
 import { run } from "../../../../test/support/effect.ts";
 import { readOffice } from "../../../../test/support/office.ts";

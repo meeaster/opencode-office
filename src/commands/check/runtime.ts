@@ -4,9 +4,8 @@ import * as HttpClient from "effect/http/HttpClient";
 import { join } from "node:path";
 
 import { executorImage, toolsFor } from "../../features/tools/runtime-pins.ts";
-import { plain, plainPromise } from "../../lib/plain.ts";
-import { ports } from "../../lib/ports.ts";
-import { executorEnvFile, type Office, readEnvFile } from "../../office.ts";
+import { executorPort } from "../../lib/ports.ts";
+import { executorEnvFile, type Office, OfficeError, readEnvFile } from "../../office.ts";
 import type { Stage } from "../../report/index.ts";
 import { compose, runningPins } from "../compose.ts";
 import { keyOrganization } from "../executor.ts";
@@ -35,10 +34,10 @@ export const runtime = Effect.fn("check.runtime")(function* (office: Office, rep
   yield* gitChecks(office, report, run.references, declared);
   yield* runningImages(office, report);
 
-  const port = yield* plain(() => ports());
+  const port = yield* executorPort;
 
   const health = yield* settle(
-    HttpClient.get(`http://127.0.0.1:${port.executor}/health`).pipe(Effect.timeout("5 seconds"), Effect.map((response) => response.status)),
+    HttpClient.get(`http://127.0.0.1:${port}/health`).pipe(Effect.timeout("5 seconds"), Effect.map((response) => response.status)),
     (status) => status === 200,
   ).pipe(Effect.catch(error => Effect.succeed(String(error))));
 
@@ -46,10 +45,10 @@ export const runtime = Effect.fn("check.runtime")(function* (office: Office, rep
 
   if (health === 200) yield* executorKey(office, report);
 
-  const password = (yield* plain(() => readEnvFile(join(office.state, "secrets.env")))).OPENCODE_PASSWORD;
+  const password = (yield* readEnvFile(join(office.state, "secrets.env"))).OPENCODE_PASSWORD;
   const auth = { authorization: `Basic ${Base64.encode(`opencode:${password}`)}` };
   const opencode = office.opencode.url;
-  const hasToken = (yield* plain(() => readEnvFile(executorEnvFile(office)))).EXECUTOR_TOKEN !== undefined;
+  const hasToken = (yield* readEnvFile(executorEnvFile(office))).EXECUTOR_TOKEN !== undefined;
   const root = yield* rootSession(office, report, run, { auth, opencode, hasToken }, stage);
 
   yield* opencodeVersion(report, auth, opencode);
@@ -89,6 +88,6 @@ const executorKey = Effect.fnUntraced(function* (office: Office, report: Report)
 const opencodeVersion = Effect.fnUntraced(function* (report: Report, auth: Record<string, string>, url: string) {
   yield* getJson(`${url}/api/info`, Info, auth).pipe(Effect.match({
     onSuccess: (info) => report(true, "OpenCode version", `the host's server runs ${info.version} (not pinned by office)`),
-    onFailure: (error) => report(false, "OpenCode version", String(error)),
+    onFailure: (error) => report(false, "OpenCode version", error instanceof OfficeError ? `Error: ${error.message}` : String(error)),
   }));
 });

@@ -4,7 +4,6 @@ import { Effect, FileSystem, type PlatformError, Result } from "effect";
 import type { GatheredPackage } from "../../gather.ts";
 import { failure, type Change } from "../../lib/change.ts";
 import { sha256 } from "../../lib/hash.ts";
-import { plain } from "../../lib/plain.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import type { ChildProcessSpawner } from "effect/process";
 import { machineFolders } from "./paths.ts";

@@ -5,7 +5,6 @@ import { Argument, CliError, Command } from "effect/cli";
 import { isAbsolute } from "node:path";
 
 import { serviceEnvironment } from "../features/machine/record.ts";
-import { plain } from "../lib/plain.ts";
 import { missingFlag, OfficeFlag, write } from "./invocation.ts";
 
 const hostServiceCommand = Command.make("host-service", { name: Argument.String("name") }, ({ name }) => Effect.gen(function* () {

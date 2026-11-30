@@ -26,7 +26,6 @@ import type { ChildProcessSpawner } from "effect/process";
 import type { Provision } from "../../../packages/tools/handles.ts";
 import type { GatheredPackage } from "../../gather.ts";
 import { type Office, OfficeError } from "../../office.ts";
-import { plain } from "../../lib/plain.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 import { ageHours } from "./sfw.ts";
 import { lockFile, lockSections, readLockText } from "../../versions.ts";

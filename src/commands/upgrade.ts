@@ -37,7 +37,6 @@ import { admitTools, heldKeys } from "../features/tools/admission.ts";
 import { attestation, firewalledMise, spawnRun } from "../features/tools/host.ts";
 import { selectTools } from "../features/tools/selection.ts";
 import { httpClient } from "../lib/http.ts";
-import { plain } from "../lib/plain.ts";
 import { up } from "./compose.ts";
 import { commandOffice, inReader, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
@@ -333,11 +332,9 @@ const upgradeVersions = Effect.fnUntraced(function* (office: Office, stage: Stag
     const text = yield* readText(path);
     const { mode } = yield* (yield* FileSystem.FileSystem).stat(path);
 
-    yield* plain(() => atomicWrite(path, setVersions(text, moves), mode & 0o777));
+    yield* atomicWrite(path, setVersions(text, moves), mode & 0o777);
     sections.runtime = next;
   }), { replacing: "runtime" }).pipe(
-    // atomicWrite is plain and throws Node's errors, which plain() keeps as defects: any failure is the line.
-    Effect.catchDefect(defect => Effect.fail(defect)),
     Effect.mapError(failureText),
     Effect.result,
   );
@@ -398,7 +395,7 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
   if (!shared.complete) failures.push(`the packages didn't load (${problemLines(shared.problems).join("; ") || [...shared.unread].join(", ")}), so their shared tools aren't bumped and ${machineFile} is left as it is`);
 
   const skipDirty = Effect.fnUntraced(function* (paths: string[]) {
-    if (!commit || (yield* plain(() => git(["status", "--porcelain", "--", ...paths], office.dir))) === "") return false;
+    if (!commit || (yield* git(["status", "--porcelain", "--", ...paths], office.dir)) === "") return false;
 
     yield* stage.warn(`Skipped ${paths.join(" and ")}: uncommitted changes`);
     skipped = true;
@@ -475,7 +472,7 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
 
     const { name, email } = committer(office);
 
-    yield* plain(() => git(["-c", `user.name=${name}`, "-c", `user.email=${email}`, "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", subject, "-m", body, "--", ...changed], office.dir));
+    yield* git(["-c", `user.name=${name}`, "-c", `user.email=${email}`, "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", subject, "-m", body, "--", ...changed], office.dir);
     yield* stage.note(subject);
   } else {
     for (const move of report) yield* stage.note(`${move.file}: ${move.tool} ${move.from} → ${move.to}`);

@@ -1,5 +1,4 @@
 import { Effect } from "effect";
-import { plain } from "../../lib/plain.ts";
 import { OfficeError } from "../../office.ts";
 import { readRecord, sourceDifferences, sourceFile } from "./copies.ts";
 import { describeRecord, embeddedPackage, fileHashes, localEdits, readOnlyNote } from "./records.ts";
@@ -13,7 +12,7 @@ export const sourceDrift = Effect.fn("drift.sourceDrift")(function* ({ dir, entr
   if (kind !== "local") {
     ok = yield* pulledCopy(dir, kind, entry.name, copyNotes);
 
-    const record = yield* plain(() => readRecord(dir));
+    const record = yield* readRecord(dir);
 
     if (kind === "remote" && entry.source !== undefined && record !== undefined && !("repo" in record && !sourceDifferences(record, entry.source).length)) {
       copyNotes.push(`office.yaml asks for ${entry.source.ref}; office sync updates it`);
@@ -29,7 +28,7 @@ export const sourceDrift = Effect.fn("drift.sourceDrift")(function* ({ dir, entr
  * this executable's copy. Each note is added to `notes`; succeeds with whether the copy is as it should be.
  */
 const pulledCopy = Effect.fnUntraced(function* (dir: string, kind: "built-in" | "remote", name: string, notes: string[]) {
-  const record = yield* plain(() => readRecord(dir));
+  const record = yield* readRecord(dir);
 
   if (record === undefined) {
     notes.push(`no readable ${sourceFile} (office sync replaces the copy)`);

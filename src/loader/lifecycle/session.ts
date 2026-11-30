@@ -11,7 +11,6 @@ import { readAppliedSnapshot } from "../../../sdk/applied-settings.ts";
 import { installedPackages, problemLine } from "../definitions/inventory.ts";
 import { officeInfo } from "../../lifecycle-inputs.ts";
 import { type Office, OfficeError } from "../../office.ts";
-import { plain } from "../../lib/plain.ts";
 import { selectionFile } from "../installed/paths.ts";
 import { importEdges, readPackageJson } from "../sources/manifest.ts";
 import { type PackageProblem, type ResolvedPackage, resolvePackages } from "../sources/selection.ts";
@@ -35,7 +34,7 @@ const withImporters = Effect.fnUntraced(function* (blocked: readonly PackageProb
   const edges = new Map<string, string[]>();
 
   for (const pkg of packages) {
-    const json = (yield* fs.exists(pkg.dir)) ? yield* plain(() => readPackageJson(pkg.dir, pkg.entry.name, pkg.kind)) : undefined;
+    const json = (yield* fs.exists(pkg.dir)) ? yield* readPackageJson(pkg.dir, pkg.entry.name, pkg.kind) : undefined;
 
     if (json !== undefined && Result.isSuccess(json)) edges.set(pkg.entry.name, importEdges(json.success, selected));
     else left.add(pkg.entry.name);
@@ -73,7 +72,7 @@ export const packageSessionText = Effect.fn("session.packageSessionText")(functi
 
   if (installed.blocked?.length) {
     const blocked = installed.blocked;
-    const left = yield* withImporters(blocked, (yield* plain(() => resolvePackages(view))).packages);
+    const left = yield* withImporters(blocked, (yield* resolvePackages(view)).packages);
     const named = new Set(blocked.flatMap(problem => problem.packages));
 
     for (const problem of blocked) yield* Console.error(`office: no session text from ${problemLine(problem)}`);

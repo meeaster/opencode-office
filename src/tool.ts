@@ -2,7 +2,6 @@
 // compose file), its version, and the command that runs it. In the compiled
 // executable the files are embedded assets under import.meta.dir (/$bunfs/root); run from a
 // checkout, they are the repository's.
-import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -40,7 +39,7 @@ export const assets = ["template", "LICENSE", "compose.yaml", "sdk"];
 /**
  * The built-in packages whose `plugin/` an office gets as one bundled `index.js`, because the
  * plugin imports the tool's own code: the office.yaml schema and its libraries, or the applied
- * settings reader, `@office/sdk/applied-settings` (or its `-legacy` predecessor).
+ * settings reader, `@office/sdk/applied-settings`.
  */
 export const bundledPlugins = ["artifact-share", "aws-emulator", "browser", "design", "knowledge", "office"];
 
@@ -80,11 +79,11 @@ export const bundlePlugin = Effect.fn("tool.bundlePlugin")(function* (name: stri
 });
 
 /** The names of the built-in packages: every folder of the tool's `packages/`. */
-export function builtinPackages(): string[] {
-  return readdirSync(toolPath("packages"), { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name);
-}
+export const builtinPackages = Effect.fn("tool.builtinPackages")(function* () {
+  const entries = yield* (yield* FileSystem.FileSystem).readDirectoryEntries(toolPath("packages"));
+
+  return entries.filter((entry) => entry.type === "Directory").map((entry) => entry.name);
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** A built-in package's tests, which stay in the tool: `pnpm test` runs them, and an office never does. */
 export const packageTests = "test/";

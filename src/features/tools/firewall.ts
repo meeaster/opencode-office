@@ -4,7 +4,6 @@ import { Effect, FileSystem, Result } from "effect";
 
 import { type Change, isFailure } from "../../lib/change.ts";
 import { sha256 } from "../../lib/hash.ts";
-import { plain } from "../../lib/plain.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import type { Lock } from "../../lock-schema.ts";
 import { defaultPins } from "../../versions.ts";

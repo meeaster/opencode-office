@@ -19,8 +19,7 @@ import { type Office, OfficeError } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { argument, quoted, requireLocalUnit, systemctl, unitDirVariable } from "./systemd.ts";
 import { officeCommand } from "../../tool.ts";
-import { ports } from "../../lib/ports.ts";
-import { plain } from "../../lib/plain.ts";
+import { executorPort } from "../../lib/ports.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";
 import { projectionPath } from "../tools/applied.ts";
@@ -107,7 +106,7 @@ const hostTimerEnvironment = Effect.fnUntraced(function* (office: Office) {
   const dirs = [projectionPath(office), shims, opencode, ...packageDirs, dirname(officeCommand()), local, bun, ...systemBinDirs];
 
   if (office.socketFirewall) dirs.unshift(hostWrappers(folders));
-  const port = yield* plain(() => ports());
+  const port = yield* executorPort;
 
   const environment = [
     `PATH=${[...new Set(dirs)].join(":")}`,
@@ -117,7 +116,7 @@ const hostTimerEnvironment = Effect.fnUntraced(function* (office: Office) {
     `OFFICE_MACHINE_RECORD=${resolve(folders.machineRecord)}`,
     `OFFICE_MISE_CONFIG_DIR=${resolve((yield* variable("OFFICE_MISE_CONFIG_DIR")) || folders.mise.CONFIG)}`,
     `${unitDirVariable}=${resolve(folders.systemdUser)}`,
-    `EXECUTOR_PORT=${port.executor}`,
+    `EXECUTOR_PORT=${port}`,
   ];
 
   const appOverrides = new Set(["OFFICE_APP_CONFIG_DIR", "OFFICE_APP_PANELS_DIR"]);

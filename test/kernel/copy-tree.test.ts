@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { excludeCopy, planCopy } from "../../sdk/copy-tree.ts";
+import { planCopy } from "../../sdk/copy-tree.ts";
 
 let office: string;
 
@@ -69,20 +69,4 @@ test("applying a plan refuses redirected parents, including for stale file remov
   symlinkSync(outside, assets);
   expect(() => remove.write(office)).toThrow("expected a real folder");
   expect(readFileSync(join(outside, "stale"), "utf8")).toBe("old");
-});
-
-test("a refused directory exclusion keeps the previous link", () => {
-  const path = ".agents/skills/demo";
-  const target = join(office, path);
-
-  write(join(office, "skills/demo/SKILL.md"), "original");
-  mkdirSync(dirname(target), { recursive: true });
-  symlinkSync("../../skills/demo", target);
-
-  expect(() => excludeCopy(office, path, at => {
-    if (at.endsWith("/")) throw new Error("Git refused the directory");
-
-    return [];
-  })).toThrow("Git refused the directory");
-  expect(readFileSync(join(target, "SKILL.md"), "utf8")).toBe("original");
 });

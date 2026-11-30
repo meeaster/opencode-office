@@ -10,7 +10,6 @@ import { hostWrappers, wrappedCommands } from "../../features/tools/sfw.ts";
 import { machineFile } from "../../features/mise-integration/delivery.ts";
 import { toolPins } from "../../features/mise-integration/mise-toml.ts";
 import { type Office, OfficeError } from "../../office.ts";
-import { plain } from "../../lib/plain.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 import type { Report } from "./context.ts";
 

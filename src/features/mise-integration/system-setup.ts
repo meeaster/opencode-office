@@ -36,7 +36,6 @@ import { systemApplies } from "./system.ts";
 import { destinationProblems } from "./projection.ts";
 import { machineFiles } from "./delivery.ts";
 import type { GatheredPackage } from "../../gather.ts";
-import { plain } from "../../lib/plain.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 import { type Ask, inherit, progress, say, warn } from "../../report/index.ts";
 
