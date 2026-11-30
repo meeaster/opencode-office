@@ -62,7 +62,7 @@ function office(): Office {
 }
 
 /** Setup's dependencies step, finding `candidate()` as the newest mise unless `options` says otherwise. */
-function onboarding(office: Office, installDeps: boolean, confirm: ((text: string) => Promise<string>) | undefined, options: Parameters<typeof onboardHostTools>[3] = {}) {
+function onboarding(office: Office, installDeps: boolean, confirm: ((text: string) => Effect.Effect<string>) | undefined, options: Parameters<typeof onboardHostTools>[3] = {}) {
   return onboardHostTools(office, installDeps, confirm, { lookupMise: () => Effect.sync(() => candidate()), ...options }).pipe(Effect.provide(httpClient));
 }
 
@@ -183,7 +183,7 @@ test("an authorized setup installs the office package's starting versions with m
   expect(readlinkSync(await run(ghLink))).toBe(join(installs(), "gh/2.104.0/gh"));
 
   writeFileSync(join(dir, "requests"), "");
-  await run(onboarding(office(), false, async () => { throw new Error("unexpected prompt"); }));
+  await run(onboarding(office(), false, () => Effect.die(new Error("unexpected prompt"))));
 
   expect(requests().some((request) => request.args[0] === "install")).toBe(false);
 });
@@ -205,11 +205,11 @@ test("declining keeps compatible tools on PATH, with one prompt and no install",
 
   const prompts: string[] = [];
 
-  await run(onboarding(office(), false, async (text) => {
+  await run(onboarding(office(), false, (text) => Effect.sync(() => {
     prompts.push(text);
 
     return "no";
-  }));
+  })));
 
   expect(prompts).toEqual(["Install the office's tools? [yes/no]"]);
   expect(requests().some((request) => request.args[0] === "install")).toBe(false);
@@ -347,7 +347,7 @@ test("setup leaves to the shared tools a tool they apply, and the CLI runs their
   writeFileSync(join(root, "office.yaml"), `name: t\nstate: ${state}\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\n`);
   const host = loadOffice(root);
 
-  await run(onboarding(host, false, async () => { throw new Error("unexpected prompt"); }));
+  await run(onboarding(host, false, () => Effect.die(new Error("unexpected prompt"))));
 
   expect(requests().some((request) => request.args[0] === "install")).toBe(false);
   expect((await run(requireOfficeTool(host, "sops")))).toBe(bin.sops.path);

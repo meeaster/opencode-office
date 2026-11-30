@@ -12,6 +12,7 @@ import { cloneShallow, git } from "../../src/git.ts";
 import { loadOffice } from "../../src/office.ts";
 import { readReceipts, sha256 } from "../../packages/seeds/store.ts";
 import { failureOf, run } from "../support/effect.ts";
+import { Effect } from "effect";
 import { PlainReporter } from "../../src/report/plain.ts";
 import { silentStage } from "../../src/report/reporter.ts";
 import { pluginDefinition, seedingDefinition, writePackage } from "../support/test-package.ts";
@@ -74,9 +75,11 @@ test("sync reports each clone as a part while it runs, keeps git's error for one
 
   const lines: string[] = [];
   // A part that takes 500 ms or more ends with its elapsed time, like " (1s)"; drop it so a slow clone still matches.
-  const capture = (line: string) => lines.push(line.replace(/ \((\d+m )?\d+s\)$/, ""));
+  const capture = (line: string) => Effect.sync(() => {
+    lines.push(line.replace(/ \((\d+m )?\d+s\)$/, ""));
+  });
   const reporter = new PlainReporter("office sync", false, capture, capture);
-  const stage = reporter.stage("Repositories and packages", { key: "repos" });
+  const stage = await run(reporter.stage("Repositories and packages", { key: "repos" }));
   const results = await run(syncChanges(loadOffice(office), { scope: "references", stage }));
   const changes = results.map(changeText);
 
@@ -106,7 +109,7 @@ test("sync reports each clone as a part while it runs, keeps git's error for one
   for (const name of existing.slice(5)) cpSync(join(office, "references/a"), join(office, "references", name), { recursive: true });
   writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences:\n${existing.map((name) => `  - { name: ${name}, url: ${upstream} }\n`).join("")}`);
 
-  expect(await sync(loadOffice(office), { scope: "references", stage: reporter.stage("Repositories and packages", { key: "repos" }) })).toEqual([]);
+  expect(await sync(loadOffice(office), { scope: "references", stage: await run(reporter.stage("Repositories and packages", { key: "repos" })) })).toEqual([]);
   expect(lines.slice(1, 9)).toEqual(existing.slice(0, 8).map(name => `repos: updating references/${name}`));
   const firstCurrent = lines.findIndex(line => line.endsWith(": current"));
 
@@ -129,7 +132,10 @@ test("a full sync reports its change lines as notes and FAILED lines as errors w
   git(["init", "--quiet", office]);
 
   const seen: { kind: string; text: string }[] = [];
-  const stage = { ...silentStage, note: (text: string) => seen.push({ kind: "note", text }), error: (text: string) => seen.push({ kind: "error", text }) };
+  const seeing = (kind: string) => (text: string) => Effect.sync(() => {
+    seen.push({ kind, text });
+  });
+  const stage = { ...silentStage, note: seeing("note"), error: seeing("error") };
   const changes = await sync(loadOffice(office), { stage });
 
   expect(changes.length).toBeGreaterThan(0);

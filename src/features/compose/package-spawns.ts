@@ -9,7 +9,6 @@
 // volumes do: nothing in office removes a package's data.
 import { Effect } from "effect";
 
-import { plain } from "../../lib/plain.ts";
 import { say, warn } from "../../report/index.ts";
 import { runCommand } from "../tools/process.ts";
 
@@ -75,7 +74,7 @@ const remove = Effect.fnUntraced(function* (kind: SpawnedKind, args: string[], n
   for (const name of names) {
     const result = yield* docker([...args, name]);
 
-    if (result.ok) yield* plain(() => say(`removed the ${kind} ${name}`, "office: "));
+    if (result.ok) yield* say(`removed the ${kind} ${name}`, "office: ");
     else failures.push(`couldn't remove the ${kind} ${name}: ${result.output}`);
   }
 
@@ -93,17 +92,17 @@ export const sweepSpawned = Effect.fn("packageSpawns.sweepSpawned")(function* (l
   const { found, errors } = yield* listSpawned(labels);
   const sweep = planSweep(labels, found);
 
-  const report = (failures: string[]) => plain(() => {
+  const report = (failures: string[]) => {
     const text = `${why}: ${failures.join("; ")}`;
 
-    if (failures.length > 0) warn(text, `office: ${text}`);
-  });
+    return failures.length > 0 ? warn(text, `office: ${text}`) : Effect.void;
+  };
 
   yield* report([...errors, ...yield* remove("container", ["rm", "--force"], sweep.containers)]);
 
   return Effect.gen(function* () {
     yield* report(yield* remove("network", ["network", "rm"], sweep.networks));
 
-    if (sweep.kept.length > 0) yield* plain(() => say(`kept the volumes ${sweep.kept.join(", ")}, as package volumes are`, "office: "));
+    if (sweep.kept.length > 0) yield* say(`kept the volumes ${sweep.kept.join(", ")}, as package volumes are`, "office: ");
   });
 });

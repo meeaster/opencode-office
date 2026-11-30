@@ -34,25 +34,19 @@ class UpdateProgress {
 
   constructor(private readonly stage: Stage) {}
 
-  push(...lines: Change[]): void {
-    for (const line of lines) {
-      if (isFailure(line)) {
-        this.failed++;
-        this.stage.error(line.failure);
-      } else this.stage.note(line);
-    }
+  push(...lines: Change[]): Effect.Effect<void> {
+    return Effect.forEach(lines, line => {
+      if (!isFailure(line)) return this.stage.note(line);
+      this.failed++;
+
+      return this.stage.error(line.failure);
+    }, { discard: true });
   }
 
   finish(): Effect.Effect<void, OfficeError> {
-    if (this.failed > 0) {
-      this.stage.fail(`${this.updated} updated, ${this.failed} failed`);
+    if (this.failed > 0) return Effect.andThen(this.stage.fail(`${this.updated} updated, ${this.failed} failed`), Effect.fail(new OfficeError({ message: "Fix the failures above and run the update again" })));
 
-      return Effect.fail(new OfficeError({ message: "Fix the failures above and run the update again" }));
-    }
-
-    this.stage.done(this.updated === 0 ? "nothing to update" : `${this.updated} updated`);
-
-    return Effect.void;
+    return this.stage.done(this.updated === 0 ? "nothing to update" : `${this.updated} updated`);
   }
 }
 
@@ -82,7 +76,7 @@ export const updatePackages = Effect.fn("pins.updatePackages")(function* (loaded
       const dir = remote.get(entry.name);
 
       if (dir === undefined || fullCommit.test(source.ref)) {
-        lines.push(`package ${entry.name}: pinned at ${short(source.ref)} with no track, so left there`);
+        yield* lines.push(`package ${entry.name}: pinned at ${short(source.ref)} with no track, so left there`);
 
         continue;
       }
@@ -92,18 +86,18 @@ export const updatePackages = Effect.fn("pins.updatePackages")(function* (loaded
       const held = lock.get(entry.name);
       const current = held && !sourceDifferences(held, source).length ? held.commit : undefined;
 
-      stage.detail(`checking ${entry.name} (${source.ref})`);
+      yield* stage.detail(`checking ${entry.name} (${source.ref})`);
 
       const found = yield* resolve(source.repo, source.ref, resolveRef);
 
       if (!found.ok) {
-        lines.push(failure(`FAILED package ${entry.name}: ${found.reason}; lock left at ${current === undefined ? "(none)" : short(current)}`));
+        yield* lines.push(failure(`FAILED package ${entry.name}: ${found.reason}; lock left at ${current === undefined ? "(none)" : short(current)}`));
 
         continue;
       }
 
       if (current === found.commit) {
-        lines.push(`package ${entry.name}: ${source.ref} still at ${short(found.commit)} (${found.via})`);
+        yield* lines.push(`package ${entry.name}: ${source.ref} still at ${short(found.commit)} (${found.via})`);
 
         continue;
       }
@@ -113,18 +107,18 @@ export const updatePackages = Effect.fn("pins.updatePackages")(function* (loaded
       continue;
     }
 
-    stage.detail(`checking ${entry.name} (${source.track})`);
+    yield* stage.detail(`checking ${entry.name} (${source.track})`);
 
     const found = yield* resolve(source.repo, source.track);
 
     if (!found.ok) {
-      lines.push(failure(`FAILED package ${entry.name}: ${found.reason}; pin left at ${short(source.ref)}`));
+      yield* lines.push(failure(`FAILED package ${entry.name}: ${found.reason}; pin left at ${short(source.ref)}`));
 
       continue;
     }
 
     if (source.ref === found.commit) {
-      lines.push(`package ${entry.name}: already at ${short(found.commit)} (${found.via})`);
+      yield* lines.push(`package ${entry.name}: already at ${short(found.commit)} (${found.via})`);
 
       continue;
     }
@@ -144,7 +138,7 @@ export const updatePackages = Effect.fn("pins.updatePackages")(function* (loaded
       return entry.source && ref ? { ...entry, source: { ...entry.source, ref } } : entry;
     });
 
-    stage.detail("applying packages");
+    yield* stage.detail("applying packages");
 
     const current = batch;
 
@@ -159,18 +153,18 @@ export const updatePackages = Effect.fn("pins.updatePackages")(function* (loaded
 
     if (result.published) {
       lines.updated = batch.length;
-      lines.push(...batch.map(moved), ...result.lines);
+      yield* lines.push(...batch.map(moved), ...result.lines);
       break;
     } else {
       const reason = result.lines.filter(isFailure).map(change => change.failure).join("; ");
       const implicated = batch.filter(pin => result.rejected?.includes(pin.name));
       const refused = implicated.length ? implicated : batch;
-      lines.push(...refused.map(pin => failure(`FAILED package ${pin.name}: found ${short(pin.commit)} (${pin.via}), but ${reason}; ${pin.kind === "locked" ? "lock" : "pin"} left at ${short(pin.previous)}`)));
+      yield* lines.push(...refused.map(pin => failure(`FAILED package ${pin.name}: found ${short(pin.commit)} (${pin.via}), but ${reason}; ${pin.kind === "locked" ? "lock" : "pin"} left at ${short(pin.previous)}`)));
       batch = batch.filter(pin => !refused.includes(pin));
     }
   }
 
-  if (tracked.length === 0) lines.push("office.yaml lists no packages from other repositories to update");
+  if (tracked.length === 0) yield* lines.push("office.yaml lists no packages from other repositories to update");
   yield* lines.finish();
 });
 
@@ -178,8 +172,8 @@ const updateCommand = Command.make("update", {}, () => Effect.gen(function* () {
   const office = yield* commandOffice;
 
   yield* withReporter("packages update", office, reporter => Effect.gen(function* () {
-    yield* updatePackages(office, reporter.stage("Remote packages", { key: "packages" }));
-    reporter.finish([]);
+    yield* updatePackages(office, yield* reporter.stage("Remote packages", { key: "packages" }));
+    yield* reporter.finish([]);
   }), { verbose: yield* VerboseFlag });
 })).pipe(
   Command.withDescription("move each package from another repository with a track to the newest commit of its branch, or of its highest stable SemVer tag matching a pattern such as v2.*, and record the commit as its ref; move the office.lock commit of each untracked tag or branch ref to where it points now, then apply them as sync does. It syncs nothing else, and office sync applies pins without moving them"),

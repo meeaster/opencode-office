@@ -29,7 +29,7 @@ export const rootSession = Effect.fn("check.rootSession")(function* (office: Off
   const headers = { ...auth, "x-opencode-directory": base };
   let root: RootAnswer | undefined;
 
-  stage?.detail("root: agents, skills, plugins and MCP");
+  yield* stage?.detail("root: agents, skills, plugins and MCP") ?? Effect.void;
 
   yield* Effect.gen(function* () {
     const agents = yield* settle(getJson(`${opencode}/api/agent`, Agents, headers), (answer) => answer.data.length > 0);

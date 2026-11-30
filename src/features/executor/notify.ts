@@ -4,7 +4,6 @@
 import { Effect } from "effect";
 
 import { client, connection } from "./executor.ts";
-import { plain } from "../../lib/plain.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { say } from "../../report/index.ts";
 
@@ -27,8 +26,8 @@ export const notify = Effect.fn("executor.notify")(function* (office: Office, { 
   yield* send(office, slug, { title, body }).pipe(
     Effect.catchDefect(defect => Effect.fail(new OfficeError({ message: defect instanceof Error ? defect.message : String(defect) }))),
     Effect.matchEffect({
-      onSuccess: () => plain(() => say(`notified the ${slug} app: ${title}`)),
-      onFailure: error => plain(() => say(`couldn't notify (${error.message}): ${title}\n${body}`)),
+      onSuccess: () => say(`notified the ${slug} app: ${title}`),
+      onFailure: error => say(`couldn't notify (${error.message}): ${title}\n${body}`),
     }),
   );
 });

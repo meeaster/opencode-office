@@ -5,19 +5,19 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { Config, Effect, FileSystem, Schema, Stream } from "effect";
-import { ChildProcess, type ChildProcessSpawner } from "effect/process";
+import { ChildProcess } from "effect/process";
 import { parse } from "yaml";
 
 import { redactUrl } from "../sdk/redact-url.ts";
 import { ghLink, officeTool } from "./features/tools/host-tools.ts";
 import { type InstalledTool } from "./features/tools/mise-bootstrap.ts";
 import { clones } from "./layout.ts";
-import { plain, plainPromise } from "./lib/plain.ts";
+import { plain } from "./lib/plain.ts";
 import type { DeclaredAccess } from "./loader/access.ts";
 import { type Office, OfficeError, type Repository, updateConfig } from "./office.ts";
 import { decode, openDecodeOptions } from "./parse.ts";
 import { looseStruct } from "./schema.ts";
-import { CommandFailed, inherit, progress, say } from "./report/index.ts";
+import { type Ask, CommandFailed, inherit, progress, say } from "./report/index.ts";
 
 /** A declared clone source: a reference, plugin, package or a repository a package declares, such as a working repository. */
 export type Source = { what: string; url: string; pushes: boolean };
@@ -249,23 +249,20 @@ const interactiveLogin = Effect.fnUntraced(function* (gh: InstalledTool, host: s
   })).pipe(Effect.catchTag("PlatformError", () => Effect.succeed(1)));
 });
 
-/** A question to the user on a terminal, as setup puts it; undefined without one. */
-type Ask = ((text: string) => Promise<string>) | undefined;
-
 /**
  * The GitHub step of `office setup`. office.yaml's `git.credentials: gh` declares that the office
  * uses the host's gh login and authorizes what that needs; without it, the step only asks to add
  * it, interactively, when a source doesn't read without a login. Resumable: it inspects gh, the
  * login and git's helper each run, and returns the office re-read.
  */
-export const githubStep = Effect.fn("github.githubStep")(function* (office: Office, plan: GithubPlan, ask: Ask) {
+export const githubStep = Effect.fn("github.githubStep")(function* (office: Office, plan: GithubPlan, ask: Ask | undefined) {
   let current = office;
 
   if (office.git?.credentials !== "gh") {
     const readers = plan.pushes.filter((source) => !plan.private.includes(source));
 
     if (plan.private.length === 0) {
-      if (readers.length > 0) yield* plain(() => say(`${readers.map((source) => source.what).join(", ")} reads without a login, but agents can't push to it without one; to use your gh login, add \`credentials: gh\` under \`git:\` in office.yaml and rerun office setup`, "GitHub: "));
+      if (readers.length > 0) yield* say(`${readers.map((source) => source.what).join(", ")} reads without a login, but agents can't push to it without one; to use your gh login, add \`credentials: gh\` under \`git:\` in office.yaml and rerun office setup`, "GitHub: ");
 
       return office;
     }
@@ -275,13 +272,13 @@ export const githubStep = Effect.fn("github.githubStep")(function* (office: Offi
 
     if (ask === undefined) return yield* new OfficeError({ message: guidance });
 
-    yield* plain(() => say(`GitHub (${plan.hosts.join(", ")}): ${reasons}`));
-    yield* plain(() => say(`Setting up GitHub uses one gh login made on this host: gh as git's HTTPS credential helper (gh auth setup-git, which writes your global git config).`));
+    yield* say(`GitHub (${plan.hosts.join(", ")}): ${reasons}`);
+    yield* say(`Setting up GitHub uses one gh login made on this host: gh as git's HTTPS credential helper (gh auth setup-git, which writes your global git config).`);
 
-    if ((yield* plainPromise(() => ask("Set up GitHub and record git.credentials: gh in office.yaml? [yes/no]"))) !== "yes") return yield* new OfficeError({ message: guidance });
+    if ((yield* ask("Set up GitHub and record git.credentials: gh in office.yaml? [yes/no]")) !== "yes") return yield* new OfficeError({ message: guidance });
 
     current = yield* plain(() => updateConfig(office, [[["git", "credentials"], "gh"]]));
-    yield* plain(() => say("recorded git.credentials: gh in office.yaml (review and commit it)", "GitHub: "));
+    yield* say("recorded git.credentials: gh in office.yaml (review and commit it)", "GitHub: ");
   }
 
   const recorded = current;
@@ -294,7 +291,7 @@ export const githubStep = Effect.fn("github.githubStep")(function* (office: Offi
     const problem = login?.state !== "success" ? loginProblem(login) : undefined;
 
     if (problem === undefined) {
-      yield* plain(() => say(`logged in to ${host} as ${login?.account ?? "?"}`, "GitHub: "));
+      yield* say(`logged in to ${host} as ${login?.account ?? "?"}`, "GitHub: ");
       continue;
     }
 
@@ -305,8 +302,7 @@ export const githubStep = Effect.fn("github.githubStep")(function* (office: Offi
 
     const what = `${host}: ${problem}; logging in with ${command}`;
     // The live display pauses while gh has the terminal.
-    const runLogin = Effect.runPromiseWith(yield* Effect.context<FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner>());
-    const status = yield* plainPromise(() => inherit(what, () => runLogin(interactiveLogin(gh, host))));
+    const status = yield* inherit(what, interactiveLogin(gh, host));
     const after = yield* ghLogin(gh, host);
 
     if (status !== 0 || after?.state !== "success") return yield* new OfficeError({ message: `gh auth login didn't complete for ${host}; rerun office setup` });
@@ -315,8 +311,8 @@ export const githubStep = Effect.fn("github.githubStep")(function* (office: Offi
   for (const host of plan.hosts) {
     if (yield* isGhHelper(yield* gitHelper(host))) continue;
 
-    yield* plain(() => say(`making git on this host use gh for https://${host} (gh auth setup-git, which writes your global git config)`, "GitHub: "));
-    yield* plain(() => progress(`gh auth setup-git --hostname ${host}`));
+    yield* say(`making git on this host use gh for https://${host} (gh auth setup-git, which writes your global git config)`, "GitHub: ");
+    yield* progress(`gh auth setup-git --hostname ${host}`);
 
     const args = ["auth", "setup-git", "--hostname", host];
     const result = yield* run(gh.path, args, { env: yield* ghEnvironment(gh) });
@@ -327,10 +323,10 @@ export const githubStep = Effect.fn("github.githubStep")(function* (office: Offi
 
     if (!(yield* isGhHelper(helper))) return yield* new OfficeError({ message: `gh auth setup-git ran, but git's helper for https://${host} is ${helper ?? "unset"}; fix your git config and rerun office setup` });
 
-    yield* plain(() => say(`git uses ${helper} for https://${host}`, "GitHub: "));
+    yield* say(`git uses ${helper} for https://${host}`, "GitHub: ");
   }
 
-  yield* plain(() => say("ready", "GitHub: "));
+  yield* say("ready", "GitHub: ");
 
   return current;
 });

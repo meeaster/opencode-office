@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-type Progress = { line?: (text: string) => void; verbose?: boolean };
+type Progress = { line?: (text: string) => Effect.Effect<void>; verbose?: boolean };
 
 /** Native operations bound to one checkout, run while the caller holds its lease. */
 export type ReferenceGit<E, R> = {

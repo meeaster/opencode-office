@@ -85,7 +85,7 @@ export const preparePackageServices = Effect.fn("packageServices.preparePackageS
       if (include === undefined && Object.keys(item.manifest.secrets).length === 0) continue;
       const path = envFile(name);
 
-      for (const key of yield* ensureSecrets(path, item.manifest.secrets)) yield* plain(() => say(`generated ${key} for package ${name} in ${path}`, "office: "));
+      for (const key of yield* ensureSecrets(path, item.manifest.secrets)) yield* say(`generated ${key} for package ${name} in ${path}`, "office: ");
 
       if (include) yield* include;
     }

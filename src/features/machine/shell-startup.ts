@@ -1,7 +1,6 @@
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { Config, Effect, FileSystem, type PlatformError } from "effect";
 
-import { plainPromise } from "../../lib/plain.ts";
 import { OfficeError } from "../../office.ts";
 import { machineFolders } from "./paths.ts";
 import { sourceLine } from "./host-env.ts";
@@ -55,7 +54,7 @@ const inspect = (lines: string[], shell: Shell, home: string, envFile: string, s
 });
 
 /** Returns whether setup still needs to show manual instructions. */
-export const configureStartup = Effect.fn("machine.configureStartup")(function* (shell: Shell, mise: string, ask?: (question: string) => Promise<string>) {
+export const configureStartup = Effect.fn("machine.configureStartup")(function* (shell: Shell, mise: string, ask?: (question: string) => Effect.Effect<string>) {
   const fs = yield* FileSystem.FileSystem;
   const { home, envFile } = yield* machineFolders;
   const zdotdir = yield* Config.String("ZDOTDIR").pipe(Config.withDefault(""), Effect.orDie);
@@ -97,7 +96,7 @@ export const configureStartup = Effect.fn("machine.configureStartup")(function* 
     change = activation ? "add the office environment after mise activation" : "add mise activation and then the office environment";
   }
 
-  if (!ask || (yield* plainPromise(() => ask(`Detected ${shell}. Update ${file} to ${change}? [yes/no]`))) !== "yes") return true;
+  if (!ask || (yield* ask(`Detected ${shell}. Update ${file} to ${change}? [yes/no]`)) !== "yes") return true;
 
   if ((yield* read) !== before) return yield* new OfficeError(`${file} changed during setup; rerun setup to use the new contents`);
   yield* fs.makeDirectory(dirname(file), { recursive: true });

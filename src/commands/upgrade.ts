@@ -125,7 +125,7 @@ const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, s
 
   if (executable === undefined) return { moves, failures: ["no usable mise in office's host-tools or on PATH; run office setup --install-deps"] };
 
-  stage.detail(`${relative(office.dir, path)}: checking ${pins.length} tool pins`);
+  yield* stage.detail(`${relative(office.dir, path)}: checking ${pins.length} tool pins`);
   const age = ageFor(office);
   const batch = yield* mise(executable, ["outdated", "--bump", "--json", "--", ...pins.map(pin => `${pin.tool}@${pin.version}`)], dir, { MISE_MINIMUM_RELEASE_AGE: age });
 
@@ -178,7 +178,7 @@ const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, s
       if (!exact.ok || exact.out !== pin.version) continue;
     }
 
-    stage.detail(`Installing ${pin.tool} ${latest}`);
+    yield* stage.detail(`Installing ${pin.tool} ${latest}`);
     const { command, prefix, env } = yield* miseInstallCommand(office, executable);
     const installed = yield* mise(command, [...prefix, "install", `${pin.tool}@${latest}`], dir, env);
 
@@ -287,7 +287,7 @@ const upgradeVersions = Effect.fnUntraced(function* (office: Office, stage: Stag
   const none: VersionBump = { moves: [], failures: [], changed: [] };
 
   if (!office.tools.pinsVersions) {
-    stage.note("office.yaml pins no runtime versions; using the defaults");
+    yield* stage.note("office.yaml pins no runtime versions; using the defaults");
 
     return none;
   }
@@ -305,7 +305,7 @@ const upgradeVersions = Effect.fnUntraced(function* (office: Office, stage: Stag
   const now = new Date();
   const errors = new Map<PinnedTool, string>();
 
-  stage.detail("Checking runtime releases in office.yaml");
+  yield* stage.detail("Checking runtime releases in office.yaml");
   yield* Effect.forEach(pinnedTools, (tool) => Effect.gen(function* () {
     const { chosen } = yield* newestRelease(tool, ageFor(office, tool), now, cache).pipe(Effect.mapError(failureText));
 
@@ -400,7 +400,7 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
   const skipDirty = Effect.fnUntraced(function* (paths: string[]) {
     if (!commit || (yield* plain(() => git(["status", "--porcelain", "--", ...paths], office.dir))) === "") return false;
 
-    stage.warn(`Skipped ${paths.join(" and ")}: uncommitted changes`);
+    yield* stage.warn(`Skipped ${paths.join(" and ")}: uncommitted changes`);
     skipped = true;
 
     return true;
@@ -458,8 +458,8 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
 
     // mise's warnings, such as a release its age left out or a backend without dates, reach the job's output.
     for (const note of desired.notes) {
-      if (/^mise\s+WARN\b/.test(note)) stage.warn(note);
-      else stage.note(note);
+      if (/^mise\s+WARN\b/.test(note)) yield* stage.warn(note);
+      else yield* stage.note(note);
     }
 
     failures.push(...desired.failures);
@@ -476,26 +476,26 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
     const { name, email } = committer(office);
 
     yield* plain(() => git(["-c", `user.name=${name}`, "-c", `user.email=${email}`, "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", subject, "-m", body, "--", ...changed], office.dir));
-    stage.note(subject);
+    yield* stage.note(subject);
   } else {
-    for (const move of report) stage.note(`${move.file}: ${move.tool} ${move.from} → ${move.to}`);
+    for (const move of report) yield* stage.note(`${move.file}: ${move.tool} ${move.from} → ${move.to}`);
   }
 
-  for (const failure of failures) stage.error(failure);
+  for (const failure of failures) yield* stage.error(failure);
 
   if (report.length === 0 && failures.length === 0) {
-    stage.done(skipped ? "No pins updated; some files were skipped" : "No updates needed");
+    yield* stage.done(skipped ? "No pins updated; some files were skipped" : "No updates needed");
 
     return;
   }
 
   if (failures.length > 0) {
-    stage.fail(`${failures.length} ${failures.length === 1 ? "upgrade failed" : "upgrades failed"}`);
+    yield* stage.fail(`${failures.length} ${failures.length === 1 ? "upgrade failed" : "upgrades failed"}`);
 
     return yield* new OfficeError({ message: "Some tool pins could not be upgraded" });
   }
 
-  stage.done(`${report.length} ${report.length === 1 ? "pin" : "pins"} updated${commit ? " and committed" : "; changes left uncommitted"}`);
+  yield* stage.done(`${report.length} ${report.length === 1 ? "pin" : "pins"} updated${commit ? " and committed" : "; changes left uncommitted"}`);
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 export const upgradeToolsCommand = Command.make(
@@ -508,16 +508,16 @@ export const upgradeToolsCommand = Command.make(
     const office = yield* commandOffice;
 
     yield* withReporter("upgrade-tools", office, reporter => Effect.gen(function* () {
-      yield* upgradeTools(office, reporter.stage("Tool pins", { key: "tools" }), { commit });
+      yield* upgradeTools(office, yield* reporter.stage("Tool pins", { key: "tools" }), { commit });
 
       if (apply) {
-        const stage = reporter.stage("Services", { key: "services" });
+        const stage = yield* reporter.stage("Services", { key: "services" });
         const updated = yield* commandOffice;
 
-        stage.done(yield* up(updated, { upgrade: true }));
+        yield* stage.done(yield* up(updated, { upgrade: true }));
       }
 
-      reporter.finish([]);
+      yield* reporter.finish([]);
     }), { verbose: yield* VerboseFlag }).pipe(Effect.provide(httpClient));
   })),
 ).pipe(

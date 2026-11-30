@@ -155,7 +155,7 @@ describe("in a synced office whose demo system recipe is on", () => {
     write(ready(), "");
 
     const { run, calls } = machine({ check: ok(), plan: ok(plan({ "apt:demo-browser": "noop" })) });
-    const ask = () => Promise.reject(new Error("asked"));
+    const ask = () => Effect.die(new Error("asked"));
 
     expect(await runEffect(systemStep(loaded, installed, { mise: "mise", ask, run }))).toBe("ready");
     expect(calls.some((call) => call.command.includes("--only"))).toBe(false);
@@ -179,7 +179,7 @@ describe("in a synced office whose demo system recipe is on", () => {
     const { loaded, installed } = synced;
     const { run, calls } = machine({ check: pendingCheck, plan: ok(plan({ "apt:demo-browser": "create" })) });
 
-    expect(await runEffect(systemStep(loaded, installed, { mise: "mise", ask: () => Promise.resolve("no"), run }))).toBe("deferred");
+    expect(await runEffect(systemStep(loaded, installed, { mise: "mise", ask: () => Effect.succeed("no"), run }))).toBe("deferred");
     expect(await runEffect(systemStep(loaded, installed, { mise: "mise", ask: undefined, run }))).toBe("deferred");
     expect(calls.some((call) => call.command.includes("--only"))).toBe(false);
     expect(printed).toContain("System setup: not applied without a terminal, as it needs sudo; rerun office setup in a terminal to apply it. Tools that build against these packages can fail to install until then");
@@ -189,11 +189,11 @@ describe("in a synced office whose demo system recipe is on", () => {
     const { loaded, installed } = synced;
     const stuck = machine({ check: ok(), plan: ok(plan({ "apt:demo-browser": "create" })) });
 
-    expect((await failureOf(systemStep(loaded, installed, { mise: "mise", ask: () => Promise.resolve("yes"), run: stuck.run }))).message).toContain("System setup: applied, but these are still pending:");
+    expect((await failureOf(systemStep(loaded, installed, { mise: "mise", ask: () => Effect.succeed("yes"), run: stuck.run }))).message).toContain("System setup: applied, but these are still pending:");
 
     const broken = machine({ check: { status: 1, stdout: "", stderr: "not an apt machine" }, plan: ok(plan({})) });
 
-    expect((await failureOf(systemStep(loaded, installed, { mise: "mise", ask: () => Promise.resolve("yes"), run: broken.run }))).message).toContain("package demo's scripts/prepare.sh --check failed: not an apt machine");
+    expect((await failureOf(systemStep(loaded, installed, { mise: "mise", ask: () => Effect.succeed("yes"), run: broken.run }))).message).toContain("package demo's scripts/prepare.sh --check failed: not an apt machine");
     expect(broken.calls.some((call) => call.command.includes("--only"))).toBe(false);
   });
 
@@ -234,7 +234,7 @@ test("a fresh machine: setup lists what is pending, applies it in the office's s
     return run(command, options);
   };
 
-  expect(await runEffect(systemStep(loaded, installed, { mise: "/opt/mise", ask: (text) => (questions.push(text), Promise.resolve("yes")), run: applying }))).toBe("applied");
+  expect(await runEffect(systemStep(loaded, installed, { mise: "/opt/mise", ask: (text) => (questions.push(text), Effect.succeed("yes")), run: applying }))).toBe("applied");
   expect(printed[0]).toBe(`System setup: the office's packages and machine.toml declare system packages and files this machine lacks:\n  - package demo: add Google's repository\n  - package apt:demo-browser: create (now missing)\n  - package apt:libclang-dev: create (now missing)`);
   expect(questions).toHaveLength(1);
 
@@ -280,20 +280,20 @@ test("a stale managed server is offered a restart: accepted outside it restarts,
   const restarted: number[] = [];
   const ops = (inside: boolean) => ({ stale: () => Effect.succeed({ ...stale, inside }), restart: (server: typeof stale) => Effect.sync(() => (restarted.push(server.pid), 43)) });
 
-  expect(await runEffect(offerRestart(() => Promise.reject(new Error("asked")), { stale: () => Effect.succeed(undefined), restart: () => Effect.die(new Error("restarted")) }))).toBeUndefined();
+  expect(await runEffect(offerRestart(() => Effect.die(new Error("asked")), { stale: () => Effect.succeed(undefined), restart: () => Effect.die(new Error("restarted")) }))).toBeUndefined();
 
   expect(await runEffect(offerRestart(undefined, ops(false)))).toBeUndefined();
-  expect(await runEffect(offerRestart(() => Promise.resolve("no"), ops(false)))).toBeUndefined();
+  expect(await runEffect(offerRestart(() => Effect.succeed("no"), ops(false)))).toBeUndefined();
   expect(restarted).toEqual([]);
   expect(printed.at(-1)).toBe("OpenCode: restart deferred; rerun office setup to restart it; until then it keeps serving as before (office check shows the restart as pending, not as a failure)");
 
-  expect(await runEffect(offerRestart(() => Promise.resolve("yes"), ops(false)))).toBeUndefined();
+  expect(await runEffect(offerRestart(() => Effect.succeed("yes"), ops(false)))).toBeUndefined();
   expect(restarted).toEqual([42]);
   expect(printed.at(-1)).toBe("OpenCode: restarted; PID 43 serves with the current settings");
 
   const questions: string[] = [];
 
-  expect(await runEffect(offerRestart((text) => (questions.push(text), Promise.resolve("yes")), ops(true)))).toBe("queue");
+  expect(await runEffect(offerRestart((text) => (questions.push(text), Effect.succeed("yes")), ops(true)))).toBe("queue");
   expect(restarted).toEqual([42]);
   expect(questions[0]).toContain("This terminal runs inside it, so the restart is queued as setup's last step");
 });

@@ -19,7 +19,7 @@ const Info = Schema.Struct({ version: Schema.String });
 
 /** The runtime checks; succeeds with the root session's skills and plugins when the server listed them. */
 export const runtime = Effect.fn("check.runtime")(function* (office: Office, report: Report, run: Context, stage?: Stage) {
-  stage?.detail("containers and Executor");
+  yield* stage?.detail("containers and Executor") ?? Effect.void;
   const running = yield* servicesRunning(office);
   // Only a shared gh login has hosts to check, the ones packages' declared repositories are on included.
   const declared = office.git?.credentials === "gh" ? yield* accessChecks(office, report) : [];

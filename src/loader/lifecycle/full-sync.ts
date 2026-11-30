@@ -11,12 +11,11 @@ import { resultDescriptor } from "../../command-stdout.ts";
 import { gatherPackages, problemLines } from "../../gather.ts";
 import { officeInfo } from "../../lifecycle-inputs.ts";
 import { type Office, OfficeError } from "../../office.ts";
-import { plain } from "../../lib/plain.ts";
 import { installedSelection, selectionFile } from "../installed/paths.ts";
 import { selectionText } from "../installed/reader.ts";
 import { startReader, workerStatus } from "../worker.ts";
 import type { Called } from "../sources/manifest-schema.ts";
-import type { Stage } from "../../report/index.ts";
+import type { Part, Stage } from "../../report/index.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 
 /** How many items run at once, across packages. */
@@ -148,7 +147,7 @@ function readEvent(text: string): Event | undefined {
 export const fullSyncStep = Effect.fn("fullSync.step")(function* (office: Office, applied: string, stage: Stage, earlier: number, verbose = false) {
   if ((yield* installedSelection(office.dir)) !== applied) return [failure("FAILED packages' full-sync work: another sync replaced this sync's package set before it ran; run office sync again")];
   const changes: Change[] = [];
-  const parts = new Map<number, { owner: string; item: string; part: ReturnType<Stage["part"]> }>();
+  const parts = new Map<number, { owner: string; item: string; part: Part }>();
   let unreadable = 0;
   let planned = 0;
   let begun = 0;
@@ -156,38 +155,39 @@ export const fullSyncStep = Effect.fn("fullSync.step")(function* (office: Office
   const failed = (text: string) => {
     const line = failure(`FAILED ${text}`);
 
-    stage.error(line.failure);
     changes.push(line);
+
+    return stage.error(line.failure);
   };
 
-  const shown = (each: Event) => {
+  const shown = Effect.fnUntraced(function* (each: Event) {
     if (each.type === "planned") {
       planned = each.count;
 
-      if (each.count) stage.expect(earlier + each.count);
+      if (each.count) yield* stage.expect(earlier + each.count);
     } else if (each.type === "problem") {
-      failed(each.text);
+      yield* failed(each.text);
     } else if (each.type === "start") {
       begun++;
-      parts.set(each.id, { owner: each.owner, item: each.item, part: stage.part(`${each.owner}: ${each.item}`, "syncing") });
+      parts.set(each.id, { owner: each.owner, item: each.item, part: yield* stage.part(`${each.owner}: ${each.item}`, "syncing") });
     } else {
       const started = parts.get(each.id);
 
       if (!started) return;
 
-      if (each.type === "output") started.part.output(each.line);
+      if (each.type === "output") yield* started.part.output(each.line);
       else if (each.type === "done") {
         parts.delete(each.id);
-        started.part.done(each.summary);
+        yield* started.part.done(each.summary);
 
         if (each.summary) changes.push(`package ${started.owner}: ${started.item}: ${each.summary}`);
       } else {
         parts.delete(each.id);
-        started.part.fail(each.reason);
+        yield* started.part.fail(each.reason);
         changes.push(failure(`FAILED package ${started.owner}: ${started.item}: ${each.reason}`));
       }
     }
-  };
+  });
 
   // The reader forwards Ctrl+C until the scope closes, on every outcome.
   const status = yield* Effect.scoped(Effect.gen(function* () {
@@ -206,27 +206,25 @@ export const fullSyncStep = Effect.fn("fullSync.step")(function* (office: Office
         unreadable++;
       });
 
-      return plain(() => shown(each));
+      return shown(each);
     }));
 
     return yield* workerStatus(child).pipe(Effect.mapError(error => new OfficeError(error.message)));
   }));
 
-  yield* plain(() => {
-    if (unreadable) failed(`packages' full-sync work: the package reader sent ${unreadable === 1 ? "a line" : `${unreadable} lines`} sync can't read; run office sync again`);
+  if (unreadable) yield* failed(`packages' full-sync work: the package reader sent ${unreadable === 1 ? "a line" : `${unreadable} lines`} sync can't read; run office sync again`);
 
-    // Each item the reader started and never settled, however it ended.
-    for (const { owner, item, part } of parts.values()) {
-      const reason = "it stopped before it finished; run office sync again";
+  // Each item the reader started and never settled, however it ended.
+  for (const { owner, item, part } of parts.values()) {
+    const reason = "it stopped before it finished; run office sync again";
 
-      part.fail(reason);
-      changes.push(failure(`FAILED package ${owner}: ${item}: ${reason}`));
-    }
+    yield* part.fail(reason);
+    changes.push(failure(`FAILED package ${owner}: ${item}: ${reason}`));
+  }
 
-    if (begun < planned) failed(`packages' full-sync work: ${planned - begun} of ${planned} items never started; run office sync again`);
+  if (begun < planned) yield* failed(`packages' full-sync work: ${planned - begun} of ${planned} items never started; run office sync again`);
 
-    if (status !== 0) failed(`packages' full-sync work stopped (exit ${status}); run office sync again`);
-  });
+  if (status !== 0) yield* failed(`packages' full-sync work stopped (exit ${status}); run office sync again`);
 
   return changes;
 });

@@ -466,15 +466,15 @@ export const startServer = Effect.fn("opencode.startServer")(function* (office: 
   if (existing === undefined) yield* fs.writeFileString(marker, "", { flag: "wx", mode: 0o600 });
   else if (existing !== "File") return yield* new OfficeError({ message: `${marker} is not an office state file` });
 
-  yield* plain(() => say(`${unit} runs ${program}`, "office: "));
+  yield* say(`${unit} runs ${program}`, "office: ");
 
   const own = active ? yield* mainPid(unit) : 0;
   const stale = written === "written" || (own !== 0 && (yield* runningRevision(own)) !== plan.revision);
 
   if (upgrade && (incumbent.legacy || incumbent.stray !== undefined || (active && stale))) {
-    if (incumbent.legacy) yield* plain(() => say(`taking over ${legacyUnit}; disable it and any restart timer for it yourself`, "office: "));
+    if (incumbent.legacy) yield* say(`taking over ${legacyUnit}; disable it and any restart timer for it yourself`, "office: ");
 
-    yield* plain(() => say(`queueing OpenCode restart independently of this terminal; verify with office check or journalctl --user -u ${unit.replace(/\.service$/, "-restart.service")} -u ${unit}`, "office: "));
+    yield* say(`queueing OpenCode restart independently of this terminal; verify with office check or journalctl --user -u ${unit.replace(/\.service$/, "-restart.service")} -u ${unit}`, "office: ");
     yield* queueRestart(office, plan, incumbent);
 
     return;
@@ -490,12 +490,12 @@ export const startServer = Effect.fn("opencode.startServer")(function* (office: 
     if (pid !== (yield* mainPid(unit))) return "other" as const;
 
     if ((yield* runningRevision(pid)) !== plan.revision) {
-      yield* plain(() => say(`pending: ${unit} runs PID ${pid} under its previous settings${written === "held" ? " and unit definition" : ""}; office setup offers the restart (office up --upgrade also applies it)`, "office: "));
+      yield* say(`pending: ${unit} runs PID ${pid} under its previous settings${written === "held" ? " and unit definition" : ""}; office setup offers the restart (office up --upgrade also applies it)`, "office: ");
     } else if (written === "held") {
       // The process runs the current revision, but the installed file is another one, which the next start would run.
-      yield* plain(() => say(`pending: ${unit} runs PID ${pid} with the current settings, but its installed unit definition differs; office up --upgrade installs it`, "office: "));
+      yield* say(`pending: ${unit} runs PID ${pid} with the current settings, but its installed unit definition differs; office up --upgrade installs it`, "office: ");
     } else {
-      yield* plain(() => say(`${unit}: verified OpenCode at systemd PID ${pid} with the current settings`, "office: "));
+      yield* say(`${unit}: verified OpenCode at systemd PID ${pid} with the current settings`, "office: ");
     }
 
     return "answered" as const;

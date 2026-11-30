@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
+import { Effect } from "effect";
 
 import { machineFixture, makeEnvironmentOffice as makeOffice, write } from "../../../../test/support/machine.fixture.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
@@ -25,9 +26,9 @@ test("setup adds bash activation before an existing office source and doesn't pr
   const file = join(dir, "home/.bashrc");
   const original = `# eval "$(mise activate bash)"\nsource '${hostFolders().envFile}'\n`;
   write(file, original);
-  expect(await run(configureStartup("bash", "mise", async () => "no"))).toBe(true);
+  expect(await run(configureStartup("bash", "mise", () => Effect.succeed("no")))).toBe(true);
   expect(readFileSync(file, "utf8")).toBe(original);
-  expect(await run(configureStartup("bash", "mise", async () => "yes"))).toBe(false);
+  expect(await run(configureStartup("bash", "mise", () => Effect.succeed("yes")))).toBe(false);
   expect(readFileSync(file, "utf8")).toBe(original.replace("\nsource", '\neval "$(mise activate bash)"\nsource'));
   expect(await run(configureStartup("bash", "mise"))).toBe(false);
 });
@@ -41,7 +42,7 @@ test("setup follows zsh's sourced activation and updates the linked rc in ZDOTDI
   write(join(dir, "home/tools"), 'eval "$(mise activate zsh)"\n');
   write(linked, 'source "$HOME/tools"');
   symlinkSync(linked, join(folder, ".zshrc"));
-  expect(await run(configureStartup("zsh", "mise", async () => "yes"))).toBe(false);
+  expect(await run(configureStartup("zsh", "mise", () => Effect.succeed("yes")))).toBe(false);
   expect(readFileSync(linked, "utf8")).toBe(`source "$HOME/tools"\n${await run(sourceLine())}\n`);
   expect(await run(configureStartup("zsh", "mise"))).toBe(false);
 });

@@ -2,7 +2,7 @@
 // the CLI, for its output): it moves only package pins, along branches and stable SemVer tags, and a
 // failure leaves a package as it was.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Cause, Exit, Option } from "effect";
+import { Cause, Effect, Exit, Option } from "effect";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -71,7 +71,10 @@ function office(...args: string[]) {
  */
 async function update() {
   const lines: string[] = [];
-  const stage: Stage = { ...silentStage, detail: (text) => lines.push(text), note: (text) => lines.push(text), warn: (text) => lines.push(text), error: (text) => lines.push(text), done: (summary) => lines.push(`done: ${summary}`), fail: (reason) => lines.push(`FAILED: ${reason}`) };
+  const line = (text: string) => Effect.sync(() => {
+    lines.push(text);
+  });
+  const stage: Stage = { ...silentStage, detail: line, note: line, warn: line, error: line, done: (summary) => line(`done: ${summary}`), fail: (reason) => line(`FAILED: ${reason}`) };
 
   const exit = await runExit(updatePackages(loadOffice(join(dir, "office")), stage));
 

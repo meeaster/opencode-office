@@ -215,7 +215,7 @@ const syncClones = Effect.fnUntraced(function* (office: Office, scope: "referenc
   if (references && !references.ok) {
     const errors = references.errors.map(error => failure(`FAILED ${error}`));
 
-    for (const error of errors) stage.error(changeText(error));
+    for (const error of errors) yield* stage.error(changeText(error));
 
     return { changes: errors, parts: 0 };
   }
@@ -225,14 +225,15 @@ const syncClones = Effect.fnUntraced(function* (office: Office, scope: "referenc
 
   // A clone's result shows as its part; other changes it makes show as notes.
   const noted = (index: number, notes: string[]) => {
-    for (const note of notes) stage.note(note);
     lines[index].push(...notes);
+
+    return Effect.forEach(notes, note => stage.note(note), { discard: true });
   };
 
   if (work.length === 0) return { changes: [], parts: 0 };
 
-  stage.detail(`cloning and updating ${work.length} ${work.length === 1 ? "source" : "sources"}, up to ${fetchSlots} at a time (${cloneSlots} new clones)`);
-  stage.expect(work.length);
+  yield* stage.detail(`cloning and updating ${work.length} ${work.length === 1 ? "source" : "sources"}, up to ${fetchSlots} at a time (${cloneSlots} new clones)`);
+  yield* stage.expect(work.length);
 
   type Job = Effect.Effect<void, never, FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner>;
 
@@ -258,13 +259,13 @@ const syncClones = Effect.fnUntraced(function* (office: Office, scope: "referenc
 
         if ((yield* lstatIfAny(clone.dir))?.type === "SymbolicLink") return yield* new OfficeError({ message: "existing symlink kept; move it aside yourself before cloning here" });
         claim = yield* claimPluginLink(office, clone);
-        noted(index, claim.notes);
+        yield* noted(index, claim.notes);
       }
 
       const present = yield* isClone(clone.dir);
 
       (present ? updates : missing).push(Effect.gen(function* () {
-        const part = stage.part(where, present ? "updating" : "cloning");
+        const part = yield* stage.part(where, present ? "updating" : "cloning");
         const options = { line: (text: string) => part.output(redactUrl(text)), verbose };
 
         yield* Effect.gen(function* () {
@@ -279,13 +280,13 @@ const syncClones = Effect.fnUntraced(function* (office: Office, scope: "referenc
               return yield* prepareReferenceRefresh(present, referenceGit(clone, lease.fd))(options);
             }));
           } else ({ result, notes } = yield* syncPlugin(office, clone, present, claim.linked));
-          part.done(result);
+          yield* part.done(result);
 
           if (result !== "current") lines[index].push(`${result} ${clone.kind} ${where}`);
-          noted(index, notes);
-        }).pipe(anyFailure, Effect.catch(error => Effect.sync(() => part.fail(failed(messageOf(error))))));
+          yield* noted(index, notes);
+        }).pipe(anyFailure, Effect.catch(error => part.fail(failed(messageOf(error)))));
       }));
-    }).pipe(anyFailure, Effect.catch(error => Effect.sync(() => stage.part(where, "checking").fail(failed(messageOf(error))))));
+    }).pipe(anyFailure, Effect.catch(error => Effect.flatMap(stage.part(where, "checking"), part => part.fail(failed(messageOf(error))))));
   }
 
   // Half the workers may start new clones. All eight can drain existing-repo fetches.
@@ -338,14 +339,11 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
 
   // Every line reported except the clones', which their parts already showed.
   const changes = {
-    push(...lines: Change[]) {
-      for (const line of lines) {
-        reported.push(line);
+    push: (...lines: Change[]) => Effect.forEach(lines, line => {
+      reported.push(line);
 
-        if (isFailure(line)) stage.error(line.failure);
-        else stage.note(line);
-      }
-    },
+      return isFailure(line) ? stage.error(line.failure) : stage.note(line);
+    }, { discard: true }),
   };
 
   // Before anything is written: a key office.lock holds that office doesn't know stops the sync.
@@ -362,7 +360,7 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
   if (scope === "references") return (yield* syncClones(office, "references", stage, verbose)).changes;
 
   yield* requirePluginDestination(office);
-  stage.detail("installing packages");
+  yield* stage.detail("installing packages");
 
   // info/exclude is written once, after the clones, and only from a package set that was applied
   // whole. References are cloned only once this sync recorded the ones it resolved. A package's
@@ -384,13 +382,13 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
     const selection = applied.selection;
 
     reported.push(...yield* fullSyncStep(office, selection, stage, cloned.parts, verbose));
-  } else stage.note("no package's full-sync work ran: this sync didn't apply the package set whole without a failure");
-  changes.push(...yield* writeClaudeFiles(office.dir));
+  } else yield* stage.note("no package's full-sync work ran: this sync didn't apply the package set whole without a failure");
+  yield* changes.push(...yield* writeClaudeFiles(office.dir));
 
   if (applied.committed) {
     const committed = applied.committed;
 
-    changes.push(...yield* plain(() => excludePlumbing(office, committed, applied.excluded)));
+    yield* changes.push(...yield* plain(() => excludePlumbing(office, committed, applied.excluded)));
   }
 
   return reported;
@@ -404,11 +402,11 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
  * `changes`. Succeeds with whether sync recorded the references it resolved, whether a package's
  * sync function stopped the sync, and, when the set was applied whole, the committed folders.
  */
-const syncPackages = Effect.fnUntraced(function* (office: Office, changes: { push: (...lines: Change[]) => void }, exclude = true) {
+const syncPackages = Effect.fnUntraced(function* (office: Office, changes: { push: (...lines: Change[]) => Effect.Effect<void> }, exclude = true) {
   yield* requirePluginDestination(office);
   const result = yield* publishPackages(office, exclude);
 
-  changes.push(...result.lines);
+  yield* changes.push(...result.lines);
 
   const selection = result.lines.some(isFailure) ? undefined : result.applied;
 
@@ -420,12 +418,12 @@ export const finishSync = Effect.fnUntraced(function* (stage: Stage, changes: Ch
   const summary = summarize(changes);
 
   if (changes.some(isFailure)) {
-    stage.fail(summary);
+    yield* stage.fail(summary);
 
     return yield* new OfficeError({ message: "Fix the sync failures above and run the command again" });
   }
 
-  stage.done(summary);
+  yield* stage.done(summary);
 });
 
 const scopeFlag = (name: string, description: string) => Flag.Boolean(name).pipe(Flag.withoutNegation, Flag.withDescription(description), Flag.withDefault(false));
@@ -455,10 +453,10 @@ export const syncCommand = Command.make(
     const verbose = yield* VerboseFlag;
 
     yield* withReporter("sync", office, reporter => Effect.gen(function* () {
-      const stage = packages ? reporter.stage("Packages", { key: "packages" }) : reporter.stage("Repositories and packages", { key: "repos" });
+      const stage = yield* (packages ? reporter.stage("Packages", { key: "packages" }) : reporter.stage("Repositories and packages", { key: "repos" }));
       const changes = yield* sync(office, { scope: packages ? "packages" : references ? "references" : "all", stage, verbose });
       yield* finishSync(stage, changes);
-      reporter.finish([]);
+      yield* reporter.finish([]);
     }), { verbose });
   }),
 ).pipe(

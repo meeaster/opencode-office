@@ -5,7 +5,7 @@ import { CliError, Flag, GlobalFlag } from "effect/cli";
 import { homedir } from "node:os";
 
 import type { Reader } from "../direct-commands.ts";
-import { plain, plainPromise } from "../lib/plain.ts";
+import { plain } from "../lib/plain.ts";
 import { runReader } from "../loader/installed/reader.ts";
 import { currentOffice, findOffice, type Office, type OfficeError } from "../office.ts";
 import { reported, type Reporter } from "../report/index.ts";
@@ -84,15 +84,11 @@ function officeContext(office: Office, home: string): string {
   return `office ${office.name} · ${dir}`;
 }
 
-/**
- * Runs `body` with a reporter (`reported`), as the Effect it is, with this program's services. The
- * reporter is still plain: it gets a body that returns a Promise and reports how that ends.
- */
+/** Runs `body` with a reporter (`reported`), which shows the office and its folder first. */
 export function withReporter<R>(command: Parameters<typeof reported>[0], office: Office, body: (reporter: Reporter) => Effect.Effect<void, OfficeError, R>, options: { verbose?: boolean }) {
   return Effect.gen(function* () {
     const home = yield* Config.String("HOME").pipe(Config.withDefault(homedir()));
-    const run = Effect.runPromiseWith(yield* Effect.context<R>());
 
-    yield* plainPromise(() => reported(command, officeContext(office, home), reporter => run(body(reporter)), options));
+    yield* reported(command, officeContext(office, home), body, options);
   });
 }

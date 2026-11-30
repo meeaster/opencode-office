@@ -20,7 +20,7 @@ import { gatherPackages, problemText } from "../gather.ts";
 import { claim, consentCommand, grantConsent, ownedElsewhere } from "../features/machine/record.ts";
 import { writeServerUnit } from "../features/opencode/server-units.ts";
 import { executorEnvFile, type Office, OfficeError, readEnvFile, updateConfig } from "../office.ts";
-import { type NextStep, type Reporter, say, terminalAsk } from "../report/index.ts";
+import { type Ask, type NextStep, type Reporter, say, terminalAsk } from "../report/index.ts";
 import { decrypt, encrypt, initializeIdentity, prepareSecrets, requireTool } from "../features/secrets/secrets.ts";
 import { configureStartup, interactiveShell } from "../features/machine/shell-startup.ts";
 import { offerRestart, systemStep, verifySystems } from "../features/mise-integration/system-setup.ts";
@@ -31,7 +31,7 @@ import { bootstrapExecutor } from "./executor.ts";
 import { summarize, sync } from "./sync.ts";
 import { runReader } from "../loader/installed/reader.ts";
 import { declaredAccess } from "../loader/access.ts";
-import { plain, plainPromise } from "../lib/plain.ts";
+import { plain } from "../lib/plain.ts";
 import { commandOffice, inReader, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
 type SetupOptions = {
@@ -43,8 +43,6 @@ type SetupOptions = {
   verbose?: boolean;
 };
 
-type Ask = (text: string) => Promise<string>;
-
 /** Whether `path` exists, as existsSync answers: an error reading it reads as no. */
 const exists = (path: string) => Effect.gen(function* () {
   return yield* (yield* FileSystem.FileSystem).exists(path);
@@ -54,7 +52,7 @@ const exists = (path: string) => Effect.gen(function* () {
 const question = Effect.fnUntraced(function* (ask: Ask | undefined, text: string) {
   if (ask === undefined) return yield* new OfficeError({ message: `${text} Rerun interactively or supply the documented setup options; no prompt was opened` });
 
-  return yield* plainPromise(() => ask(text));
+  return yield* ask(text);
 });
 
 /**
@@ -76,24 +74,24 @@ const sopsDecrypts = Effect.fnUntraced(function* (office: Office, probe: string)
  */
 export const setup = Effect.fn("setup.setup")(function* (initial: Office, options: SetupOptions, reporter: Reporter) {
   let office = initial;
-  const ask = yield* plain(() => terminalAsk());
+  const ask = yield* terminalAsk;
 
   // Tools: what setup needs on this machine, then the office's pinned tools.
-  let stage = reporter.stage("Tools", { key: "tools" });
+  let stage = yield* reporter.stage("Tools", { key: "tools" });
 
-  stage.detail("checking docker, docker compose, docker buildx and git");
+  yield* stage.detail("checking docker, docker compose, docker buildx and git");
   yield* requireTool("docker", ["info"]);
   yield* requireTool("docker", ["compose", "version"]);
   yield* requireTool("docker", ["buildx", "version"]);
   yield* requireTool("git");
 
-  stage.detail("checking the office's tools");
+  yield* stage.detail("checking the office's tools");
   const tooled = office;
   yield* onboardHostTools(tooled, options.installDeps === true, ask);
-  stage.done("docker, git and the office's tools");
+  yield* stage.done("docker, git and the office's tools");
 
   // Secrets: the age identity and the Executor owner secret.
-  stage = reporter.stage("Secrets", { key: "secrets" });
+  stage = yield* reporter.stage("Secrets", { key: "secrets" });
 
   if (options.generateAgeKey) yield* initializeIdentity(tooled);
 
@@ -107,7 +105,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
 
       if (answer !== "yes") return yield* new OfficeError({ message: "setup paused; configure .sops.yaml with authorized age recipients, then rerun (or use --generate-age-key to consent)" });
 
-      stage.detail("generating the age identity");
+      yield* stage.detail("generating the age identity");
       yield* initializeIdentity(tooled);
     }
 
@@ -118,24 +116,24 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
   const ownerFile = secured.secrets?.executor_owner;
 
   if (ownerFile !== undefined && !(yield* exists(join(secured.dir, ownerFile)))) {
-    stage.detail("checking this machine can encrypt and decrypt");
+    yield* stage.detail("checking this machine can encrypt and decrypt");
 
     // Prove both recipient encryption and this host's identity before starting any service.
     const probe = yield* encrypt(secured, ownerFile, Redacted.make('{"readiness":"office setup"}'));
 
     if (!(yield* sopsDecrypts(secured, probe))) return yield* new OfficeError({ message: `SOPS recovery is not ready for ${ownerFile}; enroll this host's public age recipient on an authorized host first` });
   } else if (ownerFile !== undefined) {
-    stage.detail(`decrypting ${ownerFile}`);
+    yield* stage.detail(`decrypting ${ownerFile}`);
     yield* decrypt(secured, ownerFile);
   }
 
   yield* prepareSecrets(secured, { allowMissingOwner: true });
-  stage.done(ownerFile === undefined ? "the office's Executor key" : `SOPS and age ready for ${ownerFile}`);
+  yield* stage.done(ownerFile === undefined ? "the office's Executor key" : `SOPS and age ready for ${ownerFile}`);
 
   // Git and GitHub: the commit identity, then a GitHub login only if sources need one.
-  stage = reporter.stage("Git and GitHub", { key: "git" });
+  stage = yield* reporter.stage("Git and GitHub", { key: "git" });
   // Anonymous reads of the sources, before any login: the GitHub step below asks for one only when needed.
-  stage.detail("checking which sources read without a login");
+  yield* stage.detail("checking which sources read without a login");
 
   // Read once, from office.yaml's settings now: the access packages declare is known before any clone.
   const declared = yield* packageAccess(secured);
@@ -143,13 +141,13 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
   const github = yield* planGithub(secured, references, declared);
 
   const identified = yield* commitIdentity(secured, ask);
-  stage.detail("checking the GitHub login");
+  yield* stage.detail("checking the GitHub login");
   office = yield* githubStep(identified, github, ask);
   const configured = office;
-  stage.done([configured.git?.name === undefined ? "no commit identity" : `commits as ${configured.git.name} <${configured.git.email}>`, configured.git?.credentials === "gh" ? "GitHub through gh" : "no GitHub login needed"].join(" · "));
+  yield* stage.done([configured.git?.name === undefined ? "no commit identity" : `commits as ${configured.git.name} <${configured.git.email}>`, configured.git?.credentials === "gh" ? "GitHub through gh" : "no GitHub login needed"].join(" · "));
 
   // This machine: consent to write outside the office folder.
-  stage = reporter.stage("This machine", { key: "machine" });
+  stage = yield* reporter.stage("This machine", { key: "machine" });
   let shell = yield* machineConsent(configured, options.manageMachine === true, ask);
   const detected = yield* interactiveShell();
 
@@ -159,12 +157,12 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
     shell = yield* configureStartup(detected, mise, ask);
   }
 
-  stage.done((yield* plain(() => claim(configured))).kind === "ours" ? `managed by office ${configured.name}` : "not managed by this office");
+  yield* stage.done((yield* plain(() => claim(configured))).kind === "ours" ? `managed by office ${configured.name}` : "not managed by this office");
 
   // Repositories and packages: the sources and packages office.yaml declares, the skills package's Git sources among them.
-  stage = reporter.stage("Repositories and packages", { key: "repos" });
+  stage = yield* reporter.stage("Repositories and packages", { key: "repos" });
   // A login alone proves nothing: read every source as sync will, before cloning starts.
-  stage.detail("reading every source with this machine's git credentials");
+  yield* stage.detail("reading every source with this machine's git credentials");
 
   const current = yield* applied(configured);
   const unreachable = yield* unreachableSources(configured, current, declared);
@@ -176,18 +174,18 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
   const changes = yield* sync(configured, { stage, verbose: options.verbose === true });
 
   if (changes.some(isFailure)) {
-    stage.fail(summarize(changes));
+    yield* stage.fail(summarize(changes));
 
     return yield* new OfficeError({ message: "sync failed; fix the reported source and rerun office setup" });
   }
 
-  stage.detail("installing the pre-commit hook");
+  yield* stage.detail("installing the pre-commit hook");
 
   const hook = yield* installHook(configured);
 
-  if (hook !== undefined) stage.note(hook);
+  if (hook !== undefined) yield* stage.note(hook);
 
-  stage.done(summarize(changes));
+  yield* stage.done(summarize(changes));
 
   const status = yield* runReader(configured.dir, ["--finish-setup", configured.dir, shell ? "shell" : "", options.ownerEmail ?? "", options.verbose ? "verbose" : ""]);
 
@@ -217,7 +215,7 @@ const applied = Effect.fnUntraced(function* (office: Office) {
  * A restart the user queued is left in `queued` for `finishSetupReader` to run after the reporter.
  */
 const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, shell: boolean, ownerEmail: string | undefined, reporter: Reporter, queued: Ref.Ref<ServerPlan | undefined>) {
-  const ask = yield* plain(() => terminalAsk());
+  const ask = yield* terminalAsk;
   const gathered = yield* gatherPackages(office, { machine: true });
 
   if (!gathered.complete) return yield* new OfficeError({ message: `packages didn't load: ${gathered.problems.map(problemText).join("; ") || [...gathered.unread].join(", ")}; fix them, run office sync, then rerun office setup` });
@@ -225,35 +223,35 @@ const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, sh
   const ownerFile = office.secrets?.executor_owner;
 
   // System packages: before office up installs tools, some of which build against them.
-  let stage = reporter.stage("System packages", { key: "system" });
+  let stage = yield* reporter.stage("System packages", { key: "system" });
 
   const mise = yield* hostTool("mise");
   const outcome = yield* systemStep(office, gathered.packages, { mise, ask });
 
-  stage.done(outcome === "applied" ? "applied" : outcome === "deferred" ? "not applied" : undefined);
+  yield* stage.done(outcome === "applied" ? "applied" : outcome === "deferred" ? "not applied" : undefined);
 
   // Services: Executor, then the managed OpenCode server, if any.
-  stage = reporter.stage("Services", { key: "services" });
+  stage = yield* reporter.stage("Services", { key: "services" });
 
   let email = ownerEmail;
 
   if (!hasToken && ownerFile !== undefined && !(yield* exists(join(office.dir, ownerFile))) && email === undefined) {
     if (!reporter.interactive) return yield* new OfficeError({ message: "Executor owner email: Rerun interactively or supply the documented setup options; no prompt was opened" });
 
-    email = yield* plainPromise(() => reporter.ask({ kind: "text", message: "Executor owner email (it signs you in to the dashboard)", validate: (value) => (value.includes("@") ? undefined : "An email address, like you@example.com") }));
+    email = yield* reporter.ask({ kind: "text", message: "Executor owner email (it signs you in to the dashboard)", validate: (value) => (value.includes("@") ? undefined : "An email address, like you@example.com") });
   }
 
   yield* startExecutor(office);
   yield* bootstrapExecutor(office, email);
-  stage.done(yield* up(office, { gathered }));
+  yield* stage.done(yield* up(office, { gathered }));
 
   // Checks: package system checks, the OpenCode restart offer, then office check.
-  stage = reporter.stage("Checks", { key: "checks" });
-  stage.detail("running the packages' system checks");
+  stage = yield* reporter.stage("Checks", { key: "checks" });
+  yield* stage.detail("running the packages' system checks");
 
   const verified = yield* verifySystems(office, gathered.packages);
 
-  for (const line of verified.lines) stage.note(`System check: ${line}`);
+  for (const line of verified.lines) yield* stage.note(`System check: ${line}`);
 
   const managed = office.opencode.managed !== undefined;
   const plan = managed ? yield* planServer(office) : undefined;
@@ -266,24 +264,22 @@ const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, sh
   if (restart === "queue" && plan !== undefined) yield* Ref.set(queued, plan);
 
   // office check prints its own report; it gets the terminal as it is.
-  const run = Effect.runPromiseWith(yield* Effect.context<Effect.Services<ReturnType<typeof check>>>());
-  const checkStage = stage;
-  const checked = yield* plainPromise(() => checkStage.inherit("office check", () => run(check(office, undefined, false, gathered))));
+  const checked = yield* stage.inherit("office check", check(office, undefined, false, gathered));
 
   if (!verified.ok) {
-    stage.fail("a package's system check failed");
+    yield* stage.fail("a package's system check failed");
 
     return yield* new OfficeError({ message: "a package's system check failed (above); fix it and rerun office setup" });
   }
 
   if (!checked) {
-    stage.fail("office check found problems");
+    yield* stage.fail("office check found problems");
 
     return yield* new OfficeError({ message: "setup checks need attention; fix the reported issues and rerun office setup" });
   }
 
-  stage.done("office check passed");
-  reporter.finish(yield* nextSteps(office, shell));
+  yield* stage.done("office check passed");
+  yield* reporter.finish(yield* nextSteps(office, shell));
 });
 
 /** Applies the held unit definition and queues the restart in a job of its own, which closes a terminal inside the server. */
@@ -360,7 +356,7 @@ const machineConsent = Effect.fnUntraced(function* (office: Office, granted: boo
   if (current.kind === "other") {
     const recordPath = (yield* machineFolders).machineRecord;
 
-    yield* plain(() => say(`${ownedElsewhere(current.record, recordPath)}`, "Machine: "));
+    yield* say(`${ownedElsewhere(current.record, recordPath)}`, "Machine: ");
 
     return false;
   }
@@ -370,7 +366,7 @@ const machineConsent = Effect.fnUntraced(function* (office: Office, granted: boo
   if (current.kind === "ours" || granted) {
     const said = yield* grantConsent(office, message);
 
-    yield* plain(() => say(said, "Machine: "));
+    yield* say(said, "Machine: ");
 
     return true;
   }
@@ -380,12 +376,12 @@ const machineConsent = Effect.fnUntraced(function* (office: Office, granted: boo
   if (answer === "yes") {
     const said = yield* grantConsent(office, message);
 
-    yield* plain(() => say(said, "Machine: "));
+    yield* say(said, "Machine: ");
 
     return true;
   }
 
-  yield* plain(() => say(`office ${office.name} writes nothing outside its folder, so its tools apply only inside it; to allow it later, run ${consentCommand}`, "Machine: "));
+  yield* say(`office ${office.name} writes nothing outside its folder, so its tools apply only inside it; to allow it later, run ${consentCommand}`, "Machine: ");
 
   return false;
 });
@@ -405,7 +401,7 @@ const commitIdentity = Effect.fnUntraced(function* (office: Office, ask: Ask | u
   if (office.git?.name !== undefined) {
     const { name, email } = office.git;
 
-    yield* plain(() => say(`${name} <${email}> (office.yaml)`, "Git identity: "));
+    yield* say(`${name} <${email}> (office.yaml)`, "Git identity: ");
 
     return office;
   }
@@ -415,17 +411,17 @@ const commitIdentity = Effect.fnUntraced(function* (office: Office, ask: Ask | u
 
   if (ask !== undefined) {
     const [hostName, hostEmail] = [yield* globalGit("user.name"), yield* globalGit("user.email")];
-    const answer = hostName !== undefined && hostEmail !== undefined ? yield* plainPromise(() => ask(`Commit as ${hostName} <${hostEmail}> (this host's git identity) in this office's jobs? It is saved to office.yaml. [yes/no/other]`)) : "other";
+    const answer = hostName !== undefined && hostEmail !== undefined ? yield* ask(`Commit as ${hostName} <${hostEmail}> (this host's git identity) in this office's jobs? It is saved to office.yaml. [yes/no/other]`) : "other";
 
     if (answer === "yes") [name, email] = [hostName, hostEmail];
     else if (answer === "other") {
-      name = (yield* plainPromise(() => ask("Commit name for this office (blank to skip):"))) || undefined;
-      email = name === undefined ? undefined : (yield* plainPromise(() => ask("Commit email:"))) || undefined;
+      name = (yield* ask("Commit name for this office (blank to skip):")) || undefined;
+      email = name === undefined ? undefined : (yield* ask("Commit email:")) || undefined;
     }
   }
 
   if (name === undefined || email === undefined) {
-    yield* plain(() => say("none in office.yaml, so upgrade-tools commits as office cron and other commits use git's own config. To set one, add `name` and `email` under `git:` in office.yaml", "Git identity: "));
+    yield* say("none in office.yaml, so upgrade-tools commits as office cron and other commits use git's own config. To set one, add `name` and `email` under `git:` in office.yaml", "Git identity: ");
 
     return office;
   }
@@ -433,7 +429,7 @@ const commitIdentity = Effect.fnUntraced(function* (office: Office, ask: Ask | u
   const [chosenName, chosenEmail] = [name, email];
   const updated = yield* plain(() => updateConfig(office, [[["git", "name"], chosenName], [["git", "email"], chosenEmail]]));
 
-  yield* plain(() => say(`saved ${chosenName} <${chosenEmail}> to office.yaml (review and commit it)`, "Git identity: "));
+  yield* say(`saved ${chosenName} <${chosenEmail}> to office.yaml (review and commit it)`, "Git identity: ");
 
   return updated;
 });
