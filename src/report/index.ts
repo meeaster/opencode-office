@@ -3,15 +3,13 @@
 // down reports through `say`, `warn` and `progress`, which go to the stage running now, or
 // straight to the console when no reporter runs (other commands, tests): nothing may write around
 // a live spinner. `stream` runs a slow subprocess and hands its lines to the stage as they come.
-import { spawn } from "node:child_process";
-
-import { Cause, Console, Context, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect";
-import { ChildProcess } from "effect/process";
+import { Cause, Console, Context, Effect, Exit, Option, type Scope, Stream } from "effect";
+import { ChildProcess, type ChildProcessSpawner } from "effect/process";
 
 import { OfficeError } from "../office.ts";
-import { flushTrace, runAttributes } from "../lib/trace.ts";
 import { PlainReporter } from "./plain.ts";
 import { displayLines, type Reporter } from "./reporter.ts";
+import { untilSignal } from "./signals.ts";
 
 export { type NextStep, type Part, type Reporter, type Stage, silentStage } from "./reporter.ts";
 
@@ -81,48 +79,28 @@ export type Streamed = { status: number; stdout: string; stderr: string };
 /** A subprocess line for the running stage only; dropped without one. */
 const stageOutput = (line: string) => Effect.flatMap(activeStage, stage => stage?.output(line) ?? Effect.void);
 
-type Started = { stdout: Stream.Stream<Uint8Array, unknown>; stderr: Stream.Stream<Uint8Array, unknown>; exitCode: Effect.Effect<number, unknown> };
+/** A started process as `stream` reads it: its output, and its exit status once it ends. */
+export type Started = { stdout: Stream.Stream<Uint8Array, unknown>; stderr: Stream.Stream<Uint8Array, unknown>; exitCode: Effect.Effect<number, unknown> };
 
-/**
- * A child holding `fd`, a held lease, as its descriptor 3, so the lease lasts as long as it does.
- * ChildProcess can only give a child new pipes, so this one child stays on Node's spawn, stopped
- * with its scope as ChildProcess's are.
- */
-const startHolding = (command: string, args: string[], cwd: string | undefined, env: NodeJS.ProcessEnv | undefined, fd: number) => Effect.acquireRelease(
-  Effect.callback<ReturnType<typeof spawn>, Error>(resume => {
-    const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe", fd] });
+const start = (command: string, args: string[], cwd: string | undefined, env: NodeJS.ProcessEnv | undefined) =>
+  ChildProcess.make(command, args, { cwd, env: env === undefined ? undefined : { ...env }, detached: false, stdin: "ignore" }).pipe(Effect.map((handle): Started => ({ stdout: handle.stdout, stderr: handle.stderr, exitCode: Effect.map(handle.exitCode, Number) })));
 
-    child.once("spawn", () => resume(Effect.succeed(child)));
-    child.once("error", error => resume(Effect.fail(error)));
-  }),
-  child => Effect.sync(() => {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-  }),
-).pipe(Effect.map((child): Started => {
-  const closed = Effect.callback<number>(resume => {
-    if (child.exitCode !== null || child.signalCode !== null) return resume(Effect.succeed(child.exitCode ?? 1));
-    child.once("close", code => resume(Effect.succeed(code ?? 1)));
-  });
-  // Both are pipes; the type with an inherited descriptor doesn't say so.
-  const output = (readable: NodeJS.ReadableStream | null) => readable === null ? Stream.empty : Stream.fromAsyncIterable(readable as AsyncIterable<Uint8Array>, error => error);
-
-  return { stdout: output(child.stdout), stderr: output(child.stderr), exitCode: closed };
-}));
-
-const start = (command: string, args: string[], cwd: string | undefined, env: NodeJS.ProcessEnv | undefined, fd: number | undefined) => fd !== undefined
-  ? startHolding(command, args, cwd, env, fd)
-  : ChildProcess.make(command, args, { cwd, env: env === undefined ? undefined : { ...env }, detached: false, stdin: "ignore" }).pipe(Effect.map((handle): Started => ({ stdout: handle.stdout, stderr: handle.stderr, exitCode: Effect.map(handle.exitCode, Number) })));
-
-type StreamOptions = { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number; line?: (text: string) => Effect.Effect<void>; fd?: number };
+type StreamOptions = {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  timeout?: number;
+  line?: (text: string) => Effect.Effect<void>;
+  /** Starts the process in `stream`'s scope instead of `command`, as git's runner does. */
+  started?: Effect.Effect<Started, unknown, Scope.Scope | ChildProcessSpawner.ChildProcessSpawner>;
+};
 
 /**
  * Runs a command, stdin closed, giving each display line of its output to `line` as it comes (the
  * running stage's output by default, nothing without one) and returning the whole output. Not
- * detached, and scoped: interrupting the fiber, past `timeout` milliseconds, stops it.
+ * detached (`started` decides for its own process), and scoped: interrupting the fiber, past
+ * `timeout` milliseconds, stops it.
  */
-export const stream = Effect.fn("report.stream")(function* (command: string, args: string[], { cwd, env, timeout, line = stageOutput, fd }: StreamOptions = {}) {
-  // A child holding a lease is started without ChildProcess, so this span says which program it is.
-  if (fd !== undefined) yield* Effect.annotateCurrentSpan(runAttributes(command, args));
+export const stream = Effect.fn("report.stream")(function* (command: string, args: string[], { cwd, env, timeout, line = stageOutput, started }: StreamOptions = {}) {
   const collected = { stdout: "", stderr: "" };
   const pending = { stdout: "", stderr: "" };
   // A progress meter rewrites its line after each carriage return, many times a second: such an
@@ -155,7 +133,7 @@ export const stream = Effect.fn("report.stream")(function* (command: string, arg
   const read = (output: Stream.Stream<Uint8Array, unknown>, which: "stdout" | "stderr") => output.pipe(Stream.decodeText(), Stream.runForEach(take(which)));
 
   const run = Effect.scoped(Effect.gen(function* () {
-    const child = yield* start(command, args, cwd, env, fd);
+    const child = yield* (started ?? start(command, args, cwd, env));
     const [, , status] = yield* Effect.all([read(child.stdout, "stdout"), read(child.stderr, "stderr"), child.exitCode], { concurrency: "unbounded" });
 
     return status;
@@ -200,50 +178,6 @@ export const streamChecked = Effect.fn("report.streamChecked")(function* (comman
 /** Whether progress goes to a terminal, so the live renderer is used. */
 export const onTerminal = Effect.sync(() => process.stdout.isTTY === true && process.stdin.isTTY === true);
 
-type Signal = "SIGINT" | "SIGTERM";
-
-/**
- * Answers SIGINT (Ctrl+C) and SIGTERM: the fired Deferred says which, and `end` ends the process
- * as each did before, Ctrl+C with status 130 and SIGTERM by the signal itself. The handlers stay
- * until then, so a second signal (a reader gets Ctrl+C from the terminal and again from the first
- * process) doesn't kill the process during its cleanup.
- */
-const signals = Effect.gen(function* () {
-  const fired = yield* Deferred.make<Signal>();
-
-  return yield* Effect.acquireRelease(
-    Effect.sync(() => {
-      const handlers = { SIGINT: () => Deferred.doneUnsafe(fired, Exit.succeed("SIGINT" as const)), SIGTERM: () => Deferred.doneUnsafe(fired, Exit.succeed("SIGTERM" as const)) };
-
-      process.on("SIGINT", handlers.SIGINT);
-      process.on("SIGTERM", handlers.SIGTERM);
-
-      return handlers;
-    }),
-    handlers => Effect.sync(() => {
-      process.off("SIGINT", handlers.SIGINT);
-      process.off("SIGTERM", handlers.SIGTERM);
-    }),
-  ).pipe(Effect.map(handlers => {
-    const end = (signal: Signal) => Effect.gen(function* () {
-      yield* flushTrace;
-
-      if (signal === "SIGINT") return yield* Effect.sync(() => process.exit(130));
-
-      yield* Effect.sync(() => {
-        process.off("SIGTERM", handlers.SIGTERM);
-        process.kill(process.pid, "SIGTERM");
-      });
-      // Only if something else still answers SIGTERM.
-      yield* Effect.sleep("1 second");
-
-      return yield* Effect.sync(() => process.exit(143));
-    });
-
-    return { fired, end };
-  }));
-});
-
 /** A blocking child killed by the same Ctrl+C: execFileSync's error names the signal. */
 const killedBySigint = (defect: unknown) => defect instanceof Error && "signal" in defect && defect.signal === "SIGINT";
 
@@ -254,31 +188,18 @@ const exitStatus = (status: number) => Effect.sync(() => {
 /**
  * Runs an office command with a reporter, which `say`, `warn`, `progress`, `stream` and `inherit`
  * reach through `CurrentReporter`. An OfficeError stops it with the reason and exit status 1, a
- * cancelled prompt with 130; a defect is reported and passed on. SIGINT or SIGTERM interrupts the
- * command, which stops every child process it started in a scope, says it was interrupted and
- * ends the process: status 130 for Ctrl+C, and SIGTERM raised again, so it dies of that signal.
+ * cancelled prompt with 130; a defect is reported and passed on. SIGINT, SIGTERM or SIGHUP
+ * interrupts the command, which stops every child process it started in a scope, says it was
+ * interrupted and ends the process: status 130 for Ctrl+C, and SIGTERM or SIGHUP raised again,
+ * so it dies of that signal.
  */
 export const reported = <R>(command: "setup" | "sync" | "up" | "upgrade-tools" | "refresh" | "check" | "packages update" | "apps deploy", context: string, body: (reporter: Reporter) => Effect.Effect<void, OfficeError, R>, { verbose = false } = {}) => Effect.scoped(Effect.gen(function* () {
   const name = `office ${command}`;
   const rerun = `Run ${name} again to continue`;
   // The live renderer loads only when a terminal will show it.
   const reporter: Reporter = (yield* onTerminal) ? yield* (yield* Effect.promise(() => import("./terminal.ts"))).terminalReporter(name, rerun) : new PlainReporter(name, verbose);
-  const { fired, end } = yield* signals;
-
-  yield* reporter.begin(context);
-
-  const fiber = yield* body(reporter).pipe(Effect.provideService(CurrentReporter, reporter), Effect.forkChild({ startImmediately: true }));
-  const signalled = yield* Effect.raceFirst(Effect.map(Fiber.await(fiber), exit => ({ exit })), Effect.map(Deferred.await(fired), signal => ({ signal })));
-
-  const interrupted = Effect.fnUntraced(function* (signal: Signal) {
-    yield* Fiber.interrupt(fiber);
-    yield* reporter.interrupted();
-
-    return yield* end(signal);
-  });
-
-  if ("signal" in signalled) return yield* interrupted(signalled.signal);
-  const { exit } = signalled;
+  // The signal handlers are in place before the first line.
+  const { exit, stop } = yield* untilSignal(Effect.andThen(reporter.begin(context), body(reporter)).pipe(Effect.provideService(CurrentReporter, reporter)), reporter.interrupted());
 
   if (Exit.isSuccess(exit)) return;
 
@@ -287,7 +208,7 @@ export const reported = <R>(command: "setup" | "sync" | "up" | "upgrade-tools" |
 
   const defect = Cause.findDefect(exit.cause);
 
-  if (defect._tag === "Success" && killedBySigint(defect.success)) return yield* interrupted("SIGINT");
+  if (defect._tag === "Success" && killedBySigint(defect.success)) return yield* stop("SIGINT");
 
   const error = Cause.findErrorOption(exit.cause);
   const reason = Option.isSome(error) ? error.value.message : defect._tag === "Success" ? errorText(defect.success) : Cause.pretty(exit.cause);

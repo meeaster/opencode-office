@@ -39,7 +39,7 @@ test("office sync --release-machine removes everything and the consent, keeping 
   unlinkSync(join(confD, "office-t-1-demo.toml"));
   writeFileSync(join(confD, "office-t-1-demo.toml"), "# mine now\n");
 
-  const first = (await run(releaseMachine(await readOffice(office), machineReconciliation))).map(changeText);
+  const first = (await run(releaseMachine(await readOffice(office), await run(machineReconciliation)))).map(changeText);
 
   expect(first).toContain(`FAILED to remove ${confD}/office-t-1-demo.toml: it changed since office wrote it, so it stays; delete it yourself`);
   expect(links()).toEqual(["office-t-1-demo.toml"]);
@@ -47,7 +47,7 @@ test("office sync --release-machine removes everything and the consent, keeping 
 
   rmSync(join(confD, "office-t-1-demo.toml"));
 
-  expect(await run(releaseMachine(await readOffice(office), machineReconciliation))).toEqual([expect.stringMatching(/^office t no longer manages this machine/)]);
+  expect(await run(releaseMachine(await readOffice(office), await run(machineReconciliation)))).toEqual([expect.stringMatching(/^office t no longer manages this machine/)]);
   expect(await run(readMachine())).toBeUndefined();
   expect(await sync(await readOffice(office))).toEqual(expect.arrayContaining([expect.stringMatching(/^not linking/)]));
   expect(links()).toEqual([]);
@@ -118,7 +118,7 @@ test("a service can load only the verified environment of the office that instal
   expect(statSync(record).mode & 0o777).toBe(0o600);
   expect((await failureOf(serviceEnvironment(office))).message).toContain("unrecorded");
   rmSync(file);
-  await run(syncMachine(office, machineReconciliation, { unread: new Set(), packages: [] }));
+  await run(syncMachine(office, await run(machineReconciliation), { unread: new Set(), packages: [] }));
   expect(await run(serviceEnvironment(office))).toContain("export MISE_MINIMUM_RELEASE_AGE=");
   expect(await run(serviceEnvironment({ ...office, dir: join(dir, "other") }))).toBe("");
 

@@ -10,11 +10,13 @@ import { hostToolsRoot } from "../mise-bootstrap.ts";
 import { authoritativeDigest, installMise, miseAsset, unsupportedHost } from "../mise-bootstrap.ts";
 import { loadOffice, type Office } from "../../../office.ts";
 import { toolPath } from "../../../tool.ts";
-import { type Candidate, type Release, selectToolRelease } from "../releases.ts";
+import type { Release } from "../github-releases.ts";
+import { type Candidate, selectToolRelease } from "../releases.ts";
+import { fakeGitHubReleases } from "../../../../test/support/github-releases.ts";
 import { activate } from "../applied.ts";
 import { wantedFirewall } from "../firewall.ts";
 import { hostWrappers } from "../sfw.ts";
-import { failureOf, run } from "../../../../test/support/effect.ts";
+import { atTime, failureOf, run } from "../../../../test/support/effect.ts";
 import { Effect } from "effect";
 import { readOffice } from "../../../../test/support/office.ts";
 
@@ -61,9 +63,11 @@ async function office(): Promise<Office> {
   return readOffice(root);
 }
 
-/** Setup's dependencies step, finding `candidate()` as the newest mise unless `options` says otherwise. */
+/** Setup's dependencies step, six days after `candidate()` was published, when GitHub lists it as mise's only release. */
 function onboarding(office: Office, installDeps: boolean, confirm: ((text: string) => Effect.Effect<string>) | undefined, options: Parameters<typeof onboardHostTools>[3] = {}) {
-  return onboardHostTools(office, installDeps, confirm, { lookupMise: () => Effect.sync(() => candidate()), ...options });
+  const github = fakeGitHubReleases({ releases: { "jdx/mise": [candidate().release] } });
+
+  return atTime(Date.parse("2026-11-16T12:00:00Z"), onboardHostTools(office, installDeps, confirm, options)).pipe(Effect.provide(github.layer));
 }
 
 /** Where the fake mise installs a tool's commands. */
@@ -125,7 +129,7 @@ function requests(): Request[] {
 
 
 test("three days means 72 hours inclusive; prereleases, drafts, invalid dates and floating tags never qualify", () => {
-  const now = new Date("2026-11-16T12:00:00Z");
+  const now = Date.parse("2026-11-16T12:00:00Z");
   const tooYoung = release("2026.11.9", "2026-11-13T12:00:00.001Z");
   const exact = release("2026.11.8", "2026-11-13T12:00:00Z");
   const preview = { ...release("2026.12.0"), prerelease: true };
@@ -139,6 +143,15 @@ test("three days means 72 hours inclusive; prereleases, drafts, invalid dates an
   expect(chosen.chosen?.version).toBe("2026.11.8");
   expect(chosen.tooNew).toEqual(["2026.11.9"]);
   expect(needsInstall({ path: "mise", version: "2026.11.9" }, "2026.11.8")).toBe(false);
+});
+
+test("setup looks up mise's releases on GitHub and installs nothing when none is three days old at the time", async () => {
+  const github = fakeGitHubReleases({ releases: { "jdx/mise": [release("2026.11.9", "2026-11-14T12:00:00Z")] } });
+  const setup = onboardHostTools(await office(), true, undefined).pipe(Effect.provide(github.layer));
+
+  expect(await failureOf(atTime(Date.parse("2026-11-16T12:00:00Z"), setup))).toMatchObject({ message: "no stable mise release at least three days old was found" });
+  expect(github.asked).toEqual(["releases jdx/mise"]);
+  expect(requests()).toEqual([]);
 });
 
 test("the office package starts every office at exact versions of the tools the CLI runs", () => {

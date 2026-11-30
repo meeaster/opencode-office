@@ -1,12 +1,13 @@
-// The unit bytes and systemctl calls for a host cron job.
+// The unit bytes and the user manager's calls for a host cron job.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { Effect } from "effect";
 import type { Entries, Host } from "../../../../sdk/index.ts";
-import { run } from "../../../../test/support/effect.ts";
+import { run as cliRun } from "../../../../test/support/effect.ts";
+import { fakeUserSystemd } from "../../../../test/support/user-systemd.ts";
 import cron from "../../../../packages/cron/office.ts";
 import { officeInfo, packageHost } from "../../../lifecycle-inputs.ts";
 import { type Office } from "../../../office.ts";
@@ -16,10 +17,14 @@ import { readOffice } from "../../../../test/support/office.ts";
 
 let root: string;
 let saved: NodeJS.ProcessEnv;
+let fake: ReturnType<typeof fakeUserSystemd>;
+
+const run = <A, E>(effect: Parameters<typeof cliRun<A, E>>[0]) => cliRun(Effect.provide(effect, fake.layer));
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "office-timer-bytes-"));
   saved = { ...process.env };
+  fake = fakeUserSystemd();
 });
 
 afterEach(() => {
@@ -28,7 +33,7 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-/** An office in a folder whose name needs escaping, a fake systemctl that records its calls, and exactly this environment. */
+/** An office in a folder whose name needs escaping, with git on PATH and exactly this environment. */
 async function prepare() {
   const dir = join(root, "my office%1$x");
   const git = Bun.which("git");
@@ -37,8 +42,6 @@ async function prepare() {
   mkdirSync(join(root, "bin"), { recursive: true });
   mkdirSync(dir);
   symlinkSync(git, join(root, "bin/git"));
-  writeFileSync(join(root, "bin/systemctl"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${root}/calls'\n`);
-  chmodSync(join(root, "bin/systemctl"), 0o755);
   writeFileSync(join(dir, "office.yaml"), `name: bytes\nstate: ./state\nopencode: { mode: host, url: 'http://127.0.0.1:49374' }\ngit: { name: Office Bot, email: bot@example.com }\n`);
   writeFileSync(join(dir, "run.sh"), "true\n");
 
@@ -118,11 +121,8 @@ Environment="EXECUTOR_PORT=42440"
 Environment="GIT_CONFIG_GLOBAL=${unitDir}/state/cron-gitconfig"
 ExecStart="${officeCommand()}" "--office" "${unitDir.replaceAll("$", "$$$$")}" "cron" "run" "office.digest"
 `);
-  expect(readFileSync(join(root, "calls"), "utf8")).toBe(`--user show --property=FragmentPath --value ${unit}.timer
---user show --property=FragmentPath --value ${unit}.service
---user daemon-reload
---user enable --now ${unit}.timer
-`);
+  expect(fake.reads).toEqual([`state ${unit}.timer`, `state ${unit}.service`]);
+  expect(fake.calls).toEqual(["reload", `enable ${unit}.timer, started`]);
   expect(readFileSync(join(dir, "state/cron-gitconfig"), "utf8")).toBe(`[include]
 \tpath = ${root}/home/.config/git/config
 \tpath = ${root}/home/.gitconfig

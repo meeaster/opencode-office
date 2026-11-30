@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { applyTools, liveReleases } from "../apply.ts";
+import { applyTools } from "../apply.ts";
 import { toolsState } from "../applied.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { isOfficeTool } from "../../../../test/support/test-package.ts";
 import { active, apply, dir, fakeMise, office, provides, requires, script, seeded, select, sha, stagingOffice, write } from "./tool-staging.fixture.ts";
-import { run as runEffect } from "../../../../test/support/effect.ts";
+import { atTime, run as runEffect } from "../../../../test/support/effect.ts";
 import { readOffice } from "../../../../test/support/office.ts";
 
 stagingOffice();
@@ -66,7 +66,7 @@ test("a provided release installs only when its list states a trusted publicatio
     select("alpha, settings: {version: " + version + "}", "beta, minimum_release_age: 7d");
     const gathered = await runEffect(gatherPackages(await readOffice(office), { machine: true }));
 
-    return { result: await runEffect(applyTools(await readOffice(office), gathered.packages, { mise: ["sfw", "mise"], run: mise.run, env: process.env, upgrade, releases: liveReleases, now })), mise };
+    return { result: await runEffect(atTime(now, applyTools(await readOffice(office), gathered.packages, { mise: ["sfw", "mise"], run: mise.run, env: process.env, upgrade }))), mise };
   };
 
   expect((await run("1.0.0")).result.ok).toBe(true);

@@ -1,15 +1,18 @@
-import * as BunServices from "@effect/platform-bun/BunServices";
-import { ConfigProvider, Effect, Exit, Layer, Option } from "effect";
+import type * as BunServices from "@effect/platform-bun/BunServices";
+import { ConfigProvider, Effect, Exit, Option } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
+import { TestClock } from "effect/testing";
 
-import { httpClient } from "../../src/lib/http.ts";
+import type { UserSystemd } from "../../src/features/systemd/user-systemd.ts";
+import type { GitHubReleases } from "../../src/features/tools/github-releases.ts";
+import { cliLayer } from "../../src/lib/services.ts";
 
-/** What the CLI provides every command: the platform services and its HTTP client. */
-type CliServices = BunServices.BunServices | HttpClient.HttpClient;
+/** What the CLI provides every command (`cliLayer`). */
+type CliServices = BunServices.BunServices | HttpClient.HttpClient | GitHubReleases | UserSystemd;
 
 // The default ConfigProvider copies process.env once per process; tests change it between runs.
 const withServices = <A, E>(effect: Effect.Effect<A, E, CliServices>) =>
-  effect.pipe(Effect.provide(Layer.merge(BunServices.layer, httpClient)), Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()));
+  effect.pipe(Effect.provide(cliLayer), Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()));
 
 /** Runs `effect` with the services the CLI provides, reading the environment as it is now. */
 export function run<A, E>(effect: Effect.Effect<A, E, CliServices>): Promise<A> {
@@ -29,4 +32,9 @@ export async function failureOf<A, E>(effect: Effect.Effect<A, E, CliServices>):
   if (Option.isNone(error)) throw new Error(Exit.isSuccess(exit) ? "the effect succeeded" : "the effect died", { cause: exit });
 
   return error.value;
+}
+
+/** Runs `effect` on a test clock that reads `time` (milliseconds since the epoch) until a test moves it. */
+export function atTime<A, E, R>(time: number, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
+  return TestClock.setTime(time).pipe(Effect.andThen(effect), Effect.provide(TestClock.layer()));
 }

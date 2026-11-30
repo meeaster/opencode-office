@@ -78,7 +78,7 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
     // One package's sync function at a time, in load order; the first that fails stops the rest.
     yield* Stream.runForEach(hooks, result => result.ok ? Effect.sync(() => changes.push(...result.lines)) : Effect.fail(new SyncStopped({ message: result.problem, step: "hook" })));
 
-    changes.push(...yield* syncTools(office, gathered.packages, [...gathered.selected]), ...yield* syncMachine(office, machineReconciliation, gathered));
+    changes.push(...yield* syncTools(office, gathered.packages, [...gathered.selected]), ...yield* syncMachine(office, yield* machineReconciliation, gathered));
   }
 
   // Any failure while planning or delivering plugins stops the application there.

@@ -2,44 +2,33 @@
 // names can be the same), the units cron wrote before it was a package, and a unit systemd loaded
 // from another file.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { Effect } from "effect";
+
 import { unitDirVariable } from "../systemd.ts";
 import { hostTimers } from "../timers.ts";
-import { failureOf, run } from "../../../../test/support/effect.ts";
+import { failureOf as cliFailureOf, run as cliRun } from "../../../../test/support/effect.ts";
 import { readOffice } from "../../../../test/support/office.ts";
+import { fakeUserSystemd } from "../../../../test/support/user-systemd.ts";
 
 let root: string;
-let savedPath: string | undefined;
 let savedUnits: string | undefined;
+let fake: ReturnType<typeof fakeUserSystemd>;
+
+const run = <A, E>(effect: Parameters<typeof cliRun<A, E>>[0]) => cliRun(Effect.provide(effect, fake.layer));
+const failureOf = <A, E>(effect: Parameters<typeof cliFailureOf<A, E>>[0]) => cliFailureOf(Effect.provide(effect, fake.layer));
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "office-timers-"));
-  savedPath = process.env.PATH;
   savedUnits = process.env[unitDirVariable];
-  mkdirSync(join(root, "bin"));
-  mkdirSync(join(root, "fragments"));
-  mkdirSync(join(root, "active"));
-  // Records each call; answers FragmentPath from fragments/<unit> and ActiveState from active/<unit>.
-  writeFileSync(join(root, "bin/systemctl"), `#!/bin/sh
-printf '%s\\n' "$*" >> '${root}/calls'
-case "$*" in
-  "--user show --property=FragmentPath --value "*) [ -f '${root}/fragments/'"$5" ] && cat '${root}/fragments/'"$5"; exit 0;;
-  "--user show "*) [ -f '${root}/active/'"$3" ] && echo ActiveState=active || echo ActiveState=inactive; echo NextElapseUSecRealtime=; exit 0;;
-  "--user disable"*|"--user stop"*) [ -f '${root}/refuse' ] && exit 1; exit 0;;
-esac
-`);
-  chmodSync(join(root, "bin/systemctl"), 0o755);
-  process.env.PATH = `${root}/bin:${savedPath ?? "/usr/bin:/bin"}`;
   process.env[unitDirVariable] = join(root, "units");
+  fake = fakeUserSystemd();
 });
 
 afterEach(() => {
-  if (savedPath === undefined) delete process.env.PATH;
-  else process.env.PATH = savedPath;
-
   if (savedUnits === undefined) delete process.env[unitDirVariable];
   else process.env[unitDirVariable] = savedUnits;
   rmSync(root, { recursive: true, force: true });
@@ -56,7 +45,7 @@ async function office(name: string) {
 
 const units = () => existsSync(join(root, "units")) ? readdirSync(join(root, "units")).sort() : [];
 const unit = (file: string) => readFileSync(join(root, "units", file), "utf8");
-const calls = () => existsSync(join(root, "calls")) ? readFileSync(join(root, "calls"), "utf8") : "";
+const stopped = (name: string) => fake.units.set(name, { active: "inactive", enabled: "enabled", pid: 0, invocation: "" });
 
 /** The files a "removed …" line names, sorted: they come in directory order. */
 const removed = (lines: readonly string[]) => lines.flatMap(line => line.startsWith("removed ") ? line.slice("removed ".length).split(", ") : [`not a removal: ${line}`]).sort();
@@ -78,9 +67,8 @@ test("set, change and clear one package's timers, with words that need escaping,
   expect(units()).toEqual(["office-o-notes-one.service", "office-o-notes-one.timer", "office-o-other-keep.service", "office-o-other-keep.timer"]);
   expect(unit("office-o-notes-one.timer")).toContain("\nOnCalendar=Mon *-*-* 07:00:00 UTC\nPersistent=true\n");
 
-  writeFileSync(join(root, "active/office-o-notes-one.timer"), "");
   expect(await run(notes.status())).toEqual([{ id: "one", files: "pair", active: true, calendar: "Mon *-*-* 07:00:00 UTC", persistent: true }]);
-  rmSync(join(root, "active/office-o-notes-one.timer"));
+  stopped("office-o-notes-one.timer");
   expect(await run(notes.status())).toEqual([{ id: "one", files: "pair", active: false, calendar: "Mon *-*-* 07:00:00 UTC", persistent: true }]);
 
   expect(removed(await run(notes.clear()))).toEqual(["office-o-notes-one.service", "office-o-notes-one.timer"]);
@@ -148,14 +136,14 @@ test("a unit systemd loaded from another file is refused, wanted or retired, and
   const o = await office("o");
   const notes = hostTimers(o, "notes");
 
-  writeFileSync(join(root, "fragments/office-o-notes-one.timer"), "/etc/systemd/user/office-o-notes-one.timer\n");
+  fake.overrides.set("office-o-notes-one.timer", { fragment: "/etc/systemd/user/office-o-notes-one.timer" });
   expect((await failureOf(notes.set([daily("one")]))).message).toContain("office-o-notes-one.timer is loaded from /etc/systemd/user/office-o-notes-one.timer; office leaves it alone");
   expect(units()).toEqual([]);
-  expect(calls()).not.toContain("enable");
+  expect(fake.calls).toEqual([]);
 
-  rmSync(join(root, "fragments/office-o-notes-one.timer"));
+  fake.overrides.delete("office-o-notes-one.timer");
   await run(notes.set([daily("one")]));
-  writeFileSync(join(root, "fragments/office-o-notes-one.service"), "/run/systemd/user/office-o-notes-one.service\n");
+  fake.overrides.set("office-o-notes-one.service", { fragment: "/run/systemd/user/office-o-notes-one.service" });
   expect((await failureOf(notes.set([daily("two")]))).message).toContain("office-o-notes-one.service is loaded from /run/systemd/user/office-o-notes-one.service");
   expect(units()).toEqual(["office-o-notes-one.service", "office-o-notes-one.timer"]);
 });
@@ -165,13 +153,12 @@ test("status refuses a marked file systemd doesn't load, rather than reading it 
   const notes = hostTimers(o, "notes");
 
   await run(notes.set([daily("one")]));
-  writeFileSync(join(root, "active/office-o-notes-one.timer"), "");
-  writeFileSync(join(root, "fragments/office-o-notes-one.timer"), "/etc/systemd/user/office-o-notes-one.timer\n");
-  writeFileSync(join(root, "calls"), "");
+  fake.overrides.set("office-o-notes-one.timer", { fragment: "/etc/systemd/user/office-o-notes-one.timer" });
+  fake.reset();
   expect((await failureOf(notes.status())).message).toContain("office-o-notes-one.timer is loaded from /etc/systemd/user/office-o-notes-one.timer; office leaves it alone");
-  expect(calls()).not.toMatch(/--user (enable|disable|stop|start|daemon-reload)/);
+  expect(fake.calls).toEqual([]);
 
-  rmSync(join(root, "fragments/office-o-notes-one.timer"));
+  fake.overrides.delete("office-o-notes-one.timer");
   expect((await run(notes.status())).map(state => [state.id, state.active])).toEqual([["one", true]]);
 });
 
@@ -182,8 +169,8 @@ test("status reports a service left without its timer, and a timer without its s
   await run(notes.set([daily("one"), daily("two"), daily("three")]));
   rmSync(join(root, "units/office-o-notes-one.timer"));
   rmSync(join(root, "units/office-o-notes-two.service"));
-  writeFileSync(join(root, "active/office-o-notes-two.timer"), "");
-  writeFileSync(join(root, "calls"), "");
+  stopped("office-o-notes-three.timer");
+  fake.reset();
 
   expect(await run(notes.status())).toEqual([
     { id: "one", files: "service", active: false, calendar: "", persistent: false },
@@ -191,8 +178,8 @@ test("status reports a service left without its timer, and a timer without its s
     { id: "two", files: "timer", active: true, calendar: "*-*-* 06:00:00 UTC", persistent: true },
   ]);
   // Only the timers that are there are asked about; nothing is changed.
-  expect(calls().split("\n").filter(line => /^--user show office-o-notes-\w+\.timer /.test(line)).map(line => line.split(" ")[2])).toEqual(["office-o-notes-three.timer", "office-o-notes-two.timer"]);
-  expect(calls()).not.toMatch(/--user (enable|disable|stop|start|daemon-reload)/);
+  expect(fake.reads.filter(read => read.startsWith("timer "))).toEqual(["timer office-o-notes-three.timer", "timer office-o-notes-two.timer"]);
+  expect(fake.calls).toEqual([]);
   expect(removed(await run(notes.clear()))).toEqual(["office-o-notes-one.service", "office-o-notes-three.service", "office-o-notes-three.timer", "office-o-notes-two.timer"]);
   expect(await run(notes.status())).toEqual([]);
 });
@@ -213,11 +200,11 @@ test("ids and calendars must fit one safe unit name and line; a malformed list i
   expect(await run(notes.set([{ id: "long", calendar: long, run: ["x"] }]))).toContain(`timer office-o-notes-long: ${long}, long`);
   expect(unit("office-o-notes-long.timer")).toContain(`\nOnCalendar=${long}\nPersistent=true\n`);
   await run(notes.clear());
-  writeFileSync(join(root, "calls"), "");
+  fake.reset();
   expect((await failureOf(notes.set([daily("x"), daily("x")]))).message).toContain("office-o-notes-x is wanted twice");
   expect((await failureOf(notes.set([{ id: "x", calendar: "daily", run: [] }]))).message).toContain("takes a list of { id, calendar, run }");
   // SAFETY: deliberately not a list, as an untyped package could pass; the check at run time is what's tested.
   expect((await failureOf(notes.set("x" as never))).message).toContain("takes a list of { id, calendar, run }");
   expect(units()).toEqual([]);
-  expect(calls()).toBe("");
+  expect([...fake.calls, ...fake.reads]).toEqual([]);
 });

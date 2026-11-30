@@ -5,18 +5,17 @@
 // The new executable is downloaded beside the old one, checked against the release's SHA256SUMS,
 // run once to confirm it reports the release's version and commit, and only then renamed over the
 // old one. It changes no office: each office picks it up with `office sync` and `office up`.
-import { basename, dirname, join } from "node:path";
+import { dirname } from "node:path";
 
-import { Console, Effect, FileSystem, Option, Result, Stream } from "effect";
+import { Clock, Console, Effect, FileSystem, Option, Result, Stream } from "effect";
 import { CliError, Command, Flag } from "effect/cli";
-import * as Digest from "effect/crypto/Digest";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { Age, Version } from "../schema.ts";
 import { OfficeError } from "../office.ts";
-import { ageMs, type Release, releaseByTag, releases } from "../features/tools/releases.ts";
+import { downloadBytes, downloadFile } from "../features/tools/download.ts";
+import { GitHubReleases, type Release } from "../features/tools/github-releases.ts";
+import { ageMs } from "../features/tools/releases.ts";
 import { type Build, build, toolPath, toolRepository, version } from "../tool.ts";
 import { compareVersions } from "../versions.ts";
 
@@ -27,9 +26,6 @@ const releaseTag = /^\d+\.\d+\.\d+-\d{8}T\d{6}Z$/;
 const assetName = `office-${process.platform}-${process.arch}`;
 
 const sumsName = "SHA256SUMS";
-
-/** How long a download may take. */
-const downloadTimeoutMs = 600_000;
 
 /** How long the downloaded office may take to report its version. */
 const versionTimeoutMs = 60_000;
@@ -89,11 +85,11 @@ export type Selection = {
 
 /**
  * Picks the highest office release that publishes this machine's executable and SHA256SUMS and is
- * at least `age` old. A local build has no release version, so it is placed by the newest release
+ * at least `age` old at `now`. A local build has no release version, so it is placed by the newest release
  * built from its commit; a build of a commit no release has, or with uncommitted changes, gets no
  * baseline. Fails when no release publishes this machine's executable, or none can be verified.
  */
-export function selectRelease(listed: readonly Release[], current: Build, age: string, now = Date.now()): Result.Result<Selection, OfficeError> {
+export function selectRelease(listed: readonly Release[], current: Build, age: string, now: number): Result.Result<Selection, OfficeError> {
   const office = listed.filter((release) => releaseTag.test(release.tag_name) && !release.draft && release.published_at !== null);
 
   if (office.length === 0) return Result.fail(new OfficeError({ message: `${toolRepository} has no published releases of office` }));
@@ -124,8 +120,8 @@ export function selectRelease(listed: readonly Release[], current: Build, age: s
 /** The newest eligible release (see selectRelease), when it is newer than this `office`. */
 const newest = Effect.fnUntraced(function* (current: Build, age: string) {
   // The workflow keeps ten releases, but further pages are read so an old enough release is never missed.
-  const listed = yield* releases(toolRepository, 10);
-  const { chosen, tooNew, incomplete, baseline } = yield* Effect.fromResult(selectRelease(listed, current, age));
+  const listed = yield* (yield* GitHubReleases).releases(toolRepository, { pages: 10 });
+  const { chosen, tooNew, incomplete, baseline } = yield* Effect.fromResult(selectRelease(listed, current, age, yield* Clock.currentTimeMillis));
 
   if (incomplete.length > 0) yield* Console.log(`skipped, without ${sumsName}: ${incomplete.join(", ")}`);
 
@@ -157,7 +153,7 @@ const newest = Effect.fnUntraced(function* (current: Build, age: string) {
 const exact = Effect.fnUntraced(function* (current: Build, tag: string) {
   if (!releaseTag.test(tag)) return yield* new OfficeError({ message: `${tag} isn't an office release; releases are named like 0.1.0-20261116T163238Z` });
 
-  const release = yield* releaseByTag(toolRepository, tag);
+  const release = yield* (yield* GitHubReleases).release(toolRepository, tag);
 
   if (release === undefined || release.draft || release.published_at === null) return yield* new OfficeError({ message: `${toolRepository} has no release ${tag}` });
 
@@ -183,22 +179,6 @@ function listedHash(sums: string, name: string): string | undefined {
   return undefined;
 }
 
-/** The bytes at `url`, following redirects; `what` names them in a failure. */
-const fetchBytes = Effect.fnUntraced(function* (url: string, what: string) {
-  const client = yield* HttpClient.HttpClient;
-
-  return yield* Effect.gen(function* () {
-    const response = yield* client.execute(HttpClientRequest.get(url, { headers: { "user-agent": "office" } }));
-
-    if (response.status < 200 || response.status >= 300) return yield* new OfficeError({ message: `downloading ${what} answered HTTP ${response.status}` });
-
-    return new Uint8Array(yield* response.arrayBuffer);
-  }).pipe(
-    Effect.catchTag("HttpClientError", (error) => Effect.fail(new OfficeError({ message: `couldn't download ${what}: ${"cause" in error.reason && error.reason.cause instanceof Error ? error.reason.cause.message.trim() : error.message}` }))),
-    Effect.timeoutOrElse({ duration: downloadTimeoutMs, orElse: () => Effect.fail(new OfficeError({ message: `couldn't download ${what}: no answer within ${downloadTimeoutMs / 60_000} minutes` })) }),
-  );
-});
-
 /** What `executable --version` printed, trimmed; fails with what went wrong when it doesn't run or exits unsuccessfully. */
 const reportedVersion = Effect.fnUntraced(function* (executable: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -219,9 +199,8 @@ const reportedVersion = Effect.fnUntraced(function* (executable: string) {
 });
 
 /**
- * Replaces `executable` with `download`: written to a hidden file beside it (the same filesystem,
- * so the final rename is atomic), checked against SHA256SUMS, run with --version, then renamed
- * over it. Any failure leaves `executable` as it was and removes the download.
+ * Replaces `executable` with `download`, checked against SHA256SUMS and run with --version before
+ * it is renamed over it (`downloadFile`). Any failure leaves `executable` as it was and removes the download.
  */
 export const replaceExecutable = Effect.fn("update.replaceExecutable")(function* (executable: string, download: Download) {
   const fs = yield* FileSystem.FileSystem;
@@ -232,29 +211,23 @@ export const replaceExecutable = Effect.fn("update.replaceExecutable")(function*
     Effect.mapError(() => new OfficeError({ message: `can't write to ${dir}, so office update can't replace ${executable}. It never uses sudo: run it as the user who owns that folder, or install a release by hand (see README.md)` })),
   );
 
-  const temporary = join(dir, `.${basename(executable)}.update-${process.pid}`);
+  const expected = listedHash(new TextDecoder().decode(yield* downloadBytes(download.sums, `${download.tag}'s ${sumsName}`)), download.name);
 
-  yield* Effect.gen(function* () {
-    const expected = listedHash(new TextDecoder().decode(yield* fetchBytes(download.sums, `${download.tag}'s ${sumsName}`)), download.name);
+  if (expected === undefined) return yield* new OfficeError({ message: `${download.tag}'s ${sumsName} lists no ${download.name}; ${unchanged}` });
 
-    if (expected === undefined) return yield* new OfficeError({ message: `${download.tag}'s ${sumsName} lists no ${download.name}; ${unchanged}` });
+  yield* downloadFile(download.binary, executable, {
+    what: `${download.tag}'s ${download.name}`,
+    mode: 0o755,
+    sha256: { expected, mismatch: (actual) => new OfficeError({ message: `the downloaded ${download.name} has SHA-256 ${actual}, but ${download.tag}'s ${sumsName} lists ${expected}; ${unchanged}` }) },
+    check: (staged) => Effect.gen(function* () {
+      const reported = yield* reportedVersion(staged).pipe(Effect.mapError((reason) => new OfficeError({ message: `the downloaded office didn't run (${reason}); ${unchanged}` })));
+      const identity = `office ${download.tag} (commit ${download.commit ?? ""}`;
 
-    const bytes = yield* fetchBytes(download.binary, `${download.tag}'s ${download.name}`);
-    const actual = yield* Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, bytes)).pipe(Effect.provide(Digest.layerWebCrypto));
-
-    if (actual !== expected) return yield* new OfficeError({ message: `the downloaded ${download.name} has SHA-256 ${actual}, but ${download.tag}'s ${sumsName} lists ${expected}; ${unchanged}` });
-
-    yield* fs.writeFile(temporary, bytes, { mode: 0o755 }).pipe(Effect.mapError((error) => new OfficeError({ message: `${error.message}; ${unchanged}` })));
-
-    const reported = yield* reportedVersion(temporary).pipe(Effect.mapError((reason) => new OfficeError({ message: `the downloaded office didn't run (${reason}); ${unchanged}` })));
-    const identity = `office ${download.tag} (commit ${download.commit ?? ""}`;
-
-    if (!(download.commit === undefined ? reported.startsWith(identity) : reported === `${identity})`)) {
-      return yield* new OfficeError({ message: `the downloaded office reports "${reported}", not ${download.tag}${download.commit === undefined ? "" : ` at commit ${download.commit}`}; ${unchanged}` });
-    }
-
-    yield* fs.rename(temporary, executable).pipe(Effect.mapError((error) => new OfficeError({ message: `couldn't replace ${executable}: ${error.message}; ${unchanged}` })));
-  }).pipe(Effect.ensuring(fs.remove(temporary, { force: true }).pipe(Effect.ignore)));
+      if (!(download.commit === undefined ? reported.startsWith(identity) : reported === `${identity})`)) {
+        return yield* new OfficeError({ message: `the downloaded office reports "${reported}", not ${download.tag}${download.commit === undefined ? "" : ` at commit ${download.commit}`}; ${unchanged}` });
+      }
+    }),
+  }).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: `couldn't replace ${executable}: ${error.message}; ${unchanged}` }))));
 });
 
 export const update = Effect.fn("update.run")(function* ({ check, age, version: wanted }: UpdateOptions) {

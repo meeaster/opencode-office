@@ -4,7 +4,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { Config, Effect, FileSystem, Option } from "effect";
 
 import { OfficeError } from "../../office.ts";
-import { downloadTo, fileSha256 } from "./download.ts";
+import { downloadFile } from "./download.ts";
 import { machineFolders, type MachineFolders } from "../machine/paths.ts";
 import type { Candidate } from "./releases.ts";
 import { runCommand } from "./process.ts";
@@ -91,9 +91,8 @@ export function authoritativeDigest(digest: string | null | undefined): string |
 }
 
 /**
- * Installs `candidate`'s mise in host-tools: downloaded into a hidden folder beside its final
- * place, checked against the release's SHA-256 and its own `--version`, then renamed into place.
- * The download is removed whatever the outcome; an existing mise stays unless every check passed.
+ * Installs `candidate`'s mise in host-tools, checked against the release's SHA-256 and its own
+ * `--version` before it replaces anything (`downloadFile`): an existing mise stays unless every check passed.
  */
 export const installMise = Effect.fn("miseBootstrap.installMise")(function* (candidate: Candidate) {
   const unsupported = unsupportedHost(process.platform, process.arch);
@@ -111,22 +110,14 @@ export const installMise = Effect.fn("miseBootstrap.installMise")(function* (can
 
   if (wanted === undefined) return yield* new OfficeError({ message: `${name} has no authoritative SHA-256 digest; nothing was installed` });
 
-  const fs = yield* FileSystem.FileSystem;
-  const bin = join(hostToolsRoot(yield* machineFolders), "bin");
+  const path = managedMisePath(yield* machineFolders);
 
-  yield* fs.makeDirectory(bin, { recursive: true });
-
-  // mise is a multicall binary: a different basename is interpreted as a tool shim.
-  const staging = yield* fs.makeTempDirectory({ directory: bin, prefix: ".mise-" });
-  const temporary = join(staging, "mise");
-
-  yield* Effect.gen(function* () {
-    yield* downloadTo(asset.browser_download_url, name, temporary, { flag: "wx", mode: 0o755 });
-
-    if ((yield* fileSha256(temporary)) !== wanted) return yield* new OfficeError({ message: `${name} failed SHA-256 verification; nothing was installed` });
-
-    if ((yield* reported("mise", temporary))?.version !== candidate.version) return yield* new OfficeError({ message: `downloaded mise does not report ${candidate.version}; existing mise preserved` });
-
-    yield* fs.rename(temporary, join(bin, "mise"));
-  }).pipe(Effect.ensuring(fs.remove(staging, { recursive: true, force: true }).pipe(Effect.ignore)));
+  yield* downloadFile(asset.browser_download_url, path, {
+    what: name,
+    mode: 0o755,
+    sha256: { expected: wanted, mismatch: () => new OfficeError({ message: `${name} failed SHA-256 verification; nothing was installed` }) },
+    check: (staged) => Effect.gen(function* () {
+      if ((yield* reported("mise", staged))?.version !== candidate.version) return yield* new OfficeError({ message: `downloaded mise does not report ${candidate.version}; existing mise preserved` });
+    }),
+  });
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));

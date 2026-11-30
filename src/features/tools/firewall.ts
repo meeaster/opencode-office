@@ -1,4 +1,4 @@
-import { basename, dirname } from "node:path";
+import { basename } from "node:path";
 
 import { Effect, FileSystem, Result } from "effect";
 
@@ -14,7 +14,7 @@ import { claim, consentCommand, holdingRecord, type MachineFile, replaceReceipt 
 import { miseExecutable } from "./mise-bootstrap.ts";
 import { platformAsset } from "./releases.ts";
 import { behindSfwVariable, hostLayout, hostWrappers, wrapperFiles } from "./sfw.ts";
-import { downloadTo, fileSha256 } from "./download.ts";
+import { downloadFile } from "./download.ts";
 import { runCommand } from "./process.ts";
 
 /** The sfw pin `office up` runs: the one it last applied, else office.yaml's, else the tool's default. */
@@ -167,23 +167,16 @@ export const installSfw = Effect.fn("firewall.installSfw")(function* (office: Of
 
   if (recorded === undefined ? yield* occupied(path) : state === "changed") return yield* new OfficeError({ message: `${path} ${recorded === undefined ? `exists and ${folders.machineRecord} doesn't list it` : "changed since office installed it"}, so office leaves it; move it away and run office up` });
 
-  const fs = yield* FileSystem.FileSystem;
-  // Written beside the final file and renamed, so the wrappers never run half a download.
-  const staging = `${path}.new`;
+  yield* downloadFile(url, path, {
+    what: `sfw ${pin.version}`,
+    mode: 0o755,
+    sha256: { expected: digest, mismatch: () => new OfficeError({ message: `sfw ${pin.version} for ${platform} doesn't match office.lock's SHA-256; nothing was installed` }) },
+    check: (staged) => Effect.gen(function* () {
+      const reported = yield* runCommand([staged, "--version"], { timeout: 30_000 });
 
-  yield* fs.makeDirectory(dirname(path), { recursive: true });
-
-  yield* Effect.gen(function* () {
-    yield* downloadTo(url, `sfw ${pin.version}`, staging, { flag: "w", mode: 0o755 });
-
-    if ((yield* fileSha256(staging)) !== digest) return yield* new OfficeError({ message: `sfw ${pin.version} for ${platform} doesn't match office.lock's SHA-256; nothing was installed` });
-
-    const reported = yield* runCommand([staging, "--version"], { timeout: 30_000 });
-
-    if (reported.status !== 0 || !reported.stdout.includes(`version ${pin.version}`)) return yield* new OfficeError({ message: `the downloaded sfw doesn't report version ${pin.version}; nothing was installed` });
-
-    yield* fs.rename(staging, path);
-  }).pipe(Effect.ensuring(fs.remove(staging, { force: true }).pipe(Effect.ignore)));
+      if (reported.status !== 0 || !reported.stdout.includes(`version ${pin.version}`)) return yield* new OfficeError({ message: `the downloaded sfw doesn't report version ${pin.version}; nothing was installed` });
+    }),
+  });
 
   const file: MachineFile = { kind: "file", path, package: null, sha256: digest };
 
