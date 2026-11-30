@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compile } from "../../../build.ts";
+import { run as runEffect } from "../../../../test/support/effect.ts";
 import { applyOfficeTools, definitionText, fakeRegistry, settingsSchema, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 
 // An end-to-end test spawns the compiled office many times; under a parallel run it gets 30s, not Bun's 5s.
@@ -49,7 +50,7 @@ test("the installed unit keeps its installer identity and no-install policy acro
 
   try {
     for (const path of [bin, home, state, pkg]) mkdirSync(path, { recursive: true });
-    await compile(exe);
+    await runEffect(compile(exe));
 
     for (const tool of ["docker", "mise"]) writeFileSync(join(bin, tool), `#!/bin/sh\n${tool === "mise" ? fakeRegistry : ""}[ "$1" != --version ] || echo 2026.11.7\n`, { mode: 0o700 });
     writeFileSync(join(bin, "systemctl"), `#!/bin/sh

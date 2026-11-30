@@ -249,7 +249,7 @@ test("sync locks a Git package's commit in office.lock, keeps the entry when a c
   expect(await sync(loadOffice(office), { scope: "packages" })).toContain(`office.lock: locked demo at ${first.slice(0, 12)}`);
   const locked = readFileSync(lock, "utf8");
 
-  expect(readLockSection(office, "packages")).toEqual(new Map([["demo", { repo, path: "pkgs/demo", ref: "v1", commit: first }]]));
+  expect(await run(readLockSection(office, "packages"))).toEqual(new Map([["demo", { repo, path: "pkgs/demo", ref: "v1", commit: first }]]));
   expect(locked).not.toContain("opencode:");
 
   // A changed ref whose copy fails validation publishes nothing: the copy, its settings and the lock stay at v1.

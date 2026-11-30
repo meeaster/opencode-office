@@ -11,7 +11,6 @@
 // The packages' shared tools (`@office/tools`) are the office's own: their
 // entries in machine.toml are the owner's holds, which this job leaves as they are, and their
 // desired releases in office.lock are bumped as `office bump` bumps them, installing nothing.
-import { readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { Effect, FileSystem, Result, Schema, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
@@ -329,15 +328,19 @@ const upgradeVersions = Effect.fnUntraced(function* (office: Office, stage: Stag
   const path = join(office.dir, "office.yaml");
 
   // office.yaml is read and written under the lease office.lock's writers hold, so a package
-  // publication meanwhile isn't put back. The lease's edit is plain and synchronous, so it reads
-  // and writes office.yaml itself.
-  const edited = yield* Effect.try({
-    try: () => editLock(office.dir, (sections) => {
-      atomicWrite(path, setVersions(readFileSync(path, "utf8"), moves), statSync(path).mode & 0o777);
-      sections.runtime = next;
-    }, { replacing: "runtime" }),
-    catch: failureText,
-  }).pipe(Effect.result);
+  // publication meanwhile isn't put back.
+  const edited = yield* editLock(office.dir, (sections) => Effect.gen(function* () {
+    const text = yield* readText(path);
+    const { mode } = yield* (yield* FileSystem.FileSystem).stat(path);
+
+    yield* plain(() => atomicWrite(path, setVersions(text, moves), mode & 0o777));
+    sections.runtime = next;
+  }), { replacing: "runtime" }).pipe(
+    // atomicWrite is plain and throws Node's errors, which plain() keeps as defects: any failure is the line.
+    Effect.catchDefect(defect => Effect.fail(defect)),
+    Effect.mapError(failureText),
+    Effect.result,
+  );
 
   if (Result.isFailure(edited)) return { ...none, failures: [`office.yaml's versions: ${edited.failure}`] };
 
@@ -350,11 +353,11 @@ const upgradeVersions = Effect.fnUntraced(function* (office: Office, stage: Stag
  * included, whether or not it succeeded.
  */
 const bumpShared = Effect.fnUntraced(function* (office: Office, packages: readonly GatheredPackage[]) {
-  const read = plain(() => {
-    const tools = lockSections(readLockText(office.dir)).tools;
+  const read = readLockText(office.dir).pipe(Effect.map(text => {
+    const tools = lockSections(text).tools;
 
     return tools.ok ? tools.value : new Map<string, LockedTool>();
-  });
+  }));
 
   if ((yield* admitTools(office, packages)).managed.length === 0) return { moves: [], failures: [], notes: [] };
   const before = yield* read;

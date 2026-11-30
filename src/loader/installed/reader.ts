@@ -2,7 +2,6 @@ import { join } from "node:path";
 import { Effect, FileSystem, Schema, Stdio, Stream } from "effect";
 import { bindPaths } from "../../bound-paths.ts";
 import { resultDescriptor } from "../../command-stdout.ts";
-import { plain } from "../../lib/plain.ts";
 import { decode } from "../../parse.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import { startReader, workerStatus } from "../worker.ts";
@@ -40,7 +39,7 @@ export const bindReader = Effect.fn("installed.bindReader")(function* (dir: stri
   if (!read.ok) return yield* new OfficeError(`${file}: ${read.errors[0]}`);
   const unavailable = new Set(read.value);
 
-  yield* plain(() => bindPaths(dir, folder, unavailable, !Bun.isStandaloneExecutable && folder !== installedRoot(dir)));
+  yield* Effect.sync(() => bindPaths(dir, folder, unavailable, !Bun.isStandaloneExecutable && folder !== installedRoot(dir)));
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError(error.message))));
 
 /** The selection a set is published with, as its selection.json holds it. */

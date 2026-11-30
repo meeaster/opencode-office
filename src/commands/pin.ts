@@ -5,7 +5,6 @@ import { Console, Effect } from "effect";
 import { Command } from "effect/cli";
 
 import { httpClient } from "../lib/http.ts";
-import { plain } from "../lib/plain.ts";
 import type { Office } from "../office.ts";
 import { commandOffice, inReader, OfficeFlag } from "./invocation.ts";
 import { pinFor } from "../features/tools/releases.ts";
@@ -15,7 +14,7 @@ import { pinnedTools } from "../schema.ts";
 import { defaultPins, lockFile, readLock, writeLock } from "../versions.ts";
 
 export const pin = Effect.fn("pin.write")(function* (office: Office) {
-  const before = yield* plain(() => readLock(office.dir));
+  const before = yield* readLock(office.dir);
   const lock: Lock = { ...defaultPins };
   const lines: string[] = [];
 
@@ -30,7 +29,7 @@ export const pin = Effect.fn("pin.write")(function* (office: Office) {
     if (held?.version !== lock[tool].version || held.digest !== lock[tool].digest) lines.push(`${tool} ${held?.version ?? "(none)"} → ${version} ${lock[tool].digest}`);
   }
 
-  yield* plain(() => writeLock(office.dir, lock));
+  yield* writeLock(office.dir, lock);
 
   return lines.length === 0 ? [`${lockFile} already matches office.yaml`] : lines.map((line) => `pinned ${line}`);
 });

@@ -150,7 +150,7 @@ const main = Effect.gen(function* () {
   if (words.every(word => word === "--help" || word === "-h")) return yield* rootHelp(args, office, bound);
 
   // What the parser's --version prints, without loading it.
-  if (words.length === 1 && words[0] === "--version") return yield* Console.log(version());
+  if (words.length === 1 && words[0] === "--version") return yield* Console.log(yield* version());
 
   yield* (yield* commands).runCommand(args, bound);
 });

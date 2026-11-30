@@ -126,7 +126,7 @@ const composeStreamed = Effect.fnUntraced(function* (office: Office, args: strin
 /** The `docker compose` arguments for the office: its project and files, in the order Compose merges them, then `args`. */
 export const composeArguments = Effect.fn("compose.composeArguments")(function* (office: Office, args: string[]) {
   const fs = yield* FileSystem.FileSystem;
-  const files = ["-f", yield* plain(() => unpackedCompose())];
+  const files = ["-f", yield* unpackedCompose()];
 
   // After the tool's file, so they can't change executor, and before the office's own, which can
   // override a package's service.

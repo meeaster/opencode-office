@@ -33,7 +33,7 @@ test.each(["2.0.0-beta.64", "2.0.0-beta.48"])("a locked and applied Executor %s 
 
   const office = loadOffice(dir);
   const pins = { ...defaultPins, executor: { ...defaultPins.executor, version } };
-  writeLock(dir, pins);
+  await run(writeLock(dir, pins));
   await run(writeApplied(office, pins));
   const reports = await versionReports(office);
 
@@ -44,7 +44,7 @@ test("an Executor downgrade is reported as pending and refused", async () => {
   writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: ./state\ntools:\n  executor: 2.0.0-beta.48\n  sfw: 1.0.0\n");
 
   const office = loadOffice(dir);
-  writeLock(dir, { ...defaultPins, executor: { ...defaultPins.executor, version: "2.0.0-beta.48" }, sfw: { ...defaultPins.sfw, version: "1.0.0" } });
+  await run(writeLock(dir, { ...defaultPins, executor: { ...defaultPins.executor, version: "2.0.0-beta.48" }, sfw: { ...defaultPins.sfw, version: "1.0.0" } }));
   await run(writeApplied(office, { ...defaultPins, executor: { ...defaultPins.executor, version: "2.0.0-beta.64" } }));
   const reports = await versionReports(office);
 

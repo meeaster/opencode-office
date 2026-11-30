@@ -19,7 +19,7 @@ import { readAppliedSettings } from "../../../sdk/applied-settings.ts";
 import { toolPath } from "../../../src/tool.ts";
 
 /** office.lock's `packages:` section in the office at `dir`, as an object. */
-const readPackageLock = (dir: string) => Object.fromEntries(readLockSection(dir, "packages"));
+const readPackageLock = async (dir: string) => Object.fromEntries(await run(readLockSection(dir, "packages")));
 
 let dir: string;
 
@@ -150,7 +150,7 @@ packages:
   await synced();
   const locked = { demo: { repo: pkg, path: "demo", ref: pkgOne, commit: pkgOne }, fixed: { repo: pkg, path: "fixed", ref: pkgOne, commit: pkgOne }, tagged: { repo: pkg, path: "tagged", ref: "v1.0.0", commit: pkgOne } };
 
-  expect(readPackageLock(join(dir, "office"))).toEqual(locked);
+  expect(await readPackageLock(join(dir, "office"))).toEqual(locked);
 
   const pkgTwo = commit(pkg, { "demo/office.ts": markingDefinition("notes/DEMO.md", "from demo\n", greeting), "tagged/office.ts": definitionText("{}", "// Tagged two.") }, "v1.1.0");
 
@@ -168,7 +168,7 @@ packages:
   expect(updated.out).toContain("package fixed: pinned");
   expect(read(join(dir, "office/office.yaml"))).toBe(yaml.replace(`ref: "${pkgOne}"`, `ref: ${pkgTwo}`));
   // The tracked ref and its lock entry move together; the untracked tag moves in the lock only; a full SHA stays.
-  expect(readPackageLock(join(dir, "office"))).toEqual({ ...locked, demo: { ...locked.demo, ref: pkgTwo, commit: pkgTwo }, tagged: { ...locked.tagged, commit: pkgTwo } });
+  expect(await readPackageLock(join(dir, "office"))).toEqual({ ...locked, demo: { ...locked.demo, ref: pkgTwo, commit: pkgTwo }, tagged: { ...locked.tagged, commit: pkgTwo } });
   expect(record(".office/packages/tagged")).toMatchObject({ ref: "v1.0.0", commit: pkgTwo });
   expect(read(join(dir, "office/office.yaml"))).toContain("  # Follows the v1 line.\n");
   expect(record(".office/packages/demo")).toMatchObject({ commit: pkgTwo, ref: pkgTwo });
@@ -196,18 +196,18 @@ test("packages update publishes a missing lock entry again from the installed co
 
   write(join(dir, "office/office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: ${join(dir, "state")}\npackages:\n  - { name: tagged, repo: ${pkg}, path: tagged, ref: v1.0.0 }\n`);
   await synced();
-  expect(readPackageLock(join(dir, "office"))).toEqual({ tagged: { repo: pkg, path: "tagged", ref: "v1.0.0", commit: pkgOne } });
+  expect(await readPackageLock(join(dir, "office"))).toEqual({ tagged: { repo: pkg, path: "tagged", ref: "v1.0.0", commit: pkgOne } });
 
   const copied = record(".office/packages/tagged");
 
-  editLock(join(dir, "office"), (sections) => {
+  await run(editLock(join(dir, "office"), (sections) => {
     sections.packages = new Map();
-  });
+  }));
   const relocked = await update();
 
   expect(relocked.ok).toBe(true);
   expect(relocked.out).toContain(`package tagged: locked (none) → ${pkgOne} (tag v1.0.0; office.yaml unchanged)`);
-  expect(readPackageLock(join(dir, "office"))).toEqual({ tagged: { repo: pkg, path: "tagged", ref: "v1.0.0", commit: pkgOne } });
+  expect(await readPackageLock(join(dir, "office"))).toEqual({ tagged: { repo: pkg, path: "tagged", ref: "v1.0.0", commit: pkgOne } });
   expect(record(".office/packages/tagged")).toEqual(copied);
 });
 
@@ -348,12 +348,12 @@ test("packages update retries without a provider whose newer commit fails setup 
   for (const name of ["provider", "consumer"]) {
     expect(record(`.office/packages/${name}`).commit).toBe(first);
     expect(read(yaml)).toContain(`{name: ${name}, repo: ${repo}, ref: ${first}`);
-    expect(readPackageLock(join(dir, "office"))[name].commit).toBe(first);
+    expect((await readPackageLock(join(dir, "office")))[name].commit).toBe(first);
   }
 
   expect(record(".office/packages/healthy").commit).toBe(next);
   expect(read(yaml)).toContain(`{name: healthy, repo: ${repo}, ref: ${next}`);
-  expect(readPackageLock(join(dir, "office")).healthy.commit).toBe(next);
+  expect((await readPackageLock(join(dir, "office"))).healthy.commit).toBe(next);
   // The refused replacement leaves the installed copy, whose command still runs.
   expect(office("provider", "show").out).toBe("entries:one\n");
 });

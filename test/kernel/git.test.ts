@@ -11,7 +11,7 @@ import { syncLines as sync } from "../support/sync.fixture.ts";
 import { cloneShallow, git } from "../../src/git.ts";
 import { loadOffice } from "../../src/office.ts";
 import { readReceipts, sha256 } from "../../packages/seeds/store.ts";
-import { run } from "../support/effect.ts";
+import { failureOf, run } from "../support/effect.ts";
 import { PlainReporter } from "../../src/report/plain.ts";
 import { silentStage } from "../../src/report/reporter.ts";
 import { pluginDefinition, seedingDefinition, settingsSchema, writePackage } from "../support/test-package.ts";
@@ -166,7 +166,7 @@ test("a failed new reference leaves nothing behind; an existing unborn clone is 
 
   writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences:\n  - { name: up, url: ${upstream} }\n`);
   expect(await sync(loadOffice(office), { scope: "references" })).toEqual(["updated reference references/up"]);
-  expect(() => cloneShallow(upstream, "missing-branch", join(dir, "blocking"))).toThrow("missing-branch");
+  expect((await failureOf(cloneShallow(upstream, "missing-branch", join(dir, "blocking")))).message).toContain("missing-branch");
   expect(existsSync(join(dir, "blocking"))).toBe(false);
 });
 

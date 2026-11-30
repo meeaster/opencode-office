@@ -1,11 +1,9 @@
 // How packages reach each other: one directory link per package in a package set's
 // node_modules/@office, so `@office/<name>/…` resolves by ordinary node_modules lookup with the
 // package's package.json `exports` enforced by Bun.
-import { readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { Effect, FileSystem } from "effect";
 import { failure, type Change } from "../../lib/change.ts";
-import { plain } from "../../lib/plain.ts";
 import { OfficeError } from "../../office.ts";
 import { packageLinks } from "../../bound-paths.ts";
 import { sdkName } from "../sources/manifest.ts";
@@ -56,6 +54,9 @@ const entryAt = (path: string) => Effect.gen(function* () {
   return yield* (yield* FileSystem.FileSystem).lstat(path);
 }).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
 
+// Decoded keeping a byte-order mark, as readFileSync's "utf8" did.
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
+
 /**
  * Writes the SDK's source as `<folder>/node_modules/@office/sdk`, beside the package links, so
  * editors and tsc resolve a package's `@office/sdk` import. Its root is types only: its runtime
@@ -63,11 +64,10 @@ const entryAt = (path: string) => Effect.gen(function* () {
  * `./applied-settings` entry runs, for a package's Bun scripts.
  */
 export const writeSdk = Effect.fn("links.writeSdk")(function* (folder: string) {
+  const fs = yield* FileSystem.FileSystem;
   const target = join(packageLinks(folder), sdkName);
 
-  yield* plain(() => {
-    for (const file of toolFiles("sdk")) writeToolFile(join(target, file), readFileSync(toolPath(`sdk/${file}`), "utf8"));
-  });
+  for (const file of yield* toolFiles("sdk")) yield* writeToolFile(join(target, file), utf8.decode(yield* fs.readFile(toolPath(`sdk/${file}`)).pipe(Effect.mapError(error => new OfficeError({ message: error.message })))));
 });
 
 export const editorLinks = "packages/node_modules/@office";

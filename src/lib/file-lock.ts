@@ -1,4 +1,5 @@
 import { dlopen } from "bun:ffi";
+import { Effect } from "effect";
 
 // BSD flock locks an open file description. The last close (including after a
 // process death) releases it; inherited descriptors share the lock.
@@ -11,8 +12,9 @@ function load() {
 
 let libc: ReturnType<typeof load> | undefined;
 
-export function tryFileLock(fd: number, shared: boolean) {
+/** Takes `fd`'s lock without waiting: whether it was free. */
+export const tryFileLock = (fd: number, shared: boolean) => Effect.sync(() => {
   libc ??= load();
 
   return libc.symbols.flock(fd, (shared ? 1 : 2) | 4) === 0;
-}
+});

@@ -24,11 +24,14 @@ import { gatherPackages } from "../../../gather.ts";
 import { failureOf, run as runEffect } from "../../../../test/support/effect.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { applyOfficeTools, definitionText, isOfficeTool, officePlan, officeRegistry, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
-import { defaultPins, lockSections, readLockText } from "../../../versions.ts";
+import { defaultPins, lockSections } from "../../../versions.ts";
 
 let dir: string;
 
 let office: string;
+
+/** office.lock's text, or null when there is none. */
+const lockText = () => existsSync(join(office, "office.lock")) ? readFileSync(join(office, "office.lock"), "utf8") : null;
 
 let fake: string;
 
@@ -121,7 +124,7 @@ async function published(): Promise<void> {
 }
 
 function locked() {
-  const read = lockSections(readLockText(office)).tools;
+  const read = lockSections(lockText()).tools;
 
   if (!read.ok) throw read.error;
 
@@ -164,7 +167,7 @@ test("sync records a release for a new or raised requirement before it publishes
   expect(readFileSync(activeRecord(toolsState(loadOffice(office))), "utf8")).toBe(applied);
 
   // No eligible release meets a newer minimum: nothing is published and office.lock is as it was.
-  const before = { installed: installed(), lock: readLockText(office) };
+  const before = { installed: installed(), lock: lockText() };
 
   requires("delta", "core:bun", "1.4.9", "bun");
   select("alpha", "beta", "gamma", "delta");
@@ -172,7 +175,7 @@ test("sync records a release for a new or raised requirement before it publishes
   const refused = await run();
 
   expect(refused).toContain("FAILED mise selected tool core:bun 1.4.6, below the 1.4.9 package alpha and package delta and package gamma need; office.lock is left as it was");
-  expect({ installed: installed(), lock: readLockText(office) }).toEqual(before);
+  expect({ installed: installed(), lock: lockText() }).toEqual(before);
 });
 
 /** Why sync selects no release while Socket Firewall at its place isn't the copy office installed. */
@@ -229,13 +232,13 @@ test("while Socket Firewall can't run, sync refuses to publish against a recorde
   answers({ "core:bun": "1.4.4" });
   await run();
   rmSync(hostLayout(hostFolders(), "").sfw);
-  const before = { installed: installed(), lock: readLockText(office) };
+  const before = { installed: installed(), lock: lockText() };
 
   requires("beta", "core:bun", "1.4.5", "bun");
   select("alpha", "beta");
 
   expect(await run()).toContain(`FAILED office.lock records tool core:bun 1.4.4, which no longer serves its packages, and no other is selected: ${sfwNotInstalled()}, then office sync`);
-  expect({ installed: installed(), lock: readLockText(office) }).toEqual(before);
+  expect({ installed: installed(), lock: lockText() }).toEqual(before);
 });
 
 test("the CLI's lookups, the environment file and native tasks take the applied shared tools; machine.toml's holds of them never reach mise's global config", async () => {

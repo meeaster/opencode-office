@@ -23,11 +23,14 @@ import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { registryProblem } from "../../../../test/support/registries.fixture.ts";
 import { run as runEffect } from "../../../../test/support/effect.ts";
 import { applyOfficeTools, definitionText, settingsSchema, isOfficeTool, officePlan, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
-import { lockSections, readLockText } from "../../../versions.ts";
+import { lockSections } from "../../../versions.ts";
 
 let dir: string;
 
 let office: string;
+
+/** office.lock's text, or null when there is none. */
+const lockText = () => existsSync(join(office, "office.lock")) ? readFileSync(join(office, "office.lock"), "utf8") : null;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "office-shared-tools-"));
@@ -132,7 +135,7 @@ function fakeMise(stdout: string, { stderr = "", status = 0, releases = {} }: Fa
 }
 
 const lockedTools = () => {
-  const read = lockSections(readLockText(office)).tools;
+  const read = lockSections(lockText()).tools;
 
   if (!read.ok) throw read.error;
 

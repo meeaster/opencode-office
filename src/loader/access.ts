@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { Effect, FileSystem, Result, Schema } from "effect";
 
 import { OfficeError, type Office } from "../office.ts";
-import { plain, plainPromise } from "../lib/plain.ts";
+import { plain } from "../lib/plain.ts";
 import { readPackageJson } from "./sources/manifest.ts";
 import { runEvaluator } from "./worker.ts";
 import { resolvePackages } from "./sources/selection.ts";
@@ -64,7 +64,7 @@ const namesAccess = (dir: string) => fileIs(join(dir, "package.json"), AccessFie
 const unpack = Effect.fnUntraced(function* (name: string, folder: string) {
   const fs = yield* FileSystem.FileSystem;
 
-  for (const [file, content] of yield* plainPromise(() => builtinFiles(name))) {
+  for (const [file, content] of yield* builtinFiles(name)) {
     yield* fs.makeDirectory(dirname(join(folder, file)), { recursive: true });
     yield* fs.writeFileString(join(folder, file), content);
   }

@@ -17,13 +17,13 @@ test("a newer desired release waits for an upgrade, which stages every change be
   provides("gamma", "widget", "1.0.0", ["1.0.0", "1.1.0"]);
   select("alpha", "gamma");
   await sync(loadOffice(office), { scope: "packages" });
-  lock({ "core:bun": { version: "1.4.4" } });
+  await lock({ "core:bun": { version: "1.4.4" } });
   expect((await apply(fakeMise())).ok).toBe(true);
 
   // A bump and the owner's new provider version: plain apply keeps what is active; a consumer needing the newer one is told to upgrade.
   select("alpha", "gamma, settings: {version: 1.1.0}");
   await sync(loadOffice(office), { scope: "packages" });
-  lock({ "core:bun": { version: "1.4.5" } });
+  await lock({ "core:bun": { version: "1.4.5" } });
   const held = active();
 
   expect(await apply(fakeMise())).toEqual({ ok: true, lines: ["tool widget 1.0.0 stays active; 1.1.0 is desired: office up --upgrade switches to it", "tool core:bun 1.4.4 stays active; 1.4.5 is desired: office up --upgrade switches to it"] });
@@ -57,19 +57,19 @@ test("an upgrade refuses a downgrade, a desired release below a minimum or off t
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
   await sync(loadOffice(office), { scope: "packages" });
-  lock({ "core:bun": { version: "1.4.5" } });
+  await lock({ "core:bun": { version: "1.4.5" } });
   expect((await apply(fakeMise())).ok).toBe(true);
   const before = active();
 
-  const refusals: [() => void, string][] = [
+  const refusals: [() => Promise<void>, string][] = [
     [() => lock({ "core:bun": { version: "1.4.4" } }), "FAILED refused tool core:bun 1.4.4: it is older than 1.4.5, the highest version applied here, and a tool is never downgraded"],
     [() => lock({ "core:bun": { version: "1.4.3" } }), "FAILED office.lock records tool core:bun 1.4.3, below the 1.4.4 package alpha needs; run office bump"],
     [() => lock({}), "FAILED office.lock has no release of tool core:bun, which package alpha requires; run office bump"],
-    [() => { lock({ "core:bun": { version: "1.4.6" } }); write(join(office, "machine.toml"), '[tools]\nbun = "1.4.5"\n'); }, "FAILED machine.toml holds tool bun at 1.4.5, but office.lock records 1.4.6; run office bump"],
+    [async () => { await lock({ "core:bun": { version: "1.4.6" } }); write(join(office, "machine.toml"), '[tools]\nbun = "1.4.5"\n'); }, "FAILED machine.toml holds tool bun at 1.4.5, but office.lock records 1.4.6; run office bump"],
   ];
 
   for (const [arrange, refusal] of refusals) {
-    arrange();
+    await arrange();
     const mise = fakeMise();
     const result = await apply(mise, true);
 
@@ -81,7 +81,7 @@ test("an upgrade refuses a downgrade, a desired release below a minimum or off t
 
   // A prerequisite mise needs and doesn't find fails the stage with mise's error; nothing is substituted or switched.
   rmSync(join(office, "machine.toml"));
-  lock({ "core:bun": { version: "1.4.6" } });
+  await lock({ "core:bun": { version: "1.4.6" } });
   const missing = fakeMise({ broken: { "core:bun": "unzip is required to extract bun-linux-x64.zip but was not found" } });
   const prerequisite = await apply(missing, true);
 
@@ -99,7 +99,7 @@ test("each run reconciles executables with the current consumers: a new executab
   const age = officeTools.find(tool => tool.tool === "aqua:FiloSottile/age");
   const version = age?.version ?? "";
 
-  lock({ "aqua:FiloSottile/age": { version } });
+  await lock({ "aqua:FiloSottile/age": { version } });
   const unchanged = fakeMise();
 
   // Every executable the consumers name is applied already: nothing stages.
@@ -120,7 +120,7 @@ test("each run reconciles executables with the current consumers: a new executab
   requires("gamma", "core:bun", "1.4.5", "bun");
   select("alpha", "beta", "gamma");
   await sync(loadOffice(office), { scope: "packages" });
-  lock({ "aqua:FiloSottile/age": { version }, "core:bun": { version: "1.4.5" } });
+  await lock({ "aqua:FiloSottile/age": { version }, "core:bun": { version: "1.4.5" } });
   expect((await apply(fakeMise())).ok).toBe(true);
   select("alpha", "beta");
   await sync(loadOffice(office), { scope: "packages" });
@@ -132,7 +132,7 @@ test("each run reconciles executables with the current consumers: a new executab
   requires("delta", "core:bun", "1.4.4", "bun");
   select("alpha", "beta", "delta");
   await sync(loadOffice(office), { scope: "packages" });
-  lock({ "aqua:FiloSottile/age": { version }, "core:bun": { version: "1.4.4" } });
+  await lock({ "aqua:FiloSottile/age": { version }, "core:bun": { version: "1.4.4" } });
   const lower = fakeMise();
 
   expect((await apply(lower)).lines).toEqual(["FAILED refused tool core:bun 1.4.4: it is older than 1.4.5, the highest version applied here, and a tool is never downgraded", "FAILED no tool was installed or switched"]);

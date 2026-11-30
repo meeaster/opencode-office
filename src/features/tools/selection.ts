@@ -25,7 +25,6 @@ import { Effect, FileSystem } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 
 import type { GatheredPackage } from "../../gather.ts";
-import { plain } from "../../lib/plain.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { type Office, OfficeError } from "../../office.ts";
 import type { ToolLock } from "../../lock-schema.ts";
@@ -147,7 +146,7 @@ function unmetDemands(admission: Admission, locked: ToolLock): Demand[] {
 /** The mise-managed tools whose release office.lock records (if any) no longer serves them, each with that release; empty while admission finds a problem. */
 export const unmetTools = Effect.fn("selection.unmetTools")(function* (office: Office, packages: readonly GatheredPackage[], registry: RegistryRead = officeRegistry(office)) {
   const admission = yield* admitTools(office, packages, registry);
-  const read = (yield* plain(() => lockSections(readLockText(office.dir)))).tools;
+  const read = lockSections(yield* readLockText(office.dir)).tools;
 
   if (admission.problems.length || !read.ok) return [];
 
@@ -246,7 +245,7 @@ export const planTools = Effect.fn("selection.planTools")(function* (office: Off
 
   if (admission.problems.length) return { ok: false, lines: [...admission.problems.map(problem => `FAILED ${problem.message}`), `FAILED the packages' tools don't pass admission; ${lockFile} is left as it was`] } satisfies ToolSelection;
 
-  const read = (yield* plain(() => lockSections(readLockText(office.dir)))).tools;
+  const read = lockSections(yield* readLockText(office.dir)).tools;
 
   if (!read.ok) return failed(read.error.message);
   const demands = (unmet ? unmetDemands(admission, read.value) : admission.managed).toSorted((a, b) => a.name.localeCompare(b.name));
@@ -313,7 +312,7 @@ export const planTools = Effect.fn("selection.planTools")(function* (office: Off
 export const selectTools = Effect.fn("selection.selectTools")(function* (office: Office, packages: readonly GatheredPackage[], inputs: SelectionInputs & { unmet?: boolean }) {
   const { ok, lines, edit } = yield* planTools(office, packages, inputs);
 
-  if (edit) yield* plain(() => editLock(office.dir, sections => { sections.tools = edit(sections.tools); }));
+  if (edit) yield* editLock(office.dir, sections => { sections.tools = edit(sections.tools); });
 
   return { ok, lines } satisfies Selection;
 });

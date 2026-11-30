@@ -2,7 +2,6 @@ import { join } from "node:path";
 
 import { Effect, FileSystem, Schema } from "effect";
 
-import { plain } from "../../lib/plain.ts";
 
 import { type HostPlatform, Lock } from "../../lock-schema.ts";
 import { type Office, OfficeError } from "../../office.ts";
@@ -34,7 +33,7 @@ export function hostPlatform(platform = process.platform, arch = process.arch): 
 export const wantedPins = Effect.fn("runtimePins.wantedPins")(function* (office: Office) {
   if (!office.tools.pinsVersions) return defaultPins;
 
-  const lock = yield* plain(() => readLock(office.dir));
+  const lock = yield* readLock(office.dir);
 
   if (lock === undefined) {
     const present = yield* FileSystem.FileSystem.use(fs => fs.exists(join(office.dir, lockFile))).pipe(Effect.orElseSucceed(() => false));

@@ -79,13 +79,13 @@ export async function published(): Promise<void> {
   await sync(loadOffice(office), { scope: "packages" });
 }
 
-export function lock(tools: Record<string, LockedTool>): void {
-  editLock(office, sections => {
+export function lock(tools: Record<string, LockedTool>): Promise<void> {
+  return run(editLock(office, sections => {
     // The office package's own tools stay recorded beside the ones the test sets.
     const kept: [string, LockedTool][] = officeTools.map(({ tool, version }) => [tool, sections.tools.get(tool) ?? { version }]);
 
     sections.tools = new Map([...kept, ...Object.entries(tools)]);
-  });
+  }));
 }
 
 export type Call = { argv: readonly string[]; cwd: string; env: Readonly<Partial<Record<string, string>>>; files: string[] };

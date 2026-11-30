@@ -4,7 +4,7 @@ import { Effect, FileSystem, Result } from "effect";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { excludeCopy, planCopy, stagingFolder } from "../../../sdk/copy-tree.ts";
-import { RenameError, renameNoReplace } from "../../lib/no-replace.ts";
+import { renameNoReplace } from "../../lib/no-replace.ts";
 import { plain } from "../../lib/plain.ts";
 import { OfficeError, type Office } from "../../office.ts";
 import type { InstalledPackages } from "../../loader/definitions/inventory.ts";
@@ -19,13 +19,15 @@ import { cloneFolder, entries, entry as entryAt, pluginFolder, readCopies, write
 export { stagingFolder };
 
 /** Sync owns entries in these directories, never the targets of a redirected parent. */
-export function requirePluginDestination(office: Office) {
-  for (const folder of [".opencode", pluginFolder, ".office", cloneFolder, stagingFolder]) {
-    const info = lstatSync(join(office.dir, folder), { throwIfNoEntry: false });
+export const requirePluginDestination = Effect.fn("opencode.requirePluginDestination")(function* (office: Office) {
+  const fs = yield* FileSystem.FileSystem;
 
-    if (info && !info.isDirectory()) throw new OfficeError(`cannot deliver plugins: ${folder} is not an office directory (refusing to follow or replace it)`);
+  for (const folder of [".opencode", pluginFolder, ".office", cloneFolder, stagingFolder]) {
+    const info = yield* fs.lstat(join(office.dir, folder)).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
+
+    if (info && info.type !== "Directory") return yield* new OfficeError({ message: `cannot deliver plugins: ${folder} is not an office directory (refusing to follow or replace it)` });
   }
-}
+}, officeFailure);
 
 /** Each `plugins:` entry: its checkout in `.office/plugins/<name>`, linked as `.opencode/plugins/<name>`. */
 export function pluginClones(office: Office) {
@@ -195,12 +197,12 @@ export const placeLink = Effect.fn("opencode.placeLink")(function* (office: Offi
 
     yield* fs.makeDirectory(dirname(path), { recursive: true });
 
-    const renamed = yield* Effect.try({ try: () => renameNoReplace(staged, path), catch: (error) => error }).pipe(Effect.result);
+    const renamed = yield* renameNoReplace(staged, path).pipe(Effect.result);
 
     if (Result.isSuccess(renamed)) return;
-    const error = renamed.failure;
+    const { code } = renamed.failure;
 
-    if (!(error instanceof RenameError) || !["EINVAL", "ENOSYS"].includes(error.code)) return yield* new OfficeError({ message: `could not place ${at}${error instanceof RenameError ? ` (${error.code})` : ""}; ${outcome}` });
+    if (!["EINVAL", "ENOSYS"].includes(code)) return yield* new OfficeError({ message: `could not place ${at} (${code}); ${outcome}` });
 
     // Exclusive creation.
     yield* fs.symlink(target, path).pipe(Effect.catchTag("PlatformError", () => Effect.gen(function* () {
@@ -226,7 +228,7 @@ function restartNotice(name: string) {
 export const deliverPlugins = Effect.fn("opencode.deliverPlugins")(function* (office: Office, installed: PluginPlan, exclude: (path: string) => readonly string[]) {
   const fs = yield* FileSystem.FileSystem;
 
-  yield* plain(() => requirePluginDestination(office));
+  yield* requirePluginDestination(office);
 
   for (const item of installed.installed) {
     const claim = installed.declarations.get(item.entry.name);
@@ -249,7 +251,7 @@ export const deliverPlugins = Effect.fn("opencode.deliverPlugins")(function* (of
 
   for (const name of copies) {
     if (installed.unread.has(name) || plans.has(name)) continue;
-    yield* plain(() => requirePluginDestination(office));
+    yield* requirePluginDestination(office);
     yield* fs.remove(join(folder, name), { recursive: true, force: true });
     copies.delete(name);
     yield* writeCopies(office, copies);

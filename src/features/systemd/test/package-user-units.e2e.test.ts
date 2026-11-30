@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compile } from "../../../build.ts";
+import { run } from "../../../../test/support/effect.ts";
 import { applyOfficeTools, definitionText, fakeRegistry, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 
 // An end-to-end test spawns the compiled office many times; under a parallel run it gets 30s, not Bun's 5s.
@@ -70,7 +71,7 @@ test("office up installs a package's native unit, holds it unchanged, check sees
 
   try {
     for (const path of [bin, home, state, join(pkg, "units")]) mkdirSync(path, { recursive: true });
-    await compile(exe);
+    await run(compile(exe));
 
     for (const tool of ["docker", "mise"]) writeFileSync(join(bin, tool), `#!/bin/sh\n${tool === "mise" ? fakeRegistry : ""}[ "$1" != --version ] || echo 2026.11.7\n`, { mode: 0o700 });
     writeFileSync(join(bin, "systemctl"), systemctl(root), { mode: 0o700 });

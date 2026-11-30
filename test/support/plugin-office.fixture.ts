@@ -54,7 +54,7 @@ export async function officePlugin<Plugin>(name: string, office: string, package
   mkdirSync(plugin, { recursive: true });
   writeFileSync(join(office, "office.yaml"), `name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [${name}]\n`);
   cpSync(toolPath(`packages/${name}/skills`), join(packageDir, "skills"), { recursive: true });
-  writeFileSync(join(plugin, "index.js"), await bundlePlugin(name));
+  writeFileSync(join(plugin, "index.js"), await run(bundlePlugin(name)));
   await run(writeAppliedSnapshot(office, packages));
 
   return importPlugin(join(plugin, "index.js"));

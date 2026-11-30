@@ -3,7 +3,6 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { openCheckoutLease } from "../../../../src/checkout-lease.ts";
 import { git } from "../../../../src/git.ts";
 import { changeText, isFailure } from "../../../../src/lib/change.ts";
 import { packageLockProblems, publishPackages } from "../../../../src/loader/publication/publish.ts";
@@ -13,6 +12,7 @@ import { editLock, readLockSection } from "../../../../src/versions.ts";
 import { definitionText, writePackage } from "../../../support/test-package.ts";
 import { syncLines as sync } from "../../../support/sync.fixture.ts";
 import { run } from "../../../support/effect.ts";
+import { holdLease } from "../../../support/lease.ts";
 
 let dir: string;
 
@@ -46,12 +46,12 @@ function select(...packages: { name: string; repo: string; path: string; ref: st
 }
 
 function setPackages(entries: Record<string, LockedPackage>) {
-  editLock(dir, (sections) => {
+  return run(editLock(dir, (sections) => {
     sections.packages = new Map(Object.entries(entries));
-  });
+  }));
 }
 
-const lockEntries = () => Object.fromEntries(readLockSection(dir, "packages"));
+const lockEntries = async () => Object.fromEntries(await run(readLockSection(dir, "packages")));
 const active = () => lstatSync(join(dir, ".office/packages/office")).ino;
 
 async function publish() {
@@ -74,28 +74,28 @@ test("publication uses a matching lock over a moved ref and replaces stale lock 
   const source = { repo, path: "pkg", ref: "main" };
 
   select({ name: "notes", ...source });
-  setPackages({ notes: { ...source, commit: first }, gone: { ...source, commit: first } });
+  await setPackages({ notes: { ...source, commit: first }, gone: { ...source, commit: first } });
   await publish();
   const copy = join(dir, ".office/packages/notes");
 
   expect(readFileSync(join(copy, "office.ts"), "utf8")).toBe(firstDefinition);
-  expect(lockEntries()).toEqual({ notes: { ...source, commit: first } });
+  expect(await lockEntries()).toEqual({ notes: { ...source, commit: first } });
 
   for (const stale of [{ ref: "other" }, { path: "old-path" }, { repo: join(dir, "old-repo") }]) {
     rmSync(copy, { recursive: true });
-    setPackages({ notes: { ...source, ...stale, commit: first } });
+    await setPackages({ notes: { ...source, ...stale, commit: first } });
     await publish();
     expect(readFileSync(join(copy, "office.ts"), "utf8")).toBe(secondDefinition);
-    expect(lockEntries()).toEqual({ notes: { ...source, commit: second } });
+    expect(await lockEntries()).toEqual({ notes: { ...source, commit: second } });
   }
 
   // A hand-edited lock can name a commit that contradicts its own full-SHA ref.
   const pinned = { ...source, ref: second };
 
   select({ name: "notes", ...pinned });
-  setPackages({ notes: { ...pinned, commit: first } });
+  await setPackages({ notes: { ...pinned, commit: first } });
   await publish();
-  expect(lockEntries()).toEqual({ notes: { ...pinned, commit: second } });
+  expect(await lockEntries()).toEqual({ notes: { ...pinned, commit: second } });
 });
 
 test("publication adopts a matching copy offline, preserves a failed package's lock and drops deselected entries", async () => {
@@ -109,20 +109,20 @@ test("publication adopts a matching copy offline, preserves a failed package's l
   select({ name: "notes", ...source });
   await publish();
   renameSync(repo, `${repo}-offline`);
-  setPackages({});
+  await setPackages({});
   await publish();
-  expect(lockEntries()).toEqual({ notes });
+  expect(await lockEntries()).toEqual({ notes });
 
   select({ name: "notes", ...source, ref: "next" });
   const partial = await run(publishPackages(loadOffice(dir), false));
 
   expect(partial).toMatchObject({ published: true, lines: expect.arrayContaining([expect.objectContaining({ failure: expect.stringContaining("FAILED .office/packages/notes") })]) });
-  expect(lockEntries()).toEqual({ notes });
+  expect(await lockEntries()).toEqual({ notes });
   expect(readFileSync(join(dir, ".office/packages/notes/office.ts"), "utf8")).toBe(definitionText("{}"));
 
   select();
   await publish();
-  expect(lockEntries()).toEqual({});
+  expect(await lockEntries()).toEqual({});
   expect(existsSync(join(dir, "office.lock"))).toBe(false);
 });
 
@@ -136,7 +136,7 @@ test("a rejected candidate holds back a consumer whose published copy depended o
   await publish();
 
   const previous = active();
-  const locked = lockEntries();
+  const locked = await lockEntries();
   const update = (revision: string) => run(publishPackages(loadOffice(dir), false, { yaml: text => text, apply: false, names, commits: new Map(names.map(name => [name, revision])) }));
 
   writePackage(join(repo, "consumer/office.ts"), definitionText("{}"));
@@ -147,7 +147,7 @@ test("a rejected candidate holds back a consumer whose published copy depended o
   expect(rejected.lines.map(changeText).join("\n")).toContain("rejected provider");
   expect(rejected.rejected?.sort()).toEqual(["consumer", "provider"]);
   expect(active()).toBe(previous);
-  expect(lockEntries()).toEqual(locked);
+  expect(await lockEntries()).toEqual(locked);
 
   writePackage(join(repo, "provider/office.ts"), definitionText("{}"));
   writePackage(join(repo, "consumer/office.ts"), definitionText('{ setup: () => Effect.fail(new PackageError({ message: "rejected consumer" })) }'));
@@ -205,24 +205,24 @@ test("check reports a Git package's missing or mismatched office.lock entry, a c
 
   expect(await run(packageLockProblems(office))).toEqual(["office.lock has no entry for package notes (office sync locks its commit)"]);
 
-  setPackages({ notes: { repo, path: "notes", ref: "v1", commit: locked } });
+  await setPackages({ notes: { repo, path: "notes", ref: "v1", commit: locked } });
   expect(await run(packageLockProblems(office))).toEqual(["office.lock doesn't match office.yaml for package notes: ref (v1, office.yaml v2) (office sync resolves it again and rewrites the entry)"]);
 
-  setPackages({ notes: { repo, path: "notes", ref: "v2", commit: locked } });
+  await setPackages({ notes: { repo, path: "notes", ref: "v2", commit: locked } });
   expect(await run(packageLockProblems(office))).toEqual([`package notes is installed at ${installed.slice(0, 12)}, but office.lock locks ${locked.slice(0, 12)} (office sync installs the locked commit)`]);
 
-  setPackages({ notes: { repo, path: "notes", ref: "v2", commit: installed } });
+  await setPackages({ notes: { repo, path: "notes", ref: "v2", commit: installed } });
   expect(await run(packageLockProblems(office))).toEqual([]);
 
   // An entry for a package office.yaml no longer selects, such as one removed by hand.
-  setPackages({ notes: { repo, path: "notes", ref: "v2", commit: installed }, constructor: { repo, path: "gone", ref: "v1", commit: locked } });
+  await setPackages({ notes: { repo, path: "notes", ref: "v2", commit: installed }, constructor: { repo, path: "gone", ref: "v1", commit: locked } });
   expect(await run(packageLockProblems(office))).toEqual(["office.lock locks package constructor, which office.yaml no longer selects from a Git repository (office sync removes the entry)"]);
 
   // Ownership conflicts, a local folder and a Git entry with built-in names, don't hide unrelated drift
   // or make the conflicting Git entry's lock entry look deselected.
   mkdirSync(join(dir, "packages/references"), { recursive: true });
   writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - { name: notes, repo: ${repo}, path: notes, ref: v2 }\n  - { name: browser, repo: ${repo}, path: browser, ref: v1 }\n`);
-  setPackages({ notes: { repo, path: "notes", ref: "v2", commit: locked }, browser: { repo, path: "browser", ref: "v1", commit: locked } });
+  await setPackages({ notes: { repo, path: "notes", ref: "v2", commit: locked }, browser: { repo, path: "browser", ref: "v1", commit: locked } });
   expect(await run(packageLockProblems(loadOffice(dir)))).toEqual([`package notes is installed at ${installed.slice(0, 12)}, but office.lock locks ${locked.slice(0, 12)} (office sync installs the locked commit)`]);
 });
 
@@ -231,13 +231,10 @@ test("a package application lock that can't be opened or is held fails the sync 
   const file = join(dir, ".office/resolved/checkout-leases/.package-application.lock");
 
   // Held by another sync: here, this process's own descriptor.
-  const held = openCheckoutLease(dir, ".package-application");
+  {
+    await using _held = await holdLease(dir, ".package-application");
 
-  try {
-    held.acquire();
     expect(await sync(loadOffice(dir), { scope: "packages" })).toEqual([expect.stringMatching(/^FAILED cannot take the package application lock: another office sync or package update holds \.office\/resolved\/checkout-leases\/\.package-application\.lock; retry once it finishes/)]);
-  } finally {
-    held[Symbol.dispose]();
   }
 
   // A link where the lock file goes is never followed.

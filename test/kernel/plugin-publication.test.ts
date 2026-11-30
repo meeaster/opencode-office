@@ -3,8 +3,11 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { clonePluginStreamed, existingPluginDestination, git, PluginCheckoutProblem } from "../../src/git.ts";
+import { Effect } from "effect";
+
+import { clonePluginStreamed, existingPluginDestination, git, type NoReplaceRename, PluginCheckoutProblem } from "../../src/git.ts";
 import { renameNoReplace } from "../../src/lib/no-replace.ts";
+import { failureOf, run } from "../support/effect.ts";
 
 // Owner races at exact steps of first delivery, through the rename seam instead of timing.
 let root: string, remote: string, office: string, dir: string;
@@ -31,23 +34,36 @@ const ownerFile = (path: string) => writeFileSync(path, "owner\n", { flag: "wx" 
 function racing(matches: (from: string, to: string) => boolean, before: () => void, after = () => {}) {
   let raced = false;
 
-  return (from: string, to: string) => {
+  return (from: string, to: string) => Effect.suspend(() => {
     if (raced || !matches(from, to)) return renameNoReplace(from, to);
     raced = true;
     before();
 
-    try {
-      renameNoReplace(from, to);
-    } finally {
-      after();
-    }
-  };
+    return renameNoReplace(from, to).pipe(Effect.ensuring(Effect.sync(after)));
+  });
 }
+
+const verified = () => Effect.void;
+
+/** A verification that fails once with `failure`, then passes; none when `failure` is undefined. */
+function failingOnce(failure: string | undefined) {
+  let failed = false;
+
+  return () => Effect.suspend(() => {
+    if (!failure || failed) return Effect.void;
+    failed = true;
+
+    return Effect.fail(new PluginCheckoutProblem({ message: failure }));
+  });
+}
+
+/** The message of the failure first delivery ends with. */
+const refusal = async (verify: () => Effect.Effect<void, PluginCheckoutProblem>, rename: NoReplaceRename) => (await failureOf(clonePluginStreamed(remote, undefined, dir, office, verify, rename))).message;
 
 const releasing = (from: string, to: string) => from === dir && to.endsWith("/released");
 
 test("first delivery publishes the checkout and leaves no staging", async () => {
-  expect(await clonePluginStreamed(remote, undefined, dir, office, () => {})).toBe("cloned");
+  expect(await run(clonePluginStreamed(remote, undefined, dir, office, verified))).toBe("cloned");
   expect(readdirSync(dir).sort()).toEqual([".git", "index.js"]);
   expect(git(["config", "--get", "remote.origin.url"], dir)).toBe(remote);
   expect(staging()).toEqual([]);
@@ -59,7 +75,7 @@ test("an owner folder that takes the destination before the claim gets no .git w
     ownerFile(join(dir, "owner.txt"));
   });
 
-  await expect(clonePluginStreamed(remote, undefined, dir, office, () => {}, rename)).rejects.toThrow(existingPluginDestination);
+  expect(await refusal(verified, rename)).toBe(existingPluginDestination);
   expect(readdirSync(dir)).toEqual(["owner.txt"]);
   expect(staging()).toEqual([]);
 });
@@ -67,7 +83,7 @@ test("an owner folder that takes the destination before the claim gets no .git w
 test("a file that takes the vacated destination before publication is kept and reported as an existing entry", async () => {
   const rename = racing((from, to) => from.endsWith("/tree") && to === dir, () => ownerFile(dir));
 
-  await expect(clonePluginStreamed(remote, undefined, dir, office, () => {}, rename)).rejects.toThrow(existingPluginDestination);
+  expect(await refusal(verified, rename)).toBe(existingPluginDestination);
   expect(readFileSync(dir, "utf8")).toBe("owner\n");
   expect(staging()).toEqual([]);
 });
@@ -75,7 +91,7 @@ test("a file that takes the vacated destination before publication is kept and r
 test("owner content in the claim stays at the destination when it can be put back", async () => {
   const rename = racing(releasing, () => ownerFile(join(dir, "owner.txt")));
 
-  await expect(clonePluginStreamed(remote, undefined, dir, office, () => {}, rename)).rejects.toThrow("kept what appeared there and published nothing");
+  expect(await refusal(verified, rename)).toContain("kept what appeared there and published nothing");
   expect(readdirSync(dir)).toEqual(["owner.txt"]);
   expect(staging()).toEqual([]);
 });
@@ -85,21 +101,12 @@ test("owner content in the claim stays at the destination when it can be put bac
 for (const [stage, failure] of [["publication", undefined], ["cleanup after a failure", "verification failed"]] as const) {
   test(`owner content that cannot be put back during ${stage} is kept in staging and named`, async () => {
     const rename = racing(releasing, () => ownerFile(join(dir, "owner.txt")), () => ownerFile(dir));
-    let verified = false;
+    const error = await failureOf(clonePluginStreamed(remote, undefined, dir, office, failingOnce(failure), rename));
 
-    const verify = () => {
-      if (failure && !verified) {
-        verified = true;
-        throw new PluginCheckoutProblem(failure);
-      }
-    };
-
-    const delivery = clonePluginStreamed(remote, undefined, dir, office, verify, rename);
-
-    await expect(delivery).rejects.toBeInstanceOf(PluginCheckoutProblem);
+    expect(error).toBeInstanceOf(PluginCheckoutProblem);
     const [work] = staging();
 
-    await expect(delivery).rejects.toThrow(`an entry that appeared at ${dir} during delivery is kept at ${join(office, work, "released")}; move it back yourself`);
+    expect(error.message).toBe(`an entry that appeared at ${dir} during delivery is kept at ${join(office, work, "released")}; move it back yourself`);
     expect(readdirSync(join(office, work))).toEqual(["released"]);
     expect(readdirSync(join(office, work, "released"))).toEqual(["owner.txt"]);
     expect(readFileSync(join(office, work, "released/owner.txt"), "utf8")).toBe("owner\n");
@@ -163,16 +170,7 @@ const replacements = [
 for (const { owner, at, replace, kept } of replacements) {
   for (const failure of [undefined, "verification failed"]) {
     test(`${owner} that recreates the destination ${failure ? "before cleanup" : "before publication"} is never deleted or published over`, async () => {
-      let verified = false;
-
-      const verify = () => {
-        if (failure && !verified) {
-          verified = true;
-          throw new PluginCheckoutProblem(failure);
-        }
-      };
-
-      await expect(clonePluginStreamed(remote, undefined, dir, office, verify, racing(at, replace))).rejects.toThrow(failure ?? changed);
+      expect(await refusal(failingOnce(failure), racing(at, replace))).toContain(failure ?? changed);
       kept();
       expect(staging()).toEqual([]);
     });

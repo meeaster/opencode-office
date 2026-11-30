@@ -1,25 +1,18 @@
+import { Effect } from "effect";
+
 type Progress = { line?: (text: string) => void; verbose?: boolean };
 
-type Verify = () => undefined;
-
 /** Native operations bound to one checkout, run while the caller holds its lease. */
-export type ReferenceGit = {
-  targetProblem(present: boolean): string | undefined;
-  stageClone(progress: Progress, verify: Verify): Promise<"cloned">;
-  fetchExisting(progress: Progress, verify: Verify): Promise<"updated" | "current">;
+export type ReferenceGit<E, R> = {
+  /** Fails, saying what changed, unless the checkout is still the configured one and is present or missing as `present` says. */
+  checkTarget(present: boolean): Effect.Effect<void, E, R>;
+  stageClone(progress: Progress, verify: Effect.Effect<void, E, R>): Effect.Effect<"cloned", E, R>;
+  fetchExisting(progress: Progress, verify: Effect.Effect<void, E, R>): Effect.Effect<"updated" | "current", E, R>;
 };
 
 /** Linked into composed sync: clones a missing checkout or updates a present one, checking its target before and after the fetch. */
-export function prepareReferenceRefresh(present: boolean, git: ReferenceGit) {
-  function verify(): undefined {
-    const problem = git.targetProblem(present);
+export function prepareReferenceRefresh<E, R>(present: boolean, git: ReferenceGit<E, R>) {
+  const verify = git.checkTarget(present);
 
-    if (problem) throw new Error(problem);
-  }
-
-  return (progress: Progress) => {
-    verify();
-
-    return present ? git.fetchExisting(progress, verify) : git.stageClone(progress, verify);
-  };
+  return (progress: Progress) => verify.pipe(Effect.andThen(present ? git.fetchExisting(progress, verify) : git.stageClone(progress, verify)));
 }
