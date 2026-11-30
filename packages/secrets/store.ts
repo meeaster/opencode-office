@@ -2,7 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
-import { Effect, FileSystem, Redacted, Result, Schema, type SchemaAST, Stream } from "effect";
+import { Effect, FileSystem, Option, Redacted, Result, Schema, type SchemaAST, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import { PackageError } from "@office/sdk";
 
@@ -138,4 +138,106 @@ export const initializeIdentity = Effect.fn("secrets.initializeIdentity")(functi
   yield* atomicWrite(config, `creation_rules:\n  - path_regex: secrets/.*\\.enc\\.(json|yaml)$\n    age: ${recipient}\n`, 0o644);
 
   return { recipient, sopsConfig: "created" } satisfies Identity;
+});
+
+/**
+ * The folder of the values the office's owner provides: every file in it is one owner's store, so
+ * none is taken for a SOPS file the owner keeps in `secrets/` themselves, such as office.yaml's.
+ */
+export const providedFolder = "secrets/provided";
+
+/** Where the values the owner provides for `owner` (a package, or `office`) are kept: one flat SOPS file in the office. */
+export function ownerFile(owner: string): string {
+  return `${providedFolder}/${owner}.enc.json`;
+}
+
+/** What `providedFolder` holds: the owners whose store is there, and any other entry, by name. */
+export const storedOwners = Effect.fn("secrets.storedOwners")(function* (dir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const folder = join(dir, providedFolder);
+
+  if (!(yield* exists(folder))) return { owners: [] as string[], strays: [] as string[] };
+  const names = (yield* fs.readDirectory(folder).pipe(Effect.mapError(error => new PackageError({ message: error.message })))).sort();
+  const store = /^([a-z0-9][a-z0-9-]*)\.enc\.json$/;
+
+  return { owners: names.flatMap(name => store.exec(name)?.[1] ?? []), strays: names.filter(name => !store.test(name)) };
+});
+
+const index = (name: string) => `["${name}"]`;
+
+/**
+ * The names `owner`'s file holds, from its plain keys, without decrypting; none when there is no
+ * file. A file that isn't a flat SOPS JSON document fails, naming it.
+ */
+export const storedNames = Effect.fn("secrets.storedNames")(function* (dir: string, owner: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const file = ownerFile(owner);
+  const path = join(dir, file);
+
+  if (!(yield* exists(path))) return Option.none<readonly string[]>();
+  const document = parseJson(yield* fs.readFileString(path).pipe(Effect.mapError(error => new PackageError({ message: error.message }))));
+
+  if (document === undefined || document === null || typeof document !== "object" || Array.isArray(document) || !Object.hasOwn(document, "sops")) return yield* new PackageError({ message: `${file} isn't a SOPS JSON file` });
+
+  return Option.some(Object.keys(document).filter(key => key !== "sops"));
+});
+
+function parseJson(text: string): unknown {
+  return Result.getOrUndefined(Result.try(() => JSON.parse(text)));
+}
+
+/**
+ * Stores `value` as `name` in `owner`'s file: `sops set`, which leaves the other values' ciphertext
+ * as it was, or, with no file yet, a new one encrypted to the recipients `.sops.yaml`'s creation
+ * rule names. The value reaches SOPS only on its standard input.
+ */
+export const storeValue = Effect.fn("secrets.storeValue")(function* (dir: string, owner: string, name: string, value: Redacted.Redacted<string>, tools: Tools) {
+  const file = ownerFile(owner);
+  const path = join(dir, file);
+
+  if (Option.isNone(yield* storedNames(dir, owner))) {
+    const encrypted = yield* encrypt(dir, file, Redacted.make(JSON.stringify({ [name]: Redacted.value(value) })), tools.sops).pipe(
+      Effect.mapError(() => new PackageError({ message: `no creation rule in .sops.yaml covers ${file}: add one whose path_regex matches it, naming this machine's age recipient (age-keygen -y <identity> prints it), as office setup writes; nothing was written` })),
+    );
+
+    return yield* atomicWrite(path, encrypted);
+  }
+
+  const stored = yield* runTool(tools.sops, ["set", "--value-stdin", path, index(name)], { cwd: dir, input: Redacted.make(JSON.stringify(Redacted.value(value))), env: { SOPS_AGE_KEY_FILE: tools.identity } });
+
+  if (stored.status !== 0) return yield* new PackageError({ message: `cannot store ${name} in ${file}: this machine's age identity can't decrypt it; it was left as it was` });
+});
+
+/** Removes `name` from `owner`'s file with `sops unset`, leaving the other values' ciphertext as it was. */
+export const removeValue = Effect.fn("secrets.removeValue")(function* (dir: string, owner: string, name: string, tools: Tools) {
+  const file = ownerFile(owner);
+  const names = yield* storedNames(dir, owner);
+
+  if (Option.isNone(names) || !names.value.includes(name)) return yield* new PackageError({ message: `${owner}: ${name} isn't stored in ${file}` });
+  const removed = yield* runTool(tools.sops, ["unset", join(dir, file), index(name)], { cwd: dir, env: { SOPS_AGE_KEY_FILE: tools.identity } });
+
+  if (removed.status !== 0) return yield* new PackageError({ message: `cannot remove ${name} from ${file}: this machine's age identity can't decrypt it; it was left as it was` });
+  const left = yield* storedNames(dir, owner);
+
+  // An owner without values keeps no file, so a removed package leaves nothing behind.
+  if (Option.isSome(left) && left.value.length === 0) yield* (yield* FileSystem.FileSystem).remove(join(dir, file)).pipe(Effect.mapError(error => new PackageError({ message: error.message })));
+
+  return Option.isSome(left) && left.value.length === 0 ? "deleted" : "kept";
+});
+
+/** The value `name` of `owner`'s file, exactly as stored; it must be there. */
+export const storedValue = Effect.fn("secrets.storedValue")(function* (dir: string, owner: string, name: string, tools: Tools) {
+  const file = ownerFile(owner);
+  const read = yield* runTool(tools.sops, ["decrypt", "--extract", index(name), join(dir, file)], { cwd: dir, env: { SOPS_AGE_KEY_FILE: tools.identity } });
+
+  if (read.status !== 0) return yield* new PackageError({ message: `cannot decrypt ${file}: this machine's age identity isn't one of its recipients (SOPS_AGE_KEY_FILE or the standard SOPS age keys.txt)` });
+
+  return Redacted.make(read.stdout);
+});
+
+/** Whether this machine's age identity decrypts `owner`'s file. */
+export const decrypts = Effect.fn("secrets.decrypts")(function* (dir: string, owner: string, tools: Tools) {
+  const read = yield* runTool(tools.sops, ["decrypt", "--output-type", "json", join(dir, ownerFile(owner))], { cwd: dir, env: { SOPS_AGE_KEY_FILE: tools.identity } });
+
+  return read.status === 0;
 });

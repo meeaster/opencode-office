@@ -6,7 +6,10 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Plugin } from "@opencode/plugin/effect";
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
+import { storeValue } from "../../../../packages/secrets/store.ts";
+import { identity, useHostSops } from "../../../../packages/secrets/test/sops.fixture.ts";
+import { run } from "../../../../test/support/effect.ts";
 import { fakeExecutor } from "../../../../packages/executor/test/fake-executor.ts";
 import { definitionFixture, type DefinitionFixture } from "../../../../test/support/package-definition.fixture.ts";
 import { effectPluginContext, importPlugin, mcpEditor, startPlugin } from "../../../../test/support/plugin-office.fixture.ts";
@@ -161,9 +164,11 @@ test("up reconciles without a write or a type-check when nothing changed; withou
   expect(executor.requests.length).toBe(requests);
 });
 
-/** The MCP servers the office's installed design plugin registers, with a Doop agent key saved. */
+/** The MCP servers the office's installed design plugin registers, with a Doop agent key stored. */
 async function doopServers(f: DefinitionFixture): Promise<string[]> {
-  write(join(f.dir, ".opencode/doop/agent-key"), "doop_fixture_key\n");
+  // The office's applied SOPS is the host's, so the plugin decrypts the key.
+  await useHostSops(f.dir);
+  await run(storeValue(f.dir, "design", "DOOP_AGENT_KEY", Redacted.make("dpk_fixture_key"), { sops: "sops", identity: identity() }));
   // Sync replaces the installed package, so import the current files.
   const plugin = await importPlugin<Plugin.Plugin>(join(realpathSync(join(f.dir, ".opencode/plugins/design")), "index.js"));
   const servers: string[] = [];

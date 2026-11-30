@@ -370,7 +370,7 @@ const own = (references: { name: string; url: string }[]) => ({ dir: "/office", 
 const add = (id: string, ...values: object[]) => registered({ additions: values.map(value => ({ id, value })) });
 const messages = (load: ReturnType<typeof parseEntries>) => load.problems.map(problem => [problem.packages, problem.message]);
 
-test("each package's secrets field fills the secrets registry as that package, and a package's own addition to it is refused", () => {
+test("each package's secrets field fills the secrets registry as that package, with its generated secrets", () => {
   const declared = new Map<string, Record<string, Secret>>([["notes", { NOTES_KEY: { generate: "hex", bytes: 16 } }], ["doop", { DOOP_AUTH: { generate: "base64", bytes: 32, prefix: "k1:" } }]]);
   const load = parseEntries(own([]), [setUp("secrets", provider(secrets)), setUp("notes", registered({})), setUp("doop", registered({}), { namespace: "doop", settings: { port: 1 } })], declared);
 
@@ -381,7 +381,37 @@ test("each package's secrets field fills the secrets registry as that package, a
   ]);
   // Office fills it without the secrets package's registration too, as it does the references.
   expect(readEntries(parseEntries(own([]), [setUp("notes", registered({}))], declared).entries, secrets)).toHaveLength(1);
-  expect(messages(parseEntries(own([]), [setUp("secrets", provider(secrets)), setUp("rogue", add(secrets.id, { name: "ROGUE_KEY", generate: "hex", bytes: 16 }))]))).toEqual([[["rogue"], "secrets: only a definition's secrets field adds to it"]]);
+});
+
+test("a package adds the secrets its owner provides, named with its namespace and no setting's variable; a generated one only through its secrets field", () => {
+  const key = { name: "DOOP_AGENT_KEY", label: "Doop agent key", pattern: "^dpk_" };
+  const doop = (...values: object[]) => setUp("design", add(secrets.id, ...values), { namespace: "doop", settings: {} });
+  const declared = new Map<string, Record<string, Secret>>([["design", { DOOP_DB_PASSWORD: { generate: "hex", bytes: 32 } }]]);
+  const variables = new Map([["design", ["DOOP_PORT"]]]);
+  const load = parseEntries(own([]), [setUp("secrets", provider(secrets)), doop(key)], declared, variables);
+
+  expect(load.problems).toEqual([]);
+  expect(readEntries(load.entries, secrets).map(entry => [entry.owner, entry.value])).toEqual([["design", key], ["design", { name: "DOOP_DB_PASSWORD", generate: "hex", bytes: 32 }]]);
+
+  const refused = (value: object) => messages(parseEntries(own([]), [setUp("secrets", provider(secrets)), doop(value)], declared, variables));
+
+  expect(refused({ name: "DOOP_KEY", generate: "hex", bytes: 16 })).toEqual([[["design"], "secrets: a generated secret comes only from a definition's secrets field"]]);
+  expect(refused({ name: "DESIGN_KEY", label: "Key" })).toEqual([[["design"], "secrets DESIGN_KEY: must start with the package's namespace in capitals and _ for -, such as DOOP_"]]);
+  expect(refused({ name: "DOOP_PORT", label: "Port" })).toEqual([[["design"], "secrets DOOP_PORT: is also the variable of one of the package's settings"]]);
+  expect(refused({ name: "DOOP_DB_PASSWORD", label: "Password" })).toEqual([[["design"], "secrets DOOP_DB_PASSWORD added twice by package design"]]);
+  expect(refused({ name: "DOOP_KEY", label: "Key", pattern: "(" })).toEqual([[["design"], "secrets DOOP_KEY: pattern: must be a regular expression"]]);
+});
+
+test("the office package's provided secrets and the office's own entries share one owner, office; a name both give is refused, naming both", () => {
+  const secretsPackage = (names: string[]) => setUp("secrets", provider(secrets), { namespace: "secrets", settings: { entries: names.map(name => ({ name, label: name })) } });
+  const officePackage = setUp("office", add(secrets.id, { name: "OFFICE_TOKEN", label: "Token" }), { namespace: "office", settings: {} });
+  const load = parseEntries(own([]), [secretsPackage(["ROUTER_PASSWORD"]), officePackage]);
+
+  expect(load.problems).toEqual([]);
+  expect(readEntries(load.entries, secrets).map(entry => [entry.owner, entry.value.name])).toEqual([["office", "OFFICE_TOKEN"]]);
+  expect(messages(parseEntries(own([]), [secretsPackage(["OFFICE_TOKEN"]), officePackage]))).toEqual([
+    [["office", "secrets"], "secrets OFFICE_TOKEN is declared both by package office and by the office's own entries (the secrets package's settings), which share one owner, office; rename or remove the entry"],
+  ]);
 });
 
 test("reads share one deeply frozen decoded value, with schema defaults and live functions kept; contributor settings still get a copy", () => {

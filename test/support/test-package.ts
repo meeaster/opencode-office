@@ -130,8 +130,11 @@ export const builtinTools = [
   { short: "aws-cli", tool: "aqua:aws/aws-cli", version: "2.40.4", bin: ["aws"] },
 ];
 
-/** The applied record of `state` with the office package's tools, and `more`, active at their floors, as stand-in executables in `state` with their SHA-256. */
-export async function applyOfficeTools(state: string, more: readonly (typeof officeTools)[number][] = []): Promise<void> {
+/**
+ * The applied record of `state` with the office package's tools, and `more`, active at their floors, as stand-in executables in `state` with their SHA-256.
+ * With `real`, SOPS and age are the host's, which `bin/test` puts on PATH: each stand-in runs it.
+ */
+export async function applyOfficeTools(state: string, more: readonly (typeof officeTools)[number][] = [], { real = false }: { real?: boolean } = {}): Promise<void> {
   const folder = join(state, "tools/fixture");
   const tools = new Map<string, AppliedTool>();
 
@@ -151,7 +154,10 @@ export async function applyOfficeTools(state: string, more: readonly (typeof off
 
   for (const { short, tool, version, bin } of [...officeTools, ...more]) {
     const executables = bin.map((name): [string, AppliedExecutable] => {
-      const text = `#!/bin/sh\necho "${name} ${version}"\n`;
+      const host = real && ["sops", "age"].includes(short) ? Bun.which(name) : null;
+
+      if (real && ["sops", "age"].includes(short) && host === null) throw new Error(`${name} isn't on the tests' PATH: bin/test exposes the host's`);
+      const text = host === null ? `#!/bin/sh\necho "${name} ${version}"\n` : `#!/bin/sh\nexec '${host}' "$@"\n`;
 
       writeFileSync(join(folder, name), text, { mode: 0o755, flag: "wx" });
 

@@ -7,7 +7,7 @@
     "definition": "./office.ts",
     "dependencies": [
       "@office/opencode",
-      "@office/seeds"
+      "@office/secrets"
     ],
     "integrations": {
       "@office/executor": "./executor.ts"

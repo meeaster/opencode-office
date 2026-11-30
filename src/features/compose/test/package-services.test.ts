@@ -23,7 +23,7 @@ import { readOffice } from "../../../../test/support/office.ts";
 const packageSecret = (office: Office, name: string, key: string) => Effect.gen(function* () {
   const { entries } = yield* gatherPackages(office);
   const refuse = () => Effect.die("not in these tests");
-  const result = yield* get.result!({ office: { dir: office.dir, name: office.name, mode: "host", launcher: "office" }, machineData: machineData(office, "secrets"), entries, settings: {}, args: [name, key], replaceSetting: refuse, updateExcluded: refuse });
+  const result = yield* get.result!({ office: { dir: office.dir, name: office.name, mode: "host", launcher: "office" }, machineData: machineData(office, "secrets"), entries, settings: { entries: [] }, args: [name, key], replaceSetting: refuse, updateExcluded: refuse });
 
   return typeof result === "string" ? result : result.exact;
 });

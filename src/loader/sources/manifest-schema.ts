@@ -58,7 +58,7 @@ const PackageSecret = mappingOf({
 });
 
 /** The prefix of every variable a package's compose file gets from office: its namespace in capitals, `-` as `_`. */
-function packageVariablePrefix(namespace: string): string {
+export function packageVariablePrefix(namespace: string): string {
   return `${namespace.toUpperCase().replaceAll("-", "_")}_`;
 }
 

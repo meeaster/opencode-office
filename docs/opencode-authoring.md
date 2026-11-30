@@ -116,6 +116,7 @@ OpenCode sets the rules this follows:
 - **Synchronous transforms.** OpenCode calls a transform's callback synchronously, inside a read of its list. Run the callback's reads with `Effect.runSyncWith(yield* Effect.context<never>())`, taken in the plugin's effect, so their logs reach OpenCode's logger.
 - **Its log.** `Effect.log` and `Effect.logError` lines go to OpenCode's log file (`~/.local/share/opencode/log/opencode.log` for a host server), not to its standard error or the journal.
 - **Settings.** Decode the package's applied settings with the plugin's own `Schema.Struct`, which may name only the settings it reads: `readAppliedSettingsAs(office, name, Settings)` once, or `watchAppliedSettingsAs(office, name, Settings)` to follow syncs. The watch is a `Stream` whose first element is the read at its start and whose every element is a `Result`: a failure is a read or decode that went wrong, which doesn't end the watch.
+- **Secrets.** A secret the office's owner provides comes from `readSecret(office, { package, name })` of `@office/secrets/applied`, never a plaintext file or the server's environment. It waits for SOPS, so a transform can't run it: read in the effect and again for each element of `watchSecret(office, package)`, keep the result in a `Ref`, and serve that from the transform (see "Declaring a provided secret" in the README).
 
 The office's `opencode-plugin` skill holds what OpenCode's docs don't say, and how to verify a plugin in a running server.
 

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Location, Plugin } from "@opencode/plugin/effect";
 import type { MCPEditor } from "@opencode/plugin/effect/mcp";
 import type { SkillEditor } from "@opencode/plugin/effect/skill";
-import { Effect, Queue } from "effect";
+import { Effect, Queue, Redacted } from "effect";
 
 import { parse } from "yaml";
 
@@ -14,6 +14,8 @@ import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
 import { effectPluginContext, mcpEditor, officePlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import { type AddressSettings, browserAddress } from "../executor-app/address.ts";
 import { run } from "../../../test/support/effect.ts";
+import { storeValue } from "../../secrets/store.ts";
+import { identity, useHostSops } from "../../secrets/test/sops.fixture.ts";
 
 const packageDir = join(import.meta.dir, "..");
 const scratch = mkdtempSync(join(tmpdir(), "design-address-"));
@@ -21,7 +23,7 @@ const scratch = mkdtempSync(join(tmpdir(), "design-address-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const cases: { name: string; settings: AddressSettings; address: string }[] = [
-  { name: "the agent key file, as offices had it", settings: { port: 41441, url: "", executor_app: false, oauth: true }, address: "http://localhost:41441" },
+  { name: "the doop MCP server alone, the default", settings: { port: 41441, url: "", executor_app: false, oauth: true }, address: "http://localhost:41441" },
   { name: "Executor with sign-in, the default for the app", settings: { port: 41461, url: "", executor_app: true, oauth: true }, address: "http://doop.localhost:41461" },
   { name: "Executor with the agent key only", settings: { port: 41461, url: "", executor_app: true, oauth: false }, address: "http://localhost:41461" },
   { name: "an explicit url, which always wins", settings: { port: 41461, url: "https://doop.example.ts.net/", executor_app: true, oauth: true }, address: "https://doop.example.ts.net" },
@@ -43,6 +45,9 @@ function composeAddress(settings: AddressSettings): string {
 }
 
 const registered = { dispose: Effect.void };
+
+/** Stores `key` as the design package's DOOP_AGENT_KEY in `office`'s encrypted store, as office secrets set does. */
+const storeKey = (office: string, key: string) => run(storeValue(office, "design", "DOOP_AGENT_KEY", Redacted.make(key), { sops: "sops", identity: identity() }));
 
 /** The settings as sync applies them: decoded, so a port is a number and a switch a boolean. */
 function applied(settings: AddressSettings) {
@@ -83,8 +88,8 @@ test("before its settings are applied the plugin registers neither skill nor ser
   let skill: ((editor: SkillEditor) => void) | undefined;
   let mcp: ((editor: MCPEditor) => void) | undefined;
 
-  mkdirSync(join(office, ".opencode/doop"), { recursive: true });
-  writeFileSync(join(office, ".opencode/doop/agent-key"), "key\n");
+  await useHostSops(office);
+  await storeKey(office, "dpk_key");
 
   const close = await startPlugin(plugin, effectPluginContext({
     skill: { transform: callback => Effect.sync(() => ((skill = callback), registered)), reload: () => Queue.offer(reloads, "skill").pipe(Effect.asVoid) },
@@ -112,17 +117,18 @@ test("before its settings are applied the plugin registers neither skill nor ser
   }
 });
 
-test("the outer plugin ignores the nested office's key and uses its own, and a saved key reloads the servers", async () => {
+test("the outer plugin ignores the nested office's key and uses its own, and a stored or replaced key reloads the servers", async () => {
   const outer = join(scratch, "outer");
   const nested = join(outer, "nested");
   const plugin = await officePlugin<Plugin.Plugin>("design", outer, { design: { port: 41441, url: "", executor_app: false, oauth: false } });
   const reloads = Effect.runSync(Queue.unbounded<void>());
   let transform: ((editor: MCPEditor) => void) | undefined;
 
-  mkdirSync(join(nested, ".opencode/doop"), { recursive: true });
+  await useHostSops(outer);
+  mkdirSync(nested, { recursive: true });
   writeFileSync(join(nested, "office.yaml"), "name: nested\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
-  writeFileSync(join(nested, ".opencode/doop/agent-key"), "nested-fixture\n");
-  mkdirSync(join(outer, ".opencode/doop"));
+  await useHostSops(nested);
+  await storeKey(nested, "dpk_nested-fixture");
 
   const close = await startPlugin(plugin, effectPluginContext({
     // SAFETY: The nested office's fixture directory is absolute.
@@ -143,9 +149,14 @@ test("the outer plugin ignores the nested office's key and uses its own, and a s
 
   try {
     expect(credentials()).toEqual([]);
-    writeFileSync(join(outer, ".opencode/doop/agent-key"), "outer-fixture\n");
+    await storeKey(outer, "dpk_outer-fixture");
     await Effect.runPromise(Queue.take(reloads).pipe(Effect.timeout("3 seconds")));
-    expect(credentials()).toEqual(["Bearer outer-fixture"]);
+    expect(credentials()).toEqual(["Bearer dpk_outer-fixture"]);
+    // Replacing it with sops set, in place, is picked up without restarting the plugin.
+    await Effect.runPromise(Queue.clear(reloads));
+    await storeKey(outer, "dpk_replaced");
+    await Effect.runPromise(Queue.take(reloads).pipe(Effect.timeout("3 seconds")));
+    expect(credentials()).toEqual(["Bearer dpk_replaced"]);
   } finally {
     await close();
   }

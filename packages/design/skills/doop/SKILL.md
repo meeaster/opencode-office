@@ -13,19 +13,15 @@ This office runs its own [Doop](https://github.com/kgoedecke/doop), a design can
 - When you give the user a link to a canvas or frame, use the address in "This office's Doop" below: it is the one their browser opens. Links the tools return already use it.
 - Doop's own agent, image generation and model features need a model key the user connects in Doop's settings. Your edits over MCP don't.
 
-## With the agent key file
+## With the agent key
 
-The tools are the `doop` MCP server's. When there are none, the office isn't connected yet, or its key no longer works. Tell the user to do this once; the tools arrive within seconds of saving the key:
+The tools are the `doop` MCP server's. When there are none, the office has no agent key yet, can't decrypt it on this machine, or the key no longer works; "This office's Doop" below says which of the first two it is. To provide or replace the key, tell the user to do this once; the tools arrive within seconds of storing it:
 
 1. Open Doop at the address below and sign up, or sign in if they already have an account.
 2. Under **Settings → Agent keys**, create a key named after the office.
-3. Save it in the office, from its root, without pasting it anywhere else:
+3. In their own terminal, from the office, run `office secrets set design DOOP_AGENT_KEY` and paste the key at its hidden prompt. It is stored encrypted in `secrets/provided/design.enc.json`, which they commit.
 
-   ```sh
-   (umask 077; read -rs key && printf '%s\n' "$key" > .opencode/doop/agent-key)
-   ```
-
-   `.opencode/doop/` ignores everything in it but its `.gitignore`, so the key is never committed.
+Don't run that command for them, and never ask the user to paste the key into the conversation.
 
 ## Through Executor
 

@@ -5,7 +5,7 @@ import { Effect } from "effect";
 
 import * as compose from "./services.ts";
 import { ensureGenerated, generatedFile, type Secret } from "../../../packages/secrets/generated.ts";
-import { secrets } from "../../../packages/secrets/handles.ts";
+import { isGenerated, secrets } from "../../../packages/secrets/handles.ts";
 import { type Gathered, gatherPackages } from "../../gather.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
 import { machineData, type Office } from "../../office.ts";
@@ -41,7 +41,12 @@ export const preparePackageServices = Effect.fn("packageServices.preparePackageS
   const envFile = (name: string) => generatedPath(office, name);
   const declared = new Map<string, Record<string, Secret>>();
 
-  for (const { owner, value: { name, ...secret } } of packages.complete ? packages.entries(secrets) : []) declared.set(owner, { ...declared.get(owner), [name]: secret });
+  for (const { owner, value } of packages.complete ? packages.entries(secrets) : []) {
+    if (!isGenerated(value)) continue;
+    const { name, ...secret } = value;
+
+    declared.set(owner, { ...declared.get(owner), [name]: secret });
+  }
 
   const apply = Effect.gen(function* () {
     const { dropped, includes } = yield* plan.applyDefinitions(envFile);

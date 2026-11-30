@@ -18,6 +18,8 @@
       "@office/executor": ["./packages/executor/handles.ts"],
       "@office/tools": ["./packages/tools/handles.ts"],
       "@office/tools/applied": ["./packages/tools/applied.ts"],
+      "@office/secrets": ["./packages/secrets/handles.ts"],
+      "@office/secrets/applied": ["./packages/secrets/applied.ts"],
       "@office/mise-integration": ["./packages/mise-integration/handles.ts"],
       "@office/office/floors": ["./packages/office/floors.ts"]
     },

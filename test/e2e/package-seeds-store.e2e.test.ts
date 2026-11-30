@@ -28,17 +28,17 @@ test("the official packages lay down their declared seeds with full receipts, of
   writePackage(join(dir, "packages/plain/office.ts"), definitionText("{}"));
   write(join(dir, "packages/plain/seed/plain.md"), "never laid down\n");
   // Knowledge is already selected in a new office.
-  select("  - name: design\n  - name: artifact-share\n    settings: {url: https://example.org}\n  - name: plain\n");
+  select("  - name: artifact-share\n    settings: {url: https://example.org}\n  - name: plain\n");
   cli(0, "sync", "--packages");
 
-  for (const name of ["design", "knowledge", "artifact-share"]) {
+  for (const name of ["knowledge", "artifact-share"]) {
     for (const [path, bytes] of Object.entries(tree(join(shipped, name, "seed")))) {
       expected[path] = { package: name, sha256: sha256(Buffer.from(bytes, "latin1")) };
       files[path] = bytes;
     }
   }
 
-  expect(Object.keys(expected)).toHaveLength(7);
+  expect(Object.keys(expected)).toHaveLength(6);
   expect(receipts(dir)).toEqual(expected);
 
   for (const [path, bytes] of Object.entries(files)) expect(readFileSync(join(dir, path), "latin1")).toBe(bytes);

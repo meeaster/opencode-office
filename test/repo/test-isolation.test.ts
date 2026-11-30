@@ -47,6 +47,8 @@ test("a launcher started from a populated host uses a fresh HOME, shim tree and 
   writeFileSync(sentinel, "#!/bin/sh\nexit 42\n", { mode: 0o755 });
   symlinkSync(sentinel, join(shims, "node"));
   symlinkSync(process.execPath, join(parent, "bun"));
+  // The secrets tests' prerequisites, which bin/test requires.
+  for (const name of ["sops", "age", "age-keygen"]) symlinkSync(Bun.which(name) ?? name, join(parent, name));
 
   const result = Bun.spawnSync([toolPath("bin/test"), import.meta.path, "-t", "^isolated paths$"], {
     env: { HOME: parent, TMPDIR: parent, PATH: `${parent}:/usr/bin:/bin`, MISE_DATA_DIR: parent, XDG_DATA_HOME: parent, SOPS_AGE_KEY_FILE: sentinel },
@@ -55,5 +57,5 @@ test("a launcher started from a populated host uses a fresh HOME, shim tree and 
   expect(result.exitCode, result.stderr.toString()).toBe(0);
   expect(result.stderr.toString()).toContain("1 pass");
   expect(readFileSync(sentinel, "utf8")).toBe("#!/bin/sh\nexit 42\n");
-  expect(readdirSync(parent).sort()).toEqual(["bun", "mise", "shims"]);
+  expect(readdirSync(parent).sort()).toEqual(["age", "age-keygen", "bun", "mise", "shims", "sops"]);
 });

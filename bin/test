@@ -6,7 +6,7 @@ trap 'rm -rf -- "$root"' EXIT
 mkdir "$root/home" "$root/bin"
 
 # Expose the test prerequisites without exposing a host bin directory or running a mise shim.
-for name in bun node jq; do
+for name in bun node jq sops age age-keygen; do
   command=$(type -P "$name") || continue
   if [[ ${command%/*} == */shims ]]; then
     base=${command%/shims/*}/installs/$name/global
@@ -17,6 +17,12 @@ for name in bun node jq; do
   printf '#!/bin/bash\nexec %q "$@"\n' "$(realpath "$command")" > "$root/bin/$name"
   chmod +x "$root/bin/$name"
 done
+missing=()
+for name in sops age age-keygen; do [[ -x $root/bin/$name ]] || missing+=("$name"); done
+if (( ${#missing[@]} )); then
+  printf 'bin/test: the secrets tests run the host'"'"'s SOPS and age, and PATH has no %s: install SOPS 3.13.3 and age 1.3.2 or later (mise use -g sops age, or your package manager), then rerun\n' "${missing[*]}" >&2
+  exit 1
+fi
 export HOME=$root/home TMPDIR=$root OFFICE_TEST_ROOT=$root PATH=$root/bin:$root/zz-registry:/usr/bin:/bin
 export XDG_RUNTIME_DIR=$root DOCKER_HOST=unix://$root/absent DBUS_SESSION_BUS_ADDRESS=unix:path=$root/absent
 export GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file SHELL=/bin/sh

@@ -21,7 +21,7 @@ import { type InstalledPackage, installedPackages, type InstalledPackages, probl
 import { registerPackages } from "./loader/definitions/registration.ts";
 import { decodeEntry } from "./loader/definitions/settings.ts";
 import type { PackageProblem } from "./loader/sources/selection.ts";
-import type { PackageManifest, RegistryHandle } from "./loader/sources/manifest-schema.ts";
+import { type PackageManifest, packageVariablePrefix, type RegistryHandle, settingProperties, settingVariable } from "./loader/sources/manifest-schema.ts";
 
 /** A loaded package with the claims from its setup, including its effective system recipe. */
 export type GatheredPackage = ProjectedPackage;
@@ -117,7 +117,7 @@ export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (offi
     problems.push({ packages: [name], message: message(error) });
   });
 
-  const parsed = parseEntries(office, setUp, new Map(inventory.installed.map(item => [item.entry.name, item.manifest.secrets])));
+  const parsed = parseEntries(office, setUp, new Map(inventory.installed.map(item => [item.entry.name, item.manifest.secrets])), new Map(inventory.installed.map(item => [item.entry.name, Object.keys(settingProperties(item.manifest.settings)).map(setting => settingVariable(item.manifest.namespace, setting))])));
   const packages: GatheredPackage[] = [];
 
   problems.push(...parsed.problems);
@@ -256,10 +256,11 @@ function validateEntry({ provider, entry }: Candidate): Result.Result<void, stri
  * Validates each package's additions with their provider, once every setup has run, then checks each
  * registry's key. The office's own references come first, owned by office.yaml, whose namespace is
  * `office.yaml` and whose settings are empty. Each package's `secrets` field, from `declared`, adds
- * to the secrets registry as that package; a package's own addition to it is refused. A problem
+ * to the secrets registry as that package. A package's own addition to it is a provided secret,
+ * named with its namespace and none of its settings' variables, from `variables`. A problem
  * names the package it belongs to; `rows` holds the entries of each package whose additions all passed.
  */
-export function parseEntries(office: Pick<Office, "dir" | "references">, setUp: SetUp[], declared: ReadonlyMap<string, PackageManifest["secrets"]> = new Map()) {
+export function parseEntries(office: Pick<Office, "dir" | "references">, setUp: SetUp[], declared: ReadonlyMap<string, PackageManifest["secrets"]> = new Map(), variables: ReadonlyMap<string, readonly string[]> = new Map()) {
   const providers = new Map<string, RegistryHandle>();
   const problems: GatherProblem[] = [];
   const rows = new Map<string, Entry[]>();
@@ -282,7 +283,11 @@ export function parseEntries(office: Pick<Office, "dir" | "references">, setUp: 
 
       if (!provider) return Result.fail(`no provider registered ${id}`);
 
-      if (id === secrets.id) return Result.fail(`${id}: only a definition's secrets field adds to it`);
+      if (id === secrets.id) {
+        const refused = providedProblem(value, namespace, variables.get(name) ?? []);
+
+        if (refused !== undefined) return Result.fail(`${id}${refused}`);
+      }
 
       return Result.mapBoth(entryData(value), { onFailure: failure => `${id}: ${failure}`, onSuccess: () => ({ provider, entry: { id, value, owner: name, namespace, settings, folder, root } }) });
     });
@@ -308,9 +313,37 @@ export function parseEntries(office: Pick<Office, "dir" | "references">, setUp: 
     rows.set(name, own.success);
   }
 
-  problems.push(...keyProblems(entries, providers));
+  problems.push(...keyProblems(entries, providers), ...officeOwnerProblems(entries, setUp));
 
   return { entries, problems, rows };
+}
+
+/** Why a package's own addition `value` to the secrets registry is refused, after the registry's id; none when it may add it. */
+function providedProblem(value: unknown, namespace: string, variables: readonly string[]): string | undefined {
+  if (value === null || typeof value !== "object") return undefined;
+
+  if (Object.hasOwn(value, "generate")) return ": a generated secret comes only from a definition's secrets field";
+  const name: unknown = Reflect.get(value, "name");
+
+  if (typeof name !== "string") return undefined;
+
+  if (!name.startsWith(packageVariablePrefix(namespace))) return ` ${name}: must start with the package's namespace in capitals and _ for -, such as ${packageVariablePrefix(namespace)}`;
+
+  if (variables.includes(name)) return ` ${name}: is also the variable of one of the package's settings`;
+}
+
+/**
+ * The office's own secrets, the secrets package's `entries` setting, and those the `office` package
+ * declares have one owner, `office`, and one store: a name both give is refused, naming both.
+ */
+function officeOwnerProblems(entries: Entry[], setUp: SetUp[]): GatherProblem[] {
+  const settings = setUp.find(item => item.name === secrets.id)?.settings.entries;
+  const own = new Set(Array.isArray(settings) ? settings.flatMap(entry => entry !== null && typeof entry === "object" && !Array.isArray(entry) && typeof entry.name === "string" ? [entry.name] : []) : []);
+
+  return readEntries(entries, secrets).filter(({ owner, value }) => owner === "office" && own.has(value.name)).map(({ value }) => ({
+    packages: ["office", secrets.id], named: true,
+    message: `secrets ${value.name} is declared both by package office and by the office's own entries (the secrets package's settings), which share one owner, office; rename or remove the entry`,
+  }));
 }
 
 /** Two entries of one registry with the same key, each registry's `key` and `keyScope` deciding. */

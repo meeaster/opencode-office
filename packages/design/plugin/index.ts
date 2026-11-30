@@ -4,18 +4,19 @@
 // routes that are on.
 //
 // The `doop` MCP server authenticates with a Doop agent key, which acts as the account that minted
-// it on every request. The key comes from the server's `DOOP_AGENT_KEY`, which a managed server gets
-// from the office's encrypted server secrets, else from the office's `.opencode/doop/agent-key`,
-// which the package's seed keeps out of git. The key never reaches a log or an error message.
+// it on every request. The owner stores it encrypted in the office with `office secrets set design
+// DOOP_AGENT_KEY`; the plugin decrypts it with `readSecret` when it loads and each time the encrypted
+// file changes, and serves the value it holds. The key never reaches a log or an error message.
 //
-// The office bundles it with the applied settings reader into the one index.js an office holds,
-// leaving `effect` and `@opencode/plugin` to OpenCode, so it runs with nothing installed.
-import { existsSync, readFileSync, watch } from "node:fs";
+// The office bundles it with the applied settings and secrets readers into the one index.js an
+// office holds, leaving `effect` and `@opencode/plugin` to OpenCode, so it runs with nothing installed.
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Deferred, Effect, Option, Queue, Ref, Result, Schema, Stream } from "effect";
+import { Deferred, Effect, Option, Redacted, Ref, Result, Schema, Semaphore, Stream } from "effect";
 import { type Mcp, Plugin, Skill } from "@opencode/plugin/effect";
 import { officeRootOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/sdk/applied-settings";
+import { readSecret, type SecretState, watchSecret } from "@office/secrets/applied";
 
 class DesignFileError extends Schema.TaggedError<DesignFileError>()("DesignFileError", {
   path: Schema.String,
@@ -29,11 +30,7 @@ type Settings = typeof Settings.Type;
 /** Whether OpenCode registers the `doop` MCP server: `opencode_mcp`, by default the opposite of `executor_app`. */
 const direct = (settings: Settings) => settings.opencode_mcp ?? !settings.executor_app;
 
-/** The agent key in the server's environment, which wins over the key file; empty when unset. */
-const environmentKey = () => (process.env.DOOP_AGENT_KEY ?? "").trim();
-
-const environmentSource =
-  "This office gives the `doop` MCP server its agent key in the OpenCode server's environment (`DOOP_AGENT_KEY`, from the office's encrypted server secrets), which wins over `.opencode/doop/agent-key`. When the server's tools are missing or the key stops working, the user replaces the key in the encrypted server secrets and restarts the OpenCode server, as the design package's README describes; saving the key file changes nothing.";
+const agentKey = { package: "design", name: "DOOP_AGENT_KEY" } as const;
 
 const Header = Schema.Struct({ description: Schema.String.check(Schema.makeFilter(text => text.trim() !== "")) });
 
@@ -61,26 +58,38 @@ function serverAddress(settings: Settings): string {
 const executorConnection =
   "Sessions reach it through Executor: the `doop` app's tools, found with office-executor's search, as described under \"Through Executor\". There is no `doop` MCP server.";
 
-const keyFileConnection = "Sessions reach it as the `doop` MCP server, with the agent key file, as described under \"With the agent key file\".";
+const keyConnection = "Sessions reach it as the `doop` MCP server, with the agent key the office keeps encrypted, as described under \"With the agent key\".";
 
 const bothConnection =
-  "Sessions reach it two ways: as the `doop` MCP server, with the agent key file, and through Executor, as the `doop` app's tools; both are described below. Use the `doop` MCP server's tools when this session has them: they are called directly, without Executor's search and approvals. Use the Executor app when the server has no tools and the user doesn't want to save a key, or when they ask for it. Keep to one of them within a task: they may connect different Doop accounts, and Doop attributes edits to the account that made them.";
+  "Sessions reach it two ways: as the `doop` MCP server, with the agent key the office keeps encrypted, and through Executor, as the `doop` app's tools; both are described below. Use the `doop` MCP server's tools when this session has them: they are called directly, without Executor's search and approvals. Use the Executor app when the server has no tools and the user doesn't want to save a key, or when they ask for it. Keep to one of them within a task: they may connect different Doop accounts, and Doop attributes edits to the account that made them.";
 
 const noConnection =
-  "This office connects no sessions to it: there is no `doop` MCP server and no `doop` Executor app, so this session has no Doop tools. The user designs in the browser. To give sessions the tools, the office turns on `opencode_mcp` (the `doop` MCP server, with an agent key file) or `executor_app` (the `doop` Executor app, with the executor package) in the design package's settings in office.yaml, and runs office sync.";
+  "This office connects no sessions to it: there is no `doop` MCP server and no `doop` Executor app, so this session has no Doop tools. The user designs in the browser. To give sessions the tools, the office turns on `opencode_mcp` (the `doop` MCP server, with an agent key) or `executor_app` (the `doop` Executor app, with the executor package) in the design package's settings in office.yaml, and runs office sync.";
 
 /** How this office's sessions reach Doop, and the skill's sections for routes that are off, which it leaves out. */
 function route(settings: Settings): { connection: string; omit: readonly string[] } {
   if (direct(settings) && settings.executor_app) return { connection: bothConnection, omit: [] };
-  if (direct(settings)) return { connection: keyFileConnection, omit: ["Through Executor"] };
-  if (settings.executor_app) return { connection: executorConnection, omit: ["With the agent key file"] };
+  if (direct(settings)) return { connection: keyConnection, omit: ["Through Executor"] };
+  if (settings.executor_app) return { connection: executorConnection, omit: ["With the agent key"] };
 
-  return { connection: noConnection, omit: ["Using it", "With the agent key file", "Through Executor"] };
+  return { connection: noConnection, omit: ["Using it", "With the agent key", "Through Executor"] };
 }
 
-/** What the skill says of how sessions reach this office's Doop, with the key's source when it is the environment. */
-function connection(settings: Settings): string {
-  return direct(settings) && environmentKey() !== "" ? `${route(settings).connection} ${environmentSource}` : route(settings).connection;
+const missingKey =
+  "The agent key isn't provided yet, so there is no `doop` MCP server: the user stores one with `office secrets set design DOOP_AGENT_KEY` in their own terminal, as described under \"With the agent key\".";
+
+/** What the skill says of the agent key while the server has none to connect with. */
+function keyNote(key: SecretState): string {
+  if (key.state === "missing") return ` ${missingKey}`;
+
+  if (key.state === "locked") return ` The office keeps the agent key, but it can't be decrypted here (${key.reason}), so there is no \`doop\` MCP server. Don't ask for the key: the user gives this machine an age identity the office's encrypted secrets are encrypted to (see "Portable secrets" in the office README), and the tools arrive once it decrypts.`;
+
+  return "";
+}
+
+/** What the skill says of how sessions reach this office's Doop, and of the agent key while it is missing or locked. */
+function connection(settings: Settings, key: SecretState): string {
+  return direct(settings) ? `${route(settings).connection}${keyNote(key)}` : route(settings).connection;
 }
 
 /** `body` without its `## ` sections titled in `omit`. */
@@ -89,7 +98,7 @@ function withoutSections(body: string, omit: readonly string[]): string {
 }
 
 /** The skill as OpenCode registers it, with where this office's Doop opens. */
-const readSkill = Effect.fn("design.readSkill")(function* (path: string, settings: Settings) {
+const readSkill = Effect.fn("design.readSkill")(function* (path: string, settings: Settings, key: SecretState) {
   const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new DesignFileError({ path, message: errorMessage(error) }) });
   const header = frontMatter.exec(text);
 
@@ -104,32 +113,15 @@ const readSkill = Effect.fn("design.readSkill")(function* (path: string, setting
     name: "doop",
     description: meta.description,
     path,
-    content: `${withoutSections(text.slice(header[0].length), route(settings).omit).trimEnd()}\n\n## This office's Doop\n\nThe user opens it at ${browserAddress(settings)}. ${connection(settings)}\n`,
+    content: `${withoutSections(text.slice(header[0].length), route(settings).omit).trimEnd()}\n\n## This office's Doop\n\nThe user opens it at ${browserAddress(settings)}. ${connection(settings, key)}\n`,
   }).pipe(Effect.mapError(error => new DesignFileError({ path, message: error.message })));
 });
 
-/** The doop server with the office's agent key, from the environment or else the file, or none: with `opencode_mcp` off, or before the user saves a key. */
-const readServer = Effect.fn("design.readServer")(function* (keyFile: string, settings: Settings) {
-  if (!direct(settings)) return Option.none<Mcp.ServerConfig>();
-  const key = environmentKey() || (yield* Effect.try({
-    try: () => existsSync(keyFile) ? readFileSync(keyFile, "utf8").trim() : "",
-    catch: error => new DesignFileError({ path: keyFile, message: errorMessage(error) }),
-  }));
+/** The doop server with the office's agent key, or none: with `opencode_mcp` off, or without a key to connect with. */
+function server(settings: Settings, key: SecretState): Option.Option<Mcp.ServerConfig> {
+  if (!direct(settings) || key.state !== "ready") return Option.none();
 
-  return key === "" ? Option.none<Mcp.ServerConfig>() : Option.some<Mcp.ServerConfig>({ type: "remote", url: `${serverAddress(settings)}/mcp`, oauth: false, headers: { Authorization: `Bearer ${key}` } });
-});
-
-/** Each change to the agent key in `keyDir`; the watcher closes with the stream's scope. */
-function keyChanges(keyDir: string): Stream.Stream<void, DesignFileError> {
-  return Stream.callback<void, DesignFileError>(queue => Effect.acquireRelease(
-    Effect.try({
-      try: () => watch(keyDir, (_event, file) => {
-        if (file === "agent-key") Queue.offerUnsafe(queue, undefined);
-      }),
-      catch: error => new DesignFileError({ path: keyDir, message: `can't watch ${keyDir}: ${errorMessage(error)}` }),
-    }),
-    watcher => Effect.sync(() => watcher.close()),
-  ));
+  return Option.some({ type: "remote", url: `${serverAddress(settings)}/mcp`, oauth: false, headers: { Authorization: `Bearer ${Redacted.value(key.value).trim()}` } });
 }
 
 export default Plugin.define({
@@ -137,27 +129,49 @@ export default Plugin.define({
   effect: ctx => Effect.gen(function* () {
     const office = yield* Effect.orDie(officeRootOf(dirname(fileURLToPath(import.meta.url))));
     const skillFile = join(office, ".office/packages/design/skills/doop/SKILL.md");
-    const keyDir = join(office, ".opencode/doop");
-    const keyFile = join(keyDir, "agent-key");
     // Without applied settings there is no address to give yet: the skill and server are
     // registered once a sync applies them.
     const settings = yield* Ref.make(Option.none<Settings>());
+    const key = yield* Ref.make<SecretState>({ state: "missing" });
     const lastSkill = yield* Ref.make(Option.none<Skill.Info>());
-    const lastServer = yield* Ref.make(Option.none<Mcp.ServerConfig>());
     const read = yield* Deferred.make<void>();
+    const keyRead = yield* Deferred.make<void>();
     const registered = yield* Deferred.make<void>();
+    const reading = yield* Semaphore.make(1);
     // OpenCode calls a transform synchronously; its reads run there, logging through OpenCode's logger.
     const run = Effect.runSyncWith(yield* Effect.context<never>());
     const reload = Effect.when(Effect.all([ctx.skill.reload(), ctx.mcp.reload()], { concurrency: "unbounded", discard: true }), Deferred.isDone(registered));
+
+    // Decrypting waits for SOPS, so it happens here, not in the transforms, which serve what it read.
+    // A read while the direct route is off decrypts nothing.
+    const refreshKey = reading.withPermits(1)(Effect.gen(function* () {
+      const current = yield* Ref.get(settings);
+      const next: SecretState = Option.isSome(current) && direct(current.value) ? yield* readSecret(office, agentKey) : { state: "missing" };
+      const previous = yield* Ref.getAndSet(key, next);
+
+      if (next.state === "locked" && (previous.state !== "locked" || previous.reason !== next.reason)) yield* Effect.logError(`design plugin: the Doop agent key can't be read: ${next.reason}`);
+
+      if (next.state !== previous.state || next.state === "ready") yield* reload;
+    }));
 
     // Only a change to this package's settings reloads, not another package's.
     yield* watchAppliedSettingsAs(office, "design", Settings).pipe(
       Stream.runForEach(result => Result.match(result, {
         onFailure: error => Effect.logError(`design plugin: cannot read the applied settings: ${error.message}`),
-        onSuccess: next => Ref.set(settings, Option.some(next)).pipe(Effect.andThen(reload)),
+        onSuccess: next => Ref.set(settings, Option.some(next)).pipe(Effect.andThen(refreshKey), Effect.andThen(reload)),
       }).pipe(Effect.andThen(Deferred.succeed(read, undefined)))),
       Effect.catch(error => Effect.logError(`design plugin: stopped following the applied settings: ${error.message}`)),
       Effect.ensuring(Deferred.succeed(read, undefined)),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* Deferred.await(read);
+
+    // OpenCode doesn't load its MCP servers again by itself when the key is stored, replaced or
+    // removed, so sessions would wait for a restart.
+    yield* watchSecret(office, "design").pipe(
+      Stream.runForEach(() => refreshKey.pipe(Effect.andThen(Deferred.succeed(keyRead, undefined)))),
+      Effect.catch(error => Effect.logError(`design plugin: stopped following the encrypted agent key: ${error.message}`)),
+      Effect.ensuring(Deferred.succeed(keyRead, undefined)),
       Effect.forkScoped({ startImmediately: true }),
     );
     // A new package set can bring new skill text.
@@ -166,12 +180,12 @@ export default Plugin.define({
       Effect.catch(error => Effect.logError(`design plugin: stopped following the package's replacement: ${error.message}`)),
       Effect.forkScoped({ startImmediately: true }),
     );
-    yield* Deferred.await(read);
+    yield* Deferred.await(keyRead);
 
     yield* ctx.skill.transform(editor => {
-      const skill = run(Effect.flatMap(Ref.get(settings), current => Option.isNone(current)
+      const skill = run(Effect.flatMap(Effect.all([Ref.get(settings), Ref.get(key)]), ([current, agent]) => Option.isNone(current)
         ? Effect.succeed(Option.none<Skill.Info>())
-        : readSkill(skillFile, current.value).pipe(
+        : readSkill(skillFile, current.value, agent).pipe(
           Effect.flatMap(skill => Ref.set(lastSkill, Option.some(skill))),
           Effect.catch(error => Effect.logError(`design plugin: cannot read doop: ${error.message}`)),
           Effect.andThen(Ref.get(lastSkill)),
@@ -180,30 +194,14 @@ export default Plugin.define({
       if (Option.isSome(skill)) editor.add(skill.value);
     });
 
-    // Read on each load of the MCP servers. Without a key there is nothing to connect with yet; the
-    // skill tells the agent how the user creates one.
+    // Served from what the last read decrypted. Without a key there is nothing to connect with yet;
+    // the skill tells the agent how the user provides one.
     yield* ctx.mcp.transform(editor => {
-      const server = run(Effect.flatMap(Ref.get(settings), current => Option.isNone(current)
-        ? Effect.succeed(Option.none<Mcp.ServerConfig>())
-        : readServer(keyFile, current.value).pipe(
-          Effect.flatMap(server => Ref.set(lastServer, server)),
-          Effect.catch(() => Effect.logError(`design plugin: cannot read the Doop agent key: ${keyFile}`)),
-          Effect.andThen(Ref.get(lastServer)),
-        )));
+      const doop = run(Effect.map(Effect.all([Ref.get(settings), Ref.get(key)]), ([current, agent]) => Option.flatMap(current, value => server(value, agent))));
 
-      if (Option.isSome(server)) editor.set("doop", server.value);
+      if (Option.isSome(doop)) editor.set("doop", doop.value);
     });
 
     yield* Deferred.succeed(registered, undefined);
-
-    // OpenCode doesn't load its MCP servers again by itself when the key is saved, replaced or
-    // deleted, so sessions would wait for a restart. The folder comes from the package's seed.
-    if (!(yield* Effect.sync(() => existsSync(keyDir)))) return;
-
-    yield* keyChanges(keyDir).pipe(
-      Stream.runForEach(() => ctx.mcp.reload()),
-      Effect.catch(error => Effect.logError(`design plugin: ${error.message}`)),
-      Effect.forkScoped({ startImmediately: true }),
-    );
   }),
 });
