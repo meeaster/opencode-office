@@ -1,7 +1,8 @@
 // The sequence the daily upgrade-tools job starts, through the compiled office: it bumps tools.mise
 // in office.yaml and office.lock; sync and check keep working on the applied mise, check reports
 // the bump as pending, and office up --upgrade installs it in host-tools, checked against
-// office.lock, and applies it. GitHub's API and mise's release file are served on loopback.
+// office.lock, and applies it; the pin moved back is applied the same way. GitHub's API and mise's
+// release files are served on loopback.
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -27,8 +28,9 @@ async function serve(answers: Record<string, unknown>) {
 }
 
 const bumped = "2026.11.15";
+const original = defaultPins.mise.version;
 
-test.skipIf(hostPlatform() !== "linux-x64")("a mise bump the daily job records waits for office up --upgrade: sync and check run the applied mise, check says it is pending, and up --upgrade installs it checked against office.lock, then applies it", async () => {
+test.skipIf(hostPlatform() !== "linux-x64")("a mise bump the daily job records waits for office up --upgrade: sync and check run the applied mise, check says it is pending, and up --upgrade installs it checked against office.lock, then applies it; moved back, it goes back the same way", async () => {
   const f = fixture("misepin");
 
   await rig(f, write);
@@ -36,15 +38,15 @@ test.skipIf(hostPlatform() !== "linux-x64")("a mise bump the daily job records w
   f.cli(0, "up");
   const applied = () => JSON.parse(readFileSync(join(f.dir, "state/applied.json"), "utf8")).pins.mise.version;
 
-  expect(applied()).toBe(defaultPins.mise.version);
+  expect(applied()).toBe(original);
 
-  // The release file: a mise reporting the bumped version, the fixture's mise for everything else.
-  const file = `#!/bin/sh\n[ "$*" != --version ] || { echo ${bumped}; exit 0; }\nexec "${join(f.home, "bin/mise")}" "$@"\n`;
-  const digest = `sha256:${createHash("sha256").update(file).digest("hex")}`;
-  const asset = `mise-v${bumped}-linux-x64`;
-  const downloads = await serve({ [`/${asset}`]: file });
-  const release = { tag_name: `v${bumped}`, target_commitish: "main", prerelease: false, draft: false, published_at: "2026-11-30T00:00:00Z", assets: [{ name: asset, state: "uploaded", digest, browser_download_url: `${downloads.origin}/${asset}` }] };
-  const github = await serve({ [`/repos/jdx/mise/releases/tags/v${bumped}`]: release });
+  // Each release file: a mise reporting its version, the fixture's mise for everything else.
+  const fileOf = (version: string) => `#!/bin/sh\n[ "$*" != --version ] || { echo ${version}; exit 0; }\nexec "${join(f.home, "bin/mise")}" "$@"\n`;
+  const digestOf = (version: string) => `sha256:${createHash("sha256").update(fileOf(version)).digest("hex")}`;
+  const asset = (version: string) => `mise-v${version}-linux-x64`;
+  const downloads = await serve(Object.fromEntries([bumped, original].map(version => [`/${asset(version)}`, fileOf(version)])));
+  const release = (version: string) => ({ tag_name: `v${version}`, target_commitish: "main", prerelease: false, draft: false, published_at: "2026-11-30T00:00:00Z", assets: [{ name: asset(version), state: "uploaded", digest: digestOf(version), browser_download_url: `${downloads.origin}/${asset(version)}` }] });
+  const github = await serve(Object.fromEntries([bumped, original].map(version => [`/repos/jdx/mise/releases/tags/v${version}`, release(version)])));
 
   try {
     Object.assign(f.env, { OFFICE_GITHUB_API_URL: github.origin });
@@ -52,24 +54,29 @@ test.skipIf(hostPlatform() !== "linux-x64")("a mise bump the daily job records w
     // What upgrade-tools writes: the version in office.yaml, its digest in office.lock.
     const config = join(f.dir, "office.yaml");
     const lockPath = join(f.dir, "office.lock");
-    const lock = parseDocument(read(lockPath));
+    const pin = (version: string) => {
+      const lock = parseDocument(read(lockPath));
 
-    write(config, read(config).replace(/^ {2}mise: \S+$/m, `  mise: { version: ${bumped}, minimum_release_age: 0d }`));
-    lock.setIn(["mise"], { version: bumped, digest });
-    write(lockPath, String(lock));
+      write(config, read(config).replace(/^ {2}mise: .+$/m, `  mise: { version: ${version}, minimum_release_age: 0d }`));
+      lock.setIn(["mise"], { version, digest: digestOf(version) });
+      write(lockPath, String(lock));
+    };
+    const managed = join(f.home, ".local/share/office/host-tools/bin/mise");
+
+    pin(bumped);
 
     f.cli(0, "sync", "--packages");
     const pending = Bun.spawnSync([exe, "--office", f.dir, "check"], { cwd: f.dir, env: f.env });
     const before = pending.stdout.toString() + pending.stderr.toString();
 
-    expect(before).toContain(`pending upgrade: mise ${defaultPins.mise.version} → ${bumped}; office up --upgrade applies it`);
+    expect(before).toContain(`pending upgrade: mise ${original} → ${bumped}; office up --upgrade applies it`);
     expect(before).not.toContain("the shared tools run only mise");
 
     const upgraded = f.cli(0, "up", "--upgrade");
 
-    expect(upgraded).toContain(`upgrading mise ${defaultPins.mise.version} → ${bumped}`);
-    expect(upgraded).toContain(`installed mise ${bumped} in ${join(f.home, ".local/share/office/host-tools/bin/mise")}, checked against office.lock`);
-    expect(read(join(f.home, ".local/share/office/host-tools/bin/mise"))).toBe(file);
+    expect(upgraded).toContain(`upgrading mise ${original} → ${bumped}`);
+    expect(upgraded).toContain(`installed mise ${bumped} in ${managed}, checked against office.lock`);
+    expect(read(managed)).toBe(fileOf(bumped));
     expect(applied()).toBe(bumped);
 
     const clean = Bun.spawnSync([exe, "--office", f.dir, "check"], { cwd: f.dir, env: f.env });
@@ -78,6 +85,14 @@ test.skipIf(hostPlatform() !== "linux-x64")("a mise bump the daily job records w
     expect(after).not.toContain("pending upgrade");
     expect(after).not.toContain("the shared tools run only mise");
     expect(clean.exitCode, after).toBe(pending.exitCode);
+
+    pin(original);
+    const back = f.cli(0, "up", "--upgrade");
+
+    expect(back).toContain(`downgrading mise ${bumped} → ${original}`);
+    expect(back).toContain(`installed mise ${original} in ${managed}, checked against office.lock`);
+    expect(read(managed)).toBe(fileOf(original));
+    expect(applied()).toBe(original);
   } finally {
     downloads.worker.terminate();
     github.worker.terminate();
