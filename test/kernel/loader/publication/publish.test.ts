@@ -61,11 +61,13 @@ async function publish() {
   expect(result.lines.filter(isFailure)).toEqual([]);
 }
 
-test("publication uses a matching lock over a moved ref and replaces stale lock entries with the staged commit", async () => {
+const firstDefinition = definitionText("{}", "// first");
+const secondDefinition = definitionText("{}", "// second");
+
+/** A repository whose package notes has two commits, with `first` and `second` its definitions; the office selects it on main. */
+function movedRef() {
   const repo = repository();
   const file = join(repo, "pkg/office.ts");
-  const firstDefinition = definitionText("{}", "// first");
-  const secondDefinition = definitionText("{}", "// second");
 
   writePackage(file, firstDefinition, { name: "notes" });
   const first = commit(repo);
@@ -74,20 +76,38 @@ test("publication uses a matching lock over a moved ref and replaces stale lock 
   const source = { repo, path: "pkg", ref: "main" };
 
   select({ name: "notes", ...source });
-  await setPackages({ notes: { ...source, commit: first }, gone: { ...source, commit: first } });
-  await publish();
-  const copy = join(dir, ".office/packages/notes");
 
-  expect(readFileSync(join(copy, "office.ts"), "utf8")).toBe(firstDefinition);
-  expect(await lockEntries()).toEqual({ notes: { ...source, commit: first } });
+  return { first, second, source, copy: join(dir, ".office/packages/notes") };
+}
 
-  for (const stale of [{ ref: "other" }, { path: "old-path" }, { repo: join(dir, "old-repo") }]) {
-    rmSync(copy, { recursive: true });
+/** Publishes with each stale lock entry for notes in turn and expects the staged commit to replace it. */
+async function replacesStale({ second, source, copy, first }: ReturnType<typeof movedRef>, stales: Partial<LockedPackage>[]) {
+  for (const stale of stales) {
+    rmSync(copy, { recursive: true, force: true });
     await setPackages({ notes: { ...source, ...stale, commit: first } });
     await publish();
     expect(readFileSync(join(copy, "office.ts"), "utf8")).toBe(secondDefinition);
     expect(await lockEntries()).toEqual({ notes: { ...source, commit: second } });
   }
+}
+
+test("publication uses a matching lock over a moved ref, and replaces a lock entry of another ref with the staged commit", async () => {
+  const moved = movedRef();
+  const { first, source, copy } = moved;
+
+  await setPackages({ notes: { ...source, commit: first }, gone: { ...source, commit: first } });
+  await publish();
+
+  expect(readFileSync(join(copy, "office.ts"), "utf8")).toBe(firstDefinition);
+  expect(await lockEntries()).toEqual({ notes: { ...source, commit: first } });
+  await replacesStale(moved, [{ ref: "other" }]);
+});
+
+test("publication replaces lock entries of another path or repository, or of a commit its full-SHA ref contradicts, with the staged commit", async () => {
+  const moved = movedRef();
+  const { first, second, source } = moved;
+
+  await replacesStale(moved, [{ path: "old-path" }, { repo: join(dir, "old-repo") }]);
 
   // A hand-edited lock can name a commit that contradicts its own full-SHA ref.
   const pinned = { ...source, ref: second };

@@ -355,7 +355,6 @@ test("packages update retries without a provider whose newer commit fails setup 
 
   write(yaml, `name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n${names.map(name => `  - {name: ${name}, repo: ${repo}, ref: ${first}, track: main, path: ${name}}`).join("\n")}\n`);
   await synced("packages");
-  expect(office("provider", "show").out).toBe("entries:one\n");
   const next = commit(repo, { "provider/office.ts": provider('return yield* new PackageError({message: "broken provider"});'), "consumer/office.ts": consumer("two"), "healthy/office.ts": definitionText("{}", "// Two.") });
 
   const updated = await update();

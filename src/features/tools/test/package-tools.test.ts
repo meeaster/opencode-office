@@ -293,10 +293,6 @@ test("a rejected candidate applies nothing: it keeps the machine record, the glo
     }`, `import { references } from "@office/references";`), { dependencies: ["references"] });
   }
 
-  // From source, a local package resolves its @office imports through the published set.
-  write(config, "name: test\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\npackages: []\n");
-  await run();
-
   writePackage(join(office, "packages/editor/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
   write(join(office, "packages/editor/plugin/index.ts"), "// fixture");
   writeConfig("editor");

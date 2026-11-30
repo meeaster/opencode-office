@@ -68,14 +68,13 @@ function select(...entries: string[]): void {
 
 const run = () => sync(loadOffice(office), { scope: "packages" });
 
-/** Publishes an empty package set first: from source, a local package resolves its @office imports through it, by a link in packages/. */
-async function published(): Promise<void> {
+/** An office selecting no package yet, with the office package's tools recorded and applied and consent to manage the machine; each test syncs once it has selected its packages. */
+async function seeded(): Promise<void> {
   mkdirSync(join(office, "packages"), { recursive: true });
   select();
   write(join(office, "office.lock"), sharedToolsLock());
   await applyOfficeTools(loadOffice(office).state);
   await runEffect(grantConsent(loadOffice(office), ""));
-  await run();
 }
 
 async function loaded() {
@@ -195,7 +194,7 @@ test("mise's registry names a short name's or an alias's first backend; a backen
 });
 
 test("two packages requiring one npm tool share one demand at the higher minimum, with no provider and nothing written to the active mise files", async () => {
-  await published();
+  await seeded();
   requires("alpha", openspec, "2.0.0");
   requires("beta", openspec, "2.1.0");
   select("alpha", "beta");
@@ -208,7 +207,7 @@ test("two packages requiring one npm tool share one demand at the higher minimum
 });
 
 test("a short name, its aliases and its backend are one tool: one floor, every executable, every consumer, and machine.toml's pin under any of them", async () => {
-  await published();
+  await seeded();
   requires("alpha", "bun", "1.4.4", "bun");
   requires("beta", "core:bun", "1.5.0", ["bun", "bunx"]);
   requires("gamma", "aws", "2.40.0", "aws");
@@ -232,7 +231,7 @@ test("a short name, its aliases and its backend are one tool: one floor, every e
 
 /** Arranges each case, syncs, and checks it is refused before publication with `message`, leaving everything as `before` but machine.toml; up's gathering refuses too. */
 async function refused(cases: [() => void, string[], string][]) {
-  await published();
+  await seeded();
   requires("alpha", "bun", "1.4.4", "bun");
   select("alpha");
   expect((await run()).join("\n")).not.toContain("FAILED");
@@ -274,10 +273,15 @@ test("a requirement its provider or mise can't serve is refused before publicati
 
 const machine = (text: string) => () => write(join(office, "machine.toml"), text);
 
-test("machine.toml's entry for a required tool, under any of its names, must be one exact version at or above every minimum, once", async () => {
+test("machine.toml's entry for a required tool, under any of its names, must be at or above every minimum, once", async () => {
   await refused([
     [machine('[tools]\n"core:bun" = "1.4.0"\n'), ["alpha"], "machine.toml pins tool core:bun 1.4.0, below the 1.4.4 package alpha needs; raise or remove the pin there"],
     [machine('[tools]\nbun = "1.4.5"\n"core:bun" = "1.4.4"\n'), ["alpha"], "machine.toml pins tool core:bun twice, as bun and as core:bun, which package alpha requires; keep one entry"],
+  ]);
+});
+
+test("machine.toml's entry for a required tool must be one exact version, in a form office can leave out of what mise loads", async () => {
+  await refused([
     // mise takes 1.4 as a prefix of several releases: no hold.
     [machine('[tools]\nbun = "1.4"\n'), ["alpha"], "machine.toml gives tool bun 1.4, a prefix mise matches against several releases, and package alpha requires it as core:bun: pin one exact release there, such as 1.4.4, or remove the entry"],
     // An inline [tools] office can't take one entry out of, line by line.
@@ -335,7 +339,7 @@ test("a shared tool takes its consumers' strictest effective age; a package entr
 
 test("office bump runs one isolated dry run with office.yaml's ages, ignoring ambient mise config, records each tool by backend, and changes nothing applied", async () => {
   expect(reservedWord("bump")).toBe(true);
-  await published();
+  await seeded();
   requires("alpha", openspec, "2.0.0");
   requires("beta", openspec, "2.1.0");
   requires("gamma", "bun", "1.4.4", "bun");
@@ -392,7 +396,7 @@ test("office bump runs one isolated dry run with office.yaml's ages, ignoring am
 });
 
 test("machine.toml's exact pin is held outside the batch once mise lists it; a selection never lowers office.lock; a release below a minimum or a missing one records nothing", async () => {
-  await published();
+  await seeded();
   requires("alpha", openspec, "2.1.0");
   requires("gamma", "bun", "1.4.4", "bun");
   select("alpha", "gamma");
