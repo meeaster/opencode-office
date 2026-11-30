@@ -8,6 +8,7 @@ import { Context, Effect, FileSystem, Path, Schema, Tracer } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import type { CheckInputs, CommandInputs, Definition, DownInputs, FullSyncInputs, IntegrationContext, PackageInputs, PackageServices, Run, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
 import { type Called, EffectSettings, MalformedSettings } from "../sources/manifest-schema.ts";
+import { ActiveTrace } from "../../lib/trace.ts";
 import { Unrun } from "./unrun.ts";
 
 type Settings = SettingsSchema["Type"];
@@ -23,8 +24,8 @@ function asError(error: unknown): Error {
   return error instanceof Error ? error : new Error(messageOf(error), { cause: error });
 }
 
-// Only the platform services reach a package's code, and the span it runs in and the tracer, whatever else its caller has.
-const packageContext = Context.pick(FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, Tracer.ParentSpan, Tracer.Tracer);
+// Only the platform services reach a package's code, and the span it runs in and the tracing, whatever else its caller has.
+const packageContext = Context.pick(FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, Tracer.ParentSpan, Tracer.Tracer, ActiveTrace);
 
 // What a package's code returned can't show its requirements at run time: one that needs a service
 // it isn't given dies naming the service, which its caller reports as the function's failure.

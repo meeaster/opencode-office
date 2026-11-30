@@ -8,7 +8,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { redactUrl } from "../../sdk/redact-url.ts";
 import { OfficeError } from "../office.ts";
 import { build } from "../tool.ts";
-import { ActiveTrace, freshEnv, parentVariable, runAttributes, type TraceTarget } from "./trace.ts";
+import { ActiveTrace, freshEnv, parentVariable, runAttributes, signalDeath, type TraceTarget } from "./trace.ts";
 
 /** Which of a command's processes this is: the one the user started, or a worker it started. */
 export function processRole(argv: readonly string[]): "first" | "reader" | "admission" | "access" {
@@ -121,18 +121,18 @@ export function underSpan(command: ChildProcess.Command, span: Tracer.Span): Chi
   return ChildProcess.make(command.command, command.args, { ...command.options, env: { ...env, [parentVariable]: `00-${span.traceId}-${span.spanId}-01` }, extendEnv: true });
 }
 
-/** Each child process a span from its start to its exit, under the span that started it. */
-const tracedSpawner = (spawner: ChildProcessSpawner.ChildProcessSpawner["Service"], tracer: Tracer.Tracer) => ChildProcessSpawner.make(command => Effect.gen(function* () {
+/** `command` run by `spawn`, a span from its start to its exit under the span that started it. */
+const tracedSpawn = (spawn: ChildProcessSpawner.ChildProcessSpawner["Service"]["spawn"], command: ChildProcess.Command, tracer: Tracer.Tracer) => Effect.gen(function* () {
   const clock = yield* Clock.Clock;
   const span = yield* Effect.makeSpan("process.run", { attributes: processAttributes(command), kind: "client" }).pipe(Effect.withTracer(tracer));
   const end = (exit: Exit.Exit<unknown, unknown>) => Effect.sync(() => span.end(clock.currentTimeNanosUnsafe(), exit));
-  const handle = yield* spawner.spawn(underSpan(command, span)).pipe(Effect.onError(cause => end(Exit.failCause(cause))));
+  const handle = yield* spawn(underSpan(command, span)).pipe(Effect.onError(cause => end(Exit.failCause(cause))));
 
   yield* Effect.addFinalizer(end);
   yield* handle.exitCode.pipe(Effect.exit, Effect.flatMap(end), Effect.forkScoped);
 
   return handle;
-}));
+});
 
 /** The tracer that appends each ended span to the file at `path`, one `write` per line on a descriptor opened for appending, so processes writing at once don't interleave. */
 const fileTracer = (path: string, process: { pid: number; role: string }) => Effect.gen(function* () {
@@ -155,10 +155,10 @@ export const withTracing = <A, E, R>(target: TraceTarget, program: Effect.Effect
   // When the process started, so a reader can tell its startup from the work the span covers.
   const attributes = { "office.role": role, "office.pid": pid, "office.command": processCommand(argv), "office.processStartMs": Math.round(performance.timeOrigin * 1000) / 1000 };
 
+  // The platform's spawner (`traceableSpawner`) hands each child to `spawn` here.
   const run = (tracer: Tracer.Tracer, flush: Effect.Effect<void>) => program.pipe(
     Effect.withSpan("office", parent === undefined ? { attributes, root: true } : { attributes, parent }),
-    Effect.updateService(ChildProcessSpawner.ChildProcessSpawner, spawner => tracedSpawner(spawner, tracer)),
-    Effect.provideService(ActiveTrace, { flush }),
+    Effect.provideService(ActiveTrace, { flush, spawn: (spawn, command) => tracedSpawn(spawn, command, tracer) }),
     Effect.withTracer(tracer),
   );
 
@@ -166,8 +166,10 @@ export const withTracing = <A, E, R>(target: TraceTarget, program: Effect.Effect
     const { tracer, endOpen } = yield* fileTracer(target.path, { pid, role });
     const endNow = () => endOpen(clock.currentTimeNanosUnsafe());
 
-    // Every way out of the process but a signal it doesn't answer passes here.
+    // Every way out of the process but a signal it doesn't answer passes here; git's fallback,
+    // which ends the process by such a signal, calls `signalDeath` first.
     globalThis.process.once("exit", endNow);
+    signalDeath.endSpans = endNow;
 
     return yield* run(tracer, Effect.sync(endNow));
   }

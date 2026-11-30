@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Schema, Stream } from "effect";
@@ -12,7 +12,9 @@ import { git } from "../../support/git.ts";
 import { readOffice } from "../../support/office.ts";
 import { definitionText, writePackage } from "../../support/test-package.ts";
 import { failureOf, run } from "../../support/effect.ts";
-import { ActiveTrace, flushTrace } from "../../../src/lib/trace.ts";
+import { ActiveTrace, flushTrace, signalDeath } from "../../../src/lib/trace.ts";
+import { UserSystemd } from "../../../src/features/systemd/user-systemd.ts";
+import { GitHubReleases } from "../../../src/features/tools/github-releases.ts";
 import { traced, traceTarget } from "../../../src/lib/traced.ts";
 import { parentSpan, processCommand, processRole, withTracing } from "../../../src/lib/tracing.ts";
 import { toolPath } from "../../../src/tool.ts";
@@ -191,4 +193,63 @@ test("a sync's admission evaluator joins the first process's trace under the spa
   expect(admission?.pid).not.toBe(process.pid);
   // From sources the program is Bun, and its arguments the CLI's path.
   expect(runs).toMatchObject({ name: "process.run", pid: process.pid, role: "first", attributes: { "process.command": "bun" } });
+});
+
+test("the CLI's services built on the platform run in the trace: UserSystemd's systemctl and GitHubReleases' requests", async () => {
+  const dir = folder();
+  const file = join(dir, "trace.jsonl");
+  const savedPath = process.env.PATH;
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("{}", { status: 404 }) });
+  const { port } = server;
+
+  mkdirSync(join(dir, "bin"));
+  writeFileSync(join(dir, "bin/systemctl"), "#!/bin/sh\nexit 3\n");
+  chmodSync(join(dir, "bin/systemctl"), 0o755);
+  process.env.PATH = `${join(dir, "bin")}:/usr/bin:/bin`;
+  process.env.OFFICE_GITHUB_API_URL = `http://127.0.0.1:${port}`;
+
+  try {
+    await run(withTracing({ kind: "file", path: file }, Effect.all([UserSystemd.use(systemd => systemd.isActive("x.service")), GitHubReleases.use(github => Effect.exit(github.release("o/r", "v1")))])));
+  } finally {
+    process.env.PATH = savedPath;
+    delete process.env.OFFICE_GITHUB_API_URL;
+    await server.stop(true);
+  }
+  const written = spans(file);
+  const root = written.find(span => span.name === "office");
+  const request = written.find(span => span.attributes["url.full"] === `http://127.0.0.1:${port}/repos/o/r/releases/tags/v1`);
+
+  expect(written.find(span => span.name === "process.run")).toMatchObject({ traceId: root?.traceId, attributes: { "process.command": "systemctl", "process.args": "--user is-active" } });
+  expect(request?.traceId).toBe(root?.traceId);
+  expect(written.find(span => span.spanId === request?.parentSpanId)?.name).toBe("GitHubReleases.release");
+});
+
+test("a signal untilSignal answers ends the open spans before the process ends by it", async () => {
+  const file = join(folder(), "trace.jsonl");
+  const script = `
+    import { Effect } from "effect";
+    import { cliLayer } from "./src/lib/services.ts";
+    import { withTracing } from "./src/lib/tracing.ts";
+    import { untilSignal } from "./src/report/signals.ts";
+    const body = Effect.sync(() => console.log("ready")).pipe(Effect.andThen(Effect.never), Effect.withSpan("command.body"));
+    Effect.runFork(withTracing({ kind: "file", path: ${JSON.stringify(file)} }, Effect.scoped(untilSignal(body)).pipe(Effect.withSpan("reported"))).pipe(Effect.provide(cliLayer)));
+  `;
+  const child = Bun.spawn([process.execPath, "--no-install", "-e", script], { cwd: toolPath(""), stdout: "pipe" });
+  const reader = child.stdout.getReader();
+
+  expect(new TextDecoder().decode((await reader.read()).value)).toBe("ready\n");
+  child.kill("SIGTERM");
+  await child.exited;
+
+  // Bun may end the process by the re-raised signal or with its status, as a shell reports it.
+  expect(child.signalCode === "SIGTERM" || child.exitCode === 143).toBe(true);
+  expect(spans(file).map(span => [span.name, span.status, span.attributes["office.processExited"]])).toEqual([["command.body", "interrupted", undefined], ["reported", "interrupted", true], ["office", "interrupted", true]]);
+});
+
+test("code that kills the process outside any fiber, as git's signal fallback does, still gets a file's open spans written", async () => {
+  const file = join(folder(), "trace.jsonl");
+
+  await run(withTracing({ kind: "file", path: file }, Effect.sync(() => signalDeath.endSpans()).pipe(Effect.withSpan("git.fallback"))));
+
+  expect(spans(file).map(span => [span.name, span.status])).toEqual([["git.fallback", "interrupted"], ["office", "interrupted"]]);
 });
