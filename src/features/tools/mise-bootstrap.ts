@@ -65,7 +65,9 @@ export const miseExecutable = Effect.fn("miseBootstrap.miseExecutable")(function
 
 /** The version `path` reports for `tool`; undefined for a missing, non-executable or broken installation. */
 export const reported = Effect.fn("miseBootstrap.reported")(function* (tool: string, path: string) {
-  const ran = yield* runCommand([path, "--version"], { env: tool === "mise" ? { MISE_NO_CONFIG: "1" } : {}, extendEnv: true, timeout: 30_000 });
+  // Without the variable, sops asks GitHub for its latest release before printing its version.
+  const env = tool === "mise" ? { MISE_NO_CONFIG: "1" } : tool === "sops" ? { SOPS_DISABLE_VERSION_CHECK: "1" } : {};
+  const ran = yield* runCommand([path, "--version"], { env, extendEnv: true, timeout: 30_000 });
   const version = ran.status === 0 ? (tool === "mise" ? /^(\d+\.\d+\.\d+(?:-[\w.-]+)?)/ : /(?:^|\s)v?(\d+\.\d+\.\d+(?:-[\w.-]+)?)/).exec(ran.stdout)?.[1] : undefined;
 
   return version === undefined ? undefined : { path, version } satisfies InstalledTool;
