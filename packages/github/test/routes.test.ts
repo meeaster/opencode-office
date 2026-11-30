@@ -1,0 +1,198 @@
+import { afterAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Mcp, Plugin } from "@opencode/plugin/effect";
+import type { MCPEditor } from "@opencode/plugin/effect/mcp";
+import { Effect, Redacted, Schema } from "effect";
+import { run } from "../../../test/support/effect.ts";
+import { effectPluginContext, mcpEditor, officePlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { storeValue } from "../../secrets/store.ts";
+import { identity, recipient, sopsConfig, useHostSops } from "../../secrets/test/sops.fixture.ts";
+import integration from "../executor.ts";
+import definition from "../office.ts";
+
+const scratch = mkdtempSync(join(tmpdir(), "github-routes-"));
+
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+const settings = definition.settings;
+
+if (settings === undefined) throw new Error("the github package declares its settings");
+const declared = settings;
+
+type Routes = { opencode_mcp?: boolean; executor_app?: boolean; readonly?: boolean };
+
+const tokenPattern = "^(github_pat_|ghp_|gho_|ghu_|ghs_)|^[a-f0-9]{40}$";
+
+const applied = (routes: Routes) => Schema.decodeUnknownSync(declared)(routes);
+
+test("the direct route is on by default; the Executor app and read-only mode are off", () => {
+  expect(applied({})).toEqual({ opencode_mcp: true, executor_app: false, readonly: false });
+});
+
+const registered = { dispose: Effect.void };
+
+const store = (office: string, value: string) => run(storeValue(office, "github", "GITHUB_TOKEN", Redacted.make(value), { sops: "sops", identity: identity() }));
+
+/**
+ * The delivered plugin in an office that applied `routes`, with `token` stored as GITHUB_TOKEN (none
+ * for ""), encrypted to `recipientFile`'s identity, by default this machine's. `servers()` runs the
+ * MCP transform again; `reloaded` resolves on the next MCP reload.
+ */
+async function start(routes: Routes, name: string, { token = "github_pat_stored", recipientFile }: { token?: string; recipientFile?: string } = {}) {
+  const office = join(scratch, name);
+  const loaded = await officePlugin<Plugin.Plugin>("github", office, { github: applied(routes) });
+  const transforms: ((editor: MCPEditor) => void)[] = [];
+  let skill = "";
+  let reloaded = Promise.withResolvers<void>();
+
+  const { state } = await useHostSops(office);
+
+  if (recipientFile !== undefined) sopsConfig(office, recipient(join(state, recipientFile)));
+  if (token !== "") await store(office, token);
+
+  const close = await startPlugin(loaded, effectPluginContext({
+    skill: { transform: add => Effect.sync(() => (add(skillEditor(info => { skill = info.content; })), registered)), reload: () => Effect.void },
+    mcp: {
+      transform: edit => Effect.sync(() => (transforms.push(edit), registered)),
+      reload: () => Effect.sync(() => reloaded.resolve()),
+    },
+  }));
+
+  const servers = () => {
+    const found = new Map<string, Mcp.ServerConfig>();
+
+    for (const edit of transforms) edit(mcpEditor((name, server) => { found.set(name, server); }));
+
+    return found;
+  };
+
+  const sections = () => [...skill.matchAll(/^## (.+)$/gm)].map(match => match[1]);
+  const connection = () => skill.slice(skill.indexOf("## This office's GitHub"));
+  const nextReload = () => {
+    reloaded = Promise.withResolvers<void>();
+
+    return reloaded.promise;
+  };
+
+  return { office, close, servers, sections, connection, nextReload, skill: () => skill };
+}
+
+/** What the plugin registers once loaded, then closed. */
+async function plugin(routes: Routes, name: string, options?: { token?: string; recipientFile?: string }) {
+  const started = await start(routes, name, options);
+  const servers = started.servers();
+
+  await started.close();
+
+  return { servers, sections: started.sections(), connection: started.connection(), skill: started.skill() };
+}
+
+test("by default the github server connects to GitHub's remote MCP server with the stored token as its bearer, without read-only mode", async () => {
+  const { servers, sections, skill } = await plugin({}, "default", { token: "github_pat_SENTINEL" });
+
+  expect([...servers.keys()]).toEqual(["github"]);
+  expect(servers.get("github")).toEqual({ type: "remote", url: "https://api.githubcopilot.com/mcp/", oauth: false, headers: { Authorization: "Bearer github_pat_SENTINEL" } });
+  expect(sections).toEqual(["With the token", "This office's GitHub"]);
+  expect(skill).not.toContain("SENTINEL");
+});
+
+test("readonly adds GitHub's read-only header, and the skill says there are only read tools", async () => {
+  const { servers, connection } = await plugin({ readonly: true }, "readonly");
+
+  expect(servers.get("github")).toEqual({ type: "remote", url: "https://api.githubcopilot.com/mcp/", oauth: false, headers: { Authorization: "Bearer github_pat_stored", "X-MCP-Readonly": "true" } });
+  expect(connection).toContain("read tools only");
+});
+
+test("with no token stored there is no server, and the skill names the command that provides it", async () => {
+  const { servers, connection } = await plugin({}, "token-missing", { token: "" });
+
+  expect(servers.size).toBe(0);
+  expect(connection).toContain("`office secrets set github GITHUB_TOKEN`");
+});
+
+test("with a token this machine can't decrypt there is no server, and the skill says it can't be decrypted here", async () => {
+  const { servers, connection } = await plugin({}, "token-locked", { token: "github_pat_SENTINEL", recipientFile: "elsewhere.txt" });
+
+  expect(servers.size).toBe(0);
+  expect(connection).toContain("can't be decrypted here");
+  expect(connection).not.toContain("SENTINEL");
+});
+
+test("a replaced token reaches the server after the reload the plugin asks for, without a restart", async () => {
+  const started = await start({}, "token-replaced", { token: "github_pat_first" });
+
+  try {
+    expect(started.servers().get("github")).toMatchObject({ headers: { Authorization: "Bearer github_pat_first" } });
+    const reloaded = started.nextReload();
+
+    await store(started.office, "github_pat_second");
+    await reloaded;
+    expect(started.servers().get("github")).toMatchObject({ headers: { Authorization: "Bearer github_pat_second" } });
+  } finally {
+    await started.close();
+  }
+});
+
+test("opencode_mcp off: no server even with a stored token; the skill drops the token's section", async () => {
+  const off = await plugin({ opencode_mcp: false, executor_app: true }, "executor-only");
+
+  expect(off.servers.size).toBe(0);
+  expect(off.sections).toEqual(["Through Executor", "This office's GitHub"]);
+  expect(off.connection).toContain("There is no `github` MCP server.");
+
+  const neither = await plugin({ opencode_mcp: false }, "neither");
+
+  expect(neither.sections).toEqual(["This office's GitHub"]);
+  expect(neither.connection).toContain("this session has no GitHub tools");
+});
+
+test("with the Executor app as well, both are registered and described, and the skill prefers the server", async () => {
+  const { servers, sections, connection } = await plugin({ executor_app: true }, "both");
+
+  expect([...servers.keys()]).toEqual(["github"]);
+  expect(sections).toEqual(["With the token", "Through Executor", "This office's GitHub"]);
+  expect(connection).toContain("Use the `github` MCP server's tools when this session has them");
+});
+
+/** The providers setup requires with `given`, as office.yaml gives them, and what it and the executor adapter add to each registry. */
+async function setUp(given: Routes): Promise<{ requires: string[]; secrets: unknown[]; apps: unknown[] }> {
+  const requires: string[] = [];
+  const added: { secrets: unknown[]; apps: unknown[] } = { secrets: [], apps: [] };
+  const inputs = {
+    settings: applied(given),
+    registry: () => Effect.void,
+    add: (registry: { id: string }, value: unknown) => Effect.sync(() => {
+      if (registry.id === "secrets") added.secrets.push(value);
+      if (registry.id === "executor.apps") added.apps.push(value);
+    }),
+    providers: { selected: () => true, require: (provider: string, what: string) => Effect.sync(() => void requires.push(`${what} needs ${provider}`)) },
+  };
+
+  await run(definition.setup?.(inputs) ?? Effect.void);
+  await run(integration.setup(inputs));
+
+  return { requires, ...added };
+}
+
+test("GITHUB_TOKEN is declared only while the direct route is on, and only executor_app needs and offers the Executor app", async () => {
+  const token = {
+    name: "GITHUB_TOKEN",
+    label: "GitHub token",
+    guide: "Create a fine-grained token at https://github.com/settings/personal-access-tokens for the repositories sessions may use, with read-only permissions if the office should only read. It starts with github_pat_.",
+    pattern: tokenPattern,
+  };
+
+  expect(await setUp({})).toEqual({ requires: [], secrets: [token], apps: [] });
+  expect(await setUp({ opencode_mcp: false })).toEqual({ requires: [], secrets: [], apps: [] });
+  expect(await setUp({ executor_app: true })).toEqual({ requires: ["executor_app needs executor"], secrets: [token], apps: [{ directory: "executor-app" }] });
+  expect(await setUp({ executor_app: true, opencode_mcp: false })).toEqual({ requires: ["executor_app needs executor"], secrets: [], apps: [{ directory: "executor-app" }] });
+});
+
+test("the token's pattern takes the prefixes GitHub's MCP server accepts and refuses anything else", () => {
+  const pattern = new RegExp(tokenPattern);
+
+  for (const value of ["github_pat_11ABC", "ghp_abc", "gho_abc", "ghu_abc", "ghs_abc", "0123456789abcdef0123456789abcdef01234567"]) expect(pattern.test(value)).toBe(true);
+  for (const value of ["ghr_abc", "dpk_abc", "Bearer ghp_abc", "token"]) expect(pattern.test(value)).toBe(false);
+});

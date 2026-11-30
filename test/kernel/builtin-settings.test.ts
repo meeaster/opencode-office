@@ -77,6 +77,11 @@ test("design: a port, an address and the Executor app with OAuth off", async () 
   expect((await read("design", {})).settings).toEqual({ port: 41441, url: "", executor_app: false, oauth: true });
 });
 
+test("github: the Executor app alone, read-only; the direct route is on by default", async () => {
+  expect((await read("github", { opencode_mcp: false, executor_app: true, readonly: true })).settings).toEqual({ opencode_mcp: false, executor_app: true, readonly: true });
+  expect((await read("github", {})).settings).toEqual({ opencode_mcp: true, executor_app: false, readonly: false });
+});
+
 test("artifact-share: the site's address is required; a title and theme replace the defaults", async () => {
   expect((await read("artifact-share", { url: "https://owner.github.io/site", title: "Notes", theme: "dracula" })).settings).toEqual({ url: "https://owner.github.io/site", title: "Notes", theme: "dracula" });
   expect((await read("artifact-share", { url: "https://owner.github.io/site" })).settings).toEqual({ url: "https://owner.github.io/site", title: "Artifacts", theme: "paper" });

@@ -1,0 +1,16 @@
+{
+  "name": "@office/github",
+  "description": "Connects sessions to GitHub's remote MCP server as the github MCP server, with a token the owner stores encrypted in the office, through the github Executor app with the executor package, or both.",
+  "private": true,
+  "exports": {},
+  "office": {
+    "definition": "./office.ts",
+    "dependencies": [
+      "@office/opencode",
+      "@office/secrets"
+    ],
+    "integrations": {
+      "@office/executor": "./executor.ts"
+    }
+  }
+}

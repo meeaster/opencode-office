@@ -70,7 +70,7 @@ plugins: []
 # and gives it the package's skills, tools and MCP servers, and each file it declares as a seed is
 # laid down once in the office (a file you delete stays deleted). A package is one of three kinds:
 # - official, listed by name alone: shipped inside the office executable (executor, knowledge,
-#   browser, artifact-share, design, aws-emulator, repos, skills, claude, codex), installed in
+#   browser, artifact-share, design, github, aws-emulator, repos, skills, claude, codex), installed in
 #   .office/packages/<name>/ and updated along with office. The core packages (office, opencode,
 #   references, seeds, cron and the rest) are always installed: a core package need not be listed;
 #   list it once to configure it, as cron below.
