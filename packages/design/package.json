@@ -1,6 +1,6 @@
 {
   "name": "@office/design",
-  "description": "A self-hosted Doop design canvas (https://github.com/kgoedecke/doop) in the office's compose project, connected to every session as the doop MCP server, or through the doop Executor app with the executor package.",
+  "description": "A self-hosted Doop design canvas (https://github.com/kgoedecke/doop) in the office's compose project, connected to sessions as the doop MCP server, through the doop Executor app with the executor package, or both.",
   "private": true,
   "exports": {},
   "office": {

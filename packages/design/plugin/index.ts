@@ -1,11 +1,12 @@
-// Connects every session to the office's Doop as the `doop` MCP server, and registers the package's
-// doop skill. When the office turns on `executor_app`, sessions reach Doop through the package's
-// doop Executor app instead, and this plugin registers no MCP server, so the tools aren't offered
-// twice.
+// Registers the package's doop skill, and while `opencode_mcp` is on (by default, the opposite of
+// `executor_app`) connects every session to the office's Doop as the `doop` MCP server. Sessions
+// reach Doop through the package's doop Executor app while `executor_app` is on; the skill names the
+// routes that are on.
 //
-// Without the app, sessions authenticate with a Doop agent key, which acts as the account that
-// minted it on every request. The key lives in the office's `.opencode/doop/agent-key`, which the
-// package's seed keeps out of git.
+// The `doop` MCP server authenticates with a Doop agent key, which acts as the account that minted
+// it on every request. The key comes from the server's `DOOP_AGENT_KEY`, which a managed server gets
+// from the office's encrypted server secrets, else from the office's `.opencode/doop/agent-key`,
+// which the package's seed keeps out of git. The key never reaches a log or an error message.
 //
 // The office bundles it with the applied settings reader into the one index.js an office holds,
 // leaving `effect` and `@opencode/plugin` to OpenCode, so it runs with nothing installed.
@@ -21,9 +22,18 @@ class DesignFileError extends Schema.TaggedError<DesignFileError>()("DesignFileE
   message: Schema.String,
 }) {}
 
-const Settings = Schema.Struct({ port: Schema.Number, url: Schema.String, executor_app: Schema.Boolean, oauth: Schema.Boolean });
+const Settings = Schema.Struct({ port: Schema.Number, url: Schema.String, executor_app: Schema.Boolean, opencode_mcp: Schema.optionalKey(Schema.Boolean), oauth: Schema.Boolean });
 
 type Settings = typeof Settings.Type;
+
+/** Whether OpenCode registers the `doop` MCP server: `opencode_mcp`, by default the opposite of `executor_app`. */
+const direct = (settings: Settings) => settings.opencode_mcp ?? !settings.executor_app;
+
+/** The agent key in the server's environment, which wins over the key file; empty when unset. */
+const environmentKey = () => (process.env.DOOP_AGENT_KEY ?? "").trim();
+
+const environmentSource =
+  "This office gives the `doop` MCP server its agent key in the OpenCode server's environment (`DOOP_AGENT_KEY`, from the office's encrypted server secrets), which wins over `.opencode/doop/agent-key`. When the server's tools are missing or the key stops working, the user replaces the key in the encrypted server secrets and restarts the OpenCode server, as the design package's README describes; saving the key file changes nothing.";
 
 const Header = Schema.Struct({ description: Schema.String.check(Schema.makeFilter(text => text.trim() !== "")) });
 
@@ -53,6 +63,31 @@ const executorConnection =
 
 const keyFileConnection = "Sessions reach it as the `doop` MCP server, with the agent key file, as described under \"With the agent key file\".";
 
+const bothConnection =
+  "Sessions reach it two ways: as the `doop` MCP server, with the agent key file, and through Executor, as the `doop` app's tools; both are described below. Use the `doop` MCP server's tools when this session has them: they are called directly, without Executor's search and approvals. Use the Executor app when the server has no tools and the user doesn't want to save a key, or when they ask for it. Keep to one of them within a task: they may connect different Doop accounts, and Doop attributes edits to the account that made them.";
+
+const noConnection =
+  "This office connects no sessions to it: there is no `doop` MCP server and no `doop` Executor app, so this session has no Doop tools. The user designs in the browser. To give sessions the tools, the office turns on `opencode_mcp` (the `doop` MCP server, with an agent key file) or `executor_app` (the `doop` Executor app, with the executor package) in the design package's settings in office.yaml, and runs office sync.";
+
+/** How this office's sessions reach Doop, and the skill's sections for routes that are off, which it leaves out. */
+function route(settings: Settings): { connection: string; omit: readonly string[] } {
+  if (direct(settings) && settings.executor_app) return { connection: bothConnection, omit: [] };
+  if (direct(settings)) return { connection: keyFileConnection, omit: ["Through Executor"] };
+  if (settings.executor_app) return { connection: executorConnection, omit: ["With the agent key file"] };
+
+  return { connection: noConnection, omit: ["Using it", "With the agent key file", "Through Executor"] };
+}
+
+/** What the skill says of how sessions reach this office's Doop, with the key's source when it is the environment. */
+function connection(settings: Settings): string {
+  return direct(settings) && environmentKey() !== "" ? `${route(settings).connection} ${environmentSource}` : route(settings).connection;
+}
+
+/** `body` without its `## ` sections titled in `omit`. */
+function withoutSections(body: string, omit: readonly string[]): string {
+  return body.split(/(?=^## )/m).filter(part => !omit.some(title => part.startsWith(`## ${title}\n`) || part.startsWith(`## ${title}\r\n`))).join("");
+}
+
 /** The skill as OpenCode registers it, with where this office's Doop opens. */
 const readSkill = Effect.fn("design.readSkill")(function* (path: string, settings: Settings) {
   const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new DesignFileError({ path, message: errorMessage(error) }) });
@@ -69,16 +104,17 @@ const readSkill = Effect.fn("design.readSkill")(function* (path: string, setting
     name: "doop",
     description: meta.description,
     path,
-    content: `${text.slice(header[0].length)}\n## This office's Doop\n\nThe user opens it at ${browserAddress(settings)}. ${settings.executor_app ? executorConnection : keyFileConnection}\n`,
+    content: `${withoutSections(text.slice(header[0].length), route(settings).omit).trimEnd()}\n\n## This office's Doop\n\nThe user opens it at ${browserAddress(settings)}. ${connection(settings)}\n`,
   }).pipe(Effect.mapError(error => new DesignFileError({ path, message: error.message })));
 });
 
-/** The doop server with the office's agent key, or none: through Executor, or before the user saves a key. */
+/** The doop server with the office's agent key, from the environment or else the file, or none: with `opencode_mcp` off, or before the user saves a key. */
 const readServer = Effect.fn("design.readServer")(function* (keyFile: string, settings: Settings) {
-  const key = settings.executor_app ? "" : yield* Effect.try({
+  if (!direct(settings)) return Option.none<Mcp.ServerConfig>();
+  const key = environmentKey() || (yield* Effect.try({
     try: () => existsSync(keyFile) ? readFileSync(keyFile, "utf8").trim() : "",
     catch: error => new DesignFileError({ path: keyFile, message: errorMessage(error) }),
-  });
+  }));
 
   return key === "" ? Option.none<Mcp.ServerConfig>() : Option.some<Mcp.ServerConfig>({ type: "remote", url: `${serverAddress(settings)}/mcp`, oauth: false, headers: { Authorization: `Bearer ${key}` } });
 });

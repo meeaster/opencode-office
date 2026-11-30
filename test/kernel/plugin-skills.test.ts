@@ -13,7 +13,7 @@ const cases: { name: string; id: string; settings: AppliedSettings }[] = [
   { name: "artifact-share", id: "share-artifact", settings: { url: "https://example.github.io/artifacts", title: "Artifacts", theme: "paper" } },
   { name: "aws-emulator", id: "floci", settings: { port: 4566, ui_port: 4500, storage: "memory" } },
   { name: "browser", id: "browser-automation", settings: { agent_browser_tools: "", browse: false, system_chrome: false } },
-  { name: "design", id: "doop", settings: { port: 41441, url: "", executor_app: true, oauth: true } },
+  { name: "design", id: "doop", settings: { port: 41441, url: "", executor_app: true, opencode_mcp: true, oauth: true } },
   { name: "knowledge", id: "knowledge-base", settings: {} },
   { name: "office", id: "opencode-plugin", settings: { ignore_claude_synced_skills: true, ignore_skill_folders: [] } },
 ];

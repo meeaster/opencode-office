@@ -1,11 +1,11 @@
 ---
 name: doop
-description: Design on the office's own Doop canvas through the doop MCP server. Use when the user asks to design, mock up, wireframe or prototype screens or a site, or mentions Doop, a canvas, a frame or a design comment.
+description: Design on the office's own Doop canvas with Doop's MCP tools. Use when the user asks to design, mock up, wireframe or prototype screens or a site, or mentions Doop, a canvas, a frame or a design comment.
 ---
 
 # Doop
 
-This office runs its own [Doop](https://github.com/kgoedecke/doop), a design canvas that humans and agents edit together live. Sessions reach it with Doop's own MCP tools, acting as the person whose Doop account connects the office: their canvases, their access, edits shown under the `agent_name` you choose. "This office's Doop" below says which way this office connects.
+This office runs its own [Doop](https://github.com/kgoedecke/doop), a design canvas that humans and agents edit together live. Sessions that the office connects to it use Doop's own MCP tools, acting as the person whose Doop account connects them: their canvases, their access, edits shown under the `agent_name` you choose. "This office's Doop" below says which ways this office connects, if any.
 
 ## Using it
 
