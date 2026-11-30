@@ -4,12 +4,15 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type { ChildProcessSpawner } from "effect/process";
 import { type CopyPlan, planCopy, stagingFolder } from "../../../sdk/copy-tree.ts";
+import { failure, type Change } from "../../lib/change.ts";
 import { renameNoReplace } from "../../lib/no-replace.ts";
+import { PluginBundleError } from "../../lib/plugin-bundle.ts";
 import { OfficeError, type Office } from "../../office.ts";
 import type { InstalledPackages } from "../../loader/definitions/inventory.ts";
 import { builtinSource, gitSelection, readRecord, sourceFile } from "../../loader/sources/copies.ts";
 import type { ResolvedPackage } from "../../loader/sources/selection.ts";
 import { validateAssets, type AssetPaths } from "./assets.ts";
+import { type BundleRecord, bundlePackagePlugin, deliveredDifferences, readBundleRecords, recordCurrent, writeBundleRecords } from "./bundles.ts";
 import { type Declaration, readDeclarations, writeDeclarations } from "./declarations.ts";
 import { pluginEntrypoints } from "./entrypoints.ts";
 import { officeFailure, typeAt } from "./files.ts";
@@ -58,7 +61,15 @@ export const declarationBinding = Effect.fn("opencode.declarationBinding")(funct
   return yield* Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, text)).pipe(Effect.provide(Digest.layerWebCrypto));
 }, officeFailure);
 
-type Plugin = { kind: "copy"; source: string } | { kind: "link"; target: string };
+/** A built-in's plugin is copied as the tool built it, a pulled package's is bundled from its registered folder, and a local package's is linked. */
+export type Plugin = { kind: "copy" | "bundle"; source: string } | { kind: "link"; target: string };
+
+/** How sync delivers a package's registered server folder `source`, at `.opencode/plugins/<name>`. */
+export function pluginOf(office: Office, item: ResolvedPackage, source: string): Plugin {
+  if (item.kind === "local") return { kind: "link", target: relative(join(office.dir, pluginFolder), source) };
+
+  return { kind: item.kind === "remote" ? "bundle" : "copy", source };
+}
 
 /** Uses this run's registrations, or observes those of the last sync when no collection is available. */
 export const withPluginPlan = Effect.fn("opencode.withPluginPlan")(function* (office: Office, installed: InstalledPackages, collected?: ReadonlyMap<string, AssetPaths>) {
@@ -132,10 +143,8 @@ export const withPluginPlan = Effect.fn("opencode.withPluginPlan")(function* (of
 
       if (taken) conflict = true;
       problems.push({ packages: [entry.name], message });
-    } else if (item.kind === "local") {
-      plugins.set(entry.name, { kind: "link", target: relative(join(office.dir, pluginFolder), plugin) });
     } else {
-      plugins.set(entry.name, { kind: "copy", source: plugin });
+      plugins.set(entry.name, pluginOf(office, item, plugin));
     }
   }
 
@@ -155,6 +164,8 @@ export const pluginProblem = Effect.fn("opencode.pluginProblem")(function* (offi
     return undefined;
   }
 
+  if (plugin.kind === "bundle") return yield* bundleProblem(office, name, plugin.source, current?.copied === true);
+
   if (!current?.copied) return `${at} is missing its Office copy; office sync copies it`;
 
   const compared = yield* planCopy(plugin.source, join(office.dir, at)).pipe(Effect.result);
@@ -166,6 +177,31 @@ export const pluginProblem = Effect.fn("opencode.pluginProblem")(function* (offi
   if (differences.length) return `${at} differs from the package's plugin (${differences.map(path => join(at, path)).join(", ")}); office sync restores it`;
 
   return undefined;
+});
+
+/**
+ * What is wrong with a pulled package's delivered bundle. It bundles only when its record no longer
+ * describes the package's sources, and then compares bytes, so a new office that bundles the same
+ * sources the same way reports nothing.
+ */
+const bundleProblem = Effect.fnUntraced(function* (office: Office, name: string, source: string, copied: boolean) {
+  const at = `${pluginFolder}/${name}`;
+  const record = (yield* readBundleRecords(office)).get(name);
+
+  if (copied && record && (yield* recordCurrent(office.dir, source, record))) {
+    const differences = yield* deliveredDifferences(join(office.dir, at), record.files);
+
+    return differences.length ? `${at} differs from the package's plugin (${differences.map(path => join(at, path)).join(", ")}); office sync restores it` : undefined;
+  }
+
+  const built = yield* bundlePackagePlugin(office.dir, name, source).pipe(Effect.result);
+
+  if (Result.isFailure(built)) return `${at}: its plugin can't be bundled: ${built.failure.message}`;
+
+  if (!copied) return `${at} is missing its Office copy; office sync bundles it`;
+  const differences = yield* deliveredDifferences(join(office.dir, at), built.success.record.files);
+
+  return differences.length ? `${at} is an earlier bundle of the package's plugin (${differences.map(path => join(at, path)).join(", ")}); office sync bundles it again` : undefined;
 });
 
 /**
@@ -285,21 +321,60 @@ export const deliverPlugins = Effect.fn("opencode.deliverPlugins")(function* (of
     if (claim?.state === "declared") yield* validateAssets(office.dir, item.dir, claim.paths);
   }
 
-  const changes: string[] = [];
+  const changes: Change[] = [];
   const folder = join(office.dir, pluginFolder);
   const copies = yield* readCopies(office);
   const current = new Map((yield* entries(office, copies)).map(item => [item.name, item]));
   const cloned = new Set(office.plugins.map(plugin => plugin.name));
   const plans = new Map<string, CopyPlan>();
 
+  const plan = (name: string, source: string) => Effect.gen(function* () {
+    plans.set(name, yield* planCopy(source, join(folder, name), yield* pluginEntrypoints(source)).pipe(Effect.mapError(error => new OfficeError({ message: error.message }))));
+  });
+
+  // A bundle that is current, or that can't be made, keeps the delivered copy as it is.
+  const kept = new Set<string>();
+  const records = yield* readBundleRecords(office);
+  const bundled = new Map<string, BundleRecord>();
+
   for (const [name, plugin] of installed.plugins) {
-    if (plugin.kind === "copy") plans.set(name, yield* planCopy(plugin.source, join(folder, name), yield* pluginEntrypoints(plugin.source)).pipe(Effect.mapError(error => new OfficeError({ message: error.message }))));
+    if (plugin.kind === "copy") yield* plan(name, plugin.source);
+
+    if (plugin.kind !== "bundle") continue;
+    const record = records.get(name);
+
+    if (copies.has(name) && record && (yield* recordCurrent(office.dir, plugin.source, record)) && (yield* deliveredDifferences(join(folder, name), record.files)).length === 0) {
+      kept.add(name);
+      bundled.set(name, record);
+      continue;
+    }
+
+    const built = yield* bundlePackagePlugin(office.dir, name, plugin.source).pipe(Effect.catchTag("PluginBundleError", error => Effect.succeed(error)));
+
+    if (built instanceof PluginBundleError) {
+      changes.push(failure(`FAILED package ${name}: its plugin can't be bundled, so ${pluginFolder}/${name} is left as it was: ${built.message}`));
+      kept.add(name);
+
+      if (record) bundled.set(name, record);
+      continue;
+    }
+
+    yield* fs.makeDirectory(join(office.dir, stagingFolder), { recursive: true });
+    const staged = yield* fs.makeTempDirectoryScoped({ directory: join(office.dir, stagingFolder), prefix: "bundle-" });
+
+    for (const [file, text] of built.files) {
+      yield* fs.writeFileString(join(staged, file), text);
+      yield* fs.chmod(join(staged, file), 0o644);
+    }
+
+    yield* plan(name, staged);
+    bundled.set(name, built.record);
   }
 
   yield* writeDeclarations(office, installed.declarations);
 
   for (const name of copies) {
-    if (installed.unread.has(name) || plans.has(name)) continue;
+    if (installed.unread.has(name) || plans.has(name) || kept.has(name)) continue;
     yield* requirePluginDestination(office);
     yield* fs.remove(join(folder, name), { recursive: true, force: true });
     copies.delete(name);
@@ -327,9 +402,9 @@ export const deliverPlugins = Effect.fn("opencode.deliverPlugins")(function* (of
       continue;
     }
 
-    const plan = plans.get(name);
+    const copy = plans.get(name);
 
-    if (!plan?.differences.length) continue;
+    if (!copy?.differences.length) continue;
 
     const recorded = copies.has(name);
     const existing = yield* entryAt(office, name, copies);
@@ -342,10 +417,12 @@ export const deliverPlugins = Effect.fn("opencode.deliverPlugins")(function* (of
       yield* writeCopies(office, copies);
     }
 
-    yield* plan.write(office.dir).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
-    changes.push(`copied plugin ${at}`);
+    yield* copy.write(office.dir).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
+    changes.push(`${plugin.kind === "bundle" ? "bundled" : "copied"} plugin ${at}`);
   }
 
+  if (JSON.stringify([...bundled].sort()) !== JSON.stringify([...records].sort())) yield* writeBundleRecords(office, bundled);
+
   return changes;
-}, officeFailure);
+}, officeFailure, Effect.scoped);
 

@@ -30,7 +30,7 @@ for (const kind of ["local", "tracked"]) {
     }
 
     cli(0, "sync", "--packages");
-    const paths = [join(dir, "office.yaml"), join(dir, "office.lock"), join(installed, "office.ts"), join(link, "index.ts"), join(dir, "arrival.md")];
+    const paths = [join(dir, "office.yaml"), join(dir, "office.lock"), join(installed, "office.ts"), join(link, kind === "local" ? "index.ts" : "index.js"), join(dir, "arrival.md")];
 
     if (kind === "tracked") paths.push(join(installed, ".source.json"));
     const old = paths.map(read);

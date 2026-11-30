@@ -175,7 +175,7 @@ export const packageChecks = Effect.fn("check.packageChecks")(function* (office:
     if (plugin) {
       const problem = yield* pluginProblem(office, entry.name, plugin, copies);
 
-      notes.push(problem ?? `plugin ${plugin.kind === "copy" ? "copied to" : "linked as"} ${pluginFolder}/${entry.name} (office-wide discovery)`);
+      notes.push(problem ?? `plugin ${{ copy: "copied to", bundle: "bundled to", link: "linked as" }[plugin.kind]} ${pluginFolder}/${entry.name} (office-wide discovery)`);
 
       if (problem) ok = false;
     }

@@ -106,7 +106,7 @@ test("a Git package that can't be fetched doesn't stop the others, but no packag
   const before = installed();
   const fragments = ["remote", "local"].map(name => read(join(dir, `.office/mise/${name}.toml`)));
   const lock = read(join(dir, "office.lock"));
-  const plugin = join(dir, ".opencode/plugins/remote/index.ts");
+  const plugin = join(dir, ".opencode/plugins/remote/index.js");
   const bytes = read(plugin);
   const receipt = join(dir, ".office/opencode/copies.json");
 
@@ -159,7 +159,7 @@ test("while a Git package can't be fetched, another's changed copy is still admi
 
   select(first);
   cli(0, "sync", "--packages");
-  const plugin = join(dir, ".opencode/plugins/moving/index.ts");
+  const plugin = join(dir, ".opencode/plugins/moving/index.js");
   const bytes = read(plugin);
   rmSync(gone, { recursive: true });
   rmSync(join(dir, ".office/packages/gone"), { recursive: true });

@@ -11,6 +11,7 @@ import manifest from "../package.json";
 import { git } from "./git.ts";
 import { home, xdgCacheHome } from "./lib/env.ts";
 import { sha256 } from "./lib/hash.ts";
+import { bundleEntry } from "./lib/plugin-bundle.ts";
 import { OfficeError } from "./office.ts";
 
 /** The full commit `src/build.ts` compiled from, with "+uncommitted" for a tree with changes. Defined only in the executable. */
@@ -43,39 +44,16 @@ export const assets = ["template", "LICENSE", "compose.yaml", "sdk"];
  */
 export const bundledPlugins = ["artifact-share", "aws-emulator", "browser", "design", "knowledge", "office"];
 
-/** What OpenCode supplies to every plugin at runtime, so a bundle leaves it out. */
-const pluginRuntime = ["effect", "effect/*", "@opencode/plugin", "@opencode/plugin/*"];
-
 /**
  * A built-in package's plugin bundled into one `index.js` with what it imports but what OpenCode
  * supplies (`effect` and `@opencode/plugin`), so an office's copy needs no packages. The header
- * says where it comes from.
+ * says where it comes from. Built from the repository, it is the same wherever `office` runs.
  */
 export const bundlePlugin = Effect.fn("tool.bundlePlugin")(function* (name: string) {
-  // Bun names each bundled module in a comment, relative to the current folder; building from the
-  // repository keeps the bundle the same wherever `office` runs, and free of the machine's paths.
-  const result = yield* Effect.acquireUseRelease(
-    Effect.sync(() => {
-      const previous = process.cwd();
+  const banner = `// The ${name} package's plugin, bundled by the office tool from its packages/${name}/plugin/. \`office sync\` restores this copy; change the tool's.`;
+  const { text } = yield* bundleEntry(root, toolPath(`packages/${name}/plugin/index.ts`), banner).pipe(Effect.orDie);
 
-      process.chdir(root);
-
-      return previous;
-    }),
-    () => Effect.promise(() => Bun.build({
-      entrypoints: [toolPath(`packages/${name}/plugin/index.ts`)],
-      target: "bun",
-      external: pluginRuntime,
-      banner: `// The ${name} package's plugin, bundled by the office tool from its packages/${name}/plugin/. \`office sync\` restores this copy; change the tool's.`,
-    })),
-    previous => Effect.sync(() => process.chdir(previous)),
-  );
-
-  const [output] = result.outputs;
-
-  if (!result.success || output === undefined) return yield* Effect.die(new AggregateError(result.logs, `bundling the ${name} plugin failed`));
-
-  return yield* Effect.promise(() => output.text());
+  return text;
 });
 
 /** The names of the built-in packages: every folder of the tool's `packages/`. */

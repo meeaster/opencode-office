@@ -7,7 +7,7 @@
 // file work is Node's, inside named Effects that need no services. Node won't strip types under
 // node_modules, so a plain Node reader bundles it or runs `office settings get`.
 import { existsSync, lstatSync, readFileSync, realpathSync, watch, type WatchEventType } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { Cause, Effect, Option, Queue, Result, Schema, Stream } from "effect";
 
 /** Where an office keeps its applied settings, relative to the office's folder. Never committed. */
@@ -169,6 +169,27 @@ export const officeRootOf = Effect.fn("AppliedSettings.officeRootOf")(function* 
   if (Option.isNone(office)) return yield* new PackageFolderError({ path: start, message: `no office.yaml above ${start}` });
 
   return office.value;
+});
+
+/**
+ * The folder of package `packageName` that a plugin in `pluginDir` belongs to, the same way
+ * whether the package is local or pulled. Sync links `.opencode/plugins/<name>` into
+ * `packages/<name>/` only for a local package, and delivers every other package's plugin as a
+ * real folder: so when `pluginDir`'s real path is inside the office's `packages/<name>/`, that
+ * folder is the package's, and otherwise its installed copy, `.office/packages/<name>`, is. Pass
+ * the plugin's own folder, `dirname(fileURLToPath(import.meta.url))`. Fails with a
+ * `PackageFolderError` when no office is above it or the package's folder isn't there.
+ */
+export const packageFolderOf = Effect.fn("AppliedSettings.packageFolderOf")(function* (pluginDir: string, packageName: string) {
+  const office = yield* officeRootOf(pluginDir);
+  const real = realpathSync(pluginDir);
+  const local = join(office, "packages", packageName);
+  const inside = relative(local, real);
+  const folder = inside === "" || (!inside.startsWith("..") && !isAbsolute(inside)) ? local : join(office, ".office/packages", packageName);
+
+  if (!lstatSync(folder, { throwIfNoEntry: false })?.isDirectory()) return yield* new PackageFolderError({ path: folder, message: `package ${packageName}'s folder ${folder} isn't there; run office sync` });
+
+  return folder;
 });
 
 /** The office containing a caller's location, retaining the path through any linked checkout. */

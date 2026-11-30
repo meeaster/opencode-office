@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { command, gitAt, scopeFixture, write } from "./opencode-scope.fixture.ts";
+import { importPlugin } from "../../../../test/support/plugin-office.fixture.ts";
+import { command, gitAt, scopeFixture, snapshot, write } from "./opencode-scope.fixture.ts";
 import { definitionText, pluginDefinition, writePackage } from "../../../../test/support/test-package.ts";
 
 const { office, fixture } = scopeFixture();
@@ -232,8 +233,78 @@ test("a pinned package's registrations repair the bound revision and an invalid 
   select(git("rev-parse", "HEAD"));
   expect(await f.run(["sync", "--packages"], 1)).toContain("existing regular file");
   expect(readFileSync(join(pulled, "office.ts"), "utf8")).toBe(definition);
-  expect(readFileSync(join(copy, "index.js"), "utf8")).toBe(command("bound-asset"));
+  expect(readFileSync(join(copy, "index.js"), "utf8")).toContain('id: "bound-asset"');
   expect(readFileSync(join(f.env.OFFICE_APP_PANELS_DIR, "folio/gui-experimental.cjs"), "utf8")).toBe("// edition A");
+}, 60_000);
+
+test("a pulled package's plugin is delivered as a bundle of what it imports, bundled again only when its sources change, and one that can't be bundled is named", async () => {
+  const f = fixture("authored-bundle", "http://127.0.0.1:1");
+  const upstream = join(f.home, "upstream");
+  const git = (...args: string[]) => gitAt(upstream, f.env, ...args);
+  const trace = join(f.home, "trace.jsonl");
+  const copy = join(f.dir, ".opencode/plugins/folio");
+  const sync = async (status = 0) => {
+    rmSync(trace, { force: true });
+    const output = await f.run(["sync", "--packages"], status);
+
+    return { output, bundled: readFileSync(trace, "utf8").includes('"pluginBundle.bundleEntry"') };
+  };
+  const pin = () => f.select(`packages: [{name: common}, {name: folio, repo: ${upstream}, path: pkg, ref: '${git("rev-parse", "HEAD")}'}]\n`);
+  // Top-level code that would leave a line behind if delivery ran it.
+  const plugin = (imports: string) => `import { appendFileSync } from "node:fs";
+import { Effect } from "effect";
+import { Plugin } from "@opencode/plugin/effect";
+import { packageFolderOf } from "@office/sdk/applied-settings";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { label } from "../route.ts";
+${imports}
+if (process.env.SCOPE_IMPORTS) appendFileSync(process.env.SCOPE_IMPORTS, "pulled plugin ran\\n");
+export const note = () => Effect.runPromise(packageFolderOf(dirname(fileURLToPath(import.meta.url)), "folio").pipe(Effect.map(folder => [folder, readFileSync(join(folder, "assets/note.txt"), "utf8")])));
+export default Plugin.define({ id: label, effect: () => Effect.void });
+`;
+  Object.assign(f.env, { OFFICE_TRACE: trace });
+  writePackage(join(upstream, "pkg/office.ts"), pluginDefinition(), { name: "folio", dependencies: ["opencode"] });
+  write(join(upstream, "pkg/route.ts"), 'export const label = "folio-bundled";\n');
+  write(join(upstream, "pkg/assets/note.txt"), "the pulled copy's note");
+  // The local package's plugin finds its folder through the same helper, reached through sync's link.
+  write(join(f.dir, "packages/common/assets/note.txt"), "the local package's note");
+  write(join(f.dir, "packages/common/plugin/folder.js"), 'import { dirname } from "node:path"; import { fileURLToPath } from "node:url"; import { Effect } from "effect"; import { packageFolderOf } from "@office/sdk/applied-settings";\nexport const folder = () => Effect.runPromise(packageFolderOf(dirname(fileURLToPath(import.meta.url)), "common"));\n');
+  write(join(upstream, "pkg/plugin/index.ts"), plugin(""));
+  git("init", "-q");
+  git("add", ".");
+  git("commit", "-qm", "plugin");
+  pin();
+
+  const first = await sync();
+  expect(first.output).toContain("bundled plugin .opencode/plugins/folio");
+  expect(first.bundled).toBe(true);
+  expect(readdirSync(copy)).toEqual(["index.js"]);
+  const bundle = readFileSync(join(copy, "index.js"), "utf8");
+  expect(new Set([...bundle.matchAll(/ from "([^"]+)";/g)].map(match => match[1]))).toEqual(new Set(["fs", "path", "url", "effect", "@opencode/plugin/effect"]));
+  expect((await importPlugin<{ id: string }>(join(copy, "index.js"))).id).toBe("folio-bundled");
+  expect(await (await import(join(copy, "index.js"))).note()).toEqual([join(realpathSync(f.dir), ".office/packages/folio"), "the pulled copy's note"]);
+  expect(readlinkSync(join(f.dir, ".opencode/plugins/common"))).toBe("../../packages/common/plugin");
+  expect(await (await import(join(f.dir, ".opencode/plugins/common/folder.js"))).folder()).toBe(join(realpathSync(f.dir), "packages/common"));
+  expect(await f.run(["check"], 1)).toMatch(/^ok {3}package folio: .*; plugin bundled to \.opencode\/plugins\/folio \(office-wide discovery\)$/m);
+
+  const delivered = snapshot(copy);
+  const records = readFileSync(join(f.dir, ".office/opencode/bundles.json"), "utf8");
+  const again = await sync();
+  expect(again.bundled).toBe(false);
+  expect(again.output).not.toContain("plugins/folio");
+  expect(snapshot(copy)).toEqual(delivered);
+  expect(readFileSync(join(f.dir, ".office/opencode/bundles.json"), "utf8")).toBe(records);
+
+  write(join(upstream, "pkg/plugin/index.ts"), plugin('import "not-installed";'));
+  git("commit", "-qam", "an import nothing provides");
+  pin();
+  const unresolved = '.office/packages/folio/plugin/index.ts imports "not-installed", which resolves to nothing';
+  expect((await sync(1)).output).toContain(`FAILED package folio: its plugin can't be bundled, so .opencode/plugins/folio is left as it was: ${unresolved}`);
+  expect(snapshot(copy)).toEqual(delivered);
+  expect(await f.run(["check"], 1)).toMatch(new RegExp(`^FAIL package folio: .*; \\.opencode/plugins/folio: its plugin can't be bundled: ${RegExp.escape(unresolved)}$`, "m"));
+  expect(existsSync(f.imports) ? readFileSync(f.imports, "utf8") : "").not.toContain("pulled plugin ran");
 }, 60_000);
 
 test("deselecting a pulled package notes its retained panel at the registered bundle path", async () => {
