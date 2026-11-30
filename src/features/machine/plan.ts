@@ -3,6 +3,7 @@ import { Config, Effect } from "effect";
 import { globalConfD, miseRemovalReason, prepareConfD, wantedMiseFiles } from "../mise-integration/machine-files.ts";
 import { isCurrentServerUnit, removeServerFile, serverRemovalReason } from "../opencode/server-units.ts";
 import { firewallRemovalReason, firstFirewallInstallNotice, missingSfw, removeEmptyFirewallFolders, sfwLine, wantedFirewall } from "../tools/firewall.ts";
+import { UserSystemd } from "../systemd/user-systemd.ts";
 import { wantedEnvironment } from "./host-env.ts";
 import type { MachineLine, PlanContext, Reconciliation, WantedFiles } from "./owned-files.ts";
 import { machineFolders } from "./paths.ts";
@@ -20,11 +21,11 @@ export const machinePlan = Effect.fn("machine.machinePlan")(function* (context: 
   } satisfies WantedFiles;
 });
 
-/** The machine's reconciliation, with the `Mise` its plan reads (the registry for machine.toml's holds, the mise the firewall's wrapper runs) captured. */
-export const machineReconciliation = Mise.useSync((mise) => ({
+/** The machine's reconciliation hooks, on the caller's user manager and mise (the registry for machine.toml's holds, the mise the firewall's wrapper runs): the record runs them with files and processes only. */
+export const machineReconciliation = Effect.map(Effect.all([UserSystemd, Mise]), ([systemd, mise]) => ({
   plan: (context: PlanContext) => machinePlan(context).pipe(Effect.provideService(Mise, mise)),
   currentManagedFile: isCurrentServerUnit,
-  removeManagedFile: removeServerFile,
+  removeManagedFile: (file, missing) => removeServerFile(file, missing).pipe(Effect.provideService(UserSystemd, systemd)),
   removalReason: (office, file) => Effect.gen(function* () {
     return serverRemovalReason(file) ?? miseRemovalReason(file) ?? (yield* firewallRemovalReason(office, file)) ?? "as machine.toml is gone";
   }),

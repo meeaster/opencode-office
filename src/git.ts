@@ -1,41 +1,195 @@
 // The git operations sync needs: shallow clones of a ref, kept current by fetching that ref, and
 // copies of one folder of a repository.
-import { spawn } from "node:child_process";
+import { type ChildProcess as NodeChildProcess, spawn } from "node:child_process";
 import { lstatSync, rmdirSync, type BigIntStats } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
-import { Effect, FileSystem, Option, Result, Schema, Stream } from "effect";
+import { type Duration, Effect, FileSystem, Option, Result, Schedule, Schema, Stream } from "effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { isPlatformError } from "effect/PlatformError";
+import { isPlatformError, type PlatformError } from "effect/PlatformError";
 import { ChildProcess, type ChildProcessSpawner } from "effect/process";
 
 import type { ReferenceGit } from "../packages/references/tasks/refresh.ts";
 import { type RenameError, renameNoReplace } from "./lib/no-replace.ts";
+import { runAttributes, signalDeath } from "./lib/trace.ts";
 import { OfficeError } from "./office.ts";
 import { streamChecked } from "./report/index.ts";
 import { decode } from "./parse.ts";
 
 const failed = (args: readonly string[], stderr: string) => new OfficeError({ message: `Command failed: git ${args.join(" ")}\n${stderr}` });
 
+// Every git office runs leads a process group of its own (a session, so no terminal), and
+// stopping it signals the group: that reaches its transport helper (git-remote-https, ssh, a
+// credential helper) and the helper's own command, which git leaves running when it is
+// signalled. A process that ignores SIGTERM is killed after `forceKillAfter`. Git that can't
+// reach a terminal can't prompt either, so it is told not to try.
+const forceKillAfter: Duration.Input = "2 seconds";
+const promptless = { GIT_TERMINAL_PROMPT: "0" };
+
+/**
+ * A signal nothing else answers ends office at once, closing no scope; git, outside the
+ * terminal's process group, would miss that Ctrl+C and outlive office. So while git starts or
+ * runs, such a signal stops every running git's group, once none is still starting, then ends
+ * office by the signal as before. Where a command answers the signal (`reported`, the reader's
+ * full sync, the worker transport), it interrupts what runs git, and closing git's scope stops it.
+ */
+const fallback: { users: number; starting: number; groups: Set<number>; signal?: NodeJS.Signals } = { users: 0, starting: 0, groups: new Set() };
+
+const end = (signal: NodeJS.Signals) => {
+  for (const group of fallback.groups) {
+    try {
+      process.kill(-group, "SIGTERM");
+    } catch {
+      // Already gone.
+    }
+  }
+
+  stopListening();
+  // Death by a signal fires no exit event and leaves no time for an Effect, so only spans written synchronously can be saved.
+  signalDeath.endSpans();
+  process.kill(process.pid, signal);
+};
+
+const listeners = new Map((["SIGINT", "SIGTERM", "SIGHUP"] as const).map(signal => [signal, () => {
+  if (process.listenerCount(signal) > 1) return;
+  fallback.signal ??= signal;
+
+  if (fallback.starting === 0) end(fallback.signal);
+}]));
+
+const stopListening = () => {
+  for (const [signal, listener] of listeners) process.off(signal, listener);
+};
+
+/** Runs `start`, which starts git, under the fallback, and counts git's group as running until the scope closes. */
+const watched = <A, E, R>(start: Effect.Effect<A, E, R>, groupOf: (started: A) => number) => Effect.acquireRelease(
+  Effect.sync(() => {
+    if (fallback.users++ === 0) for (const [signal, listener] of listeners) process.on(signal, listener);
+    fallback.starting++;
+  }),
+  () => Effect.sync(() => {
+    if (--fallback.users === 0) stopListening();
+  }),
+).pipe(
+  Effect.andThen(start.pipe(
+    Effect.tap(started => Effect.sync(() => fallback.groups.add(groupOf(started)))),
+    Effect.onExit(() => Effect.sync(() => {
+      fallback.starting--;
+
+      if (fallback.signal !== undefined && fallback.starting === 0) end(fallback.signal);
+    })),
+  )),
+  Effect.tap(started => Effect.addFinalizer(() => Effect.sync(() => fallback.groups.delete(groupOf(started))))),
+);
+
+/** Git started by Node's spawn, and its process group, which is its pid. */
+type Spawned = { child: NodeChildProcess; group: number };
+
+const exited = ({ child }: Spawned) => child.exitCode !== null || child.signalCode !== null;
+
+/** Whether git, or anything left in its process group, still runs. */
+const groupAlive = (spawned: Spawned) => {
+  if (!exited(spawned)) return true;
+
+  try {
+    process.kill(-spawned.group, 0);
+
+    return true;
+  } catch (error) {
+    // Only zombies are left, which can't be signalled.
+    return error instanceof Error && "code" in error && error.code === "EPERM";
+  }
+};
+
+const signalGroup = ({ group }: Spawned, signal: NodeJS.Signals) => Effect.sync(() => {
+  try {
+    process.kill(-group, signal);
+  } catch {
+    // Nothing is left to signal.
+  }
+});
+
+const ended = (spawned: Spawned, within: Duration.Input) => Effect.sync(() => groupAlive(spawned)).pipe(
+  Effect.repeat({ schedule: Schedule.max([Schedule.spaced("10 millis"), Schedule.during(within)]), while: alive => alive }),
+);
+
+/** Stops git's process group as ChildProcess stops a detached child's: SIGTERM, then SIGKILL past `forceKillAfter`. */
+const stopGroup = (spawned: Spawned) => Effect.gen(function* () {
+  if (!groupAlive(spawned)) return;
+  yield* signalGroup(spawned, "SIGTERM");
+  yield* ended(spawned, forceKillAfter);
+
+  if (!groupAlive(spawned)) return;
+  yield* signalGroup(spawned, "SIGKILL");
+  yield* ended(spawned, "1 second");
+});
+
+/** A started git: its output, and its exit status once it ends. */
+type GitProcess = {
+  stdout: Stream.Stream<Uint8Array, PlatformError | OfficeError>;
+  stderr: Stream.Stream<Uint8Array, PlatformError | OfficeError>;
+  exitCode: Effect.Effect<number, PlatformError | OfficeError>;
+};
+
+/**
+ * Git holding `fd`, a checkout's held lease, as its descriptor 3, a duplicate of the locked
+ * description that even a SIGKILL of this process can't drop. ChildProcess hands a child none of
+ * the parent's descriptors, so this one is Node's spawn, stopped with its scope as the others are.
+ */
+const startHolding = (args: readonly string[], cwd: string | undefined, env: Record<string, string> | undefined, fd: number) => Effect.makeSpanScoped("process.run", { attributes: runAttributes("git", args), kind: "client" }).pipe(Effect.andThen(watched(Effect.acquireRelease(
+  Effect.callback<Spawned, OfficeError>(resume => {
+    const child = spawn("git", args, { cwd, env: { ...process.env, ...promptless, ...env }, detached: true, stdio: ["ignore", "pipe", "pipe", fd] });
+
+    child.once("spawn", () => resume(child.pid === undefined ? Effect.die(new Error("git started without a pid")) : Effect.succeed({ child, group: child.pid })));
+    child.once("error", error => resume(Effect.fail(new OfficeError({ message: error.message }))));
+  }),
+  stopGroup,
+), ({ group }) => group).pipe(
+  Effect.map((spawned): GitProcess => {
+    const { child } = spawned;
+    const closed = Effect.callback<number>(resume => {
+      if (exited(spawned)) return resume(Effect.succeed(child.exitCode ?? 1));
+      child.once("close", code => resume(Effect.succeed(code ?? 1)));
+    });
+    // Both are pipes; the type with an inherited descriptor doesn't say so.
+    const output = (readable: NodeJS.ReadableStream | null) => readable === null ? Stream.empty : Stream.fromAsyncIterable(readable as AsyncIterable<Uint8Array>, error => new OfficeError({ message: error instanceof Error ? error.message : String(error) }));
+
+    return { stdout: output(child.stdout), stderr: output(child.stderr), exitCode: closed };
+  }),
+)));
+
+/** How git is started: in `cwd`, with `env` over this process's, and holding `fd` when given. */
+type GitStart = { cwd?: string; env?: Record<string, string>; fd?: number };
+
+/**
+ * Starts git, its stdin closed, in a process group of its own, which the scope's end stops. The
+ * one way office starts git.
+ */
+const startGit = (args: readonly string[], { cwd, env, fd }: GitStart = {}) => fd !== undefined
+  ? startHolding(args, cwd, env, fd)
+  : watched(ChildProcess.make("git", args, { cwd, env: { ...promptless, ...env }, extendEnv: true, detached: true, forceKillAfter, stdin: "ignore" }), child => child.pid).pipe(
+    Effect.map((child): GitProcess => ({ stdout: child.stdout, stderr: child.stderr, exitCode: Effect.map(child.exitCode, Number) })),
+  );
+
 /** How git run to its end went: its exit status and what it printed. */
 export type GitRan = { status: number; stdout: string; stderr: string };
 
 /**
- * Runs git to its end in `cwd`, its stdin closed and not detached, and tells how it went, whatever
- * its exit status; only a git that doesn't start fails. `env` is set over this process's.
+ * Runs git to its end in `cwd` and tells how it went, whatever its exit status; only a git that
+ * doesn't start fails. `env` is set over this process's; `fd`, a held lease, is git's descriptor 3.
  */
-export const runGit = Effect.fnUntraced(function* (args: readonly string[], cwd?: string, env?: Record<string, string>) {
+export const runGit = Effect.fnUntraced(function* (args: readonly string[], cwd?: string, env?: Record<string, string>, fd?: number) {
   return yield* Effect.scoped(Effect.gen(function* () {
-    const child = yield* ChildProcess.make("git", args, { cwd, env, extendEnv: true, detached: false, stdin: "ignore" });
+    const child = yield* startGit(args, { cwd, env, fd });
     const [stdout, stderr, status] = yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr)), child.exitCode], { concurrency: "unbounded" });
 
-    return { status: Number(status), stdout, stderr } satisfies GitRan;
-  })).pipe(Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
+    return { status, stdout, stderr } satisfies GitRan;
+  })).pipe(Effect.catchIf(isPlatformError, error => Effect.fail(new OfficeError({ message: error.message }))));
 });
 
 /** `runGit`'s standard output, or a failure quoting its standard error when git exits other than 0. */
-const gitOutput = Effect.fnUntraced(function* (args: readonly string[], cwd?: string, env?: Record<string, string>) {
-  const ran = yield* runGit(args, cwd, env);
+const gitOutput = Effect.fnUntraced(function* (args: readonly string[], cwd?: string, env?: Record<string, string>, fd?: number) {
+  const ran = yield* runGit(args, cwd, env, fd);
 
   if (ran.status !== 0) return yield* failed(args, ran.stderr);
 
@@ -45,19 +199,8 @@ const gitOutput = Effect.fnUntraced(function* (args: readonly string[], cwd?: st
 /** Git's standard output, trimmed, or a failure quoting its standard error (`Command failed: git …`). */
 export const git = (args: readonly string[], cwd?: string, env?: Record<string, string>) => gitOutput(args, cwd, env).pipe(Effect.map(output => output.trim()));
 
-/**
- * `git` for a command that changes a leased checkout: Git gets `fd`, the lease, as its fd 3, a
- * duplicate of the locked description that even a SIGKILL of this process can't drop. ChildProcess
- * hands a child none of the parent's descriptors, so this is Node's spawn.
- */
-const gitHolding = (args: readonly string[], cwd: string, fd: number) => Effect.callback<void, OfficeError>(resume => {
-  const child = spawn("git", args, { cwd, stdio: ["ignore", "ignore", "pipe", fd] });
-  const stderr: Buffer[] = [];
-
-  child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk));
-  child.on("error", error => resume(Effect.fail(new OfficeError({ message: error.message }))));
-  child.on("close", status => resume(status === 0 ? Effect.void : Effect.fail(failed(args, Buffer.concat(stderr).toString("utf8")))));
-});
+/** `git` for a command that changes a leased checkout: git gets `fd`, the lease, as its descriptor 3. */
+const gitHolding = (args: readonly string[], cwd: string, fd: number) => Effect.asVoid(gitOutput(args, cwd, undefined, fd));
 
 const headOf = (dir: string) => git(["rev-parse", "HEAD"], dir);
 
@@ -233,7 +376,9 @@ function gitStreamed(args: string[], cwd: string | undefined, { line = () => Eff
   const [command, ...rest] = args;
   const flags = verbose && (command === "fetch" || command === "clone") ? ["--progress"] : command === "fetch" || command === "clone" ? ["--quiet"] : [];
 
-  return Effect.asVoid(streamChecked("git", [command, ...flags, ...rest], { cwd, line, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, fd: checkoutFd }));
+  const full = [command, ...flags, ...rest];
+
+  return Effect.asVoid(streamChecked("git", full, { line, started: startGit(full, { cwd, fd: checkoutFd }) }));
 }
 
 const fetchNewShallow = Effect.fnUntraced(function* (url: string, ref: string | undefined, dir: string, options: GitOptions) {

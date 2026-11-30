@@ -10,6 +10,7 @@ import { parse } from "yaml";
 
 import { redactUrl } from "../sdk/redact-url.ts";
 import { ghLink, officeTool } from "./features/tools/host-tools.ts";
+import { runGit } from "./git.ts";
 import { type InstalledTool } from "./features/tools/mise-bootstrap.ts";
 import { clones } from "./layout.ts";
 import type { DeclaredAccess } from "./loader/access.ts";
@@ -104,11 +105,12 @@ const run = Effect.fnUntraced(function* (command: string, args: readonly string[
 
 /** Whether git reads `url`; with `anonymous`, without any credential helper. Never prompts. */
 const reach = Effect.fnUntraced(function* (url: string, anonymous: boolean) {
-  const result = yield* run("git", [...(anonymous ? ["-c", "credential.helper="] : []), "ls-remote", url, "HEAD"], {
-    timeout: 60_000,
-    // No terminal prompt, and no Git Credential Manager window either.
-    env: { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
-  });
+  // No terminal prompt, and no Git Credential Manager window either.
+  const result = yield* runGit([...(anonymous ? ["-c", "credential.helper="] : []), "ls-remote", url, "HEAD"], undefined, { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" }).pipe(
+    Effect.timeout(60_000),
+    Effect.catchTag("TimeoutError", () => Effect.succeed({ status: 1, stdout: "", stderr: "" } satisfies Ran)),
+    Effect.catchTag("OfficeError", (error) => Effect.succeed({ status: 1, stdout: "", stderr: error.message } satisfies Ran)),
+  );
 
   return { ok: result.status === 0, error: result.stderr };
 });
@@ -214,7 +216,7 @@ export function loginProblem(login: Login | undefined): string | undefined {
 
 /** The credential helper git on this host uses for https://<host>, the last one configured. */
 export const gitHelper = Effect.fn("github.gitHelper")(function* (host: string) {
-  const result = yield* run("git", ["config", "--get-urlmatch", "credential.helper", `https://${host}`]);
+  const result = yield* runGit(["config", "--get-urlmatch", "credential.helper", `https://${host}`]).pipe(Effect.catchTag("OfficeError", (error) => Effect.succeed({ status: 1, stdout: "", stderr: error.message } satisfies Ran)));
 
   return result.status === 0 ? result.stdout.trim() || undefined : undefined;
 });

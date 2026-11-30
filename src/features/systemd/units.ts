@@ -35,7 +35,8 @@ import { type LaunchProfile, launchProfile, packageLaunch } from "./package-laun
 import { decode } from "../../parse.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { machineFolders } from "../machine/paths.ts";
-import { activationProblem, enableUnit, installProblem, ownershipProblem, removeUnit, running, type UnitManager, unitPresent, unitSha256, type UnitState, userManager, writeUnit } from "./user-units.ts";
+import { activationProblem, enableUnit, installProblem, ownershipProblem, removeUnit, running, unitPresent, unitSha256, writeUnit } from "./user-units.ts";
+import { type UnitState, UserSystemd } from "./user-systemd.ts";
 import { toolsState } from "../tools/applied.ts";
 
 /** A destination's receipt: who owns it, the bytes office wrote, and the revision last verified ready, with the invocation that served it. */
@@ -49,8 +50,8 @@ type Patience = { attempts: number; interval: number };
 
 const patience: Patience = { attempts: 60, interval: 500 };
 
-/** What the lifecycle runs against; tests give a fake manager and short patience. */
-export type UnitsRun = { manager?: UnitManager; patience?: Patience };
+/** How long the lifecycle waits for a started unit; tests give short patience. */
+export type UnitsRun = { patience?: Patience };
 
 /** What the units read of a gathered package: its name, folder and tool claims. */
 export type UnitPackage = {
@@ -276,18 +277,16 @@ const render = Effect.fnUntraced(function* (office: Office, declared: Declared) 
   }).pipe(anyFailure, Effect.catch((error): Effect.Effect<Rendered> => Effect.succeed({ ok: false, problem: `${what}: ${messageOf(error)}` })));
 });
 
-/** What a run reaches: the office, the user manager and the folder its units are in. */
-type UnitsContext = { office: Office; manager: UnitManager; dir: string };
+/** What a run reaches: the office and the folder its units are in. */
+type UnitsContext = { office: Office; dir: string };
 
-const unitState = (manager: UnitManager, name: string) => manager.state(name);
-
-const manage = (manager: UnitManager, args: readonly string[]) => manager.run(args);
+const unitState = (name: string) => UserSystemd.use(systemd => systemd.state(name));
 
 /**
  * Refuses, before anything changes, the declarations office can't use (`problems`) and every
  * destination it doesn't own: the units declared and those the receipts hold.
  */
-const refuseUnowned = Effect.fnUntraced(function* ({ manager, dir }: UnitsContext, declared: readonly Declared[], receipts: ReadonlyMap<string, Receipt>, problems: readonly string[]) {
+const refuseUnowned = Effect.fnUntraced(function* ({ dir }: UnitsContext, declared: readonly Declared[], receipts: ReadonlyMap<string, Receipt>, problems: readonly string[]) {
   const names = new Map<string, string | undefined>([...receipts.keys()].map(name => [name, undefined]));
   const refused = [...problems];
 
@@ -301,7 +300,7 @@ const refuseUnowned = Effect.fnUntraced(function* ({ manager, dir }: UnitsContex
       continue;
     }
 
-    const state = yield* unitState(manager, name);
+    const state = yield* unitState(name);
     const problem = yield* ownershipProblem(dir, name, receipt?.sha256, state);
 
     if (problem !== undefined) refused.push(problem);
@@ -311,8 +310,8 @@ const refuseUnowned = Effect.fnUntraced(function* ({ manager, dir }: UnitsContex
 });
 
 /** The run's context, and the units declared and the receipts held, once `refuseUnowned` let them through. */
-const admit = Effect.fnUntraced(function* (office: Office, gathered: UnitInputs, manager: UnitManager) {
-  const context: UnitsContext = { office, manager, dir: (yield* machineFolders).systemdUser };
+const admit = Effect.fnUntraced(function* (office: Office, gathered: UnitInputs) {
+  const context: UnitsContext = { office, dir: (yield* machineFolders).systemdUser };
   const { units, problems } = declaredUnits(office, gathered);
   const receipts = yield* readReceipts(office);
 
@@ -322,8 +321,8 @@ const admit = Effect.fnUntraced(function* (office: Office, gathered: UnitInputs,
 });
 
 /** What `up` refuses before it starts any service: declarations office can't use and destinations it doesn't own. */
-export const precheckUnits = Effect.fn("units.precheckUnits")(function* (office: Office, gathered: UnitInputs, { manager = userManager }: UnitsRun = {}) {
-  yield* admit(office, gathered, manager);
+export const precheckUnits = Effect.fn("units.precheckUnits")(function* (office: Office, gathered: UnitInputs) {
+  yield* admit(office, gathered);
 });
 
 /** Whether the package's probe, if any, says the unit's main process `pid` serves; a probe that throws says no. */
@@ -343,13 +342,13 @@ type Served = { pid: number; invocation: string };
  * no drop-in or pending reload, under an invocation `accepts` takes, and the package's probe, if any,
  * says serves; undefined unless a second look finds the same process and invocation.
  */
-const observe = Effect.fnUntraced(function* ({ manager, dir }: UnitsContext, desired: Desired, accepts: (invocation: string) => boolean) {
+const observe = Effect.fnUntraced(function* ({ dir }: UnitsContext, desired: Desired, accepts: (invocation: string) => boolean) {
   const path = join(dir, desired.name);
   const settled = (state: UnitState) => state.active === "active" && state.pid > 0 && state.invocation !== "" && !state.stale && state.fragment === path && state.dropIns === "";
-  const state = yield* unitState(manager, desired.name);
+  const state = yield* unitState(desired.name);
 
   if (!settled(state) || !accepts(state.invocation) || !(yield* serves(desired.unit, state.pid, desired.facts))) return undefined;
-  const after = yield* unitState(manager, desired.name);
+  const after = yield* unitState(desired.name);
 
   return settled(after) && after.pid === state.pid && after.invocation === state.invocation ? { pid: state.pid, invocation: state.invocation } satisfies Served : undefined;
 });
@@ -360,7 +359,7 @@ const ready = (context: UnitsContext, desired: Desired, accepts: (invocation: st
 
   if (served !== undefined) return { served, done: true };
 
-  return { served, done: (yield* unitState(context.manager, desired.name)).active === "failed" };
+  return { served, done: (yield* unitState(desired.name)).active === "failed" };
 }).pipe(
   Effect.repeat({ schedule: Schedule.spaced(wait.interval), times: wait.attempts - 1, until: look => look.done }),
   Effect.map(look => look.served),
@@ -386,20 +385,21 @@ function staleDetail(pid: number): string {
 
 /** Brings one rendered unit to its desired state, as the module comment says. */
 const apply = Effect.fnUntraced(function* (context: UnitsContext, desired: Desired, receipt: Receipt | undefined, { upgrade, wait }: { upgrade: boolean; wait: Patience }) {
-  const { office, manager, dir } = context;
-  const state = yield* unitState(manager, desired.name);
+  const { office, dir } = context;
+  const systemd = yield* UserSystemd;
+  const state = yield* systemd.state(desired.name);
   const changed = receipt === undefined || receipt.sha256 !== desired.sha256 || !(yield* unitPresent(dir, desired.name));
   const current = !changed && receipt.applied === desired.revision && receipt.invocation === state.invocation;
   const up = running(state);
-  const activation = Effect.flatMap(unitState(manager, desired.name), now => activationProblem(dir, desired.name, desired.sha256, now));
-  const unreadyNow = Effect.map(unitState(manager, desired.name), now => unready(desired.name, now));
+  const activation = Effect.flatMap(systemd.state(desired.name), now => activationProblem(dir, desired.name, desired.sha256, now));
+  const unreadyNow = Effect.map(systemd.state(desired.name), now => unready(desired.name, now));
 
   if (up && current) {
     // Systemd's view is stale though the file is office's bytes (touched, or a drop-in removed): only --upgrade reloads, then checks again.
     if (state.stale && !upgrade) return ["pending", `${desired.name}: ${staleDetail(state.pid)}`] satisfies Step;
 
-    if (state.enabled !== "enabled") yield* enableUnit(manager, desired.name);
-    else if (state.stale) yield* manage(manager, ["daemon-reload"]);
+    if (state.enabled !== "enabled") yield* enableUnit(desired.name);
+    else if (state.stale) yield* systemd.reload;
     const problem = yield* activation;
 
     if (problem !== undefined) return ["failed", problem] satisfies Step;
@@ -416,18 +416,18 @@ const apply = Effect.fnUntraced(function* (context: UnitsContext, desired: Desir
 
   if (changed) {
     yield* receiptFolder(office);
-    yield* writeUnit(manager, dir, desired.name, desired.text, { enable, record: sha256 => writeReceipt(office, desired.name, { ...unverified, sha256 }) });
+    yield* writeUnit(dir, desired.name, desired.text, { enable, record: sha256 => writeReceipt(office, desired.name, { ...unverified, sha256 }) });
   } else {
     yield* saveReceipt(office, desired.name, unverified);
 
-    if (enable) yield* enableUnit(manager, desired.name);
-    else if (state.stale) yield* manage(manager, ["daemon-reload"]);
+    if (enable) yield* enableUnit(desired.name);
+    else if (state.stale) yield* systemd.reload;
   }
 
   const problem = yield* activation;
 
   if (problem !== undefined) return ["failed", problem] satisfies Step;
-  yield* manage(manager, [up ? "restart" : "start", desired.name]);
+  yield* (up ? systemd.restart(desired.name) : systemd.start(desired.name));
   const served = yield* ready(context, desired, invocation => !up || invocation !== state.invocation, wait);
 
   if (served === undefined) return ["failed", yield* unreadyNow] satisfies Step;
@@ -444,15 +444,15 @@ function unready(name: string, state: UnitState): string {
 export type Reconciled = { lines: string[]; pending: string[]; failed: string[] };
 
 /** `up`'s part, after the shared tools staged: removes units no package wants, then installs, holds or upgrades the rest. */
-export const reconcileUnits = Effect.fn("units.reconcileUnits")(function* (office: Office, gathered: UnitInputs, { upgrade, manager = userManager, patience: wait = patience }: UnitsRun & { upgrade: boolean }) {
-  const { context, units, receipts } = yield* admit(office, gathered, manager);
+export const reconcileUnits = Effect.fn("units.reconcileUnits")(function* (office: Office, gathered: UnitInputs, { upgrade, patience: wait = patience }: UnitsRun & { upgrade: boolean }) {
+  const { context, units, receipts } = yield* admit(office, gathered);
   const result: Reconciled = { lines: [], pending: [], failed: [] };
 
   for (const name of receipts.keys()) {
     if (units.some(unit => unit.name === name)) continue;
 
     yield* anyFailure(Effect.gen(function* () {
-      yield* removeUnit(manager, context.dir, name);
+      yield* removeUnit(context.dir, name);
       yield* dropReceipt(office, name);
     })).pipe(Effect.match({
       onSuccess: () => result.lines.push(`${name}: removed, as no package wants it`),
@@ -464,7 +464,7 @@ export const reconcileUnits = Effect.fn("units.reconcileUnits")(function* (offic
     const rendered = yield* render(office, declared);
 
     if (!rendered.ok) {
-      if (rendered.refused === undefined && running(yield* unitState(manager, declared.name))) result.pending.push(`${declared.name}: held at its running process, as ${rendered.problem}`);
+      if (rendered.refused === undefined && running(yield* unitState(declared.name))) result.pending.push(`${declared.name}: held at its running process, as ${rendered.problem}`);
       else result.failed.push(rendered.problem);
       continue;
     }
@@ -479,54 +479,53 @@ export const reconcileUnits = Effect.fn("units.reconcileUnits")(function* (offic
 });
 
 /** `down`'s part: stops, disables and removes every unit a receipt holds. */
-export const removeUnits = Effect.fn("units.removeUnits")(function* (office: Office, { manager = userManager }: UnitsRun = {}) {
+export const removeUnits = Effect.fn("units.removeUnits")(function* (office: Office) {
   const receipts = yield* readReceipts(office);
-  const context: UnitsContext = { office, manager, dir: (yield* machineFolders).systemdUser };
+  const context: UnitsContext = { office, dir: (yield* machineFolders).systemdUser };
 
   yield* refuseUnowned(context, [], receipts, []);
 
   for (const name of receipts.keys()) {
-    yield* removeUnit(manager, context.dir, name);
+    yield* removeUnit(context.dir, name);
     yield* dropReceipt(office, name);
   }
 
   return [...receipts.keys()].map(name => `${name}: removed`);
 });
 
-type Report = (ok: boolean | "warn", name: string, detail: string) => void;
+type Report = (ok: boolean | "warn", name: string, detail: string) => Effect.Effect<void>;
 
 /** What `office check` says of each unit: installed as office wrote it, running the verified revision and invocation, and ready by the same look `up` takes. Changes nothing. */
-export const unitStatus = Effect.fn("units.unitStatus")(function* (office: Office, gathered: UnitInputs, report: Report, { manager = userManager }: UnitsRun = {}) {
+export const unitStatus = Effect.fn("units.unitStatus")(function* (office: Office, gathered: UnitInputs, report: Report) {
   const fs = yield* FileSystem.FileSystem;
   const { units, problems } = declaredUnits(office, gathered);
   const receipts = yield* readReceipts(office);
-  const context: UnitsContext = { office, manager, dir: (yield* machineFolders).systemdUser };
+  const context: UnitsContext = { office, dir: (yield* machineFolders).systemdUser };
   const { dir } = context;
-  const say = (ok: boolean | "warn", name: string, detail: string) => Effect.sync(() => report(ok, name, detail));
 
-  for (const problem of problems) yield* say(false, "user units", problem);
+  for (const problem of problems) yield* report(false, "user units", problem);
 
   for (const declared of units) {
     const receipt = receipts.get(declared.name);
-    const state = yield* unitState(manager, declared.name);
+    const state = yield* unitState(declared.name);
     const problem = yield* ownershipProblem(dir, declared.name, receipt?.sha256, state);
     const rendered = yield* render(office, declared);
 
-    if (problem !== undefined) yield* say(false, declared.name, problem);
-    else if (receipt === undefined || !(yield* fs.exists(join(dir, declared.name)).pipe(Effect.orElseSucceed(() => false)))) yield* say(false, declared.name, "not installed; run office up");
-    else if (!rendered.ok) yield* say(false, declared.name, rendered.problem);
-    else if (!running(state)) yield* say(false, declared.name, "not active; run office up");
-    else if (receipt.sha256 !== rendered.desired.sha256 || receipt.applied !== rendered.desired.revision || receipt.invocation !== state.invocation) yield* say("warn", declared.name, pendingDetail(state.pid, receipt.sha256 !== rendered.desired.sha256, receipt.applied, rendered.desired.revision));
-    else if (state.stale) yield* say("warn", declared.name, staleDetail(state.pid));
+    if (problem !== undefined) yield* report(false, declared.name, problem);
+    else if (receipt === undefined || !(yield* fs.exists(join(dir, declared.name)).pipe(Effect.orElseSucceed(() => false)))) yield* report(false, declared.name, "not installed; run office up");
+    else if (!rendered.ok) yield* report(false, declared.name, rendered.problem);
+    else if (!running(state)) yield* report(false, declared.name, "not active; run office up");
+    else if (receipt.sha256 !== rendered.desired.sha256 || receipt.applied !== rendered.desired.revision || receipt.invocation !== state.invocation) yield* report("warn", declared.name, pendingDetail(state.pid, receipt.sha256 !== rendered.desired.sha256, receipt.applied, rendered.desired.revision));
+    else if (state.stale) yield* report("warn", declared.name, staleDetail(state.pid));
     else {
       const served = yield* observe(context, rendered.desired, invocation => invocation === receipt.invocation);
-      const now = yield* unitState(manager, declared.name);
+      const now = yield* unitState(declared.name);
 
-      yield* say(served !== undefined, declared.name, served === undefined ? `${now.active} as PID ${now.pid}${now.stale ? " with a reload pending" : ""}, but not ready; see journalctl --user -u ${declared.name}` : `active and ready as PID ${served.pid}`);
+      yield* report(served !== undefined, declared.name, served === undefined ? `${now.active} as PID ${now.pid}${now.stale ? " with a reload pending" : ""}, but not ready; see journalctl --user -u ${declared.name}` : `active and ready as PID ${served.pid}`);
     }
   }
 
   for (const name of receipts.keys()) {
-    if (!units.some(unit => unit.name === name)) yield* say(false, name, "no package wants it; office up removes it");
+    if (!units.some(unit => unit.name === name)) yield* report(false, name, "no package wants it; office up removes it");
   }
 });

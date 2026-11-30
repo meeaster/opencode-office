@@ -2,18 +2,16 @@
 import { createConnection } from "node:net";
 import { isAbsolute, join, resolve } from "node:path";
 
-import { Config, Console, Effect, FileSystem, Redacted, Result, Schedule, Schema, Stream } from "effect";
+import { Config, Console, Effect, FileSystem, Redacted, Result, Schedule, Schema } from "effect";
 import * as Digest from "effect/crypto/Digest";
 import * as Base64 from "effect/encoding/Base64";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { hasSystemd } from "../systemd/systemd.ts";
 import { profileEnvironment, systemBinDirs } from "../systemd/host-profile.ts";
+import { UserSystemd } from "../systemd/user-systemd.ts";
 import { machineFolders, type MachineFolders } from "../machine/paths.ts";
-import { runCommand } from "../tools/process.ts";
 import { claim } from "../machine/record.ts";
 import { officeTool, requireOfficeTool } from "../tools/host-tools.ts";
 import { type Office, OfficeError, readEnvFile } from "../../office.ts";
@@ -46,28 +44,9 @@ export const markServerStopped = Effect.fn("opencode.markServerStopped")(functio
   yield* fs.remove(serverWantedFile(office), { force: true });
 }, officeFailure);
 
-/** `systemctl --user <args>`'s output; its failure in its own words. */
-export const userSystemd = Effect.fn("opencode.userSystemd")(function* (args: string[]) {
-  const ran = yield* Effect.scoped(Effect.gen(function* () {
-    const child = yield* ChildProcess.make("systemctl", ["--user", ...args], { detached: false, stdin: "ignore" });
-    const [stdout, stderr, status] = yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr)), child.exitCode], { concurrency: "unbounded" });
+const activeUnit = (name: string) => UserSystemd.use(systemd => systemd.isActive(name));
 
-    return { ok: Number(status) === 0, stdout, stderr };
-  })).pipe(Effect.catchTag("PlatformError", (error) => Effect.succeed({ ok: false, stdout: "", stderr: error.message })));
-
-  if (!ran.ok) return yield* new OfficeError({ message: `systemctl --user ${args.join(" ")} failed: ${ran.stderr.trim() || "see systemd's user journal"}` });
-
-  return ran.stdout.trim();
-});
-
-const activeUnit = Effect.fnUntraced(function* (name: string) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const status = yield* spawner.exitCode(ChildProcess.make("systemctl", ["--user", "is-active", "--quiet", name], { detached: false, stdin: "ignore", stdout: "ignore", stderr: "ignore" })).pipe(Effect.orElseSucceed(() => 1));
-
-  return Number(status) === 0;
-});
-
-const property = (unit: string, name: string) => userSystemd(["show", `--property=${name}`, "--value", unit]);
+const unitState = (name: string) => UserSystemd.use(systemd => systemd.state(name));
 
 function systemdQuote(text: string): string {
   return `"${text.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n").replaceAll("\r", "\\r").replaceAll("%", "%%")}"`;
@@ -167,7 +146,7 @@ export type ServerPlan = { unit: string; path: string; program: string; text: st
 export const planServer = Effect.fn("opencode.planServer")(function* (office: Office) {
   const fs = yield* FileSystem.FileSystem;
 
-  if (process.platform !== "linux" || !(yield* hasSystemd())) return yield* new OfficeError({ message: "opencode.managed requires Linux with a running systemd user manager" });
+  if (process.platform !== "linux" || !(yield* UserSystemd.use(systemd => systemd.available))) return yield* new OfficeError({ message: "opencode.managed requires Linux with a running systemd user manager" });
 
   if (office.opencode.managed === undefined) return yield* new OfficeError({ message: "office.yaml does not select a managed OpenCode server" });
 
@@ -316,7 +295,7 @@ const serverInfo = Effect.fnUntraced(function* (office: Office) {
 
 const serverPid = (office: Office) => Effect.map(serverInfo(office), (info) => info?.pid);
 
-const mainPid = (unit: string) => Effect.map(property(unit, "MainPID"), (pid) => Number(pid) || 0);
+const mainPid = (unit: string) => Effect.map(unitState(unit), (state) => state.pid);
 
 const registeredHere = Effect.fnUntraced(function* (office: Office, pid: number) {
   const file = join((yield* machineFolders).xdg.STATE, "opencode/service.json");
@@ -367,10 +346,9 @@ const legacyActive = Effect.fnUntraced(function* () {
 });
 
 const readManagerEnvironment = Effect.fnUntraced(function* () {
-  const entries = (yield* userSystemd(["show-environment"])).split("\n");
-  const value = (key: string) => entries.find((line) => line.startsWith(`${key}=`))?.slice(key.length + 1);
+  const values = yield* UserSystemd.use(systemd => systemd.environment);
 
-  return { HOME: value("HOME"), XDG_STATE_HOME: value("XDG_STATE_HOME"), XDG_CONFIG_HOME: value("XDG_CONFIG_HOME") };
+  return { HOME: values.HOME, XDG_STATE_HOME: values.XDG_STATE_HOME, XDG_CONFIG_HOME: values.XDG_CONFIG_HOME };
 });
 
 type Incumbent = { stray: number | undefined; legacy: boolean };
@@ -378,13 +356,12 @@ type Incumbent = { stray: number | undefined; legacy: boolean };
 /** Refuse a plain up before it mutates services. Only replace the authenticated local registration. */
 export const serverIncumbent = Effect.fn("opencode.serverIncumbent")(function* (office: Office, upgrade: boolean) {
   const unit = serverUnit(office);
-  const fragment = yield* property(unit, "FragmentPath");
+  const { fragment, dropIns, pid: own } = yield* unitState(unit);
 
-  if ((fragment !== "" && fragment !== serverUnitPath(yield* machineFolders, office)) || (yield* property(unit, "DropInPaths")) !== "") {
+  if ((fragment !== "" && fragment !== serverUnitPath(yield* machineFolders, office)) || dropIns !== "") {
     return yield* new OfficeError({ message: `${unit} has a different unit file or a drop-in; remove the override before running office up` });
   }
 
-  const own = yield* mainPid(unit);
   const pid = yield* serverPid(office);
   const legacy = yield* legacyActive();
   const stray = pid === own ? undefined : pid;
@@ -428,9 +405,8 @@ const queueRestart = Effect.fnUntraced(function* (office: Office, plan: ServerPl
   lines.push(`exec systemctl --user restart ${plan.unit}`);
 
   const job = plan.unit.replace(/\.service$/, "-restart.service");
-  const result = yield* runCommand(["systemd-run", "--user", "--collect", "--no-block", "--quiet", "--unit", job, "/bin/sh", "-c", lines.join("\n")]);
 
-  if (result.status !== 0) return yield* new OfficeError({ message: `could not queue the OpenCode restart; check the systemd user manager (${job})` });
+  yield* UserSystemd.use(systemd => systemd.queue(job, lines.join("\n"))).pipe(Effect.mapError(() => new OfficeError({ message: `could not queue the OpenCode restart; check the systemd user manager (${job})` })));
 });
 
 /** The schedule a readiness wait polls on: every half second, up to `attempts` tries in all. */
@@ -446,17 +422,22 @@ function polls<A>(attempts: number, again: (outcome: A) => boolean) {
  */
 export const startServer = Effect.fn("opencode.startServer")(function* (office: Office, plan: ServerPlan, upgrade: boolean, written: "unchanged" | "written" | "held") {
   const fs = yield* FileSystem.FileSystem;
+  const systemd = yield* UserSystemd;
   const incumbent = yield* serverIncumbent(office, upgrade);
   const { unit, path, program } = plan;
-  const active = yield* activeUnit(unit);
+  const active = yield* systemd.isActive(unit);
+  let state = yield* systemd.state(unit);
 
-  if ((yield* property(unit, "NeedDaemonReload")) === "yes") yield* userSystemd(["daemon-reload"]);
+  if (state.stale) {
+    yield* systemd.reload;
+    state = yield* systemd.state(unit);
+  }
 
-  if ((yield* property(unit, "FragmentPath")) !== path || (yield* property(unit, "DropInPaths")) !== "") {
+  if (state.fragment !== path || state.dropIns !== "") {
     return yield* new OfficeError({ message: `${unit} has a different unit file or a drop-in; remove the override before running office up` });
   }
 
-  if ((yield* property(unit, "UnitFileState")) !== "enabled") yield* userSystemd(["enable", path]);
+  if (state.enabled !== "enabled") yield* systemd.enable([path]);
 
   yield* fs.makeDirectory(office.state, { recursive: true });
   const marker = serverWantedFile(office);
@@ -479,7 +460,7 @@ export const startServer = Effect.fn("opencode.startServer")(function* (office: 
     return;
   }
 
-  if (!active) yield* userSystemd(["start", unit]);
+  if (!active) yield* systemd.start(unit);
 
   const attempt = Effect.gen(function* () {
     const pid = yield* serverPid(office);
@@ -516,9 +497,10 @@ export type StaleServer = { unit: string; pid: number; inside: boolean };
 export const staleServer = Effect.fn("opencode.staleServer")(function* (office: Office, plan: ServerPlan) {
   const { unit } = plan;
 
-  if (!(yield* activeUnit(unit)) || (yield* property(unit, "FragmentPath")) !== plan.path || (yield* property(unit, "DropInPaths")) !== "") return undefined;
+  if (!(yield* activeUnit(unit))) return undefined;
+  const { fragment, dropIns, pid: own } = yield* unitState(unit);
 
-  const own = yield* mainPid(unit);
+  if (fragment !== plan.path || dropIns !== "") return undefined;
 
   if (own === 0 || (yield* serverPid(office)) !== own || (yield* runningRevision(own)) === plan.revision) return undefined;
 
@@ -536,7 +518,7 @@ export const restartStaleServer = Effect.fn("opencode.restartStaleServer")(funct
 
   if ((yield* mainPid(plan.unit)) !== stale.pid || !(yield* processIdentityIs(stale.pid, identity))) return yield* new OfficeError({ message: "the managed OpenCode PID changed before restart; leaving it alone" });
 
-  yield* userSystemd(["restart", plan.unit]);
+  yield* UserSystemd.use(systemd => systemd.restart(plan.unit));
 
   const attempt = Effect.gen(function* () {
     const pid = yield* serverPid(office);
@@ -567,26 +549,23 @@ export const inManagedServer = Effect.fn("opencode.inManagedServer")(function* (
   return process.platform === "linux" && (yield* fs.readFileString("/proc/self/cgroup")).split(/[\/\n]/).includes(serverUnit(office));
 }, officeFailure);
 
-const updateUnitProperties = "FragmentPath,DropInPaths,NeedDaemonReload,UnitFileState,ActiveState,SubState,MainPID,ExecMainPID,ExecMainCode,ExecMainStatus";
-
 const updateUnit = Effect.fnUntraced(function* (office: Office) {
   const unit = serverUnit(office);
-  const result = (yield* userSystemd(["show", `--property=${updateUnitProperties}`, unit])).split("\n");
-  const read = (key: string) => result.find((line) => line.startsWith(`${key}=`))?.slice(key.length + 1);
+  const state = yield* unitState(unit);
 
-  if (read("FragmentPath") !== serverUnitPath(yield* machineFolders, office) || read("DropInPaths") !== "" || read("NeedDaemonReload") !== "no") {
+  if (state.fragment !== serverUnitPath(yield* machineFolders, office) || state.dropIns !== "" || state.stale) {
     return yield* new OfficeError({ message: `${unit} has a different loaded file, a drop-in, or a pending reload; run office up before updating` });
   }
 
-  const active = read("ActiveState") === "active";
-  const recovering = read("ActiveState") === "activating" && read("SubState") === "auto-restart";
+  const active = state.active === "active";
+  const recovering = state.active === "activating" && state.sub === "auto-restart";
   // `serve --service` exits cleanly when an incumbent wins. A stopped/never-run unit does not
   // have a successful main process exit (OpenCode exits 143 when systemd stops it).
-  const displaced = read("ActiveState") === "inactive" && read("ExecMainCode") === "1" && read("ExecMainStatus") === "0" && Number(read("ExecMainPID")) >= 2;
+  const displaced = state.active === "inactive" && state.exited.code === "1" && state.exited.status === "0" && state.exited.pid >= 2;
 
-  const enabled = read("UnitFileState") === "enabled";
+  const enabled = state.enabled === "enabled";
 
-  return { eligible: enabled && (active || recovering || displaced), stopped: !enabled || (read("ActiveState") === "inactive" && read("ExecMainStatus") === "143"), active, displaced, main: Number(read("MainPID")) || 0 };
+  return { eligible: enabled && (active || recovering || displaced), stopped: !enabled || (state.active === "inactive" && state.exited.status === "143"), active, displaced, main: state.pid };
 });
 
 export type UpdatePeer = ServerInfo & { owned: boolean };
@@ -654,7 +633,7 @@ const takeOverAgentPeer = Effect.fnUntraced(function* (office: Office, program: 
 
   if ((yield* occupied(office)) && (yield* serverPid(office)) !== (yield* mainPid(unit))) return yield* new OfficeError({ message: "another process took the OpenCode address; leaving it alone" });
 
-  yield* userSystemd(["start", unit]);
+  yield* UserSystemd.use(systemd => systemd.start(unit));
 
   return true;
 });
@@ -672,7 +651,7 @@ export const applyAgentServerVersion = Effect.fn("opencode.applyAgentServerVersi
     if (!state.active || state.main !== peer.pid) return yield* new OfficeError({ message: "the managed OpenCode PID changed before restart; leaving it alone" });
 
     // Unlike restart, try-restart does not bring back an explicitly stopped unit.
-    yield* userSystemd(["try-restart", unit]);
+    yield* UserSystemd.use(systemd => systemd.tryRestart(unit));
   } else if (!(yield* takeOverAgentPeer(office, program, peer))) {
     return;
   }
@@ -740,11 +719,12 @@ const processIdentityIs = Effect.fnUntraced(function* (pid: number, identity: st
 /** What `office check` says of the managed server; `matches` is how the recorded unit compares with the plan (`matchesServerUnit`). */
 export const serverReport = Effect.fn("opencode.serverReport")(function* (office: Office, plan: ServerPlan, matches: "current" | "pending" | "different") {
   const { unit, program } = plan;
-  const loaded = (yield* property(unit, "FragmentPath")) === plan.path && (yield* property(unit, "DropInPaths")) === "";
+  const state = yield* unitState(unit);
+  const loaded = state.fragment === plan.path && state.dropIns === "";
   const matching = matches !== "different" && loaded;
-  const enabled = (yield* property(unit, "UnitFileState")) === "enabled";
+  const enabled = state.enabled === "enabled";
   const active = yield* activeUnit(unit);
-  const own = yield* mainPid(unit);
+  const own = state.pid;
   const pid = yield* serverPid(office);
   const outside = pid !== undefined && pid !== own;
   const pending = matches === "pending" || (own !== 0 && (yield* runningRevision(own)) !== plan.revision);

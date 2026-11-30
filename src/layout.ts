@@ -1,9 +1,9 @@
 // What an office's folders should hold: clones and separate checkouts.
 import { join } from "node:path";
 
-import { Effect, FileSystem, Stream } from "effect";
-import { ChildProcess } from "effect/process";
+import { Effect, FileSystem } from "effect";
 
+import { runGit } from "./git.ts";
 import { type Office, type Repository } from "./office.ts";
 import { pluginClones } from "./features/opencode/delivery.ts";
 
@@ -24,12 +24,10 @@ export function clones(office: Office, references: readonly Repository[]): Clone
 export const separateFolders = ["repos", "scratch"];
 
 /** A Git process's status and output; `problem` says in a few words what went wrong, when it did. */
-const git = (dir: string, args: string[]) => Effect.scoped(Effect.gen(function* () {
-  const child = yield* ChildProcess.make("git", args, { cwd: dir, detached: false, stdin: "ignore" });
-  const [stdout, stderr, status] = yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr)), child.exitCode], { concurrency: "unbounded" });
-
-  return { status: Number(status), stdout, problem: stderr.trim().split("\n")[0] || `git exited ${status}` };
-})).pipe(Effect.catchTag("PlatformError", (error) => Effect.succeed({ status: undefined, stdout: "", problem: error.message })));
+const git = (dir: string, args: string[]) => runGit(args, dir).pipe(
+  Effect.map(({ status, stdout, stderr }) => ({ status, stdout, problem: stderr.trim().split("\n")[0] || `git exited ${status}` })),
+  Effect.catchTag("OfficeError", (error) => Effect.succeed({ status: undefined, stdout: "", problem: error.message })),
+);
 
 /**
  * A problem for each of `separateFolders` the office's repository doesn't keep out: one its Git

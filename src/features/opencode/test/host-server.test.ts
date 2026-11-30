@@ -1,18 +1,23 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { Effect } from "effect";
+
 import { restartStaleServer, type ServerPlan, serverReport, staleServer, startServer } from "../host-server.ts";
-import { failureOf, run } from "../../../../test/support/effect.ts";
-import { shellQuote } from "../../tools/sfw.ts";
+import { failureOf as cliFailureOf, run as cliRun } from "../../../../test/support/effect.ts";
 import { readOffice } from "../../../../test/support/office.ts";
+import { fakeUserSystemd } from "../../../../test/support/user-systemd.ts";
 
 let root: string;
 
 let server: ReturnType<typeof Bun.serve>;
 
-const savedPath = process.env.PATH;
+let fake: ReturnType<typeof fakeUserSystemd>;
+
+const run = <A, E>(effect: Parameters<typeof cliRun<A, E>>[0]) => cliRun(Effect.provide(effect, fake.layer));
+const failureOf = <A, E>(effect: Parameters<typeof cliFailureOf<A, E>>[0]) => cliFailureOf(Effect.provide(effect, fake.layer));
 
 const savedUnits = process.env.OFFICE_SYSTEMD_USER_DIR;
 
@@ -32,7 +37,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  process.env.PATH = savedPath;
   process.env.OFFICE_SYSTEMD_USER_DIR = savedUnits;
 
   for (const name of ["pid", "new-pid"]) {
@@ -61,43 +65,34 @@ function serve(revision: string): number {
   return child.pid;
 }
 
+/** The unit running `pid` from its file, or stopped, and the server answering as `pid`. */
 function status(pid: number, active = true): void {
-  write("unit-status", `FragmentPath=${join(root, "units", unit)}\nDropInPaths=\nUnitFileState=enabled\nActiveState=${active ? "active" : "inactive"}\nMainPID=${active ? pid : 0}\n`);
+  fake.units.set(unit, { active: active ? "active" : "inactive", enabled: "enabled", pid: active ? pid : 0, invocation: "" });
   write("info.json", JSON.stringify({ pid, version: "2.3.0" }));
 }
 
-/** An office with a managed server whose unit runs a process started under `revision`, and a fake systemctl. */
-async function fixture(revision: string) {
-  const place = shellQuote(root);
+/** A restart: the old process goes, and a new one answers under next-revision. */
+function relaunch(): number {
+  try {
+    process.kill(Number(readFileSync(join(root, "pid"), "utf8")));
+  } catch {
+    // Already gone.
+  }
 
+  const pid = serve(readFileSync(join(root, "next-revision"), "utf8"));
+
+  write("new-pid", String(pid));
+  write("info.json", JSON.stringify({ pid, version: "2.3.0" }));
+
+  return pid;
+}
+
+/** An office with a managed server whose unit runs a process started under `revision`, on an in-memory user manager. */
+async function fixture(revision: string) {
   write("office.yaml", `name: stale\nstate: runtime\nopencode: {mode: host, managed: true, url: '${server.url.origin}'}\n`);
   write("runtime/secrets.env", "OPENCODE_PASSWORD=fixture-password\n");
-  write(
-    "bin/systemctl",
-    `#!/bin/sh
-set -eu
-r=${place}
-test "$1" = --user
-case "$2" in
-  is-active) test "$4" = ${unit} && grep -qx 'ActiveState=active' "$r/unit-status" ;;
-  show-environment) ;;
-  show) sed -n "s/^\${3#--property=}=//p" "$r/unit-status" ;;
-  restart)
-    test "$3" = ${unit}
-    printf 'restart\\n' >> "$r/calls"
-    kill "$(cat "$r/pid")" 2>/dev/null || true
-    OFFICE_SERVER_REVISION="$(cat "$r/next-revision")" nohup sleep 60 >/dev/null 2>&1 &
-    echo $! > "$r/new-pid"
-    sed -i "s/^MainPID=.*/MainPID=$!/" "$r/unit-status"
-    printf '{"pid":%s,"version":"2.3.0"}' "$!" > "$r/info.json"
-    ;;
-  *) exit 9 ;;
-esac
-`,
-    0o755,
-  );
-  write("bin/systemd-run", `#!/bin/sh\nprintf 'systemd-run %s\\n' "$*" >> ${place}/calls\n`, 0o755);
-  process.env.PATH = `${join(root, "bin")}:${savedPath}`;
+  fake = fakeUserSystemd({ launch: relaunch });
+  fake.overrides.set(unit, { fragment: join(root, "units", unit) });
 
   const pid = serve(revision);
 
@@ -142,7 +137,7 @@ test.skipIf(process.platform !== "linux")("restarting restarts the unit alone an
 
   expect(fresh).toBe(Number(readFileSync(join(root, "new-pid"), "utf8")));
   expect(fresh).not.toBe(pid);
-  expect(readFileSync(join(root, "calls"), "utf8")).toBe("restart\n");
+  expect(fake.calls).toEqual([`restart ${unit}`]);
   expect(await run(staleServer(office, plan))).toBeUndefined();
 
   expect((await failureOf(restartStaleServer(office, plan, { ...stale, inside: true }))).message).toContain("queue the restart instead");
@@ -160,7 +155,7 @@ test.skipIf(process.platform !== "linux")("a restart that comes back with other 
   expect((await failureOf(restartStaleServer(office, plan, stale))).message).toContain("but not with the current settings");
 });
 
-/** What `startServer` said and asked systemd to do, for a server running under `revision`. */
+/** What `startServer` said, asked systemd to do and queued, for a server running under `revision`. */
 async function started(revision: string, upgrade: boolean, written: "unchanged" | "written" | "held") {
   const { office, plan } = await fixture(revision);
   const said = spyOn(console, "log").mockImplementation(() => undefined);
@@ -176,22 +171,20 @@ async function started(revision: string, upgrade: boolean, written: "unchanged" 
     said.mockRestore();
   }
 
-  const calls = join(root, "calls");
-
-  return { said: lines, calls: existsSync(calls) ? readFileSync(calls, "utf8") : "" };
+  return { said: lines, calls: fake.calls, queued: fake.queued };
 }
 
 test.skipIf(process.platform !== "linux")("an unchanged running server is verified by its authenticated PID and revision, and --upgrade doesn't restart it", async () => {
   const { said, calls } = await started("current", true, "unchanged");
 
-  expect(calls).toBe("");
+  expect(calls).toEqual([]);
   expect(said.at(-1)).toContain("verified OpenCode at systemd PID");
 });
 
 test.skipIf(process.platform !== "linux")("a held definition or older revision is pending on plain up, never verified, and nothing restarts", async () => {
   const { said, calls } = await started("older", false, "held");
 
-  expect(calls).toBe("");
+  expect(calls).toEqual([]);
   expect(said.at(-1)).toContain("under its previous settings and unit definition; office setup offers the restart");
   expect(said.join("\n")).not.toContain("verified");
 });
@@ -199,17 +192,18 @@ test.skipIf(process.platform !== "linux")("a held definition or older revision i
 test.skipIf(process.platform !== "linux")("a held definition is pending even when the running process has the current revision", async () => {
   const { said, calls } = await started("current", false, "held");
 
-  expect(calls).toBe("");
+  expect(calls).toEqual([]);
   expect(said.at(-1)).toContain("with the current settings, but its installed unit definition differs; office up --upgrade installs it");
   expect(said.join("\n")).not.toContain("verified");
 });
 
 test.skipIf(process.platform !== "linux")("--upgrade queues a restart of a stale server in a job of its own, which an explicit stop still prevents, and doesn't claim it healthy", async () => {
-  const { said, calls } = await started("older", true, "written");
+  const { said, calls, queued } = await started("older", true, "written");
+  const job = "office-stale-opencode-restart.service";
 
-  expect(calls).toStartWith(`systemd-run --user --collect --no-block --quiet --unit office-stale-opencode-restart.service /bin/sh -c set -eu\ntest -f '${join(root, "runtime/managed-opencode.wanted")}' || exit 0\n`);
-  expect(calls).toContain(`exec systemctl --user restart ${unit}`);
-  expect(calls).not.toContain("\nrestart\n");
+  expect(calls).toEqual([`queue ${job}`]);
+  expect(queued.get(job)).toStartWith(`set -eu\ntest -f '${join(root, "runtime/managed-opencode.wanted")}' || exit 0\n`);
+  expect(queued.get(job)).toEndWith(`\nexec systemctl --user restart ${unit}`);
   expect(said.join("\n")).not.toContain("verified");
   expect(said.at(-1)).toContain("queueing OpenCode restart independently of this terminal");
 });

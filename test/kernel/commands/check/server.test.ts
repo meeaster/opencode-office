@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { Report } from "../../../../src/commands/check/context.ts";
 import { rootSession } from "../../../../src/commands/check/server.ts";
 import { withPluginPlan } from "../../../../src/features/opencode/delivery.ts";
+import { collectReports } from "../../../support/check-report.ts";
 import { run } from "../../../support/effect.ts";
 import { readOffice } from "../../../support/office.ts";
 
@@ -34,12 +34,11 @@ async function officeWith(answers: (folder: string) => Record<string, unknown>) 
 }
 
 async function rootReports(office: Awaited<ReturnType<typeof readOffice>>) {
-  const reports: string[] = [];
-  const report: Report = (ok, name, detail) => { reports.push(`${ok === "warn" ? "WARN" : ok ? "ok  " : "FAIL"} ${name}: ${detail}`); };
+  const { report, lines } = collectReports();
   const loaded = await run(withPluginPlan(office, { selected: new Set(), installed: [], problems: [], unread: new Set(), invalidSettings: [], definitions: new Map() }, new Map()));
   const root = await run(rootSession(office, report, { loaded }, { auth: { authorization: "Basic x" }, opencode: office.opencode.url, hasToken: false }));
 
-  return { reports, root };
+  return { reports: lines(), root };
 }
 
 test("a plugin that failed to load, listed without an id, is named with its error, and fields check doesn't read are ignored", async () => {

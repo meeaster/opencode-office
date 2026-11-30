@@ -11,41 +11,10 @@ import { createHash } from "node:crypto";
 import { isAbsolute, join } from "node:path";
 
 import { Effect, FileSystem } from "effect";
-import type { ChildProcessSpawner } from "effect/process";
 
 import { OfficeError } from "../../office.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
-import { runCommand } from "../tools/process.ts";
-
-/** What systemd reports of a unit, as office reads it before touching the unit; `stale` is NeedDaemonReload. */
-export type UnitState = { fragment: string; dropIns: string; active: string; enabled: string; pid: number; invocation: string; stale: boolean };
-
-/** What a manager call does: a process run, or nothing at all for a fake. */
-type ManagerEffect<A> = Effect.Effect<A, OfficeError, ChildProcessSpawner.ChildProcessSpawner>;
-
-/** The user manager, as the writer and its callers reach it; tests give a fake. */
-export type UnitManager = { run(args: readonly string[]): ManagerEffect<string>; state(name: string): ManagerEffect<UnitState> };
-
-const properties = ["FragmentPath", "DropInPaths", "ActiveState", "UnitFileState", "MainPID", "InvocationID", "NeedDaemonReload"];
-
-const systemctl = Effect.fnUntraced(function* (args: readonly string[]) {
-  const result = yield* runCommand(["systemctl", "--user", ...args]);
-
-  if (result.status !== 0) return yield* new OfficeError({ message: `systemctl --user ${args.join(" ")} failed: ${result.stderr.trim() || "see systemd's user journal"}` });
-
-  return result.stdout.trim();
-});
-
-/** This machine's systemd user manager. */
-export const userManager: UnitManager = {
-  run: systemctl,
-  state: name => Effect.gen(function* () {
-    const lines = (yield* systemctl(["show", `--property=${properties.join(",")}`, name])).split("\n");
-    const read = (key: string) => lines.find(line => line.startsWith(`${key}=`))?.slice(key.length + 1) ?? "";
-
-    return { fragment: read("FragmentPath"), dropIns: read("DropInPaths"), active: read("ActiveState"), enabled: read("UnitFileState"), pid: Number(read("MainPID")) || 0, invocation: read("InvocationID"), stale: read("NeedDaemonReload") === "yes" } satisfies UnitState;
-  }),
-};
+import { type UnitState, UserSystemd } from "./user-systemd.ts";
 
 export function unitSha256(content: string | Uint8Array): string {
   return createHash("sha256").update(content).digest("hex");
@@ -126,18 +95,20 @@ export const unitPresent = Effect.fn("userUnits.unitPresent")(function* (dir: st
  * once. `systemctl enable --no-reload` alone leaves the unit needing a reload, so the reload comes
  * after the enablement. Check `ownershipProblem` first.
  */
-export const writeUnit = Effect.fn("userUnits.writeUnit")(function* (manager: UnitManager, dir: string, name: string, text: string, { enable = false, record }: { enable?: boolean; record: (sha256: string) => Effect.Effect<void, OfficeError, FileSystem.FileSystem> }) {
+export const writeUnit = Effect.fn("userUnits.writeUnit")(function* (dir: string, name: string, text: string, { enable = false, record }: { enable?: boolean; record: (sha256: string) => Effect.Effect<void, OfficeError, FileSystem.FileSystem> }) {
   yield* atomicWrite(join(dir, name), text, 0o644);
   yield* record(unitSha256(text));
 
-  if (enable) yield* enableUnit(manager, name);
-  else yield* manager.run(["daemon-reload"]);
+  if (enable) yield* enableUnit(name);
+  else yield* UserSystemd.use(systemd => systemd.reload);
 });
 
 /** Enables a unit, then reloads the manager once, so it isn't left needing a reload. */
-export const enableUnit = Effect.fn("userUnits.enableUnit")(function* (manager: UnitManager, name: string) {
-  yield* manager.run(["enable", "--no-reload", name]);
-  yield* manager.run(["daemon-reload"]);
+export const enableUnit = Effect.fn("userUnits.enableUnit")(function* (name: string) {
+  const systemd = yield* UserSystemd;
+
+  yield* systemd.enable([name], { reload: false });
+  yield* systemd.reload;
 });
 
 /**
@@ -173,20 +144,21 @@ const removeEnablementLinks = Effect.fnUntraced(function* (dir: string, name: st
  * `ownershipProblem` first. A file already gone while systemd still has the unit loaded or running
  * is refused, so its owner keeps the record; otherwise only its enablement links are left to remove.
  */
-export const removeUnit = Effect.fn("userUnits.removeUnit")(function* (manager: UnitManager, dir: string, name: string) {
+export const removeUnit = Effect.fn("userUnits.removeUnit")(function* (dir: string, name: string) {
   const fs = yield* FileSystem.FileSystem;
+  const systemd = yield* UserSystemd;
 
   if (!(yield* unitPresent(dir, name))) {
-    const state = yield* manager.state(name);
+    const state = yield* systemd.state(name);
 
     if (running(state) || state.fragment === join(dir, name)) return yield* new OfficeError({ message: `${join(dir, name)} is gone, but systemd still has ${name} ${running(state) ? `running as PID ${state.pid}` : "loaded"}; office keeps its record. Stop it and run systemctl --user daemon-reload, then retry` });
 
-    if (yield* removeEnablementLinks(dir, name)) yield* manager.run(["daemon-reload"]);
+    if (yield* removeEnablementLinks(dir, name)) yield* systemd.reload;
 
     return;
   }
 
-  yield* manager.run(["disable", "--now", name]);
+  yield* systemd.disable([name]);
   yield* fs.remove(join(dir, name));
-  yield* manager.run(["daemon-reload"]);
+  yield* systemd.reload;
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));

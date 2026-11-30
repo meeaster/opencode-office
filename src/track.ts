@@ -1,11 +1,11 @@
 // What a tracked pin moves to: the commit a branch names, or the commit of the highest stable
 // SemVer tag matching a pattern such as `v2.*`. Read with `git ls-remote`, so any Git host works
 // and no release API is involved; `office packages update` records the full commit SHA it returns.
-import { Effect, Stream } from "effect";
-import { ChildProcess } from "effect/process";
+import { Effect } from "effect";
 
 import { highestTag, type RemoteTag } from "../sdk/git-tags.ts";
 import { redactUrl } from "../sdk/redact-url.ts";
+import { runGit } from "./git.ts";
 import { OfficeError } from "./office.ts";
 import { CommandFailed } from "./report/index.ts";
 
@@ -18,14 +18,8 @@ function isTagPattern(track: string): boolean {
 }
 
 const lsRemote = Effect.fnUntraced(function* (repo: string, args: string[], patterns: string[] = []) {
-  // These lines are data, not progress messages: a repository can list thousands of tags. The
-  // child shares this process group, so Ctrl+C reaches it as it does the CLI.
-  const result = yield* Effect.scoped(Effect.gen(function* () {
-    const child = yield* ChildProcess.make("git", ["ls-remote", ...args, repo, ...patterns], { env: { GIT_TERMINAL_PROMPT: "0" }, extendEnv: true, stdin: "ignore", detached: false });
-    const [stdout, stderr, status] = yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr)), child.exitCode], { concurrency: "unbounded" });
-
-    return { status: Number(status), stdout, stderr };
-  })).pipe(Effect.catchTag("PlatformError", error => Effect.succeed({ status: 1, stdout: "", stderr: error.message })));
+  // These lines are data, not progress messages: a repository can list thousands of tags.
+  const result = yield* runGit(["ls-remote", ...args, repo, ...patterns]).pipe(Effect.catchTag("OfficeError", error => Effect.succeed({ status: 1, stdout: "", stderr: error.message })));
 
   if (result.status !== 0) return yield* new CommandFailed(["git", "ls-remote", ...args, redactUrl(repo), ...patterns], { ...result, stderr: redactUrl(result.stderr) });
 
