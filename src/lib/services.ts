@@ -4,8 +4,11 @@ import { Layer } from "effect";
 import { UserSystemd } from "../features/systemd/user-systemd.ts";
 import { GitHubReleases } from "../features/tools/github-releases.ts";
 import { httpClient } from "./http.ts";
+import { traceableSpawner } from "./trace.ts";
 
-const platform = Layer.merge(BunServices.layer, httpClient);
+// The spawner the layers below capture is the traceable one, so their child processes show in a trace. provideMerge, not a
+// second BunServices.layer in a merge: that cost every start about a millisecond.
+const platform = Layer.merge(traceableSpawner.pipe(Layer.provideMerge(BunServices.layer)), httpClient);
 
 /** The services the CLI provides every command. Building a layer here does no I/O. */
 export const cliLayer = Layer.mergeAll(platform, GitHubReleases.layer.pipe(Layer.provide(platform)), UserSystemd.layer.pipe(Layer.provide(platform)));

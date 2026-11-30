@@ -14,6 +14,7 @@ import { evaluateAccess } from "./loader/access.ts";
 import { untilSignal } from "./report/signals.ts";
 import { version } from "./tool.ts";
 import { cliLayer } from "./lib/services.ts";
+import { traced } from "./lib/traced.ts";
 
 // The CLI's own commands, with the parser they are declared with, load only when one runs.
 const commands = Effect.promise(() => import("./commands/office.ts"));
@@ -140,7 +141,7 @@ const rootHelp = Effect.fnUntraced(function* (args: string[], office: string | u
   if (lines.length) yield* Console.log(["", "Package commands:", ...lines].join("\n"));
 });
 
-const main = Effect.gen(function* () {
+const main = traced(Effect.gen(function* () {
   const worker = yield* workerFlags(process.argv.slice(2));
 
   if (worker.done) return;
@@ -159,7 +160,7 @@ const main = Effect.gen(function* () {
   if (words.length === 1 && words[0] === "--version") return yield* Console.log(yield* version());
 
   yield* (yield* commands).runCommand(args, bound);
-});
+}));
 
 /**
  * A failure's message is the one line the user sees, on standard error, with exit status 1. A

@@ -2,6 +2,8 @@
 // scope stops with it, then the process ends as the signal would have ended it.
 import { Deferred, Effect, Exit, Fiber } from "effect";
 
+import { flushTrace } from "../lib/trace.ts";
+
 /** The signals a command answers: Ctrl+C, a termination request, and a closed terminal. */
 export type Signal = "SIGINT" | "SIGTERM" | "SIGHUP";
 
@@ -29,6 +31,8 @@ const signals = Effect.gen(function* () {
     }),
   ).pipe(Effect.map(handlers => {
     const end = (signal: Signal) => Effect.gen(function* () {
+      yield* flushTrace;
+
       if (signal === "SIGINT") return yield* Effect.sync(() => process.exit(130));
 
       yield* Effect.sync(() => {
