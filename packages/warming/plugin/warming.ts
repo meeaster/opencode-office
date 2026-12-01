@@ -20,9 +20,16 @@ export interface Message {
   readonly metadata?: { readonly [key: string]: unknown };
 }
 
+/** What warming reads of a session: its parent, the model selected for its next turn, and whether a revert is staged. */
+export interface SessionInfo {
+  readonly parentID?: string;
+  readonly model?: { readonly providerID: string; readonly id: string };
+  readonly reverting: boolean;
+}
+
 /** The session calls warming makes. */
 export interface Sessions {
-  readonly parentOf: (sessionID: string) => Effect.Effect<string | undefined, unknown>;
+  readonly info: (sessionID: string) => Effect.Effect<SessionInfo, unknown>;
   readonly messages: (sessionID: string) => Effect.Effect<ReadonlyArray<Message>, unknown>;
   readonly ping: (sessionID: string) => Effect.Effect<void, unknown>;
 }
@@ -111,8 +118,13 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
 
   const idle = Effect.fnUntraced(function* (sessionID: string) {
     const wasPing = pinging.delete(sessionID);
+    const start = windows.get(sessionID);
 
-    if ((yield* sessions.parentOf(sessionID)) !== undefined) return;
+    // A session whose owner hasn't prompted since the plugin loaded isn't warmed.
+    if (!wasPing && (start === undefined || stopped.has(sessionID))) return;
+    const info = yield* sessions.info(sessionID);
+
+    if (info.parentID !== undefined) return;
     const { trigger, reply } = lastTurn(yield* sessions.messages(sessionID));
 
     // Only a turn the ping started, and that nothing joined, shows whether the ping read the cache.
@@ -120,11 +132,11 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
       yield* log({ type: "pinged", sessionID, tokens: reply?.tokens });
       if (reply?.tokens && reply.tokens.cache.write > reply.tokens.cache.read) return yield* stop(sessionID, "miss");
     }
-    const start = windows.get(sessionID);
-
-    // A session whose owner hasn't prompted since the plugin loaded isn't warmed.
-    if (start === undefined || stopped.has(sessionID) || !reply?.model) return;
+    if (start === undefined || stopped.has(sessionID) || !reply?.model || info.reverting) return;
     const model = `${reply.model.providerID}/${reply.model.id}`;
+
+    // The owner switched models during the turn: a ping would run on the new one.
+    if (info.model && `${info.model.providerID}/${info.model.id}` !== model) return;
     const current = yield* timing(model);
 
     if (current === undefined) return;
@@ -146,10 +158,10 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
       stopped.delete(sessionID);
       pinging.delete(sessionID);
     }),
-    /** Any execution or model request starting, or the model changing: a pending ping never lands in a busy turn or on another model. */
+    /** Any execution or model request starting, the model changing or a revert being staged: a pending ping never lands in a busy turn, on another model or in a queue behind the revert. */
     started: cancel,
-    /** An execution that failed or was interrupted: no idle follows to finish a ping turn. */
-    ended: (sessionID: string) => Effect.sync(() => { pinging.delete(sessionID); }),
+    /** An execution that failed or was interrupted, perhaps after its idle armed a ping: no idle follows. */
+    ended: (sessionID: string) => cancel(sessionID).pipe(Effect.andThen(Effect.sync(() => { pinging.delete(sessionID); }))),
     compacted: (sessionID: string) => stop(sessionID, "compaction"),
     deleted: Effect.fnUntraced(function* (sessionID: string) {
       yield* stop(sessionID, "deleted");

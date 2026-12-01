@@ -47,7 +47,7 @@ export default Plugin.define({
       settings: Ref.get(settings),
       log: event => Effect.logInfo(describe(event)),
       sessions: {
-        parentOf: sessionID => ctx.session.get({ sessionID: sessionID as never }).pipe(Effect.map(session => session.parentID)),
+        info: sessionID => ctx.session.get({ sessionID: sessionID as never }).pipe(Effect.map(session => ({ parentID: session.parentID, model: session.model, reverting: session.revert !== undefined }))),
         // SAFETY: Stored messages carry more fields; warming reads type, model and tokens.
         messages: sessionID => ctx.session.context({ sessionID: sessionID as never }).pipe(Effect.map(messages => messages as unknown as ReadonlyArray<Message>)),
         ping: sessionID => ctx.session.synthetic({ sessionID: sessionID as never, text: pingText, description: "Cache keep-alive", metadata: { warming: true }, resume: true }).pipe(Effect.asVoid),
@@ -59,11 +59,13 @@ export default Plugin.define({
     // Input admitted during the idle hook continues the same execution without a new execution.started.
     yield* ctx.session.hook("context", ({ sessionID }) => warming.started(sessionID));
 
-    yield* ctx.event.subscribe({ types: ["session.execution.started", "session.execution.failed", "session.execution.interrupted", "session.model.selected", "session.compaction.started", "session.deleted"] }).pipe(
+    yield* ctx.event.subscribe({ types: ["session.execution.started", "session.execution.failed", "session.execution.interrupted", "session.model.selected", "session.revert.staged", "session.compaction.started", "session.deleted"] }).pipe(
       Stream.runForEach(event => {
         switch (event.type) {
           case "session.execution.started":
-          case "session.model.selected": return warming.started(event.data.sessionID);
+          case "session.model.selected":
+          // A ping admitted while a revert is staged would wait in the queue until the revert clears.
+          case "session.revert.staged": return warming.started(event.data.sessionID);
           case "session.execution.failed":
           case "session.execution.interrupted": return warming.ended(event.data.sessionID);
           case "session.compaction.started": return warming.compacted(event.data.sessionID);

@@ -18,7 +18,7 @@ const defaults: Settings = { interval: "4m30s", window: "30m", models: { "claude
 /** Runs `body` against a warming instance on TestClock, with sessions the test fills in. */
 function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void, unknown>) {
   return Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-    const sessions = new Map<string, { parentID?: string; messages: Message[] }>();
+    const sessions = new Map<string, { parentID?: string; model?: { providerID: string; id: string }; reverting?: boolean; messages: Message[] }>();
     const events: WarmingEvent[] = [];
     const pings: string[] = [];
     let current = settings;
@@ -26,7 +26,11 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
       settings: Effect.sync(() => Option.some(current)),
       log: event => Effect.sync(() => { events.push(event); }),
       sessions: {
-        parentOf: id => Effect.succeed(sessions.get(id)?.parentID),
+        info: id => Effect.sync(() => {
+          const session = sessions.get(id);
+
+          return { parentID: session?.parentID, model: session?.model, reverting: session?.reverting ?? false };
+        }),
         messages: id => Effect.succeed(sessions.get(id)?.messages ?? []),
         ping: id => Effect.sync(() => {
           pings.push(id);
@@ -39,6 +43,7 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
       events,
       pings,
       session: (id, init) => { sessions.set(id, { messages: [], ...init }); },
+      update: (id, change) => { Object.assign(sessions.get(id)!, change); },
       setSettings: next => { current = next; },
       // A finished turn: the session's last message is this reply, then the idle hook runs. A ping
       // that just went out is the turn's trigger; otherwise `trigger` is.
@@ -69,6 +74,7 @@ interface Harness {
   readonly events: WarmingEvent[];
   readonly pings: string[];
   readonly session: (id: string, init?: { parentID?: string }) => void;
+  readonly update: (id: string, change: { model?: { providerID: string; id: string }; reverting?: boolean }) => void;
   readonly setSettings: (settings: Settings) => void;
   readonly turn: (id: string, message: Message, trigger?: Message) => Effect.Effect<void>;
   readonly ownerTurn: (id: string, message: Message) => Effect.Effect<void>;
@@ -206,7 +212,7 @@ test("nothing is warmed before settings are applied", () => Effect.runPromise(Ef
   const warming = yield* makeWarming({
     settings: Effect.succeed(Option.none()),
     log: () => Effect.void,
-    sessions: { parentOf: () => Effect.succeed(undefined), messages: () => Effect.succeed([reply("claude-agent/opus")]), ping: id => Effect.sync(() => { pings.push(id); }) },
+    sessions: { info: () => Effect.succeed({ reverting: false }), messages: () => Effect.succeed([reply("claude-agent/opus")]), ping: id => Effect.sync(() => { pings.push(id); }) },
   });
 
   yield* warming.prompt("main");
@@ -232,13 +238,29 @@ test("a turn something else joined after the ping isn't read as the ping's", () 
   expect(h.events.some(event => event.type === "pinged")).toBe(false);
 })));
 
-test("a failed or interrupted ping leaves no ping flag behind", () => run(defaults, h => Effect.gen(function* () {
+test("a failed or interrupted execution cancels a ping its idle armed and leaves no ping flag behind", () => run(defaults, h => Effect.gen(function* () {
   h.session("main");
+  yield* h.ownerTurn("main", reply("claude-agent/opus"));
+  yield* h.warming.ended("main");
+  yield* h.after("1h");
+  expect(h.pings).toEqual([]);
+
   yield* h.ownerTurn("main", reply("claude-agent/opus"));
   yield* h.after("4m30s");
   yield* h.warming.ended("main");
-  yield* h.ownerTurn("main", reply("claude-agent/opus", cold));
+  // The next turn's trigger is still the ping, but the ping's execution ended: its cold reply isn't read as a miss.
+  yield* h.turn("main", reply("claude-agent/opus", cold));
   expect(h.stops()).toEqual([]);
+})));
+
+test("a turn that ends after the owner switched models, or with a revert staged, arms nothing", () => run(defaults, h => Effect.gen(function* () {
+  h.session("main");
+  h.update("main", { model: { providerID: "claude-agent", id: "sonnet" } });
+  yield* h.ownerTurn("main", reply("claude-agent/opus"));
+  h.update("main", { model: { providerID: "claude-agent", id: "opus" }, reverting: true });
+  yield* h.ownerTurn("main", reply("claude-agent/opus"));
+  yield* h.after("1h");
+  expect(h.arms()).toEqual([]);
 })));
 
 test("a pending ping follows settings changed since it was armed", () => run(defaults, h => Effect.gen(function* () {

@@ -47,15 +47,16 @@ test("the plugin follows the applied settings and pings an idle main session wit
   try {
     await hook("prompt", "ses_child");
     await hook("experimental.idle", "ses_child");
-    for (const sessionID of ["ses_main", "ses_started", "ses_context", "ses_model"]) {
+    for (const sessionID of ["ses_main", "ses_started", "ses_context", "ses_model", "ses_revert"]) {
       await hook("prompt", sessionID);
       await hook("experimental.idle", sessionID);
     }
     await Bun.sleep(300);
-    // Each cancels its session's pending ping: an execution, a model request in a continued one, a model change.
+    // Each cancels its session's pending ping: an execution, a model request in a continued one, a model change, a staged revert.
     Effect.runSync(Queue.offer(events, { type: "session.execution.started", data: { sessionID: "ses_started" } }));
     await hook("context", "ses_context");
     Effect.runSync(Queue.offer(events, { type: "session.model.selected", data: { sessionID: "ses_model" } }));
+    Effect.runSync(Queue.offer(events, { type: "session.revert.staged", data: { sessionID: "ses_revert" } }));
     await Bun.sleep(1000);
     expect(synthetic).toEqual([{
       sessionID: "ses_main",
