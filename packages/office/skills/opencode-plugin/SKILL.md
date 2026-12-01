@@ -61,6 +61,7 @@ Report which checks ran and name the gap each leaves:
 | `office check`, a fresh server's `/api/plugin` | The plugin loads and registers its skills and servers | Anything the panel does |
 | A sidecar's `/api/plugin` lists `office-<name>` with `gui` | That machine's app found the bundle | That it evaluates and renders |
 | Headless Linux app, rendered and reloaded | The bundle renders in the Linux app at the pinned version, its RPC answers from a sidecar of that version, a rebuild reloads it | The user's Windows app and its version, the copy `office sync` installed there, the user's own server (another OpenCode version, its environment), their real data |
-| Windows app over CDP | The user's actual setup | Nothing further for that machine |
+| Windows app over CDP (beta builds only) | The user's actual setup | Nothing further for that machine |
+| The user's own check of a stable Windows app | That the user saw it working in their setup | Anything they didn't look at or report |
 
 A Linux run is never a Windows result: when the Windows check didn't run, say so and why.

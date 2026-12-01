@@ -19,10 +19,11 @@ Done when `office-<name>` is listed with `features.gui` and `state.status` `acti
 
 ## 2. Seen rendering
 
-1. CDP needs the app started with `--remote-debugging-port=<port>`, and the flag works only at launch. Pick a port free on Windows and WSL (start at 9222). If the app is running without it, ask the user to quit it and start it again with the flag:
+1. Only a beta build opens a debugging port. Read the channel from `resources\app-update.yml` in the app's folder: `channel: latest` is a stable build, which refuses remote debugging whatever flag or variable it starts with. On a stable build, skip the rest of this section and ask the user to open the panel's tab and tell you what it shows. On a beta build, the port is chosen at launch, by `OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT` in the app's environment; `--remote-debugging-port` is honoured only as the build's fallback, so set the variable. Pick a port free on Windows and WSL (start at 9222). If the app is running without it, ask the user to quit it and start it again with the variable set:
 
    ```powershell
-   & "$env:LOCALAPPDATA\Programs\@opencode-aidesktop\OpenCode.exe" --remote-debugging-port=<port>
+   $env:OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT = "<port>"
+   & "$env:LOCALAPPDATA\Programs\@opencode-aidesktop\OpenCode.exe"
    ```
 
    Done when `http://127.0.0.1:<port>/json/version` answers from Windows.
