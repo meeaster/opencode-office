@@ -5,11 +5,11 @@
 //   bun desktop.ts reload --root <folder printed by start>    (copies the package's rebuilt bundle in)
 //   bun desktop.ts stop --root <folder printed by start> [--keep]
 //
-// The app is the release build for the office's OpenCode version, downloaded on first use from the
-// anomalyco/opencode GitHub release, checked against that release's SHA256SUMS and kept in
-// $XDG_CACHE_HOME/office/opencode-desktop/. Runs with nothing but Bun.
+// The app is the release build for the OpenCode version the office's server runs (else the one office.yaml pins),
+// downloaded on first use from the anomalyco/opencode GitHub release, checked against that release's SHA256SUMS and
+// kept in $XDG_CACHE_HOME/office/opencode-desktop/, beside a copy whose debug gate is patched open. Runs with nothing but Bun.
 import { spawn } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { arch, homedir, platform, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -57,10 +57,10 @@ function isRun(value: unknown): value is Run {
 }
 
 /**
- * The OpenCode version the office pins in the nearest office.yaml at or above `from`: `tools.opencode`,
- * a version or a mapping with `version`.
+ * From the nearest office.yaml at or above `from`: the OpenCode version it pins (`tools.opencode`, a version or a
+ * mapping with `version`) and its server's URL (`opencode.url`).
  */
-function officeVersion(from: string): string | undefined {
+export function officeSettings(from: string): { pin?: string; url?: string } {
   for (let dir = resolve(from); ; dir = dirname(dir)) {
     const file = join(dir, "office.yaml");
 
@@ -69,12 +69,61 @@ function officeVersion(from: string): string | undefined {
       const tools = isRecord(office) ? office.tools : undefined;
       const entry = isRecord(tools) ? tools.opencode : undefined;
       const version = isRecord(entry) ? entry.version : entry;
+      const server = isRecord(office) ? office.opencode : undefined;
+      const url = isRecord(server) ? server.url : undefined;
 
-      return typeof version === "string" ? version : undefined;
+      return { ...(typeof version === "string" ? { pin: version } : {}), ...(typeof url === "string" ? { url } : {}) };
     }
 
-    if (dirname(dir) === dir) return undefined;
+    if (dirname(dir) === dir) return {};
   }
+}
+
+/** A release version, safe as a folder name. */
+const releaseVersion = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
+
+/** A server URL's origin, with `localhost` as `127.0.0.1` as office compares them. */
+function loopbackOrigin(url: string): string {
+  const parsed = new URL(url);
+
+  if (parsed.hostname === "localhost") parsed.hostname = "127.0.0.1";
+
+  return parsed.origin;
+}
+
+/**
+ * The version the OpenCode server at `url` reports on `/api/info`, or undefined when it doesn't answer with one. It
+ * signs in with the password OpenCode registers in `<stateHome>/opencode/service.json` when that registration is for `url`.
+ */
+export async function serverVersion(url: string, stateHome: string): Promise<string | undefined> {
+  let authorization: string | undefined;
+
+  try {
+    const registration: unknown = JSON.parse(readFileSync(join(stateHome, "opencode/service.json"), "utf8"));
+
+    if (isRegistration(registration) && loopbackOrigin(registration.url) === loopbackOrigin(url)) authorization = `Basic ${btoa(`opencode:${registration.password}`)}`;
+  } catch {
+    // No registration: ask without signing in.
+  }
+
+  try {
+    const info: unknown = await (await answers(`${url.replace(/\/+$/, "")}/api/info`, authorization === undefined ? {} : { headers: { authorization } }))?.json();
+
+    return isRecord(info) && typeof info.version === "string" && releaseVersion.test(info.version) ? info.version : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The app's version: `--version`, else the running server's, else the pin; with a warning when the server and the pin differ. */
+export function chooseVersion(choice: { flag?: string; pin?: string; server?: string }): { version?: string; warning?: string } {
+  if (choice.flag !== undefined) return { version: choice.flag };
+
+  if (choice.server === undefined) return { version: choice.pin };
+
+  if (choice.pin === undefined || choice.pin === choice.server) return { version: choice.server };
+
+  return { version: choice.server, warning: `the office's OpenCode server runs ${choice.server}, but office.yaml pins ${choice.pin}; using ${choice.server}` };
 }
 
 async function download(url: string, target: string): Promise<void> {
@@ -93,15 +142,14 @@ async function sha256(file: string): Promise<string> {
   return hasher.digest("hex");
 }
 
-/** The extracted app for `version`, downloading, checking and extracting it the first time. */
+/** The folder of the extracted app for `version`, downloading, checking and extracting it the first time. */
 async function app(version: string): Promise<string> {
   const machine = arch() === "x64" ? "x86_64" : arch() === "arm64" ? "arm64" : fail(`no Linux desktop build for ${arch()}`);
   const asset = `opencode-desktop-linux-${machine}.AppImage`;
   const cache = join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "office/opencode-desktop");
   const folder = join(cache, `${version}-${machine}`);
-  const executable = join(folder, "squashfs-root/ai.opencode");
 
-  if (existsSync(executable)) return executable;
+  if (existsSync(join(folder, executable))) return folder;
 
   // Downloaded and extracted in a folder of its own, renamed into place only once complete.
   mkdirSync(cache, { recursive: true });
@@ -139,7 +187,71 @@ async function app(version: string): Promise<string> {
   rmSync(folder, { recursive: true, force: true });
   renameSync(staging, folder);
 
-  return executable;
+  return folder;
+}
+
+const executable = "squashfs-root/ai.opencode";
+const archive = "squashfs-root/resources/app.asar";
+
+/**
+ * Since 2.4, a packaged stable build's `debugBuild()` (`packages/gui-plugins/src/debug/options.ts`) is false and the app
+ * ignores `--remote-debugging-port`. This makes it true in the minified main process: `return!e.packaged||e.channel===\`beta\``
+ * becomes `return!0` padded with spaces, the same length so the asar header's offsets stay valid. The replacement is a
+ * complete expression; `return!0||` and spaces is a SyntaxError.
+ */
+export function patchDebugGate(asar: Buffer): Buffer {
+  const text = asar.toString("latin1");
+  const hits = [...text.matchAll(/return!([\w$]+)\.packaged\|\|\1\.channel===(`beta`|"beta"|'beta')/g)];
+
+  if (hits.length !== 1) throw new Error(`${hits.length === 0 ? "found no" : `found ${hits.length} matches for the`} debugBuild() gate (return!X.packaged||X.channel===\`beta\`) in app.asar; read packages/gui-plugins/src/debug/options.ts in OpenCode's source at this version`);
+
+  const [hit] = hits;
+  const patched = Buffer.from(asar);
+
+  patched.write("return!0".padEnd(hit[0].length), hit.index, "latin1");
+
+  return patched;
+}
+
+/** A copy of `source` at `target`: folders and symbolic links recreated, files hard-linked, except `skip` (relative). */
+function linkTree(source: string, target: string, skip: string, under = ""): void {
+  for (const entry of readdirSync(join(source, under), { withFileTypes: true })) {
+    const path = join(under, entry.name);
+
+    if (path === skip) continue;
+
+    if (entry.isSymbolicLink()) symlinkSync(readlinkSync(join(source, path)), join(target, path));
+    else if (entry.isDirectory()) {
+      mkdirSync(join(target, path), { mode: statSync(join(source, path)).mode });
+      linkTree(source, target, skip, path);
+    } else linkSync(join(source, path), join(target, path));
+  }
+}
+
+/**
+ * The folder of the app in `stock` with its debug gate patched open: `<stock>-debug`, made the first time from hard links
+ * to `stock` and a patched copy of its `app.asar`. The stock folder stays as it was. Throws, writing nothing, when the
+ * gate isn't found exactly once.
+ */
+export function debugApp(stock: string): string {
+  const folder = `${stock}-debug`;
+
+  if (existsSync(join(folder, executable))) return folder;
+
+  const patched = patchDebugGate(readFileSync(join(stock, archive)));
+  const staging = mkdtempSync(join(dirname(stock), `.${basename(folder)}-`));
+
+  try {
+    linkTree(stock, staging, archive);
+    writeFileSync(join(staging, archive), patched, { mode: statSync(join(stock, archive)).mode });
+    rmSync(folder, { recursive: true, force: true });
+    renameSync(staging, folder);
+  } catch (error) {
+    rmSync(staging, { recursive: true, force: true });
+    throw error;
+  }
+
+  return folder;
 }
 
 /** A port nothing listens on now, on the loopback. */
@@ -226,12 +338,26 @@ async function start(flags: { package?: string; version?: string; project?: stri
   if (flags.package === undefined) fail("--package <package folder> is required");
 
   const packageDir = resolve(flags.package);
-  const version = flags.version ?? officeVersion(packageDir) ?? fail("no OpenCode version under tools in an office.yaml above the package; pass --version <x.y.z>");
+  const office = flags.version === undefined ? officeSettings(packageDir) : {};
+  const server = office.url === undefined ? undefined : await serverVersion(office.url, process.env.XDG_STATE_HOME ?? join(homedir(), ".local/state"));
+  const choice = chooseVersion({ flag: flags.version, pin: office.pin, server });
+  const version = choice.version ?? fail("no OpenCode version under tools in an office.yaml above the package, and no server answering at its opencode.url; pass --version <x.y.z>");
+
+  if (!releaseVersion.test(version)) fail(`${version} isn't an OpenCode release version (x.y.z)`);
+
+  if (choice.warning !== undefined) console.error(`desktop: ${choice.warning}`);
 
   // Checked before the first run's download.
   if (!existsSync(join(packageDir, "gui/dist/gui-experimental.cjs"))) fail(`${packageDir}/gui/dist/gui-experimental.cjs doesn't exist; build the panel first`);
 
-  const executable = await app(version);
+  const stock = await app(version);
+  let patched: string;
+
+  try {
+    patched = debugApp(stock);
+  } catch (error) {
+    fail(`${error instanceof Error ? error.message : String(error)}; ${stock} is unchanged`);
+  }
   // Under the temporary folder, so OpenCode finds no AGENTS.md or skills of the user's when it walks up from the project.
   const root = mkdtempSync(join(tmpdir(), "opencode-desktop-"));
   const log = join(root, "app.log");
@@ -248,7 +374,7 @@ async function start(flags: { package?: string; version?: string; project?: stri
   const output = openSync(log, "a");
   // Without a screen size the headless window is 1x1. The sandbox can't start in a container.
   const args = ["--ozone-platform=headless", "--ozone-override-screen-size=1600,1000", `--remote-debugging-port=${cdpPort}`, "--password-store=basic", ...(flags.sandbox && !existsSync("/.dockerenv") ? [] : ["--no-sandbox"])];
-  const child = spawn(executable, args, { cwd: root, env: appEnvironment(root), stdio: ["ignore", output, output], detached: true });
+  const child = spawn(join(patched, executable), args, { cwd: root, env: appEnvironment(root), stdio: ["ignore", output, output], detached: true });
 
   child.unref();
   // The app's session: every process it starts stays in it, and stop signals them by it.
@@ -375,12 +501,14 @@ async function stop(flags: { root?: string; keep: boolean }): Promise<void> {
   console.log(`deleted ${root}`);
 }
 
-const { positionals, values } = parseArgs({
-  allowPositionals: true,
-  options: { package: { type: "string" }, version: { type: "string" }, project: { type: "string" }, root: { type: "string" }, "no-sandbox": { type: "boolean" }, keep: { type: "boolean" } },
-});
+if (import.meta.main) {
+  const { positionals, values } = parseArgs({
+    allowPositionals: true,
+    options: { package: { type: "string" }, version: { type: "string" }, project: { type: "string" }, root: { type: "string" }, "no-sandbox": { type: "boolean" }, keep: { type: "boolean" } },
+  });
 
-if (positionals[0] === "start") await start({ package: values.package, version: values.version, project: values.project, sandbox: values["no-sandbox"] !== true });
-else if (positionals[0] === "reload") reload(values.root);
-else if (positionals[0] === "stop") await stop({ root: values.root, keep: values.keep === true });
-else fail("usage: bun desktop.ts start --package <folder> [--version <x.y.z>] [--project <folder>] [--no-sandbox] | reload --root <folder> | stop --root <folder> [--keep]");
+  if (positionals[0] === "start") await start({ package: values.package, version: values.version, project: values.project, sandbox: values["no-sandbox"] !== true });
+  else if (positionals[0] === "reload") reload(values.root);
+  else if (positionals[0] === "stop") await stop({ root: values.root, keep: values.keep === true });
+  else fail("usage: bun desktop.ts start --package <folder> [--version <x.y.z>] [--project <folder>] [--no-sandbox] | reload --root <folder> | stop --root <folder> [--keep]");
+}

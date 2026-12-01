@@ -1,0 +1,110 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+import { chooseVersion, debugApp, officeSettings, serverVersion } from "../skills/opencode-plugin/scripts/desktop.ts";
+
+const scratch: string[] = [];
+
+afterEach(() => {
+  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function temporary() {
+  const dir = mkdtempSync(join(tmpdir(), "desktop-"));
+
+  scratch.push(dir);
+
+  return dir;
+}
+
+function write(path: string, text: string) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+}
+
+const gate = "return!e.packaged||e.channel===`beta`";
+
+/** An extracted app in a cache folder, its app.asar holding `main` between header and trailer bytes. */
+function extracted(main: string) {
+  const cache = temporary();
+  const stock = join(cache, "2.4.3-x86_64");
+
+  write(join(stock, "squashfs-root/ai.opencode"), "#!/bin/sh\n");
+  write(join(stock, "squashfs-root/resources/app.asar"), `HEADER{"offset":"0"}${main}TRAILER`);
+  write(join(stock, "squashfs-root/resources/app.asar.unpacked/native.node"), "native");
+  symlinkSync("ai.opencode", join(stock, "squashfs-root/AppRun"));
+
+  return { cache, stock };
+}
+
+test("debugApp patches the one gate at the same length in a copy and leaves the stock app as it was", () => {
+  const { cache, stock } = extracted(`x;function d(e){${gate}};y`);
+  const before = readFileSync(join(stock, "squashfs-root/resources/app.asar"), "latin1");
+  const folder = debugApp(stock);
+  const after = readFileSync(join(folder, "squashfs-root/resources/app.asar"), "latin1");
+
+  expect(folder).toBe(`${stock}-debug`);
+  expect(after).toBe(before.replace(gate, "return!0".padEnd(gate.length)));
+  expect(after.length).toBe(before.length);
+  expect(readFileSync(join(stock, "squashfs-root/resources/app.asar"), "latin1")).toBe(before);
+  expect(statSync(join(folder, "squashfs-root/ai.opencode")).ino).toBe(statSync(join(stock, "squashfs-root/ai.opencode")).ino);
+  expect(readFileSync(join(folder, "squashfs-root/resources/app.asar.unpacked/native.node"), "utf8")).toBe("native");
+  expect(readFileSync(join(folder, "squashfs-root/AppRun"), "utf8")).toBe("#!/bin/sh\n");
+  expect(readdirSync(cache).sort()).toEqual(["2.4.3-x86_64", "2.4.3-x86_64-debug"]);
+});
+
+test.each([
+  ["no", "x;function d(e){return!0};y", /found no debugBuild\(\) gate/],
+  ["two", `x;function d(e){${gate}};function f(t){${gate.replaceAll("e.", "t.")}};y`, /found 2 matches/],
+])("debugApp with %s gates fails and writes nothing", (_, main, message) => {
+  const { cache, stock } = extracted(main);
+  const before = readFileSync(join(stock, "squashfs-root/resources/app.asar"));
+
+  expect(() => debugApp(stock)).toThrow(message);
+  expect(readdirSync(cache)).toEqual(["2.4.3-x86_64"]);
+  expect(readFileSync(join(stock, "squashfs-root/resources/app.asar"))).toEqual(before);
+});
+
+test("chooseVersion prefers --version, then the running server's with a warning when it differs, then the pin", () => {
+  expect(chooseVersion({ flag: "2.3.0", pin: "2.4.3", server: "2.4.4" })).toEqual({ version: "2.3.0" });
+  expect(chooseVersion({ pin: "2.4.3", server: "2.4.4" })).toEqual({ version: "2.4.4", warning: "the office's OpenCode server runs 2.4.4, but office.yaml pins 2.4.3; using 2.4.4" });
+  expect(chooseVersion({ pin: "2.4.3", server: "2.4.3" })).toEqual({ version: "2.4.3" });
+  expect(chooseVersion({ pin: "2.4.3" })).toEqual({ version: "2.4.3" });
+});
+
+test("serverVersion asks <url>/api/info with the password OpenCode registered for that server, and is undefined without a release version", async () => {
+  const state = temporary();
+  let version = "2.4.4";
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request) =>
+      new URL(request.url).pathname === "/opencode/api/info" && request.headers.get("authorization") === `Basic ${btoa("opencode:secret")}`
+        ? Response.json({ version, pid: 2 })
+        : new Response("", { status: 401 }),
+  });
+  const url = `http://localhost:${server.port}/opencode`;
+
+  try {
+    expect(await serverVersion(url, state)).toBeUndefined();
+    write(join(state, "opencode/service.json"), JSON.stringify({ url: `http://127.0.0.1:${server.port}`, password: "secret", version }));
+    expect(await serverVersion(url, state)).toBe("2.4.4");
+    version = "../../escape";
+    expect(await serverVersion(url, state)).toBeUndefined();
+  } finally {
+    await server.stop(true);
+  }
+
+  expect(await serverVersion(url, state)).toBeUndefined();
+});
+
+test("officeSettings reads the pin and the server URL from the office.yaml above a folder", () => {
+  const office = temporary();
+
+  write(join(office, "office.yaml"), "opencode:\n  url: http://127.0.0.1:4096\ntools:\n  opencode: { version: 2.4.3, minimum_release_age: 0d }\n");
+  mkdirSync(join(office, "packages/projects"), { recursive: true });
+
+  expect(officeSettings(join(office, "packages/projects"))).toEqual({ pin: "2.4.3", url: "http://127.0.0.1:4096" });
+});
