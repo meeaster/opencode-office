@@ -26,13 +26,13 @@ export const runtime = Effect.fn("check.runtime")(function* (office: Office, rep
 
   if (!running.includes("executor")) {
     yield* report(true, "containers", `not running (start them with office up)`);
-    yield* gitChecks(office, report, run.references, declared, asked.lookup);
+    yield* gitChecks(office, report, declared, asked.lookup);
 
     return undefined;
   }
 
   yield* report(true, "containers", `running: ${running.join(", ")} (OpenCode on the host at ${office.opencode.url})`);
-  yield* gitChecks(office, report, run.references, declared, asked.lookup);
+  yield* gitChecks(office, report, declared, asked.lookup);
   yield* runningImages(office, report);
 
   const port = yield* executorPort;

@@ -11,17 +11,16 @@ import { officeRootAt } from "@office/sdk/applied-settings";
 
 import { decode } from "../../../src/parse.ts";
 import { OfficeConfig, resolveTools } from "../../../src/schema.ts";
-import { type AppliedReference, appliedReferences } from "../../../src/features/references/applied-references.ts";
 import sessionScope from "../session-scope.txt" with { type: "text" };
 
-/** office.yaml or the applied references couldn't be read or parsed. */
+/** office.yaml couldn't be read or parsed. */
 export class OfficeInstructionsError extends Schema.TaggedError<OfficeInstructionsError>()("OfficeInstructionsError", {
   path: Schema.String,
   message: Schema.String,
 }) {}
 
 // What the text uses from office.yaml, read through the schema the CLI uses.
-type OfficeInfo = { name: string; references: AppliedReference[]; referenceNotes: string[]; socketFirewall: boolean; minimumReleaseAge: string };
+type OfficeInfo = { name: string; socketFirewall: boolean; minimumReleaseAge: string };
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -34,12 +33,9 @@ const readOffice = Effect.fn("office.readOffice")(function* (office: string) {
 
   const config = result.success;
   const tools = resolveTools(config);
-  const references = yield* appliedReferences(office, config);
 
   return Result.succeed<OfficeInfo>({
     name: config.name,
-    references: Result.isSuccess(references) ? references.success : [],
-    referenceNotes: Result.isSuccess(references) ? [] : references.failure,
     socketFirewall: tools.socketFirewall,
     minimumReleaseAge: tools.minimumReleaseAge,
   });
@@ -54,24 +50,6 @@ function invalidText(errors: string[]): string {
     "",
     ...errors.map((error) => `- ${error}`),
   ].join("\n");
-}
-
-function entry(path: string, description: string | undefined): string {
-  return description === undefined ? `- \`${path}\`` : `- \`${path}\`: ${description}`;
-}
-
-// What the office shares, listed in full so a session anywhere in it can use it directly.
-function sharedSections(office: OfficeInfo): string[] {
-  return [
-    "## References (desired read-only checkouts; `office sync` updates them, `office check` verifies origins)",
-    "",
-    ...office.referenceNotes,
-    ...(office.references.length === 0 ? ["None listed."] : office.references.map(reference => {
-      const line = entry(`references/${reference.name}/`, reference.description);
-
-      return reference.owner === "office.yaml" ? line : `${line} (package ${reference.owner})`;
-    })),
-  ];
 }
 
 /**
@@ -97,13 +75,11 @@ function officeText(office: OfficeInfo): string {
     "",
     "- Working repositories, when the office has them, are checkouts under `repos/`; read-only references are under `references/`; throwaway work and Git worktrees go in `scratch/`. The office's own repository keeps all three out of its commits.",
     sessionScope.trimEnd(),
-    "- `office.yaml` declares the references, cloned plugins and packages: the office's own in `packages/<name>/`, and built-in and remote ones in `.office/packages/`, which are read-only. With the `repos` package, its settings declare the working repositories; with the `skills` package, its settings choose the standalone skills linked into the root's `.agents/skills/`. After changing it, run `office sync`. A package's desktop app panel gets installed on the app's machine when `office sync` runs.",
+    "- `office.yaml` declares the cloned plugins and packages: the office's own in `packages/<name>/`, and built-in and remote ones in `.office/packages/`, which are read-only. The `references` package's settings declare the references; with the `repos` package, its settings declare the working repositories; with the `skills` package, its settings choose the standalone skills linked into the root's `.agents/skills/`. After changing it, run `office sync`. A package's desktop app panel gets installed on the app's machine when `office sync` runs.",
     "- For onboarding use `office setup`. Owner credentials are human-only: let the human run `office executor credentials` in their terminal, never capture its output in an agent transcript. Keep private age identities and decrypted runtime state outside the office repository.",
     "- Scheduled jobs are the `cron` package's: the office's own go under its entry's `settings.jobs` in `office.yaml`, changes to packages' jobs under `settings.overrides`; `office cron list` shows which jobs apply in this office, and `office up` applies a schedule change.",
     "- `git` in `office.yaml` sets the commit identity of the office's jobs; with `credentials: gh`, HTTPS remotes use the user's GitHub login, which the user manages on the host. Never run `gh auth login`, `logout` or `switch` for them.",
     ...firewallLines(office),
-    "",
-    ...sharedSections(office),
   ].join("\n");
 }
 

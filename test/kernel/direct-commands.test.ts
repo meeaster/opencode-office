@@ -389,21 +389,20 @@ const registered = (part: Partial<Registered>): Registered => ({ registries: new
 const provider = (...handles: Parameters<typeof registryProviders>) => registered({ registries: registryProviders(...handles) });
 const Named = Schema.Struct({ name: Schema.String });
 const setUp = (name: string, part: Registered, contributor: Pick<SetUp, "namespace" | "settings"> = { namespace: name, settings: {} }): SetUp => ({ name, ...contributor, folder: `/set/${name}`, root: `/packages/${name}`, registered: part });
-const own = (references: { name: string; url: string }[]) => ({ dir: "/office", references });
 const add = (id: string, ...values: object[]) => registered({ additions: values.map(value => ({ id, value })) });
 const messages = (load: ReturnType<typeof parseEntries>) => load.problems.map(problem => [problem.packages, problem.message]);
 
 test("each package's secrets field fills the secrets registry as that package, with its generated secrets", () => {
   const declared = new Map<string, Record<string, Secret>>([["notes", { NOTES_KEY: { generate: "hex", bytes: 16 } }], ["doop", { DOOP_AUTH: { generate: "base64", bytes: 32, prefix: "k1:" } }]]);
-  const load = parseEntries(own([]), [setUp("secrets", provider(secrets)), setUp("notes", registered({})), setUp("doop", registered({}), { namespace: "doop", settings: { port: 1 } })], declared);
+  const load = parseEntries([setUp("secrets", provider(secrets)), setUp("notes", registered({})), setUp("doop", registered({}), { namespace: "doop", settings: { port: 1 } })], declared);
 
   expect(load.problems).toEqual([]);
   expect(readEntries(load.entries, secrets)).toEqual([
     { value: { name: "NOTES_KEY", generate: "hex", bytes: 16 }, owner: "notes", namespace: "notes", settings: {}, folder: "/set/notes", root: "/packages/notes" },
     { value: { name: "DOOP_AUTH", generate: "base64", bytes: 32, prefix: "k1:" }, owner: "doop", namespace: "doop", settings: { port: 1 }, folder: "/set/doop", root: "/packages/doop" },
   ]);
-  // Office fills it without the secrets package's registration too, as it does the references.
-  expect(readEntries(parseEntries(own([]), [setUp("notes", registered({}))], declared).entries, secrets)).toHaveLength(1);
+  // Office fills it without the secrets package's registration too.
+  expect(readEntries(parseEntries([setUp("notes", registered({}))], declared).entries, secrets)).toHaveLength(1);
 });
 
 test("a package adds the secrets its owner provides, named with its namespace and no setting's variable; a generated one only through its secrets field", () => {
@@ -411,12 +410,12 @@ test("a package adds the secrets its owner provides, named with its namespace an
   const doop = (...values: object[]) => setUp("design", add(secrets.id, ...values), { namespace: "doop", settings: {} });
   const declared = new Map<string, Record<string, Secret>>([["design", { DOOP_DB_PASSWORD: { generate: "hex", bytes: 32 } }]]);
   const variables = new Map([["design", ["DOOP_PORT"]]]);
-  const load = parseEntries(own([]), [setUp("secrets", provider(secrets)), doop(key)], declared, variables);
+  const load = parseEntries([setUp("secrets", provider(secrets)), doop(key)], declared, variables);
 
   expect(load.problems).toEqual([]);
   expect(readEntries(load.entries, secrets).map(entry => [entry.owner, entry.value])).toEqual([["design", key], ["design", { name: "DOOP_DB_PASSWORD", generate: "hex", bytes: 32 }]]);
 
-  const refused = (value: object) => messages(parseEntries(own([]), [setUp("secrets", provider(secrets)), doop(value)], declared, variables));
+  const refused = (value: object) => messages(parseEntries([setUp("secrets", provider(secrets)), doop(value)], declared, variables));
 
   expect(refused({ name: "DOOP_KEY", generate: "hex", bytes: 16 })).toEqual([[["design"], "secrets: a generated secret comes only from a definition's secrets field"]]);
   expect(refused({ name: "DESIGN_KEY", label: "Key" })).toEqual([[["design"], "secrets DESIGN_KEY: must start with the package's namespace in capitals and _ for -, such as DOOP_"]]);
@@ -428,11 +427,11 @@ test("a package adds the secrets its owner provides, named with its namespace an
 test("the office package's provided secrets and the office's own entries share one owner, office; a name both give is refused, naming both", () => {
   const secretsPackage = (names: string[]) => setUp("secrets", provider(secrets), { namespace: "secrets", settings: { entries: names.map(name => ({ name, label: name })) } });
   const officePackage = setUp("office", add(secrets.id, { name: "OFFICE_TOKEN", label: "Token" }), { namespace: "office", settings: {} });
-  const load = parseEntries(own([]), [secretsPackage(["ROUTER_PASSWORD"]), officePackage]);
+  const load = parseEntries([secretsPackage(["ROUTER_PASSWORD"]), officePackage]);
 
   expect(load.problems).toEqual([]);
   expect(readEntries(load.entries, secrets).map(entry => [entry.owner, entry.value.name])).toEqual([["office", "OFFICE_TOKEN"]]);
-  expect(messages(parseEntries(own([]), [secretsPackage(["OFFICE_TOKEN"]), officePackage]))).toEqual([
+  expect(messages(parseEntries([secretsPackage(["OFFICE_TOKEN"]), officePackage]))).toEqual([
     [["office", "secrets"], "secrets OFFICE_TOKEN is declared both by package office and by the office's own entries (the secrets package's settings), which share one owner, office; rename or remove the entry"],
   ]);
 });
@@ -450,9 +449,7 @@ test("reads share one deeply frozen decoded value, with schema defaults and live
     }),
   });
 
-  const office = own([{ name: "own", url: "o" }]);
-
-  const load = parseEntries(office, [
+  const load = parseEntries([
     setUp("references", provider(references)),
     setUp("catalog", provider(items)),
     setUp("alpha", registered({ additions: [{ id: items.id, value }, { id: references.id, value: { name: "docs", url: "d" } }] }), { namespace: "a", settings: { title: "T" } }),
@@ -463,10 +460,8 @@ test("reads share one deeply frozen decoded value, with schema defaults and live
 
   expect(load.problems).toEqual([]);
   expect(readEntries(load.entries, references)).toEqual([
-    { value: { name: "own", url: "o" }, owner: "office.yaml", namespace: "office.yaml", settings: {}, folder: "/office", root: "/office" },
     { value: { name: "docs", url: "d" }, ...alpha },
   ]);
-  expect(Object.isFrozen(office.references[0])).toBe(false);
   expect(Object.isFrozen(readEntries(load.entries, references)[0].value)).toBe(true);
   const [first, second] = readEntries(load.entries, items);
 
@@ -487,30 +482,28 @@ test("reads share one deeply frozen decoded value, with schema defaults and live
   expect(readEntries(load.entries, other)[0]).toEqual({ value: first.value, ...alpha });
 });
 
-test("package references must have a name and can be read back from the applied reference file", () => {
-  expect(messages(parseEntries(own([]), [setUp("references", provider(references)), setUp("beta", add(references.id, { url: "https://example.com/x.git" }))]))).toEqual([[["beta"], "references: name is required"]]);
+test("package references must have a name", () => {
+  expect(messages(parseEntries([setUp("references", provider(references)), setUp("beta", add(references.id, { url: "https://example.com/x.git" }))]))).toEqual([[["beta"], "references: name is required"]]);
 
-  for (const field of ["ref", "description"]) {
+  for (const [field, message] of [["ref", "must be a branch or tag, not starting with -"], ["description", "must not be empty"]]) {
     const row = { name: "docs", url: "https://example.com/x.git", [field]: "" };
 
-    expect(messages(parseEntries(own([]), [setUp("references", provider(references)), setUp("beta", add(references.id, row))]))).toEqual([[["beta"], `references docs: ${field}: Expected a value with a length of at least 1`]]);
+    expect(messages(parseEntries([setUp("references", provider(references)), setUp("beta", add(references.id, row))]))).toEqual([[["beta"], `references docs: ${field}: ${message}`]]);
   }
 });
 
-test("a registry's key: two owners clash, office.yaml counts as one, a package scope keeps keys per package, and no key accepts equal entries", () => {
+test("a registry's key: two owners clash, a package scope keeps keys per package, and no key accepts equal entries", () => {
   const notes = Registry.define({ id: "catalog.notes", schema: Named, key: entry => entry.name, keyScope: "package" });
   const plain = Registry.define({ id: "catalog.plain", schema: Schema.Struct({ destination: Schema.String, source: Schema.String }) });
   const shared = Registry.define({ id: "catalog.shared", schema: Named, key: entry => entry.name });
 
-  const load = parseEntries(own([{ name: "floci", url: "u" }]), [
-    setUp("references", provider(references)),
+  const load = parseEntries([
     setUp("catalog", provider(notes, plain, shared)),
-    setUp("alpha", registered({ additions: [{ id: references.id, value: { name: "floci", url: "u" } }, { id: notes.id, value: { name: "bun" } }, { id: shared.id, value: { name: "docs" } }, { id: plain.id, value: { destination: "~/a", source: "s" } }] })),
+    setUp("alpha", registered({ additions: [{ id: notes.id, value: { name: "bun" } }, { id: shared.id, value: { name: "docs" } }, { id: plain.id, value: { destination: "~/a", source: "s" } }] })),
     setUp("beta", registered({ additions: [{ id: notes.id, value: { name: "bun" } }, { id: notes.id, value: { name: "bun" } }, { id: shared.id, value: { name: "docs" } }, { id: plain.id, value: { destination: "~/a", source: "s" } }] })),
   ]);
 
   expect(messages(load)).toEqual([
-    [["alpha"], "references floci claimed by both office.yaml and package alpha"],
     [["beta"], "catalog.notes bun added twice by package beta"],
     [["alpha", "beta"], "catalog.shared docs claimed by both package alpha and package beta"],
   ]);
@@ -549,7 +542,7 @@ test("a mutating key fails on the frozen entry, and a result that isn't text is 
     },
   });
 
-  const load = parseEntries(own([]), [
+  const load = parseEntries([
     setUp("catalog", provider(big, trap, editing)),
     setUp("alpha", add(big.id, { name: "a" })),
     setUp("beta", add(trap.id, { name: "b" })),
@@ -567,7 +560,7 @@ test("a mutating key fails on the frozen entry, and a result that isn't text is 
 test("a package registers at most one OpenCode server directory and one panel; two from one package fail naming it, and the values are checked", () => {
   const owned = provider(opencode.plugins, opencode.panels);
 
-  const load = parseEntries(own([]), [
+  const load = parseEntries([
     setUp("opencode", owned),
     setUp("alpha", add(opencode.plugins.id, { directory: "plugin" })),
     setUp("beta", registered({ additions: [{ id: opencode.plugins.id, value: { directory: "plugin" } }, { id: opencode.plugins.id, value: { directory: "other" } }, { id: opencode.panels.id, value: { file: "gui/panel.cjs" } }] })),
@@ -575,6 +568,6 @@ test("a package registers at most one OpenCode server directory and one panel; t
 
   expect(messages(load)).toEqual([[["beta"], "opencode.plugins server directory added twice by package beta"]]);
   expect(contributedAssets(entries => readEntries(load.entries, entries))).toEqual(new Map([["alpha", { server: "plugin" }], ["beta", { server: "other", panel: "gui/panel.cjs" }]]));
-  expect(messages(parseEntries(own([]), [setUp("opencode", owned), setUp("gamma", add(opencode.plugins.id, { directory: "../outside" }))]))).toEqual([[["gamma"], expect.stringContaining("opencode.plugins server directory: directory: Expected a string matching the RegExp")]]);
-  expect(messages(parseEntries(own([]), [setUp("opencode", owned), setUp("gamma", add(opencode.panels.id, { file: "gui/panel.js" }))]))).toEqual([[["gamma"], 'opencode.panels desktop panel: file: Expected a string matching the RegExp \\.cjs$']]);
+  expect(messages(parseEntries([setUp("opencode", owned), setUp("gamma", add(opencode.plugins.id, { directory: "../outside" }))]))).toEqual([[["gamma"], expect.stringContaining("opencode.plugins server directory: directory: Expected a string matching the RegExp")]]);
+  expect(messages(parseEntries([setUp("opencode", owned), setUp("gamma", add(opencode.panels.id, { file: "gui/panel.js" }))]))).toEqual([[["gamma"], 'opencode.panels desktop panel: file: Expected a string matching the RegExp \\.cjs$']]);
 });

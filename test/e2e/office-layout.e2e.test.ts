@@ -21,7 +21,7 @@ test("a fresh office syncs and checks without the repos package and can use refe
   expect(folders).toEqual([".git", ".office", ".opencode", "executor-apps", "knowledge"]);
   expect(readdirSync(join(f.dir, "executor-apps"))).toEqual(["opencode"]);
 
-  writeFileSync(join(f.dir, "office.yaml"), readFileSync(join(f.dir, "office.yaml"), "utf8").replace("references: []", `references: [{name: docs, url: '${upstream}', ref: main, description: The docs}]`));
+  writeFileSync(join(f.dir, "office.yaml"), `${readFileSync(join(f.dir, "office.yaml"), "utf8")}  - {name: references, settings: {entries: [{name: docs, url: '${upstream}', ref: main, description: The docs}]}}\n`);
   f.cli(0, "sync");
   expect(f.cli(0, "references", "list")).toContain("docs\t");
   expect(existsSync(join(f.dir, "references/docs/README.md"))).toBe(true);

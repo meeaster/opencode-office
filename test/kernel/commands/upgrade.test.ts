@@ -36,7 +36,7 @@ tools:
     version: "2.0.0-beta.49"
   sfw: { enabled: false }
 # After tools.
-references: []
+plugins: []
 `;
 
   const result = edited(text, [
@@ -57,19 +57,19 @@ tools:
     version: "2.0.0-beta.52"
   sfw: { version: 1.17.0, enabled: false }
 # After tools.
-references: []
+plugins: []
 `);
   expect(versionsOf(result)).toEqual({ opencode: "2.3.5", executor: "2.0.0-beta.52", mise: "2026.11.10", sfw: "1.17.0" });
 
-  const block = "name: t\ntools:\n  mise: 2026.11.9\n  opencode:\n    minimum_release_age: 1d\nreferences: []\n";
+  const block = "name: t\ntools:\n  mise: 2026.11.9\n  opencode:\n    minimum_release_age: 1d\nplugins: []\n";
 
-  expect(edited(block, [{ tool: "mise", to: "2026.11.10" }, { tool: "opencode", to: "2.3.5" }])).toBe("name: t\ntools:\n  mise: 2026.11.10\n  opencode:\n    version: 2.3.5\n    minimum_release_age: 1d\nreferences: []\n");
+  expect(edited(block, [{ tool: "mise", to: "2026.11.10" }, { tool: "opencode", to: "2.3.5" }])).toBe("name: t\ntools:\n  mise: 2026.11.10\n  opencode:\n    version: 2.3.5\n    minimum_release_age: 1d\nplugins: []\n");
 });
 
 test("a runtime tools doesn't list is added after its last entry, in the short form", () => {
-  const text = "name: t\ntools:\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n# Next.\nreferences: []\n";
+  const text = "name: t\ntools:\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n# Next.\nplugins: []\n";
 
-  expect(edited(text, [{ tool: "opencode", to: "2.3.5" }])).toBe("name: t\ntools:\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n  opencode: 2.3.5\n# Next.\nreferences: []\n");
+  expect(edited(text, [{ tool: "opencode", to: "2.3.5" }])).toBe("name: t\ntools:\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n  opencode: 2.3.5\n# Next.\nplugins: []\n");
   expect(edited("name: t\ntools:\n    opencode: 2.3.2", [{ tool: "sfw", to: "1.17.0" }])).toBe("name: t\ntools:\n    opencode: 2.3.2\n    sfw: 1.17.0\n");
 });
 

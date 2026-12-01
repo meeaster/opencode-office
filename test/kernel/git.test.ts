@@ -9,7 +9,6 @@ import { Result } from "effect";
 import { excludeAppliedSettings, excludedPath, updateExcluded, excludeEnd, excludeStart, excludePlumbing } from "../../src/exclude-plumbing.ts";
 import { summarize, sync as syncChanges } from "../../src/commands/sync.ts";
 import { syncLines as sync } from "../support/sync.fixture.ts";
-import { cloneShallow } from "../../src/git.ts";
 import { git } from "../support/git.ts";
 import { type Office } from "../../src/office.ts";
 import { readReceipts, sha256 } from "../../packages/seeds/store.ts";
@@ -31,49 +30,18 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("sync refreshes a reference that is its own clone, and refuses a plain folder at a clone path instead of running git in the office", async () => {
+test("sync reports each clone as a part while it runs, keeps a failure for one that fails, and returns the same lines in office.yaml's order", async () => {
   const office = join(dir, "office");
   const upstream = join(dir, "upstream");
-
-  const commit = (message: string) => {
-    writeFileSync(join(upstream, "notes.md"), `${message}\n`);
-    git(["add", "-A"], upstream);
-    git(["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", message], upstream);
-  };
+  const plugins = (names: string[], extra = "") => writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nplugins:\n${names.map((name) => `  - { name: ${name}, repo: ${upstream} }\n`).join("")}${extra}`);
 
   mkdirSync(upstream);
   git(["init", "--quiet", upstream]);
-  commit("one");
-  mkdirSync(office);
-  writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences:\n  - { name: up, url: ${upstream} }\n  - { name: plain, url: ${upstream} }\n`);
-  git(["init", "--quiet", office]);
-  mkdirSync(join(office, "references/plain"), { recursive: true });
-  writeFileSync(join(office, "references/plain/keep.md"), "not a clone\n");
-
-  const first = await sync(await readOffice(office), { scope: "references" });
-
-  expect(first).toContain("cloned reference references/up");
-  expect(first).toContain(`FAILED reference references/plain: ${join(office, "references/plain")} holds a folder that isn't a repository of its own (no .git), not a clone; move it away so office sync can clone there`);
-
-  commit("two");
-
-  expect(await sync(await readOffice(office), { scope: "references" })).toContain("updated reference references/up");
-});
-
-test("sync reports each clone as a part while it runs, keeps git's error for one that fails, and returns the same lines in office.yaml's order", async () => {
-  const office = join(dir, "office");
-  const upstream = join(dir, "upstream");
-
-  mkdirSync(upstream);
-  git(["init", "--quiet", upstream]);
-  writeFileSync(join(upstream, "notes.md"), "one\n");
+  writeFileSync(join(upstream, "index.js"), "export default {}\n");
   git(["add", "-A"], upstream);
   git(["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "one"], upstream);
   mkdirSync(office);
-  writeFileSync(
-    join(office, "office.yaml"),
-    `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences:\n${["a", "b", "c", "d", "e"].map((name) => `  - { name: ${name}, url: ${upstream} }\n`).join("")}  - { name: missing, url: ${join(dir, "nowhere")} }\n`,
-  );
+  plugins(["a", "b", "c", "d", "e"], `  - { name: missing, repo: ${join(dir, "nowhere")} }\n`);
   git(["init", "--quiet", office]);
 
   const lines: string[] = [];
@@ -83,41 +51,42 @@ test("sync reports each clone as a part while it runs, keeps git's error for one
   });
   const reporter = new PlainReporter("office sync", false, capture, capture);
   const stage = await run(reporter.stage("Repositories and packages", { key: "repos" }));
-  const results = await run(syncChanges(await readOffice(office), { scope: "references", stage }));
-  const changes = results.map(changeText);
+  const results = await run(syncChanges(await readOffice(office), { stage }));
+  const changes = results.map(changeText).filter(line => / plugin \.office\//.test(line));
 
-  expect(changes.slice(0, 5)).toEqual(["a", "b", "c", "d", "e"].map((name) => `cloned reference references/${name}`));
-  expect(changes[5]).toStartWith("FAILED reference references/missing: Command failed: git fetch --quiet --depth 1 origin HEAD\n");
-  expect(summarize(results)).toBe("5 cloned, 1 failed");
+  expect(changes.slice(0, 5)).toEqual(["a", "b", "c", "d", "e"].map((name) => `cloned plugin .office/plugins/${name}`));
+  expect(changes[5]).toStartWith("FAILED plugin .office/plugins/missing: ");
 
-  expect(lines[0]).toBe("repos: cloning and updating 6 sources, up to 8 at a time (4 new clones)");
+  expect(lines).toContain("repos: cloning and updating 6 sources, up to 8 at a time (4 new clones)");
 
   for (const name of ["a", "b", "c", "d", "e"]) {
-    expect(lines).toContain(`repos: cloning references/${name}`);
-    expect(lines).toContain(`repos: references/${name}: cloned`);
+    expect(lines).toContain(`repos: cloning .office/plugins/${name}`);
+    expect(lines).toContain(`repos: .office/plugins/${name}: cloned`);
   }
 
   // Four at once: the fifth starts only after one of the first four has finished.
   const firstCloned = lines.findIndex((line) => / cloned$/.test(line));
 
   expect(firstCloned).toBeGreaterThan(-1);
-  expect(lines.indexOf("repos: cloning references/e")).toBeGreaterThan(firstCloned);
-  expect(lines.find((line) => line.startsWith("repos: references/missing: FAILED: Command failed: git fetch"))).toBeDefined();
-  // The failing clone's own last lines follow, git's error among them.
-  expect(lines.some((line) => line.startsWith("repos: | references/missing: ") && line.includes("nowhere"))).toBe(true);
-  // A rerun updates nothing: every part says current, and there is no change to return.
+  expect(lines.indexOf("repos: cloning .office/plugins/e")).toBeGreaterThan(firstCloned);
+  expect(lines.find((line) => line.startsWith("repos: .office/plugins/missing: FAILED: "))).toBeDefined();
+  // A rerun updates nothing: every part says current, and no clone has a change to return.
   lines.length = 0;
   const existing = [..."abcdefghi"];
 
-  for (const name of existing.slice(5)) cpSync(join(office, "references/a"), join(office, "references", name), { recursive: true });
-  writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences:\n${existing.map((name) => `  - { name: ${name}, url: ${upstream} }\n`).join("")}`);
+  plugins(existing.slice(0, 5));
+  await sync(await readOffice(office));
 
-  expect(await sync(await readOffice(office), { scope: "references", stage: await run(reporter.stage("Repositories and packages", { key: "repos" })) })).toEqual([]);
-  expect(lines.slice(1, 9)).toEqual(existing.slice(0, 8).map(name => `repos: updating references/${name}`));
+  for (const name of existing.slice(5)) cpSync(join(office, ".office/plugins/a"), join(office, ".office/plugins", name), { recursive: true });
+  plugins(existing);
+  lines.length = 0;
+
+  expect((await sync(await readOffice(office), { stage: await run(reporter.stage("Repositories and packages", { key: "repos" })) })).filter(line => / plugin \.office\//.test(line))).toEqual([]);
+  expect(lines.filter(line => line.startsWith("repos: updating ")).slice(0, 8)).toEqual(existing.slice(0, 8).map(name => `repos: updating .office/plugins/${name}`));
   const firstCurrent = lines.findIndex(line => line.endsWith(": current"));
 
   expect(firstCurrent).toBeGreaterThan(-1);
-  expect(lines.indexOf("repos: updating references/i")).toBeGreaterThan(firstCurrent);
+  expect(lines.indexOf("repos: updating .office/plugins/i")).toBeGreaterThan(firstCurrent);
   expect(lines.filter(line => line.endsWith(": current"))).toHaveLength(9);
   expect(summarize([])).toBe("already in sync");
 });
@@ -146,39 +115,6 @@ test("a full sync reports its change lines as notes and FAILED lines as errors w
   expect(seen.every((entry) => (entry.kind === "error") === entry.text.startsWith("FAILED"))).toBe(true);
 });
 
-test("a failed new reference leaves nothing behind; an existing unborn clone is repaired in place", async () => {
-  const office = join(dir, "office");
-  const upstream = join(dir, "upstream");
-
-  mkdirSync(upstream);
-  git(["init", "--quiet", upstream]);
-  writeFileSync(join(upstream, "notes.md"), "one\n");
-  git(["add", "-A"], upstream);
-  git(["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "one"], upstream);
-  mkdirSync(office);
-  writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences:\n  - { name: up, url: ${upstream}, ref: missing-branch }\n`);
-  git(["init", "--quiet", office]);
-
-  const realError = expect.stringMatching(/^FAILED reference references\/up: Command failed: git fetch --quiet --depth 1 origin missing-branch\n.*missing-branch/);
-
-  expect(await sync(await readOffice(office), { scope: "references" })).toEqual([realError]);
-  expect(existsSync(join(office, "references/up"))).toBe(false);
-  // The same again: still the real error, not git rev-parse on an empty repository.
-  expect(await sync(await readOffice(office), { scope: "references" })).toEqual([realError]);
-
-  // What a failed clone left before: an empty folder holding only an initialised .git with the remote.
-  mkdirSync(join(office, "references/up"), { recursive: true });
-  git(["init", "--quiet", join(office, "references/up")]);
-  git(["remote", "add", "origin", upstream], join(office, "references/up"));
-  expect((await sync(await readOffice(office), { scope: "references" }))[0]).toContain("couldn't find remote ref missing-branch");
-  expect(git(["config", "--get", "remote.origin.url"], join(office, "references/up"))).toBe(upstream);
-
-  writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences:\n  - { name: up, url: ${upstream} }\n`);
-  expect(await sync(await readOffice(office), { scope: "references" })).toEqual(["updated reference references/up"]);
-  expect((await failureOf(cloneShallow(upstream, "missing-branch", join(dir, "blocking")))).message).toContain("missing-branch");
-  expect(existsSync(join(dir, "blocking"))).toBe(false);
-});
-
 test("packages-only sync applies changed settings and plugin links without visiting unrelated Git remotes", async () => {
   const pkg = join(dir, "packages/demo");
   const upstream = join(dir, "unavailable");
@@ -188,7 +124,7 @@ test("packages-only sync applies changed settings and plugin links without visit
   // From source, a local package resolves its @office imports through the published set.
   writeFileSync(join(dir, "office.yaml"), "name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   await sync(await readOffice(dir), { scope: "packages" });
-  writeFileSync(join(dir, "office.yaml"), `name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{ name: demo, settings: { title: After } }]\nreferences: [{ name: docs, url: ${upstream} }]\nplugins: [{ name: other, repo: ${upstream} }]\n`);
+  writeFileSync(join(dir, "office.yaml"), `name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{ name: demo, settings: { title: After } }, { name: references, settings: { entries: [{ name: docs, url: ${upstream} }] } }]\nplugins: [{ name: other, repo: ${upstream} }]\n`);
 
   const changes = await sync(await readOffice(dir), { scope: "packages" });
 
@@ -267,7 +203,7 @@ test("sync of an office that is a Git worktree excludes its plumbing in the excl
   writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nplugins: [{ name: demo, repo: ${upstream} }]\n`);
 
   const changes = await sync(await readOffice(office));
-  const block = `# mine\n${excludeStart}\n/.office/*\n/.office/runtime/\n!/.office/seeds/\n/packages/node_modules/\n/.opencode/plugins/demo\n/.opencode/plugins/office\n${excludeEnd}\n`;
+  const block = `# mine\n${excludeStart}\n/.office/*\n/.office/runtime/\n!/.office/seeds/\n/packages/node_modules/\n/.opencode/plugins/demo\n/.opencode/plugins/office\n/.opencode/plugins/references\n${excludeEnd}\n`;
 
   expect(changes.filter(line => line.startsWith("FAILED"))).toEqual([]);
   expect(changes).toContain("excluded /.opencode/plugins/demo from commits (info/exclude)");

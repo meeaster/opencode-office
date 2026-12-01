@@ -55,14 +55,6 @@ tools:
   mise: __MISE_VERSION__
   sfw: __SFW_VERSION__
 
-# Owner-declared read-only clones under references/. `office references list` also shows
-# contributions from selected packages. Run `office sync` after changing either source.
-references: []
-#  - name: opencode
-#    url: https://github.com/anomalyco/opencode.git
-#    ref: dev
-#    description: OpenCode's source and docs
-
 # OpenCode plugins developed in another repository, cloned into .opencode/plugins/<name>/.
 plugins: []
 
@@ -103,6 +95,16 @@ packages:
 #  - name: artifact-share
 #    settings:
 #      url: https://<owner>.github.io/<repository>
+# Read-only references: checkouts under references/ that sessions are told about, the office's
+# own here and those selected packages add (`office references list` shows both). office sync
+# clones a missing one and updates the others to their ref, and a daily job does so too.
+#  - name: references
+#    settings:
+#      entries:
+#        - name: opencode
+#          url: https://github.com/anomalyco/opencode.git
+#          ref: dev
+#          description: OpenCode's source and docs
 # Working repositories: checkouts under repos/ that sessions are told about. One with a url is
 # cloned by office sync and afterwards only fetched; one without is listed, the checkout yours.
 #  - name: repos

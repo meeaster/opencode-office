@@ -53,7 +53,7 @@ test("a setup that throws stops package sync and changes nothing it applies; fix
     plugin: () => readlinkSync(join(dir, ".opencode/plugins/first")),
     marker: () => read(join(dir, "notes/first.md")),
     lock: () => read(join(dir, "office.lock")),
-    applied: () => read(join(dir, ".office/resolved/references.json")),
+    applied: () => read(join(dir, ".office/data/references/resolved.json")),
     deselected: () => readlinkSync(join(dir, ".opencode/plugins/third")),
   };
 
@@ -128,7 +128,8 @@ test("a Git package that can't be fetched doesn't stop the others, but no packag
   expect(readlinkSync(join(dir, ".opencode/plugins/local"))).toBe("../../packages/local/plugin");
   expect(lstatSync(join(dir, ".opencode/plugins/leaving"), { throwIfNoEntry: false })).toBeUndefined();
   expect(installed()).not.toBe(before);
-  expect(read(join(dir, ".office/resolved/references.json"))).toContain("local-guide");
+  // No package's sync runs, so the references package's record stays the last sync's.
+  expect(read(join(dir, ".office/data/references/resolved.json"))).not.toContain("local-guide");
   expect(["remote", "local"].map(name => read(join(dir, `.office/mise/${name}.toml`)))).toEqual(fragments);
   expect(output).toContain("not running any package's sync function: what package remote registers is unknown");
   expect(read(join(dir, "notes/local.md"))).toBe("v1\n");

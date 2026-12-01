@@ -4,7 +4,7 @@ import { type AppliedState, appliedState } from "../../applied-settings.ts";
 import { contributedAssets } from "../../features/opencode/assets.ts";
 import { type PluginPlan, withPluginPlan } from "../../features/opencode/delivery.ts";
 import type { Gathered } from "../../gather.ts";
-import type { Office, Repository } from "../../office.ts";
+import type { Office } from "../../office.ts";
 
 /** A step whose any failure, a defect included, is a check's result. */
 export const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
@@ -23,10 +23,9 @@ export const checkLine = (ok: boolean | "warn", name: string, detail: string) =>
 /**
  * What one `office check` gathered, shared by every check: the packages with their plugin plan
  * (what they register now when the gathering is complete, else what the last sync applied),
- * `claims` only when the gathering is complete (what every package claims is known), and the
- * references to compare checkouts with: the gathering's, or with a package broken office.yaml's own.
+ * and `claims` only when the gathering is complete (what every package claims is known).
  */
-export type Context = { gathered: Gathered; loaded: PluginPlan; claims?: Gathered; references: readonly Repository[]; applied: AppliedState };
+export type Context = { gathered: Gathered; loaded: PluginPlan; claims?: Gathered; applied: AppliedState };
 
 export const context = Effect.fn("check.context")(function* (office: Office, gathered: Gathered) {
   const assets = gathered.complete ? contributedAssets(gathered.entries) : undefined;
@@ -34,7 +33,6 @@ export const context = Effect.fn("check.context")(function* (office: Office, gat
   return {
     gathered, loaded: yield* withPluginPlan(office, gathered.inventory, assets),
     claims: gathered.complete ? gathered : undefined,
-    references: gathered.complete ? gathered.references : office.references,
     // Read once, for every report about what sessions get; check never writes it.
     applied: yield* appliedState(office),
   } satisfies Context;

@@ -42,7 +42,7 @@ function office(name: string) {
 
   const manual = upstream(`${name}-manual`);
 
-  const yaml = (mirrors: string, extra = "") => writeFileSync(join(f.dir, "office.yaml"), `name: ${name}\nopencode: {mode: host, url: 'http://127.0.0.1:1'}\ntools: {sfw: {enabled: false}}\nreferences:\n  - {name: manual, url: '${manual}', ref: main, description: A reference}\npackages:\n  - name: mirrors\n    settings:\n      mirrors:\n${mirrors}  - name: tracer\n${extra}`);
+  const yaml = (mirrors: string, extra = "") => writeFileSync(join(f.dir, "office.yaml"), `name: ${name}\nopencode: {mode: host, url: 'http://127.0.0.1:1'}\ntools: {sfw: {enabled: false}}\npackages:\n  - {name: references, settings: {entries: [{name: manual, url: '${manual}', ref: main, description: A reference}]}}\n  - name: mirrors\n    settings:\n      mirrors:\n${mirrors}  - name: tracer\n${extra}`);
 
   const trace = () => existsSync(f.probe) ? readFileSync(f.probe, "utf8").trim().split("\n") : [];
 
@@ -52,7 +52,7 @@ function office(name: string) {
   return { ...f, yaml, trace, lsRemotes };
 }
 
-test("only a full sync runs packages' full-sync work; a failed item is named and fails the sync while other items and references complete", () => {
+test("only a full sync runs packages' full-sync work; a failed item is named and fails the sync while other items, references among them, complete", () => {
   const o = office("full-work");
   const healthy = upstream("healthy");
 
@@ -70,7 +70,8 @@ test("only a full sync runs packages' full-sync work; a failed item is named and
   const full = o.cli(1, "sync");
 
   expect(full).toContain("mirrors: gone: FAILED: fatal: '");
-  expect(full).toMatch(/FAILED: 1 cloned, \d+ other changes, 1 failed/);
+  expect(full).toMatch(/FAILED: \d+ other changes, 1 failed/);
+  expect(full).toContain("references: references/manual/: cloned at main");
   expect(full).toMatch(/mirrors: healthy[^\n]*reachable/);
   expect(full).toMatch(/tracer: trace[^\n]*traced/);
   expect(existsSync(join(o.dir, "references/manual/README.md"))).toBe(true);
@@ -120,7 +121,7 @@ test("a fatal admission or sync function runs no full-sync work, from this set o
   expect(o.trace()).toEqual(["sync", "full", "sync"]);
 });
 
-test("a failed plugin delivery runs no full-sync work while references still complete", () => {
+test("a failed plugin delivery runs no full-sync work, the references package's included", () => {
   const o = office("failed-apply");
   const healthy = upstream("failed-apply-healthy");
 
@@ -136,7 +137,7 @@ test("a failed plugin delivery runs no full-sync work while references still com
   expect(output).toContain("no later plugin delivery ran");
   expect(o.trace()).toEqual(["sync"]);
   expect(o.lsRemotes()).toBe(0);
-  expect(existsSync(join(o.dir, "references/manual/README.md"))).toBe(true);
+  expect(existsSync(join(o.dir, "references/manual"))).toBe(false);
   expect(readFileSync(join(o.dir, ".opencode/plugins/plugged/index.js"), "utf8")).toBe("// the owner's own\n");
 });
 

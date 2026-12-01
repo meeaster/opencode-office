@@ -69,7 +69,7 @@ function inputs(root: string, declared: Record<string, UserUnitOptions[]>, packa
     name: "systemd", namespace: "systemd", settings: {}, folder: root, root,
     registered: { additions: [], registries: registryProviders(systemd.userUnits) },
   });
-  const gathered = parseEntries({ dir: root, references: [] }, setUp);
+  const gathered = parseEntries(setUp);
 
   if (gathered.problems.length) throw new Error(problemLines(gathered.problems).join("; "));
 

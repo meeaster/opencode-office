@@ -1,11 +1,16 @@
 {
   "name": "@office/references",
-  "description": "List the office's resolved reference checkouts and their sources.",
+  "description": "Read-only reference checkouts under references/: the office's own in this package's settings and those other packages add, cloned and updated by full sync and a daily job, and listed in every session.",
   "private": true,
   "exports": {
     ".": "./repositories.ts"
   },
   "office": {
-    "definition": "./office.ts"
+    "definition": "./office.ts",
+    "access": "./access.ts",
+    "dependencies": [
+      "@office/cron",
+      "@office/opencode"
+    ]
   }
 }

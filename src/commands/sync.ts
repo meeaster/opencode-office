@@ -1,5 +1,5 @@
 // `office sync`: makes the office's folders match office.yaml and the tool. It clones and updates
-// references and plugin clones, installs, updates, restores and removes packages,
+// plugin clones, installs, updates, restores and removes packages,
 // runs their `sync` functions (and, in a full sync that applied the set whole, their `fullSync`
 // items, src/loader/lifecycle/full-sync.ts), writes packages' mise setup into .office/mise/
 // (src/features/mise-integration/delivery.ts) and, once the user agreed the office may manage its
@@ -9,17 +9,14 @@
 // (src/features/opencode/ownership.ts) and kept out of commits through the repository's info/exclude,
 // with the paths packages' sync functions exclude. It never rewrites AGENTS.md, other hand-written
 // content or an existing app; what packages write in the office is their own `sync` functions' work.
-import { Console, Effect, FileSystem, Result } from "effect";
+import { Console, Effect, FileSystem } from "effect";
 import { CliError, Command, Flag } from "effect/cli";
 import type { ChildProcessSpawner } from "effect/process";
 import { join, relative } from "node:path";
-import { prepareReferenceRefresh } from "../../packages/references/tasks/refresh.ts";
 import { redactUrl } from "../../sdk/redact-url.ts";
-import { appliedReferences } from "../features/references/applied-references.ts";
 import { publishPackages } from "../loader/publication/publish.ts";
 import { fullSyncStep } from "../loader/lifecycle/full-sync.ts";
-import { checkoutLease } from "../checkout-lease.ts";
-import { clonePluginStreamed, existingPluginDestination, isClone, PluginCheckoutProblem, pluginCheckoutVerified, referenceGit, refreshCloneStreamed, verifiedHead } from "../git.ts";
+import { clonePluginStreamed, existingPluginDestination, isClone, PluginCheckoutProblem, pluginCheckoutVerified, refreshCloneStreamed, verifiedHead } from "../git.ts";
 import { type Clone, clones } from "../layout.ts";
 import { cloneTarget, placeLink, requirePluginDestination, stagingFolder } from "../features/opencode/delivery.ts";
 import { cloneFolder, entry as entryAt, pluginFolder } from "../features/opencode/ownership.ts";
@@ -202,22 +199,11 @@ const syncPlugin = Effect.fnUntraced(function* (office: Office, clone: Clone, pr
 });
 
 /**
- * Clones and updates the office's references and plugin clones, each reported
- * as a part of `stage` as it runs. Returns one line per change, in office.yaml's
- * order, with a FAILED line for each that failed.
+ * Clones and updates the office's plugin clones, each reported as a part of `stage` as it runs.
+ * Returns one line per change, in office.yaml's order, with a FAILED line for each that failed.
  */
-const syncClones = Effect.fnUntraced(function* (office: Office, scope: "references" | "others" | "all", stage: Stage, verbose: boolean) {
-  const references = scope === "others" ? undefined : yield* appliedReferences(office.dir, office);
-
-  if (references && Result.isFailure(references)) {
-    const errors = references.failure.map(error => failure(`FAILED ${error}`));
-
-    for (const error of errors) yield* stage.error(changeText(error));
-
-    return { changes: errors, parts: 0 };
-  }
-
-  const work = clones(office, references?.success ?? []).filter((clone) => scope !== "references" || clone.kind === "reference");
+const syncClones = Effect.fnUntraced(function* (office: Office, stage: Stage, verbose: boolean) {
+  const work = clones(office);
   const lines: Change[][] = work.map(() => []);
 
   // A clone's result shows as its part; other changes it makes show as notes.
@@ -249,15 +235,12 @@ const syncClones = Effect.fnUntraced(function* (office: Office, scope: "referenc
     };
 
     yield* Effect.gen(function* () {
-      let claim: LinkClaim = { linked: false, notes: [] };
+      yield* requirePluginDestination(office);
 
-      if (clone.kind === "plugin") {
-        yield* requirePluginDestination(office);
+      if ((yield* lstatIfAny(clone.dir))?.type === "SymbolicLink") return yield* new OfficeError({ message: "existing symlink kept; move it aside yourself before cloning here" });
+      const claim = yield* claimPluginLink(office, clone);
 
-        if ((yield* lstatIfAny(clone.dir))?.type === "SymbolicLink") return yield* new OfficeError({ message: "existing symlink kept; move it aside yourself before cloning here" });
-        claim = yield* claimPluginLink(office, clone);
-        yield* noted(index, claim.notes);
-      }
+      yield* noted(index, claim.notes);
 
       const present = yield* isClone(clone.dir);
 
@@ -266,17 +249,8 @@ const syncClones = Effect.fnUntraced(function* (office: Office, scope: "referenc
         const options = { line: (text: string) => part.output(redactUrl(text)), verbose };
 
         yield* Effect.gen(function* () {
-          let result;
-          let notes: string[] = [];
+          const { result, notes } = yield* syncPlugin(office, clone, present, claim.linked);
 
-          if (clone.kind === "reference") {
-            // One lease for the whole checkout, fetch included: a second refresh runs no Git on it.
-            result = yield* Effect.scoped(Effect.gen(function* () {
-              const lease = yield* checkoutLease(office.dir, clone.name);
-
-              return yield* prepareReferenceRefresh(present, referenceGit(clone, lease.fd))(options);
-            }));
-          } else ({ result, notes } = yield* syncPlugin(office, clone, present, claim.linked));
           yield* part.done(result);
 
           if (result !== "current") lines[index].push(`${result} ${clone.kind} ${where}`);
@@ -303,9 +277,8 @@ const syncClones = Effect.fnUntraced(function* (office: Office, scope: "referenc
 export function summarize(changes: Change[]): string {
   const count = (pattern: RegExp) => changes.filter((line) => !isFailure(line) && pattern.test(line)).length;
   const failed = changes.filter(isFailure).length;
-  // Clone lines name a kind: reference or plugin.
-  const cloned = count(/^cloned (reference|plugin) /);
-  const updated = count(/^updated (reference|plugin) /);
+  const cloned = count(/^cloned plugin /);
+  const updated = count(/^updated plugin /);
   const other = changes.length - failed - cloned - updated;
 
   const parts = [
@@ -319,7 +292,7 @@ export function summarize(changes: Change[]): string {
 }
 
 type SyncOptions = {
-  scope?: "all" | "references" | "packages";
+  scope?: "all" | "packages";
   /** Where the sync reports as it goes: each clone as a part, then each change line. */
   stage?: Stage;
   /** Ask git for its progress, for a verbose plain run. */
@@ -344,9 +317,8 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
   };
 
   // Before anything is written: a key office.lock holds that office doesn't know stops the sync.
-  if (scope !== "references") yield* requireKnownLockKeys(office.dir);
-
-  if (scope !== "references") yield* requirePackageOwnership(office);
+  yield* requireKnownLockKeys(office.dir);
+  yield* requirePackageOwnership(office);
 
   if (scope === "packages") {
     yield* syncPackages(office, changes);
@@ -354,23 +326,16 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
     return reported;
   }
 
-  if (scope === "references") return (yield* syncClones(office, "references", stage, verbose)).changes;
-
   yield* requirePluginDestination(office);
   yield* stage.detail("installing packages");
 
   // info/exclude is written once, after the clones, and only from a package set that was applied
-  // whole. References are cloned only once this sync recorded the ones it resolved. A package's
-  // sync function that threw stops the sync here.
+  // whole. A package's sync function that threw stops the sync here.
   const applied = yield* syncPackages(office, changes, false);
 
-  if (applied.stopped) {
-    if (applied.stopped === "plugins" && applied.recorded) reported.push(...(yield* syncClones(office, "references", stage, verbose)).changes);
+  if (applied.stopped) return reported;
 
-    return reported;
-  }
-
-  const cloned = yield* syncClones(office, applied.recorded ? "all" : "others", stage, verbose);
+  const cloned = yield* syncClones(office, stage, verbose);
 
   reported.push(...cloned.changes);
 
@@ -395,8 +360,7 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
  * applies them: settings, packages' sync functions, their mise tools (linked machine-wide where the
  * office manages the machine), plugins and desktop panels. `office sync` and `office packages
  * update` both apply packages this way. A rejected candidate applies nothing. Each change goes to
- * `changes`. Succeeds with whether sync recorded the references it resolved, whether a package's
- * sync function stopped the sync, and, when the set was applied whole, the committed folders.
+ * `changes`. Succeeds with whether a package's sync function stopped the sync, and, when the set was applied whole, the committed folders.
  */
 const syncPackages = Effect.fnUntraced(function* (office: Office, changes: { push: (...lines: Change[]) => Effect.Effect<void> }, exclude = true) {
   yield* requirePluginDestination(office);
@@ -406,7 +370,7 @@ const syncPackages = Effect.fnUntraced(function* (office: Office, changes: { pus
 
   const set = result.lines.some(isFailure) || result.applied === undefined ? undefined : { selection: result.applied, fullSync: result.fullSync !== false };
 
-  return { recorded: result.recorded === true, stopped: result.stopped, committed: result.committed, excluded: result.excluded ?? [], set };
+  return { stopped: result.stopped, committed: result.committed, excluded: result.excluded ?? [], set };
 });
 
 /** A sync stage's end: its summary, or a failure when any change failed. */
@@ -427,11 +391,10 @@ const scopeFlag = (name: string, description: string) => Flag.Boolean(name).pipe
 export const syncCommand = Command.make(
   "sync",
   {
-    packages: scopeFlag("packages", "apply packages at their declared pins without refreshing references or separately declared plugin clones, or running packages' full-sync work. Each package's package.json names its definition (office.definition)"),
-    references: scopeFlag("references", "only clone and update references"),
+    packages: scopeFlag("packages", "apply packages at their declared pins without refreshing separately declared plugin clones or running packages' full-sync work, such as cloning and updating references. Each package's package.json names its definition (office.definition)"),
     releaseMachine: scopeFlag("release-machine", "only remove every file the office wrote on this machine, and its consent"),
   },
-  ({ packages, references, releaseMachine: release }) => Effect.gen(function* () {
+  ({ packages, releaseMachine: release }) => Effect.gen(function* () {
     const office = yield* commandOffice;
 
     if (release) {
@@ -450,15 +413,15 @@ export const syncCommand = Command.make(
 
     yield* withReporter("sync", office, reporter => Effect.gen(function* () {
       const stage = yield* (packages ? reporter.stage("Packages", { key: "packages" }) : reporter.stage("Repositories and packages", { key: "repos" }));
-      const changes = yield* sync(office, { scope: packages ? "packages" : references ? "references" : "all", stage, verbose });
+      const changes = yield* sync(office, { scope: packages ? "packages" : "all", stage, verbose });
       yield* finishSync(stage, changes);
       yield* reporter.finish([]);
     }), { verbose });
   }),
 ).pipe(
-  Command.validate(({ packages, references, releaseMachine: release }) =>
-    [packages, references, release].filter(Boolean).length > 1 ? Effect.fail(new CliError.ValidationError({ message: "--packages, --references and --release-machine each choose what sync does: give one at most" })) : Effect.void),
-  Command.withDescription("clone and update references, install, restore and apply packages (their sync functions, such as the skills package's deliveries, and full-sync work, such as the repos package's checkouts), link the office's tools into mise's global conf.d, deliver package plugins and install panels on the desktop app's machine"),
-  Command.withShortDescription("clone and update references, install, restore and apply packages, and deliver their plugins and panels"),
+  Command.validate(({ packages, releaseMachine: release }) =>
+    packages && release ? Effect.fail(new CliError.ValidationError({ message: "--packages and --release-machine each choose what sync does: give one at most" })) : Effect.void),
+  Command.withDescription("install, restore and apply packages (their sync functions, such as the skills package's deliveries, and full-sync work, such as the references and repos packages' checkouts), clone and update plugin clones, link the office's tools into mise's global conf.d, deliver package plugins and install panels on the desktop app's machine"),
+  Command.withShortDescription("install, restore and apply packages, run their full-sync work, and deliver their plugins and panels"),
   Command.withGlobalFlags([OfficeFlag, VerboseFlag]),
 );

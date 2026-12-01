@@ -1,15 +1,6 @@
-import { Schema } from "effect";
 import { Registry } from "@office/sdk";
+import { Repository } from "./settings.ts";
 
-const Text = Schema.String.check(Schema.isMinLength(1));
-
-const Repository = Schema.Struct({
-  name: Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]*$/)),
-  url: Text,
-  ref: Schema.optionalKey(Text),
-  description: Schema.optionalKey(Text),
-});
-
-export type Repository = typeof Repository.Type;
+export type { Repository } from "./settings.ts";
 
 export const references = Registry.define({ id: "references", schema: Repository, key: r => r.name });

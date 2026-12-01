@@ -125,11 +125,11 @@ test("the editor link stays out of Git without a node_modules rule, and check re
 
   expect(git(["status", "--porcelain", "--untracked-files=all"], dir)).not.toContain("node_modules");
   expect(git(["check-ignore", "-v", "packages/node_modules/@office"], dir)).toMatch(/info\/exclude:\d+:\/packages\/node_modules\/\tpackages\/node_modules\/@office/);
-  // Check exits 1 for unrelated host prerequisites in this fixture; its package lines must pass.
+  // Check exits 1 for the consumer's reference, which a package-only sync doesn't clone; the consumer's and provider's lines pass.
   const check = cli(1, "check");
   expect(check).toMatch(/^ok\s+package consumer\b/m);
   expect(check).toMatch(/^ok\s+package provider\b/m);
-  expect(check).not.toMatch(/^FAIL\s+package/m);
+  expect(check.match(/^FAIL.*$/gm)).toEqual(["FAIL package references: reference checked: references/checked/ is missing; office sync clones it"]);
   expect(check).not.toContain("node_modules");
 
   // The template's tsconfig.json follows the same imports through the editor link, and leaves working repositories out.

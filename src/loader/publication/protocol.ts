@@ -18,8 +18,7 @@ export interface Admission extends Schema.Schema.Type<typeof Admission> {}
 
 /**
  * Three outcomes: rejected before publishing (`published` false), published
- * and applied, or published with a failed application (FAILED lines). `recorded` is whether the
- * applied references file was written after install; without it no reference checkout is touched.
+ * and applied, or published with a failed application (FAILED lines).
  * `stopped` is a package's sync function throwing: a full sync runs none of its later steps.
  * `committed`, the folders packages declare committed, and `excluded`, the paths their sync
  * functions exclude, are set only when the set was applied with every package loaded and no sync
@@ -29,7 +28,6 @@ export interface Admission extends Schema.Schema.Type<typeof Admission> {}
  */
 export const Outcome = Schema.Struct({
   published: Schema.Boolean,
-  recorded: Schema.optionalKey(Schema.Boolean),
   applied: Schema.optionalKey(Schema.String),
   fullSync: Schema.optionalKey(Schema.Boolean),
   stopped: Schema.optionalKey(Schema.Literals(["hook", "plugins"])),

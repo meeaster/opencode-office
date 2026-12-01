@@ -16,7 +16,7 @@ const handle = 'const cron = { jobs: Registry.define({id:"cron.jobs",schema:Sche
 const declaring = (jobs: object[], extra = "") => definitionText(`{setup: c => Effect.gen(function* () {for (const job of ${JSON.stringify(jobs)}) yield* cron.jobs.add(c, job); ${extra}})}`, handle);
 
 /** office.yaml's cron entry, keeping the office's two default jobs off unless asked. */
-const cronEntry = (settings = "") => `  - name: cron\n    settings: {overrides: {package.office.update-references: {enabled: false}, package.office.upgrade-tools: {enabled: false}}${settings}}\n`;
+const cronEntry = (settings = "") => `  - name: cron\n    settings: {overrides: {package.references.update: {enabled: false}, package.office.upgrade-tools: {enabled: false}}${settings}}\n`;
 
 /** Like `declaring`, printing to standard output as the module loads and while its setup runs, awaited parts included. */
 const noisy = (jobs: object[]) => definitionText(
@@ -38,7 +38,7 @@ test("jobs from packages and the office's settings: listed without a sync and ru
     return { stdout: result.stdout.toString(), stderr: result.stderr.toString() };
   };
 
-  select(`  - name: report\n  - name: cron\n    settings:\n      jobs: {heartbeat: {schedule: '@hourly', script: scripts/heartbeat.sh}}\n      overrides: {package.office.upgrade-tools: {enabled: false}, package.office.update-references: {schedule: '0 5 * * *'}}\n`);
+  select(`  - name: report\n  - name: cron\n    settings:\n      jobs: {heartbeat: {schedule: '@hourly', script: scripts/heartbeat.sh}}\n      overrides: {package.office.upgrade-tools: {enabled: false}, package.references.update: {schedule: '0 5 * * *'}}\n`);
   writePackage(join(report, "office.ts"), declaring([]));
   write(join(dir, "scripts/heartbeat.sh"), 'pwd > heartbeat-ran; printf "%s" "$OFFICE_CRON_COMMAND" > launcher');
   cli(0, "sync");
@@ -48,9 +48,9 @@ test("jobs from packages and the office's settings: listed without a sync and ru
 
   writePackage(join(report, "office.ts"), declaring(jobs));
   write(join(report, "scripts/digest.sh"), "echo digest; exit 23");
-  expect(cli(0, "cron", "list")).toBe("office.heartbeat\npackage.office.update-references\npackage.report.digest\n");
+  expect(cli(0, "cron", "list")).toBe("office.heartbeat\npackage.references.update\npackage.report.digest\n");
   writePackage(join(report, "office.ts"), noisy(jobs));
-  expect(streams("cron", "list")).toEqual({ stdout: "office.heartbeat\npackage.office.update-references\npackage.report.digest\n", stderr: noise });
+  expect(streams("cron", "list")).toEqual({ stdout: "office.heartbeat\npackage.references.update\npackage.report.digest\n", stderr: noise });
   writePackage(join(report, "office.ts"), declaring(jobs));
 
   // A named run runs from the office folder with the launcher, and exits with the script's status.
@@ -128,7 +128,7 @@ test("a broken package stops a named run, of a package's job and of the office's
   const f = fixture("cron-broken");
   const { dir, cli, probe, select } = f;
   const a = join(root, "cron-broken-repo");
-  const job = "package.office.update-references";
+  const job = "package.references.update";
   const module = join(dir, "packages/docs/office.ts");
   const checkout = join(dir, "references/docs");
 

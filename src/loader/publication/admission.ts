@@ -3,7 +3,6 @@ import { Effect, FileSystem, Result, Schema } from "effect";
 import { parse } from "yaml";
 import { claimAssetProblems, destinationProblems } from "../../features/mise-integration/projection.ts";
 import { validateAssets } from "../../features/opencode/assets.ts";
-import { writeAppliedReferences } from "../../features/references/applied-references.ts";
 import { planUnmet } from "../../features/tools/host.ts";
 import { publishedView, type GatheredPackage, type GatherProblem, gatherPackages, problemLines } from "../../gather.ts";
 import { failure, isFailure, type Change } from "../../lib/change.ts";
@@ -66,7 +65,6 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
   const locked = packages.success;
   const folder = transaction.folder;
   let published = false;
-  let recorded = false;
   let appliedSelection: string | undefined;
   let fullSync: boolean | undefined;
   let stopped: SyncStopped["step"] | undefined;
@@ -127,21 +125,12 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
       return yield* new OfficeError({ message: "no package set was published, and office.lock's shared tools are as they were" });
     }
 
-    // Held through install, reference recording and application, apply: false included.
+    // Held through install and application, apply: false included.
     yield* applicationLease(office.dir);
 
     yield* installPackages(transaction, yaml, locked, tools.edit);
     lines.push(...tools.lines);
     published = true;
-
-    yield* writeAppliedReferences(office.dir, gathered.references).pipe(Effect.match({
-      onSuccess: () => {
-        recorded = true;
-      },
-      onFailure: error => {
-        lines.push(failure(`FAILED the references were not recorded (${messageOf(error)}), so no reference checkout is cloned or updated; run office sync again`));
-      },
-    }));
 
     if (input.apply) {
       // Lines a step returned before one failed are still reported.
@@ -172,5 +161,5 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
     else lines.push(failure(`FAILED ${text}; ${published ? "the new package set is installed; retry application with office sync --packages" : "run office sync again"}`));
   })));
 
-  yield* fs.writeFileString(join(temporary, "output"), JSON.stringify({ published, recorded, applied: appliedSelection, fullSync, stopped, committed, excluded, lines, rejected: rejectedOwners } satisfies Outcome));
+  yield* fs.writeFileString(join(temporary, "output"), JSON.stringify({ published, applied: appliedSelection, fullSync, stopped, committed, excluded, lines, rejected: rejectedOwners } satisfies Outcome));
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

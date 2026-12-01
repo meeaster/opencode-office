@@ -8,7 +8,7 @@ export function registryProviders(...handles: Handle[]) {
 }
 
 export function registryProblem(handle: Handle, value: unknown) {
-  const { problems } = parseEntries({ dir: "/office", references: [] }, [{
+  const { problems } = parseEntries([{
     name: "demo", namespace: "demo", settings: {}, folder: "/office/packages/demo", root: "/office/packages/demo",
     registered: { additions: [{ id: handle.id, value }], registries: registryProviders(handle) },
   }]);

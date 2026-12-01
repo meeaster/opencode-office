@@ -14,7 +14,6 @@ import { sourceLine } from "../features/machine/host-env.ts";
 import { globalConfD } from "../features/mise-integration/machine-files.ts";
 import { planServer, queueStaleRestart, restartStaleServer, type ServerPlan, serverUnit, staleServer } from "../features/opencode/host-server.ts";
 import { hostIdentity, hostTool, onboardHostTools, requireOfficeTool, secretsTools } from "../features/tools/host-tools.ts";
-import { appliedReferences } from "../features/references/applied-references.ts";
 import { gatherPackages, problemText } from "../gather.ts";
 import { claim, consentCommand, grantConsent, ownedElsewhere } from "../features/machine/record.ts";
 import { writeServerUnit } from "../features/opencode/server-units.ts";
@@ -163,8 +162,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
 
   // Read once, from office.yaml's settings now: the access packages declare is known before any clone.
   const declared = yield* packageAccess(secured);
-  const references = yield* applied(secured);
-  const github = yield* planGithub(secured, references, declared);
+  const github = yield* planGithub(secured, declared);
 
   const identified = yield* commitIdentity(secured, ask);
   yield* stage.detail("checking the GitHub login");
@@ -190,8 +188,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
   // A login alone proves nothing: read every source as sync will, before cloning starts.
   yield* stage.detail("reading every source with this machine's git credentials");
 
-  const current = yield* applied(configured);
-  const unreachable = yield* unreachableSources(configured, current, declared);
+  const unreachable = yield* unreachableSources(configured, declared);
 
   if (unreachable.length > 0) {
     return yield* new OfficeError({ message: `these sources don't read on this host, so nothing was cloned:\n${unreachable.map((line) => `  - ${line}`).join("\n")}\nFix them or office.yaml, then rerun office setup` });
@@ -225,15 +222,6 @@ const packageAccess = Effect.fnUntraced(function* (office: Office) {
   if (problems.length) return yield* new OfficeError({ message: `these packages' access declarations failed, so nothing was cloned:\n${problems.map((line) => `  - ${line}`).join("\n")}\nFix them or office.yaml, then rerun office setup` });
 
   return sources;
-});
-
-/** The references the last sync applied, or office.yaml's own before the first: what setup plans GitHub access and reads for. */
-const applied = Effect.fnUntraced(function* (office: Office) {
-  const references = yield* appliedReferences(office.dir, office);
-
-  if (Result.isFailure(references)) return yield* new OfficeError({ message: references.failure.join("\n") });
-
-  return references.success;
 });
 
 /**

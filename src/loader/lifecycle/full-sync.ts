@@ -1,7 +1,7 @@
 // Packages' full-sync work (a definition's `fullSync`): only a full `office sync` runs it, after
 // that same sync admitted and applied the package set whole. The reader reports each item as a JSON
 // line on its result pipe; sync shows each as a part of its stage and turns a failed one into a
-// FAILED line, which makes it exit 1 while every other item, and reference work, still completes.
+// FAILED line, which makes it exit 1 while every other item, and plugin clones, still complete.
 import { writeSync } from "node:fs";
 import { Effect, FileSystem, Result, Schema, Stream } from "effect";
 

@@ -19,7 +19,6 @@ export default Package.define({
 
     // age's package also exposes age-keygen, which the CLI runs too.
     for (const [name, minimum] of Object.entries(floors)) yield* tools.require(ctx, { name, minimum, bin: name === "age" ? ["age", "age-keygen"] : name });
-    yield* cron.jobs.add(ctx, { name: "update-references", schedule: "0 6 * * *", script: "scripts/update-references.sh" });
     yield* cron.jobs.add(ctx, { name: "upgrade-tools", schedule: "30 6 * * *", script: "scripts/upgrade-tools.sh" });
     yield* cron.jobs.add(ctx, { name: "upgrade-opencode", schedule: "30 7 * * *", script: "scripts/upgrade-opencode.sh", when: "managed-host" });
   }),

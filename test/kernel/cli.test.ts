@@ -43,7 +43,7 @@ test("help lists every command office declares but the job's own, and a command'
   const sync = cli("sync", "--help");
 
   expect(sync).toMatchObject({ status: 0, stderr: "" });
-  expect(sync.stdout).toStartWith("usage: office sync [--packages] [--references] [--release-machine] [--office <dir>] [--verbose]\n");
+  expect(sync.stdout).toStartWith("usage: office sync [--packages] [--release-machine] [--office <dir>] [--verbose]\n");
   expect(sync.stdout).toMatch(/^ {2}--release-machine +only remove every file the office wrote on this machine, and its consent$/m);
   expect(cli("--version").stdout).toMatch(/^office \S+ \(commit [0-9a-f]{12}/);
 });
@@ -64,7 +64,7 @@ test("a bad command line gets the parser's words and where help is, on standard 
     [["check", "--nope"], "office: Unrecognized flag: --nope in command office check\nsee office check --help", 1],
     [["init"], "office: Missing required argument: dir\nsee office init --help", 1],
     [["update", "--office", "x"], "office: Unrecognized flag: --office in command office update\nsee office update --help", 1],
-    [["sync", "--packages", "--references"], "office: --packages, --references and --release-machine each choose what sync does: give one at most\nsee office sync --help", 1],
+    [["sync", "--packages", "--release-machine"], "office: --packages and --release-machine each choose what sync does: give one at most\nsee office sync --help", 1],
     [["update", "--minimum-release-age", "1d", "--version", "0.1.0"], "office: --version installs that exact release, whatever its age, so it takes no --minimum-release-age\nsee office update --help", 1],
   ] as const) {
     expect(cli(...args)).toEqual({ status, stdout: "", stderr: `${message}\n` });

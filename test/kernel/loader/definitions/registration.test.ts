@@ -136,7 +136,7 @@ test("registration checks registry ids and schemas; values wait for gathering", 
     { id: "catalog", value: { name: "first" } },
     { id: "provider.offers", value: { title: "x" } },
   ]);
-  const gathered = parseEntries({ dir, references: [] }, setUp);
+  const gathered = parseEntries(setUp);
 
   expect(problemLines(gathered.problems)).toEqual(["package array: provider.offers: Expected object"]);
   expect(gathered.rows.get("catalog")?.[0]?.value).toEqual({ name: "first", count: 1 });

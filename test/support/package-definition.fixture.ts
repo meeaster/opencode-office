@@ -222,7 +222,7 @@ export function definitionFixture({ second = true } = {}) {
     manage(dir);
     write(join(home, ".local/bin/browse"), "#!/bin/sh\n", 0o755);
     const initial = read(config).replace(/^ {2}- name: executor\n/m, "").replace(/^ {2}sfw: (\S+)$/m, "  sfw: { version: $1, enabled: false }");
-    const quietJobs = "  - name: cron\n    settings: {overrides: {package.office.update-references: {enabled: false}, package.office.upgrade-tools: {enabled: false}}}\n";
+    const quietJobs = "  - name: cron\n    settings: {overrides: {package.references.update: {enabled: false}, package.office.upgrade-tools: {enabled: false}}}\n";
 
     writeFileSync(config, initial + quietJobs);
     const cli = (status: number, ...args: string[]) => run(exe, status, "--office", dir, ...args);
@@ -233,14 +233,14 @@ export function definitionFixture({ second = true } = {}) {
   }
 
   /**
-   * The references sync last recorded in .office/resolved/references.json, one per line as
-   * `office references list` prints them. That command gathers packages live, so tests of what
-   * sync applied read the file.
+   * The references the references package's sync last recorded in .office/data/references/resolved.json,
+   * one per line as `office references list` prints them. That command gathers packages live, so
+   * tests of what sync applied read the file.
    */
   function published(dir: string) {
     type Row = { name: string; url: string; ref?: string; owner: string };
 
-    const applied: { references: Row[] } = JSON.parse(read(join(dir, ".office/resolved/references.json")));
+    const applied: { references: Row[] } = JSON.parse(read(join(dir, ".office/data/references/resolved.json")));
 
     return applied.references.map(row => `${row.name}\t${row.url}${row.ref ? ` @ ${row.ref}` : ""}\t${row.owner === "office.yaml" ? row.owner : `package ${row.owner}`}\n`).join("");
   }
@@ -267,7 +267,7 @@ export function definitionFixture({ second = true } = {}) {
   while [ ! -f "$FETCH_GATE/go" ]; do /bin/sleep 0.02; done
   `, 0o755);
 
-    const process = Bun.spawn([exe, "--office", f.dir, "sync", "--references"], {
+    const process = Bun.spawn([exe, "--office", f.dir, "references", "update"], {
       cwd: f.dir, env: { ...f.env, FETCH_GATE: gate }, stdout: "pipe", stderr: "pipe",
     });
 

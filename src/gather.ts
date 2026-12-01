@@ -8,12 +8,10 @@
 import { Effect, Result } from "effect";
 
 import type { Entries, RegistryRef, SettingValue } from "../sdk/index.ts";
-import { references } from "../packages/references/repositories.ts";
 import { secrets } from "../packages/secrets/handles.ts";
 import { type AssetPaths, contributedAssets } from "./features/opencode/assets.ts";
 import { machineCollection, project, type ProjectedPackage, recipeSystem } from "./features/mise-integration/projection.ts";
 import { toolProblems } from "./features/tools/admission.ts";
-import type { AppliedReference } from "./features/references/applied-references.ts";
 import { packageDeliveryDir } from "./bound-paths.ts";
 import { declaredCommands, nameProblems, type NameProblem, type RegisteredCommand } from "./command-table.ts";
 import type { Office } from "./office.ts";
@@ -58,8 +56,6 @@ export type Gathered = {
   problems: GatherProblem[];
   /** The problems the check before loading found; with any, nothing loaded. */
   blocked?: PackageProblem[];
-  /** The references, office.yaml's first, then each package's in the order they were set up. */
-  references: AppliedReference[];
   /** No problem and nothing unread: only then do registries say what every package registered. */
   complete: boolean;
   /** The folders under .office/ the definitions declare committed, sorted, whether or not setup ran. */
@@ -117,7 +113,7 @@ export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (offi
     problems.push({ packages: [name], message: message(error) });
   });
 
-  const parsed = parseEntries(office, setUp, new Map(inventory.installed.map(item => [item.entry.name, item.manifest.secrets])), new Map(inventory.installed.map(item => [item.entry.name, Object.keys(settingProperties(item.manifest.settings)).map(setting => settingVariable(item.manifest.namespace, setting))])));
+  const parsed = parseEntries(setUp, new Map(inventory.installed.map(item => [item.entry.name, item.manifest.secrets])), new Map(inventory.installed.map(item => [item.entry.name, Object.keys(settingProperties(item.manifest.settings)).map(setting => settingVariable(item.manifest.namespace, setting))])));
   const packages: GatheredPackage[] = [];
 
   problems.push(...parsed.problems);
@@ -155,7 +151,6 @@ export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (offi
     blocked: inventory.blocked,
     names: nameProblems(commands),
     committed: committed.folders,
-    references: readEntries(added, references).map(({ value, owner }) => ({ ...value, owner })),
     entries: <T>(registry: RegistryRef<T>) => {
       if (!complete) throw new Error(`cannot read ${registry.id}: the packages' registrations are incomplete: ${incomplete()}`);
 
@@ -254,13 +249,12 @@ function validateEntry({ provider, entry }: Candidate): Result.Result<void, stri
 
 /**
  * Validates each package's additions with their provider, once every setup has run, then checks each
- * registry's key. The office's own references come first, owned by office.yaml, whose namespace is
- * `office.yaml` and whose settings are empty. Each package's `secrets` field, from `declared`, adds
+ * registry's key. Each package's `secrets` field, from `declared`, adds
  * to the secrets registry as that package. A package's own addition to it is a provided secret,
  * named with its namespace and none of its settings' variables, from `variables`. A problem
  * names the package it belongs to; `rows` holds the entries of each package whose additions all passed.
  */
-export function parseEntries(office: Pick<Office, "dir" | "references">, setUp: SetUp[], declared: ReadonlyMap<string, PackageManifest["secrets"]> = new Map(), variables: ReadonlyMap<string, readonly string[]> = new Map()) {
+export function parseEntries(setUp: SetUp[], declared: ReadonlyMap<string, PackageManifest["secrets"]> = new Map(), variables: ReadonlyMap<string, readonly string[]> = new Map()) {
   const providers = new Map<string, RegistryHandle>();
   const problems: GatherProblem[] = [];
   const rows = new Map<string, Entry[]>();
@@ -268,14 +262,7 @@ export function parseEntries(office: Pick<Office, "dir" | "references">, setUp: 
 
   for (const { registered } of setUp) for (const [id, handle] of registered.registries) providers.set(id, handle);
 
-  const entries: Entry[] = office.references.map(reference => {
-    const value = structuredClone(reference);
-
-    // office.yaml's references are decoded data.
-    Result.getOrThrow(frozen(value));
-
-    return { id: references.id, value, owner: "office.yaml", namespace: "office.yaml", settings: {}, folder: office.dir, root: office.dir };
-  });
+  const entries: Entry[] = [];
 
   for (const { name, namespace, settings, folder, root, registered } of setUp) {
     const own = registered.additions.map(({ id, value }): Result.Result<Candidate, string> => {
@@ -350,10 +337,10 @@ function officeOwnerProblems(entries: Entry[], setUp: SetUp[]): GatherProblem[] 
 function keyProblems(entries: Entry[], providers: Map<string, RegistryHandle>): GatherProblem[] {
   const problems: GatherProblem[] = [];
   const claimed = new Map<string, string>();
-  const claimant = (owner: string) => owner === "office.yaml" ? owner : `package ${owner}`;
+  const claimant = (owner: string) => `package ${owner}`;
 
   for (const { id, value, owner } of entries) {
-    const provider: (RegistryRef<unknown> & { readonly keyScope?: "office" | "package" }) | undefined = providers.get(id) ?? (id === references.id ? references : id === secrets.id ? secrets : undefined);
+    const provider: (RegistryRef<unknown> & { readonly keyScope?: "office" | "package" }) | undefined = providers.get(id) ?? (id === secrets.id ? secrets : undefined);
 
     if (!provider?.key) continue;
     let key: unknown;
@@ -372,7 +359,7 @@ function keyProblems(entries: Entry[], providers: Map<string, RegistryHandle>): 
 
     const at = JSON.stringify([id, provider.keyScope === "package" ? owner : null, key]);
     const first = claimed.get(at);
-    const packages = [...new Set([first, owner])].filter((name): name is string => name !== undefined && name !== "office.yaml");
+    const packages = [...new Set([first, owner])].filter((name): name is string => name !== undefined);
 
     if (first === undefined) claimed.set(at, owner);
     else if (first === owner) problems.push({ packages, named: true, message: `${id} ${key} added twice by ${claimant(owner)}` });

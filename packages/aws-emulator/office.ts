@@ -3,6 +3,7 @@ import { opencode } from "@office/opencode";
 import { Package } from "@office/sdk";
 import { references } from "@office/references";
 import { tools } from "@office/tools";
+import { flociSource } from "./source.ts";
 
 const settings = Schema.Struct({
   port: Schema.Int.annotate({ description: "The loopback port the AWS endpoint is published on, and Floci listens on inside its container, so http://localhost.floci.io:<port> answers on the host and the compose network alike" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(4566))),
@@ -22,7 +23,7 @@ export default Package.define({
     if (!ctx.settings.source_reference) return;
 
     yield* references.add(ctx, {
-      name: "floci", url: "https://github.com/floci-io/floci.git", ref: "main",
+      name: "floci", url: flociSource, ref: "main",
       description: "Floci's source and docs for the local AWS emulator (docs in docs/).",
     });
   }),

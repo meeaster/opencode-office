@@ -10,9 +10,7 @@ import { destinationProblems } from "../../features/mise-integration/projection.
 import { cloneTarget, pluginClones, pluginProblem } from "../../features/opencode/delivery.ts";
 import { configFile, installedPanelNames, locate, panelDir, panelId, panelState, readPanelRecord, removalNote } from "../../features/opencode/desktop.ts";
 import { cloneFolder, entries as pluginEntries, entry as entryAt, pluginFolder, readCopies } from "../../features/opencode/ownership.ts";
-import { appliedReferences } from "../../features/references/applied-references.ts";
 import type { Gathered } from "../../gather.ts";
-import { appliedReferenceProblem, referenceOriginProblem } from "../../git.ts";
 import { clones, unignoredFolders } from "../../layout.ts";
 import { officeInfo, packageHost } from "../../lifecycle-inputs.ts";
 import { packageLockProblems } from "../../loader/publication/publish.ts";
@@ -28,22 +26,12 @@ const exists = (path: string) => Effect.gen(function* () {
   return yield* (yield* FileSystem.FileSystem).exists(path);
 }).pipe(Effect.orElseSucceed(() => false));
 
-export const drift = Effect.fn("check.drift")(function* (office: Office, { loaded, claims, references, applied: appliedSettings }: Context) {
+export const drift = Effect.fn("check.drift")(function* (office: Office, { loaded, claims, applied: appliedSettings }: Context) {
   const problems: string[] = [];
   problems.push(...yield* unignoredFolders(office.dir));
 
-  // The applied file is the plugin's and refresh's input, not check's: an invalid one is its own problem.
-  const applied = yield* appliedReferences(office.dir, office);
-
-  if (Result.isFailure(applied)) problems.push(...applied.failure.map(error => `${error}; office sync writes it again`));
-
-  for (const clone of clones(office, references)) {
+  for (const clone of clones(office)) {
     if (!(yield* exists(join(clone.dir, ".git")))) problems.push(`${clone.kind} ${relative(office.dir, clone.dir)} is not cloned`);
-    else if (clone.kind === "reference") {
-      const problem = (yield* referenceOriginProblem(clone.dir, clone.url)) ?? (yield* appliedReferenceProblem(clone.dir, clone.url, clone.ref));
-
-      if (problem) problems.push(`reference ${clone.name}: ${problem}`);
-    }
   }
 
   const copies = yield* readCopies(office);
@@ -192,7 +180,7 @@ export const packageChecks = Effect.fn("check.packageChecks")(function* (office:
   }
 
   if (!claims) {
-    yield* report("warn", "package claims", `not checked while a package doesn't load: the fragments in .office/mise/, machine destinations, the checkouts of packages' references and packages' own check functions; fix the packages above, then office check`);
+    yield* report("warn", "package claims", `not checked while a package doesn't load: the fragments in .office/mise/, machine destinations, and packages' own check functions; fix the packages above, then office check`);
 
     return;
   }

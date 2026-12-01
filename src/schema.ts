@@ -102,13 +102,6 @@ export function looseStruct<const Fields extends Schema.Struct.Fields>(fields: F
   return Schema.StructWithRest(Schema.Struct(fields), [Schema.Record(Schema.String, Schema.Unknown)]);
 }
 
-export const Repository = mappingOf({
-  name: Name,
-  url: Text,
-  ref: Schema.optionalKey(Text),
-  description: Schema.optionalKey(Text),
-});
-
 // The office package's plugin is linked under this name, so a cloned plugin there would fight `office sync`.
 const reservedPlugins = ["office"];
 
@@ -351,11 +344,10 @@ export const OfficeConfig = mappingOf(
     // each runtime under tools without an age of its own.
     minimum_release_age: Schema.optionalKey(Age),
     tools: Schema.optionalKey(Tools),
-    references: namedList(Repository),
     plugins: namedList(Plugin),
     packages: PackageEntries,
   },
-  "must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, references, plugins and packages",
+  "must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, plugins and packages",
 ).check(
   Schema.makeFilter(({ secrets, opencode }) => secrets?.server === undefined || opencode.managed || { path: ["secrets", "server"], issue: "requires opencode.managed: true" }),
 );

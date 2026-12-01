@@ -155,7 +155,7 @@ test("a package command runs from the packages as they are now: edits, settings,
   const { dir, cli, select } = fixture("live");
   const ink = join(dir, "packages/ink");
   const repo = join(root, "press-source");
-  const saved = join(dir, ".office/resolved/references.json");
+  const saved = join(dir, ".office/data/references/resolved.json");
   // The handler prints the setting it is given: office.yaml's value in this run.
   const route = (name: string, aliases: string[]) => `${JSON.stringify(name)}:{aliases:${JSON.stringify(aliases)}, summary:"Print edition", run:({settings}) => Effect.sync(() => print(settings.label))}`;
 
@@ -250,7 +250,7 @@ test("a name is the CLI's own or has one owner, on every run: such a command nev
   pkg("alpha", "demo run");
   pkg("beta", "beta run");
   cli(0, "sync", "--packages");
-  const saved = join(dir, ".office/resolved/references.json");
+  const saved = join(dir, ".office/data/references/resolved.json");
 
   // Edited after the last sync to take a built-in's first word: the CLI's own parser refuses it.
   pkg("beta", "gui extra");

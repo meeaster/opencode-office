@@ -1,15 +1,13 @@
-import { Effect, Result } from "effect";
+import { Effect } from "effect";
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, readlinkSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, readlinkSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../support/git.ts";
-import { appliedReferences } from "../../src/features/references/applied-references.ts";
 import { readAppliedSettings } from "../../sdk/applied-settings.ts";
 import { run as runEffect } from "../support/effect.ts";
 import { toolPath } from "../../src/tool.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
-import { readOffice } from "../support/office.ts";
 
 const { root, exe, marker, write, read, commit, fixture, collector, published } = definitionFixture();
 
@@ -20,22 +18,22 @@ test("a built-in's bytes and a Git contributor's resolved commit survive separat
   const delivered = [...["office.ts", ".source.json", "compose.yaml"].map(path => join(dir, ".office/packages/aws-emulator", path)), join(dir, ".office/runtime/settings.json")];
   const before = delivered.map(read);
 
-  // Exercise setup's real planner, on the references sync recorded, with Git restricted to file
-  // transport. The only HTTPS source is contributed, so it must be reported as requiring access, never push access.
+  // Exercise setup's real planner, on the packages' access declarations, with Git restricted to file
+  // transport. The only HTTPS source is aws-emulator's, so it must be reported as requiring access, never push access.
   const planning = Bun.spawnSync([process.execPath, "--no-install", "-e", `
     import {planGithub} from ${JSON.stringify(toolPath("src/github.ts"))};
+    import {declaredAccess} from ${JSON.stringify(toolPath("src/loader/access.ts"))};
     import {run} from ${JSON.stringify(toolPath("test/support/effect.ts"))};
-    import {appliedReferences} from ${JSON.stringify(toolPath("src/features/references/applied-references.ts"))};
     import {readOffice} from ${JSON.stringify(toolPath("test/support/office.ts"))};
     const office = await readOffice(process.cwd());
-    const applied = await run(appliedReferences(office.dir, office));
-    if (applied._tag === "Failure") throw new Error(applied.failure.join("; "));
-    console.log(JSON.stringify(await run(planGithub(office, applied.success))));
+    const declared = await run(declaredAccess(office));
+    if (declared.problems.length) throw new Error(declared.problems.join("; "));
+    console.log(JSON.stringify(await run(planGithub(office, declared.sources))));
   `], { cwd: dir, env });
 
   expect(planning.exitCode, planning.stderr.toString()).toBe(0);
   expect(JSON.parse(planning.stdout.toString())).toEqual({
-    hosts: ["github.com"], private: [{ what: "reference floci", url: "https://github.com/floci-io/floci.git", pushes: false }], pushes: [], needed: true,
+    hosts: ["github.com"], private: [{ what: "aws-emulator floci", url: "https://github.com/floci-io/floci.git", pushes: false }], pushes: [], needed: true,
   });
   expect(newer(1, "sync", "--packages")).toContain("FAILED package aws-emulator: changed built-in collector");
   // A broken replacement leaves the installed native definition and its delivered settings in place.
@@ -69,8 +67,9 @@ test("a built-in's bytes and a Git contributor's resolved commit survive separat
   rmSync(installed, { recursive: true });
   renameSync(repo, repo + "-offline");
   expect(cli(1, "sync", "--packages")).toContain(`${repo}:pkg @ ${first} (revision ${first})`);
-  // The set publishes without the package it couldn't fetch, whose references are then unknown.
-  expect(published(dir)).not.toContain("approved:A");
+  // The set publishes without the package it couldn't fetch, whose references are then unknown: no
+  // package's sync runs, so the references package's record stays the last sync's.
+  expect(published(dir)).toContain("approved:A");
   expect(cli(1, "references", "list")).toContain("package docs: rejected by the last sync; run office sync");
   expect(existsSync(installed)).toBe(false);
 }, 60_000);
@@ -128,7 +127,7 @@ test("an overlapping or interrupted collector cannot republish an explicitly wit
     old.stdin.end();
     expect(await old.exited).toBe(1);
     expect(cli(0, "references", "list")).not.toContain("docs\t");
-    cli(0, "sync", "--references");
+    cli(0, "references", "update");
     expect(read(checkout)).toBe("keep after withdrawal");
   } finally {
     old.kill();
@@ -140,54 +139,55 @@ test("an overlapping or interrupted collector cannot republish an explicitly wit
   const paused = read(module);
   writePackage(module, empty);
   cli(0, "sync", "--packages");
-  const unchanged = read(join(dir, ".office/resolved/references.json"));
+  const unchanged = read(join(dir, ".office/data/references/resolved.json"));
   writePackage(module, paused);
   const superseded = await pause();
 
   try {
     writePackage(module, empty);
     cli(0, "sync", "--packages");
-    expect(read(join(dir, ".office/resolved/references.json"))).toBe(unchanged);
+    expect(read(join(dir, ".office/data/references/resolved.json"))).toBe(unchanged);
     superseded.stdin.end();
     expect(await superseded.exited).toBe(1);
     expect(cli(0, "references", "list")).not.toContain("docs\t");
-    cli(0, "sync", "--references");
+    cli(0, "references", "update");
     expect(read(checkout)).toBe("keep after withdrawal");
   } finally {
     superseded.kill();
   }
 }, 60_000);
 
-test.skipIf(process.getuid?.() === 0)("an inaccessible applied file fails its readers closed; genuine absence reads office.yaml; commands never read it", async () => {
-  const { dir, cli } = fixture("read-errors");
-  const folder = join(dir, ".office/resolved");
+test.skipIf(process.getuid?.() === 0)("an unreadable record fails the update closed, touching no checkout; references list never reads it", async () => {
+  const { dir, cli, select } = fixture("read-errors");
+  const folder = join(dir, ".office/data/references");
   const repo = join(root, "legacy-origin");
   git(["init", "-qb", "main", repo]);
   write(join(repo, "document"), "legacy");
   commit(repo);
-  write(join(dir, "office.yaml"), `name: legacy\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences: [{name: legacy, url: ${repo}}]\n`);
+  select(`  - {name: references, settings: {entries: [{name: legacy, url: ${repo}}]}}\n`);
+  cli(0, "sync", "--packages");
+  const listing = cli(0, "references", "list");
+  expect(listing).toContain(`legacy\t${repo}\toffice.yaml`);
   chmodSync(folder, 0);
 
   try {
-    expect(cli(0, "references", "list")).toContain(`legacy\t${repo}\toffice.yaml`);
-    expect(cli(1, "sync", "--references")).toContain("EACCES");
+    expect(cli(0, "references", "list")).toBe(listing);
+    expect(cli(1, "references", "update")).toContain("PermissionDenied");
     expect(existsSync(join(dir, "references/legacy"))).toBe(false);
-    const applied = Effect.runSync(appliedReferences(dir, await readOffice(dir)));
-    expect(Result.isSuccess(applied) ? "" : applied.failure.join("\n")).toContain("EACCES");
   } finally {
     chmodSync(folder, 0o700);
   }
 
-  // Package commands never read the applied file: replacing it with text that isn't JSON changes nothing.
-  const listing = cli(0, "references", "list");
-  expect(listing).toContain(`legacy\t${repo}\toffice.yaml`);
-  write(join(folder, "references.json"), "{");
+  write(join(folder, "resolved.json"), "{");
   expect(cli(0, "references", "list")).toBe(listing);
-  cli(1, "sync", "--references");
+  expect(cli(1, "references", "update")).toContain(".office/data/references/resolved.json: ");
   expect(existsSync(join(dir, "references/legacy"))).toBe(false);
-  rmSync(realpathSync(join(folder, "references.json")));
-  expect(cli(0, "references", "list")).toBe(listing);
-  cli(0, "sync", "--references");
+  // Before the first sync there is no record, and nothing to update.
+  rmSync(join(folder, "resolved.json"));
+  cli(0, "references", "update");
+  expect(existsSync(join(dir, "references/legacy"))).toBe(false);
+  cli(0, "sync", "--packages");
+  cli(0, "references", "update");
   expect(read(join(dir, "references/legacy/document"))).toBe("legacy");
 }, 60_000);
 

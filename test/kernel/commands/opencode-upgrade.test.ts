@@ -205,7 +205,7 @@ test.skipIf(process.platform !== "linux")("the package schedule can change, but 
   write("office.yaml", yaml + override);
   expect((await cronJobs()).find(job => job.id === opencodeUpgradeJob)?.calendar).toBe("*-*-* 09:15:00 UTC");
   write("office.yaml", yaml.replace(", managed: true", "") + override);
-  expect((await cronJobs()).map(job => job.id).sort()).toEqual(["package.office.update-references", "package.office.upgrade-tools"]);
+  expect((await cronJobs()).map(job => job.id).sort()).toEqual(["package.office.upgrade-tools"]);
   expect(Object.fromEntries((await run(hostEnvironment(await readOffice(root), []))).environment.variables)).not.toHaveProperty("OPENCODE_DISABLE_AUTOUPDATE");
   expect(calls()).toEqual([]);
 });

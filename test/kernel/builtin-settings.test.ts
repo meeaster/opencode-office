@@ -101,8 +101,17 @@ test("claude and codex: no settings; Bun, the vendor's installer for the launche
   }
 });
 
-test("knowledge, references, tools, mise-integration, claude and codex accept no settings", async () => {
-  for (const name of ["knowledge", "references", "tools", "mise-integration", "claude", "codex"]) {
+test("references: the office's own entries, none by default; a wrong one is named", async () => {
+  const entries = [{ name: "opencode", url: "https://github.com/anomalyco/opencode.git", ref: "dev", description: "OpenCode's source" }];
+
+  expect((await read("references", { entries })).settings).toEqual({ entries });
+  expect((await read("references", {})).settings).toEqual({ entries: [] });
+  await expect(read("references", { entries: [{ name: "Docs", url: "u" }] })).rejects.toThrow("packages.references.settings.entries.0.name: must be lowercase letters, digits and dashes, starting with a letter or digit");
+  await expect(read("references", { entries: [{ name: "docs", url: "u", branch: "main" }] })).rejects.toThrow("packages.references.settings.entries.0.branch: the package declares no such setting; remove it from office.yaml");
+});
+
+test("knowledge, tools, mise-integration, claude and codex accept no settings", async () => {
+  for (const name of ["knowledge", "tools", "mise-integration", "claude", "codex"]) {
     expect((await read(name, {})).settings).toEqual({});
     await expect(read(name, { extra: true })).rejects.toThrow(`packages.${name}.settings.extra: the package declares no such setting`);
   }
@@ -111,7 +120,7 @@ test("knowledge, references, tools, mise-integration, claude and codex accept no
 test("cron: the office's own jobs and overrides of packages' jobs; a wrong shape is refused by the schema", async () => {
   const settings = {
     jobs: { heartbeat: { schedule: "@hourly", script: "scripts/heartbeat.sh" } },
-    overrides: { "package.office.upgrade-tools": { enabled: false }, "package.office.update-references": { schedule: "0 5 * * *" } },
+    overrides: { "package.office.upgrade-tools": { enabled: false }, "package.references.update": { schedule: "0 5 * * *" } },
   };
 
   expect((await read("cron", settings)).settings).toEqual(settings);

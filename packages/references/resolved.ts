@@ -1,0 +1,41 @@
+// The references the last sync resolved: the package's own settings first, owned by office.yaml,
+// then what other packages added to its registry, each with the package that added it. The
+// package's `sync` writes the list whole (record.ts); `fullSync`, `office references update` and the
+// plugin read it. Pure, so the plugin's bundle takes only this.
+import { Result, Schema } from "effect";
+import type { Entry } from "@office/sdk";
+import { Repository } from "./settings.ts";
+
+/** Where the list is, relative to the office root. */
+export const resolvedFolder = ".office/data/references/";
+
+export const resolvedPath = `${resolvedFolder}resolved.json`;
+
+/** A reference and who declared it: `office.yaml` for the package's settings, else the package that added it. */
+export const Resolved = Schema.Struct({ ...Repository.fields, owner: Schema.String.check(Schema.isMinLength(1)) });
+
+export type Resolved = typeof Resolved.Type;
+
+const ResolvedFile = Schema.fromJsonString(Schema.Struct({ references: Schema.Array(Resolved) }));
+
+const claimant = (owner: string) => (owner === "office.yaml" ? "office.yaml" : `package ${owner}`);
+
+/** The settings' entries, then the registry's, or the first name given twice, said. */
+export function combine(own: readonly Repository[], added: readonly Entry<Repository>[]): Result.Result<readonly Resolved[], string> {
+  const rows: Resolved[] = [...own.map(entry => ({ ...entry, owner: "office.yaml" })), ...added.map(({ value, owner }) => ({ ...value, owner }))];
+  const seen = new Map<string, string>();
+
+  for (const { name, owner } of rows) {
+    const first = seen.get(name);
+
+    if (first !== undefined) return Result.fail(first === owner ? `reference ${name} is listed twice by ${claimant(owner)}` : `reference ${name} claimed by both ${claimant(first)} and ${claimant(owner)}`);
+    seen.set(name, owner);
+  }
+
+  return Result.succeed(rows);
+}
+
+/** The list in the file's text, or why it doesn't read. */
+export function parseResolved(text: string): Result.Result<readonly Resolved[], string> {
+  return Result.mapBoth(Schema.decodeUnknownResult(ResolvedFile)(text), { onFailure: error => `${resolvedPath}: ${error.message}`, onSuccess: file => file.references });
+}

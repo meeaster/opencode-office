@@ -16,7 +16,7 @@ export type CheckoutLease = { readonly fd: number };
  * Takes the lease `name` in the office at `dir` until the scope closes, or fails with `busy` while
  * another process holds it. The lock file is never reached through a link.
  */
-export const checkoutLease = Effect.fn("checkoutLease")(function* (dir: string, name: string, busy = `reference ${name}: checkout lease unavailable; retry after the active Git checkout finishes`) {
+export const checkoutLease = Effect.fn("checkoutLease")(function* (dir: string, name: string, busy = `the lease ${name} is held by another office process; retry once it finishes`) {
   const fs = yield* FileSystem.FileSystem;
   const folder = join(dir, ".office/resolved/checkout-leases");
 

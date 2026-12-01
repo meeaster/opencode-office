@@ -154,7 +154,7 @@ test("ownership by target: Office's plugin links are recognized and withdrawn by
   symlinkSync("../../packages/common/plugin", join(plugins, "common"));
   select("");
   expect(await f.run(["sync"])).toContain("unlinked .opencode/plugins/common");
-  expect(readdirSync(plugins).sort()).toEqual(["gone", "notes.txt", "office", "owner-link", "owner-plugin"]);
+  expect(readdirSync(plugins).sort()).toEqual(["gone", "notes.txt", "office", "owner-link", "owner-plugin", "references"]);
   expect(readdirSync(skills).sort()).toEqual(["alpha", "owner-skill"]);
   expect(readdirSync(repoSkills)).toEqual(["alpha"]);
   expect(owner()).toEqual(kept);

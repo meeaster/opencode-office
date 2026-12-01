@@ -2,7 +2,7 @@
 
 This built-in `office` package keeps the office's working repositories: the checkouts under `repos/` that people and agents edit, commit in and push from. Each has a name and a description; one with a URL is cloned and fetched by `office sync`, one without is listed only. Its OpenCode plugin gives every session in the office the whole inventory, missing checkouts included, as the `repos` instruction entry. The inventory is read again on each prompt and sent again only when it changes. Claude Code sessions don't get it.
 
-Read-only checkouts to look things up in are references (`references:` in `office.yaml`), not working repositories.
+Read-only checkouts to look things up in are references (the `references` package), not working repositories.
 
 ## Install
 

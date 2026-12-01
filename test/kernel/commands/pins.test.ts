@@ -105,7 +105,7 @@ test("refresh keeps the updated pin through full sync, skips skills without the 
   const old = commit(repo, { "demo/package.json": packageJsonText("demo"), "demo/office.ts": definitionText("{}", "// Before") });
   const next = commit(repo, { "demo/office.ts": definitionText("{}", "// After") });
 
-  write(join(dir, "office/office.yaml"), `name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: ${dir}/state\npackages:\n  - { name: demo, repo: ${repo}, ref: ${old}, track: main, path: demo }\nreferences: [{ name: missing, url: ${dir}/missing }]\n`);
+  write(join(dir, "office/office.yaml"), `name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: ${dir}/state\npackages:\n  - { name: demo, repo: ${repo}, ref: ${old}, track: main, path: demo }\n  - { name: references, settings: { entries: [{ name: missing, url: ${dir}/missing }] } }\n`);
   const result = office("refresh");
 
   expect(result.status).toBe(1);
@@ -237,7 +237,7 @@ async function installers() {
   write(yaml, `name: test\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\npackages:\n  - {name: browser, settings: {browse: false}}\n${names.map(name => `  - {name: ${name}, repo: ${repo}, ref: ${first}, track: main, path: ${name}}`).join("\n")}\n`);
   await synced("packages");
   write(yaml, read(yaml).replace("browse: false", "browse: true"));
-  const receipts = ["office.yaml", ".office/resolved/references.json", ".office/mise/alpha.toml", ".office/packages/alpha/.source.json", ".office/packages/alpha/run.ts", ".office/packages/alpha/office.ts"];
+  const receipts = ["office.yaml", ".office/data/references/resolved.json", ".office/mise/alpha.toml", ".office/packages/alpha/.source.json", ".office/packages/alpha/run.ts", ".office/packages/alpha/office.ts"];
   const stamp = () => receipts.map(path => read(join(root, path)));
   // Hold bravo on the old ref while alpha's candidate is invalid.
   git(["branch", "hold", first], repo);
@@ -275,7 +275,7 @@ test("a candidate without its install's script is rejected; repaired installers 
   const next = commit(repo, { "alpha/office.ts": alpha, "alpha/run.ts": "// repaired", "bravo/run.ts": "// new" });
 
   // A valid tree must also roll back if the pin editor refuses a YAML alias.
-  write(yaml, read(yaml).replace(`ref: ${first}`, "ref: *original").replace("packages:", `references: [{name: fixture, url: &original "${first}"}]\npackages:`));
+  write(yaml, read(yaml).replace(`ref: ${first}`, "ref: *original").replace("packages:\n", `packages:\n  - {name: references, settings: {entries: [{name: fixture, url: &original "${first}"}]}}\n`));
   const aliased = stamp();
   expect((await update()).out).toContain("by hand");
   expect(stamp()).toEqual(aliased);
@@ -378,21 +378,22 @@ test("packages update retries without a provider whose newer commit fails setup 
   expect(office("provider", "show").out).toBe("entries:one\n");
 });
 
-test("an update that doesn't apply still records the references its switch resolved, and publishes no settings", async () => {
+test("an update that doesn't apply publishes no settings, and the references package records the new references only when a sync applies the set", async () => {
   const repo = join(dir, "recorded");
   const yaml = join(dir, "office", "office.yaml");
   const docs = (name: string) => definitionText(`{settings:Schema.Struct({edition:Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("${name}")))}),setup: c => references.add(c, {name:"${name}",url:"https://example.invalid/${name}.git"})}`, 'import { references } from "@office/references";');
   const first = commit(repo, { "docs/package.json": packageJsonText("docs", "office.ts", { dependencies: ["references"] }), "docs/office.ts": docs("old-docs") });
   write(yaml, `name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - {name: docs, repo: ${repo}, ref: ${first}, track: main, path: docs}\n`);
   await synced("packages");
-  const applied = join(dir, "office", ".office/resolved/references.json");
+  const applied = join(dir, "office", ".office/data/references/resolved.json");
   expect(read(applied)).toContain("old-docs");
   commit(repo, { "docs/office.ts": docs("new-docs") });
 
   await run(updatePackages(await readOffice(join(dir, "office")), silentStage, { apply: false }));
-  expect(read(applied)).toContain("new-docs");
-  expect(read(applied)).not.toContain("old-docs");
+  expect(read(applied)).toContain("old-docs");
   expect(await run(readAppliedSettings(join(dir, "office"), "docs"))).toEqual({ edition: "old-docs" });
   await synced("packages");
   expect(await run(readAppliedSettings(join(dir, "office"), "docs"))).toEqual({ edition: "new-docs" });
+  expect(read(applied)).toContain("new-docs");
+  expect(read(applied)).not.toContain("old-docs");
 });

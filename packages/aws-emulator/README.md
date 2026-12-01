@@ -20,10 +20,12 @@ Run `office sync`, then commit the AWS CLI pin in `office.lock`. Sync manages th
 | `storage` | Floci's [storage mode](https://floci.io/floci/configuration/storage/): `memory` (the default: a restart starts empty), `persistent`, `hybrid` or `wal`, which keep state in the `floci-data` volume |
 | `source_reference` | Include Floci's `main` branch under `references/floci/` (default `true`). |
 
-If `references:` in `office.yaml` already declares `floci`, either keep that declaration and set
+If the `references` package's settings already declare `floci`, either keep that declaration and set
 `settings: { source_reference: false }` on `aws-emulator`, or remove the owner declaration to adopt
-the package's URL, ref and description. Then run `office sync`. Duplicate claims reject the new
-reference list, even if their URLs match. Turning off the reference leaves any checkout on disk.
+the package's URL, ref and description. Then run `office sync`. Duplicate claims fail the references
+package's sync, even if their URLs match. Turning off the reference leaves any checkout on disk. The
+package's access declaration (`access.ts`) names the Floci repository while the reference is on, so
+`office setup` reads it before the first clone.
 
 A change reaches sessions (the addresses the skill gives them) when `office sync` writes the resolved settings, without restarting OpenCode; run `office up` to apply it to Floci.
 

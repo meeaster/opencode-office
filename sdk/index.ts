@@ -91,18 +91,18 @@ export type Registry<S extends EntrySchema> = RegistryDefinition<S> & { add: Add
  */
 export type Entry<Value> = {
   value: Value;
-  /** The adding package's name, or `office.yaml` for the office's own entries. */
+  /** The adding package's name. */
   owner: string;
-  /** The adding package's namespace, its name unless its definition sets one; `office.yaml` for the office's own entries. */
+  /** The adding package's namespace, its name unless its definition sets one. */
   namespace: string;
-  /** The adding package's settings in this run, defaults applied; empty for the office's own entries. */
+  /** The adding package's settings in this run, defaults applied. */
   settings: Readonly<Record<string, SettingValue>>;
   /** The folder the adding package was loaded from in this run: read its files here. It may be staged during sync. */
   folder: string;
   /**
    * The adding package's stable delivery folder: `packages/<name>/`
-   * for a package of the office's own, `.office/packages/<name>/` for one sync pulls in; the
-   * office's folder for office.yaml's entries. Build a link that must outlast this run from it.
+   * for a package of the office's own, `.office/packages/<name>/` for one sync pulls in. Build a
+   * link that must outlast this run from it.
    */
   root: string;
 };

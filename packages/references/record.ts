@@ -1,0 +1,28 @@
+// Writes and reads the list of resolved.ts in package code, through the platform's FileSystem.
+import { join } from "node:path";
+import { Effect, FileSystem } from "effect";
+import { PackageError } from "@office/sdk";
+import { parseResolved, type Resolved, resolvedFolder, resolvedPath } from "./resolved.ts";
+
+/** Writes the list whole, by rename. */
+export const writeResolved = Effect.fn("references.writeResolved")(function* (office: string, rows: readonly Resolved[]) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = join(office, resolvedPath);
+  const staging = `${path}.${process.pid}.tmp`;
+
+  yield* fs.makeDirectory(join(office, resolvedFolder), { recursive: true });
+  yield* fs.writeFileString(staging, `${JSON.stringify({ references: rows }, null, 2)}\n`).pipe(
+    Effect.andThen(fs.rename(staging, path)),
+    Effect.ensuring(fs.remove(staging, { force: true }).pipe(Effect.ignore)),
+  );
+});
+
+/** The list the last sync wrote; empty before the first. */
+export const readResolved = Effect.fn("references.readResolved")(function* (office: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = join(office, resolvedPath);
+
+  if (!(yield* fs.exists(path))) return [];
+
+  return yield* Effect.fromResult(parseResolved(yield* fs.readFileString(path))).pipe(Effect.mapError(message => new PackageError({ message: `${message}; office sync writes it again` })));
+});

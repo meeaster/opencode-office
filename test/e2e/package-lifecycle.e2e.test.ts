@@ -72,7 +72,7 @@ test("a sync function that throws stops the sync there: earlier lines print, lat
   git(["init", "-qb", "main", upstream]);
   write(join(upstream, "README.md"), "work\n");
   commit(upstream);
-  write(join(dir, "office.yaml"), read(join(dir, "office.yaml")).replace("  - name: after\n", "  - name: after\n  - name: linked\n").replace("references: []", `references: [{ name: work, url: ${upstream}, ref: main }]`));
+  write(join(dir, "office.yaml"), read(join(dir, "office.yaml")).replace("  - name: after\n", `  - name: after\n  - name: linked\n  - { name: references, settings: { entries: [{ name: work, url: ${upstream}, ref: main }] } }\n`));
 
   for (const args of [["sync", "--packages"], ["sync"]]) {
     rmSync(path);

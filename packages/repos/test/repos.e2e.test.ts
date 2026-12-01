@@ -49,8 +49,8 @@ function office(name: string) {
 
   const yaml = (entries: string | undefined) => writeFileSync(join(f.dir, "office.yaml"), [
     `name: ${name}`, "opencode: {mode: host, url: 'http://127.0.0.1:1'}", "tools: {sfw: {enabled: false}}",
-    "references:", `  - {name: manual, url: '${manual.url}', ref: main, description: A reference}`,
-    ...(entries === undefined ? [] : ["packages:", "  - name: repos", "    settings:", "      entries:", entries]), "",
+    "packages:", `  - {name: references, settings: {entries: [{name: manual, url: '${manual.url}', ref: main, description: A reference}]}}`,
+    ...(entries === undefined ? [] : ["  - name: repos", "    settings:", "      entries:", entries]), "",
   ].join("\n"));
 
   /** The Git commands since the last call, each `<folder> <args>`. */
@@ -238,7 +238,7 @@ test("withdrawing an entry or the package keeps every checkout and stops managin
   const moved = commit(o.manual.work);
 
   git(["push", "-q", "origin", "main"], o.manual.work);
-  o.cli(0, "sync", "--references");
+  o.cli(0, "references", "update");
   expect(git(["rev-parse", "HEAD"], o.path("references/manual"))).toBe(moved);
 
   // Rules that no longer ignore repos/ fail check, which leaves the owner's .gitignore as it is.

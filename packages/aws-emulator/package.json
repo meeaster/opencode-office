@@ -5,6 +5,7 @@
   "exports": {},
   "office": {
     "definition": "./office.ts",
+    "access": "./access.ts",
     "dependencies": [
       "@office/opencode",
       "@office/references",

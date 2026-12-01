@@ -300,7 +300,7 @@ test("a rejected candidate applies nothing: it keeps the machine record, the glo
   expect((await run()).join("\n")).not.toContain("FAILED");
   const link = join(await runEffect(globalConfD()), "office-test-1-browser.toml");
   const plugin = join(office, ".opencode/plugins/editor");
-  const generation = join(office, ".office/resolved/references.json");
+  const generation = join(office, ".office/data/references/resolved.json");
   const before = readFileSync(generation);
   expect(readFileSync(link, "utf8")).toContain("postinstall =");
   expect(existsSync(plugin)).toBe(true);

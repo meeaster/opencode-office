@@ -14,22 +14,21 @@ import { runGit } from "./git.ts";
 import { type InstalledTool } from "./features/tools/mise-bootstrap.ts";
 import { clones } from "./layout.ts";
 import type { DeclaredAccess } from "./loader/access.ts";
-import { type Office, OfficeError, type Repository, updateConfig } from "./office.ts";
+import { type Office, OfficeError, updateConfig } from "./office.ts";
 import { decode, openDecodeOptions } from "./parse.ts";
 import { looseStruct } from "./schema.ts";
 import { type Ask, CommandFailed, inherit, progress, say } from "./report/index.ts";
 
-/** A declared clone source: a reference, plugin, package or a repository a package declares, such as a working repository. */
+/** A declared clone source: a plugin clone, a package, or a repository a package declares, such as a reference or a working repository. */
 export type Source = { what: string; url: string; pushes: boolean };
 
 /**
- * The office's sources, with `references` the ones to clone (the applied ones in setup, the
- * gathered ones in check) and `declared` the repositories packages' access declarations name
+ * The office's sources, with `declared` the repositories packages' access declarations name
  * (src/loader/access.ts), each read before the package's own work fetches it.
  */
-export function sources(office: Office, references: readonly Repository[], declared: readonly DeclaredAccess[] = []): Source[] {
+export function sources(office: Office, declared: readonly DeclaredAccess[] = []): Source[] {
   return [
-    ...clones(office, references).map((clone) => ({ what: `${clone.kind} ${clone.name}`, url: clone.url, pushes: false })),
+    ...clones(office).map((clone) => ({ what: `${clone.kind} ${clone.name}`, url: clone.url, pushes: false })),
     ...declared.map((source) => ({ what: `${source.owner} ${source.name}`, url: source.url, pushes: source.access === "read-write" })),
     ...office.packages.flatMap((entry) => (entry.source === undefined ? [] : [{ what: `package ${entry.name}`, url: entry.source.repo, pushes: false }])),
   ];
@@ -128,8 +127,8 @@ export type GithubPlan = {
 };
 
 /** The sources on a GitHub host: github.com, or one of `known`, the hosts the host's gh has an account for. */
-function githubSources(office: Office, references: readonly Repository[], declared: readonly DeclaredAccess[], known: readonly string[]): Source[] {
-  return sources(office, references, declared).filter((source) => {
+function githubSources(office: Office, declared: readonly DeclaredAccess[], known: readonly string[]): Source[] {
+  return sources(office, declared).filter((source) => {
     const host = httpsHost(source.url);
 
     return host !== undefined && (host === "github.com" || known.includes(host));
@@ -137,8 +136,8 @@ function githubSources(office: Office, references: readonly Repository[], declar
 }
 
 /** The GitHub hosts the office uses, given `known`, the hosts the host's gh has an account for. */
-function hostsOf(office: Office, references: readonly Repository[], declared: readonly DeclaredAccess[], known: readonly string[]): string[] {
-  const hosts = [...new Set(githubSources(office, references, declared, known).map((source) => httpsHost(source.url) ?? ""))];
+function hostsOf(office: Office, declared: readonly DeclaredAccess[], known: readonly string[]): string[] {
+  const hosts = [...new Set(githubSources(office, declared, known).map((source) => httpsHost(source.url) ?? ""))];
 
   if (office.git?.credentials !== "gh" || hosts.length > 0) return hosts;
 
@@ -149,17 +148,17 @@ function hostsOf(office: Office, references: readonly Repository[], declared: re
  * The GitHub hosts the office uses: its sources' hosts. An office that shares the login without
  * such a source uses the hosts gh has accounts for, else github.com.
  */
-export const githubHosts = Effect.fn("github.githubHosts")(function* (office: Office, references: readonly Repository[], declared: readonly DeclaredAccess[]) {
-  return hostsOf(office, references, declared, yield* ghHosts());
+export const githubHosts = Effect.fn("github.githubHosts")(function* (office: Office, declared: readonly DeclaredAccess[]) {
+  return hostsOf(office, declared, yield* ghHosts());
 });
 
-export const planGithub = Effect.fn("github.planGithub")(function* (office: Office, references: readonly Repository[], declared: readonly DeclaredAccess[] = []) {
+export const planGithub = Effect.fn("github.planGithub")(function* (office: Office, declared: readonly DeclaredAccess[] = []) {
   const known = yield* ghHosts();
-  const onGithub = githubSources(office, references, declared, known);
+  const onGithub = githubSources(office, declared, known);
   const reads = yield* reachAll(onGithub.map((source) => source.url), { anonymous: true });
   const unreadable = onGithub.filter((_, index) => !reads[index].ok);
 
-  return { hosts: hostsOf(office, references, declared, known), private: unreadable, pushes: onGithub.filter((source) => source.pushes), needed: office.git?.credentials === "gh" || unreadable.length > 0 } satisfies GithubPlan;
+  return { hosts: hostsOf(office, declared, known), private: unreadable, pushes: onGithub.filter((source) => source.pushes), needed: office.git?.credentials === "gh" || unreadable.length > 0 } satisfies GithubPlan;
 });
 
 const Status = Schema.fromJsonString(Schema.Struct({
@@ -348,9 +347,9 @@ function cause(error: string, loggedIn: boolean | undefined): string {
  * Reads every declared source with this host's git credentials, as sync will; returns one line
  * per source that doesn't read, with the likely cause.
  */
-export const unreachableSources = Effect.fn("github.unreachableSources")(function* (office: Office, references: readonly Repository[], declared: readonly DeclaredAccess[]) {
+export const unreachableSources = Effect.fn("github.unreachableSources")(function* (office: Office, declared: readonly DeclaredAccess[]) {
   const gh = yield* officeTool(office, "gh");
-  const all = sources(office, references, declared);
+  const all = sources(office, declared);
   const reads = yield* reachAll(all.map((source) => source.url));
 
   const lines = yield* Effect.forEach(all, (source, index) => Effect.gen(function* () {

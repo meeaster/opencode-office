@@ -40,7 +40,7 @@ test("check, standalone up, a named cron run and the reader that finishes refres
   rmSync(probe);
 
   // A named run gathers every package, as any package command does.
-  Bun.spawnSync([exe, "--office", dir, "cron", "run", "package.office.update-references"], { cwd: root, env });
+  Bun.spawnSync([exe, "--office", dir, "cron", "run", "package.references.update"], { cwd: root, env });
   expect(lines()).toBe("run\n");
   rmSync(probe);
 
@@ -62,8 +62,7 @@ test("a broken package in check: a failed line naming it, one line for the skipp
 
   define();
   write(join(pkg, "seed/notes/broken.md"), "seed\n");
-  select("  - name: broken\n");
-  write(join(dir, "office.yaml"), read(join(dir, "office.yaml")).replace("references: []", `references: [{name: docs, url: ${repo}}]`));
+  select(`  - name: broken\n  - {name: references, settings: {entries: [{name: docs, url: ${repo}}]}}\n`);
   cli(0, "sync");
   cli(0, "check");
 
@@ -80,22 +79,23 @@ test("a broken package in check: a failed line naming it, one line for the skipp
   const output = cli(1, "check");
   expect(output).toMatch(/^FAIL package broken: .*broken setup/m);
   expect(output.match(/^WARN package claims: not checked while a package doesn't load: .*packages' own check functions/gm)).toHaveLength(1);
-  expect(output).not.toMatch(/broken\.md|\.office\/seeds/);
-  expect(output).toContain("reference references/docs is not cloned");
+  // The references package's check is one of them.
+  expect(output).not.toMatch(/broken\.md|\.office\/seeds|references\/docs/);
 }, 60_000);
 
-test("the applied file is not check's input: an invalid one is its own problem, and the checkout and GitHub host lines stay", () => {
+test("check's GitHub hosts come from access declarations, a reference-adding package's own included; a references record that doesn't read is reported, the other lines stay", () => {
   const { dir, home, cli, select } = fixture("applied-check");
   const repo = upstream("applied-origin");
   // A package's reference on a second GitHub host, which Git fetches from a local repository.
   const contributed = "https://ghe.example.test/org/docs.git";
   const mirror = upstream("contributed-origin");
-  const applied = git(["rev-parse", "HEAD"], mirror);
   write(join(home, ".gitconfig"), `[url "${mirror}"]\n\tinsteadOf = ${contributed}\n`);
-  // gh knows both hosts: only the gathered reference narrows the hosts check looks at to its own.
+  // gh knows both hosts: only the declared reference narrows the hosts check looks at to its own.
   write(join(home, ".config/gh/hosts.yml"), "github.com: {}\nghe.example.test: {}\n");
   writePackage(join(dir, "packages/contrib/office.ts"), definitionText(`{setup: c => references.add(c, {name:"contrib-docs",url:"${contributed}"})}`, 'import { references } from "@office/references";'), { dependencies: ["references"] });
-  select("  - name: contrib\n");
+  write(join(dir, "packages/contrib/access.ts"), `import { Package } from "@office/sdk";\nexport default Package.access(() => [{ name: "contrib-docs", url: "${contributed}", access: "read" }]);\n`);
+  write(join(dir, "packages/contrib/package.json"), JSON.stringify({ name: "@office/contrib", office: { definition: "./office.ts", access: "./access.ts", dependencies: ["@office/references"] } }));
+  select(`  - name: contrib\n  - {name: references, settings: {entries: [{name: docs, url: ${repo}}]}}\n`);
   write(join(home, "bin/gh"), `#!/bin/sh
 case "$1" in
   --version) echo "gh version 2.104.0 (fixture)";;
@@ -103,60 +103,65 @@ case "$1" in
   *) exit 1;;
 esac
 `, 0o755);
-  write(join(dir, "office.yaml"), `${read(join(dir, "office.yaml")).replace("references: []", `references: [{name: docs, url: ${repo}}]`)}git: {credentials: gh}\n`);
+  write(join(dir, "office.yaml"), `${read(join(dir, "office.yaml"))}git: {credentials: gh}\n`);
   cli(0, "sync");
-  // The contributed checkout drifts from what sync applied.
-  const checkout = join(dir, "references/contrib-docs");
-  write(join(checkout, "document"), "drifted");
-  const drifted = commit(checkout);
+  expect(git(["rev-parse", "HEAD"], join(dir, "references/contrib-docs"))).toBe(git(["rev-parse", "HEAD"], mirror));
+  // The contributed checkout moved to another origin.
+  git(["remote", "set-url", "origin", repo], join(dir, "references/contrib-docs"));
   const relevant = (text: string) => text.split("\n").filter(line => /reference|GitHub/.test(line));
   const before = relevant(cli(1, "check"));
-  expect(before).toContainEqual(expect.stringContaining(`expected applied commit ${applied}, found HEAD ${drifted}`));
+  expect(before).toContainEqual(expect.stringContaining(`FAIL package references: reference contrib-docs: references/contrib-docs/ has origin ${repo}, not the declared ${contributed}`));
   expect(before).toContainEqual(expect.stringMatching(/^(?:ok  |FAIL) GitHub ghe\.example\.test: /));
   expect(before).not.toContainEqual(expect.stringMatching(/GitHub github\.com: /));
 
-  write(join(dir, ".office/resolved/references.json"), "{");
-  const after = cli(1, "check");
-  expect(after).toContain(".office/resolved/references.json: ");
-  expect(relevant(after).filter(line => !line.includes(".office/resolved/references.json"))).toEqual(before);
+  write(join(dir, ".office/data/references/resolved.json"), "{");
+  const after = relevant(cli(1, "check"));
+  expect(after).toContainEqual(expect.stringMatching(/^FAIL package references: \.office\/data\/references\/resolved\.json: /));
+  expect(after.filter(line => !line.includes("resolved.json"))).toEqual(before);
 }, 60_000);
 
-// The plugin's guidance reads the references registry's handle, made with Registry.define: the
-// bundle carries its own SDK, so a process that registers only what OpenCode supplies, outside the office, loads it.
-test("the office plugin's bundle loads in a fresh process and gives the guidance office instructions prints, references with their owners", () => {
+// The office and references plugins' bundles carry their own code: a process that registers only
+// what OpenCode supplies, outside the office, loads each.
+test("the office and references plugins' bundles load in a fresh process: the guidance office instructions prints, and the references with their owners", () => {
   const { dir, env, cli } = fixture("bundle");
   write(join(dir, "office.yaml"), "name: bundle\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: aws-emulator\n");
   cli(0, "sync", "--packages");
   expect(read(join(dir, ".opencode/plugins/office/index.js"))).not.toContain("@office/sdk");
 
-  // OpenCode supplies effect and @opencode/plugin to a plugin by name; so does this process. The
-  // guidance goes to a file: the plugin's log lines go to standard output here.
-  const out = join(root, "bundle-guidance.txt");
-  const script = `
-    (await import(${JSON.stringify(Bun.resolveSync("@opencode/plugin/runtime", import.meta.dir))})).ensurePluginRuntime();
-    const { Effect, Exit, Scope } = await import(${JSON.stringify(Bun.resolveSync("effect", import.meta.dir))});
-    const plugin = (await import(${JSON.stringify(join(dir, ".opencode/plugins/office/index.js"))})).default;
-    const hooks = [];
-    let text = "";
-    const registered = { dispose: Effect.void };
-    const scope = Effect.runSync(Scope.make());
-    await Effect.runPromise(plugin.effect({
-      location: { directory: ${JSON.stringify(dir)} },
-      session: { hook: (_, handler) => Effect.sync(() => (hooks.push(handler), registered)), instructions: { entry: { put: entry => Effect.sync(() => { if (entry.key === "office") text = entry.value; }) } }, compact: () => Effect.succeed({}) },
-      skill: { transform: () => Effect.succeed(registered), list: () => Effect.succeed({ data: [] }), reload: () => Effect.void },
-      mcp: { transform: () => Effect.succeed(registered) },
-      tool: { transform: () => Effect.succeed(registered) },
-    }).pipe(Scope.provide(scope)));
-    for (const hook of hooks) await Effect.runPromise(hook({ sessionID: "fixture" }));
-    await Effect.runPromise(Scope.close(scope, Exit.void));
-    (await import("node:fs")).writeFileSync(${JSON.stringify(out)}, text);
-  `;
+  /** The entry `key` the bundle of the plugin `name` puts on a session, run in a fresh process. */
+  const entry = (name: string, key: string) => {
+    // OpenCode supplies effect and @opencode/plugin to a plugin by name; so does this process. The
+    // text goes to a file: the plugin's log lines go to standard output here.
+    const out = join(root, `bundle-${name}.txt`);
+    const script = `
+      (await import(${JSON.stringify(Bun.resolveSync("@opencode/plugin/runtime", import.meta.dir))})).ensurePluginRuntime();
+      const { Effect, Exit, Scope } = await import(${JSON.stringify(Bun.resolveSync("effect", import.meta.dir))});
+      const plugin = (await import(${JSON.stringify(join(dir, `.opencode/plugins/${name}/index.js`))})).default;
+      const hooks = [];
+      let text = "";
+      const registered = { dispose: Effect.void };
+      const scope = Effect.runSync(Scope.make());
+      await Effect.runPromise(plugin.effect({
+        location: { directory: ${JSON.stringify(dir)} },
+        session: { hook: (_, handler) => Effect.sync(() => (hooks.push(handler), registered)), instructions: { entry: { put: entry => Effect.sync(() => { if (entry.key === ${JSON.stringify(key)}) text = entry.value; }) } }, compact: () => Effect.succeed({}) },
+        skill: { transform: () => Effect.succeed(registered), list: () => Effect.succeed({ data: [] }), reload: () => Effect.void },
+        mcp: { transform: () => Effect.succeed(registered) },
+        tool: { transform: () => Effect.succeed(registered) },
+      }).pipe(Scope.provide(scope)));
+      for (const hook of hooks) await Effect.runPromise(hook({ sessionID: "fixture" }));
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+      (await import("node:fs")).writeFileSync(${JSON.stringify(out)}, text);
+    `;
 
-  const fresh = Bun.spawnSync([process.execPath, "--no-install", "-e", script], { cwd: root, env: { ...env, PATH: `${env.PATH}:${join(process.execPath, "..")}` } });
-  expect(fresh.exitCode, fresh.stderr.toString()).toBe(0);
-  const guidance = read(out);
+    const fresh = Bun.spawnSync([process.execPath, "--no-install", "-e", script], { cwd: root, env: { ...env, PATH: `${env.PATH}:${join(process.execPath, "..")}` } });
+    expect(fresh.exitCode, fresh.stderr.toString()).toBe(0);
 
+    return read(out);
+  };
+
+  const guidance = entry("office", "office");
   expect(guidance).toBe(cli(0, "instructions", dir).trimEnd());
-  expect(guidance).toMatch(/`references\/floci\/`: .*\(package aws-emulator\)/);
-  expect(JSON.parse(readFileSync(join(dir, ".office/resolved/references.json"), "utf8")).references).toContainEqual(expect.objectContaining({ name: "floci", owner: "aws-emulator", ref: "main" }));
+  expect(guidance).not.toContain("references/floci/");
+  expect(entry("references", "references")).toMatch(/`references\/floci\/`: .*\(package aws-emulator\)/);
+  expect(JSON.parse(readFileSync(join(dir, ".office/data/references/resolved.json"), "utf8")).references).toContainEqual(expect.objectContaining({ name: "floci", owner: "aws-emulator", ref: "main" }));
 }, 60_000);

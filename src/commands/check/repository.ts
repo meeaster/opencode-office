@@ -8,7 +8,7 @@ import { claudeNote, describeOutside, type Loaded, type Provided, scanOutside, s
 import { ghLogin, githubHosts, gitHelper, isGhHelper, loginProblem } from "../../github.ts";
 import { declaredAccess, type DeclaredAccess } from "../../loader/access.ts";
 import { resolvePackages } from "../../loader/sources/selection.ts";
-import { type Office, OfficeError, type Repository } from "../../office.ts";
+import { type Office, OfficeError } from "../../office.ts";
 import { issueLines } from "../../parse.ts";
 import { effectVersion } from "../../tool.ts";
 import type { defaultPins } from "../../versions.ts";
@@ -82,7 +82,7 @@ export const accessChecks = Effect.fn("check.accessChecks")(function* (office: O
  * The office's commit identity, and when office.yaml shares the host's gh login, whether it is
  * ready. An office without it isn't failed.
  */
-export const gitChecks = Effect.fn("check.gitChecks")(function* (office: Office, report: Report, references: readonly Repository[], declared: readonly DeclaredAccess[], lookup: OfficeToolLookup) {
+export const gitChecks = Effect.fn("check.gitChecks")(function* (office: Office, report: Report, declared: readonly DeclaredAccess[], lookup: OfficeToolLookup) {
   yield* report(
     true,
     "git identity",
@@ -112,7 +112,7 @@ export const gitChecks = Effect.fn("check.gitChecks")(function* (office: Office,
     return;
   }
 
-  const hosts = yield* githubHosts(office, references, declared);
+  const hosts = yield* githubHosts(office, declared);
 
   for (const host of hosts) {
     const login = yield* ghLogin(gh, host);

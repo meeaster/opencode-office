@@ -60,7 +60,7 @@ async function gather() {
   const failures: string[] = [];
   const setUp = await run(registerPackages(office, await inventory(), (name, cause) => failures.push(`${name}: ${cause instanceof Error ? cause.message : String(cause)}`)));
 
-  return { failures, setUp, parsed: parseEntries(office, setUp) };
+  return { failures, setUp, parsed: parseEntries(setUp) };
 }
 
 /** The one installed package's definition, read as the call sites see it. */

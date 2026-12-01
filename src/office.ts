@@ -14,8 +14,6 @@ import { OfficeConfig, type ResolvedTools, resolveTools, ScalarSetting, type Set
 
 export { OfficeError };
 
-export type Repository = OfficeConfig["references"][number];
-
 export type PackageEntry = OfficeConfig["packages"][number];
 
 /**
@@ -37,7 +35,6 @@ export type Office = {
   tools: ResolvedTools;
   /** Whether package downloads go through Socket Firewall: on unless sfw's `enabled` under `tools` is false. */
   socketFirewall: boolean;
-  references: Repository[];
   plugins: { name: string; url: string; ref?: string }[];
   packages: PackageEntry[];
 };
@@ -130,7 +127,6 @@ function officeFrom(dir: string, config: OfficeConfig, home: string): Office {
     secrets: config.secrets,
     tools,
     socketFirewall: tools.socketFirewall,
-    references: config.references,
     plugins: config.plugins.map((plugin) => ({ name: plugin.name, url: plugin.repo, ref: plugin.ref })),
     packages: config.packages,
   };

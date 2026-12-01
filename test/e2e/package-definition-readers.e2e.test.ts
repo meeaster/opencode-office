@@ -104,7 +104,7 @@ test("a reader uses the provider as it is now; a writer that fails stops sync an
   writePackage(writer, author(add), uses);
   cli(0, "sync", "--packages");
   expect(cli(0, "display")).toContain("12");
-  const snapshot = join(dir, ".office/resolved/references.json");
+  const snapshot = join(dir, ".office/data/references/resolved.json");
   const previous = read(snapshot);
 
   // An unsynced provider edit changes this run's defaults: no old row meets the new reader.
@@ -152,7 +152,7 @@ for (const order of [["alpha", "catalog"], ["catalog", "alpha"]]) {
     commit(repo);
     cli(0, "packages", "update");
     expect(cli(0, "measure")).toContain("seconds");
-    const snapshot = join(dir, ".office/resolved/references.json");
+    const snapshot = join(dir, ".office/data/references/resolved.json");
     const published = read(snapshot);
     cli(0, "sync", "--packages");
     expect(read(snapshot)).toBe(published);

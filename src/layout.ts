@@ -1,20 +1,17 @@
-// What an office's folders should hold: clones and separate checkouts.
+// What an office's folders should hold: plugin clones and separate checkouts.
 import { join } from "node:path";
 
 import { Effect, FileSystem } from "effect";
 
 import { runGit } from "./git.ts";
-import { type Office, type Repository } from "./office.ts";
+import type { Office } from "./office.ts";
 import { pluginClones } from "./features/opencode/delivery.ts";
 
-export type Clone = { name: string; url: string; ref?: string; kind: "reference" | "plugin"; dir: string };
+export type Clone = { name: string; url: string; ref?: string; kind: "plugin"; dir: string };
 
-/** Every reference and plugin clone office.yaml declares, with the folder it belongs in. */
-export function clones(office: Office, references: readonly Repository[]): Clone[] {
-  return [
-    ...references.map((reference) => ({ ...reference, kind: "reference" as const, dir: join(office.dir, "references", reference.name) })),
-    ...pluginClones(office),
-  ];
+/** Every plugin clone office.yaml declares, with the folder it belongs in. */
+export function clones(office: Office): Clone[] {
+  return pluginClones(office);
 }
 
 /**

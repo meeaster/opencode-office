@@ -72,21 +72,22 @@ test("tools takes a version or a mapping per runtime, and refuses unknown keys a
 });
 
 test("unknown keys in office.yaml are refused", () => {
-  expect(errors("versions:\n  opencode: 2.3.2\n")).toEqual(["versions: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, references, plugins and packages"]);
+  expect(errors("versions:\n  opencode: 2.3.2\n")).toEqual(["versions: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, plugins and packages"]);
   // Cron's configuration is the cron package's settings: the keys before it are unknown like any other.
-  expect(errors("cron:\n  heartbeat: { schedule: '@hourly', script: heartbeat.sh }\n")).toEqual(["cron: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, references, plugins and packages"]);
-  expect(errors("executor:\n  notifications: assistant\n")).toEqual(["executor: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, references, plugins and packages"]);
+  expect(errors("cron:\n  heartbeat: { schedule: '@hourly', script: heartbeat.sh }\n")).toEqual(["cron: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, plugins and packages"]);
+  expect(errors("executor:\n  notifications: assistant\n")).toEqual(["executor: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, plugins and packages"]);
+  // References are the references package's settings.
+  expect(errors("references:\n  - { name: docs, url: https://example.com/docs.git }\n")).toEqual(["references: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, plugins and packages"]);
 
   expect(errors("packages:\n  - name: office\n    cron: { upgrade-tools: { enabled: false } }\n")).toEqual(["packages[0].cron: must be a mapping of the fields this schema knows"]);
 });
 
 test("empty lists and settings read as empty, a package from a repository carries its source, and each entry's problems are named", () => {
-  const result = decode(OfficeConfig, parse("name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nreferences:\nplugins: ~\npackages:\n  - name: demo\n    settings:\n  - name: notes\n    repo: https://example.com/acme/packages.git\n    path: notes\n    ref: v1\n    track: v1.*\n    minimum_release_age: 1d\n"));
+  const result = decode(OfficeConfig, parse("name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nplugins: ~\npackages:\n  - name: demo\n    settings:\n  - name: notes\n    repo: https://example.com/acme/packages.git\n    path: notes\n    ref: v1\n    track: v1.*\n    minimum_release_age: 1d\n"));
 
   expect(Result.isSuccess(result) && result.success).toEqual({
     name: "t",
     opencode: { mode: "host", url: "http://127.0.0.1:49374", managed: false },
-    references: [],
     plugins: [],
     packages: [
       { name: "demo", settings: {}, source: undefined },
