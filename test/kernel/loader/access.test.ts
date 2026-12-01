@@ -37,9 +37,9 @@ packages:
   - name: mirrors
     settings:
       mirrors:
-        - {name: notes, description: Notes, url: 'https://example.com/notes.git', push: true}
-        - {name: wiki, description: Wiki, url: 'https://example.com/wiki.git'}
-        - {name: diary, description: Local only}
+        - {name: notes, url: 'https://example.com/notes.git', push: true}
+        - {name: wiki, url: 'https://example.com/wiki.git'}
+        - {name: diary}
   - name: thrower
   - name: foreign
   - name: shapeless

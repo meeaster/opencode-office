@@ -6,12 +6,11 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Effect, FileSystem, Schema } from "effect";
 import { type Entry, PackageError, type SettingValue } from "@office/sdk";
 import type { App } from "./handles.ts";
+import { AppManifest, rootFolder } from "./session.ts";
 
 /** The file that marks a root app folder as an adopted catalog app's source. */
 export const adoptionMarker = ".office-catalog";
 
-/** The office's own app sources. */
-export const rootFolder = "executor-apps";
 
 // Executor derives its slug from the name, collapsing punctuation and reserving tool roots.
 const reservedSlugs = new Set(["search", "constructor", "prototype", "then"]);
@@ -108,15 +107,6 @@ export const appFolders = Effect.fn("executor.appFolders")(function* (officeDir:
 
   return folders;
 });
-
-/** An app folder's package.json, with only the fields office reads; other fields are left out. */
-const AppManifest = Schema.Struct({
-  description: Schema.optionalKey(Schema.String),
-  dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  executor: Schema.optionalKey(Schema.Struct({ title: Schema.optionalKey(Schema.String) })),
-});
-
-export type AppManifest = typeof AppManifest.Type;
 
 /** How a document another program wrote decodes: every issue reported, undeclared keys dropped. */
 export const openDecodeOptions = { errors: "all" } as const;

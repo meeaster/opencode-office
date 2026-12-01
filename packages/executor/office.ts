@@ -1,4 +1,5 @@
-import { Console, Effect, Schema } from "effect";
+import { Console, Effect } from "effect";
+import { opencode } from "@office/opencode";
 import { type Entries, type ExecutorAccess, Package, PackageError, type Problem } from "@office/sdk";
 
 import { executor } from "./handles.ts";
@@ -6,15 +7,10 @@ import { adoptCatalog } from "./catalog.ts";
 import { deploy, frameworkProblems, type Reporting } from "./deploy.ts";
 import { appFolders } from "./inventory.ts";
 import { ready } from "./ready.ts";
-import { recordContributed, sessionText } from "./session.ts";
+import { recordContributed } from "./record.ts";
+import { settingsSchema } from "./settings.ts";
 
-const settings = Schema.Struct({
-  catalog_apps: Schema.Array(Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]*$/))).check(Schema.isUnique()).annotate({
-    description: "Official Executor catalog apps, by catalog ID, that office apps deploy and office up install when missing",
-  }).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-});
-
-type Settings = typeof settings.Type;
+type Settings = typeof settingsSchema.Type;
 
 /** The office's Executor, or a failure naming what is missing. */
 const required = (access: ExecutorAccess | undefined) => access === undefined
@@ -29,7 +25,7 @@ const terminal = (verbose: boolean): Reporting => ({ line: text => Console.log(t
 const usage = (command: string) => new PackageError({ message: `usage: office ${command}` });
 
 export default Package.define({
-  settings,
+  settings: settingsSchema,
   commands: {
     "apps deploy": {
       summary: "Install missing catalog apps and deploy changed Executor apps: the office's executor-apps/ and those packages offer",
@@ -58,9 +54,11 @@ export default Package.define({
       }),
     },
   },
-  setup: ctx => ctx.registry(executor.apps),
+  setup: ctx => Effect.gen(function* () {
+    yield* ctx.registry(executor.apps);
+    yield* opencode.plugins.add(ctx, { directory: "plugin" });
+  }),
   sync: ({ office, entries }) => recordContributed(office.dir, entries(executor.apps)),
-  session: ({ office, settings }) => sessionText(office.dir, settings.catalog_apps),
   up: inputs => Effect.gen(function* () {
     const folders = yield* inventory(inputs);
     const access = yield* required(inputs.executor);

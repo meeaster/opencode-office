@@ -1,5 +1,4 @@
-// Packages' full-sync work and session text in the compiled office, with the example `mirrors`
-// package. Full-sync work: only a full
+// Packages' full-sync work in the compiled office, with the example `mirrors` package: only a full
 // sync runs it, after its own admission and application succeed; one item's failure is named and
 // fails the sync while other packages' items and reference work complete; a fatal admission or
 // sync function runs none of it.
@@ -11,7 +10,7 @@ import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, pluginDefinition, writePackage } from "../support/test-package.ts";
 import { toolPath } from "../../src/tool.ts";
 
-const { root, bin, write, commit, fixture, promptEntries } = definitionFixture({ second: false });
+const { root, bin, write, commit, fixture } = definitionFixture({ second: false });
 const example = toolPath("examples/package-work/packages/mirrors");
 
 /** A bare repository with one commit, as a file URL. */
@@ -66,7 +65,7 @@ test("only a full sync runs packages' full-sync work; a failed item is named and
   const first = commit(remote);
   const selected = `  - name: remote-kit\n    repo: 'file://${remote}'\n    path: pkg\n    ref: ${first}\n    track: main\n`;
 
-  o.yaml(`        - {name: healthy, description: Reachable mirror, url: '${healthy}'}\n        - {name: gone, description: Missing mirror, url: 'file://${root}/absent.git'}\n        - {name: notes, description: Local only}\n`, selected);
+  o.yaml(`        - {name: healthy, url: '${healthy}'}\n        - {name: gone, url: 'file://${root}/absent.git'}\n        - {name: notes}\n`, selected);
 
   const full = o.cli(1, "sync");
 
@@ -89,7 +88,7 @@ test("only a full sync runs packages' full-sync work; a failed item is named and
   expect(o.lsRemotes()).toBe(2);
 
   // Without the failing mirror, the same full sync succeeds.
-  o.yaml(`        - {name: healthy, description: Reachable mirror, url: '${healthy}'}\n`, selected.replace(first, second));
+  o.yaml(`        - {name: healthy, url: '${healthy}'}\n`, selected.replace(first, second));
   o.cli(0, "sync");
   expect(o.lsRemotes()).toBe(3);
 });
@@ -98,12 +97,12 @@ test("a fatal admission or sync function runs no full-sync work, from this set o
   const o = office("fatal-work");
   const healthy = upstream("fatal-healthy");
 
-  o.yaml(`        - {name: healthy, description: Reachable mirror, url: '${healthy}'}\n`);
+  o.yaml(`        - {name: healthy, url: '${healthy}'}\n`);
   o.cli(0, "sync");
   expect(o.trace()).toEqual(["sync", "full"]);
 
   // A setting the schema rejects: admission fails, so the published set's work must not run.
-  o.yaml(`        - {name: healthy, url: '${healthy}'}\n`);
+  o.yaml(`        - {name: healthy, url: '${healthy}', push: sometimes}\n`);
   const rejected = o.cli(1, "sync");
 
   expect(rejected).toContain("no package set was published");
@@ -112,38 +111,13 @@ test("a fatal admission or sync function runs no full-sync work, from this set o
   expect(o.lsRemotes()).toBe(1);
 
   // A sync function that throws keeps stopping the sync there, as before.
-  o.yaml(`        - {name: healthy, description: Reachable mirror, url: '${healthy}'}\n`, "  - name: breaker\n");
+  o.yaml(`        - {name: healthy, url: '${healthy}'}\n`, "  - name: breaker\n");
   writePackage(join(o.dir, "packages/breaker/office.ts"), definitionText('{ sync: () => Effect.fail(new PackageError({ message: "breaker broke" })) }'));
   const stopped = o.cli(1, "sync");
 
   expect(stopped).toContain("package breaker: its sync failed: breaker broke; the new package set is active and the rest of this sync did not run");
   expect(o.lsRemotes()).toBe(1);
   expect(o.trace()).toEqual(["sync", "full", "sync"]);
-});
-
-test("a package's session text reaches the office plugin from the applied settings, and is gone once a sync withdraws the package", async () => {
-  const o = office("session-text");
-
-  o.yaml("        - {name: notes, description: Shared notes, url: 'https://example.invalid/notes.git'}\n        - {name: diary, description: Local only}\n");
-  o.cli(0, "sync", "--packages");
-  const text = "# Mirrors\n\n- notes: Shared notes (https://example.invalid/notes.git)\n- diary: Local only (local only)\n";
-
-  expect(o.cli(0, "instructions", "--packages")).toEndWith(text);
-  expect((await promptEntries(o.dir, join(o.dir, "knowledge"))).packages).toBe(text.trim());
-
-  // An edit sync hasn't applied changes nothing, and a newly selected, unsynced package blocks no other's text.
-  o.yaml("        - {name: notes, description: Edited, url: 'https://example.invalid/notes.git'}\n", "  - name: unsynced\n");
-  writePackage(join(o.dir, "packages/unsynced/office.ts"), definitionText("{ session: () => Effect.succeed('unsynced') }"));
-  expect(o.cli(0, "instructions", "--packages")).toEndWith(text);
-
-  o.yaml("        - {name: notes, description: Edited, url: 'https://example.invalid/notes.git'}\n");
-  o.cli(0, "sync", "--packages");
-  expect(o.cli(0, "instructions", "--packages")).toContain("- notes: Edited");
-
-  writeFileSync(join(o.dir, "office.yaml"), readFileSync(join(o.dir, "office.yaml"), "utf8").replace(/ {2}- name: mirrors\n[\s\S]*?(?= {2}- name: tracer)/, ""));
-  o.cli(0, "sync", "--packages");
-  expect(o.cli(0, "instructions", "--packages")).not.toContain("Mirrors");
-  expect(await promptEntries(o.dir, o.dir)).not.toHaveProperty("packages");
 });
 
 test("a failed plugin delivery runs no full-sync work while references still complete", () => {
@@ -154,7 +128,7 @@ test("a failed plugin delivery runs no full-sync work while references still com
   writePackage(join(o.dir, "packages/plugged/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
   write(join(o.dir, "packages/plugged/plugin/index.js"), "export default {};\n");
   write(join(o.dir, ".opencode/plugins/plugged/index.js"), "// the owner's own\n");
-  o.yaml(`        - {name: healthy, description: Reachable mirror, url: '${healthy}'}\n`, "  - name: plugged\n");
+  o.yaml(`        - {name: healthy, url: '${healthy}'}\n`, "  - name: plugged\n");
 
   const output = o.cli(1, "sync");
 
@@ -172,28 +146,11 @@ test("full-sync work that leaves a line sync can't read, or an item unsettled, f
   writePackage(join(o.dir, "packages/garbler/office.ts"), definitionText(`{
     fullSync: () => Effect.succeed([{ item: "garble", run: () => Effect.sync(() => { writeSync(4, "not an event\\n"); return { ok: true }; }) }]),
   }`, 'import { writeSync } from "node:fs";'));
-  o.yaml("        - {name: diary, description: Local only}\n", "  - name: garbler\n");
+  o.yaml("        - {name: diary}\n", "  - name: garbler\n");
   expect(o.cli(1, "sync")).toContain("FAILED packages' full-sync work: the package reader sent a line sync can't read");
 
   writePackage(join(o.dir, "packages/garbler/office.ts"), definitionText(`{
     fullSync: () => Effect.succeed([{ item: "quit", run: output => Effect.sync(() => { output("leaving"); process.exit(0); }) }]),
   }`));
   expect(o.cli(1, "sync")).toContain("garbler: quit: FAILED: it stopped before it finished");
-});
-
-test("a package that doesn't load leaves the other packages' last applied session text", () => {
-  const o = office("unread-text");
-
-  o.yaml("        - {name: diary, description: Local only}\n");
-  o.cli(0, "sync", "--packages");
-  const text = o.cli(0, "instructions", "--packages");
-
-  expect(text).toContain("- diary: Local only");
-  // A Git package this sync can't fetch is rejected and stays selected, unread.
-  o.yaml("        - {name: diary, description: Local only}\n", `  - name: ghost\n    repo: 'file://${root}/absent.git'\n    path: pkg\n    ref: main\n`);
-  o.cli(1, "sync", "--packages");
-  const kept = o.cli(0, "instructions", "--packages");
-
-  expect(kept).toContain(text.trim());
-  expect(kept).toContain("no session text from package ghost: rejected by the last sync");
 });

@@ -1,6 +1,6 @@
 # repos
 
-This built-in `office` package keeps the office's working repositories: the checkouts under `repos/` that people and agents edit, commit in and push from. Each has a name and a description; one with a URL is cloned and fetched by `office sync`, one without is listed only. Every new OpenCode and Claude Code session in the office gets the whole inventory, missing checkouts included.
+This built-in `office` package keeps the office's working repositories: the checkouts under `repos/` that people and agents edit, commit in and push from. Each has a name and a description; one with a URL is cloned and fetched by `office sync`, one without is listed only. Its OpenCode plugin gives every session in the office the whole inventory, missing checkouts included, as the `repos` instruction entry. The inventory is read again on each prompt and sent again only when it changes. Claude Code sessions don't get it.
 
 Read-only checkouts to look things up in are references (`references:` in `office.yaml`), not working repositories.
 
@@ -43,7 +43,7 @@ Only a full `office sync` (and the sync `office setup` and `office refresh` run)
 
 A failed item makes `office sync` exit 1 while the other checkouts, references and packages still complete. Sync runs no Git on a local-only entry.
 
-`office setup` plans GitHub access for each entry with a URL as one the office pushes to, from `office.yaml` as it is, before the first sync. `office check` reports a missing checkout, and anything sync wouldn't fetch, without fetching; every session's inventory says the same of each folder (missing, or not a checkout here). A local-only checkout is read, never written: its folder may be a link.
+`office setup` plans GitHub access for each entry with a URL as one the office pushes to, from `office.yaml` as it is, before the first sync. `office check` reports a missing checkout, and anything sync wouldn't fetch, without fetching. Every session's inventory says which folders are missing, and which are not a checkout here: the plugin runs no Git, so it counts a folder without `.git` as no checkout, and `office check` says more. A local-only checkout is read, never written: its folder may be a link.
 
 ## Removing an entry or the package
 

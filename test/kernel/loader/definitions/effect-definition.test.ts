@@ -249,7 +249,6 @@ const lifecycle = `{
     return [{ level: "warning", message: timers.length + " timers; Executor answered " + status }];
   }),
   down: ({ host }) => host.timers.clear(),
-  session: ({ settings }) => Effect.succeed("notes labelled " + settings.label),
   fullSync: ({ verbose }) => Effect.succeed([
     { item: "notes/one", run: output => Effect.sync(() => { output("verbose " + verbose); return { ok: true, summary: "done" }; }) },
     { item: "notes/two", run: () => Effect.fail(new PackageError({ message: "item failed" })) },
@@ -287,7 +286,6 @@ test("lifecycle functions run as Effects with the platform services, and get eac
 
   // Executor's error status reaches the package on its typed error.
   expect(await run(definition.check?.({ ...inputs, host: { timers }, executor }) ?? Effect.void)).toEqual([{ level: "warning", message: "0 timers; Executor answered 404" }]);
-  expect(await run(definition.session?.({ office: inputs.office, machineData, settings: decoded }) ?? Effect.void)).toBe("notes labelled edited");
 
   const output: string[] = [];
   const items = Schema.decodeUnknownSync(Items)(await run(definition.fullSync?.({ office: inputs.office, machineData, settings: decoded, verbose: true }) ?? Effect.succeed([])));
@@ -314,7 +312,7 @@ test("a process package code starts that ignores SIGTERM is killed 2 seconds aft
   const plain = hangingCommand(dir, { name: "plain", ignoreTerm: true });
   const hold = (script: string, options = "") => `Effect.scoped(Effect.flatMap(ChildProcess.make(${JSON.stringify(script)}, [], { stdin: "ignore"${options} }), child => child.exitCode))`;
 
-  pkg("notes", definitionText(`{ sync: () => ${hold(own.script, ', forceKillAfter: "100 millis"')}, session: () => ${hold(plain.script)} }`));
+  pkg("notes", definitionText(`{ sync: () => ${hold(own.script, ', forceKillAfter: "100 millis"')}, down: () => ${hold(plain.script)} }`));
   select({ notes: undefined });
   const { manifest: definition } = await manifest();
   const inputs = { office: { ...office, dir }, machineData, entries, settings: {} };
@@ -333,7 +331,7 @@ test("a process package code starts that ignores SIGTERM is killed 2 seconds aft
   try {
     expect(await stopping(definition.sync?.({ ...inputs, exclude: () => Effect.void, updateExcluded: () => Effect.succeed([]) }), own)).toBeLessThan(1500);
     expect(await own.exitedWithin(1000)).toBe(true);
-    expect(await stopping(definition.session?.(inputs), plain)).toBeGreaterThanOrEqual(2000);
+    expect(await stopping(definition.down?.({ office: inputs.office, machineData, settings: {}, host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } } }), plain)).toBeGreaterThanOrEqual(2000);
     expect(await plain.exitedWithin(1000)).toBe(true);
   } finally {
     await own.cleanup();

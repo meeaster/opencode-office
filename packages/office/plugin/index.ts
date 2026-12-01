@@ -5,7 +5,6 @@
 //   each prompt, so it follows office.yaml and reaches every provider (claude-agent included);
 // - every skill in this package's skills/ directory;
 // - the `office-executor` MCP server, the office's Executor;
-// - the text the office's packages add to every session (`office instructions --packages`), once per session;
 // - the `compact_session` tool, from compact-session.ts, which compacts the session calling it;
 // - none of the skills in the folders the office's `ignore_claude_synced_skills` and `ignore_skill_folders` settings name.
 //
@@ -25,7 +24,6 @@ import { compactSessionTool } from "./compact-session.ts";
 import { serveExecutor } from "./executor.ts";
 import { expandFolder, ignoredFolders, inFolders } from "./ignored-skills.ts";
 import { officeInstructions } from "./instructions.ts";
-import { packageText } from "./package-text.ts";
 
 class OfficeFileError extends Schema.TaggedError<OfficeFileError>()("OfficeFileError", {
   path: Schema.String,
@@ -208,17 +206,6 @@ export default Plugin.define({
 
     // A prompt never starts with one still listed.
     yield* ctx.session.hook("prompt", () => removeIgnored);
-
-    // What packages add to every session, asked once per session as it starts.
-    const shared = new Set<string>();
-
-    yield* ctx.session.hook("prompt", ({ sessionID }) => Effect.gen(function* () {
-      if (shared.has(sessionID)) return;
-      shared.add(sessionID);
-      const text = yield* packageText(office);
-
-      if (text !== "") yield* ctx.session.instructions.entry.put({ sessionID, key: "packages", value: text });
-    }).pipe(Effect.catch(error => Effect.logError(`office plugin: cannot attach the packages' text: ${errorMessage(error)}`))));
 
     yield* serveExecutor(ctx.mcp, office);
 

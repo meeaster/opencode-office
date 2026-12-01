@@ -335,7 +335,7 @@ const loaderEntries = new Map<string, readonly string[]>([
   ["worker", ["worker.ts"]],
   ["installed", ["installed/paths.ts", "installed/reader.ts", "installed/links.ts"]],
   ["publication", ["publication/publish.ts", "publication/admission.ts", "publication/install.ts"]],
-  ["lifecycle", ["lifecycle/full-sync.ts", "lifecycle/session.ts", "lifecycle/shutdown.ts"]],
+  ["lifecycle", ["lifecycle/full-sync.ts", "lifecycle/shutdown.ts"]],
 ]);
 
 function loaderModule(path: string) {
@@ -515,8 +515,8 @@ test("only loader entry files can be imported from outside their module", () => 
   expect(privateLoaderImport("src/gather.ts", "src/loader/unlisted/entry.ts")).toBe(true);
   expect(privateLoaderImport("src/gather.ts", "src/loader/unlisted.ts")).toBe(true);
   expect(privateLoaderImport("src/loader/definitions/inventory.ts", "src/loader/installed/paths.ts")).toBe(false);
-  expect(privateLoaderImport("src/loader/lifecycle/session.ts", "src/loader/publication/stage.ts")).toBe(true);
-  expect(privateLoaderImport("src/loader/lifecycle/session.ts", "src/loader/publication/publish.ts")).toBe(false);
+  expect(privateLoaderImport("src/loader/lifecycle/full-sync.ts", "src/loader/publication/stage.ts")).toBe(true);
+  expect(privateLoaderImport("src/loader/lifecycle/full-sync.ts", "src/loader/publication/publish.ts")).toBe(false);
   expect(privateLoaderImport("src/loader/publication/publish.ts", "src/loader/publication/stage.ts")).toBe(false);
 });
 

@@ -1,9 +1,10 @@
 // The executor package in the compiled office, against a stand-in Executor: an office-local package
 // contributing an app through its adapter, the inventory rejected before any request, the package's
 // `apps` commands with their arguments as typed, `up` that writes and type-checks nothing when
-// nothing changed, the session's app list, and an office that doesn't select executor.
+// nothing changed, the app list the package's OpenCode plugin gives sessions, and an office that
+// doesn't select executor.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Plugin } from "@opencode/plugin/effect";
 import { Effect, Redacted } from "effect";
@@ -16,7 +17,7 @@ import { effectPluginContext, importPlugin, mcpEditor, startPlugin } from "../..
 import { rig } from "../../../../test/support/office-up.fixture.ts";
 import { toolPath } from "../../../tool.ts";
 
-const { exe, write, fixture } = definitionFixture({ second: false });
+const { exe, write, fixture, promptEntries } = definitionFixture({ second: false });
 
 let executor: ReturnType<typeof fakeExecutor>;
 
@@ -68,6 +69,11 @@ function cache(f: DefinitionFixture) {
   symlinkSync(toolPath("node_modules"), join(path, "node_modules"));
 }
 
+/** The `executor` entry the office's installed executor plugin attaches to a session, or "" for none. */
+async function appsEntry(f: DefinitionFixture) {
+  return (await promptEntries(f.dir, f.dir, ["executor"])).executor ?? "";
+}
+
 function select(f: DefinitionFixture, entries: string) {
   const config = join(f.dir, "office.yaml");
 
@@ -115,7 +121,7 @@ test("an office-local package's app deploys under its namespace; the inventory i
   expect(third.stdout).toContain("deployed executor-apps/assistant → assistant (app_3)");
   expect(third.stdout).toContain("1 deployed, 1 unchanged");
 
-  const session = (await cli(f, 0, "instructions", "--packages")).stdout;
+  const session = await appsEntry(f);
 
   expect(session).toContain("# Executor apps");
   expect(session.split("\n").filter(line => line.startsWith("- `"))).toEqual([
@@ -160,7 +166,7 @@ test("up reconciles without a write or a type-check when nothing changed; withou
 
   expect((await cli(f, 2, "apps", "deploy")).both).toContain('Unknown subcommand "apps deploy"');
   expect((await cli(f, 0, "up")).both).not.toContain("package executor");
-  expect((await cli(f, 0, "instructions", "--packages")).stdout).not.toContain("Executor apps");
+  expect(existsSync(join(f.dir, ".opencode/plugins/executor"))).toBe(false);
   expect(executor.requests.length).toBe(requests);
 });
 
@@ -193,12 +199,12 @@ test("Doop's executor_app chooses its route: the app with executor selected and 
 
   select(f, "  - name: executor\n  - name: design\n    settings: { executor_app: true }\n");
   await cli(f, 0, "sync", "--packages");
-  expect((await cli(f, 0, "instructions", "--packages")).stdout).toContain(doopApp);
+  expect(await appsEntry(f)).toContain(doopApp);
   expect(await doopServers(f)).toEqual([]);
 
   select(f, "  - name: executor\n  - name: design\n");
   await cli(f, 0, "sync", "--packages");
-  expect((await cli(f, 0, "instructions", "--packages")).stdout).not.toContain(doopApp);
+  expect(await appsEntry(f)).not.toContain(doopApp);
   expect(await doopServers(f)).toEqual(["doop"]);
 
   select(f, "  - name: design\n");

@@ -1,7 +1,7 @@
 import { Option, Result, Schema, SchemaGetter } from "effect";
 
 import type { Effect } from "effect";
-import type { CheckInputs, CommandInputs, DownInputs, EntrySchema, FullSyncInputs, JsonValue, PackageInputs, PackageServices, RegistryDefinition, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
+import type { CheckInputs, CommandInputs, DownInputs, EntrySchema, FullSyncInputs, JsonValue, PackageServices, RegistryDefinition, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
 import { decode } from "../../parse.ts";
 import { jsonValue, managedAgentEnvironment, mappingOf, mapping, Name, recordOf, Text } from "../../schema.ts";
 
@@ -313,7 +313,6 @@ export function packageManifestSchema(packageName: string) {
       commands: withDefault(PackageCommands, () => ({}), commandsMessage),
       sync: optionalField(handler<(inputs: SyncInputs) => Called>(functionMessage)),
       fullSync: optionalField(handler<(inputs: FullSyncInputs) => Called>(functionMessage)),
-      session: optionalField(handler<(inputs: PackageInputs) => Called>(functionMessage)),
       check: optionalField(handler<(inputs: CheckInputs) => Called>(functionMessage)),
       up: optionalField(handler<(inputs: UpInputs) => Called>(functionMessage)),
       down: optionalField(handler<(inputs: DownInputs) => Called>(functionMessage)),
@@ -326,7 +325,7 @@ export function packageManifestSchema(packageName: string) {
       // The label on Docker resources its services create themselves, which `office down` removes.
       spawns: optionalField(SpawnsBlock, mapping),
     },
-    "must be a mapping of namespace, settings, commands, setup, sync, fullSync, session, check, up, down, committed, secrets, host and spawns",
+    "must be a mapping of namespace, settings, commands, setup, sync, fullSync, check, up, down, committed, secrets, host and spawns",
   ).check(
     // Every compose file of the office is interpolated with the same process environment, which wins
     // over a package's own values, so a package's secrets carry its namespace.

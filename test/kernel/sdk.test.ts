@@ -89,7 +89,6 @@ const definition = Package.define({
   }),
   up: ({ host, office, updateExcluded }) => Effect.flatMap(updateExcluded({ add: [".typed/"] }), () => host.timers.set([{ id: "tick", calendar: "daily", run: [office.name] }])),
   down: ({ host }) => host.timers.clear(),
-  session: ({ settings }) => Effect.succeed(String(settings.enable)),
 });
 
 export default definition;

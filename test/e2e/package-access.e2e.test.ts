@@ -52,8 +52,8 @@ packages:
   - name: mirrors
     settings:
       mirrors:
-        - {name: notes, description: Shared notes, url: 'https://github.com/example/notes.git', push: true}
-        - {name: diary, description: Local only}
+        - {name: notes, url: 'https://github.com/example/notes.git', push: true}
+        - {name: diary}
 `);
   // As a fresh clone of the office has it: no package set, applied settings or pulled-in packages.
   rmSync(join(f.dir, ".office"), { recursive: true });
@@ -102,7 +102,7 @@ packages:
   - name: mirrors
     settings:
       mirrors:
-        - {name: notes, description: Shared notes, url: 'https://github.com/example/broken-notes.git', push: true}
+        - {name: notes, url: 'https://github.com/example/broken-notes.git', push: true}
 `);
   rmSync(join(f.dir, ".office"), { recursive: true });
 

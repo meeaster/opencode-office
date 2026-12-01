@@ -1,10 +1,13 @@
 {
   "name": "@office/repos",
-  "description": "The office's working repositories: described checkouts under repos/ that full sync clones and fetches without advancing, listed in every session.",
+  "description": "The office's working repositories: described checkouts under repos/ that full sync clones and fetches without advancing, listed in every OpenCode session by its plugin.",
   "private": true,
   "exports": {},
   "office": {
     "definition": "./office.ts",
-    "access": "./access.ts"
+    "access": "./access.ts",
+    "dependencies": [
+      "@office/opencode"
+    ]
   }
 }

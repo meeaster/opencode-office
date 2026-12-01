@@ -4,7 +4,8 @@ import { dirname, join } from "node:path";
 
 import { Effect, FileSystem, Schema } from "effect";
 import { type ExecutorAccess, PackageError } from "@office/sdk";
-import { adoptionMarker, type AppFolder, openDecodeOptions, rootFolder } from "./inventory.ts";
+import { adoptionMarker, type AppFolder, openDecodeOptions } from "./inventory.ts";
+import { rootFolder } from "./session.ts";
 
 const Optional = <S extends Schema.Top>(schema: S) => Schema.optionalKey(Schema.NullOr(schema));
 

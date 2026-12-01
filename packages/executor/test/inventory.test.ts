@@ -11,7 +11,8 @@ import type { Entry } from "@office/sdk";
 import { run } from "../../../test/support/effect.ts";
 import type { App } from "../handles.ts";
 import { appFolders as folders } from "../inventory.ts";
-import { recordContributed, sessionText } from "../session.ts";
+import { recordContributed } from "../record.ts";
+import { sessionText } from "../session.ts";
 
 let dir: string;
 
@@ -86,14 +87,15 @@ test("an adoption marker needs its folder's catalog ID, listed in catalog_apps",
 });
 
 test("a session lists the office's apps as they are now, the contributed apps the last sync recorded inside their package with a package.json, and catalog-only apps", async () => {
-  expect(await run(sessionText(dir, []))).toBe("");
+  // The text needs no platform services: the package's OpenCode plugin builds it.
+  expect(await Effect.runPromise(sessionText(dir, []))).toBe("");
 
   write(join(dir, "executor-apps/assistant/package.json"), '{"description":"Briefs and reports."}');
   write(join(dir, "packages/demo/executor-app/package.json"), '{"executor":{"title":"Widget"}}');
   write(join(dir, "packages/elsewhere/package.json"), '{"description":"Not the package\'s."}');
   await run(recordContributed(dir, [contribution(), { ...contribution("../elsewhere"), namespace: "outside" }, { ...contribution("missing"), namespace: "unfinished" }]));
 
-  expect((await run(sessionText(dir, ["github", "assistant"]))).split("\n").filter(line => line.startsWith("- "))).toEqual([
+  expect((await Effect.runPromise(sessionText(dir, ["github", "assistant"]))).split("\n").filter(line => line.startsWith("- "))).toEqual([
     "- `github` (catalog)",
     "- `executor-apps/assistant/`: Briefs and reports.",
     "- `widget` (package demo): Widget",

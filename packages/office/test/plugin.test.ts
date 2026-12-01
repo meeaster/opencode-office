@@ -140,7 +140,6 @@ test("a session gets the office's guidance once while it is unchanged and the co
   await plugin.prompt("ses_one");
   await plugin.prompt("ses_one");
 
-  // No `office` on the test's PATH, so packages add no text.
   expect(plugin.puts).toEqual([{ key: "office", value: await Effect.runPromise(officeInstructions(office)) }]);
   expect(plugin.tools.map(tool => [tool.name, tool.options])).toEqual([["compact_session", { codemode: false }]]);
 });

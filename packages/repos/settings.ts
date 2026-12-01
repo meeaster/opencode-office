@@ -5,6 +5,14 @@
 // settings unchecked, before any package set exists.
 import { Effect, Result, Schema, SchemaIssue } from "effect";
 
+/** Where working checkouts live, relative to the office root. */
+export const checkoutRoot = "repos";
+
+/** A checkout's office-relative folder, as sessions and messages show it. */
+export function checkoutPath(name: string): string {
+  return `${checkoutRoot}/${name}/`;
+}
+
 /** A text field: a string matching `pattern`; any other value, or none, reads `message`. */
 function text(pattern: RegExp, message: string, description: string) {
   return Schema.String.annotate({ message, description }).check(Schema.isPattern(pattern, { message }));

@@ -9,6 +9,8 @@ test("removed definition fields fail with the usual unknown-key error", () => {
     expect(parseManifest("demo", { [key]: {} })).toMatchObject(Result.fail([expect.stringContaining(`${key}: must be a mapping of`)]));
   }
 
+  expect(parseManifest("demo", { session: () => "text" })).toMatchObject(Result.fail([expect.stringContaining("session: must be a mapping of")]));
+
   for (const key of ["tools", "install", "services", "setting"]) {
     expect(parseManifest("demo", { host: { path: ["bin"], [key]: {} } })).toEqual(Result.fail([`host.${key}: must be a mapping of the fields this schema knows`]));
   }

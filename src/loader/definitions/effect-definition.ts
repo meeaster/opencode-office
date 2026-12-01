@@ -6,7 +6,7 @@
 // Effect of its context and never ran it.
 import { Context, type Duration, Effect, FileSystem, Path, Schema, Tracer } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import type { CheckInputs, CommandInputs, Definition, DownInputs, FullSyncInputs, IntegrationContext, PackageInputs, PackageServices, Run, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
+import type { CheckInputs, CommandInputs, Definition, DownInputs, FullSyncInputs, IntegrationContext, PackageServices, Run, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
 import { type Called, EffectSettings, MalformedSettings } from "../sources/manifest-schema.ts";
 import { ActiveTrace } from "../../lib/trace.ts";
 import { Unrun } from "./unrun.ts";
@@ -146,7 +146,7 @@ function wrapCommand(name: string, route: string, command: object, wrap: (handle
  * named for package `name`. A field that isn't a function is passed on as it is, for the parser to reject.
  */
 export function effectDefinition(name: string, definition: Definition<SettingsSchema>): object {
-  const { settings, commands, setup, sync, fullSync, session, check, up, down, ...rest } = definition;
+  const { settings, commands, setup, sync, fullSync, check, up, down, ...rest } = definition;
   const span = (what: string) => Effect.withSpan(`package.${name}.${what}`);
 
   return {
@@ -156,7 +156,6 @@ export function effectDefinition(name: string, definition: Definition<SettingsSc
     setup: fn(setup, run => (ctx: SetupContext<Settings>) => trackedSetup("its setup", unrun => run.call(definition, setupContext(ctx, unrun))).pipe(span("setup"))),
     sync: fn(sync, run => (inputs: SyncInputs) => ran(() => run.call(definition, inputs)).pipe(span("sync"))),
     fullSync: fn(fullSync, run => (inputs: FullSyncInputs) => ran(() => run.call(definition, inputs)).pipe(Effect.map(items => calledItems(items, name)), span("fullSync"))),
-    session: fn(session, run => (inputs: PackageInputs) => ran(() => run.call(definition, inputs)).pipe(span("session"))),
     check: fn(check, run => (inputs: CheckInputs) => ran(() => run.call(definition, inputs)).pipe(span("check"))),
     up: fn(up, run => (inputs: UpInputs) => ran(() => run.call(definition, inputs)).pipe(span("up"))),
     down: fn(down, run => (inputs: DownInputs) => ran(() => run.call(definition, inputs)).pipe(span("down"))),

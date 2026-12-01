@@ -1,6 +1,6 @@
-// An example of a package's full-sync work and session text. At each full `office sync` it checks
-// that every mirror with a URL answers, one item per mirror: an unreachable one fails that item,
-// and sync, without stopping the others. Every session gets the list of mirrors and descriptions.
+// An example of a package's full-sync work. At each full `office sync` it checks that every mirror
+// with a URL answers, one item per mirror: an unreachable one fails that item, and sync, without
+// stopping the others.
 import { Effect, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import { Package, type SyncItem } from "@office/sdk";
@@ -24,9 +24,4 @@ export default Package.define({
       return { ok: true, summary: "reachable" };
     })),
   }])),
-  session: ({ settings }) => Effect.succeed(settings.mirrors.length === 0 ? "" : [
-    "# Mirrors",
-    "",
-    ...settings.mirrors.map(({ name, description, url }) => `- ${name}: ${description}${url === undefined ? " (local only)" : ` (${url})`}`),
-  ].join("\n")),
 });

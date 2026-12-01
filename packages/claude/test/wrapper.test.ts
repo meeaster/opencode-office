@@ -131,28 +131,19 @@ test("launcher resolves mise shims and falls back to native when the shim is sta
   expect(missing.stderr).toContain("no Claude Code executable found on PATH");
 });
 
-test("the plugin's SessionStart hooks print the office package's session scope and the office's package text", () => {
+test("the plugin's SessionStart hook prints the office package's session scope", () => {
   const office = join(root, ".office/packages/office");
-  const tools = join(root, "tools");
   const hooks = JSON.parse(readFileSync(join(plugin, "hooks/hooks.json"), "utf8")).hooks.SessionStart[0].hooks as { command: string }[];
 
   cpSync(join(source, "../office/session-scope.txt"), join(office, "session-scope.txt"));
-  mkdirSync(tools);
-  writeFileSync(join(tools, "office"), '#!/bin/sh\nprintf "package text from %s\\n" "$*"\n', { mode: 0o755 });
 
   const output = hooks.map(({ command }) => spawnSync("/bin/sh", ["-c", command], {
     cwd: tmpdir(),
     encoding: "utf8",
-    env: { CLAUDE_PLUGIN_ROOT: plugin, PATH: `${tools}:/usr/bin:/bin` },
+    env: { CLAUDE_PLUGIN_ROOT: plugin, PATH: "/usr/bin:/bin" },
     timeout: 2000,
   }));
 
-  expect(output.map(result => result.status)).toEqual([0, 0]);
+  expect(output.map(result => [result.status, result.stderr])).toEqual([[0, ""]]);
   expect(output[0]?.stdout).toBe(readFileSync(join(source, "../office/session-scope.txt"), "utf8"));
-  expect(output[1]?.stdout).toBe(`package text from --office ${root} instructions --packages\n`);
-
-  const without = spawnSync("/bin/sh", [join(plugin, "hooks/package-text.sh")], { encoding: "utf8", env: { CLAUDE_PLUGIN_ROOT: plugin, PATH: "/usr/bin:/bin" }, timeout: 2000 });
-
-  expect(without.status).toBe(0);
-  expect(without.stderr).toBe("office: no office on PATH, so this session gets no package text\n");
 });

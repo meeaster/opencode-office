@@ -1,11 +1,14 @@
 {
   "name": "@office/executor",
-  "description": "Executor apps: deploys the office's executor-apps/, the apps packages offer and the catalog apps it lists to the office's Executor, with office apps deploy and office up, checks them, and lists them in every session.",
+  "description": "Executor apps: deploys the office's executor-apps/, the apps packages offer and the catalog apps it lists to the office's Executor, with office apps deploy and office up, checks them, and lists them in every OpenCode session by its plugin.",
   "private": true,
   "exports": {
     ".": "./handles.ts"
   },
   "office": {
-    "definition": "./office.ts"
+    "definition": "./office.ts",
+    "dependencies": [
+      "@office/opencode"
+    ]
   }
 }

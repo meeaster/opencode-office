@@ -238,7 +238,7 @@ export type SyncItem = {
   run(output: (line: string) => void): Run<ItemResult>;
 };
 
-/** What a package's `fullSync` and `session` get: the office, its settings and its machine folder. */
+/** What a package's `fullSync` gets beside `verbose`: the office, its settings and its machine folder. */
 export type PackageInputs<Settings = Readonly<Record<string, SettingValue>>> = {
   readonly office: OfficeInfo;
   readonly settings: Settings;
@@ -390,11 +390,6 @@ export type Definition<S extends SettingsSchema = NoSettings> = {
    * alongside other packages' work: one item's failure is reported and the rest go on.
    */
   fullSync?(inputs: FullSyncInputs<S["Type"]>): Run<readonly SyncItem[]>;
-  /**
-   * Text every new OpenCode and Claude Code session in the office gets, from the settings the last
-   * sync applied. Runs as each session starts, so it can describe files as they are then. Empty text adds nothing.
-   */
-  session?(inputs: PackageInputs<S["Type"]>): Run<string>;
   /** Runs at `office check` with every selected package loaded, and only reports: it must not write. */
   check?(inputs: CheckInputs<S["Type"]>): Run<readonly Problem[]>;
   /**

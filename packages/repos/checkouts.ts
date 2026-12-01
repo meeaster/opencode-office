@@ -10,15 +10,7 @@ import { Clock, Effect, FileSystem, type PlatformError, Predicate, Semaphore, St
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ItemResult } from "@office/sdk";
 import { redactUrl } from "@office/sdk/redact-url";
-import type { Entry } from "./settings.ts";
-
-/** Where working checkouts live, relative to the office root. */
-export const checkoutRoot = "repos";
-
-/** A checkout's office-relative folder, as sessions and messages show it. */
-export function checkoutPath(name: string): string {
-  return `${checkoutRoot}/${name}/`;
-}
+import { checkoutPath, checkoutRoot, type Entry } from "./settings.ts";
 
 /** Git, never asking for credentials on a terminal; its output streams read only when piped. */
 function git(args: readonly string[], cwd: string, output: "pipe" | "ignore") {

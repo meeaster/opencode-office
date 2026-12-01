@@ -25,7 +25,6 @@ test("a fresh office syncs and checks without the repos package and can use refe
   f.cli(0, "sync");
   expect(f.cli(0, "references", "list")).toContain("docs\t");
   expect(existsSync(join(f.dir, "references/docs/README.md"))).toBe(true);
-  expect(f.cli(0, "instructions", "--packages")).toBe("");
 
   const checked = f.cli(0, "check");
 

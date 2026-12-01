@@ -2,7 +2,7 @@
 // named before any Git; full sync clones at the declared ref and afterwards only fetches; a wrong
 // origin or an unreachable remote fails its checkout alone; local-only checkouts and package-only
 // operations run no Git on checkouts; withdrawal keeps every checkout; the office's own repository
-// never takes nested checkouts or scratch work; sessions get the inventory.
+// never takes nested checkouts or scratch work; the package's OpenCode plugin gives sessions the inventory.
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,6 +32,11 @@ function upstream(name: string, release = false) {
   git(["remote", "add", "origin", bare], work);
 
   return { url: `file://${bare}`, work };
+}
+
+/** The `repos` entry the office's installed repos plugin attaches to a session in `folder`, or "" for none. */
+async function inventoryOf(dir: string, folder = dir) {
+  return (await promptEntries(dir, folder, ["repos"])).repos ?? "";
 }
 
 /** An office selecting repos with `entries`, beside a reference; every Git command is logged with its folder. */
@@ -74,7 +79,7 @@ function state(dir: string) {
   };
 }
 
-test("a wrong declaration is named and stops the checkouts before any Git runs", () => {
+test("a wrong declaration is named and stops the checkouts before any Git runs", async () => {
   const o = office("invalid");
   const good = upstream("invalid-good");
   const entry = (text: string) => `        - ${text}\n`;
@@ -99,7 +104,7 @@ test("a wrong declaration is named and stops the checkouts before any Git runs",
   // nothing, full or package-only: no checkout's Git runs and sessions keep the last inventory.
   o.yaml(valid);
   o.cli(0, "sync");
-  const inventory = o.cli(0, "instructions", "--packages");
+  const inventory = await inventoryOf(o.dir);
 
   expect(inventory).toContain("- `repos/good/`: Fine");
   o.calls();
@@ -111,7 +116,7 @@ test("a wrong declaration is named and stops the checkouts before any Git runs",
     expect(twice, args.join(" ")).toContain("entries[1] (good): name is listed twice");
     expect(twice, args.join(" ")).toContain("no package set was published");
     expect(o.touching(o.calls(), o.path("repos")), args.join(" ")).toEqual([]);
-    expect(o.cli(0, "instructions", "--packages"), args.join(" ")).toBe(inventory);
+    expect(await inventoryOf(o.dir), args.join(" ")).toBe(inventory);
     o.calls();
   }
 
@@ -208,7 +213,7 @@ test("withdrawing an entry or the package keeps every checkout and stops managin
   const added = () => git(["add", "--all", "--dry-run"], o.dir);
 
   expect(added()).not.toMatch(/repos\/|scratch\//);
-  expect(o.cli(0, "instructions", "--packages")).toContain("- `repos/alpha/`: The alpha project");
+  expect(await inventoryOf(o.dir)).toContain("- `repos/alpha/`: The alpha project");
 
   // Withdrawing the entry: the checkout stays, sync leaves it alone and sessions stop listing it.
   o.yaml("        - {name: notes, description: Local notes}\n");
@@ -216,7 +221,7 @@ test("withdrawing an entry or the package keeps every checkout and stops managin
   o.cli(0, "sync");
   expect(o.touching(o.calls(), o.path("repos"))).toEqual([]);
   expect(state(o.path("repos/alpha"))).toEqual(kept);
-  expect(o.cli(0, "instructions", "--packages")).not.toContain("repos/alpha/");
+  expect(await inventoryOf(o.dir)).not.toContain("repos/alpha/");
 
   // Deselecting the package: the same, and no inventory at all.
   o.yaml(undefined);
@@ -225,8 +230,7 @@ test("withdrawing an entry or the package keeps every checkout and stops managin
   expect(o.touching(o.calls(), o.path("repos"))).toEqual([]);
   expect(state(o.path("repos/alpha"))).toEqual(kept);
   expect(readFileSync(o.path("repos/notes/today.md"), "utf8")).toBe("notes\n");
-  expect(o.cli(0, "instructions", "--packages")).toBe("");
-  expect(await promptEntries(o.dir, o.path("repos/alpha"))).not.toHaveProperty("packages");
+  expect(existsSync(o.path(".opencode/plugins/repos"))).toBe(false);
   expect(added()).not.toMatch(/repos\/|scratch\//);
 
   // A read-only reference is the references' own: it still updates to its ref.
@@ -254,23 +258,21 @@ test("every session gets the whole inventory, missing local checkouts included, 
   o.yaml(listed("Personal planning"));
   o.cli(0, "sync");
   write(o.path("repos/alpha/AGENTS.md"), "# Alpha's own instructions\n");
-  const text = o.cli(0, "instructions", "--packages");
-
-  expect(text).toContain("# Working repositories");
-  expect(text).toContain("- `repos/alpha/`: The alpha project\n- `repos/life/`: Personal planning (local only, missing here)");
 
   // The installed plugin attaches the same text at the root and inside a checkout, beside the office guidance.
-  const atRoot = await promptEntries(o.dir, o.dir);
-  const inside = await promptEntries(o.dir, o.path("repos/alpha"));
+  const atRoot = await promptEntries(o.dir, o.dir, ["office", "repos"]);
+  const inside = await promptEntries(o.dir, o.path("repos/alpha"), ["office", "repos"]);
 
-  expect(atRoot.packages).toBe(text.trim());
-  expect(inside.packages).toBe(text.trim());
+  expect(atRoot.repos).toContain("# Working repositories");
+  expect(atRoot.repos).toContain("- `repos/alpha/`: The alpha project\n- `repos/life/`: Personal planning (local only, missing here)");
+  expect(inside.repos).toBe(atRoot.repos);
   expect(inside.office).toBe(atRoot.office);
+  expect(atRoot).not.toHaveProperty("packages");
   expect(atRoot.office).not.toMatch(/\bdesks?\b/i);
 
   o.yaml(`        - {name: life, description: Plans and journal}\n`);
   o.cli(0, "sync");
-  const changed = (await promptEntries(o.dir, o.path("repos/alpha"))).packages;
+  const changed = await inventoryOf(o.dir, o.path("repos/alpha"));
 
   expect(changed).toContain("- `repos/life/`: Plans and journal (local only, missing here)");
   expect(changed).not.toContain("repos/alpha/");
@@ -332,7 +334,7 @@ test("fresh setup plans each declared remote for pushing from office.yaml as it 
   expect(existsSync(join(f.dir, "repos"))).toBe(false);
 });
 
-test("sync fetches only a checkout of the office's own, only from where its declared URL leads, only into remote-tracking branches; check and sessions classify each folder the same way", () => {
+test("sync fetches only a checkout of the office's own, only from where its declared URL leads, only into remote-tracking branches; check names what is wrong with each folder, and sessions say which are no checkout", async () => {
   const o = office("effective");
   const beta = upstream("effective-beta");
   const other = upstream("effective-other");
@@ -420,10 +422,11 @@ test("sync fetches only a checkout of the office's own, only from where its decl
   expect(checked).not.toContain("s3cret");
   expect(checked).not.toMatch(/repos\/(beta|beta-side|relative)\//);
 
-  const text = o.cli(0, "instructions", "--packages");
+  // A plugin runs no Git: a folder without .git is no checkout.
+  const text = await inventoryOf(o.dir);
 
-  expect(text).toContain("- `repos/file/`: A file (not a checkout here: is not a folder)");
-  expect(text).toContain("- `repos/plain/`: A plain folder (local only, not a checkout here: is not a Git checkout of its own)");
+  expect(text).toContain("- `repos/file/`: A file (not a checkout here)");
+  expect(text).toContain("- `repos/plain/`: A plain folder (local only, not a checkout here)");
   expect(text).toContain("- `repos/beta/`: Beta\n");
 });
 
