@@ -1,5 +1,5 @@
 import { Clock, Effect, FiberMap, Option } from "effect";
-import { parseDuration } from "./duration.ts";
+import { parseDuration } from "../duration.ts";
 
 export interface Settings {
   readonly interval: string;

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Effect, Option } from "effect";
 import { TestClock } from "effect/testing";
-import { parseDuration } from "../plugin/duration.ts";
+import { parseDuration } from "../duration.ts";
 import { makeWarming, type Message, type Settings, type Tokens, type WarmingEvent } from "../plugin/warming.ts";
 
 const warm: Tokens = { input: 4, cache: { read: 14_000, write: 35 } };
