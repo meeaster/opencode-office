@@ -364,7 +364,7 @@ const sdkChanged = Effect.fnUntraced(function* (pid: number, plan: ServerPlan) {
 });
 
 /** Whether something listens at the office's OpenCode address, or keeps the probe waiting. Effect's sockets don't tell a refusal from other failures. */
-function occupied(office: Office) {
+export function occupied(office: Office) {
   const url = serverAddress(office);
 
   return Effect.callback<boolean>((resume) => {

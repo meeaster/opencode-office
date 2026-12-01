@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -137,6 +138,7 @@ test("a package plugin is linked while declared, and gives way to a plugins: ent
   expect(changes).toContain("cloned plugin .office/plugins/demo");
   expect(changes).toContain("FAILED package demo: its plugin would be .opencode/plugins/demo, where the plugins: entry demo is cloned, so it isn't delivered; rename one of them");
   expect(changes).toContain("unlinked .opencode/plugins/demo for the plugins: entry of that name; restart OpenCode to pick up demo: it keeps the previous target of a moved plugin link");
+  expect(changes.filter(line => String(line).startsWith("restart OpenCode to load"))).toEqual([]);
   expect(readlinkSync(link)).toBe("../../.office/plugins/demo");
   expect(git(["rev-parse", "--show-toplevel"], link)).toBe(realpathSync(join(office, ".office/plugins/demo")));
 });
@@ -157,6 +159,40 @@ test("a package plugin is unlinked when its entry goes", async () => {
 
   expect(await sync(await readOffice(office))).toContain("unlinked .opencode/plugins/demo");
   expect(existsSync(link)).toBe(false);
+});
+
+test("with OpenCode listening, sync asks for a restart when it links a plugin or moves its link, not when the link stays", async () => {
+  const office = join(dir, "office");
+  const server = createServer(socket => socket.destroy()).listen(0, "127.0.0.1");
+
+  await new Promise(resolve => server.once("listening", resolve));
+
+  const host = `name: t\nopencode: { mode: host, url: http://127.0.0.1:${(server.address() as AddressInfo).port} }\n`;
+  const notice = (name: string) => `restart OpenCode to load plugin ${name}: a running server doesn't follow a new or moved plugin link (restart the server at http://127.0.0.1:${(server.address() as AddressInfo).port})`;
+
+  try {
+    writePackage(join(office, "packages/demo/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
+    write(join(office, "packages/demo/plugin/index.ts"), "export default { id: \"demo\", async setup() {} };\n");
+    write(join(office, "packages/demo/moved/index.ts"), "export default { id: \"demo\", async setup() {} };\n");
+    git(["init", "--quiet", office]);
+    write(join(office, "office.yaml"), host);
+    recordSharedTools(office);
+    await sync(await readOffice(office));
+    write(join(office, "office.yaml"), `${host}packages:\n  - name: demo\n`);
+
+    expect(await sync(await readOffice(office))).toContain(notice("demo"));
+    write(join(office, "packages/demo/plugin/index.ts"), "export default { id: \"demo\", async setup() {} }; // edited\n");
+    expect((await sync(await readOffice(office))).filter(line => String(line).includes("restart OpenCode"))).toEqual([]);
+
+    writePackage(join(office, "packages/demo/office.ts"), pluginDefinition("moved"), { dependencies: ["opencode"] });
+
+    const moved = await sync(await readOffice(office));
+
+    expect(moved).toContain("relinked .opencode/plugins/demo to ../../packages/demo/moved");
+    expect(moved).toContain(notice("demo"));
+  } finally {
+    server.close();
+  }
 });
 
 test("sync removes a copied package whose entry is gone, even an edited copy, and leaves the files it laid down, the office's own and a package written in the office", async () => {

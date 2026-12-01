@@ -16,6 +16,7 @@ import { type BundleRecord, bundlePackagePlugin, deliveredDifferences, readBundl
 import { type Declaration, readDeclarations, writeDeclarations } from "./declarations.ts";
 import { pluginEntrypoints } from "./entrypoints.ts";
 import { officeFailure, typeAt } from "./files.ts";
+import { occupied, serverUnit } from "./host-server.ts";
 import { cloneFolder, entries, entry as entryAt, pluginFolder, readCopies, writeCopies } from "./ownership.ts";
 
 export { stagingFolder };
@@ -256,6 +257,13 @@ const unlinkPlugin = Effect.fnUntraced(function* (folder: string, name: string, 
   yield* fs.remove(path);
 });
 
+/** A running server loads a new or moved link at its own path, where the plugin's imports don't resolve, until it restarts. */
+function linkRestartNotice(office: Office, names: readonly string[]) {
+  const how = office.opencode.managed === undefined ? `restart the server at ${office.opencode.url}` : `systemctl --user restart ${serverUnit(office)}, from a terminal outside OpenCode`;
+
+  return `restart OpenCode to load plugin ${names.join(", ")}: a running server doesn't follow a new or moved plugin link (${how})`;
+}
+
 function restartNotice(name: string) {
   return `restart OpenCode to pick up ${name}: it keeps the previous target of a moved plugin link`;
 }
@@ -391,6 +399,8 @@ export const deliverPlugins = Effect.fn("opencode.deliverPlugins")(function* (of
     changes.push(cloned.has(name) ? `unlinked ${pluginFolder}/${name} for the plugins: entry of that name; ${restartNotice(name)}` : `unlinked ${pluginFolder}/${name}`);
   }
 
+  const placed: string[] = [];
+
   for (const [name, plugin] of installed.plugins) {
     const at = `${pluginFolder}/${name}`;
     const target = current.get(name)?.target;
@@ -398,7 +408,8 @@ export const deliverPlugins = Effect.fn("opencode.deliverPlugins")(function* (of
     if (plugin.kind === "link") {
       if (target === plugin.target) continue;
       yield* placeLink(office, join(folder, name), plugin.target, target);
-      changes.push(target === undefined ? `linked ${at}` : `relinked ${at} to ${plugin.target}; ${restartNotice(name)}`);
+      changes.push(target === undefined ? `linked ${at}` : `relinked ${at} to ${plugin.target}`);
+      placed.push(name);
       continue;
     }
 
@@ -422,6 +433,8 @@ export const deliverPlugins = Effect.fn("opencode.deliverPlugins")(function* (of
   }
 
   if (JSON.stringify([...bundled].sort()) !== JSON.stringify([...records].sort())) yield* writeBundleRecords(office, bundled);
+
+  if (placed.length > 0 && (yield* occupied(office))) changes.push(linkRestartNotice(office, placed));
 
   return changes;
 }, officeFailure, Effect.scoped);
