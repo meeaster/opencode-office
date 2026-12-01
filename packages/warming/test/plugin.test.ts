@@ -1,0 +1,71 @@
+import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Plugin } from "@opencode/plugin/effect";
+import { Effect, Queue, Stream } from "effect";
+
+import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
+import { bundlePlugin } from "../../../src/tool.ts";
+import { run } from "../../../test/support/effect.ts";
+import { effectPluginContext, importPlugin, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+
+test("the plugin follows the applied settings and pings an idle main session with a described synthetic message", async () => {
+  const office = realpathSync(mkdtempSync(join(tmpdir(), "warming-")));
+  const hooks = new Map<string, (event: { sessionID: string }) => Effect.Effect<void>>();
+  const synthetic: unknown[] = [];
+  const events = Effect.runSync(Queue.unbounded<{ type: string; data: { sessionID: string } }>());
+  const registration = { dispose: Effect.void };
+  const delivered = join(office, ".opencode/plugins/warming");
+
+  writeFileSync(join(office, "office.yaml"), "name: test\npackages: [warming]\n");
+  mkdirSync(join(office, ".office/packages/warming"), { recursive: true });
+  mkdirSync(delivered, { recursive: true });
+  writeFileSync(join(delivered, "index.js"), await run(bundlePlugin("warming")));
+  await run(writeAppliedSnapshot(office, { warming: { interval: "1s", window: "30m", models: { "claude-agent/opus": {} } } }));
+
+  const plugin = await importPlugin<Plugin.Plugin>(join(delivered, "index.js"));
+  const close = await startPlugin(plugin, {
+    ...effectPluginContext({
+      session: {
+        hook: (name, callback) => Effect.sync(() => {
+          // SAFETY: The plugin's hooks read only sessionID.
+          hooks.set(String(name), callback as never);
+
+          return registration;
+        }),
+        get: ({ sessionID }) => Effect.succeed({ id: sessionID, parentID: sessionID === "ses_child" ? "ses_main" : undefined } as never),
+        context: () => Effect.succeed([{ type: "user" }, { type: "assistant", model: { providerID: "claude-agent", id: "opus", variant: "high" }, tokens: { input: 4, output: 4, reasoning: 0, cache: { read: 100, write: 1 } } }] as never),
+        synthetic: input => Effect.sync(() => { synthetic.push(input); }) as never,
+      },
+    }),
+    // SAFETY: The plugin subscribes to session events and reads type and data.sessionID.
+    event: { subscribe: () => Stream.fromQueue(events) } as never,
+  });
+  const hook = (name: string, sessionID: string) => Effect.runPromise(hooks.get(name)?.({ sessionID }) ?? Effect.die(`no ${name} hook`));
+
+  try {
+    await hook("prompt", "ses_child");
+    await hook("experimental.idle", "ses_child");
+    for (const sessionID of ["ses_main", "ses_started", "ses_context", "ses_model"]) {
+      await hook("prompt", sessionID);
+      await hook("experimental.idle", sessionID);
+    }
+    await Bun.sleep(300);
+    // Each cancels its session's pending ping: an execution, a model request in a continued one, a model change.
+    Effect.runSync(Queue.offer(events, { type: "session.execution.started", data: { sessionID: "ses_started" } }));
+    await hook("context", "ses_context");
+    Effect.runSync(Queue.offer(events, { type: "session.model.selected", data: { sessionID: "ses_model" } }));
+    await Bun.sleep(1000);
+    expect(synthetic).toEqual([{
+      sessionID: "ses_main",
+      text: `<warming>Cache keep-alive. Reply "ok" and use no tools.</warming>`,
+      description: "Cache keep-alive",
+      metadata: { warming: true },
+      resume: true,
+    }]);
+  } finally {
+    await close();
+    rmSync(office, { recursive: true, force: true });
+  }
+});

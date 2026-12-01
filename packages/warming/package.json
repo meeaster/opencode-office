@@ -1,0 +1,10 @@
+{
+  "name": "@office/warming",
+  "description": "Keeps the prompt cache of idle main sessions on the listed models warm with a short keep-alive turn, within a window after the owner's last prompt.",
+  "private": true,
+  "exports": {},
+  "office": {
+    "definition": "./office.ts",
+    "dependencies": ["@office/opencode"]
+  }
+}
