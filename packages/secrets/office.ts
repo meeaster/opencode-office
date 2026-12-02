@@ -2,7 +2,8 @@ import { Effect, Option } from "effect";
 import { type CheckInputs, Package, type Problem } from "@office/sdk";
 import { decryptCommand, get, remove, set, toolsOf } from "./commands.ts";
 import { declaredSecrets, officeOwner, Settings } from "./declared.ts";
-import { isGenerated, secrets } from "./handles.ts";
+import { isEnvironment, isGenerated, secrets } from "./handles.ts";
+import { list } from "./list.ts";
 import { decrypts, ownerFile, providedFolder, storedNames, storedOwners } from "./store.ts";
 
 /** How a check line names an owner's secret: the office's, or a package's. */
@@ -11,7 +12,8 @@ const whose = (owner: string, name: string) => `${owner === officeOwner ? "the o
 /**
  * For every owner with a declaration or a store in `secrets/provided/`: a warning for each provided
  * secret its store doesn't hold and each value it holds that nothing declares, from the plain key
- * names, and a failure for a store this machine can't decrypt. Never a value.
+ * names, and a failure for a store this machine can't decrypt. Environment secrets the same way,
+ * against the server's file, whose decryption the managed server's own check covers. Never a value.
  */
 const check = ({ office, entries, settings, machineData }: CheckInputs<Settings>) => Effect.gen(function* () {
   const declared = declaredSecrets(entries, settings);
@@ -20,8 +22,8 @@ const check = ({ office, entries, settings, machineData }: CheckInputs<Settings>
   const problems: Problem[] = stores.strays.map(name => ({ level: "warning", message: `${providedFolder}/${name} isn't an owner's store (<package>.enc.json, or office.enc.json); move it out of ${providedFolder}/` }));
 
   for (const owner of owners) {
-    const provided = declared.filter(entry => entry.owner === owner && !isGenerated(entry.secret)).map(entry => entry.secret.name);
-    const stored = yield* storedNames(office.dir, owner);
+    const provided = declared.filter(entry => entry.owner === owner && !isGenerated(entry.secret) && !isEnvironment(entry.secret)).map(entry => entry.secret.name);
+    const stored = yield* storedNames(office.dir, ownerFile(owner));
     const names = Option.getOrElse(stored, (): readonly string[] => []);
 
     for (const name of provided.filter(name => !names.includes(name))) problems.push({ level: "warning", message: `${whose(owner, name)} is not provided; run: office secrets set ${owner} ${name}` });
@@ -34,8 +36,30 @@ const check = ({ office, entries, settings, machineData }: CheckInputs<Settings>
     const locked = (why: string) => `${owner === officeOwner ? "the office's" : `package ${owner}'s`} secrets in ${ownerFile(owner)} can't be decrypted here: ${why}`;
 
     if (tools._tag === "Failure") problems.push({ level: "failed", message: locked(tools.failure.message) });
-    else if (!(yield* decrypts(office.dir, owner, tools.success))) problems.push({ level: "failed", message: locked(`this machine has no age identity for it; on a machine that can decrypt it, add this machine's recipient (age-keygen -y <identity>) to .sops.yaml and run: sops updatekeys ${ownerFile(owner)}`) });
+    else if (!(yield* decrypts(office.dir, ownerFile(owner), tools.success))) problems.push({ level: "failed", message: locked(`this machine has no age identity for it; on a machine that can decrypt it, add this machine's recipient (age-keygen -y <identity>) to .sops.yaml and run: sops updatekeys ${ownerFile(owner)}`) });
   }
+
+  const environment = declared.filter(entry => isEnvironment(entry.secret));
+  const file = office.serverSecrets;
+
+  if (office.mode === "host") {
+    for (const { owner, secret } of environment) problems.push({ level: "warning", message: `${whose(owner, secret.name)} is declared env: true, but opencode.managed is off, so no server receives it` });
+
+    return problems;
+  }
+
+  if (file === undefined) {
+    for (const { owner, secret } of environment) problems.push({ level: "warning", message: `${whose(owner, secret.name)} is declared env: true, but office.yaml names no secrets.server file to keep it in: add secrets.server: secrets/server.enc.json under secrets:` });
+
+    return problems;
+  }
+
+  const held = Option.getOrElse(yield* storedNames(office.dir, file), (): readonly string[] => []);
+  const injected = environment.map(entry => entry.secret.name);
+
+  for (const { owner, secret } of environment.filter(entry => !held.includes(entry.secret.name))) problems.push({ level: "warning", message: `${whose(owner, secret.name)} is not provided; run: office secrets set ${owner} ${secret.name}` });
+
+  for (const name of held.filter(name => !injected.includes(name))) problems.push({ level: "warning", message: `${file} holds ${name}, which nothing declares; run: office secrets remove office ${name}, or declare it with env: true` });
 
   return problems;
 });
@@ -46,6 +70,7 @@ export default Package.define({
     "secrets set": set,
     "secrets get": get,
     "secrets remove": remove,
+    "secrets list": list,
     "secrets decrypt": decryptCommand,
   },
   setup: ctx => ctx.registry(secrets),

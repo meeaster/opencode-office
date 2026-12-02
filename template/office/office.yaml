@@ -19,7 +19,7 @@ opencode:
 #  env_commands:
 #    GITHUB_MCP_TOKEN: gh auth token
 # secrets:
-#   server: secrets/server.enc.yaml  # optional flat SOPS-encrypted mapping for managed OpenCode
+#   server: secrets/server.enc.json  # optional: env: true secrets, office secrets set stores them, for managed OpenCode
 
 # Optional: who the office commits as, the git default for its cron jobs (a repository's own config
 # overrides it), and `credentials: gh` to authenticate HTTPS remotes with the host's gh login.

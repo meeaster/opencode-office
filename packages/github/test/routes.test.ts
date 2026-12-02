@@ -33,7 +33,7 @@ test("the direct route is on by default; the Executor app and read-only mode are
 
 const registered = { dispose: Effect.void };
 
-const store = (office: string, value: string) => run(storeValue(office, "github", "GITHUB_TOKEN", Redacted.make(value), { sops: "sops", identity: identity() }));
+const store = (office: string, value: string) => run(storeValue(office, "secrets/provided/github.enc.json", "GITHUB_TOKEN", Redacted.make(value), { sops: "sops", identity: identity() }));
 
 /**
  * The delivered plugin in an office that applied `routes`, with `token` stored as GITHUB_TOKEN (none

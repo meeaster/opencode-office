@@ -560,7 +560,7 @@ A definition declares:
 | Key | |
 |---|---|
 | `settings` | One `Schema.Struct` of the package's settings; see "Settings". Without it, the package accepts none |
-| `commands` | Its CLI commands by name: `{ summary, usage?, aliases? }` and exactly one handler, `result` or `run` (see below). The handler receives `{ office, machineData, entries, settings, args, executor, replaceSetting, updateExcluded }`: `office`, the office's folder (`dir`), its `name`, its `mode` (`host` or `managed-host`) and the `launcher` that runs office here; `machineData`, the package's machine folder (see "Machine folder" below); `entries`, which reads a registry; the package's settings as `office.yaml` has them in that run; `args`, the words typed after the command's name; `executor`, the office's Executor (see "Executor access" below); `replaceSetting(path, value)`, which rewrites one scalar that already exists in the package's own settings in `office.yaml`, keeping every other character of the file; and `updateExcluded` (see `up`). `usage`, such as `<path>`, follows the name in help. A package with only `commands` works |
+| `commands` | Its CLI commands by name: `{ summary, usage?, aliases? }` and exactly one handler, `result` or `run` (see below). The handler receives `{ office, machineData, entries, settings, args, executor, replaceSetting, updateExcluded }`: `office`, the office's folder (`dir`), its `name`, its `mode` (`host` or `managed-host`), the `launcher` that runs office here and `serverSecrets`, the office-relative file `secrets.server` names, when it names one; `machineData`, the package's machine folder (see "Machine folder" below); `entries`, which reads a registry; the package's settings as `office.yaml` has them in that run; `args`, the words typed after the command's name; `executor`, the office's Executor (see "Executor access" below); `replaceSetting(path, value)`, which rewrites one scalar that already exists in the package's own settings in `office.yaml`, keeping every other character of the file; and `updateExcluded` (see `up`). `usage`, such as `<path>`, follows the name in help. A package with only `commands` works |
 | `sync(inputs)` | Optional. Runs at each sync that switches and applies the package set with every selected package loaded, after every `setup`, with `{ office, machineData, entries, settings, exclude, updateExcluded }`. Succeeds with the lines to print, which sync shows under the package's name. See "Sync and check functions" |
 | `fullSync(inputs)` | Optional. Work only a full `office sync` does, as a list of items `{ item, run(output) }`, each shown as a part of sync's progress; see "Full-sync work and access" |
 | `check(inputs)` | Optional. Runs at `office check` with every selected package loaded, with the same inputs, `host`, whose timers it can only read: `host.timers.set` and `clear` fail there, and `executor`, which only reads: anything but a GET, and `linkOpenCode`, fail. Succeeds with problems, each `{ level: "warning" \| "failed", message }`. It only reports: it must write nothing |
@@ -963,7 +963,7 @@ setup: ctx => Effect.gen(function* () {
 }),
 ```
 
-The name starts with the namespace in capitals with `_` for `-`, and can't be one of its generated secrets or a setting's variable; a generated secret comes only from the definition's `secrets` field. The owner stores the value with `office secrets set <package> <name>`, and `office check` warns while it is missing (see "Provided secrets").
+The name starts with the namespace in capitals with `_` for `-`, and can't be one of its generated secrets or a setting's variable; a generated secret comes only from the definition's `secrets` field. The owner stores the value with `office secrets set <package> <name>`, and `office check` warns while it is missing (see "Provided secrets"). With `env: true` it is an environment secret instead: kept in the managed server's secrets file and injected into the server's environment, where every session's shell can read it. Prefer `readSecret` whenever the package's plugin or script can read on demand.
 
 A plugin or script reads it with `readSecret(officeRoot, { package, name })` from `@office/secrets/applied` (`effect`, Node's built-ins and `@office/tools/applied` only, so a plugin bundle carries it). It runs the office's applied SOPS directly, with the process's age identity, and never fails: it succeeds with `{ state: "ready", value }`, a `Redacted` value exactly as stored; `{ state: "missing" }`, from the file's plain key names, without decrypting; or `{ state: "locked", reason }` when the office's SOPS isn't ready or this machine can't decrypt the file. It waits for SOPS, so it can't run in a transform's synchronous callback: decrypt in the plugin's effect, again for each element of `watchSecret(officeRoot, package)`, which follows the file through a write in place, a replacement, a removal and the creation of `secrets/` and `secrets/provided/`, and serve the value it holds. The `design` package's plugin does this with Doop's agent key.
 
@@ -1385,9 +1385,30 @@ creation_rules:
 
 On a new computer, a newly generated identity **cannot** decrypt an existing office. Send its public recipient to an already-authorized host. There, add it to `.sops.yaml`, run `sops updatekeys` on each encrypted file in `secrets/`, review/commit those encrypted files, and sync them to the new host. Use ordinary `sops <file>` for later edits; `updatekeys` changes enrollment, not the secret values. Keep authorized recovery identities backed up.
 
-For a managed OpenCode server, optionally add `server: secrets/server.enc.yaml` under `secrets:`. Extend the `.sops.yaml` creation rule to `secrets/.*\.enc\.(json|yaml)$` (or add a separate YAML rule with the authorized recipients). Create/edit it with the office's `sops secrets/server.enc.yaml`, or pipe a flat YAML mapping into `sops encrypt --input-type yaml --output-type yaml --filename-override secrets/server.enc.yaml /dev/stdin` and save only the encrypted output. Use valid environment names and quote values so they are strings. Do not duplicate a name from `env_commands` or set startup variables such as `PATH`, `HOME` or the service password here.
+For a managed OpenCode server, optionally add `server: secrets/server.enc.json` (or `.enc.yaml`) under `secrets:`: a flat SOPS file whose values the server gets as environment variables. The `.sops.yaml` rule `office setup` writes, `secrets/.*\.enc\.(json|yaml)$`, covers it. Each variable is an environment secret: declare it with `env: true`, as an office entry of the `secrets` package or a package's `secrets.add`, and set it with `office secrets set`:
 
-`office up` and `office check` validate that the server file decrypts and has the expected shape, withholding values on failure. The unit uses `sops exec-env --same-process` and an absolute age key path to pass plaintext to the server and its children, not a file or container. After editing it, run `office up --upgrade` to apply it. When there is no server file, the unit runs without SOPS. The Executor owner plaintext stays in host memory.
+```yaml
+secrets:
+  server: secrets/server.enc.json
+packages:
+  - name: secrets
+    settings:
+      entries:
+        - { name: HA_MCP_SECRET_PATH, label: Home Assistant MCP secret path, env: true }
+```
+
+```text
+$ office secrets set office HA_MCP_SECRET_PATH
+Home Assistant MCP secret path (injected into the OpenCode server's environment)
+Value:
+Stored in secrets/server.enc.json. Restart pending: run office up --upgrade to apply.
+```
+
+`set` creates the file when it is missing and fails, writing nothing, when `secrets.server` is unset. It doesn't restart the server, which would cut off every running session: run `office up --upgrade` when you're ready. `remove` takes a value out and leaves the file a valid empty map, so the server still starts. An environment secret's name must be one the server may take (not `PATH`, `HOME`, the service password or an `OFFICE_`, `XDG_`, `SOPS_` or `LD_` name) and not one `env_commands` sets, and only one owner may declare it; packages fail to load otherwise, naming the entry. Edit the file with `sops` itself only to recover it.
+
+An environment secret is in the server's environment, so every session's shell, and anything it runs, can read it. A plugin that can read its secret on demand should use a provided secret and `readSecret` instead (see "Declaring a provided secret").
+
+`office up` and `office check` validate that the server file decrypts and has the expected shape, withholding values on failure. The unit uses `sops exec-env --same-process` and an absolute age key path to pass plaintext to the server and its children, not a file or container. A changed file shows `restart pending` in `office up` and `office check`; `office up --upgrade` applies it. When there is no server file, the unit runs without SOPS. The Executor owner plaintext stays in host memory.
 
 ### Provided secrets
 
@@ -1401,7 +1422,7 @@ packages:
         - { name: ROUTER_ADMIN_PASSWORD, label: Router admin password }
 ```
 
-Each entry has a `name` in capitals, a `label`, and optionally a `guide` (where to get it) and a `pattern` (a regular expression the value must match). In your own terminal:
+Each entry has a `name` in capitals, a `label`, and optionally a `guide` (where to get it), a `pattern` (a regular expression the value must match) and `env: true`, which makes it an environment secret, kept in the server's file instead (see the managed server's secrets above). In your own terminal:
 
 ```text
 $ office secrets set design DOOP_AGENT_KEY       # prints the label and guide; a hidden prompt, or one line on standard input
@@ -1412,6 +1433,20 @@ $ office secrets remove design DOOP_AGENT_KEY
 
 `set` refuses a name nothing declares and a value that doesn't match the pattern, and never takes the value as an argument or echoes it. On a terminal it asks with echo off; otherwise it reads one line from standard input (`pass show doop | office secrets set design DOOP_AGENT_KEY`); with neither it fails. It changes one value with `sops set`, which leaves the others' ciphertext as it was, so two machines changing different values don't conflict on the rest; an owner's first value creates the file with the recipients of `.sops.yaml`'s creation rule, and `set` fails, writing nothing, when no rule covers it. `remove` uses `sops unset`, and deletes the file when it held nothing else. Commit the files. On a terminal, echo goes off before the prompt shows and comes back however `set` ends, Ctrl-C included; without `stty` it asks nothing and wants the value on standard input. The value travels only on SOPS's standard input and output: never a command's arguments or environment, a log, the trace (`OFFICE_TRACE`), the applied settings or a unit file.
 
+`office secrets list` shows every secret, its owner, kind and state, from the files' plain key names and the generated values' files; it decrypts a file only to tell whether this machine can, and never prints a value, so an agent may run it. `--env` keeps only the environment secrets:
+
+```text
+$ office secrets list
+OWNER         NAME                     KIND         STATE
+office        HA_MCP_SECRET_PATH       environment  set
+office        UNIFI_NETWORK_HOST       environment  missing     office secrets set office UNIFI_NETWORK_HOST
+design        DOOP_AGENT_KEY           provided     missing     office secrets set design DOOP_AGENT_KEY
+chatgpt-apps  CHATGPT_APPS_BRIDGE_KEY  generated    set
+—             LEGACY_THING             environment  undeclared  office secrets remove office LEGACY_THING
+```
+
+A state is `set`, `missing`, `undeclared` (a stored value nothing declares; a server key nothing declares has owner `—`) or `locked` (this machine can't decrypt the file).
+
 `office check` reports, from the files' plain key names, never a value:
 
 ```text
@@ -1420,7 +1455,7 @@ WARN package secrets: package design's secret DOOP_AGENT_KEY is stored but nothi
 FAIL package secrets: package design's secrets in secrets/provided/design.enc.json can't be decrypted here: this machine has no age identity for it; on a machine that can decrypt it, add this machine's recipient (age-keygen -y <identity>) to .sops.yaml and run: sops updatekeys secrets/provided/design.enc.json
 ```
 
-A declared secret that isn't provided is a warning: `office setup` doesn't ask for it, since a key such as Doop's can only be made once the service runs. It covers every owner that declares something, `office`, and every store in `secrets/provided/`, so a package removed from `office.yaml` leaves its values named for removal; a file there that isn't `<owner>.enc.json` is a warning too. A provided secret reaches its package's plugin or script only on demand, through `readSecret`, and is never put in a process's environment, so an accidental `env` or log doesn't show it. A same-user session can still read it on purpose, with `office secrets get` or the age identity: keep a credential sessions must not reach in Executor.
+It reports environment secrets the same way, against the server's file: one not in it is not provided, and a key there nothing declares is named for removal (`secrets/server.enc.json holds LEGACY_THING, which nothing declares; run: office secrets remove office LEGACY_THING, or declare it with env: true`); a declaration with no `secrets.server`, or with `opencode.managed` off, is a warning too. A declared secret that isn't provided is a warning: `office setup` doesn't ask for it, since a key such as Doop's can only be made once the service runs. It covers every owner that declares something, `office`, and every store in `secrets/provided/`, so a package removed from `office.yaml` leaves its values named for removal; a file there that isn't `<owner>.enc.json` is a warning too. A provided secret reaches its package's plugin or script only on demand, through `readSecret`, and is never put in a process's environment, so an accidental `env` or log doesn't show it. A same-user session can still read it on purpose, with `office secrets get` or the age identity: keep a credential sessions must not reach in Executor.
 
 An earlier `office` had a Claude gateway (a `claude:` block feeding Claude Code a gateway token and base URL). It is gone: delete the `claude:` block and retire its credential and settings. Check for the old plaintext `<state>/runtime/claude/gateway.json` and remove it if no other installation uses it.
 

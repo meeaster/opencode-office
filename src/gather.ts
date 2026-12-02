@@ -5,16 +5,17 @@
 // entries become its claims. Commands, help, sync's admission and `office check` all gather this way,
 // once per evaluated package set, and each decides what a problem means. Nothing is read from an
 // earlier run, and nothing is saved for a later one.
-import { Effect, Result } from "effect";
+import { Effect, Result, Schema } from "effect";
 
 import type { Entries, RegistryRef, SettingValue } from "../sdk/index.ts";
-import { secrets } from "../packages/secrets/handles.ts";
+import { isEnvironment, secrets } from "../packages/secrets/handles.ts";
 import { type AssetPaths, contributedAssets } from "./features/opencode/assets.ts";
 import { machineCollection, project, type ProjectedPackage, recipeSystem } from "./features/mise-integration/projection.ts";
 import { toolProblems } from "./features/tools/admission.ts";
 import { packageDeliveryDir } from "./bound-paths.ts";
 import { declaredCommands, nameProblems, type NameProblem, type RegisteredCommand } from "./command-table.ts";
 import type { Office } from "./office.ts";
+import { ServerVariable } from "./schema.ts";
 import { type InstalledPackage, installedPackages, type InstalledPackages, problemLine } from "./loader/definitions/inventory.ts";
 import { registerPackages } from "./loader/definitions/registration.ts";
 import { decodeEntry } from "./loader/definitions/settings.ts";
@@ -116,7 +117,7 @@ export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (offi
   const parsed = parseEntries(setUp, new Map(inventory.installed.map(item => [item.entry.name, item.manifest.secrets])), new Map(inventory.installed.map(item => [item.entry.name, Object.keys(settingProperties(item.manifest.settings)).map(setting => settingVariable(item.manifest.namespace, setting))])));
   const packages: GatheredPackage[] = [];
 
-  problems.push(...parsed.problems);
+  problems.push(...parsed.problems, ...environmentProblems(parsed.entries, setUp, office));
 
   // Each package whose additions parsed gets its machine claims; any failure is that package's problem.
   for (const item of inventory.installed) {
@@ -331,6 +332,35 @@ function officeOwnerProblems(entries: Entry[], setUp: SetUp[]): GatherProblem[] 
     packages: ["office", secrets.id], named: true,
     message: `secrets ${value.name} is declared both by package office and by the office's own entries (the secrets package's settings), which share one owner, office; rename or remove the entry`,
   }));
+}
+
+const isServerVariable = Schema.is(ServerVariable);
+
+/**
+ * Environment secrets, which `env: true` declares, become the managed OpenCode server's variables
+ * from one file: each name must be one the server may take and not one `opencode.env_commands`
+ * sets, and only one owner may declare it. The office's own entries are the secrets package's.
+ */
+function environmentProblems(entries: Entry[], setUp: SetUp[], office: Pick<Office, "opencode">): GatherProblem[] {
+  const settings = setUp.find(item => item.name === secrets.id)?.settings.entries;
+  const own = Array.isArray(settings) ? settings.flatMap(entry => entry !== null && typeof entry === "object" && !Array.isArray(entry) && entry.env === true && typeof entry.name === "string" ? [{ owner: "office", name: entry.name, by: secrets.id }] : []) : [];
+  const declared = [...readEntries(entries, secrets).flatMap(({ owner, value }) => isEnvironment(value) ? [{ owner, name: value.name, by: owner }] : []), ...own];
+  const commands = Object.keys(office.opencode.managed?.envCommands ?? {});
+  const problems: GatherProblem[] = [];
+  const first = new Map<string, (typeof declared)[number]>();
+
+  for (const secret of declared) {
+    const earlier = first.get(secret.name);
+
+    if (!isServerVariable(secret.name)) problems.push({ packages: [secret.by], message: `secrets ${secret.name}: env: true, but the managed OpenCode server reserves ${secret.name} for its startup` });
+    else if (commands.includes(secret.name)) problems.push({ packages: [secret.by], message: `secrets ${secret.name}: env: true, but opencode.env_commands also sets ${secret.name}; remove one` });
+
+    if (earlier === undefined) first.set(secret.name, secret);
+    // One owner's name twice is refused already, by its key or as the office's own.
+    else if (earlier.owner !== secret.owner) problems.push({ packages: [earlier.by, secret.by], named: true, message: `secrets ${secret.name} is declared env: true by both ${earlier.owner} and ${secret.owner}, which would set one server variable; rename one` });
+  }
+
+  return problems;
 }
 
 /** Two entries of one registry with the same key, each registry's `key` and `keyScope` deciding. */

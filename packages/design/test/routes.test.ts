@@ -44,7 +44,7 @@ async function plugin(routes: Routes, name: string, { key = "dpk_stored-key", re
   const { state } = await useHostSops(office);
 
   if (recipientFile !== undefined) sopsConfig(office, recipient(join(state, recipientFile)));
-  if (key !== "") await run(storeValue(office, "design", "DOOP_AGENT_KEY", Redacted.make(key), { sops: "sops", identity: identity() }));
+  if (key !== "") await run(storeValue(office, "secrets/provided/design.enc.json", "DOOP_AGENT_KEY", Redacted.make(key), { sops: "sops", identity: identity() }));
 
   const close = await startPlugin(loaded, effectPluginContext({
     skill: { transform: add => Effect.sync(() => (add(skillEditor(info => { skill = info.content; })), registered)), reload: () => Effect.void },

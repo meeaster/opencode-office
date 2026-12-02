@@ -20,8 +20,10 @@ function officeMode(office: Pick<Office, "opencode">): OfficeInfo["mode"] {
 }
 
 /** The office a package's function gets: a fresh object each call, so one package can't change another's. */
-export function officeInfo(office: Pick<Office, "dir" | "name" | "opencode">): OfficeInfo {
-  return { dir: office.dir, name: office.name, mode: officeMode(office), launcher: officeCommand() };
+export function officeInfo(office: Pick<Office, "dir" | "name" | "opencode" | "secrets">): OfficeInfo {
+  const info: OfficeInfo = { dir: office.dir, name: office.name, mode: officeMode(office), launcher: officeCommand() };
+
+  return office.secrets?.server === undefined ? info : { ...info, serverSecrets: office.secrets.server };
 }
 
 /**

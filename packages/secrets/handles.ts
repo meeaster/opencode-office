@@ -28,13 +28,16 @@ const isRegExp = (source: string) => {
 
 /**
  * A value the owner provides with `office secrets set`: what `set` shows them (`label`, and `guide`,
- * where to get it), and a `pattern` the value must match.
+ * where to get it), and a `pattern` the value must match. With `env: true` it is an environment
+ * secret: kept in the file office.yaml's `secrets.server` names, and injected into the managed
+ * OpenCode server's environment; without it, kept in its owner's store and read on demand.
  */
 export const Provided = Schema.Struct({
   name: Name,
   label: Schema.String.check(Schema.isMinLength(1)),
   guide: Schema.optionalKey(Schema.String),
   pattern: Schema.optionalKey(Schema.String.check(Schema.makeFilter(isRegExp, { message: "must be a regular expression" }))),
+  env: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Provided = typeof Provided.Type;
@@ -43,6 +46,11 @@ export type Secret = Generated | Provided;
 
 export function isGenerated(secret: Secret): secret is Generated {
   return "generate" in secret;
+}
+
+/** Whether `secret` is injected into the managed OpenCode server's environment. */
+export function isEnvironment(secret: Secret): secret is Provided & { readonly env: true } {
+  return !isGenerated(secret) && secret.env === true;
 }
 
 // Provided first: a package's own addition is one, and a failure names the first member's fields;

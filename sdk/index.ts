@@ -115,6 +115,8 @@ export type OfficeInfo = {
   readonly name: string;
   /** Its OpenCode server on this machine: managed by office, or not. */
   readonly mode: "host" | "managed-host";
+  /** The office-relative SOPS file whose values the managed OpenCode server gets as its environment: office.yaml's `secrets.server`, when it names one. */
+  readonly serverSecrets?: string;
   /** The command that runs office here: the executable, or a checkout's bin/office. For a script or a process a package starts. */
   readonly launcher: string;
 };

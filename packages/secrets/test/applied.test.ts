@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 const key = { package: "design", name: "DOOP_AGENT_KEY" };
-const store = (name: string, value: string) => run(storeValue(office.dir, "design", name, Redacted.make(value), { sops: "sops", identity: identity() }));
+const store = (name: string, value: string) => run(storeValue(office.dir, "secrets/provided/design.enc.json", name, Redacted.make(value), { sops: "sops", identity: identity() }));
 const read = () => run(readSecret(office.dir, key));
 
 test("readSecret: missing without the file or the name, ready with the exact value, locked when it can't be decrypted here", async () => {

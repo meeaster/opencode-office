@@ -174,7 +174,7 @@ test("up reconciles without a write or a type-check when nothing changed; withou
 async function doopServers(f: DefinitionFixture): Promise<string[]> {
   // The office's applied SOPS is the host's, so the plugin decrypts the key.
   await useHostSops(f.dir);
-  await run(storeValue(f.dir, "design", "DOOP_AGENT_KEY", Redacted.make("dpk_fixture_key"), { sops: "sops", identity: identity() }));
+  await run(storeValue(f.dir, "secrets/provided/design.enc.json", "DOOP_AGENT_KEY", Redacted.make("dpk_fixture_key"), { sops: "sops", identity: identity() }));
   // Sync replaces the installed package, so import the current files.
   const plugin = await importPlugin<Plugin.Plugin>(join(realpathSync(join(f.dir, ".opencode/plugins/design")), "index.js"));
   const servers: string[] = [];

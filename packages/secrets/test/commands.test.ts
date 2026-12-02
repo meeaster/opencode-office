@@ -44,13 +44,13 @@ const command = (name: string, args: string[]) => {
   return declared.result ? declared.result(inputs(args)) : declared.run!(inputs(args)).pipe(Effect.as(""));
 };
 
-const store = (owner: string, name: string, value: string) => run(storeValue(office.dir, owner, name, Redacted.make(value), { sops: "sops", identity: identity() }));
+const store = (owner: string, name: string, value: string) => run(storeValue(office.dir, `secrets/provided/${owner}.enc.json`, name, Redacted.make(value), { sops: "sops", identity: identity() }));
 
 /** The ciphertext SOPS keeps for `name` in `file`. */
 const ciphertext = (file: string, name: string) => JSON.parse(readFileSync(join(office.dir, file), "utf8"))[name];
 
-test("office secrets set, get, remove and decrypt are the secrets package's commands", () => {
-  expect(Object.keys(definition.commands ?? {})).toEqual(["secrets set", "secrets get", "secrets remove", "secrets decrypt"]);
+test("office secrets set, get, remove, list and decrypt are the secrets package's commands", () => {
+  expect(Object.keys(definition.commands ?? {})).toEqual(["secrets set", "secrets get", "secrets remove", "secrets list", "secrets decrypt"]);
 });
 
 test("get writes a declared, generated value exactly, without a newline, and never generates one", async () => {
@@ -111,7 +111,7 @@ test("office setup's .sops.yaml rule covers secrets/provided/, beside the office
 test("a new owner's file needs a .sops.yaml creation rule that covers it; without one nothing is written", async () => {
   writeFileSync(join(office.dir, ".sops.yaml"), `creation_rules:\n  - path_regex: elsewhere/.*\\.json$\n    age: ${recipient()}\n`);
 
-  expect((await failureOf(storeValue(office.dir, "notes", "NOTES_TOKEN", Redacted.make(sentinel), { sops: "sops", identity: identity() }))).message)
+  expect((await failureOf(storeValue(office.dir, "secrets/provided/notes.enc.json", "NOTES_TOKEN", Redacted.make(sentinel), { sops: "sops", identity: identity() }))).message)
     .toBe("no creation rule in .sops.yaml covers secrets/provided/notes.enc.json: add one whose path_regex matches it, naming this machine's age recipient (age-keygen -y <identity> prints it), as office setup writes; nothing was written");
   expect(existsSync(join(office.dir, "secrets/provided/notes.enc.json"))).toBe(false);
 });

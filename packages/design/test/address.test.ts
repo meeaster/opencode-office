@@ -47,7 +47,7 @@ function composeAddress(settings: AddressSettings): string {
 const registered = { dispose: Effect.void };
 
 /** Stores `key` as the design package's DOOP_AGENT_KEY in `office`'s encrypted store, as office secrets set does. */
-const storeKey = (office: string, key: string) => run(storeValue(office, "design", "DOOP_AGENT_KEY", Redacted.make(key), { sops: "sops", identity: identity() }));
+const storeKey = (office: string, key: string) => run(storeValue(office, "secrets/provided/design.enc.json", "DOOP_AGENT_KEY", Redacted.make(key), { sops: "sops", identity: identity() }));
 
 /** The settings as sync applies them: decoded, so a port is a number and a switch a boolean. */
 function applied(settings: AddressSettings) {

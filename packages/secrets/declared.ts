@@ -13,7 +13,7 @@ const uniqueNames = Schema.makeFilter((entries: readonly Provided[]) => {
 
 export const Settings = Schema.Struct({
   entries: Schema.Array(Provided).check(uniqueNames).annotate({
-    description: "Secrets the office itself keeps, each { name, label, guide?, pattern? }: office secrets set office <name> stores one in secrets/provided/office.enc.json, encrypted",
+    description: "Secrets the office itself keeps, each { name, label, guide?, pattern?, env? }: office secrets set office <name> stores one encrypted, in secrets/provided/office.enc.json, or with env: true in the file secrets.server names, which the managed OpenCode server gets as its environment",
   }).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
 
