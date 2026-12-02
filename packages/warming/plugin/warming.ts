@@ -20,11 +20,12 @@ export interface Message {
   readonly metadata?: { readonly [key: string]: unknown };
 }
 
-/** What warming reads of a session: its parent, the model selected for its next turn, and whether a revert is staged. */
+/** What warming reads of a session: its parent, the model selected for its next turn, whether a revert is staged and whether it is archived. */
 export interface SessionInfo {
   readonly parentID?: string;
   readonly model?: { readonly providerID: string; readonly id: string };
   readonly reverting: boolean;
+  readonly archived?: boolean;
 }
 
 /** The session calls warming makes. */
@@ -34,7 +35,7 @@ export interface Sessions {
   readonly ping: (sessionID: string) => Effect.Effect<void, unknown>;
 }
 
-export type StopReason = "window" | "miss" | "deleted";
+export type StopReason = "window" | "miss" | "deleted" | "archived";
 
 export type WarmingEvent =
   | { readonly type: "arm"; readonly sessionID: string; readonly model: string; readonly interval: number }
@@ -125,6 +126,8 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     const info = yield* sessions.info(sessionID);
 
     if (info.parentID !== undefined) return;
+    // A prompt from a plugin or automation runs the prompt hook but leaves the session archived.
+    if (info.archived) return yield* stop(sessionID, "archived");
     const { trigger, reply } = lastTurn(yield* sessions.messages(sessionID));
 
     // Only a turn the ping started, and that nothing joined, shows whether the ping read the cache.
@@ -162,6 +165,8 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     started: cancel,
     /** An execution that failed or was interrupted, perhaps after its idle armed a ping: no idle follows. */
     ended: (sessionID: string) => cancel(sessionID).pipe(Effect.andThen(Effect.sync(() => { pinging.delete(sessionID); }))),
+    /** Unarchiving doesn't restart warming; the owner's next prompt does. */
+    archived: (sessionID: string) => stop(sessionID, "archived"),
     deleted: Effect.fnUntraced(function* (sessionID: string) {
       yield* stop(sessionID, "deleted");
       windows.delete(sessionID);

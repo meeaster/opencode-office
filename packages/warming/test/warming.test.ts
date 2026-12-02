@@ -18,7 +18,7 @@ const defaults: Settings = { interval: "4m30s", window: "30m", models: { "claude
 /** Runs `body` against a warming instance on TestClock, with sessions the test fills in. */
 function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void, unknown>) {
   return Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-    const sessions = new Map<string, { parentID?: string; model?: { providerID: string; id: string }; reverting?: boolean; messages: Message[] }>();
+    const sessions = new Map<string, { parentID?: string; model?: { providerID: string; id: string }; reverting?: boolean; archived?: boolean; messages: Message[] }>();
     const events: WarmingEvent[] = [];
     const pings: string[] = [];
     let current = settings;
@@ -29,7 +29,7 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
         info: id => Effect.sync(() => {
           const session = sessions.get(id);
 
-          return { parentID: session?.parentID, model: session?.model, reverting: session?.reverting ?? false };
+          return { parentID: session?.parentID, model: session?.model, reverting: session?.reverting ?? false, archived: session?.archived };
         }),
         messages: id => Effect.succeed(sessions.get(id)?.messages ?? []),
         ping: id => Effect.sync(() => {
@@ -75,7 +75,7 @@ interface Harness {
   readonly events: WarmingEvent[];
   readonly pings: string[];
   readonly session: (id: string, init?: { parentID?: string }) => void;
-  readonly update: (id: string, change: { model?: { providerID: string; id: string }; reverting?: boolean }) => void;
+  readonly update: (id: string, change: { model?: { providerID: string; id: string }; reverting?: boolean; archived?: boolean }) => void;
   readonly push: (id: string, message: Message) => void;
   readonly setSettings: (settings: Settings) => void;
   readonly turn: (id: string, message: Message, trigger?: Message) => Effect.Effect<void>;
@@ -219,6 +219,28 @@ test("deleting a session stops its pending ping", () => run(defaults, h => Effec
   yield* h.after("1h");
   expect(h.pings).toEqual([]);
   expect(h.stops()).toEqual(["deleted"]);
+})));
+
+test("archiving a session stops its pending ping until the owner prompts again", () => run(defaults, h => Effect.gen(function* () {
+  h.session("main");
+  yield* h.ownerTurn("main", reply("claude-agent/opus"));
+  h.update("main", { archived: true });
+  yield* h.warming.archived("main");
+  yield* h.after("5m");
+  expect(h.pings).toEqual([]);
+  expect(h.stops()).toEqual(["archived"]);
+  // Still inside the window: a background result's turn arms nothing, nor does a plugin's or
+  // automation's prompt, which runs the prompt hook but leaves the session archived.
+  yield* h.turn("main", reply("claude-agent/opus"), { type: "synthetic", metadata: { source: "shell" } });
+  yield* h.ownerTurn("main", reply("claude-agent/opus"));
+  yield* h.after("5m");
+  expect(h.pings).toEqual([]);
+  expect(h.arms()).toHaveLength(1);
+  // Once unarchived, the owner's prompt starts warming again.
+  h.update("main", { archived: false });
+  yield* h.ownerTurn("main", reply("claude-agent/opus"));
+  yield* h.after("4m30s");
+  expect(h.pings).toEqual(["main"]);
 })));
 
 test("nothing is warmed before settings are applied", () => Effect.runPromise(Effect.scoped(Effect.gen(function* () {

@@ -47,7 +47,7 @@ export default Plugin.define({
       settings: Ref.get(settings),
       log: event => Effect.logInfo(describe(event)),
       sessions: {
-        info: sessionID => ctx.session.get({ sessionID: sessionID as never }).pipe(Effect.map(session => ({ parentID: session.parentID, model: session.model, reverting: session.revert !== undefined }))),
+        info: sessionID => ctx.session.get({ sessionID: sessionID as never }).pipe(Effect.map(session => ({ parentID: session.parentID, model: session.model, reverting: session.revert !== undefined, archived: session.time.archived !== undefined }))),
         // SAFETY: Stored messages carry more fields; warming reads type, model and tokens.
         messages: sessionID => ctx.session.context({ sessionID: sessionID as never }).pipe(Effect.map(messages => messages as unknown as ReadonlyArray<Message>)),
         ping: sessionID => ctx.session.synthetic({ sessionID: sessionID as never, text: pingText, description: "Cache keep-alive", metadata: { warming: true }, resume: true }).pipe(Effect.asVoid),
@@ -59,7 +59,7 @@ export default Plugin.define({
     // Input admitted during the idle hook continues the same execution without a new execution.started.
     yield* ctx.session.hook("context", ({ sessionID }) => warming.started(sessionID));
 
-    yield* ctx.event.subscribe({ types: ["session.execution.started", "session.execution.failed", "session.execution.interrupted", "session.model.selected", "session.revert.staged", "session.deleted"] }).pipe(
+    yield* ctx.event.subscribe({ types: ["session.execution.started", "session.execution.failed", "session.execution.interrupted", "session.model.selected", "session.revert.staged", "session.archived", "session.deleted"] }).pipe(
       Stream.runForEach(event => {
         switch (event.type) {
           case "session.execution.started":
@@ -68,6 +68,7 @@ export default Plugin.define({
           case "session.revert.staged": return warming.started(event.data.sessionID);
           case "session.execution.failed":
           case "session.execution.interrupted": return warming.ended(event.data.sessionID);
+          case "session.archived": return warming.archived(event.data.sessionID);
           case "session.deleted": return warming.deleted(event.data.sessionID);
         }
       }),

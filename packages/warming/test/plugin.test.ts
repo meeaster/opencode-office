@@ -34,7 +34,7 @@ test("the plugin follows the applied settings and pings an idle main session wit
 
           return registration;
         }),
-        get: ({ sessionID }) => Effect.succeed({ id: sessionID, parentID: sessionID === "ses_child" ? "ses_main" : undefined } as never),
+        get: ({ sessionID }) => Effect.succeed({ id: sessionID, parentID: sessionID === "ses_child" ? "ses_main" : undefined, time: {} } as never),
         context: () => Effect.succeed([{ type: "user" }, { type: "assistant", model: { providerID: "claude-agent", id: "opus", variant: "high" }, tokens: { input: 4, output: 4, reasoning: 0, cache: { read: 100, write: 1 } } }] as never),
         synthetic: input => Effect.sync(() => { synthetic.push(input); }) as never,
       },
@@ -53,16 +53,17 @@ test("the plugin follows the applied settings and pings an idle main session wit
     await hook("experimental.idle", "ses_compacting");
     await hook("prompt", "ses_child");
     await hook("experimental.idle", "ses_child");
-    for (const sessionID of ["ses_main", "ses_started", "ses_context", "ses_model", "ses_revert"]) {
+    for (const sessionID of ["ses_main", "ses_started", "ses_context", "ses_model", "ses_revert", "ses_archived"]) {
       await hook("prompt", sessionID);
       await hook("experimental.idle", sessionID);
     }
     await Bun.sleep(300);
-    // Each cancels its session's pending ping: an execution, a model request in a continued one, a model change, a staged revert.
+    // Each cancels its session's pending ping: an execution, a model request in a continued one, a model change, a staged revert, archiving.
     Effect.runSync(Queue.offer(events, { type: "session.execution.started", data: { sessionID: "ses_started" } }));
     await hook("context", "ses_context");
     Effect.runSync(Queue.offer(events, { type: "session.model.selected", data: { sessionID: "ses_model" } }));
     Effect.runSync(Queue.offer(events, { type: "session.revert.staged", data: { sessionID: "ses_revert" } }));
+    Effect.runSync(Queue.offer(events, { type: "session.archived", data: { sessionID: "ses_archived" } }));
     await Bun.sleep(1000);
     expect(synthetic).toEqual(["ses_compacting", "ses_main"].map(sessionID => ({
       sessionID,
