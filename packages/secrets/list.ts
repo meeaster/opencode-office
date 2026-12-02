@@ -46,7 +46,10 @@ export const list: Command<Settings> = {
   usage: "[--env]",
   result: ({ args, entries, settings, office, machineData }) => Effect.gen(function* () {
     if (args.length > 1 || (args.length === 1 && args[0] !== "--env")) return yield* new PackageError({ message: "usage: office secrets list [--env]" });
-    const declared = declaredSecrets(entries, settings);
+    const onlyEnvironment = args[0] === "--env";
+    const all = declaredSecrets(entries, settings);
+    // With --env, only environment declarations and the server's file are read.
+    const declared = onlyEnvironment ? all.filter(entry => isEnvironment(entry.secret)) : all;
     const tools = yield* Effect.result(toolsOf(office.dir, machineData));
     const stores = new Map<string, Store>();
 
@@ -86,7 +89,7 @@ export const list: Command<Settings> = {
       else rows.push({ owner, name: secret.name, kind: "provided", ...yield* stateIn(ownerFile(owner), owner, secret.name) });
     }
 
-    const owners = new Set([...declared.map(entry => entry.owner), ...(yield* storedOwners(office.dir)).owners]);
+    const owners = onlyEnvironment ? new Set<string>() : new Set([...declared.map(entry => entry.owner), ...(yield* storedOwners(office.dir)).owners]);
 
     for (const owner of owners) {
       const kept = new Set(declared.filter(entry => entry.owner === owner && !isGenerated(entry.secret) && !isEnvironment(entry.secret)).map(entry => entry.secret.name));
@@ -100,6 +103,6 @@ export const list: Command<Settings> = {
       for (const name of (yield* store(office.serverSecrets)).names) if (!injected.has(name)) rows.push({ owner: nobody, name, kind: "environment", state: "undeclared", next: removeCommand(officeOwner, name) });
     }
 
-    return table(ordered(args[0] === "--env" ? rows.filter(row => row.kind === "environment") : rows));
+    return table(ordered(rows));
   }),
 };

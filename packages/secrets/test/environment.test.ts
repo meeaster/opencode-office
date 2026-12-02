@@ -1,7 +1,7 @@
 // Environment secrets (`env: true`): kept in the file secrets.server names, which get, remove,
 // list and check read from its plain key names, beside the provided and generated ones.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { Effect, Redacted } from "effect";
@@ -87,6 +87,10 @@ test("list shows every secret's owner, kind and state, the office's first, with 
     "notes   NOTES_HOST    environment  missing     office secrets set notes NOTES_HOST",
     "—       LEGACY_THING  environment  undeclared  office secrets remove office LEGACY_THING",
   ].join("\n"));
+  // --env reads only the server's file: an unreadable generated file doesn't stop it.
+  writeFileSync(join(office.machineData, "generated/notes.env"), "");
+  chmodSync(join(office.machineData, "generated/notes.env"), 0);
+  expect(String(await run(command("list", ["--env"])))).toContain("office  HA_PATH       environment  set");
   expect((await failureOf(command("list", ["--all"]))).message).toBe("usage: office secrets list [--env]");
 });
 
@@ -150,9 +154,21 @@ test("a YAML server file works the same: its keys are read without decrypting, a
 
   await store("secrets/server.enc.yaml", "HA_PATH", marker);
   await store("secrets/server.enc.yaml", "LEGACY_THING", "legacy");
+  // SOPS quotes a key YAML would read as a boolean.
+  await store("secrets/server.enc.yaml", "YES", "yes");
+  expect(readFileSync(join(office.dir, "secrets/server.enc.yaml"), "utf8")).toContain('"YES": ENC[');
   expect(readFileSync(join(office.dir, "secrets/server.enc.yaml"), "utf8")).toStartWith("HA_PATH: ENC[");
   expect(String(await run(command("list", ["--env"], yaml)))).toContain("office  HA_PATH       environment  set");
   expect(await run(command("get", ["office", "HA_PATH"], yaml))).toEqual({ exact: marker });
+  expect(String(await run(command("list", ["--env"], yaml)))).toContain("—       YES           environment  undeclared  office secrets remove office YES");
   await run(command("remove", ["office", "LEGACY_THING"], yaml));
+  await run(command("remove", ["office", "YES"], yaml));
   expect(sopsDecrypt(office.dir, "secrets/server.enc.yaml")).toEqual({ HA_PATH: marker });
+});
+
+test("a server file outside the office is refused before anything reads or changes it", async () => {
+  const outside = { serverSecrets: "../elsewhere.enc.json" };
+
+  expect((await failureOf(command("get", ["office", "HA_PATH"], outside))).message).toBe("secret/config sources must be relative paths inside the office");
+  expect((await failureOf(command("remove", ["office", "HA_PATH"], outside))).message).toBe("secret/config sources must be relative paths inside the office");
 });

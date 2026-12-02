@@ -3,6 +3,8 @@
 // office's files share (`Name`, `Text`, `Version`, `Age`, …) and helpers for mappings, records and
 // defaults that read as office's messages do. Decoding returns the checked config, or one error per
 // problem, each naming the field and what it expected.
+import { posix } from "node:path";
+
 import { Effect, Option, Result, Schema, SchemaGetter, Struct } from "effect";
 
 import type { SettingValue as Setting } from "../sdk/index.ts";
@@ -350,6 +352,8 @@ export const OfficeConfig = mappingOf(
   "must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, plugins and packages",
 ).check(
   Schema.makeFilter(({ secrets, opencode }) => secrets?.server === undefined || opencode.managed || { path: ["secrets", "server"], issue: "requires opencode.managed: true" }),
+  // Every file there is an owner's on-demand store; the server's file would inject one into every session.
+  Schema.makeFilter(({ secrets }) => secrets?.server === undefined || !posix.normalize(secrets.server).startsWith("secrets/provided/") || { path: ["secrets", "server"], issue: "can't be in secrets/provided/, which holds the stores read on demand" }),
 );
 
 export type OfficeConfig = typeof OfficeConfig.Type;

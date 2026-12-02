@@ -189,7 +189,8 @@ export const planServer = Effect.fn("opencode.planServer")(function* (office: Of
   const program = yield* opencodePath(office, servicePath);
   const configured = office.secrets?.server;
   // A server file office secrets set hasn't created yet holds nothing: the unit runs without SOPS until it exists.
-  const file = configured !== undefined && (yield* exists(yield* fromPackage(source(office.dir, configured)))) ? configured : undefined;
+  const present = configured === undefined ? false : yield* fs.stat(yield* fromPackage(source(office.dir, configured))).pipe(Effect.as(true), Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)));
+  const file = present ? configured : undefined;
   const sops = file === undefined ? undefined : yield* absoluteProgram(yield* requireOfficeTool(office, "sops"));
   const identity = file === undefined ? undefined : yield* hostIdentity(office);
   const encrypted = file === undefined ? undefined : yield* fromPackage(source(office.dir, file));

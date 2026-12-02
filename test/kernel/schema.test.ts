@@ -42,6 +42,7 @@ test("server commands and encrypted secrets need a managed server", () => {
   expect(errors(host + "  managed: true\n" + commands + secrets)).toEqual([]);
   expect(errors(host + commands).join("\n")).toContain("requires opencode.managed: true");
   expect(errors(host + secrets)).toEqual(["secrets.server: requires opencode.managed: true"]);
+  expect(errors(host + "  managed: true\n" + "secrets:\n  server: secrets/./provided/office.enc.json\n")).toEqual(["secrets.server: can't be in secrets/provided/, which holds the stores read on demand"]);
   expect(errors(host + "  managed: true\n" + commands.replace("GITHUB_MCP_TOKEN", "PATH"))).not.toEqual([]);
   expect(errors(host.replace("127.0.0.1", "example.org") + "  managed: true\n").join("\n")).toContain("loopback HTTP origin");
 });
