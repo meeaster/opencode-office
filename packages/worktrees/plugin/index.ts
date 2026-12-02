@@ -5,7 +5,7 @@ import { Plugin } from "@opencode/plugin/effect";
 export const text = [
   "# Worktrees",
   "",
-  "Git worktrees go in `worktrees/` at the office root, named `<repo>-<branch>`, such as `opencode-office-warming-package`. OpenCode's own worktree create puts them there. `scratch/` is for throwaway work. `office check` warns about a worktree whose branch is merged and one whose folder is gone; remove a worktree with `git worktree remove` once its branch has landed.",
+  "Git worktrees go in `worktrees/` at the office root, named `<repo>-<branch>`, such as `opencode-office-warming-package`. `scratch/` is for throwaway work. `office check` warns about a worktree whose branch is merged and one whose folder is gone; remove a worktree with `git worktree remove` once its branch has landed.",
 ].join("\n");
 
 export default Plugin.define({

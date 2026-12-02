@@ -53,7 +53,7 @@ test("check warns while worktrees/ isn't ignored, and not once it is", async () 
   expect(await check(dir)).toEqual([]);
 });
 
-test("check names a clean worktree whose branch is merged and one whose folder is gone, with their cleanup commands, and removes nothing", async () => {
+test("check names a clean, unlocked worktree whose branch is merged, one whose folder is gone and one Git can't use, quoting their cleanup commands, skips checkouts under repos/, and removes nothing", async () => {
   const dir = temporary();
   const origin = join(dir, "origin.git");
   const checkout = join(dir, "repos/app");
@@ -74,9 +74,17 @@ test("check names a clean worktree whose branch is merged and one whose folder i
   git(at("app-open"), "commit", "--quiet", "--allow-empty", "-m", "unmerged");
   git(checkout, "worktree", "add", "--quiet", "-b", "gone", join(dir, "scratch/app-gone"));
   rmSync(join(dir, "scratch/app-gone"), { recursive: true });
+  git(checkout, "worktree", "add", "--quiet", "-b", "kept", at("app-kept"));
+  git(checkout, "worktree", "lock", at("app-kept"));
+  git(checkout, "worktree", "add", "--quiet", "-b", "side", join(dir, "repos/app-side"));
+  git(checkout, "worktree", "add", "--quiet", "-b", "broken", at("app-broken"));
+  rmSync(join(at("app-broken"), ".git"));
+  git(checkout, "worktree", "add", "--quiet", "-b", "spaced", at("app it's"));
 
   expect(await check(dir)).toEqual([
     { level: "warning", message: "repos/app lists a worktree at scratch/app-gone whose folder is gone; run git -C repos/app worktree prune" },
+    { level: "warning", message: `worktrees/app it's: branch spaced is merged into origin/main; remove it with git -C repos/app worktree remove '${at("app it")}'\\''s'` },
+    { level: "warning", message: "repos/app lists a worktree at worktrees/app-broken that Git can't use, though its folder is there; inspect it" },
     { level: "warning", message: `worktrees/app-merged: branch merged is merged into origin/main; remove it with git -C repos/app worktree remove ${at("app-merged")}` },
   ]);
   expect(existsSync(at("app-merged"))).toBe(true);

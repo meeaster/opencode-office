@@ -32,7 +32,7 @@ Portable owner credentials are SOPS-encrypted in `secrets/executor-owner.enc.jso
 | `office cron list` | Lists the ids of the jobs packages and the office declare that apply in this office. The required `references` package updates references daily, and the `office` package tool pins. Add the office's own jobs, or reschedule or disable a package's, in the `cron` package's settings: `- { name: cron, settings: { jobs: {...}, overrides: { package.office.upgrade-tools: { enabled: false } } } }` under `packages:`. A core package need not be listed; list it once to configure it. |
 | `references/` | Read-only clones, gitignored: the `references` package's, which every session is told about, declared under its settings or added by packages |
 | `repos/` | Working repositories, gitignored: with the `repos` package, the checkouts its settings declare, which every session is told about. A checkout's own `AGENTS.md` applies in sessions started inside it |
-| `scratch/` | Throwaway work and Git worktrees, gitignored |
+| `scratch/` | Throwaway work, gitignored |
 | `compose.yaml` | Optional: extra services `office up` starts. A service reaches Executor with the office's key: `env_file: [{ path: "${OFFICE_STATE}/office-executor.env", required: false }]` gives it `EXECUTOR_TOKEN` and `EXECUTOR_ORGANIZATION`, and Executor is at `http://executor:4400` |
 | `.pre-commit-config.yaml` | The gitleaks hook, which blocks commits that contain secrets |
 
