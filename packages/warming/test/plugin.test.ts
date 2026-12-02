@@ -18,6 +18,7 @@ test("the plugin follows the applied settings and pings an idle main session wit
   const registration = { dispose: Effect.void };
   const updates: Array<{ sessionID: string; metadata: unknown }> = [];
   const announced: unknown[] = [];
+  const stored = new Map<string, unknown>();
   let rpc: Record<string, (input: unknown) => Effect.Effect<unknown>> = {};
   const delivered = join(office, ".opencode/plugins/warming");
 
@@ -43,6 +44,10 @@ test("the plugin follows the applied settings and pings an idle main session wit
         synthetic: input => Effect.sync(() => { synthetic.push(input); }) as never,
       },
     }),
+    // SAFETY: The plugin keeps today's totals with get and set.
+    storage: { get: (key: string) => Effect.sync(() => stored.get(key)), set: (key: string, value: unknown) => Effect.sync(() => { stored.set(key, value); }) } as never,
+    // SAFETY: The plugin lists models for their prices.
+    model: { list: () => Effect.succeed({ data: [] }) } as never,
     // SAFETY: The plugin subscribes to session events and reads type and data.sessionID.
     // SAFETY: The plugin registers one definition and emits its events.
     rpc: { register: (_definition: unknown, handlers: typeof rpc) => Effect.sync(() => {
@@ -86,8 +91,13 @@ test("the plugin follows the applied settings and pings an idle main session wit
     // The button's switch: metadata merged into what the session has, and a change announced for the session.
     announced.length = 0;
     const status = await Effect.runPromise(rpc.set({ sessionID: "ses_main", on: false }));
-    expect(updates).toEqual([{ sessionID: "ses_main", metadata: { title: "kept", warming: { off: true } } }]);
-    expect(status).toMatchObject({ state: "off", models: ["claude-agent/opus"] });
+    // Each ping counted in its session's metadata and in today's totals in the plugin's storage.
+    const pinged = { pings: 1, spent: 0, net: 0 };
+
+    expect(updates.findLast(update => update.sessionID === "ses_main")).toEqual({ sessionID: "ses_main", metadata: { title: "kept", warming: { off: true, ...pinged } } });
+    expect(status).toMatchObject({ state: "off", models: ["claude-agent/opus"], session: pinged, today: { pings: 2, spent: 0, net: 0 } });
+    expect([...stored.values()]).toEqual([{ pings: 2, spent: 0, net: 0 }]);
+    expect(await Effect.runPromise(rpc.status({ sessionID: "ses_new", model: { providerID: "claude-agent", id: "opus" } }))).toMatchObject({ cacheTTL: 31_000, interval: 1_000 });
     expect(announced).toContainEqual({ sessionID: "ses_main" });
   } finally {
     await close();

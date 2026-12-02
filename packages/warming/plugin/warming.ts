@@ -1,5 +1,6 @@
-import { Clock, DateTime, Effect, FiberMap, Option } from "effect";
+import { Clock, DateTime, Effect, FiberMap, Option, Semaphore } from "effect";
 import { margin, parseDuration } from "../duration.ts";
+import { estimate, type Ledger, type ModelRef, type Price, rebuildAvoided, type Totals, totalsOf, type Usage } from "./cost.ts";
 import type { WarmingStatus } from "./rpc.ts";
 
 export interface Settings {
@@ -9,28 +10,27 @@ export interface Settings {
 }
 
 
-export interface Tokens {
-  readonly input: number;
-  readonly cache: { readonly read: number; readonly write: number };
-}
+export type Tokens = Usage;
 
 /** The fields of a stored session message warming reads. */
 export interface Message {
   readonly type: string;
   readonly model?: { readonly providerID: string; readonly id: string };
   readonly tokens?: Tokens;
+  /** What the request cost in USD, as the endpoint reported it or OpenCode priced it; 0 when neither could. */
+  readonly cost?: number;
   readonly metadata?: { readonly [key: string]: unknown };
   /** An assistant message is created when its model request starts. */
   readonly time?: { readonly created: DateTime.Utc };
 }
 
-/** What warming reads of a session: its parent, the model selected for its next turn, whether a revert is staged, whether it is archived, and whether the owner turned warming off for it. */
+/** What warming reads of a session: its parent, the model selected for its next turn, whether a revert is staged, whether it is archived, and warming's ledger in its metadata. */
 export interface SessionInfo {
   readonly parentID?: string;
-  readonly model?: { readonly providerID: string; readonly id: string };
+  readonly model?: ModelRef;
   readonly reverting: boolean;
   readonly archived?: boolean;
-  readonly off: boolean;
+  readonly ledger: Ledger;
 }
 
 /** The session calls warming makes. */
@@ -38,8 +38,14 @@ export interface Sessions {
   readonly info: (sessionID: string) => Effect.Effect<SessionInfo, unknown>;
   readonly messages: (sessionID: string) => Effect.Effect<ReadonlyArray<Message>, unknown>;
   readonly ping: (sessionID: string) => Effect.Effect<void, unknown>;
-  /** Keeps the owner's switch in the session's metadata. */
-  readonly setOff: (sessionID: string, off: boolean) => Effect.Effect<void, unknown>;
+  /** Changes warming's ledger (the owner's switch, pings, spend and net) in the session's metadata. */
+  readonly record: (sessionID: string, change: (ledger: Ledger) => Ledger) => Effect.Effect<void, unknown>;
+}
+
+/** The plugin's own durable storage, for today's totals across sessions. */
+export interface Storage {
+  readonly get: (key: string) => Effect.Effect<unknown>;
+  readonly set: (key: string, value: Totals) => Effect.Effect<void>;
 }
 
 export type StopReason = "window" | "miss" | "deleted" | "archived";
@@ -51,7 +57,10 @@ export type WarmingEvent =
   | { readonly type: "pinged"; readonly sessionID: string; readonly tokens?: Tokens }
   | { readonly type: "ping-failed"; readonly sessionID: string; readonly error: unknown }
   | { readonly type: "stop"; readonly sessionID: string; readonly reason: StopReason }
-  | { readonly type: "set"; readonly sessionID: string; readonly on: boolean; readonly cancelled: boolean };
+  | { readonly type: "set"; readonly sessionID: string; readonly on: boolean; readonly cancelled: boolean }
+  | { readonly type: "settled"; readonly sessionID: string; readonly pings: number; readonly spent: number; readonly avoided: number; readonly net: number }
+  | { readonly type: "spent"; readonly sessionID: string; readonly spent: number }
+  | { readonly type: "unpriced"; readonly sessionID: string; readonly model: string };
 
 export const pingText = `<warming>Cache keep-alive. Reply "ok" and use no tools.</warming>`;
 
@@ -90,17 +99,35 @@ function lastTurn(all: ReadonlyArray<Message>): { trigger?: Message; reply?: Mes
 
 const isPing = (message: Message | undefined) => message?.type === "synthetic" && message.metadata?.warming === true;
 
-const isRecord = (value: unknown): value is { readonly [key: string]: unknown } => typeof value === "object" && value !== null && !Array.isArray(value);
+const untilIdle = (all: ReadonlyArray<Message>) => all.slice(0, all.findLastIndex(message => message.type !== "idle") + 1);
 
-/** Whether the owner turned warming off in this session metadata. */
-export const isOff = (metadata: unknown) => isRecord(metadata) && isRecord(metadata.warming) && metadata.warming.off === true;
+/** The replies of the session's last ping: the assistant messages right after it. */
+function pingReplies(all: ReadonlyArray<Message>): ReadonlyArray<Message> {
+  const messages = untilIdle(all);
+  const ping = messages.findLastIndex(isPing);
+  const end = messages.findIndex((message, index) => index > ping && message.type !== "assistant");
 
-/** The session's metadata with the owner's switch set, keeping every other key: an update replaces the whole object. */
-export function withOff(metadata: unknown, off: boolean): { readonly [key: string]: unknown } {
-  const base = isRecord(metadata) ? metadata : {};
-
-  return { ...base, warming: { ...(isRecord(base.warming) ? base.warming : {}), off } };
+  return ping < 0 ? [] : messages.slice(ping + 1, end < 0 ? undefined : end);
 }
+
+/** The first request after the owner's last prompt. */
+function firstRequest(all: ReadonlyArray<Message>): Message | undefined {
+  const messages = untilIdle(all);
+  const prompt = messages.findLastIndex(message => message.type === "user");
+
+  return prompt < 0 ? undefined : messages.slice(prompt + 1).find(message => message.type === "assistant");
+}
+
+const pad = (value: number) => String(value).padStart(2, "0");
+
+/** The storage key of the local day `millis` falls on. */
+export function dayKey(millis: number): string {
+  const date = new Date(millis);
+
+  return `totals/${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+const add = (totals: Totals, change: Partial<Totals>): Totals => ({ pings: totals.pings + (change.pings ?? 0), spent: totals.spent + (change.spent ?? 0), net: totals.net + (change.net ?? 0) });
 
 /**
  * Per-session keep-alive timers. The plugin feeds it OpenCode's hooks and events; it reads time
@@ -108,13 +135,18 @@ export function withOff(metadata: unknown, off: boolean): { readonly [key: strin
  */
 export const makeWarming = Effect.fn("warming.make")(function* (options: {
   readonly sessions: Sessions;
+  /** A model's prices, for a request OpenCode recorded no cost for; undefined when none are known. */
+  readonly prices: (model: ModelRef) => Effect.Effect<ReadonlyArray<Price> | undefined, unknown>;
+  readonly storage: Storage;
   readonly settings: Effect.Effect<Option.Option<Settings>>;
   readonly log: (event: WarmingEvent) => Effect.Effect<void>;
   /** The session's status may have changed: a ping armed, sent or cancelled, a turn started or ended, a stop or the owner's switch. */
   readonly changed: (sessionID: string) => Effect.Effect<void>;
 }) {
-  const { sessions, log, changed } = options;
+  const { sessions, log, changed, storage } = options;
   const scope = yield* Effect.scope;
+  // Metadata and today's totals are read, changed and written whole: one change at a time.
+  const lock = yield* Semaphore.make(1);
   const timers = yield* FiberMap.make<string>();
   // When the owner last prompted each session: the window runs from there.
   const windows = new Map<string, number>();
@@ -128,7 +160,99 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
   const scheduled = new Map<string, { readonly at: number; readonly timing: Timing; readonly windowEndsAt: number }>();
   // The owner's switch as set since the plugin loaded, which a metadata read begun before it may not show yet.
   const switches = new Map<string, boolean>();
-  const isOff = (sessionID: string, info: SessionInfo) => switches.get(sessionID) ?? info.off;
+  const isOff = (sessionID: string, info: SessionInfo) => switches.get(sessionID) ?? info.ledger.off;
+  // When the owner prompted, for each session whose idle gap the turn's first request settles.
+  const prompted = new Map<string, number>();
+  // Sessions whose running ping the owner's prompt joined: the turn's end still counts the ping's replies.
+  const joined = new Set<string>();
+
+  const known = () => new Set([...windows.keys(), ...switches.keys()]);
+
+  /** Every session's today row may have changed. */
+  const announceAll = Effect.suspend(() => Effect.forEach(known(), changed, { discard: true }));
+
+  const record = (sessionID: string, change: (ledger: Ledger) => Ledger) => lock.withPermit(sessions.record(sessionID, change));
+
+  const addToday = (change: Partial<Totals>) => lock.withPermit(Effect.gen(function* () {
+    const key = dayKey(yield* Clock.currentTimeMillis);
+
+    yield* storage.set(key, add(totalsOf(yield* storage.get(key)), change));
+  }));
+
+  const accounting = (sessionID: string) => <A, E>(effect: Effect.Effect<A, E>) => effect.pipe(
+    Effect.catchCause(cause => Effect.logWarning(`warming: cannot count the cost of ${sessionID}`, cause)),
+  );
+
+  /** What a request cost: as recorded, else estimated from its tokens and the model's prices. */
+  const costOf = Effect.fnUntraced(function* (sessionID: string, message: Message) {
+    if (message.cost !== undefined && message.cost > 0) return message.cost;
+    if (!message.tokens || !message.model) return 0;
+    const prices = yield* options.prices(message.model);
+
+    if (prices === undefined) {
+      yield* log({ type: "unpriced", sessionID, model: `${message.model.providerID}/${message.model.id}` });
+
+      return 0;
+    }
+
+    return estimate(prices, message.tokens);
+  });
+
+  /** A ping went out: one more in the session, its gap and today. The gap opens at the request before it. */
+  const sent = (sessionID: string, lastRequest: number) => Effect.all([
+    record(sessionID, ledger => ({ ...ledger, pings: ledger.pings + 1, gap: { ...(ledger.gap ?? { start: lastRequest, pings: 0, spent: 0 }), pings: (ledger.gap?.pings ?? 0) + 1 } })),
+    addToday({ pings: 1 }),
+  ], { discard: true }).pipe(Effect.andThen(announceAll), accounting(sessionID));
+
+  /** A ping's replies, counted as spent in the session, its gap and today. */
+  const spend = (sessionID: string, replies: ReadonlyArray<Message>) => Effect.gen(function* () {
+    let spent = 0;
+
+    for (const reply of replies) spent += yield* costOf(sessionID, reply);
+    if (spent === 0) return;
+    yield* log({ type: "spent", sessionID, spent });
+    yield* record(sessionID, ledger => ({ ...ledger, spent: ledger.spent + spent, ...(ledger.gap ? { gap: { ...ledger.gap, spent: ledger.gap.spent + spent } } : {}) }));
+    yield* addToday({ spent });
+    yield* announceAll;
+  }).pipe(accounting(sessionID));
+
+  /** Settles the session's open gap: its net is the rebuild avoided less what its pings spent. */
+  const settle = (sessionID: string, avoidedFor: (gap: NonNullable<Ledger["gap"]>) => number) => Effect.gen(function* () {
+    let settled: { readonly pings: number; readonly spent: number; readonly avoided: number } | undefined;
+
+    yield* record(sessionID, ({ gap, ...ledger }) => {
+      if (gap === undefined) return ledger;
+      settled = { pings: gap.pings, spent: gap.spent, avoided: avoidedFor(gap) };
+
+      return { ...ledger, net: ledger.net + settled.avoided - gap.spent };
+    });
+    if (settled === undefined) return;
+    const net = settled.avoided - settled.spent;
+
+    yield* addToday({ net });
+    yield* log({ type: "settled", sessionID, ...settled, net });
+    yield* announceAll;
+  }).pipe(accounting(sessionID));
+
+  /**
+   * The owner's turn settles the gap before it. When the gap outlived the cache, the turn's first request would have
+   * rewritten what it read from the cache; otherwise the cache would have survived without warming.
+   */
+  const settleByPrompt = Effect.fnUntraced(function* (sessionID: string, info: SessionInfo, promptedAt: number, first: Message | undefined) {
+    if (info.ledger.gap === undefined) return;
+    const model = first?.model ?? info.model;
+    const settings = yield* options.settings;
+
+    if (Option.isNone(settings)) return;
+    const own = model ? timingFor(settings.value, `${model.providerID}/${model.id}`) : undefined;
+    const ttl = own?.cacheTTL ?? parseDuration(settings.value.cacheTTL);
+    const prices = first?.model && first.tokens ? yield* options.prices(first.model) : undefined;
+
+    yield* settle(sessionID, gap => (ttl !== undefined && promptedAt - gap.start > ttl && prices && first?.tokens ? rebuildAvoided(prices, first.tokens) : 0));
+  });
+
+  /** Warming stopped before the owner prompted: the gap saved nothing. */
+  const settleByStop = (sessionID: string) => settle(sessionID, () => 0);
 
   /** Cancels the session's pending ping, and says whether there was one. */
   const cancel = Effect.fnUntraced(function* (sessionID: string) {
@@ -144,6 +268,8 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     yield* cancel(sessionID);
     stopped.set(sessionID, reason);
     pinging.delete(sessionID);
+    // A deleted session has no metadata left to settle in.
+    if (reason !== "deleted") yield* settleByStop(sessionID);
     if (warming.delete(sessionID) || reason === "window") yield* log({ type: "stop", sessionID, reason });
     yield* changed(sessionID);
   });
@@ -151,7 +277,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
   /** The session's timing now, or undefined when its model is no longer listed or settings aren't applied. */
   const timing = (model: string) => Effect.map(options.settings, settings => Option.isSome(settings) ? timingFor(settings.value, model) : undefined);
 
-  const ping = (sessionID: string, model: string, expiresAt: number) => Effect.gen(function* () {
+  const ping = (sessionID: string, model: string, expiresAt: number, lastRequest: number) => Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const current = yield* timing(model);
     const start = windows.get(sessionID);
@@ -164,6 +290,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     yield* log({ type: "ping", sessionID });
     yield* changed(sessionID);
     yield* sessions.ping(sessionID);
+    yield* sent(sessionID, lastRequest);
   }).pipe(Effect.catchCause(cause => Effect.sync(() => pinging.delete(sessionID)).pipe(Effect.andThen(log({ type: "ping-failed", sessionID, error: cause })), Effect.andThen(changed(sessionID)))));
 
   /** Arms the session's next ping before the cache of the turn that ended with `reply` expires, unless something rules it out. */
@@ -180,7 +307,8 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     if (current === undefined) return;
     const now = yield* Clock.currentTimeMillis;
     // The cache lives from when the last request was sent, not from the turn's end.
-    const at = DateTime.toEpochMillis(reply.time.created) + current.interval;
+    const lastRequest = DateTime.toEpochMillis(reply.time.created);
+    const at = lastRequest + current.interval;
 
     // A ping that would land after the window isn't sent.
     if (at > start + current.window) return yield* stop(sessionID, "window");
@@ -191,7 +319,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     scheduled.set(sessionID, { at, timing: current, windowEndsAt: start + current.window });
     yield* FiberMap.run(timers, sessionID, Effect.sleep(at - now).pipe(
       Effect.andThen(Effect.sync(() => scheduled.delete(sessionID))),
-      Effect.andThen(Effect.forkIn(ping(sessionID, model, at + margin), scope)),
+      Effect.andThen(Effect.forkIn(ping(sessionID, model, at + margin, lastRequest), scope)),
       Effect.asVoid,
     ));
     yield* log({ type: "arm", sessionID, model, delay: at - now, interval: current.interval });
@@ -200,16 +328,23 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
   const idle = Effect.fnUntraced(function* (sessionID: string) {
     running.delete(sessionID);
     const wasPing = pinging.delete(sessionID);
+    const joinedPing = joined.delete(sessionID);
+    const promptedAt = prompted.get(sessionID);
     const start = windows.get(sessionID);
 
+    prompted.delete(sessionID);
     // A session whose owner hasn't prompted since the plugin loaded isn't warmed.
     if (!wasPing && (start === undefined || stopped.has(sessionID))) return;
     const info = yield* sessions.info(sessionID);
 
     if (info.parentID !== undefined) return;
+    const messages = yield* sessions.messages(sessionID);
+
+    if (wasPing || joinedPing) yield* spend(sessionID, pingReplies(messages));
+    if (promptedAt !== undefined) yield* settleByPrompt(sessionID, info, promptedAt, firstRequest(messages));
     // A prompt from a plugin or automation runs the prompt hook but leaves the session archived.
     if (info.archived) return yield* stop(sessionID, "archived");
-    const { trigger, reply } = lastTurn(yield* sessions.messages(sessionID));
+    const { trigger, reply } = lastTurn(messages);
 
     // Only a turn the ping started, and that nothing joined, shows whether the ping read the cache.
     if (wasPing && isPing(trigger)) {
@@ -243,9 +378,12 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     idle,
     /** The owner's prompt: the window restarts, and a stopped session starts again. */
     prompt: Effect.fnUntraced(function* (sessionID: string) {
-      windows.set(sessionID, yield* Clock.currentTimeMillis);
+      const now = yield* Clock.currentTimeMillis;
+
+      windows.set(sessionID, now);
       stopped.delete(sessionID);
-      pinging.delete(sessionID);
+      if (pinging.delete(sessionID)) joined.add(sessionID);
+      if (!prompted.has(sessionID)) prompted.set(sessionID, now);
       // Its execution, when one starts, marks the turn running.
       if (!(yield* cancel(sessionID))) yield* changed(sessionID);
     }),
@@ -256,10 +394,11 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     /** An execution that succeeded. One without an idle hook after it, such as a manual compaction, ends its turn here. */
     succeeded: (sessionID: string) => Effect.suspend(() => running.delete(sessionID) ? changed(sessionID) : Effect.void),
     /** Settings were applied again: whether each session is covered, and its timing, may differ. */
-    settingsChanged: Effect.suspend(() => Effect.forEach(new Set([...windows.keys(), ...switches.keys()]), changed, { discard: true })),
+    settingsChanged: announceAll,
     /** An execution that failed or was interrupted, perhaps after its idle armed a ping: no idle follows. */
     ended: (sessionID: string) => cancel(sessionID).pipe(Effect.andThen(Effect.suspend(() => {
       pinging.delete(sessionID);
+      joined.delete(sessionID);
 
       return running.delete(sessionID) ? changed(sessionID) : Effect.void;
     }))),
@@ -269,10 +408,13 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
      */
     set: Effect.fnUntraced(function* (sessionID: string, on: boolean) {
       switches.set(sessionID, !on);
-      yield* sessions.setOff(sessionID, !on);
+      yield* record(sessionID, ledger => ({ ...ledger, off: !on }));
       const cancelled = on ? false : yield* cancel(sessionID);
 
-      if (!on) warming.delete(sessionID);
+      if (!on) {
+        warming.delete(sessionID);
+        yield* settleByStop(sessionID);
+      }
       yield* log({ type: "set", sessionID, on, cancelled });
       if (on && !running.has(sessionID) && !pinging.has(sessionID)) {
         yield* Effect.gen(function* () {
@@ -284,14 +426,17 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
       yield* changed(sessionID);
     }),
     /** What the session's button shows. */
-    status: Effect.fnUntraced(function* (sessionID: string): Effect.fn.Return<WarmingStatus, unknown> {
+    /** What the session's button shows; `composer` is the model the composer would send, for a session that has none yet. */
+    status: Effect.fnUntraced(function* (sessionID: string, composer?: ModelRef): Effect.fn.Return<WarmingStatus, unknown> {
       const info = yield* sessions.info(sessionID);
-      const { models, fallback, current } = yield* timingNow(info.model);
+      const { models, fallback, current } = yield* timingNow(info.model ?? composer);
+      const today = totalsOf(yield* storage.get(dayKey(yield* Clock.currentTimeMillis)));
+      const { pings, spent, net } = info.ledger;
       const start = windows.get(sessionID);
       const pending = scheduled.get(sessionID);
       const reason = stopped.get(sessionID);
       const windowEndsAt = start !== undefined && current !== undefined ? start + current.window : undefined;
-      const base = { models, cacheTTL: fallback?.cacheTTL ?? 0, interval: fallback?.interval ?? 0, ...(windowEndsAt === undefined ? {} : { windowEndsAt }) };
+      const base = { models, cacheTTL: fallback?.cacheTTL ?? 0, interval: fallback?.interval ?? 0, ...(windowEndsAt === undefined ? {} : { windowEndsAt }), session: { pings, spent, net }, today };
 
       if (info.parentID !== undefined) return { ...base, state: "idle", subagent: true };
       if (isOff(sessionID, info)) return { ...base, state: "off" };
@@ -306,6 +451,8 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     deleted: Effect.fnUntraced(function* (sessionID: string) {
       running.delete(sessionID);
       switches.delete(sessionID);
+      prompted.delete(sessionID);
+      joined.delete(sessionID);
       yield* stop(sessionID, "deleted");
       windows.delete(sessionID);
       stopped.delete(sessionID);

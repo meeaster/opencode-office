@@ -1,16 +1,52 @@
-import { dirname } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Deferred, Duration, Effect, Option, Ref, Result, Schema, Stream } from "effect";
 import { Plugin } from "@opencode/plugin/effect";
 import { officeRootOf, packageFolderOf, watchAppliedSettingsAs } from "@office/sdk/applied-settings";
+import { ledgerOf, type ListedModel, loadModelsDev, type Price, pricesFor, withLedger } from "./cost.ts";
 import { WarmingRpc } from "./rpc.ts";
-import { isOff, makeWarming, pingText, withOff, type Message, type Settings, type WarmingEvent } from "./warming.ts";
+import { makeWarming, pingText, type Message, type Settings, type WarmingEvent } from "./warming.ts";
 
 const Timing = Schema.Struct({ cacheTTL: Schema.optionalKey(Schema.String), window: Schema.optionalKey(Schema.String) });
 
 const SettingsSchema = Schema.Struct({ cacheTTL: Schema.String, window: Schema.String, models: Schema.Record(Schema.String, Timing) });
 
 const format = (millis: number) => Duration.format(Duration.millis(millis));
+
+// Logs keep fractions of a cent, so a ping's cost can be checked by hand.
+const usd = (amount: number) => `${amount < 0 ? "-" : ""}$${Math.abs(amount).toFixed(6)}`;
+
+const modelsDev = "https://models.dev/api.json";
+
+// The machine's cache, not the office's: deleting it only costs a fetch.
+const pricesFile = join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "office", "warming", "models-dev.json");
+
+const day = 24 * 60 * 60 * 1000;
+
+async function fetchModelsDev(): Promise<string> {
+  const response = await fetch(modelsDev, { signal: AbortSignal.timeout(30_000) });
+
+  if (!response.ok) throw new Error(`${modelsDev} answered ${response.status}`);
+
+  return response.text();
+}
+
+/** models.dev's prices, loaded at most once a day per plugin instance. */
+function modelsDevPrices(): () => Promise<ReadonlyMap<string, ReadonlyArray<Price>>> {
+  let loaded: { readonly at: number; readonly prices: Promise<ReadonlyMap<string, ReadonlyArray<Price>>> } | undefined;
+
+  return () => {
+    if (loaded === undefined || Date.now() - loaded.at > day) {
+      const prices = loadModelsDev(pricesFile, fetchModelsDev);
+
+      loaded = { at: Date.now(), prices };
+      prices.catch(() => { loaded = undefined; });
+    }
+
+    return loaded.prices;
+  };
+}
 
 function describe(event: WarmingEvent): string {
   switch (event.type) {
@@ -23,6 +59,9 @@ function describe(event: WarmingEvent): string {
     case "ping-failed": return `warming: ping on ${event.sessionID} failed: ${String(event.error)}`;
     case "stop": return `warming: stopped ${event.sessionID}: ${event.reason}`;
     case "set": return `warming: turned ${event.on ? "on" : "off"} for ${event.sessionID}${event.cancelled ? ", cancelled the pending ping" : ""}`;
+    case "spent": return `warming: ping on ${event.sessionID} cost ${usd(event.spent)}`;
+    case "settled": return `warming: settled ${event.sessionID}'s idle gap: ${event.pings} pings spent ${usd(event.spent)}, rebuild avoided ${usd(event.avoided)}, net ${usd(event.net)}`;
+    case "unpriced": return `warming: no prices for ${event.model}, so a ping on ${event.sessionID} counts as free`;
   }
 }
 
@@ -48,19 +87,27 @@ export default Plugin.define({
     );
     yield* Deferred.await(read);
 
+    const pricesFromModelsDev = modelsDevPrices();
+
     const warming = yield* makeWarming({
       settings: Ref.get(settings),
+      // SAFETY: Model.Info's cost has the shape of Price, with branded numbers.
+      prices: model => pricesFor(model, ctx.model.list().pipe(Effect.map(listed => listed.data as unknown as ReadonlyArray<ListedModel>)), Effect.tryPromise(pricesFromModelsDev)),
+      storage: {
+        get: key => ctx.storage.get(key),
+        set: (key, value) => ctx.storage.set(key, { ...value }),
+      },
       log: event => Effect.logInfo(describe(event)),
       // The registration below exists before any hook or event can run.
       changed: (sessionID): Effect.Effect<void> => Effect.suspend(() => rpc.events.emit("changed", { sessionID })).pipe(Effect.catchCause(cause => Effect.logWarning("warming: cannot announce a change", cause))),
       sessions: {
-        info: sessionID => ctx.session.get({ sessionID: sessionID as never }).pipe(Effect.map(session => ({ parentID: session.parentID, model: session.model, reverting: session.revert !== undefined, archived: session.time.archived !== undefined, off: isOff(session.metadata) }))),
-        // SAFETY: Stored messages carry more fields; warming reads type, model and tokens.
+        info: sessionID => ctx.session.get({ sessionID: sessionID as never }).pipe(Effect.map(session => ({ parentID: session.parentID, model: session.model, reverting: session.revert !== undefined, archived: session.time.archived !== undefined, ledger: ledgerOf(session.metadata) }))),
+        // SAFETY: Stored messages carry more fields; warming reads type, model, time, tokens, cost and metadata.
         messages: sessionID => ctx.session.context({ sessionID: sessionID as never }).pipe(Effect.map(messages => messages as unknown as ReadonlyArray<Message>)),
         ping: sessionID => ctx.session.synthetic({ sessionID: sessionID as never, text: pingText, description: "Cache keep-alive", metadata: { warming: true }, resume: true }).pipe(Effect.asVoid),
         // A read, then an update that replaces the whole object: a write by another plugin in between would be lost.
-        setOff: (sessionID, off) => ctx.session.get({ sessionID: sessionID as never }).pipe(
-          Effect.flatMap(session => ctx.session.update({ sessionID: sessionID as never, metadata: withOff(session.metadata, off) as never })),
+        record: (sessionID, change) => ctx.session.get({ sessionID: sessionID as never }).pipe(
+          Effect.flatMap(session => ctx.session.update({ sessionID: sessionID as never, metadata: withLedger(session.metadata, change) as never })),
         ),
       },
     });
@@ -68,7 +115,7 @@ export default Plugin.define({
     settingsChanged = warming.settingsChanged;
 
     const rpc = yield* ctx.rpc.register(WarmingRpc, {
-      status: ({ sessionID }) => Effect.orDie(warming.status(sessionID)),
+      status: ({ sessionID, model }) => Effect.orDie(warming.status(sessionID, model)),
       set: ({ sessionID, on }) => Effect.orDie(warming.set(sessionID, on).pipe(Effect.andThen(warming.status(sessionID)))),
     }).pipe(Effect.orDie);
 

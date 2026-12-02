@@ -24,6 +24,10 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 
 const isSession = (value: unknown): value is { readonly sessionID: string } => isObject(value) && typeof value.sessionID === "string";
 
+const isModel = (value: unknown): value is ModelRef => isObject(value) && typeof value.providerID === "string" && typeof value.id === "string";
+
+const isStatus = (value: unknown): value is { readonly sessionID: string; readonly model?: ModelRef } => isSession(value) && ((value as Record<string, unknown>).model === undefined || isModel((value as Record<string, unknown>).model));
+
 const isSet = (value: unknown): value is { readonly sessionID: string; readonly on: boolean } => isSession(value) && typeof (value as Record<string, unknown>).on === "boolean";
 
 /** Outputs pass through unchecked: the plugin builds them. */
@@ -33,6 +37,29 @@ const output = <Value>() => schema((_value: unknown): _value is Value => true, "
  * Warming in one session: `off` when the owner turned it off there, `running` while a turn runs, `scheduled` with a
  * ping pending, `paused` after a stop until the owner's next prompt, `idle` otherwise (on, nothing pending).
  */
+/** A model as provider and model ID. */
+export interface ModelRef {
+  readonly providerID: string;
+  readonly id: string;
+}
+
+/** Pings sent, what they cost and what they saved less that cost, in USD. */
+export interface Spend {
+  readonly pings: number;
+  readonly spent: number;
+  /** The rebuilds avoided less the pings' cost, over the idle gaps settled so far. */
+  readonly net: number;
+}
+
+const cents = (amount: number) => (Math.abs(amount) < 0.005 ? "<$0.01" : "$" + Math.abs(amount).toFixed(2));
+
+/** An amount of USD as the tooltip shows it: `$0.38`, and under a cent `<$0.01`; signed, `+$1.52` or `−$0.20`. */
+export function formatMoney(amount: number, signed = false): string {
+  if (!signed || amount === 0) return amount === 0 ? "$0.00" : cents(amount);
+
+  return `${amount > 0 ? "+" : "−"}${cents(amount)}`;
+}
+
 export type WarmingState = "scheduled" | "running" | "paused" | "off" | "idle";
 
 export interface WarmingStatus {
@@ -50,13 +77,17 @@ export interface WarmingStatus {
   readonly pausedBecause?: "window" | "miss" | "archived";
   /** A subagent's session, which warming never warms. */
   readonly subagent?: boolean;
+  /** This session's pings, spend and net. */
+  readonly session: Spend;
+  /** Today's, across sessions, by local date; a gap's net counts on the day it was settled. */
+  readonly today: Spend;
 }
 
 export const WarmingRpc = {
   id: "office.warming",
   methods: {
-    /** Warming's state in the session. */
-    status: { input: schema(isSession, "{ sessionID: string }"), output: output<WarmingStatus>() },
+    /** Warming's state in the session; `model` is the composer's, which times a session that has no model yet. */
+    status: { input: schema(isStatus, "{ sessionID: string, model?: { providerID: string, id: string } }"), output: output<WarmingStatus>() },
     /** Turns warming on or off for the session, and answers its status. */
     set: { input: schema(isSet, "{ sessionID: string, on: boolean }"), output: output<WarmingStatus>() },
   },

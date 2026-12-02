@@ -1,10 +1,10 @@
 // The warming package's button in the desktop app's session header, between context usage and details: whether the
 // session is kept warm, when its next ping lands and why it isn't, and a switch that turns warming off or on for that
-// session alone. Its state comes from the package's plugin on the session's own server, through the office.warming RPC,
-// read again on its changed event.
+// session alone, and what its pings cost and saved. Its state comes from the package's plugin on the session's own
+// server, through the office.warming RPC, read again on its changed event.
 import { createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import { createKeyed, createLatest, Plugin, Slot, Style } from "@opencode/plugin/gui";
-import { WarmingRpc, type WarmingStatus } from "../../plugin/rpc.ts";
+import { formatMoney, WarmingRpc, type WarmingStatus } from "../../plugin/rpc.ts";
 import flame from "./flame.svg?raw";
 import flameOutline from "./flame-outline.svg?raw";
 import flamePaused from "./flame-paused.svg?raw";
@@ -14,6 +14,7 @@ const css = `
 .office-warming { display: inline-flex; align-items: center; }
 .office-warming-hot svg { color: var(--icon-warning-base); }
 .office-warming-rows { display: flex; flex-direction: column; gap: 2px; }
+.office-warming-faint { color: var(--text-weak); }
 `;
 
 /** How often relative times are drawn again: they are rounded to whole minutes. */
@@ -30,6 +31,20 @@ const within = (at: number, now: number) => (at - now < 60_000 ? "in <1m" : `in 
 
 const errorMessage = (error: unknown) =>
   typeof error === "object" && error !== null && "message" in error && typeof error.message === "string" ? error.message : String(error);
+
+/** A tooltip row; a faint one is secondary. */
+type Row = { readonly text: string; readonly faint?: boolean };
+
+/** What the session's pings cost and saved, then today's across sessions, faint. */
+function spendRows(status: WarmingStatus): readonly Row[] {
+  const { session, today } = status;
+  const pings = `${session.pings} ${session.pings === 1 ? "ping" : "pings"}`;
+
+  return [
+    ...(session.pings > 0 ? [{ text: `${pings} · ${formatMoney(session.spent)} · net ${formatMoney(session.net, true)}` }] : []),
+    ...(today.pings > 0 ? [{ text: `today ${formatMoney(today.spent)} · net ${formatMoney(today.net, true)}`, faint: true }] : []),
+  ];
+}
 
 /** The tooltip's rows for a covered session. */
 function rows(status: WarmingStatus, now: number): readonly string[] {
@@ -85,15 +100,22 @@ export default Plugin.define({
           },
         );
 
+        const composer = () => {
+          const selected = input.screen.composer.model();
+
+          return selected === undefined ? undefined : { providerID: selected.providerID, id: selected.modelID };
+        };
+
+        // The composer's model times a session that has none yet, before its first prompt.
         const status = createLatest(
-          () => ({ session: input.session, location: input.session.location, revision: revision() }),
-          ({ session, location }, signal) => session.server.client.rpc(WarmingRpc).status({ sessionID: session.id }, { location, signal }),
+          () => ({ session: input.session, location: input.session.location, revision: revision(), model: composer() }),
+          ({ session, location, model }, signal) => session.server.client.rpc(WarmingRpc).status({ sessionID: session.id, ...(model === undefined ? {} : { model }) }, { location, signal }),
         );
 
         const model = () => {
-          const selected = input.screen.composer.model();
+          const selected = composer();
 
-          return selected === undefined ? undefined : `${selected.providerID}/${selected.modelID}`;
+          return selected === undefined ? undefined : `${selected.providerID}/${selected.id}`;
         };
 
         const subagent = () => status.latest?.subagent === true;
@@ -103,16 +125,20 @@ export default Plugin.define({
 
         const covered = () => known() && !subagent() && (status.latest?.models.includes(model() ?? "") ?? false);
 
-        const lines = (): readonly string[] => {
+        const lines = (): readonly Row[] => {
           const current = status.latest;
 
-          if (status.error !== undefined && current === undefined) return [`Warming isn't answering: ${errorMessage(status.error)}`];
-          if (current === undefined || !known()) return ["Warming…"];
-          if (subagent()) return ["Not warmed: a subagent's session"];
-          if (!covered()) return [`Not set up for ${model()}`];
+          if (status.error !== undefined && current === undefined) return [{ text: `Warming isn't answering: ${errorMessage(status.error)}` }];
+          if (current === undefined || !known()) return [{ text: "Warming…" }];
+          if (subagent()) return [{ text: "Not warmed: a subagent's session" }];
+          if (!covered()) return [{ text: `Not set up for ${model()}` }];
           const switching = failure();
 
-          return switching === undefined ? rows(current, now()) : [...rows(current, now()), `Couldn't switch: ${switching}`];
+          return [
+            ...rows(current, now()).map(text => ({ text })),
+            ...spendRows(current),
+            ...(switching === undefined ? [] : [{ text: `Couldn't switch: ${switching}` }]),
+          ];
         };
 
         const state = () => (covered() ? status.latest?.state : undefined);
@@ -147,12 +173,12 @@ export default Plugin.define({
         };
 
         const button = () => (
-          <ctx.ui.IconButton icon={icon()} label={lines().join(". ")} pressed={on()} disabled={!covered()} onClick={() => void toggle()} />
+          <ctx.ui.IconButton icon={icon()} label={lines().map(line => line.text).join(". ")} pressed={on()} disabled={!covered()} onClick={() => void toggle()} />
         );
 
         return (
           <span class="office-warming" classList={{ "office-warming-hot": state() === "scheduled" || state() === "running" }} data-warming-state={state() ?? "uncovered"}>
-            <ctx.ui.Tooltip value={<div class="office-warming-rows"><For each={lines()}>{line => <div>{line}</div>}</For></div>} placement="bottom">
+            <ctx.ui.Tooltip value={<div class="office-warming-rows"><For each={lines()}>{line => <div classList={{ "office-warming-faint": line.faint === true }}>{line.text}</div>}</For></div>} placement="bottom">
               {/* A disabled button takes no focus; the span keeps the reason one Tab away. */}
               <Show when={covered()} fallback={<span tabindex="0" style={{ display: "inline-flex" }}>{button()}</span>}>
                 {button()}

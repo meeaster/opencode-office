@@ -2,10 +2,17 @@ import { expect, test } from "bun:test";
 import { Clock, DateTime, Effect, Option, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { parseDuration } from "../duration.ts";
-import { isOff, makeWarming, withOff, type Message, type Settings, type Tokens, type WarmingEvent } from "../plugin/warming.ts";
+import { ledgerOf, type Price, withLedger } from "../plugin/cost.ts";
+import { dayKey, makeWarming, type Message, type Settings, type Tokens, type WarmingEvent } from "../plugin/warming.ts";
 
-const warm: Tokens = { input: 4, cache: { read: 14_000, write: 35 } };
-const cold: Tokens = { input: 4, cache: { read: 0, write: 14_000 } };
+const warm: Tokens = { input: 4, output: 4, cache: { read: 14_000, write: 35 } };
+const cold: Tokens = { input: 4, output: 4, cache: { read: 0, write: 14_000 } };
+
+/** USD per million tokens. */
+const opusPrices: ReadonlyArray<Price> = [{ input: 10, output: 20, cache: { read: 1, write: 12 } }];
+
+/** What a reply with `tokens` costs at opusPrices. */
+const priced = (tokens: Tokens) => (tokens.input * 10 + (tokens.output ?? 0) * 20 + tokens.cache.read + tokens.cache.write * 12) / 1_000_000;
 
 const reply = (model: string, tokens: Tokens = warm): Message => {
   const [providerID, id] = model.split("/");
@@ -24,19 +31,22 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
     const changes: string[] = [];
     let current = settings;
     let duringRead: Effect.Effect<void, unknown> = Effect.void;
+    const stored = new Map<string, unknown>();
     const clock = yield* Clock.Clock;
     // A reply recorded without a time had its last request start now, as a short one does.
     const stamped = (message: Message): Message => message.type === "assistant" && !message.time ? { ...message, time: { created: DateTime.makeUnsafe(clock.currentTimeMillisUnsafe()) } } : message;
     // A plugin instance over the same stored sessions, as OpenCode loads it again after a restart.
     const instance = () => makeWarming({
       settings: Effect.sync(() => Option.some(current)),
+      prices: model => Effect.succeed(model.id === "opus" ? opusPrices : undefined),
+      storage: { get: key => Effect.sync(() => stored.get(key)), set: (key, value) => Effect.sync(() => { stored.set(key, value); }) },
       log: event => Effect.sync(() => { events.push(event); }),
       changed: id => Effect.sync(() => { changes.push(id); }),
       sessions: {
         info: id => Effect.sync(() => {
           const session = sessions.get(id);
 
-          return { parentID: session?.parentID, model: session?.model, reverting: session?.reverting ?? false, archived: session?.archived, off: isOff(session?.metadata) };
+          return { parentID: session?.parentID, model: session?.model, reverting: session?.reverting ?? false, archived: session?.archived, ledger: ledgerOf(session?.metadata) };
         }),
         messages: id => Effect.suspend(() => {
           const during = duringRead;
@@ -49,7 +59,7 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
           pings.push(id);
           sessions.get(id)!.messages.push({ type: "synthetic", metadata: { warming: true } });
         }),
-        setOff: (id, off) => Effect.sync(() => { sessions.get(id)!.metadata = withOff(sessions.get(id)!.metadata, off); }),
+        record: (id, change) => Effect.sync(() => { sessions.get(id)!.metadata = withLedger(sessions.get(id)!.metadata, change); }),
       },
     });
     const warming = yield* instance();
@@ -60,6 +70,7 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
       pings,
       changes,
       metadata: id => sessions.get(id)?.metadata,
+      today: () => stored.get(dayKey(clock.currentTimeMillisUnsafe())),
       duringRead: effect => { duringRead = effect; },
       session: (id, init) => { sessions.set(id, { messages: [], ...init }); },
       update: (id, change) => { Object.assign(sessions.get(id)!, change); },
@@ -101,6 +112,8 @@ interface Harness {
   readonly pings: string[];
   readonly changes: string[];
   readonly metadata: (id: string) => unknown;
+  /** Today's totals as stored. */
+  readonly today: () => unknown;
   /** Runs `effect` while warming next reads a session's messages, as a concurrent call would. */
   readonly duringRead: (effect: Effect.Effect<void, unknown>) => void;
   readonly session: (id: string, init?: { parentID?: string; metadata?: unknown }) => void;
@@ -242,10 +255,13 @@ test("a ping the owner joined counts as the owner's turn", () => run(defaults, h
   yield* h.after("4m30s");
   expect(h.pings).toEqual(["main"]);
   // The owner's prompt arrives while the ping runs; one execution ends with their reply.
+  h.push("main", reply("claude-agent/opus"));
   yield* h.ownerTurn("main", reply("claude-agent/opus", cold));
   expect(h.stops()).toEqual([]);
   expect(h.events.some(event => event.type === "pinged")).toBe(false);
   expect(h.arms()).toHaveLength(2);
+  // The ping's own reply still counts, and the owner came back within the cache's lifetime.
+  expect(ledgerOf(h.metadata("main"))).toEqual({ off: false, pings: 1, spent: priced(warm), net: -priced(warm) });
 })));
 
 test("a ping that writes more cache than it reads stops warming until the owner's next prompt", () => run(defaults, h => Effect.gen(function* () {
@@ -327,11 +343,13 @@ test("nothing is warmed before settings are applied", () => Effect.runPromise(Ef
     log: () => Effect.void,
     changed: () => Effect.void,
     sessions: {
-      info: () => Effect.succeed({ reverting: false, off: false }),
+      info: () => Effect.succeed({ reverting: false, ledger: ledgerOf(undefined) }),
       messages: () => Effect.succeed([reply("claude-agent/opus")]),
       ping: id => Effect.sync(() => { pings.push(id); }),
-      setOff: () => Effect.void,
+      record: () => Effect.void,
     },
+    prices: () => Effect.succeed(undefined),
+    storage: { get: () => Effect.void, set: () => Effect.void },
   });
 
   yield* warming.prompt("main");
@@ -404,7 +422,7 @@ test("turning warming off cancels the pending ping, nothing arms while it is off
   yield* h.after("2m");
   yield* h.warming.set("main", false);
   expect(h.events.at(-1)).toEqual({ type: "set", sessionID: "main", on: false, cancelled: true });
-  expect(h.metadata("main")).toEqual({ title: "kept", warming: { note: 1, off: true } });
+  expect(h.metadata("main")).toEqual({ title: "kept", warming: { note: 1, off: true, pings: 0, spent: 0, net: 0 } });
   yield* h.ownerTurn("main", reply("claude-agent/opus"));
   yield* h.after("1h");
   expect(h.pings).toEqual([]);
@@ -426,7 +444,7 @@ test("turning warming on arms when the session is idle and its last request's ca
   // What OpenCode records after the idle hook ran.
   h.push("main", { type: "idle" });
   yield* h.warming.set("main", true);
-  expect(h.metadata("main")).toEqual({ warming: { off: false } });
+  expect(h.metadata("main")).toEqual({ warming: { off: false, pings: 0, spent: 0, net: 0 } });
   expect(h.arms()).toEqual([{ type: "arm", sessionID: "main", model: "claude-agent/opus", delay: 210_000, interval: 270_000 }]);
   yield* h.after("3m29s");
   expect(h.pings).toEqual([]);
@@ -459,26 +477,28 @@ test("turning warming on arms when the session is idle and its last request's ca
   expect(h.arms()).toHaveLength(3);
 })));
 
+const zero = { pings: 0, spent: 0, net: 0 };
+
 test("the status tells each state apart", () => run({ ...defaults, cacheTTL: "4m30s", window: "10m" }, h => Effect.gen(function* () {
   h.session("main");
   h.update("main", { model: { providerID: "claude-agent", id: "opus" } });
   const status = () => h.warming.status("main");
 
-  expect(yield* status()).toEqual({ state: "idle", models: ["claude-agent/opus"], cacheTTL: 270_000, interval: 240_000 });
+  expect(yield* status()).toEqual({ state: "idle", models: ["claude-agent/opus"], cacheTTL: 270_000, interval: 240_000, session: zero, today: zero });
   yield* h.warming.prompt("main");
   yield* h.warming.started("main");
-  expect(yield* status()).toEqual({ state: "running", models: ["claude-agent/opus"], cacheTTL: 270_000, interval: 240_000, windowEndsAt: 600_000 });
+  expect(yield* status()).toEqual({ state: "running", models: ["claude-agent/opus"], cacheTTL: 270_000, interval: 240_000, windowEndsAt: 600_000, session: zero, today: zero });
   h.push("main", { type: "user" });
   h.push("main", reply("claude-agent/opus"));
   yield* h.warming.idle("main");
-  expect(yield* status()).toEqual({ state: "scheduled", models: ["claude-agent/opus"], cacheTTL: 270_000, interval: 240_000, nextPingAt: 240_000, windowEndsAt: 600_000 });
+  expect(yield* status()).toEqual({ state: "scheduled", models: ["claude-agent/opus"], cacheTTL: 270_000, interval: 240_000, nextPingAt: 240_000, windowEndsAt: 600_000, session: zero, today: zero });
   yield* h.after("4m");
   expect((yield* status()).state).toBe("running");
   yield* h.turn("main", reply("claude-agent/opus"));
   // A ping at 8m would land inside the window; the next one, at 12m, wouldn't.
   yield* h.after("4m");
   yield* h.turn("main", reply("claude-agent/opus"));
-  expect(yield* status()).toEqual({ state: "paused", models: ["claude-agent/opus"], cacheTTL: 270_000, interval: 240_000, windowEndsAt: 600_000, pausedBecause: "window" });
+  expect(yield* status()).toEqual({ state: "paused", models: ["claude-agent/opus"], cacheTTL: 270_000, interval: 240_000, windowEndsAt: 600_000, pausedBecause: "window", session: { pings: 2, spent: 2 * priced(warm), net: -2 * priced(warm) }, today: { pings: 2, spent: 2 * priced(warm), net: -2 * priced(warm) } });
   yield* h.warming.set("main", false);
   expect((yield* status()).state).toBe("off");
 
@@ -513,7 +533,7 @@ test("a change is announced on arm, ping, cancel, stop and set", () => run(defau
   expect(yield* announced(h.warming.settingsChanged)).toBe(true);
   expect(yield* announced(h.warming.deleted("main"))).toBe(true);
   expect(yield* announced(h.warming.set("main", false))).toBe(true);
-  expect(h.changes).toEqual(["main"]);
+  expect(new Set(h.changes)).toEqual(new Set(["main"]));
 })));
 
 test("the owner's switch or a turn starting while warming reads a session wins over the read", () => run(defaults, h => Effect.gen(function* () {
@@ -535,4 +555,110 @@ test("the owner's switch or a turn starting while warming reads a session wins o
   yield* h.after("1h");
   expect(h.pings).toEqual([]);
   expect(h.arms()).toEqual([]);
+})));
+
+const ledger = (h: Harness, id = "main") => ledgerOf(h.metadata(id));
+
+/** The owner's turn whose last request starts at 0, then `pings` pings, each a turn ending on a warm reply. */
+const pinged = (h: Harness, pings: number, id = "main") => Effect.gen(function* () {
+  h.session(id);
+  yield* h.ownerTurn(id, reply("claude-agent/opus"));
+  for (let ping = 0; ping < pings; ping++) {
+    yield* h.after("4m30s");
+    yield* h.turn(id, reply("claude-agent/opus"));
+  }
+});
+
+test("a ping costs what OpenCode recorded, else its tokens at the model's prices, and nothing on a model without prices", () => run({ ...defaults, models: { "claude-agent/opus": {}, "claude-agent/sonnet": {} } }, h => Effect.gen(function* () {
+  h.session("main");
+  yield* h.ownerTurn("main", reply("claude-agent/opus"));
+  yield* h.after("4m30s");
+  yield* h.turn("main", { ...reply("claude-agent/opus"), cost: 0.02 });
+  expect(ledger(h)).toEqual({ off: false, pings: 1, spent: 0.02, net: 0, gap: { start: 0, pings: 1, spent: 0.02 } });
+  yield* h.after("4m30s");
+  yield* h.turn("main", { ...reply("claude-agent/opus"), cost: 0 });
+  expect(ledger(h).spent).toBeCloseTo(0.02 + priced(warm), 10);
+  expect(ledger(h).gap).toEqual({ start: 0, pings: 2, spent: ledger(h).spent });
+
+  h.session("sonnet");
+  yield* h.ownerTurn("sonnet", reply("claude-agent/sonnet"));
+  yield* h.after("4m30s");
+  yield* h.turn("sonnet", reply("claude-agent/sonnet"));
+  expect(ledger(h, "sonnet")).toMatchObject({ pings: 1, spent: 0 });
+  expect(h.events).toContainEqual({ type: "unpriced", sessionID: "sonnet", model: "claude-agent/sonnet" });
+})));
+
+test("a prompt after the cache would have expired settles the gap: the first request's cache reads at the write price less the read price, less the pings", () => run(defaults, h => Effect.gen(function* () {
+  yield* pinged(h, 2);
+  // The owner comes back at 12m; their first request reads 20,000 cached tokens.
+  yield* h.after("3m");
+  yield* h.ownerTurn("main", reply("claude-agent/opus", { input: 10, output: 10, cache: { read: 20_000, write: 50 } }));
+  const avoided = (20_000 * (12 - 1)) / 1_000_000;
+  const net = avoided - 2 * priced(warm);
+
+  expect(ledger(h)).toEqual({ off: false, pings: 2, spent: 2 * priced(warm), net });
+  expect(h.events).toContainEqual({ type: "settled", sessionID: "main", pings: 2, spent: 2 * priced(warm), avoided, net });
+  expect(h.today()).toEqual({ pings: 2, spent: 2 * priced(warm), net });
+
+  // The next gap starts from the owner's turn; one without pings settles nothing.
+  yield* h.after("1m");
+  yield* h.ownerTurn("main", reply("claude-agent/opus"));
+  expect(ledger(h).net).toBe(net);
+})));
+
+test("a prompt within the cache's lifetime settles the gap at minus its pings", () => run(defaults, h => Effect.gen(function* () {
+  yield* pinged(h, 1);
+  yield* h.after("20s");
+  yield* h.ownerTurn("main", reply("claude-agent/opus"));
+  expect(ledger(h)).toEqual({ off: false, pings: 1, spent: priced(warm), net: -priced(warm) });
+})));
+
+test("warming stopping before a prompt settles the gap at minus its pings: window, off, archived and miss", async () => {
+  const cases: Record<string, (h: Harness) => Effect.Effect<void, unknown>> = {
+    // The next ping, at 9m, would land past the 8m window.
+    window: () => Effect.void,
+    off: h => h.warming.set("main", false),
+    archived: h => Effect.sync(() => h.update("main", { archived: true })).pipe(Effect.andThen(h.warming.archived("main"))),
+    miss: h => h.after("4m30s").pipe(Effect.andThen(h.turn("main", reply("claude-agent/opus", cold)))),
+  };
+
+  for (const [reason, stop] of Object.entries(cases)) {
+    await run({ ...defaults, window: reason === "window" ? "8m" : "30m" }, h => Effect.gen(function* () {
+      yield* pinged(h, 1);
+      yield* stop(h);
+      const spent = priced(warm) + (reason === "miss" ? priced(cold) : 0);
+
+      expect(ledger(h), reason).toEqual({ off: reason === "off", pings: reason === "miss" ? 2 : 1, spent, net: -spent });
+      expect((h.today() as { net: number }).net, reason).toBe(-spent);
+      // The owner's next prompt has no gap left to settle.
+      yield* h.after("10m");
+      yield* h.ownerTurn("main", reply("claude-agent/opus"));
+      expect(ledger(h).net, reason).toBe(-spent);
+    }));
+  }
+});
+
+test("the ledger is merged into the session's metadata, and today's totals outlast the plugin instance", () => run(defaults, h => Effect.gen(function* () {
+  h.session("main", { metadata: { title: "kept", warming: { note: 1 } } });
+  yield* h.ownerTurn("main", reply("claude-agent/opus"));
+  yield* h.after("4m30s");
+  yield* h.turn("main", reply("claude-agent/opus"));
+  yield* h.warming.set("main", false);
+  expect(h.metadata("main")).toEqual({ title: "kept", warming: { note: 1, off: true, pings: 1, spent: priced(warm), net: -priced(warm) } });
+
+  const fresh = yield* h.instance();
+  const today = { pings: 1, spent: priced(warm), net: -priced(warm) };
+
+  expect(yield* fresh.status("main")).toMatchObject({ state: "off", session: today, today });
+  h.session("other");
+  expect((yield* fresh.status("other")).today).toEqual(today);
+})));
+
+test("before a session's first prompt, the status times it by the composer's model", () => run({ ...defaults, models: { "claude-agent/opus": {}, "claude-agent/fable": { cacheTTL: "2m30s" } } }, h => Effect.gen(function* () {
+  h.session("new");
+  expect(yield* h.warming.status("new")).toMatchObject({ cacheTTL: 300_000, interval: 270_000 });
+  expect(yield* h.warming.status("new", { providerID: "claude-agent", id: "fable" })).toMatchObject({ cacheTTL: 150_000, interval: 120_000 });
+  // Once the session has a model, its own wins.
+  h.update("new", { model: { providerID: "claude-agent", id: "opus" } });
+  expect(yield* h.warming.status("new", { providerID: "claude-agent", id: "fable" })).toMatchObject({ cacheTTL: 300_000, interval: 270_000 });
 })));
