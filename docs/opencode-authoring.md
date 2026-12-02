@@ -57,6 +57,8 @@ setup: ctx => Effect.gen(function* () {
 }),
 ```
 
+A folder in the office is `path` instead of `value`: relative to the office root, without `.` or `..` parts, and made absolute when sync merges the entries, so the setting holds on every machine wherever the office lives. The `worktrees` package sets `{ key: "worktree.directory", path: "worktrees" }`.
+
 Each key has one setter in the office: two packages adding the same key fail `office sync`, naming both, and so do two keys where one lies inside the other (`worktree` and `worktree.directory`). The opencode package's `sync` merges the entries into one JSON document for this machine, `<state>/data/opencode/config.json`, so a value may be an absolute path, and removes it when no entry is left. The managed server reads it at launch in `OPENCODE_CONFIG_CONTENT`, which OpenCode layers above the project's config files. The document is part of the managed server's plan: a change is pending like a changed unit or environment file, and `office up --upgrade` or `office setup`'s offer restarts the server with it (see "Managed OpenCode" in the README). With no entries the launch sets no variable.
 
 **The owner's file wins.** When the office's own `.opencode/opencode.jsonc` or `.opencode/opencode.json` sets the key, or something beneath it, sync leaves the entry out and `office check` warns, naming the key, the package and the file: `opencode.config: worktree.directory from the worktrees package is left out: .opencode/opencode.jsonc sets it`. Only the managed server receives the entries: with `opencode.managed` off, `office check` warns that they reach no server. It also warns when the written document is older than what the packages add now; run `office sync`.

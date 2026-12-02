@@ -1,9 +1,10 @@
 /references/
 /.office/resolved/
 /.office/runtime/
-# Working repositories and scratch work are checkouts and files of their own, never the office's.
+# Working repositories, their worktrees and scratch work are checkouts and files of their own, never the office's.
 /repos/
 /scratch/
+/worktrees/
 node_modules/
 # The office-executor MCP server's address and token, written by `office up`.
 /.opencode/office-executor.*

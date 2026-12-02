@@ -1,4 +1,4 @@
-Investigate from the office root. Once a change belongs to one repository, move the current conversation to the root of the checkout or worktree you will edit, such as one under `repos/` or a dedicated prototype worktree under `scratch/`. For a standalone experiment or work across several repositories, keep the session at the office root.
+Investigate from the office root. Once a change belongs to one repository, move the current conversation to the root of the checkout or worktree you will edit, such as one under `repos/` or a worktree of it. For a standalone experiment or work across several repositories, keep the session at the office root.
 
 Run commands in build directories, test fixtures, and temporary offices as needed without moving the session there.
 

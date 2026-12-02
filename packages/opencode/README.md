@@ -6,7 +6,7 @@ This required built-in package is how other packages reach OpenCode. It owns thr
 |---|---|---|
 | `opencode.plugins` | `{ directory }`, one per package: the package's server plugin folder | `office sync` delivers it to the office root's `.opencode/plugins/<name>` |
 | `opencode.panels` | `{ file }`, one per package: a built `.cjs` desktop panel bundle | `office sync` installs it on the desktop app's machine |
-| `opencode.config` | `{ key, value }`: an OpenCode config value at a dotted path, such as `worktree.directory`; each key once in the office | `office sync` merges the entries into `<state>/data/opencode/config.json`, which the managed server receives in `OPENCODE_CONFIG_CONTENT` |
+| `opencode.config` | `{ key, value }` or `{ key, path }`: an OpenCode config value at a dotted path, such as `worktree.directory`; `path` is relative to the office root and sync makes it absolute; each key once in the office | `office sync` merges the entries into `<state>/data/opencode/config.json`, which the managed server receives in `OPENCODE_CONFIG_CONTENT` |
 
 ```ts
 import { Effect } from "effect";

@@ -83,7 +83,7 @@ export const mergedConfig = Effect.fnUntraced(function* (dir: string, entries: r
     let at = document;
 
     for (const part of path.slice(0, -1)) at = (at[part] ??= node()) as Record<string, unknown>;
-    at[path.at(-1)!] = value.value;
+    at[path.at(-1)!] = "path" in value ? join(dir, value.path) : value.value;
   }
 
   return { text: kept.length === 0 ? undefined : `${JSON.stringify(document, null, 2)}\n`, leftOut };

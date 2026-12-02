@@ -1,0 +1,12 @@
+{
+  "name": "@office/worktrees",
+  "description": "Puts the office's Git worktrees in worktrees/ at its root: sets OpenCode's worktree.directory there, tells every session where and how to name them, and reports leftovers in office check.",
+  "private": true,
+  "exports": {},
+  "office": {
+    "definition": "./office.ts",
+    "dependencies": [
+      "@office/opencode"
+    ]
+  }
+}

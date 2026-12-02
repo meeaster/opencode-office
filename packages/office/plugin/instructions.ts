@@ -73,7 +73,7 @@ function officeText(office: OfficeInfo): string {
     "",
     "This session is in an office: a source-controlled folder of work. Paths below are relative to the office root.",
     "",
-    "- Working repositories, when the office has them, are checkouts under `repos/`; read-only references are under `references/`; throwaway work and Git worktrees go in `scratch/`. The office's own repository keeps all three out of its commits.",
+    "- Working repositories, when the office has them, are checkouts under `repos/`; read-only references are under `references/`; throwaway work goes in `scratch/`. The office's own repository keeps all three out of its commits.",
     sessionScope.trimEnd(),
     "- `office.yaml` declares the cloned plugins and packages: the office's own in `packages/<name>/`, and built-in and remote ones in `.office/packages/`, which are read-only. The `references` package's settings declare the references; with the `repos` package, its settings declare the working repositories; with the `skills` package, its settings choose the standalone skills linked into the root's `.agents/skills/`. After changing it, run `office sync`. A package's desktop app panel gets installed on the app's machine when `office sync` runs.",
     "- For onboarding use `office setup`. Owner credentials are human-only: let the human run `office executor credentials` in their terminal, never capture its output in an agent transcript. Keep private age identities and decrypted runtime state outside the office repository.",

@@ -1,0 +1,84 @@
+// The worktrees package: what sync delivers, and what check says about the office's worktrees.
+import { afterEach, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { CheckInputs } from "@office/sdk";
+import { sync } from "../../../src/commands/sync.ts";
+import { run } from "../../../test/support/effect.ts";
+import { readOffice } from "../../../test/support/office.ts";
+import { recordSharedTools } from "../../../test/support/sync.fixture.ts";
+import definition from "../office.ts";
+
+const scratch: string[] = [];
+
+afterEach(() => {
+  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function temporary() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "worktrees-package-")));
+
+  scratch.push(dir);
+
+  return dir;
+}
+
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+// SAFETY: the worktrees package's check reads only office.dir.
+const check = (dir: string) => run(definition.check!({ office: { dir, name: "test", mode: "managed-host", launcher: "office" } } as unknown as CheckInputs<{}>));
+
+test("sync delivers the plugin and sets worktree.directory to the office's worktrees/ for the managed server", async () => {
+  const dir = temporary();
+
+  writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { mode: host, managed: true, url: http://127.0.0.1:49374 }\npackages:\n  - name: worktrees\n");
+  recordSharedTools(dir);
+  const office = await readOffice(dir);
+
+  await run(sync(office));
+  expect(readFileSync(join(dir, ".opencode/plugins/worktrees/index.js"), "utf8")).toContain("# Worktrees");
+  expect(JSON.parse(readFileSync(join(office.state, "data/opencode/config.json"), "utf8"))).toEqual({ worktree: { directory: join(dir, "worktrees") } });
+});
+
+test("check warns while worktrees/ isn't ignored, and not once it is", async () => {
+  const dir = temporary();
+
+  git(dir, "init", "--quiet");
+  expect(await check(dir)).toEqual([{ level: "warning", message: "worktrees/ is not ignored by the office's Git rules, so its worktrees could be committed into the office; add /worktrees/ to .gitignore" }]);
+
+  writeFileSync(join(dir, ".gitignore"), "/worktrees/\n");
+  expect(await check(dir)).toEqual([]);
+});
+
+test("check names a clean worktree whose branch is merged and one whose folder is gone, with their cleanup commands, and removes nothing", async () => {
+  const dir = temporary();
+  const origin = join(dir, "origin.git");
+  const checkout = join(dir, "repos/app");
+
+  git(dir, "init", "--quiet", "--bare", origin);
+  mkdirSync(join(dir, "repos"));
+  git(dir, "clone", "--quiet", origin, checkout);
+  git(checkout, "commit", "--quiet", "--allow-empty", "-m", "first");
+  git(checkout, "push", "--quiet", "origin", "main");
+  git(checkout, "remote", "set-head", "origin", "--auto");
+
+  const at = (name: string) => join(dir, "worktrees", name);
+
+  git(checkout, "worktree", "add", "--quiet", "-b", "merged", at("app-merged"));
+  git(checkout, "worktree", "add", "--quiet", "-b", "busy", at("app-busy"));
+  writeFileSync(join(at("app-busy"), "draft.txt"), "in progress\n");
+  git(checkout, "worktree", "add", "--quiet", "-b", "open", at("app-open"));
+  git(at("app-open"), "commit", "--quiet", "--allow-empty", "-m", "unmerged");
+  git(checkout, "worktree", "add", "--quiet", "-b", "gone", join(dir, "scratch/app-gone"));
+  rmSync(join(dir, "scratch/app-gone"), { recursive: true });
+
+  expect(await check(dir)).toEqual([
+    { level: "warning", message: "repos/app lists a worktree at scratch/app-gone whose folder is gone; run git -C repos/app worktree prune" },
+    { level: "warning", message: `worktrees/app-merged: branch merged is merged into origin/main; remove it with git -C repos/app worktree remove ${at("app-merged")}` },
+  ]);
+  expect(existsSync(at("app-merged"))).toBe(true);
+  expect(git(checkout, "worktree", "list")).toContain("app-gone");
+});

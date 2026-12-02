@@ -1,0 +1,32 @@
+# worktrees
+
+An `office` package that gives the office's Git worktrees a folder of their own, `worktrees/` at the office root, apart from `scratch/`, which stays for throwaway work.
+
+## Install
+
+It is built into `office`. In `office.yaml`:
+
+```yaml
+packages:
+  - name: worktrees
+```
+
+Add `/worktrees/` to the office's `.gitignore` (a new office's template has it), run `office sync`, then `office up --upgrade` to restart the managed OpenCode server with the new setting. It has no settings: the folder is always `worktrees/`.
+
+## What it does
+
+- **OpenCode creates its worktrees there.** It sets OpenCode's `worktree.directory` to `<office>/worktrees` through `opencode.config` (see the [opencode package](../opencode/README.md)), so the managed server's worktree create, from a session in any repository under `repos/`, makes `<office>/worktrees/<name>`. OpenCode puts every repository's worktrees straight in that folder, so names carry the repository. Only the managed server receives the setting; the owner's own `.opencode/opencode.jsonc` wins when it sets `worktree.directory`.
+- **Sessions know where worktrees go.** Its plugin adds a Worktrees section to each session's instructions: worktrees go in `worktrees/`, named `<repo>-<branch>`, such as `opencode-office-warming-package`.
+- **`office check` points out leftovers** and deletes nothing. For each checkout under `repos/`, wherever its worktrees are:
+  - a worktree whose branch is merged into the remote's default branch (`origin/HEAD`) and that has no uncommitted changes, with the `git worktree remove` command that removes it;
+  - a worktree Git still lists whose folder is gone, with `git worktree prune`.
+
+  A new worktree whose branch has no commits yet is on the default branch too, so it shows as merged until it gets its first commit or change.
+- **`office check` warns when `worktrees/` isn't ignored** by the office's Git rules, so its worktrees could be committed into the office.
+
+```text
+warning  worktrees/opencode-office-warming-package: branch warming-package is merged into origin/main; remove it with git -C repos/opencode-office worktree remove /home/me/office/worktrees/opencode-office-warming-package
+warning  repos/opencode-office lists a worktree at scratch/effect/opencode-office whose folder is gone; run git -C repos/opencode-office worktree prune
+```
+
+Existing worktrees elsewhere, such as under `scratch/`, stay where they are; the check reports those of checkouts under `repos/` like any other.
