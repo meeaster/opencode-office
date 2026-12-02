@@ -23,6 +23,7 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
     const pings: string[] = [];
     const changes: string[] = [];
     let current = settings;
+    let duringRead: Effect.Effect<void, unknown> = Effect.void;
     // A plugin instance over the same stored sessions, as OpenCode loads it again after a restart.
     const instance = () => makeWarming({
       settings: Effect.sync(() => Option.some(current)),
@@ -34,7 +35,13 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
 
           return { parentID: session?.parentID, model: session?.model, reverting: session?.reverting ?? false, archived: session?.archived, off: isOff(session?.metadata) };
         }),
-        messages: id => Effect.succeed(sessions.get(id)?.messages ?? []),
+        messages: id => Effect.suspend(() => {
+          const during = duringRead;
+
+          duringRead = Effect.void;
+
+          return during;
+        }).pipe(Effect.andThen(Effect.sync(() => sessions.get(id)?.messages ?? []))),
         ping: id => Effect.sync(() => {
           pings.push(id);
           sessions.get(id)!.messages.push({ type: "synthetic", metadata: { warming: true } });
@@ -50,6 +57,7 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
       pings,
       changes,
       metadata: id => sessions.get(id)?.metadata,
+      duringRead: effect => { duringRead = effect; },
       session: (id, init) => { sessions.set(id, { messages: [], ...init }); },
       update: (id, change) => { Object.assign(sessions.get(id)!, change); },
       push: (id, message) => { sessions.get(id)!.messages.push(message); },
@@ -90,6 +98,8 @@ interface Harness {
   readonly pings: string[];
   readonly changes: string[];
   readonly metadata: (id: string) => unknown;
+  /** Runs `effect` while warming next reads a session's messages, as a concurrent call would. */
+  readonly duringRead: (effect: Effect.Effect<void, unknown>) => void;
   readonly session: (id: string, init?: { parentID?: string; metadata?: unknown }) => void;
   readonly update: (id: string, change: { model?: { providerID: string; id: string }; reverting?: boolean; archived?: boolean }) => void;
   readonly push: (id: string, message: Message) => void;
@@ -397,6 +407,7 @@ test("the status tells each state apart", () => run({ ...defaults, interval: "4m
 
   expect(yield* status()).toEqual({ state: "idle", models: ["claude-agent/opus"], interval: 240_000 });
   yield* h.warming.prompt("main");
+  yield* h.warming.started("main");
   expect(yield* status()).toEqual({ state: "running", models: ["claude-agent/opus"], interval: 240_000, windowEndsAt: 600_000 });
   h.push("main", { type: "user" });
   h.push("main", reply("claude-agent/opus"));
@@ -437,8 +448,32 @@ test("a change is announced on arm, ping, cancel, stop and set", () => run(defau
   expect(h.pings).toEqual(["main"]);
   yield* h.turn("main", reply("claude-agent/opus"));
   expect(yield* announced(h.warming.cancel("main"))).toBe(true);
-  expect(yield* announced(h.warming.cancel("main"))).toBe(false);
+  expect(yield* announced(h.warming.started("main"))).toBe(true);
+  expect(yield* announced(h.warming.succeeded("main"))).toBe(true);
+  expect((yield* h.warming.status("main")).state).toBe("idle");
+  expect(yield* announced(h.warming.settingsChanged)).toBe(true);
   expect(yield* announced(h.warming.deleted("main"))).toBe(true);
   expect(yield* announced(h.warming.set("main", false))).toBe(true);
   expect(h.changes).toEqual(["main"]);
+})));
+
+test("the owner's switch or a turn starting while warming reads a session wins over the read", () => run(defaults, h => Effect.gen(function* () {
+  h.session("main");
+  yield* h.warming.prompt("main");
+  h.push("main", { type: "user" });
+  h.push("main", reply("claude-agent/opus"));
+  // Idle has read the metadata (on) when the owner turns warming off.
+  h.duringRead(h.warming.set("main", false));
+  yield* h.warming.idle("main");
+  yield* h.after("1h");
+  expect(h.pings).toEqual([]);
+  expect((yield* h.warming.status("main")).state).toBe("off");
+
+  // Turning on checks for a running turn, then reads; a turn starting in between gets no ping behind it.
+  yield* h.warming.prompt("main");
+  h.duringRead(h.warming.started("main"));
+  yield* h.warming.set("main", true);
+  yield* h.after("1h");
+  expect(h.pings).toEqual([]);
+  expect(h.arms()).toEqual([]);
 })));

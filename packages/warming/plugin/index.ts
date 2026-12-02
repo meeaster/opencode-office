@@ -32,12 +32,14 @@ export default Plugin.define({
     const office = yield* Effect.orDie(officeRootOf(root));
     // Until a sync applies the package's settings, nothing is warmed.
     const settings = yield* Ref.make(Option.none<Settings>());
+    // The button reads coverage and timing from the settings: once warming exists, a sync announces them again.
+    let settingsChanged: Effect.Effect<void> = Effect.void;
     const read = yield* Deferred.make<void>();
 
     yield* watchAppliedSettingsAs(office, "warming", SettingsSchema).pipe(
       Stream.runForEach(result => Result.match(result, {
         onFailure: error => Effect.logError(`warming: cannot read the applied settings: ${error.message}`),
-        onSuccess: next => Ref.set(settings, Option.some(next)).pipe(Effect.andThen(Effect.logInfo(`warming: settings ${JSON.stringify(next)}`))),
+        onSuccess: next => Ref.set(settings, Option.some(next)).pipe(Effect.andThen(Effect.logInfo(`warming: settings ${JSON.stringify(next)}`)), Effect.andThen(Effect.suspend(() => settingsChanged))),
       }).pipe(Effect.andThen(Deferred.succeed(read, undefined)))),
       Effect.catch(error => Effect.logError(`warming: stopped following the applied settings: ${error.message}`)),
       Effect.ensuring(Deferred.succeed(read, undefined)),
@@ -62,6 +64,8 @@ export default Plugin.define({
       },
     });
 
+    settingsChanged = warming.settingsChanged;
+
     const rpc = yield* ctx.rpc.register(WarmingRpc, {
       status: ({ sessionID }) => Effect.orDie(warming.status(sessionID)),
       set: ({ sessionID, on }) => Effect.orDie(warming.set(sessionID, on).pipe(Effect.andThen(warming.status(sessionID)))),
@@ -72,10 +76,11 @@ export default Plugin.define({
     // Input admitted during the idle hook continues the same execution without a new execution.started.
     yield* ctx.session.hook("context", ({ sessionID }) => warming.started(sessionID));
 
-    yield* ctx.event.subscribe({ types: ["session.execution.started", "session.execution.failed", "session.execution.interrupted", "session.model.selected", "session.revert.staged", "session.archived", "session.deleted"] }).pipe(
+    yield* ctx.event.subscribe({ types: ["session.execution.started", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.model.selected", "session.revert.staged", "session.archived", "session.deleted"] }).pipe(
       Stream.runForEach(event => {
         switch (event.type) {
           case "session.execution.started": return warming.started(event.data.sessionID);
+          case "session.execution.succeeded": return warming.succeeded(event.data.sessionID);
           case "session.model.selected":
           // A ping admitted while a revert is staged would wait in the queue until the revert clears.
           case "session.revert.staged": return warming.cancel(event.data.sessionID);

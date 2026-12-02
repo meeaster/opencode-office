@@ -49,12 +49,13 @@ The package adds a flame button to the desktop app's session header, between con
 | Flame with a dot | Stopped (window ended, cache miss or archived) until the owner's next prompt | Paused · window ended / Resumes on your next prompt |
 | Outline flame | Turned off for this session | Off · click to turn on |
 | Slashed flame, greyed | The model selected in the composer isn't listed under `models` | Not set up for provider/model |
+| Slashed flame, greyed | A subagent's session, which is never warmed | Not warmed: a subagent's session |
 
-Times are relative, in whole minutes. The button is pressed while warming is on, and its accessible label is the tooltip's text. A greyed button can still be reached with Tab, so its tooltip shows on keyboard focus too.
+Times are relative, in whole minutes ("in <1m" for the last one). A failed switch adds a row saying why. The button is pressed while warming is on, and its accessible label is the tooltip's text. A greyed button can still be reached with Tab, so its tooltip shows on keyboard focus too.
 
 **The switch** is per session and on by default. Turning it off cancels a pending ping, and nothing arms while it is off. Turning it on arms a ping from now when the session is idle and inside its window. The choice is kept in the session's metadata as `{ "warming": { "off": true } }`, so it holds across restarts of OpenCode and of the app; the plugin merges it into the metadata the session already has.
 
-The button talks to the plugin through the `office.warming` RPC on the session's server: `status({ sessionID })`, `set({ sessionID, on })`, and a `changed` event whenever a ping is armed, sent or cancelled, a turn starts or ends, warming stops or the switch changes.
+The button talks to the plugin through the `office.warming` RPC on the session's server: `status({ sessionID })`, `set({ sessionID, on })`, and a `changed` event whenever a ping is armed, sent or cancelled, a turn starts or ends, warming stops, the switch changes, the composer's model changes or a sync applies new settings.
 
 **The panel's sources** are in `gui/`; the build writes `gui/dist/gui-experimental.cjs`, which is committed and is all an office gets of `gui/`. After changing them, run `pnpm install` and `pnpm run build` in `gui/` and commit the bundle.
 

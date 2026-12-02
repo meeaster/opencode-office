@@ -26,11 +26,7 @@ const every = (ms: number) => {
   return parts.filter(([value]) => value > 0).map(([value, unit]) => `${value}${unit}`).join("") || "0s";
 };
 
-const within = (at: number, now: number) => {
-  const minutes = Math.round((at - now) / 60_000);
-
-  return minutes < 1 ? "in <1m" : `in ${minutes}m`;
-};
+const within = (at: number, now: number) => (at - now < 60_000 ? "in <1m" : `in ${Math.round((at - now) / 60_000)}m`);
 
 const errorMessage = (error: unknown) =>
   typeof error === "object" && error !== null && "message" in error && typeof error.message === "string" ? error.message : String(error);
@@ -70,6 +66,7 @@ export default Plugin.define({
         const [revision, setRevision] = createSignal(0);
         const [now, setNow] = createSignal(Date.now());
         const [busy, setBusy] = createSignal(false);
+        const [failure, setFailure] = createSignal<string>();
         const timer = setInterval(() => setNow(Date.now()), tickMs);
 
         onCleanup(() => clearInterval(timer));
@@ -99,19 +96,23 @@ export default Plugin.define({
           return selected === undefined ? undefined : `${selected.providerID}/${selected.modelID}`;
         };
 
-        // Until the status and the composer's model are both known, the button says nothing about coverage.
-        const known = () => status.latest !== undefined && model() !== undefined;
+        const subagent = () => status.latest?.subagent === true;
 
-        const covered = () => known() && (status.latest?.models.includes(model() ?? "") ?? false);
+        // Until the status and the composer's model are both known, the button says nothing about coverage.
+        const known = () => status.latest !== undefined && (subagent() || model() !== undefined);
+
+        const covered = () => known() && !subagent() && (status.latest?.models.includes(model() ?? "") ?? false);
 
         const lines = (): readonly string[] => {
           const current = status.latest;
 
           if (status.error !== undefined && current === undefined) return [`Warming isn't answering: ${errorMessage(status.error)}`];
           if (current === undefined || !known()) return ["Warming…"];
+          if (subagent()) return ["Not warmed: a subagent's session"];
           if (!covered()) return [`Not set up for ${model()}`];
+          const switching = failure();
 
-          return rows(current, now());
+          return switching === undefined ? rows(current, now()) : [...rows(current, now()), `Couldn't switch: ${switching}`];
         };
 
         const state = () => (covered() ? status.latest?.state : undefined);
@@ -134,9 +135,12 @@ export default Plugin.define({
 
           if (current === undefined || busy()) return;
           setBusy(true);
+          setFailure(undefined);
           try {
             await input.session.server.client.rpc(WarmingRpc).set({ sessionID: input.session.id, on: current === "off" }, { location: input.session.location });
             setRevision(value => value + 1);
+          } catch (error) {
+            setFailure(errorMessage(error));
           } finally {
             setBusy(false);
           }

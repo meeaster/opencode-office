@@ -119,6 +119,9 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
   const running = new Set<string>();
   // The pending ping of each armed session: when it lands and the window it was armed in.
   const scheduled = new Map<string, { readonly at: number; readonly interval: number; readonly windowEndsAt: number }>();
+  // The owner's switch as set since the plugin loaded, which a metadata read begun before it may not show yet.
+  const switches = new Map<string, boolean>();
+  const isOff = (sessionID: string, info: SessionInfo) => switches.get(sessionID) ?? info.off;
 
   /** Cancels the session's pending ping, and says whether there was one. */
   const cancel = Effect.fnUntraced(function* (sessionID: string) {
@@ -147,7 +150,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     const start = windows.get(sessionID);
 
     // Settings may have changed, or the computer slept, since the timer was armed.
-    if (current === undefined || start === undefined) return;
+    if (current === undefined || start === undefined) return yield* changed(sessionID);
     if (now > start + current.window) return yield* stop(sessionID, "window");
     pinging.add(sessionID);
     yield* log({ type: "ping", sessionID });
@@ -159,7 +162,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
   const arm = Effect.fnUntraced(function* (sessionID: string, info: SessionInfo, reply: Message | undefined) {
     const start = windows.get(sessionID);
 
-    if (info.parentID !== undefined || info.off || start === undefined || stopped.has(sessionID) || !reply?.model || info.reverting) return;
+    if (info.parentID !== undefined || isOff(sessionID, info) || start === undefined || stopped.has(sessionID) || !reply?.model || info.reverting) return;
     const model = `${reply.model.providerID}/${reply.model.id}`;
 
     // The owner switched models during the turn: a ping would run on the new one.
@@ -171,6 +174,8 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
 
     // A ping that would land after the window isn't sent.
     if (now + current.interval > start + current.window) return yield* stop(sessionID, "window");
+    // Checked again after the reads above: the owner may have turned warming off, or a turn started, meanwhile.
+    if (isOff(sessionID, info) || running.has(sessionID) || pinging.has(sessionID)) return;
     warming.add(sessionID);
     scheduled.set(sessionID, { at: now + current.interval, interval: current.interval, windowEndsAt: start + current.window });
     yield* FiberMap.run(timers, sessionID, Effect.sleep(current.interval).pipe(
@@ -182,6 +187,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
   });
 
   const idle = Effect.fnUntraced(function* (sessionID: string) {
+    running.delete(sessionID);
     const wasPing = pinging.delete(sessionID);
     const start = windows.get(sessionID);
 
@@ -202,7 +208,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     yield* arm(sessionID, info, reply);
   }, (effect, sessionID) => effect.pipe(
     Effect.catchCause(cause => Effect.logWarning(`warming: cannot arm ${sessionID}`, cause)),
-    Effect.ensuring(Effect.suspend(() => { running.delete(sessionID); return changed(sessionID); })),
+    Effect.ensuring(Effect.suspend(() => changed(sessionID))),
   ));
 
   const timingNow = Effect.fnUntraced(function* (model: SessionInfo["model"]) {
@@ -229,12 +235,17 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
       windows.set(sessionID, yield* Clock.currentTimeMillis);
       stopped.delete(sessionID);
       pinging.delete(sessionID);
-      yield* started(sessionID);
+      // Its execution, when one starts, marks the turn running.
+      if (!(yield* cancel(sessionID))) yield* changed(sessionID);
     }),
     /** An execution or model request starting. */
     started,
-    /** The model changing or a revert being staged: a pending ping never runs on another model or waits in a queue behind the revert. */
-    cancel: (sessionID: string) => Effect.asVoid(cancel(sessionID)),
+    /** The model changing or a revert being staged: a pending ping never runs on another model or waits in a queue behind the revert. The status's interval may change with the model. */
+    cancel: (sessionID: string) => cancel(sessionID).pipe(Effect.andThen(pending => pending ? Effect.void : changed(sessionID))),
+    /** An execution that succeeded. One without an idle hook after it, such as a manual compaction, ends its turn here. */
+    succeeded: (sessionID: string) => Effect.suspend(() => running.delete(sessionID) ? changed(sessionID) : Effect.void),
+    /** Settings were applied again: whether each session is covered, and its timing, may differ. */
+    settingsChanged: Effect.suspend(() => Effect.forEach(new Set([...windows.keys(), ...switches.keys()]), changed, { discard: true })),
     /** An execution that failed or was interrupted, perhaps after its idle armed a ping: no idle follows. */
     ended: (sessionID: string) => cancel(sessionID).pipe(Effect.andThen(Effect.suspend(() => {
       pinging.delete(sessionID);
@@ -246,6 +257,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
      * holds; on arms from now when the session is idle.
      */
     set: Effect.fnUntraced(function* (sessionID: string, on: boolean) {
+      switches.set(sessionID, !on);
       yield* sessions.setOff(sessionID, !on);
       const cancelled = on ? false : yield* cancel(sessionID);
 
@@ -270,7 +282,8 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
       const windowEndsAt = start !== undefined && current !== undefined ? start + current.window : undefined;
       const base = { models, interval: interval ?? 0, ...(windowEndsAt === undefined ? {} : { windowEndsAt }) };
 
-      if (info.off) return { ...base, state: "off" };
+      if (info.parentID !== undefined) return { ...base, state: "idle", subagent: true };
+      if (isOff(sessionID, info)) return { ...base, state: "off" };
       if (running.has(sessionID) || pinging.has(sessionID)) return { ...base, state: "running" };
       if (pending) return { ...base, state: "scheduled", interval: pending.interval, nextPingAt: pending.at, windowEndsAt: pending.windowEndsAt };
       if (reason !== undefined && reason !== "deleted") return { ...base, state: "paused", pausedBecause: reason };
@@ -281,6 +294,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     archived: (sessionID: string) => stop(sessionID, "archived"),
     deleted: Effect.fnUntraced(function* (sessionID: string) {
       running.delete(sessionID);
+      switches.delete(sessionID);
       yield* stop(sessionID, "deleted");
       windows.delete(sessionID);
       stopped.delete(sessionID);

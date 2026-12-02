@@ -46,6 +46,8 @@ export interface WarmingStatus {
   /** When the window from the owner's last prompt ends, in epoch milliseconds. */
   readonly windowEndsAt?: number;
   readonly pausedBecause?: "window" | "miss" | "archived";
+  /** A subagent's session, which warming never warms. */
+  readonly subagent?: boolean;
 }
 
 export const WarmingRpc = {
