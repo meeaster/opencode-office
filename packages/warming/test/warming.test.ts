@@ -177,6 +177,17 @@ test("a turn that ended after its ping was due schedules nothing", () => run(def
   expect(h.arms()).toHaveLength(1);
 })));
 
+test("a turn that ends exactly when its ping is due pings at once", () => run(defaults, h => Effect.gen(function* () {
+  h.session("main");
+  yield* h.warming.prompt("main");
+  yield* h.after("4m30s");
+  yield* h.turn("main", { ...reply("claude-agent/opus"), time: { created: DateTime.makeUnsafe(0) } });
+  expect(h.arms()).toEqual([{ type: "arm", sessionID: "main", model: "claude-agent/opus", delay: 0, interval: 270_000 }]);
+  yield* TestClock.adjust(0);
+  yield* Effect.yieldNow;
+  expect(h.pings).toEqual(["main"]);
+})));
+
 test("a model's own cacheTTL and window override the package-wide ones", () => run({
   cacheTTL: "5m",
   window: "30m",

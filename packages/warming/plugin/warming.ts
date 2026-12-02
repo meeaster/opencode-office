@@ -125,7 +125,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
   // Sessions with a turn running, whatever started it.
   const running = new Set<string>();
   // The pending ping of each armed session: when it lands and the window it was armed in.
-  const scheduled = new Map<string, { readonly at: number; readonly interval: number; readonly windowEndsAt: number }>();
+  const scheduled = new Map<string, { readonly at: number; readonly timing: Timing; readonly windowEndsAt: number }>();
   // The owner's switch as set since the plugin loaded, which a metadata read begun before it may not show yet.
   const switches = new Map<string, boolean>();
   const isOff = (sessionID: string, info: SessionInfo) => switches.get(sessionID) ?? info.off;
@@ -151,7 +151,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
   /** The session's timing now, or undefined when its model is no longer listed or settings aren't applied. */
   const timing = (model: string) => Effect.map(options.settings, settings => Option.isSome(settings) ? timingFor(settings.value, model) : undefined);
 
-  const ping = (sessionID: string, model: string) => Effect.gen(function* () {
+  const ping = (sessionID: string, model: string, expiresAt: number) => Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const current = yield* timing(model);
     const start = windows.get(sessionID);
@@ -159,6 +159,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     // Settings may have changed, or the computer slept, since the timer was armed.
     if (current === undefined || start === undefined) return yield* changed(sessionID);
     if (now > start + current.window) return yield* stop(sessionID, "window");
+    if (now >= expiresAt) return yield* log({ type: "expired", sessionID, interval: current.interval }).pipe(Effect.andThen(changed(sessionID)));
     pinging.add(sessionID);
     yield* log({ type: "ping", sessionID });
     yield* changed(sessionID);
@@ -183,14 +184,14 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
 
     // A ping that would land after the window isn't sent.
     if (at > start + current.window) return yield* stop(sessionID, "window");
-    if (at <= now) return yield* log({ type: "expired", sessionID, interval: current.interval });
+    if (at < now) return yield* log({ type: "expired", sessionID, interval: current.interval });
     // Checked again after the reads above: the owner may have turned warming off, or a turn started, meanwhile.
     if (isOff(sessionID, info) || running.has(sessionID) || pinging.has(sessionID)) return;
     warming.add(sessionID);
-    scheduled.set(sessionID, { at, interval: current.interval, windowEndsAt: start + current.window });
+    scheduled.set(sessionID, { at, timing: current, windowEndsAt: start + current.window });
     yield* FiberMap.run(timers, sessionID, Effect.sleep(at - now).pipe(
       Effect.andThen(Effect.sync(() => scheduled.delete(sessionID))),
-      Effect.andThen(Effect.forkIn(ping(sessionID, model), scope)),
+      Effect.andThen(Effect.forkIn(ping(sessionID, model, at + margin), scope)),
       Effect.asVoid,
     ));
     yield* log({ type: "arm", sessionID, model, delay: at - now, interval: current.interval });
@@ -295,7 +296,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
       if (info.parentID !== undefined) return { ...base, state: "idle", subagent: true };
       if (isOff(sessionID, info)) return { ...base, state: "off" };
       if (running.has(sessionID) || pinging.has(sessionID)) return { ...base, state: "running" };
-      if (pending) return { ...base, state: "scheduled", interval: pending.interval, nextPingAt: pending.at, windowEndsAt: pending.windowEndsAt };
+      if (pending) return { ...base, state: "scheduled", cacheTTL: pending.timing.cacheTTL, interval: pending.timing.interval, nextPingAt: pending.at, windowEndsAt: pending.windowEndsAt };
       if (reason !== undefined && reason !== "deleted") return { ...base, state: "paused", pausedBecause: reason };
 
       return { ...base, state: "idle" };
