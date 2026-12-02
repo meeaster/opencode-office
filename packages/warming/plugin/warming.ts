@@ -57,10 +57,7 @@ export type WarmingEvent =
   | { readonly type: "pinged"; readonly sessionID: string; readonly tokens?: Tokens }
   | { readonly type: "ping-failed"; readonly sessionID: string; readonly error: unknown }
   | { readonly type: "stop"; readonly sessionID: string; readonly reason: StopReason }
-  | { readonly type: "set"; readonly sessionID: string; readonly on: boolean; readonly cancelled: boolean }
-  | { readonly type: "settled"; readonly sessionID: string; readonly pings: number; readonly spent: number; readonly avoided: number; readonly net: number }
-  | { readonly type: "spent"; readonly sessionID: string; readonly spent: number }
-  | { readonly type: "unpriced"; readonly sessionID: string; readonly model: string };
+  | { readonly type: "set"; readonly sessionID: string; readonly on: boolean; readonly cancelled: boolean };
 
 export const pingText = `<warming>Cache keep-alive. Reply "ok" and use no tools.</warming>`;
 
@@ -110,12 +107,13 @@ function pingReplies(all: ReadonlyArray<Message>): ReadonlyArray<Message> {
   return ping < 0 ? [] : messages.slice(ping + 1, end < 0 ? undefined : end);
 }
 
-/** The first request after the owner's last prompt. */
+/** The first request after the owner's first prompt in the session's last turn, which starts after the idle before it. */
 function firstRequest(all: ReadonlyArray<Message>): Message | undefined {
   const messages = untilIdle(all);
-  const prompt = messages.findLastIndex(message => message.type === "user");
+  const turn = messages.slice(messages.findLastIndex(message => message.type === "idle") + 1);
+  const prompt = turn.findIndex(message => message.type === "user");
 
-  return prompt < 0 ? undefined : messages.slice(prompt + 1).find(message => message.type === "assistant");
+  return prompt < 0 ? undefined : turn.slice(prompt + 1).find(message => message.type === "assistant");
 }
 
 const pad = (value: number) => String(value).padStart(2, "0");
@@ -166,7 +164,9 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
   // Sessions whose running ping the owner's prompt joined: the turn's end still counts the ping's replies.
   const joined = new Set<string>();
 
-  const known = () => new Set([...windows.keys(), ...switches.keys()]);
+  // Sessions whose button has asked for their status: their today row follows every session's pings.
+  const watched = new Set<string>();
+  const known = () => new Set([...windows.keys(), ...switches.keys(), ...watched]);
 
   /** Every session's today row may have changed. */
   const announceAll = Effect.suspend(() => Effect.forEach(known(), changed, { discard: true }));
@@ -183,19 +183,18 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     Effect.catchCause(cause => Effect.logWarning(`warming: cannot count the cost of ${sessionID}`, cause)),
   );
 
+  /** A model's prices; none when they can't be read, as when models.dev is out of reach with no copy saved. */
+  const pricesOf = (model: ModelRef) => options.prices(model).pipe(
+    Effect.catchCause(cause => Effect.logWarning(`warming: cannot read the prices of ${model.providerID}/${model.id}`, cause).pipe(Effect.as(undefined))),
+  );
+
   /** What a request cost: as recorded, else estimated from its tokens and the model's prices. */
-  const costOf = Effect.fnUntraced(function* (sessionID: string, message: Message) {
+  const costOf = Effect.fnUntraced(function* (message: Message) {
     if (message.cost !== undefined && message.cost > 0) return message.cost;
     if (!message.tokens || !message.model) return 0;
-    const prices = yield* options.prices(message.model);
+    const prices = yield* pricesOf(message.model);
 
-    if (prices === undefined) {
-      yield* log({ type: "unpriced", sessionID, model: `${message.model.providerID}/${message.model.id}` });
-
-      return 0;
-    }
-
-    return estimate(prices, message.tokens);
+    return prices === undefined ? 0 : estimate(prices, message.tokens);
   });
 
   /** A ping went out: one more in the session, its gap and today. The gap opens at the request before it. */
@@ -204,15 +203,22 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     addToday({ pings: 1 }),
   ], { discard: true }).pipe(Effect.andThen(announceAll), accounting(sessionID));
 
-  /** A ping's replies, counted as spent in the session, its gap and today. */
+  /**
+   * A ping's replies, counted as spent in the session, its gap and today. One that finished after a stop settled its
+   * gap counts against the net straight away.
+   */
   const spend = (sessionID: string, replies: ReadonlyArray<Message>) => Effect.gen(function* () {
     let spent = 0;
+    let settled = false;
 
-    for (const reply of replies) spent += yield* costOf(sessionID, reply);
+    for (const reply of replies) spent += yield* costOf(reply);
     if (spent === 0) return;
-    yield* log({ type: "spent", sessionID, spent });
-    yield* record(sessionID, ledger => ({ ...ledger, spent: ledger.spent + spent, ...(ledger.gap ? { gap: { ...ledger.gap, spent: ledger.gap.spent + spent } } : {}) }));
-    yield* addToday({ spent });
+    yield* record(sessionID, ledger => {
+      settled = ledger.gap === undefined;
+
+      return { ...ledger, spent: ledger.spent + spent, ...(ledger.gap ? { gap: { ...ledger.gap, spent: ledger.gap.spent + spent } } : { net: ledger.net - spent }) };
+    });
+    yield* addToday(settled ? { spent, net: -spent } : { spent });
     yield* announceAll;
   }).pipe(accounting(sessionID));
 
@@ -230,7 +236,6 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     const net = settled.avoided - settled.spent;
 
     yield* addToday({ net });
-    yield* log({ type: "settled", sessionID, ...settled, net });
     yield* announceAll;
   }).pipe(accounting(sessionID));
 
@@ -238,18 +243,19 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
    * The owner's turn settles the gap before it. When the gap outlived the cache, the turn's first request would have
    * rewritten what it read from the cache; otherwise the cache would have survived without warming.
    */
-  const settleByPrompt = Effect.fnUntraced(function* (sessionID: string, info: SessionInfo, promptedAt: number, first: Message | undefined) {
-    if (info.ledger.gap === undefined) return;
-    const model = first?.model ?? info.model;
+  const settleByPrompt = (sessionID: string, info: SessionInfo, promptedAt: number, first: Message) => Effect.gen(function* () {
+    const gap = info.ledger.gap;
     const settings = yield* options.settings;
 
-    if (Option.isNone(settings)) return;
-    const own = model ? timingFor(settings.value, `${model.providerID}/${model.id}`) : undefined;
-    const ttl = own?.cacheTTL ?? parseDuration(settings.value.cacheTTL);
-    const prices = first?.model && first.tokens ? yield* options.prices(first.model) : undefined;
+    if (gap === undefined || Option.isNone(settings)) return;
+    const model = first.model ?? info.model;
+    const ttl = (model ? timingFor(settings.value, `${model.providerID}/${model.id}`) : undefined)?.cacheTTL ?? parseDuration(settings.value.cacheTTL) ?? 0;
+    // Prices are looked up only when the gap outlived the cache.
+    const prices = promptedAt - gap.start > ttl && first.model && first.tokens ? yield* pricesOf(first.model) : undefined;
+    const avoided = prices && first.tokens ? rebuildAvoided(prices, first.tokens) : 0;
 
-    yield* settle(sessionID, gap => (ttl !== undefined && promptedAt - gap.start > ttl && prices && first?.tokens ? rebuildAvoided(prices, first.tokens) : 0));
-  });
+    yield* settle(sessionID, () => avoided);
+  }).pipe(accounting(sessionID));
 
   /** Warming stopped before the owner prompted: the gap saved nothing. */
   const settleByStop = (sessionID: string) => settle(sessionID, () => 0);
@@ -331,8 +337,6 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     const joinedPing = joined.delete(sessionID);
     const promptedAt = prompted.get(sessionID);
     const start = windows.get(sessionID);
-
-    prompted.delete(sessionID);
     // A session whose owner hasn't prompted since the plugin loaded isn't warmed.
     if (!wasPing && (start === undefined || stopped.has(sessionID))) return;
     const info = yield* sessions.info(sessionID);
@@ -341,7 +345,13 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     const messages = yield* sessions.messages(sessionID);
 
     if (wasPing || joinedPing) yield* spend(sessionID, pingReplies(messages));
-    if (promptedAt !== undefined) yield* settleByPrompt(sessionID, info, promptedAt, firstRequest(messages));
+    const first = promptedAt === undefined ? undefined : firstRequest(messages);
+
+    // A turn that ended before the prompt's first request leaves the gap to the next turn's end.
+    if (promptedAt !== undefined && first !== undefined) {
+      prompted.delete(sessionID);
+      yield* settleByPrompt(sessionID, info, promptedAt, first);
+    }
     // A prompt from a plugin or automation runs the prompt hook but leaves the session archived.
     if (info.archived) return yield* stop(sessionID, "archived");
     const { trigger, reply } = lastTurn(messages);
@@ -413,7 +423,8 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
 
       if (!on) {
         warming.delete(sessionID);
-        yield* settleByStop(sessionID);
+        // After the owner's prompt, their turn's end settles the gap.
+        if (!prompted.has(sessionID)) yield* settleByStop(sessionID);
       }
       yield* log({ type: "set", sessionID, on, cancelled });
       if (on && !running.has(sessionID) && !pinging.has(sessionID)) {
@@ -428,6 +439,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     /** What the session's button shows. */
     /** What the session's button shows; `composer` is the model the composer would send, for a session that has none yet. */
     status: Effect.fnUntraced(function* (sessionID: string, composer?: ModelRef): Effect.fn.Return<WarmingStatus, unknown> {
+      watched.add(sessionID);
       const info = yield* sessions.info(sessionID);
       const { models, fallback, current } = yield* timingNow(info.model ?? composer);
       const today = totalsOf(yield* storage.get(dayKey(yield* Clock.currentTimeMillis)));
@@ -453,6 +465,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
       switches.delete(sessionID);
       prompted.delete(sessionID);
       joined.delete(sessionID);
+      watched.delete(sessionID);
       yield* stop(sessionID, "deleted");
       windows.delete(sessionID);
       stopped.delete(sessionID);

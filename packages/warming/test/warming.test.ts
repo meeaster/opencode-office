@@ -46,7 +46,7 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
         info: id => Effect.sync(() => {
           const session = sessions.get(id);
 
-          return { parentID: session?.parentID, model: session?.model, reverting: session?.reverting ?? false, archived: session?.archived, ledger: ledgerOf(session?.metadata) };
+          return { parentID: session?.parentID, model: session?.model, reverting: session?.reverting ?? false, archived: session?.archived, ledger: ledgerOf(session?.metadata, id) };
         }),
         messages: id => Effect.suspend(() => {
           const during = duringRead;
@@ -59,7 +59,7 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
           pings.push(id);
           sessions.get(id)!.messages.push({ type: "synthetic", metadata: { warming: true } });
         }),
-        record: (id, change) => Effect.sync(() => { sessions.get(id)!.metadata = withLedger(sessions.get(id)!.metadata, change); }),
+        record: (id, change) => Effect.sync(() => { sessions.get(id)!.metadata = withLedger(sessions.get(id)!.metadata, id, change); }),
       },
     });
     const warming = yield* instance();
@@ -85,6 +85,7 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
         if (trigger !== undefined || messages.at(-1)?.type !== "synthetic") messages.push(trigger ?? { type: "user" });
         messages.push(stamped(message));
         yield* warming.idle(id);
+        messages.push({ type: "idle" });
       }),
       ownerTurn: (id, message, on = warming) => Effect.gen(function* () {
         const messages = sessions.get(id)!.messages;
@@ -92,6 +93,7 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
         yield* on.prompt(id);
         messages.push({ type: "user" }, stamped(message));
         yield* on.idle(id);
+        messages.push({ type: "idle" });
       }),
       // A ping firing starts a turn the test then finishes.
       after: duration => TestClock.adjust(parseDuration(duration)!).pipe(Effect.andThen(Effect.yieldNow), Effect.andThen(Effect.yieldNow)),
@@ -261,7 +263,7 @@ test("a ping the owner joined counts as the owner's turn", () => run(defaults, h
   expect(h.events.some(event => event.type === "pinged")).toBe(false);
   expect(h.arms()).toHaveLength(2);
   // The ping's own reply still counts, and the owner came back within the cache's lifetime.
-  expect(ledgerOf(h.metadata("main"))).toEqual({ off: false, pings: 1, spent: priced(warm), net: -priced(warm) });
+  expect(ledgerOf(h.metadata("main"), "main")).toEqual({ off: false, pings: 1, spent: priced(warm), net: -priced(warm) });
 })));
 
 test("a ping that writes more cache than it reads stops warming until the owner's next prompt", () => run(defaults, h => Effect.gen(function* () {
@@ -343,7 +345,7 @@ test("nothing is warmed before settings are applied", () => Effect.runPromise(Ef
     log: () => Effect.void,
     changed: () => Effect.void,
     sessions: {
-      info: () => Effect.succeed({ reverting: false, ledger: ledgerOf(undefined) }),
+      info: () => Effect.succeed({ reverting: false, ledger: ledgerOf(undefined, "main") }),
       messages: () => Effect.succeed([reply("claude-agent/opus")]),
       ping: id => Effect.sync(() => { pings.push(id); }),
       record: () => Effect.void,
@@ -422,7 +424,7 @@ test("turning warming off cancels the pending ping, nothing arms while it is off
   yield* h.after("2m");
   yield* h.warming.set("main", false);
   expect(h.events.at(-1)).toEqual({ type: "set", sessionID: "main", on: false, cancelled: true });
-  expect(h.metadata("main")).toEqual({ title: "kept", warming: { note: 1, off: true, pings: 0, spent: 0, net: 0 } });
+  expect(h.metadata("main")).toEqual({ title: "kept", warming: { note: 1, off: true, pings: 0, spent: 0, net: 0, session: "main" } });
   yield* h.ownerTurn("main", reply("claude-agent/opus"));
   yield* h.after("1h");
   expect(h.pings).toEqual([]);
@@ -444,7 +446,7 @@ test("turning warming on arms when the session is idle and its last request's ca
   // What OpenCode records after the idle hook ran.
   h.push("main", { type: "idle" });
   yield* h.warming.set("main", true);
-  expect(h.metadata("main")).toEqual({ warming: { off: false, pings: 0, spent: 0, net: 0 } });
+  expect(h.metadata("main")).toEqual({ warming: { off: false, pings: 0, spent: 0, net: 0, session: "main" } });
   expect(h.arms()).toEqual([{ type: "arm", sessionID: "main", model: "claude-agent/opus", delay: 210_000, interval: 270_000 }]);
   yield* h.after("3m29s");
   expect(h.pings).toEqual([]);
@@ -557,7 +559,7 @@ test("the owner's switch or a turn starting while warming reads a session wins o
   expect(h.arms()).toEqual([]);
 })));
 
-const ledger = (h: Harness, id = "main") => ledgerOf(h.metadata(id));
+const ledger = (h: Harness, id = "main") => ledgerOf(h.metadata(id), id);
 
 /** The owner's turn whose last request starts at 0, then `pings` pings, each a turn ending on a warm reply. */
 const pinged = (h: Harness, pings: number, id = "main") => Effect.gen(function* () {
@@ -585,7 +587,6 @@ test("a ping costs what OpenCode recorded, else its tokens at the model's prices
   yield* h.after("4m30s");
   yield* h.turn("sonnet", reply("claude-agent/sonnet"));
   expect(ledger(h, "sonnet")).toMatchObject({ pings: 1, spent: 0 });
-  expect(h.events).toContainEqual({ type: "unpriced", sessionID: "sonnet", model: "claude-agent/sonnet" });
 })));
 
 test("a prompt after the cache would have expired settles the gap: the first request's cache reads at the write price less the read price, less the pings", () => run(defaults, h => Effect.gen(function* () {
@@ -597,7 +598,6 @@ test("a prompt after the cache would have expired settles the gap: the first req
   const net = avoided - 2 * priced(warm);
 
   expect(ledger(h)).toEqual({ off: false, pings: 2, spent: 2 * priced(warm), net });
-  expect(h.events).toContainEqual({ type: "settled", sessionID: "main", pings: 2, spent: 2 * priced(warm), avoided, net });
   expect(h.today()).toEqual({ pings: 2, spent: 2 * priced(warm), net });
 
   // The next gap starts from the owner's turn; one without pings settles nothing.
@@ -644,7 +644,7 @@ test("the ledger is merged into the session's metadata, and today's totals outla
   yield* h.after("4m30s");
   yield* h.turn("main", reply("claude-agent/opus"));
   yield* h.warming.set("main", false);
-  expect(h.metadata("main")).toEqual({ title: "kept", warming: { note: 1, off: true, pings: 1, spent: priced(warm), net: -priced(warm) } });
+  expect(h.metadata("main")).toEqual({ title: "kept", warming: { note: 1, off: true, pings: 1, spent: priced(warm), net: -priced(warm), session: "main" } });
 
   const fresh = yield* h.instance();
   const today = { pings: 1, spent: priced(warm), net: -priced(warm) };
@@ -661,4 +661,85 @@ test("before a session's first prompt, the status times it by the composer's mod
   // Once the session has a model, its own wins.
   h.update("new", { model: { providerID: "claude-agent", id: "opus" } });
   expect(yield* h.warming.status("new", { providerID: "claude-agent", id: "fable" })).toMatchObject({ cacheTTL: 300_000, interval: 270_000 });
+})));
+
+test("a ping that finishes after warming was turned off counts against the net; turning off after the owner's prompt leaves the gap to their turn", () => run(defaults, h => Effect.gen(function* () {
+  yield* pinged(h, 0);
+  yield* h.after("4m30s");
+  expect(h.pings).toEqual(["main"]);
+  // Off while the ping runs: the gap settles at nothing spent so far, then the ping's reply arrives.
+  yield* h.warming.set("main", false);
+  yield* h.turn("main", reply("claude-agent/opus"));
+  expect(ledger(h)).toEqual({ off: true, pings: 1, spent: priced(warm), net: -priced(warm) });
+  expect(h.today()).toEqual({ pings: 1, spent: priced(warm), net: -priced(warm) });
+
+  h.session("other");
+  yield* h.ownerTurn("other", reply("claude-agent/opus"));
+  yield* h.after("4m30s");
+  yield* h.turn("other", reply("claude-agent/opus"));
+  // The owner prompts after the cache would have expired, then turns warming off before their turn ends.
+  yield* h.after("3m");
+  yield* h.warming.prompt("other");
+  yield* h.warming.set("other", false);
+  yield* h.turn("other", reply("claude-agent/opus", { input: 1, output: 1, cache: { read: 10_000, write: 0 } }), { type: "user" });
+  expect(ledger(h, "other").net).toBeCloseTo((10_000 * 11) / 1_000_000 - priced(warm), 12);
+})));
+
+test("the rebuild avoided is read from the prompt's first request, not a later one in the same turn", () => run(defaults, h => Effect.gen(function* () {
+  yield* pinged(h, 1);
+  yield* h.after("3m");
+  yield* h.warming.prompt("main");
+  h.push("main", { type: "user" });
+  h.push("main", reply("claude-agent/opus", { input: 1, output: 1, cache: { read: 20_000, write: 0 } }));
+  // The owner steers the turn; its next request reads more.
+  h.push("main", { type: "user" });
+  h.push("main", reply("claude-agent/opus", { input: 1, output: 1, cache: { read: 50_000, write: 0 } }));
+  yield* h.warming.idle("main");
+  expect(ledger(h).net).toBeCloseTo((20_000 * 11) / 1_000_000 - priced(warm), 12);
+})));
+
+test("prices that can't be read count as none: the gap still settles and the next ping still arms", () => Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+  let metadata: unknown;
+  const messages: Message[] = [];
+  const stamp = (message: Message): Effect.Effect<Message> => Effect.map(Clock.currentTimeMillis, now => ({ ...message, time: { created: DateTime.makeUnsafe(now) } }));
+  const warming = yield* makeWarming({
+    settings: Effect.succeed(Option.some(defaults)),
+    log: () => Effect.void,
+    changed: () => Effect.void,
+    prices: () => Effect.fail(new Error("models.dev is out of reach")),
+    storage: { get: () => Effect.void, set: () => Effect.void },
+    sessions: {
+      info: () => Effect.sync(() => ({ reverting: false, ledger: ledgerOf(metadata, "main") })),
+      messages: () => Effect.sync(() => messages),
+      ping: () => Effect.sync(() => { messages.push({ type: "synthetic", metadata: { warming: true } }); }),
+      record: (_id, change) => Effect.sync(() => { metadata = withLedger(metadata, "main", change); }),
+    },
+  });
+
+  yield* warming.prompt("main");
+  messages.push({ type: "user" }, yield* stamp(reply("claude-agent/opus")));
+  yield* warming.idle("main");
+  messages.push({ type: "idle" });
+  yield* TestClock.adjust("270 seconds" as const);
+  yield* Effect.yieldNow;
+  messages.push(yield* stamp(reply("claude-agent/opus")));
+  yield* warming.idle("main");
+  messages.push({ type: "idle" });
+  expect(ledgerOf(metadata, "main")).toMatchObject({ pings: 1, spent: 0, gap: { pings: 1 } });
+  yield* TestClock.adjust("180 seconds" as const);
+  yield* warming.prompt("main");
+  messages.push({ type: "user" }, yield* stamp(reply("claude-agent/opus")));
+  yield* warming.idle("main");
+  expect(ledgerOf(metadata, "main")).toEqual({ off: false, pings: 1, spent: 0, net: 0 });
+  expect((yield* warming.status("main")).state).toBe("scheduled");
+})).pipe(Effect.provide(TestClock.layer()))));
+
+test("a session whose button asked for its status hears of another session's pings", () => run(defaults, h => Effect.gen(function* () {
+  h.session("watched");
+  yield* h.warming.status("watched");
+  yield* pinged(h, 0);
+  h.changes.length = 0;
+  yield* h.after("4m30s");
+  yield* h.turn("main", reply("claude-agent/opus"));
+  expect(h.changes).toContain("watched");
 })));

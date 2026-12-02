@@ -41,6 +41,7 @@ test("a model is priced by its provider's own prices, else by models.dev, with c
   const own: ReadonlyArray<Price> = [{ input: 3, output: 15, cache: { read: 0.3, write: 3.75 } }];
   const listed = Effect.succeed([
     { providerID: "amazon-bedrock", id: "claude-opus", cost: own },
+    { providerID: "vertex", id: "no-cache-prices", cost: [{ input: 3, output: 15, cache: { read: 0, write: 0 } }] },
     { providerID: "claude-agent", id: "opus", cost: [] },
     { providerID: "free", id: "zero", cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }] },
   ]);
@@ -48,7 +49,9 @@ test("a model is priced by its provider's own prices, else by models.dev, with c
   const modelsDev = Effect.sync(() => { fetched += 1; return modelsDevPrices(api); });
   const priceOf = (providerID: string, id: string) => Effect.runPromise(pricesFor({ providerID, id }, listed, modelsDev));
 
-  expect(await priceOf("amazon-bedrock", "claude-opus")).toBe(own);
+  expect(await priceOf("amazon-bedrock", "claude-opus")).toEqual(own);
+  // A cache price OpenCode stored as 0 counts as the input price.
+  expect(await priceOf("vertex", "no-cache-prices")).toEqual([{ input: 3, output: 15, cache: { read: 3, write: 3 } }]);
   expect(fetched).toBe(0);
   expect(await priceOf("claude-agent", "opus")).toEqual(modelsDevPrices(api).get("anthropic/claude-opus-5-5"));
   expect(await priceOf("other", "plain")).toEqual(modelsDevPrices(api).get("other/plain"));
@@ -81,11 +84,14 @@ test("models.dev is fetched once a day, and a stale copy stands in when the fetc
 });
 
 test("the ledger reads what metadata holds, and a change keeps every other key", () => {
-  expect(ledgerOf(undefined)).toEqual({ off: false, pings: 0, spent: 0, net: 0 });
-  expect(ledgerOf({ warming: { off: true, pings: "x", gap: { start: 5, pings: 1 } } })).toEqual({ off: true, pings: 0, spent: 0, net: 0, gap: { start: 5, pings: 1, spent: 0 } });
-  const metadata = { title: "kept", warming: { note: 1, off: true, gap: { start: 5, pings: 1, spent: 0.1 } } };
+  expect(ledgerOf(undefined, "ses_a")).toEqual({ off: false, pings: 0, spent: 0, net: 0 });
+  expect(ledgerOf({ warming: { off: true, pings: "x", gap: { start: 5, pings: 1 } } }, "ses_a")).toEqual({ off: true, pings: 0, spent: 0, net: 0, gap: { start: 5, pings: 1, spent: 0 } });
+  const metadata = { title: "kept", warming: { note: 1, off: true, session: "ses_a", pings: 1, spent: 0.1, net: 0, gap: { start: 5, pings: 1, spent: 0.1 } } };
 
-  expect(withLedger(metadata, ({ gap: _gap, ...ledger }) => ({ ...ledger, net: -0.1 }))).toEqual({ title: "kept", warming: { note: 1, off: true, pings: 0, spent: 0, net: -0.1 } });
+  expect(withLedger(metadata, "ses_a", ({ gap: _gap, ...ledger }) => ({ ...ledger, net: -0.1 }))).toEqual({ title: "kept", warming: { note: 1, off: true, session: "ses_a", pings: 1, spent: 0.1, net: -0.1 } });
+  // A fork copies its parent's metadata: it keeps the switch, and its totals start from nothing.
+  expect(ledgerOf(metadata, "ses_fork")).toEqual({ off: true, pings: 0, spent: 0, net: 0 });
+  expect(withLedger(metadata, "ses_fork", ledger => ({ ...ledger, pings: ledger.pings + 1 })).warming).toEqual({ note: 1, off: true, session: "ses_fork", pings: 1, spent: 0, net: 0 });
 });
 
 test("money reads in cents, signed for a net, and under a cent as <$0.01", () => {
@@ -93,6 +99,8 @@ test("money reads in cents, signed for a net, and under a cent as <$0.01", () =>
   expect(formatMoney(1.523, true)).toBe("+$1.52");
   expect(formatMoney(-0.2, true)).toBe("−$0.20");
   expect(formatMoney(0.004)).toBe("<$0.01");
+  expect(formatMoney(0.009)).toBe("<$0.01");
+  expect(formatMoney(0.01)).toBe("$0.01");
   expect(formatMoney(-0.004, true)).toBe("−<$0.01");
   expect(formatMoney(0, true)).toBe("$0.00");
 });

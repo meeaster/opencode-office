@@ -51,7 +51,7 @@ export interface Spend {
   readonly net: number;
 }
 
-const cents = (amount: number) => (Math.abs(amount) < 0.005 ? "<$0.01" : "$" + Math.abs(amount).toFixed(2));
+const cents = (amount: number) => (Math.abs(amount) < 0.01 ? "<$0.01" : "$" + Math.abs(amount).toFixed(2));
 
 /** An amount of USD as the tooltip shows it: `$0.38`, and under a cent `<$0.01`; signed, `+$1.52` or `−$0.20`. */
 export function formatMoney(amount: number, signed = false): string {

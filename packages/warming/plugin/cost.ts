@@ -156,7 +156,8 @@ export interface ListedModel extends ModelRef {
 export const pricesFor = <E1, E2>(model: ModelRef, listed: Effect.Effect<ReadonlyArray<ListedModel>, E1>, modelsDev: Effect.Effect<ReadonlyMap<string, ReadonlyArray<Price>>, E2>) => Effect.gen(function* () {
   const own = (yield* listed).find(info => info.providerID === model.providerID && info.id === model.id)?.cost ?? [];
 
-  if (own.some(price => price.input > 0 || price.output > 0)) return own;
+  // OpenCode stores a cache price the provider doesn't list as 0; it counts as the input price, as models.dev's does.
+  if (own.some(price => price.input > 0 || price.output > 0)) return own.map(price => ({ ...price, cache: { read: price.cache.read || price.input, write: price.cache.write || price.input } }));
 
   return (yield* modelsDev).get(priceKey(model));
 });
@@ -169,7 +170,10 @@ export interface Gap {
   readonly spent: number;
 }
 
-/** Warming's record in a session's metadata: the owner's switch and what its pings cost and saved. */
+/**
+ * Warming's record in a session's metadata: the owner's switch and what its pings cost and saved. A fork copies its
+ * parent's metadata, so the totals name the session they belong to.
+ */
 export interface Ledger {
   readonly off: boolean;
   readonly pings: number;
@@ -191,20 +195,23 @@ const count = (value: unknown) => num(value) ?? 0;
 /** Totals as stored, with what's missing or malformed counted as zero. */
 export const totalsOf = (value: unknown): Totals => (isRecord(value) ? { pings: count(value.pings), spent: count(value.spent), net: count(value.net) } : noTotals);
 
-/** Warming's ledger in this session metadata. */
-export function ledgerOf(metadata: unknown): Ledger {
+/** Warming's ledger in this session's metadata; totals another session wrote, as in a fork, count as none. */
+export function ledgerOf(metadata: unknown, sessionID: string): Ledger {
   const warming = isRecord(metadata) && isRecord(metadata.warming) ? metadata.warming : {};
+  const off = warming.off === true;
+
+  if (warming.session !== undefined && warming.session !== sessionID) return { off, ...noTotals };
   const gap = isRecord(warming.gap) && num(warming.gap.start) !== undefined ? { start: warming.gap.start as number, pings: count(warming.gap.pings), spent: count(warming.gap.spent) } : undefined;
 
-  return { off: warming.off === true, ...totalsOf(warming), ...(gap ? { gap } : {}) };
+  return { off, ...totalsOf(warming), ...(gap ? { gap } : {}) };
 }
 
 /** The session's metadata with warming's ledger changed by `change`, keeping every other key: an update replaces the whole object. */
-export function withLedger(metadata: unknown, change: (ledger: Ledger) => Ledger): { readonly [key: string]: unknown } {
+export function withLedger(metadata: unknown, sessionID: string, change: (ledger: Ledger) => Ledger): { readonly [key: string]: unknown } {
   const base = isRecord(metadata) ? metadata : {};
   const warming = isRecord(base.warming) ? base.warming : {};
-  const { gap, ...next } = change(ledgerOf(base));
+  const { gap, ...next } = change(ledgerOf(base, sessionID));
   const { gap: _dropped, ...kept } = warming;
 
-  return { ...base, warming: { ...kept, ...next, ...(gap ? { gap } : {}) } };
+  return { ...base, warming: { ...kept, ...next, session: sessionID, ...(gap ? { gap } : {}) } };
 }

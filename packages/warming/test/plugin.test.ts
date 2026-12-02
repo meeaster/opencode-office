@@ -26,7 +26,7 @@ test("the plugin follows the applied settings and pings an idle main session wit
   mkdirSync(join(office, ".office/packages/warming"), { recursive: true });
   mkdirSync(delivered, { recursive: true });
   writeFileSync(join(delivered, "index.js"), await run(bundlePlugin("warming")));
-  await run(writeAppliedSnapshot(office, { warming: { cacheTTL: "31s", window: "30m", models: { "claude-agent/opus": {} } } }));
+  await run(writeAppliedSnapshot(office, { warming: { cacheTTL: "31s", window: "30m", models: { "claude-agent/opus": {}, "claude-agent/fable": { cacheTTL: "2m30s" } } } }));
 
   const plugin = await importPlugin<Plugin.Plugin>(join(delivered, "index.js"));
   const close = await startPlugin(plugin, {
@@ -94,10 +94,10 @@ test("the plugin follows the applied settings and pings an idle main session wit
     // Each ping counted in its session's metadata and in today's totals in the plugin's storage.
     const pinged = { pings: 1, spent: 0, net: 0 };
 
-    expect(updates.findLast(update => update.sessionID === "ses_main")).toEqual({ sessionID: "ses_main", metadata: { title: "kept", warming: { off: true, ...pinged } } });
-    expect(status).toMatchObject({ state: "off", models: ["claude-agent/opus"], session: pinged, today: { pings: 2, spent: 0, net: 0 } });
+    expect(updates.findLast(update => update.sessionID === "ses_main")).toEqual({ sessionID: "ses_main", metadata: { title: "kept", warming: { off: true, ...pinged, session: "ses_main" } } });
+    expect(status).toMatchObject({ state: "off", models: ["claude-agent/fable", "claude-agent/opus"], session: pinged, today: { pings: 2, spent: 0, net: 0 } });
     expect([...stored.values()]).toEqual([{ pings: 2, spent: 0, net: 0 }]);
-    expect(await Effect.runPromise(rpc.status({ sessionID: "ses_new", model: { providerID: "claude-agent", id: "opus" } }))).toMatchObject({ cacheTTL: 31_000, interval: 1_000 });
+    expect(await Effect.runPromise(rpc.status({ sessionID: "ses_new", model: { providerID: "claude-agent", id: "fable" } }))).toMatchObject({ cacheTTL: 150_000, interval: 120_000 });
     expect(announced).toContainEqual({ sessionID: "ses_main" });
   } finally {
     await close();

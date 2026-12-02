@@ -42,7 +42,7 @@ function spendRows(status: WarmingStatus): readonly Row[] {
 
   return [
     ...(session.pings > 0 ? [{ text: `${pings} · ${formatMoney(session.spent)} · net ${formatMoney(session.net, true)}` }] : []),
-    ...(today.pings > 0 ? [{ text: `today ${formatMoney(today.spent)} · net ${formatMoney(today.net, true)}`, faint: true }] : []),
+    ...(today.pings > 0 || today.spent !== 0 || today.net !== 0 ? [{ text: `today ${formatMoney(today.spent)} · net ${formatMoney(today.net, true)}`, faint: true }] : []),
   ];
 }
 
