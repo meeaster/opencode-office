@@ -14,7 +14,7 @@ test("the plugin follows the applied settings and pings an idle main session wit
   const office = realpathSync(mkdtempSync(join(tmpdir(), "warming-")));
   const hooks = new Map<string, (event: { sessionID: string }) => Effect.Effect<void>>();
   const synthetic: unknown[] = [];
-  const events = Effect.runSync(Queue.unbounded<{ type: string; data: { sessionID: string } }>());
+  const events = Effect.runSync(Queue.unbounded<{ type: string; data: { sessionID: string; reason?: string } }>());
   const registration = { dispose: Effect.void };
   const delivered = join(office, ".opencode/plugins/warming");
 
@@ -40,14 +40,20 @@ test("the plugin follows the applied settings and pings an idle main session wit
       },
     }),
     // SAFETY: The plugin subscribes to session events and reads type and data.sessionID.
-    event: { subscribe: () => Stream.fromQueue(events) } as never,
+    event: { subscribe: ({ types }: { types: ReadonlyArray<string> }) => Stream.fromQueue(events).pipe(Stream.filter(event => types.includes(event.type))) } as never,
   });
   const hook = (name: string, sessionID: string) => Effect.runPromise(hooks.get(name)?.({ sessionID }) ?? Effect.die(`no ${name} hook`));
 
   try {
+    // An automatic compaction inside the owner's turn doesn't stop warming: the turn's idle arms.
+    await hook("prompt", "ses_compacting");
+    Effect.runSync(Queue.offer(events, { type: "session.execution.started", data: { sessionID: "ses_compacting" } }));
+    Effect.runSync(Queue.offer(events, { type: "session.compaction.started", data: { sessionID: "ses_compacting", reason: "auto" } }));
+    await Bun.sleep(50);
+    await hook("experimental.idle", "ses_compacting");
     await hook("prompt", "ses_child");
     await hook("experimental.idle", "ses_child");
-    for (const sessionID of ["ses_main", "ses_compacting", "ses_started", "ses_context", "ses_model", "ses_revert"]) {
+    for (const sessionID of ["ses_main", "ses_started", "ses_context", "ses_model", "ses_revert"]) {
       await hook("prompt", sessionID);
       await hook("experimental.idle", sessionID);
     }
@@ -57,10 +63,8 @@ test("the plugin follows the applied settings and pings an idle main session wit
     await hook("context", "ses_context");
     Effect.runSync(Queue.offer(events, { type: "session.model.selected", data: { sessionID: "ses_model" } }));
     Effect.runSync(Queue.offer(events, { type: "session.revert.staged", data: { sessionID: "ses_revert" } }));
-    // Compaction neither cancels nor stops warming.
-    Effect.runSync(Queue.offer(events, { type: "session.compaction.started", data: { sessionID: "ses_compacting" } }));
     await Bun.sleep(1000);
-    expect(synthetic).toEqual(["ses_main", "ses_compacting"].map(sessionID => ({
+    expect(synthetic).toEqual(["ses_compacting", "ses_main"].map(sessionID => ({
       sessionID,
       text: `<warming>Cache keep-alive. Reply "ok" and use no tools.</warming>`,
       description: "Cache keep-alive",

@@ -199,7 +199,7 @@ test("a turn that compacted arms on its reply; one that ends on the summary arms
   // A manual /compact on the idle session: its execution cancels the pending ping, and the summary is the last message.
   yield* h.after("1m");
   yield* h.warming.started("main");
-  h.push("main", { type: "compaction" });
+  h.push("main", { type: "compaction", model: { providerID: "claude-agent", id: "opus" } });
   yield* h.warming.idle("main");
   yield* h.after("10m");
   expect(h.pings).toEqual(["main"]);
