@@ -175,12 +175,12 @@ function yamlKeys(text: string): string[] | undefined {
   return keys.includes("sops") ? keys : undefined;
 }
 
+const Flat = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+
 function jsonKeys(text: string): string[] | undefined {
-  const document = Result.getOrUndefined(Result.try((): unknown => JSON.parse(text)));
+  const document = Schema.decodeUnknownResult(Flat)(text);
 
-  if (document === undefined || document === null || typeof document !== "object" || Array.isArray(document) || !Object.hasOwn(document, "sops")) return undefined;
-
-  return Object.keys(document);
+  return Result.isSuccess(document) && Object.hasOwn(document.success, "sops") ? Object.keys(document.success) : undefined;
 }
 
 /**

@@ -55,6 +55,7 @@ export const list: Command<Settings> = {
 
       if (known !== undefined) return known;
       const names = yield* Effect.result(storedNames(office.dir, file));
+
       const read: Store = Result.isFailure(names)
         ? { names: [], locked: true }
         : Option.isNone(names.success)

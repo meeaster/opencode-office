@@ -8,6 +8,7 @@
 import { Effect, Result, Schema } from "effect";
 
 import type { Entries, RegistryRef, SettingValue } from "../sdk/index.ts";
+import { Settings as SecretsSettings } from "../packages/secrets/declared.ts";
 import { isEnvironment, secrets } from "../packages/secrets/handles.ts";
 import { type AssetPaths, contributedAssets } from "./features/opencode/assets.ts";
 import { machineCollection, project, type ProjectedPackage, recipeSystem } from "./features/mise-integration/projection.ts";
@@ -342,8 +343,8 @@ const isServerVariable = Schema.is(ServerVariable);
  * sets, and only one owner may declare it. The office's own entries are the secrets package's.
  */
 function environmentProblems(entries: Entry[], setUp: SetUp[], office: Pick<Office, "opencode">): GatherProblem[] {
-  const settings = setUp.find(item => item.name === secrets.id)?.settings.entries;
-  const own = Array.isArray(settings) ? settings.flatMap(entry => entry !== null && typeof entry === "object" && !Array.isArray(entry) && entry.env === true && typeof entry.name === "string" ? [{ owner: "office", name: entry.name, by: secrets.id }] : []) : [];
+  const settings = Schema.decodeUnknownResult(SecretsSettings)(setUp.find(item => item.name === secrets.id)?.settings ?? {});
+  const own = Result.isSuccess(settings) ? settings.success.entries.flatMap(entry => isEnvironment(entry) ? [{ owner: "office", name: entry.name, by: secrets.id }] : []) : [];
   const declared = [...readEntries(entries, secrets).flatMap(({ owner, value }) => isEnvironment(value) ? [{ owner, name: value.name, by: owner }] : []), ...own];
   const commands = Object.keys(office.opencode.managed?.envCommands ?? {});
   const problems: GatherProblem[] = [];

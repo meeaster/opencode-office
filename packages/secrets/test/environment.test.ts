@@ -47,6 +47,7 @@ const command = (name: string, args: string[], info: Partial<OfficeInfo> = {}) =
 
 const store = (file: string, name: string, value: string) => run(storeValue(office.dir, file, name, Redacted.make(value), { sops: "sops", identity: identity() }));
 
+// SAFETY: the secrets package's check reads only office, entries, settings and machineData.
 const check = (info: Partial<OfficeInfo> = {}) => definition.check!({ office: inputs([], info).office, entries, settings, machineData: office.machineData } as CheckInputs<Settings>);
 
 const marker = "envq8w2-never-shown";
