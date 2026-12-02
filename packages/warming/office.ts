@@ -8,7 +8,10 @@ const Duration = Schema.String.check(Schema.makeFilter(text => parseDuration(tex
 const Model = Schema.String.check(Schema.isPattern(/^[^/#\s]+\/[^#\s]+$/));
 
 export default Package.define({
-  setup: ctx => opencode.plugins.add(ctx, { directory: "plugin" }),
+  setup: ctx => Effect.gen(function* () {
+    yield* opencode.plugins.add(ctx, { directory: "plugin" });
+    yield* opencode.panels.add(ctx, { file: "gui/dist/gui-experimental.cjs" });
+  }),
   settings: Schema.Struct({
     interval: Duration.annotate({ description: "Time from a session going idle to its keep-alive ping." }).pipe(Schema.withDecodingDefaultKey(Effect.succeed("4m30s"))),
     window: Duration.annotate({ description: "Stop warming a session this long after the owner's last prompt." }).pipe(Schema.withDecodingDefaultKey(Effect.succeed("30m"))),

@@ -16,6 +16,9 @@ test("the plugin follows the applied settings and pings an idle main session wit
   const synthetic: unknown[] = [];
   const events = Effect.runSync(Queue.unbounded<{ type: string; data: { sessionID: string; reason?: string } }>());
   const registration = { dispose: Effect.void };
+  const updates: Array<{ sessionID: string; metadata: unknown }> = [];
+  const announced: unknown[] = [];
+  let rpc: Record<string, (input: unknown) => Effect.Effect<unknown>> = {};
   const delivered = join(office, ".opencode/plugins/warming");
 
   writeFileSync(join(office, "office.yaml"), "name: test\npackages: [warming]\n");
@@ -34,12 +37,19 @@ test("the plugin follows the applied settings and pings an idle main session wit
 
           return registration;
         }),
-        get: ({ sessionID }) => Effect.succeed({ id: sessionID, parentID: sessionID === "ses_child" ? "ses_main" : undefined, time: {} } as never),
+        get: ({ sessionID }) => Effect.succeed({ id: sessionID, parentID: sessionID === "ses_child" ? "ses_main" : undefined, time: {}, metadata: updates.findLast(update => update.sessionID === sessionID)?.metadata ?? { title: "kept" } } as never),
+        update: input => Effect.sync(() => { updates.push(input as never); }) as never,
         context: () => Effect.succeed([{ type: "user" }, { type: "assistant", model: { providerID: "claude-agent", id: "opus", variant: "high" }, tokens: { input: 4, output: 4, reasoning: 0, cache: { read: 100, write: 1 } } }] as never),
         synthetic: input => Effect.sync(() => { synthetic.push(input); }) as never,
       },
     }),
     // SAFETY: The plugin subscribes to session events and reads type and data.sessionID.
+    // SAFETY: The plugin registers one definition and emits its events.
+    rpc: { register: (_definition: unknown, handlers: typeof rpc) => Effect.sync(() => {
+      rpc = handlers;
+
+      return { ...registration, events: { emit: (_name: string, data: unknown) => Effect.sync(() => { announced.push(data); }) } };
+    }) } as never,
     event: { subscribe: ({ types }: { types: ReadonlyArray<string> }) => Stream.fromQueue(events).pipe(Stream.filter(event => types.includes(event.type))) } as never,
   });
   const hook = (name: string, sessionID: string) => Effect.runPromise(hooks.get(name)?.({ sessionID }) ?? Effect.die(`no ${name} hook`));
@@ -72,6 +82,13 @@ test("the plugin follows the applied settings and pings an idle main session wit
       metadata: { warming: true },
       resume: true,
     })));
+
+    // The button's switch: metadata merged into what the session has, and a change announced for the session.
+    announced.length = 0;
+    const status = await Effect.runPromise(rpc.set({ sessionID: "ses_main", on: false }));
+    expect(updates).toEqual([{ sessionID: "ses_main", metadata: { title: "kept", warming: { off: true } } }]);
+    expect(status).toMatchObject({ state: "off", models: ["claude-agent/opus"] });
+    expect(announced).toContainEqual({ sessionID: "ses_main" });
   } finally {
     await close();
     rmSync(office, { recursive: true, force: true });

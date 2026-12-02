@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { Effect, Option } from "effect";
+import { Effect, Option, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { parseDuration } from "../duration.ts";
-import { makeWarming, type Message, type Settings, type Tokens, type WarmingEvent } from "../plugin/warming.ts";
+import { isOff, makeWarming, withOff, type Message, type Settings, type Tokens, type WarmingEvent } from "../plugin/warming.ts";
 
 const warm: Tokens = { input: 4, cache: { read: 14_000, write: 35 } };
 const cold: Tokens = { input: 4, cache: { read: 0, write: 14_000 } };
@@ -16,32 +16,40 @@ const reply = (model: string, tokens: Tokens = warm): Message => {
 const defaults: Settings = { interval: "4m30s", window: "30m", models: { "claude-agent/opus": {} } };
 
 /** Runs `body` against a warming instance on TestClock, with sessions the test fills in. */
-function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void, unknown>) {
+function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void, unknown, Scope.Scope>) {
   return Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-    const sessions = new Map<string, { parentID?: string; model?: { providerID: string; id: string }; reverting?: boolean; archived?: boolean; messages: Message[] }>();
+    const sessions = new Map<string, { parentID?: string; model?: { providerID: string; id: string }; reverting?: boolean; archived?: boolean; metadata?: unknown; messages: Message[] }>();
     const events: WarmingEvent[] = [];
     const pings: string[] = [];
+    const changes: string[] = [];
     let current = settings;
-    const warming = yield* makeWarming({
+    // A plugin instance over the same stored sessions, as OpenCode loads it again after a restart.
+    const instance = () => makeWarming({
       settings: Effect.sync(() => Option.some(current)),
       log: event => Effect.sync(() => { events.push(event); }),
+      changed: id => Effect.sync(() => { changes.push(id); }),
       sessions: {
         info: id => Effect.sync(() => {
           const session = sessions.get(id);
 
-          return { parentID: session?.parentID, model: session?.model, reverting: session?.reverting ?? false, archived: session?.archived };
+          return { parentID: session?.parentID, model: session?.model, reverting: session?.reverting ?? false, archived: session?.archived, off: isOff(session?.metadata) };
         }),
         messages: id => Effect.succeed(sessions.get(id)?.messages ?? []),
         ping: id => Effect.sync(() => {
           pings.push(id);
           sessions.get(id)!.messages.push({ type: "synthetic", metadata: { warming: true } });
         }),
+        setOff: (id, off) => Effect.sync(() => { sessions.get(id)!.metadata = withOff(sessions.get(id)!.metadata, off); }),
       },
     });
+    const warming = yield* instance();
     const harness: Harness = {
       warming,
+      instance,
       events,
       pings,
+      changes,
+      metadata: id => sessions.get(id)?.metadata,
       session: (id, init) => { sessions.set(id, { messages: [], ...init }); },
       update: (id, change) => { Object.assign(sessions.get(id)!, change); },
       push: (id, message) => { sessions.get(id)!.messages.push(message); },
@@ -56,9 +64,12 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
         messages.push(message);
         yield* warming.idle(id);
       }),
-      ownerTurn: (id, message) => Effect.gen(function* () {
-        yield* warming.prompt(id);
-        yield* harness.turn(id, message, { type: "user" });
+      ownerTurn: (id, message, on = warming) => Effect.gen(function* () {
+        const messages = sessions.get(id)!.messages;
+
+        yield* on.prompt(id);
+        messages.push({ type: "user" }, message);
+        yield* on.idle(id);
       }),
       // A ping firing starts a turn the test then finishes.
       after: duration => TestClock.adjust(parseDuration(duration)!).pipe(Effect.andThen(Effect.yieldNow), Effect.andThen(Effect.yieldNow)),
@@ -70,16 +81,21 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
   }).pipe(Effect.provide(TestClock.layer()))));
 }
 
+type Warming = Effect.Success<ReturnType<typeof makeWarming>>;
+
 interface Harness {
-  readonly warming: Effect.Success<ReturnType<typeof makeWarming>>;
+  readonly warming: Warming;
+  readonly instance: () => Effect.Effect<Warming, never, Scope.Scope>;
   readonly events: WarmingEvent[];
   readonly pings: string[];
-  readonly session: (id: string, init?: { parentID?: string }) => void;
+  readonly changes: string[];
+  readonly metadata: (id: string) => unknown;
+  readonly session: (id: string, init?: { parentID?: string; metadata?: unknown }) => void;
   readonly update: (id: string, change: { model?: { providerID: string; id: string }; reverting?: boolean; archived?: boolean }) => void;
   readonly push: (id: string, message: Message) => void;
   readonly setSettings: (settings: Settings) => void;
   readonly turn: (id: string, message: Message, trigger?: Message) => Effect.Effect<void>;
-  readonly ownerTurn: (id: string, message: Message) => Effect.Effect<void>;
+  readonly ownerTurn: (id: string, message: Message, on?: Warming) => Effect.Effect<void>;
   readonly after: (duration: string) => Effect.Effect<void>;
   readonly stops: () => string[];
   readonly arms: () => WarmingEvent[];
@@ -248,7 +264,13 @@ test("nothing is warmed before settings are applied", () => Effect.runPromise(Ef
   const warming = yield* makeWarming({
     settings: Effect.succeed(Option.none()),
     log: () => Effect.void,
-    sessions: { info: () => Effect.succeed({ reverting: false }), messages: () => Effect.succeed([reply("claude-agent/opus")]), ping: id => Effect.sync(() => { pings.push(id); }) },
+    changed: () => Effect.void,
+    sessions: {
+      info: () => Effect.succeed({ reverting: false, off: false }),
+      messages: () => Effect.succeed([reply("claude-agent/opus")]),
+      ping: id => Effect.sync(() => { pings.push(id); }),
+      setOff: () => Effect.void,
+    },
   });
 
   yield* warming.prompt("main");
@@ -313,4 +335,110 @@ test("a pending ping follows settings changed since it was armed", () => run(def
   yield* h.after("4m30s");
   expect(h.pings).toEqual([]);
   expect(h.stops()).toEqual(["window"]);
+})));
+
+test("turning warming off cancels the pending ping, nothing arms while it is off, and a fresh instance keeps it off", () => run(defaults, h => Effect.gen(function* () {
+  h.session("main", { metadata: { title: "kept", warming: { note: 1 } } });
+  yield* h.ownerTurn("main", reply("claude-agent/opus"));
+  yield* h.after("2m");
+  yield* h.warming.set("main", false);
+  expect(h.events.at(-1)).toEqual({ type: "set", sessionID: "main", on: false, cancelled: true });
+  expect(h.metadata("main")).toEqual({ title: "kept", warming: { note: 1, off: true } });
+  yield* h.ownerTurn("main", reply("claude-agent/opus"));
+  yield* h.after("1h");
+  expect(h.pings).toEqual([]);
+  expect(h.arms()).toHaveLength(1);
+
+  const fresh = yield* h.instance();
+
+  yield* h.ownerTurn("main", reply("claude-agent/opus"), fresh);
+  yield* h.after("1h");
+  expect(h.pings).toEqual([]);
+  expect((yield* fresh.status("main")).state).toBe("off");
+})));
+
+test("turning warming on arms from now when the session is idle inside its window, and otherwise waits for a turn to end", () => run(defaults, h => Effect.gen(function* () {
+  h.session("main", { metadata: { warming: { off: true } } });
+  yield* h.ownerTurn("main", reply("claude-agent/opus"));
+  yield* h.after("10m");
+  expect(h.arms()).toEqual([]);
+  // What OpenCode records after the idle hook ran.
+  h.push("main", { type: "idle" });
+  yield* h.warming.set("main", true);
+  expect(h.metadata("main")).toEqual({ warming: { off: false } });
+  expect(h.arms()).toHaveLength(1);
+  yield* h.after("4m29s");
+  expect(h.pings).toEqual([]);
+  yield* h.after("1s");
+  expect(h.pings).toEqual(["main"]);
+  yield* h.turn("main", reply("claude-agent/opus"));
+
+  // While a turn runs, turning on arms nothing until it ends.
+  yield* h.warming.set("main", false);
+  yield* h.warming.started("main");
+  yield* h.warming.set("main", true);
+  expect(h.arms()).toHaveLength(2);
+  h.push("main", reply("claude-agent/opus"));
+  yield* h.warming.idle("main");
+  expect(h.arms()).toHaveLength(3);
+
+  // Past the window, turning on pauses instead of arming.
+  yield* h.warming.set("main", false);
+  yield* h.after("20m");
+  yield* h.warming.set("main", true);
+  expect(h.stops()).toEqual(["window"]);
+  expect(h.arms()).toHaveLength(3);
+})));
+
+test("the status tells each state apart", () => run({ ...defaults, interval: "4m", window: "10m" }, h => Effect.gen(function* () {
+  h.session("main");
+  h.update("main", { model: { providerID: "claude-agent", id: "opus" } });
+  const status = () => h.warming.status("main");
+
+  expect(yield* status()).toEqual({ state: "idle", models: ["claude-agent/opus"], interval: 240_000 });
+  yield* h.warming.prompt("main");
+  expect(yield* status()).toEqual({ state: "running", models: ["claude-agent/opus"], interval: 240_000, windowEndsAt: 600_000 });
+  h.push("main", { type: "user" });
+  h.push("main", reply("claude-agent/opus"));
+  yield* h.warming.idle("main");
+  expect(yield* status()).toEqual({ state: "scheduled", models: ["claude-agent/opus"], interval: 240_000, nextPingAt: 240_000, windowEndsAt: 600_000 });
+  yield* h.after("4m");
+  expect((yield* status()).state).toBe("running");
+  yield* h.turn("main", reply("claude-agent/opus"));
+  // A ping at 8m would land inside the window; the next one, at 12m, wouldn't.
+  yield* h.after("4m");
+  yield* h.turn("main", reply("claude-agent/opus"));
+  expect(yield* status()).toEqual({ state: "paused", models: ["claude-agent/opus"], interval: 240_000, windowEndsAt: 600_000, pausedBecause: "window" });
+  yield* h.warming.set("main", false);
+  expect((yield* status()).state).toBe("off");
+
+  h.session("cold");
+  h.update("cold", { model: { providerID: "claude-agent", id: "opus" } });
+  yield* h.ownerTurn("cold", reply("claude-agent/opus"));
+  yield* h.after("4m");
+  yield* h.turn("cold", reply("claude-agent/opus", cold));
+  expect((yield* h.warming.status("cold")).pausedBecause).toBe("miss");
+})));
+
+test("a change is announced on arm, ping, cancel, stop and set", () => run(defaults, h => Effect.gen(function* () {
+  h.session("main");
+  const announced = (body: Effect.Effect<void, unknown>) => Effect.gen(function* () {
+    h.changes.length = 0;
+    yield* body;
+
+    return h.changes.length > 0;
+  });
+
+  yield* h.warming.prompt("main");
+  h.push("main", { type: "user" });
+  h.push("main", reply("claude-agent/opus"));
+  expect(yield* announced(h.warming.idle("main"))).toBe(true);
+  expect(yield* announced(h.after("4m30s"))).toBe(true);
+  expect(h.pings).toEqual(["main"]);
+  yield* h.turn("main", reply("claude-agent/opus"));
+  expect(yield* announced(h.warming.cancel("main"))).toBe(true);
+  expect(yield* announced(h.warming.cancel("main"))).toBe(false);
+  expect(yield* announced(h.warming.deleted("main"))).toBe(true);
+  expect(yield* announced(h.warming.set("main", false))).toBe(true);
+  expect(h.changes).toEqual(["main"]);
 })));

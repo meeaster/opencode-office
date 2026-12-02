@@ -1,0 +1,7 @@
+# Settings for installing the panel's build dependencies; there is one package here.
+# Packages must be at least three days old (in minutes).
+minimumReleaseAge: 4320
+# OpenCode's own packages are taken as soon as they're published, as office.yaml takes OpenCode itself (0d):
+# the panel builds against the version the office runs. @opencode/plugin pulls its sibling packages of the same release.
+minimumReleaseAgeExclude:
+  - "@opencode/*"

@@ -1,0 +1,19 @@
+{
+  "name": "office-warming-gui",
+  "private": true,
+  "type": "module",
+  "description": "The warming package's button in the desktop app's session header. pnpm run build writes dist/gui-experimental.cjs, which office sync installs on the app's machine.",
+  "scripts": {
+    "build": "vite build",
+    "watch": "vite build --watch",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.4.3",
+    "@types/node": "26.6.6",
+    "solid-js": "1.9.19",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vite-plugin-solid": "2.11.16"
+  }
+}

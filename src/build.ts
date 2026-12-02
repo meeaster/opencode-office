@@ -2,7 +2,7 @@
 // base compose file. `bun src/build.ts` writes target/office; with --install it also
 // installs it as ~/.local/bin/office. With --prerelease <id> the version becomes <version>-<id>,
 // as the release workflow builds it.
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import * as BunRuntime from "@effect/platform-bun/BunRuntime";
@@ -11,7 +11,7 @@ import { Console, Effect, FileSystem } from "effect";
 
 import manifest from "../package.json";
 import { home } from "./lib/env.ts";
-import { assets, bundledPlugins, bundlePlugin, checkoutCommit, packageTests } from "./tool.ts";
+import { assets, bundledPlugins, bundlePlugin, builtinPackages, checkoutCommit, shippedFile, toolFiles } from "./tool.ts";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -27,16 +27,18 @@ export const runtime = { execArgv: ["--no-install"], autoloadBunfig: false, auto
 export const compile = Effect.fn("build.compile")(function* (outfile: string, version = manifest.version) {
   const fs = yield* FileSystem.FileSystem;
 
-  // The built-in packages as offices hold them, staged to be embedded as `packages`: a bundled
-  // plugin replaces its package's plugin/ sources with the one built index.js. Each build stages in
-  // its own folder, so builds running at once (parallel test files) never share one.
+  // The built-in packages as offices hold them, staged to be embedded as `packages`: the files that
+  // ship, with a bundled plugin's sources replaced by its one built plugin/index.js. Each build stages
+  // in its own folder, so builds running at once (parallel test files) never share one.
   yield* fs.makeDirectory(join(root, "target"), { recursive: true });
   const staged = join(yield* fs.makeTempDirectoryScoped({ directory: join(root, "target"), prefix: "stage-" }), "packages");
 
-  yield* fs.copy(join(root, "packages"), staged);
-
-  for (const { name, type } of yield* fs.readDirectoryEntries(staged)) {
-    if (type === "Directory") yield* fs.remove(join(staged, name, packageTests), { recursive: true, force: true });
+  for (const name of yield* builtinPackages()) {
+    for (const file of yield* toolFiles(`packages/${name}`)) {
+      if (!shippedFile(file)) continue;
+      yield* fs.makeDirectory(dirname(join(staged, name, file)), { recursive: true });
+      yield* fs.copyFile(join(root, "packages", name, file), join(staged, name, file));
+    }
   }
 
   for (const name of bundledPlugins) {

@@ -33,8 +33,31 @@ Durations are strings such as `4m30s`, `30m` or `1h`. Leave OpenCode's own `warm
 - **Cancel.** Anything that starts work in the session (the owner's prompt, a background result), a model change, a staged revert or an execution that fails or is interrupted cancels the pending ping, so a ping never lands in a busy turn, on another model or behind a revert. A turn that ends after the owner switched models, or with a revert staged, arms nothing.
 - **The window** runs from the owner's last prompt; pings and background results don't restart it. A ping that would land past the window isn't sent. A session whose owner hasn't prompted since OpenCode loaded the plugin isn't warmed.
 - **The ping** is a synthetic message, `<warming>Cache keep-alive. Reply "ok" and use no tools.</warming>`, with `description: "Cache keep-alive"` (the TUI shows it as a muted row) and `metadata: { warming: true }`. Each adds a short user and assistant message to the transcript.
+- **Off.** The owner can turn warming off for one session with the desktop app's button (below): nothing arms there until it is turned on again.
 - **Stop.** Warming a session stops when its window runs out, when a ping writes more cache than it reads (a miss: warming isn't helping) and when it is archived or deleted. Unarchiving a session doesn't restart warming; as after any stop, the owner's next prompt starts it again. A prompt from a plugin or automation leaves a session archived, so it doesn't.
 
 - **Compaction** doesn't stop warming or restart the window. An automatic compaction partway through a turn (the context reached the compaction threshold, or the provider rejected it as too long) is part of that turn: when it ends with a reply, the session arms as after any turn, keeping the freshly written prefix warm. A manual `/compact` cancels a pending ping like any other work and arms nothing, since the compacted prefix isn't cached yet; the next turn arms as usual. A ping whose own turn compacts isn't checked for a miss.
 
-The plugin logs each arm, each ping, the input, cache-read and cache-write tokens of each ping's reply (except a ping whose turn compacted), and each stop with its reason to OpenCode's log, as lines starting `warming:`.
+## The button in the desktop app
+
+The package adds a flame button to the desktop app's session header, between context usage and session details. It shows warming's state for that session, its tooltip says what is happening, and clicking it turns warming off for that session alone, then back on.
+
+| Button | Means | Tooltip |
+|---|---|---|
+| Filled flame, accent colour | A ping is scheduled, or a turn is running | On · every 4m30s / Next in 3m · ends in 28m |
+| Filled flame | On, nothing scheduled yet: the next turn's end arms a ping | On · every 4m30s / Schedules when a turn ends |
+| Flame with a dot | Stopped (window ended, cache miss or archived) until the owner's next prompt | Paused · window ended / Resumes on your next prompt |
+| Outline flame | Turned off for this session | Off · click to turn on |
+| Slashed flame, greyed | The model selected in the composer isn't listed under `models` | Not set up for provider/model |
+
+Times are relative, in whole minutes. The button is pressed while warming is on, and its accessible label is the tooltip's text. A greyed button can still be reached with Tab, so its tooltip shows on keyboard focus too.
+
+**The switch** is per session and on by default. Turning it off cancels a pending ping, and nothing arms while it is off. Turning it on arms a ping from now when the session is idle and inside its window. The choice is kept in the session's metadata as `{ "warming": { "off": true } }`, so it holds across restarts of OpenCode and of the app; the plugin merges it into the metadata the session already has.
+
+The button talks to the plugin through the `office.warming` RPC on the session's server: `status({ sessionID })`, `set({ sessionID, on })`, and a `changed` event whenever a ping is armed, sent or cancelled, a turn starts or ends, warming stops or the switch changes.
+
+**The panel's sources** are in `gui/`; the build writes `gui/dist/gui-experimental.cjs`, which is committed and is all an office gets of `gui/`. After changing them, run `pnpm install` and `pnpm run build` in `gui/` and commit the bundle.
+
+## Logs
+
+The plugin logs each arm, each ping, the input, cache-read and cache-write tokens of each ping's reply (except a ping whose turn compacted), each stop with its reason, and each use of the switch (and the ping it cancelled) to OpenCode's log, as lines starting `warming:`.

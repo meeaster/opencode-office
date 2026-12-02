@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import { Deferred, Duration, Effect, Option, Ref, Result, Schema, Stream } from "effect";
 import { Plugin } from "@opencode/plugin/effect";
 import { officeRootOf, packageFolderOf, watchAppliedSettingsAs } from "@office/sdk/applied-settings";
-import { makeWarming, pingText, type Message, type Settings, type WarmingEvent } from "./warming.ts";
+import { WarmingRpc } from "./rpc.ts";
+import { isOff, makeWarming, pingText, withOff, type Message, type Settings, type WarmingEvent } from "./warming.ts";
 
 const Timing = Schema.Struct({ interval: Schema.optionalKey(Schema.String), window: Schema.optionalKey(Schema.String) });
 
@@ -20,6 +21,7 @@ function describe(event: WarmingEvent): string {
       : `warming: ping on ${event.sessionID} finished without token counts`;
     case "ping-failed": return `warming: ping on ${event.sessionID} failed: ${String(event.error)}`;
     case "stop": return `warming: stopped ${event.sessionID}: ${event.reason}`;
+    case "set": return `warming: turned ${event.on ? "on" : "off"} for ${event.sessionID}${event.cancelled ? ", cancelled the pending ping" : ""}`;
   }
 }
 
@@ -46,13 +48,24 @@ export default Plugin.define({
     const warming = yield* makeWarming({
       settings: Ref.get(settings),
       log: event => Effect.logInfo(describe(event)),
+      // The registration below exists before any hook or event can run.
+      changed: (sessionID): Effect.Effect<void> => Effect.suspend(() => rpc.events.emit("changed", { sessionID })).pipe(Effect.catchCause(cause => Effect.logWarning("warming: cannot announce a change", cause))),
       sessions: {
-        info: sessionID => ctx.session.get({ sessionID: sessionID as never }).pipe(Effect.map(session => ({ parentID: session.parentID, model: session.model, reverting: session.revert !== undefined, archived: session.time.archived !== undefined }))),
+        info: sessionID => ctx.session.get({ sessionID: sessionID as never }).pipe(Effect.map(session => ({ parentID: session.parentID, model: session.model, reverting: session.revert !== undefined, archived: session.time.archived !== undefined, off: isOff(session.metadata) }))),
         // SAFETY: Stored messages carry more fields; warming reads type, model and tokens.
         messages: sessionID => ctx.session.context({ sessionID: sessionID as never }).pipe(Effect.map(messages => messages as unknown as ReadonlyArray<Message>)),
         ping: sessionID => ctx.session.synthetic({ sessionID: sessionID as never, text: pingText, description: "Cache keep-alive", metadata: { warming: true }, resume: true }).pipe(Effect.asVoid),
+        // A read, then an update that replaces the whole object: a write by another plugin in between would be lost.
+        setOff: (sessionID, off) => ctx.session.get({ sessionID: sessionID as never }).pipe(
+          Effect.flatMap(session => ctx.session.update({ sessionID: sessionID as never, metadata: withOff(session.metadata, off) as never })),
+        ),
       },
     });
+
+    const rpc = yield* ctx.rpc.register(WarmingRpc, {
+      status: ({ sessionID }) => Effect.orDie(warming.status(sessionID)),
+      set: ({ sessionID, on }) => Effect.orDie(warming.set(sessionID, on).pipe(Effect.andThen(warming.status(sessionID)))),
+    }).pipe(Effect.orDie);
 
     yield* ctx.session.hook("experimental.idle", ({ sessionID }) => warming.idle(sessionID));
     yield* ctx.session.hook("prompt", ({ sessionID }) => warming.prompt(sessionID));
@@ -62,10 +75,10 @@ export default Plugin.define({
     yield* ctx.event.subscribe({ types: ["session.execution.started", "session.execution.failed", "session.execution.interrupted", "session.model.selected", "session.revert.staged", "session.archived", "session.deleted"] }).pipe(
       Stream.runForEach(event => {
         switch (event.type) {
-          case "session.execution.started":
+          case "session.execution.started": return warming.started(event.data.sessionID);
           case "session.model.selected":
           // A ping admitted while a revert is staged would wait in the queue until the revert clears.
-          case "session.revert.staged": return warming.started(event.data.sessionID);
+          case "session.revert.staged": return warming.cancel(event.data.sessionID);
           case "session.execution.failed":
           case "session.execution.interrupted": return warming.ended(event.data.sessionID);
           case "session.archived": return warming.archived(event.data.sessionID);

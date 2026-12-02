@@ -63,8 +63,11 @@ export const builtinPackages = Effect.fn("tool.builtinPackages")(function* () {
   return entries.filter((entry) => entry.type === "Directory").map((entry) => entry.name);
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
-/** A built-in package's tests, which stay in the tool: `pnpm test` runs them, and an office never does. */
-export const packageTests = "test/";
+/**
+ * Whether a built-in package's file, by its path in the package, reaches offices. Its tests stay in the tool (`pnpm
+ * test` runs them, an office never does), and so do its panel's sources: an office gets the built bundle in `gui/dist/`.
+ */
+export const shippedFile = (file: string) => !file.startsWith("test/") && (!file.startsWith("gui/") || file.startsWith("gui/dist/"));
 
 // Decoded keeping a byte-order mark, as readFileSync's "utf8" did: the files are the tool's text.
 const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -82,7 +85,7 @@ export const builtinFiles = Effect.fn("tool.builtinFiles")(function* (name: stri
   const files = new Map<string, string>();
 
   for (const file of yield* toolFiles(folder)) {
-    if (!file.startsWith(packageTests) && !(bundled && file.startsWith("plugin/"))) files.set(file, yield* read(`${folder}/${file}`));
+    if (shippedFile(file) && !(bundled && file.startsWith("plugin/"))) files.set(file, yield* read(`${folder}/${file}`));
   }
 
   if (bundled) files.set("plugin/index.js", yield* bundlePlugin(name));
@@ -110,7 +113,8 @@ export const toolFiles = Effect.fn("tool.toolFiles")(function* (folder: string) 
 
   const walk = (path: string): Effect.Effect<void, PlatformError> => Effect.gen(function* () {
     for (const entry of yield* fs.readDirectoryEntries(toolPath(join(folder, path)))) {
-      if (entry.type === "Directory") yield* walk(join(path, entry.name));
+      // A panel's build installs its dependencies beside its sources; they never ship.
+      if (entry.type === "Directory" && entry.name !== "node_modules") yield* walk(join(path, entry.name));
       else if (entry.type === "File") files.push(join(path, entry.name));
     }
   });
