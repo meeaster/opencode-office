@@ -1,6 +1,6 @@
 # Register a package's OpenCode assets
 
-A package reaches OpenCode only through what its `setup` registers with the core `opencode` package: at most one **server plugin directory**, which OpenCode loads directly, and at most one **desktop panel bundle**. A folder name alone registers nothing. Here is the Tracks consumer in a local office. Its `package.json` names the definition and declares `@office/opencode`, whose handles it imports:
+A package reaches OpenCode only through what its `setup` registers with the core `opencode` package: at most one **server plugin directory**, which OpenCode loads directly, at most one **desktop panel bundle**, and any **config entries** for the managed server (see "Set OpenCode config" below). A folder name alone registers nothing. Here is the Tracks consumer in a local office. Its `package.json` names the definition and declares `@office/opencode`, whose handles it imports:
 
 ```json
 {
@@ -46,6 +46,20 @@ setup: ctx => Effect.gen(function* () {
 **Contract.** Use relative paths from this package's directory: one existing directory for the server and one existing regular `.cjs` file for the panel. Absolute, traversal and redirected paths are refused, as are symlinks inside a copy source. Each registry's schema refuses a malformed path, and a second server directory or panel from the same package fails gathering before publication. A missing path fails delivery, naming the package. Sync owns plugin copies by [receipt](opencode-sources.md#who-owns-each-source) and recognizes local plugin links by their target. Sync never edits an OpenCode config for server plugins.
 
 **Applied record.** Sync records what it applied in `.office/resolved/opencode-assets.json`: each package's relative paths, or an unavailable status, bound to its selection, settings and, for a pulled package, its source identity. It holds no functions or settings values and confers no ownership of links. `office opencode inspect` and `office gui dev <local-package>` read only this record, so neither runs package code; sync reads it to name a withdrawn package's panel. `office check` gathers every package, so it reports what they register now. `gui dev` watches the recorded bundle and refuses a package whose settings or source changed since the last sync; restart it after changing the registration. Each time it starts or the build writes, it checks the files themselves before copying: a bundle folder that leads outside the package through a link, or a bundle that isn't a regular file there, stops it, while a build removing its output is only waited out.
+
+## Set OpenCode config
+
+A package that needs an OpenCode config key set, such as `worktree.directory`, adds an entry to `opencode.config` in its `setup`, rather than asking the owner to edit `.opencode/opencode.jsonc`. `key` is a dotted path into [OpenCode's config](https://opencode.ai/docs/config/) and `value` any JSON value:
+
+```ts
+setup: ctx => Effect.gen(function* () {
+  yield* opencode.config.add(ctx, { key: "share", value: "disabled" });
+}),
+```
+
+Each key has one setter in the office: two packages adding the same key fail `office sync`, naming both, and so do two keys where one lies inside the other (`worktree` and `worktree.directory`). The opencode package's `sync` merges the entries into one JSON document for this machine, `<state>/data/opencode/config.json`, so a value may be an absolute path, and removes it when no entry is left. The managed server reads it at launch in `OPENCODE_CONFIG_CONTENT`, which OpenCode layers above the project's config files. The document is part of the managed server's plan: a change is pending like a changed unit or environment file, and `office up --upgrade` or `office setup`'s offer restarts the server with it (see "Managed OpenCode" in the README). With no entries the launch sets no variable.
+
+**The owner's file wins.** When the office's own `.opencode/opencode.jsonc` or `.opencode/opencode.json` sets the key, or something beneath it, sync leaves the entry out and `office check` warns, naming the key, the package and the file: `opencode.config: worktree.directory from the worktrees package is left out: .opencode/opencode.jsonc sets it`. Only the managed server receives the entries: with `opencode.managed` off, `office check` warns that they reach no server. It also warns when the written document is older than what the packages add now; run `office sync`.
 
 ## Write the plugin
 

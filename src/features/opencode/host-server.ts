@@ -14,12 +14,13 @@ import { UserSystemd } from "../systemd/user-systemd.ts";
 import { machineFolders, type MachineFolders } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";
 import { hostIdentity, officeTool, requireOfficeTool } from "../tools/host-tools.ts";
-import { type Office, OfficeError, readEnvFile } from "../../office.ts";
+import { machineData, type Office, OfficeError, readEnvFile } from "../../office.ts";
 import { ghConfigOverride, tmpdir } from "../../lib/env.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 import { looseStruct, ServerVariable, Version } from "../../schema.ts";
 import { source } from "../../../packages/secrets/store.ts";
 import { validateServerSecrets } from "../../../packages/secrets/server.ts";
+import { serverConfigFile } from "../../../packages/opencode/config.ts";
 import { shellQuote } from "../tools/sfw.ts";
 import { fromPackage } from "../../office-error.ts";
 import { compareVersions } from "../../versions.ts";
@@ -195,6 +196,8 @@ export const planServer = Effect.fn("opencode.planServer")(function* (office: Of
   const identity = file === undefined ? undefined : yield* hostIdentity(office);
   const encrypted = file === undefined ? undefined : yield* fromPackage(source(office.dir, file));
   const env = folders.envFile;
+  const configFile = serverConfigFile(machineData(office, "opencode"));
+  const config = (yield* exists(configFile)) ? configFile : undefined;
 
   const listenHost = office.opencode.managed.listenHost;
 
@@ -215,6 +218,8 @@ export const planServer = Effect.fn("opencode.planServer")(function* (office: Of
     "set -e",
     `cd ${shellQuote(office.dir)}`,
     `. ${shellQuote(env)}`,
+    // Before the env commands, so the owner's own command for it wins.
+    ...(config === undefined ? [] : [`export OPENCODE_CONFIG_CONTENT="$(cat ${shellQuote(config)})"`]),
     ...(ghProgram === undefined ? [] : [`gh() { ${shellQuote(ghProgram)} "$@"; }`]),
     ...commands.map(([key, command]) => [
       `if OFFICE_COMMAND_OUTPUT=$( ( eval ${shellQuote(command)} ) 2>/dev/null ); then`,
@@ -277,7 +282,7 @@ export const planServer = Effect.fn("opencode.planServer")(function* (office: Of
 
   const hashed: Uint8Array[] = [new TextEncoder().encode(text)];
 
-  for (const input of [env, encrypted]) {
+  for (const input of [env, encrypted, config]) {
     if (input !== undefined && (yield* exists(input))) hashed.push(new TextEncoder().encode("\0"), yield* fs.readFile(input));
   }
 

@@ -1,0 +1,72 @@
+// Packages' OpenCode config entries: what sync writes for the managed server, and what check says.
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { CheckInputs, Entries, OfficeInfo, SyncInputs } from "@office/sdk";
+import { failureOf, run } from "../../../test/support/effect.ts";
+import { readEntries } from "../../../src/gather.ts";
+import definition from "../office.ts";
+import { type ConfigEntry, opencode } from "../handles.ts";
+
+let root: string;
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "office-opencode-config-"));
+  mkdirSync(join(root, "office"));
+});
+
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+const machineData = () => join(root, "state/data/opencode");
+const written = () => join(machineData(), "config.json");
+
+const entriesOf = (...added: [owner: string, entry: ConfigEntry][]): Entries => registry =>
+  readEntries(added.map(([owner, value]) => ({ id: opencode.config.id, value, owner, namespace: owner, settings: {}, folder: "", root: "" })), registry);
+
+const office = (mode: OfficeInfo["mode"] = "managed-host"): OfficeInfo => ({ dir: join(root, "office"), name: "test", mode, launcher: "office" });
+
+// SAFETY: the opencode package's sync and check read only office, entries and machineData.
+const sync = (entries: Entries) => run(definition.sync!({ office: office(), entries, settings: {}, machineData: machineData() } as unknown as SyncInputs<{}>));
+const check = (entries: Entries, mode?: OfficeInfo["mode"]) => run(definition.check!({ office: office(mode), entries, settings: {}, machineData: machineData() } as unknown as CheckInputs<{}>));
+
+const worktrees = ["worktrees", { key: "worktree.directory", value: "/office/worktrees" }] as [string, ConfigEntry];
+
+test("sync merges the entries into one document for the managed server, and removes it when none is left", async () => {
+  const entries = entriesOf(worktrees, ["notes", { key: "share", value: "manual" }]);
+
+  await sync(entries);
+  expect(JSON.parse(readFileSync(written(), "utf8"))).toEqual({ worktree: { directory: "/office/worktrees" }, share: "manual" });
+  expect(await check(entries)).toEqual([]);
+
+  await sync(entriesOf());
+  expect(existsSync(written())).toBe(false);
+  expect(await check(entriesOf())).toEqual([]);
+});
+
+test("a key the owner's own file sets is left out, and check names the key, the package and the file", async () => {
+  mkdirSync(join(root, "office/.opencode"));
+  writeFileSync(join(root, "office/.opencode/opencode.jsonc"), '{\n  // the owner\'s\n  "worktree": { "directory": "/mine" },\n}\n');
+  const entries = entriesOf(worktrees, ["notes", { key: "share", value: "manual" }]);
+
+  await sync(entries);
+  expect(JSON.parse(readFileSync(written(), "utf8"))).toEqual({ share: "manual" });
+  expect(await check(entries)).toEqual([{ level: "warning", message: "opencode.config: worktree.directory from the worktrees package is left out: .opencode/opencode.jsonc sets it" }]);
+
+  await sync(entriesOf(worktrees));
+  expect(existsSync(written())).toBe(false);
+});
+
+test("check warns when the written document is out of date, and when no managed server receives the entries", async () => {
+  const entries = entriesOf(worktrees);
+
+  expect(await check(entries)).toEqual([{ level: "warning", message: expect.stringContaining("changed since the last sync; run office sync") }]);
+  expect(await check(entries, "host")).toEqual([{ level: "warning", message: "opencode.config: worktree.directory from the worktrees package reaches no server: opencode.managed is off" }]);
+});
+
+test("a key inside another package's key fails sync, naming both", async () => {
+  const message = (await failureOf(definition.sync!({ office: office(), entries: entriesOf(worktrees, ["other", { key: "worktree", value: {} }]), settings: {}, machineData: machineData() } as unknown as SyncInputs<{}>)))?.message;
+
+  expect(message).toContain("worktree.directory from the worktrees package and worktree from the other package overlap");
+});

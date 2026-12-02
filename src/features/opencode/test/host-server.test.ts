@@ -282,3 +282,37 @@ test.skipIf(process.platform !== "linux")("with a local package's plugin linked,
     rmSync(opencode, { force: true });
   }
 });
+
+test.skipIf(process.platform !== "linux")("packages' config entries reach the server in OPENCODE_CONFIG_CONTENT and its plan's revision; without them the plan has neither", async () => {
+  const { office, plan: unit } = await fixture("older");
+  const folders = hostFolders();
+  const service = join(folders.xdg.CONFIG, "opencode/service.json");
+  const opencode = join(folders.opencodeBin, "opencode");
+  const plan = async () => ({ ...await run(planServer(office)), path: unit.path });
+
+  mkdirSync(dirname(service), { recursive: true });
+  writeFileSync(service, JSON.stringify({ port: Number(new URL(server.url).port), hostname: "127.0.0.1" }));
+  mkdirSync(folders.opencodeBin, { recursive: true });
+  writeFileSync(opencode, "#!/bin/sh\n", { mode: 0o755 });
+
+  try {
+    const none = await plan();
+
+    expect(none.text).not.toContain("OPENCODE_CONFIG_CONTENT");
+
+    write("runtime/data/opencode/config.json", '{ "worktree": { "directory": "/a" } }\n');
+    const one = await plan();
+
+    expect(one.text).toContain(`export OPENCODE_CONFIG_CONTENT=\\"$(cat '${join(root, "runtime/data/opencode/config.json")}')\\"`);
+    expect(one.revision).not.toBe(none.revision);
+
+    write("runtime/data/opencode/config.json", '{ "worktree": { "directory": "/b" } }\n');
+    expect((await plan()).revision).not.toBe(one.revision);
+
+    rmSync(join(root, "runtime/data/opencode/config.json"));
+    expect(await plan()).toEqual(none);
+  } finally {
+    rmSync(service, { force: true });
+    rmSync(opencode, { force: true });
+  }
+});
