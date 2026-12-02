@@ -59,7 +59,7 @@ export default Plugin.define({
     // Input admitted during the idle hook continues the same execution without a new execution.started.
     yield* ctx.session.hook("context", ({ sessionID }) => warming.started(sessionID));
 
-    yield* ctx.event.subscribe({ types: ["session.execution.started", "session.execution.failed", "session.execution.interrupted", "session.model.selected", "session.revert.staged", "session.compaction.started", "session.deleted"] }).pipe(
+    yield* ctx.event.subscribe({ types: ["session.execution.started", "session.execution.failed", "session.execution.interrupted", "session.model.selected", "session.revert.staged", "session.deleted"] }).pipe(
       Stream.runForEach(event => {
         switch (event.type) {
           case "session.execution.started":
@@ -68,7 +68,6 @@ export default Plugin.define({
           case "session.revert.staged": return warming.started(event.data.sessionID);
           case "session.execution.failed":
           case "session.execution.interrupted": return warming.ended(event.data.sessionID);
-          case "session.compaction.started": return warming.compacted(event.data.sessionID);
           case "session.deleted": return warming.deleted(event.data.sessionID);
         }
       }),

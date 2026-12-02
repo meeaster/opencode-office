@@ -34,7 +34,7 @@ export interface Sessions {
   readonly ping: (sessionID: string) => Effect.Effect<void, unknown>;
 }
 
-export type StopReason = "window" | "compaction" | "miss" | "deleted";
+export type StopReason = "window" | "miss" | "deleted";
 
 export type WarmingEvent =
   | { readonly type: "arm"; readonly sessionID: string; readonly model: string; readonly interval: number }
@@ -162,7 +162,6 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     started: cancel,
     /** An execution that failed or was interrupted, perhaps after its idle armed a ping: no idle follows. */
     ended: (sessionID: string) => cancel(sessionID).pipe(Effect.andThen(Effect.sync(() => { pinging.delete(sessionID); }))),
-    compacted: (sessionID: string) => stop(sessionID, "compaction"),
     deleted: Effect.fnUntraced(function* (sessionID: string) {
       yield* stop(sessionID, "deleted");
       windows.delete(sessionID);

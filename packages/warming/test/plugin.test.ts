@@ -47,7 +47,7 @@ test("the plugin follows the applied settings and pings an idle main session wit
   try {
     await hook("prompt", "ses_child");
     await hook("experimental.idle", "ses_child");
-    for (const sessionID of ["ses_main", "ses_started", "ses_context", "ses_model", "ses_revert"]) {
+    for (const sessionID of ["ses_main", "ses_compacting", "ses_started", "ses_context", "ses_model", "ses_revert"]) {
       await hook("prompt", sessionID);
       await hook("experimental.idle", sessionID);
     }
@@ -57,14 +57,16 @@ test("the plugin follows the applied settings and pings an idle main session wit
     await hook("context", "ses_context");
     Effect.runSync(Queue.offer(events, { type: "session.model.selected", data: { sessionID: "ses_model" } }));
     Effect.runSync(Queue.offer(events, { type: "session.revert.staged", data: { sessionID: "ses_revert" } }));
+    // Compaction neither cancels nor stops warming.
+    Effect.runSync(Queue.offer(events, { type: "session.compaction.started", data: { sessionID: "ses_compacting" } }));
     await Bun.sleep(1000);
-    expect(synthetic).toEqual([{
-      sessionID: "ses_main",
+    expect(synthetic).toEqual(["ses_main", "ses_compacting"].map(sessionID => ({
+      sessionID,
       text: `<warming>Cache keep-alive. Reply "ok" and use no tools.</warming>`,
       description: "Cache keep-alive",
       metadata: { warming: true },
       resume: true,
-    }]);
+    })));
   } finally {
     await close();
     rmSync(office, { recursive: true, force: true });

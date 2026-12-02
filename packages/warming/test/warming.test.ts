@@ -44,6 +44,7 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
       pings,
       session: (id, init) => { sessions.set(id, { messages: [], ...init }); },
       update: (id, change) => { Object.assign(sessions.get(id)!, change); },
+      push: (id, message) => { sessions.get(id)!.messages.push(message); },
       setSettings: next => { current = next; },
       // A finished turn: the session's last message is this reply, then the idle hook runs. A ping
       // that just went out is the turn's trigger; otherwise `trigger` is.
@@ -75,6 +76,7 @@ interface Harness {
   readonly pings: string[];
   readonly session: (id: string, init?: { parentID?: string }) => void;
   readonly update: (id: string, change: { model?: { providerID: string; id: string }; reverting?: boolean }) => void;
+  readonly push: (id: string, message: Message) => void;
   readonly setSettings: (settings: Settings) => void;
   readonly turn: (id: string, message: Message, trigger?: Message) => Effect.Effect<void>;
   readonly ownerTurn: (id: string, message: Message) => Effect.Effect<void>;
@@ -184,18 +186,30 @@ test("a ping that writes more cache than it reads stops warming until the owner'
   expect(h.pings).toEqual(["main", "main"]);
 })));
 
-test("compaction stops warming until the owner's next prompt", () => run(defaults, h => Effect.gen(function* () {
+test("a turn that compacted arms on its reply; one that ends on the summary arms nothing and stops nothing", () => run(defaults, h => Effect.gen(function* () {
   h.session("main");
-  yield* h.ownerTurn("main", reply("claude-agent/opus"));
-  yield* h.warming.compacted("main");
-  yield* h.turn("main", reply("claude-agent/opus"));
-  yield* h.after("1h");
-  expect(h.pings).toEqual([]);
-  expect(h.stops()).toEqual(["compaction"]);
-
-  yield* h.ownerTurn("main", reply("claude-agent/opus"));
+  // Automatic compaction inside the owner's turn: the summary, then the retried step's reply.
+  yield* h.warming.prompt("main");
+  yield* h.turn("main", reply("claude-agent/opus"), { type: "compaction" });
+  expect(h.arms()).toHaveLength(1);
   yield* h.after("4m30s");
   expect(h.pings).toEqual(["main"]);
+  yield* h.turn("main", reply("claude-agent/opus"));
+
+  // A manual /compact on the idle session: its execution cancels the pending ping, and the summary is the last message.
+  yield* h.after("1m");
+  yield* h.warming.started("main");
+  h.push("main", { type: "compaction" });
+  yield* h.warming.idle("main");
+  yield* h.after("10m");
+  expect(h.pings).toEqual(["main"]);
+  expect(h.arms()).toHaveLength(2);
+
+  // Warming didn't stop: the next turn in the window, without a prompt, arms again.
+  yield* h.turn("main", reply("claude-agent/opus"));
+  yield* h.after("4m30s");
+  expect(h.pings).toEqual(["main", "main"]);
+  expect(h.stops()).toEqual([]);
 })));
 
 test("deleting a session stops its pending ping", () => run(defaults, h => Effect.gen(function* () {
