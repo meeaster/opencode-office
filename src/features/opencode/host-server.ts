@@ -187,7 +187,9 @@ export const planServer = Effect.fn("opencode.planServer")(function* (office: Of
   const folders = yield* machineFolders;
   const servicePath = [folders.miseShims, join(folders.home, ".local/bin"), folders.opencodeBin, ...systemBinDirs].join(":");
   const program = yield* opencodePath(office, servicePath);
-  const file = office.secrets?.server;
+  const configured = office.secrets?.server;
+  // A server file office secrets set hasn't created yet holds nothing: the unit runs without SOPS until it exists.
+  const file = configured !== undefined && (yield* exists(yield* fromPackage(source(office.dir, configured)))) ? configured : undefined;
   const sops = file === undefined ? undefined : yield* absoluteProgram(yield* requireOfficeTool(office, "sops"));
   const identity = file === undefined ? undefined : yield* hostIdentity(office);
   const encrypted = file === undefined ? undefined : yield* fromPackage(source(office.dir, file));
@@ -783,7 +785,7 @@ export const serverReport = Effect.fn("opencode.serverReport")(function* (office
     active ? "active" : "not active", program,
     outside ? "the server is running outside the office's unit; run office up --upgrade" : pid === undefined ? "server not responding (check the unit journal and service password)" : `server and unit PID ${pid}`,
     ...(pending ? [`restart pending${why}: office setup offers it (or office up --upgrade)`] : []),
-    plan.hasSecrets ? "secrets file decrypts" : "no server secrets configured",
+    plan.hasSecrets ? "secrets file decrypts" : office.secrets?.server === undefined ? "no server secrets configured" : `no server secrets yet (${office.secrets.server} doesn't exist)`,
   ].join("; ");
 
   const ok: boolean | "warn" = matching && enabled && active && pid !== undefined && !outside ? pending ? "warn" : true : false;
