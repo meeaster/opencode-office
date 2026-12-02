@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Plugin } from "@opencode/plugin/effect";
-import { Effect, Queue, Stream } from "effect";
+import { DateTime, Effect, Queue, Stream } from "effect";
 
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
 import { bundlePlugin } from "../../../src/tool.ts";
@@ -25,7 +25,7 @@ test("the plugin follows the applied settings and pings an idle main session wit
   mkdirSync(join(office, ".office/packages/warming"), { recursive: true });
   mkdirSync(delivered, { recursive: true });
   writeFileSync(join(delivered, "index.js"), await run(bundlePlugin("warming")));
-  await run(writeAppliedSnapshot(office, { warming: { interval: "1s", window: "30m", models: { "claude-agent/opus": {} } } }));
+  await run(writeAppliedSnapshot(office, { warming: { cacheTTL: "31s", window: "30m", models: { "claude-agent/opus": {} } } }));
 
   const plugin = await importPlugin<Plugin.Plugin>(join(delivered, "index.js"));
   const close = await startPlugin(plugin, {
@@ -39,7 +39,7 @@ test("the plugin follows the applied settings and pings an idle main session wit
         }),
         get: ({ sessionID }) => Effect.succeed({ id: sessionID, parentID: sessionID === "ses_child" ? "ses_main" : undefined, time: {}, metadata: updates.findLast(update => update.sessionID === sessionID)?.metadata ?? { title: "kept" } } as never),
         update: input => Effect.sync(() => { updates.push(input as never); }) as never,
-        context: () => Effect.succeed([{ type: "user" }, { type: "assistant", model: { providerID: "claude-agent", id: "opus", variant: "high" }, tokens: { input: 4, output: 4, reasoning: 0, cache: { read: 100, write: 1 } } }] as never),
+        context: () => Effect.succeed([{ type: "user" }, { type: "assistant", time: { created: DateTime.nowUnsafe() }, model: { providerID: "claude-agent", id: "opus", variant: "high" }, tokens: { input: 4, output: 4, reasoning: 0, cache: { read: 100, write: 1 } } }] as never),
         synthetic: input => Effect.sync(() => { synthetic.push(input); }) as never,
       },
     }),

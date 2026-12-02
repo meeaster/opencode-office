@@ -10,18 +10,20 @@ It is built into `office`. In `office.yaml`:
 packages:
   - name: warming
     settings:
+      cacheTTL: 5m                 # how long the provider keeps the cache; ping 30s before it expires
+      window: 30m
       models:                      # only main sessions on these models are warmed
         amazon-bedrock/claude-opus: {}
-        google-vertex/claude-sonnet-4-6: { window: 1h }
+        claude-agent/opus: { cacheTTL: 1h, window: 4h }
 ```
 
 Run `office sync`. A settings change reaches the running plugin at the next sync, without restarting OpenCode.
 
 | Setting | |
 |---|---|
-| `interval` | Time from a session going idle to its keep-alive ping; `4m30s` by default, inside Anthropic's default 5-minute cache |
+| `cacheTTL` | How long the provider keeps the prompt cache, longer than 30s; `5m` by default, Anthropic's default cache. A ping goes out 30s before the cache expires |
 | `window` | Stop warming a session this long after the owner's last prompt; `30m` by default |
-| `models` | The models, as `provider/model` (the IDs `opencode models` lists), whose main sessions are warmed, each with an optional `interval` and `window` of its own; `{}` uses the package-wide values. Empty or absent warms nothing |
+| `models` | The models, as `provider/model` (the IDs `opencode models` lists), whose main sessions are warmed, each with an optional `cacheTTL` and `window` of its own; `{}` uses the package-wide values. Empty or absent warms nothing |
 
 Durations are strings such as `4m30s`, `30m` or `1h`. Leave OpenCode's own `warming:` off: it pings through a side request whose prefix need not match the session's, and would ping alongside this package.
 
@@ -29,7 +31,7 @@ Durations are strings such as `4m30s`, `30m` or `1h`. Leave OpenCode's own `warm
 
 - **Main sessions only.** A session with a parent (a subagent's) is never warmed.
 - **The model** is the one the session's last turn ran on, as `provider/model`; a variant doesn't matter.
-- **Arm.** When a session on a listed model finishes a turn and goes idle, a timer starts for that model's interval. Going idle after a ping arms the next one.
+- **Arm.** When a session on a listed model finishes a turn and goes idle, its ping is scheduled 30s before the cache expires: the model's `cacheTTL` minus 30s after the turn's last model request started, since the cache's lifetime starts when a request is sent, not when its reply finishes. A turn whose final reply took longer than that has its ping sooner after it ends; one that ended past that time has lost its cache, and nothing is scheduled until the next turn. Going idle after a ping arms the next one, counted from the ping's own request.
 - **Cancel.** Anything that starts work in the session (the owner's prompt, a background result), a model change, a staged revert or an execution that fails or is interrupted cancels the pending ping, so a ping never lands in a busy turn, on another model or behind a revert. A turn that ends after the owner switched models, or with a revert staged, arms nothing.
 - **The window** runs from the owner's last prompt; pings and background results don't restart it. A ping that would land past the window isn't sent. A session whose owner hasn't prompted since OpenCode loaded the plugin isn't warmed.
 - **The ping** is a synthetic message, `<warming>Cache keep-alive. Reply "ok" and use no tools.</warming>`, with `description: "Cache keep-alive"` (the TUI shows it as a muted row) and `metadata: { warming: true }`. Each adds a short user and assistant message to the transcript.
@@ -45,20 +47,20 @@ The package adds a flame button to the desktop app's session header, between con
 | Button | Means | Tooltip |
 |---|---|---|
 | Filled flame, accent colour | A ping is scheduled, or a turn is running | On · every 4m30s / Next in 3m · ends in 28m |
-| Filled flame | On, nothing scheduled yet: the next turn's end arms a ping | On · every 4m30s / Schedules when a turn ends |
+| Filled flame | On, nothing scheduled: the next turn's end arms a ping | On · every 4m30s / Schedules when a turn ends |
 | Flame with a dot | Stopped (window ended, cache miss or archived) until the owner's next prompt | Paused · window ended / Resumes on your next prompt |
 | Outline flame | Turned off for this session | Off · click to turn on |
 | Slashed flame, greyed | The model selected in the composer isn't listed under `models` | Not set up for provider/model |
 | Slashed flame, greyed | A subagent's session, which is never warmed | Not warmed: a subagent's session |
 
-Times are relative, in whole minutes ("in <1m" for the last one). A failed switch adds a row saying why. The button is pressed while warming is on, and its accessible label is the tooltip's text. A greyed button can still be reached with Tab, so its tooltip shows on keyboard focus too.
+"Every" is the session's model's `cacheTTL` less 30s, the time from a request to its ping. Times are relative, in whole minutes ("in <1m" for the last one). A failed switch adds a row saying why. The button is pressed while warming is on, and its accessible label is the tooltip's text. A greyed button can still be reached with Tab, so its tooltip shows on keyboard focus too.
 
-**The switch** is per session and on by default. Turning it off cancels a pending ping, and nothing arms while it is off. Turning it on arms a ping from now when the session is idle and inside its window. The choice is kept in the session's metadata as `{ "warming": { "off": true } }`, so it holds across restarts of OpenCode and of the app; the plugin merges it into the metadata the session already has.
+**The switch** is per session and on by default. Turning it off cancels a pending ping, and nothing arms while it is off. Turning it on arms a ping when the session is idle, inside its window and its last request's cache hasn't expired. The choice is kept in the session's metadata as `{ "warming": { "off": true } }`, so it holds across restarts of OpenCode and of the app; the plugin merges it into the metadata the session already has.
 
-The button talks to the plugin through the `office.warming` RPC on the session's server: `status({ sessionID })`, `set({ sessionID, on })`, and a `changed` event whenever a ping is armed, sent or cancelled, a turn starts or ends, warming stops, the switch changes, the composer's model changes or a sync applies new settings.
+The button talks to the plugin through the `office.warming` RPC on the session's server: `status({ sessionID })` (which reports the model's `cacheTTL` and the interval derived from it), `set({ sessionID, on })`, and a `changed` event whenever a ping is armed, sent or cancelled, a turn starts or ends, warming stops, the switch changes, the composer's model changes or a sync applies new settings.
 
 **The panel's sources** are in `gui/`; the build writes `gui/dist/gui-experimental.cjs`, which is committed and is all an office gets of `gui/`. After changing them, run `pnpm install` and `pnpm run build` in `gui/` and commit the bundle.
 
 ## Logs
 
-The plugin logs each arm, each ping, the input, cache-read and cache-write tokens of each ping's reply (except a ping whose turn compacted), each stop with its reason, and each use of the switch (and the ping it cancelled) to OpenCode's log, as lines starting `warming:`.
+The plugin logs each arm (with the delay to the ping), each turn that ended past its ping and so armed nothing, each ping, the input, cache-read and cache-write tokens of each ping's reply (except a ping whose turn compacted), each stop with its reason, and each use of the switch (and the ping it cancelled) to OpenCode's log, as lines starting `warming:`.

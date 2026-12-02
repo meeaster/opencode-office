@@ -39,7 +39,9 @@ export interface WarmingStatus {
   readonly state: WarmingState;
   /** The models warming covers, as provider/model. */
   readonly models: readonly string[];
-  /** Milliseconds from a turn's end to its ping, for the session's model. */
+  /** How long the provider keeps the cache, in milliseconds, for the session's model. */
+  readonly cacheTTL: number;
+  /** Milliseconds from a turn's last request to its ping: 30s short of `cacheTTL`. */
   readonly interval: number;
   /** When the pending ping lands, in epoch milliseconds. */
   readonly nextPingAt?: number;

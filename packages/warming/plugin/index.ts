@@ -6,15 +6,16 @@ import { officeRootOf, packageFolderOf, watchAppliedSettingsAs } from "@office/s
 import { WarmingRpc } from "./rpc.ts";
 import { isOff, makeWarming, pingText, withOff, type Message, type Settings, type WarmingEvent } from "./warming.ts";
 
-const Timing = Schema.Struct({ interval: Schema.optionalKey(Schema.String), window: Schema.optionalKey(Schema.String) });
+const Timing = Schema.Struct({ cacheTTL: Schema.optionalKey(Schema.String), window: Schema.optionalKey(Schema.String) });
 
-const SettingsSchema = Schema.Struct({ interval: Schema.String, window: Schema.String, models: Schema.Record(Schema.String, Timing) });
+const SettingsSchema = Schema.Struct({ cacheTTL: Schema.String, window: Schema.String, models: Schema.Record(Schema.String, Timing) });
 
 const format = (millis: number) => Duration.format(Duration.millis(millis));
 
 function describe(event: WarmingEvent): string {
   switch (event.type) {
-    case "arm": return `warming: armed ${event.sessionID} on ${event.model}, ping in ${format(event.interval)}`;
+    case "arm": return `warming: armed ${event.sessionID} on ${event.model}, ping in ${format(event.delay)}, ${format(event.interval)} after the last request`;
+    case "expired": return `warming: not armed ${event.sessionID}: the turn ended more than ${format(event.interval)} after its last request, past the ping`;
     case "ping": return `warming: pinging ${event.sessionID}`;
     case "pinged": return event.tokens
       ? `warming: ping on ${event.sessionID} read ${event.tokens.cache.read} cached tokens, wrote ${event.tokens.cache.write}, input ${event.tokens.input}`

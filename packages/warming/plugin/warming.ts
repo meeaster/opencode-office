@@ -1,12 +1,13 @@
-import { Clock, Effect, FiberMap, Option } from "effect";
-import { parseDuration } from "../duration.ts";
+import { Clock, DateTime, Effect, FiberMap, Option } from "effect";
+import { margin, parseDuration } from "../duration.ts";
 import type { WarmingStatus } from "./rpc.ts";
 
 export interface Settings {
-  readonly interval: string;
+  readonly cacheTTL: string;
   readonly window: string;
-  readonly models: { readonly [model: string]: { readonly interval?: string; readonly window?: string } };
+  readonly models: { readonly [model: string]: { readonly cacheTTL?: string; readonly window?: string } };
 }
+
 
 export interface Tokens {
   readonly input: number;
@@ -19,6 +20,8 @@ export interface Message {
   readonly model?: { readonly providerID: string; readonly id: string };
   readonly tokens?: Tokens;
   readonly metadata?: { readonly [key: string]: unknown };
+  /** An assistant message is created when its model request starts. */
+  readonly time?: { readonly created: DateTime.Utc };
 }
 
 /** What warming reads of a session: its parent, the model selected for its next turn, whether a revert is staged, whether it is archived, and whether the owner turned warming off for it. */
@@ -42,7 +45,8 @@ export interface Sessions {
 export type StopReason = "window" | "miss" | "deleted" | "archived";
 
 export type WarmingEvent =
-  | { readonly type: "arm"; readonly sessionID: string; readonly model: string; readonly interval: number }
+  | { readonly type: "arm"; readonly sessionID: string; readonly model: string; readonly delay: number; readonly interval: number }
+  | { readonly type: "expired"; readonly sessionID: string; readonly interval: number }
   | { readonly type: "ping"; readonly sessionID: string }
   | { readonly type: "pinged"; readonly sessionID: string; readonly tokens?: Tokens }
   | { readonly type: "ping-failed"; readonly sessionID: string; readonly error: unknown }
@@ -52,18 +56,21 @@ export type WarmingEvent =
 export const pingText = `<warming>Cache keep-alive. Reply "ok" and use no tools.</warming>`;
 
 export interface Timing {
+  readonly cacheTTL: number;
+  /** From the last request to its ping. */
   readonly interval: number;
   readonly window: number;
 }
 
-/** The interval and window for `model` (`provider/model`) in milliseconds, or undefined when it isn't listed. */
+const timingOf = (cacheTTL: number | undefined, window: number | undefined): Timing | undefined =>
+  cacheTTL === undefined || window === undefined || cacheTTL <= margin ? undefined : { cacheTTL, interval: cacheTTL - margin, window };
+
+/** The timing for `model` (`provider/model`) in milliseconds, or undefined when it isn't listed. */
 export function timingFor(settings: Settings, model: string): Timing | undefined {
   if (!Object.hasOwn(settings.models, model)) return undefined;
   const own = settings.models[model];
-  const interval = parseDuration(own.interval ?? settings.interval);
-  const window = parseDuration(own.window ?? settings.window);
 
-  return interval === undefined || window === undefined ? undefined : { interval, window };
+  return timingOf(parseDuration(own.cacheTTL ?? settings.cacheTTL), parseDuration(own.window ?? settings.window));
 }
 
 /**
@@ -158,11 +165,11 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     yield* sessions.ping(sessionID);
   }).pipe(Effect.catchCause(cause => Effect.sync(() => pinging.delete(sessionID)).pipe(Effect.andThen(log({ type: "ping-failed", sessionID, error: cause })), Effect.andThen(changed(sessionID)))));
 
-  /** Arms the session's next ping from now, after the turn that ended with `reply`, unless something rules it out. */
+  /** Arms the session's next ping before the cache of the turn that ended with `reply` expires, unless something rules it out. */
   const arm = Effect.fnUntraced(function* (sessionID: string, info: SessionInfo, reply: Message | undefined) {
     const start = windows.get(sessionID);
 
-    if (info.parentID !== undefined || isOff(sessionID, info) || start === undefined || stopped.has(sessionID) || !reply?.model || info.reverting) return;
+    if (info.parentID !== undefined || isOff(sessionID, info) || start === undefined || stopped.has(sessionID) || !reply?.model || !reply.time || info.reverting) return;
     const model = `${reply.model.providerID}/${reply.model.id}`;
 
     // The owner switched models during the turn: a ping would run on the new one.
@@ -171,19 +178,22 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
 
     if (current === undefined) return;
     const now = yield* Clock.currentTimeMillis;
+    // The cache lives from when the last request was sent, not from the turn's end.
+    const at = DateTime.toEpochMillis(reply.time.created) + current.interval;
 
     // A ping that would land after the window isn't sent.
-    if (now + current.interval > start + current.window) return yield* stop(sessionID, "window");
+    if (at > start + current.window) return yield* stop(sessionID, "window");
+    if (at <= now) return yield* log({ type: "expired", sessionID, interval: current.interval });
     // Checked again after the reads above: the owner may have turned warming off, or a turn started, meanwhile.
     if (isOff(sessionID, info) || running.has(sessionID) || pinging.has(sessionID)) return;
     warming.add(sessionID);
-    scheduled.set(sessionID, { at: now + current.interval, interval: current.interval, windowEndsAt: start + current.window });
-    yield* FiberMap.run(timers, sessionID, Effect.sleep(current.interval).pipe(
+    scheduled.set(sessionID, { at, interval: current.interval, windowEndsAt: start + current.window });
+    yield* FiberMap.run(timers, sessionID, Effect.sleep(at - now).pipe(
       Effect.andThen(Effect.sync(() => scheduled.delete(sessionID))),
       Effect.andThen(Effect.forkIn(ping(sessionID, model), scope)),
       Effect.asVoid,
     ));
-    yield* log({ type: "arm", sessionID, model, interval: current.interval });
+    yield* log({ type: "arm", sessionID, model, delay: at - now, interval: current.interval });
   });
 
   const idle = Effect.fnUntraced(function* (sessionID: string) {
@@ -214,10 +224,10 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
   const timingNow = Effect.fnUntraced(function* (model: SessionInfo["model"]) {
     const settings = yield* options.settings;
 
-    if (Option.isNone(settings)) return { models: [], interval: undefined, current: undefined };
+    if (Option.isNone(settings)) return { models: [], fallback: undefined, current: undefined };
     const current = model ? timingFor(settings.value, `${model.providerID}/${model.id}`) : undefined;
 
-    return { models: Object.keys(settings.value.models), interval: current?.interval ?? parseDuration(settings.value.interval), current };
+    return { models: Object.keys(settings.value.models), fallback: current ?? timingOf(parseDuration(settings.value.cacheTTL), parseDuration(settings.value.window)), current };
   });
 
   /** A turn starts: a pending ping never lands in it. */
@@ -240,7 +250,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     }),
     /** An execution or model request starting. */
     started,
-    /** The model changing or a revert being staged: a pending ping never runs on another model or waits in a queue behind the revert. The status's interval may change with the model. */
+    /** The model changing or a revert being staged: a pending ping never runs on another model or waits in a queue behind the revert. The status's timing may change with the model. */
     cancel: (sessionID: string) => cancel(sessionID).pipe(Effect.andThen(pending => pending ? Effect.void : changed(sessionID))),
     /** An execution that succeeded. One without an idle hook after it, such as a manual compaction, ends its turn here. */
     succeeded: (sessionID: string) => Effect.suspend(() => running.delete(sessionID) ? changed(sessionID) : Effect.void),
@@ -254,7 +264,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     }))),
     /**
      * The owner's switch for one session, kept in its metadata. Off cancels the pending ping and nothing arms while it
-     * holds; on arms from now when the session is idle.
+     * holds; on arms when the session is idle and its last request's cache hasn't expired.
      */
     set: Effect.fnUntraced(function* (sessionID: string, on: boolean) {
       switches.set(sessionID, !on);
@@ -275,12 +285,12 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     /** What the session's button shows. */
     status: Effect.fnUntraced(function* (sessionID: string): Effect.fn.Return<WarmingStatus, unknown> {
       const info = yield* sessions.info(sessionID);
-      const { models, interval, current } = yield* timingNow(info.model);
+      const { models, fallback, current } = yield* timingNow(info.model);
       const start = windows.get(sessionID);
       const pending = scheduled.get(sessionID);
       const reason = stopped.get(sessionID);
       const windowEndsAt = start !== undefined && current !== undefined ? start + current.window : undefined;
-      const base = { models, interval: interval ?? 0, ...(windowEndsAt === undefined ? {} : { windowEndsAt }) };
+      const base = { models, cacheTTL: fallback?.cacheTTL ?? 0, interval: fallback?.interval ?? 0, ...(windowEndsAt === undefined ? {} : { windowEndsAt }) };
 
       if (info.parentID !== undefined) return { ...base, state: "idle", subagent: true };
       if (isOff(sessionID, info)) return { ...base, state: "off" };

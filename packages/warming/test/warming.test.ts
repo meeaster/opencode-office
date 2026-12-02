@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Effect, Option, type Scope } from "effect";
+import { Clock, DateTime, Effect, Option, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { parseDuration } from "../duration.ts";
 import { isOff, makeWarming, withOff, type Message, type Settings, type Tokens, type WarmingEvent } from "../plugin/warming.ts";
@@ -13,7 +13,7 @@ const reply = (model: string, tokens: Tokens = warm): Message => {
   return { type: "assistant", model: { providerID, id }, tokens };
 };
 
-const defaults: Settings = { interval: "4m30s", window: "30m", models: { "claude-agent/opus": {} } };
+const defaults: Settings = { cacheTTL: "5m", window: "30m", models: { "claude-agent/opus": {} } };
 
 /** Runs `body` against a warming instance on TestClock, with sessions the test fills in. */
 function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void, unknown, Scope.Scope>) {
@@ -24,6 +24,9 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
     const changes: string[] = [];
     let current = settings;
     let duringRead: Effect.Effect<void, unknown> = Effect.void;
+    const clock = yield* Clock.Clock;
+    // A reply recorded without a time had its last request start now, as a short one does.
+    const stamped = (message: Message): Message => message.type === "assistant" && !message.time ? { ...message, time: { created: DateTime.makeUnsafe(clock.currentTimeMillisUnsafe()) } } : message;
     // A plugin instance over the same stored sessions, as OpenCode loads it again after a restart.
     const instance = () => makeWarming({
       settings: Effect.sync(() => Option.some(current)),
@@ -60,7 +63,7 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
       duringRead: effect => { duringRead = effect; },
       session: (id, init) => { sessions.set(id, { messages: [], ...init }); },
       update: (id, change) => { Object.assign(sessions.get(id)!, change); },
-      push: (id, message) => { sessions.get(id)!.messages.push(message); },
+      push: (id, message) => { sessions.get(id)!.messages.push(stamped(message)); },
       setSettings: next => { current = next; },
       // A finished turn: the session's last message is this reply, then the idle hook runs. A ping
       // that just went out is the turn's trigger; otherwise `trigger` is.
@@ -69,14 +72,14 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
 
         yield* warming.started(id);
         if (trigger !== undefined || messages.at(-1)?.type !== "synthetic") messages.push(trigger ?? { type: "user" });
-        messages.push(message);
+        messages.push(stamped(message));
         yield* warming.idle(id);
       }),
       ownerTurn: (id, message, on = warming) => Effect.gen(function* () {
         const messages = sessions.get(id)!.messages;
 
         yield* on.prompt(id);
-        messages.push({ type: "user" }, message);
+        messages.push({ type: "user" }, stamped(message));
         yield* on.idle(id);
       }),
       // A ping firing starts a turn the test then finishes.
@@ -119,7 +122,7 @@ test("durations read hours, minutes and seconds, and only positive ones", () => 
   for (const text of ["", "0s", "5", "1m1h", "4 minutes", "-1m"]) expect(parseDuration(text)).toBeUndefined();
 });
 
-test("arms only main sessions on listed models, and pings after the interval", () => run(defaults, h => Effect.gen(function* () {
+test("arms only main sessions on listed models, and pings 30s before the cache expires", () => run(defaults, h => Effect.gen(function* () {
   h.session("main");
   h.session("child", { parentID: "main" });
   h.session("other");
@@ -127,7 +130,7 @@ test("arms only main sessions on listed models, and pings after the interval", (
   yield* h.ownerTurn("main", reply("claude-agent/opus"));
   yield* h.ownerTurn("child", reply("claude-agent/opus"));
   yield* h.ownerTurn("other", reply("claude-agent/sonnet"));
-  expect(h.arms()).toEqual([{ type: "arm", sessionID: "main", model: "claude-agent/opus", interval: 270_000 }]);
+  expect(h.arms()).toEqual([{ type: "arm", sessionID: "main", model: "claude-agent/opus", delay: 270_000, interval: 270_000 }]);
 
   yield* h.after("4m29s");
   expect(h.pings).toEqual([]);
@@ -137,10 +140,47 @@ test("arms only main sessions on listed models, and pings after the interval", (
   expect(h.pings).toEqual(["main"]);
 })));
 
-test("a model's own interval and window override the package-wide ones", () => run({
-  interval: "4m30s",
+test("the ping is due 30s before the cache expires, counted from the last request rather than the turn's end", () => run(defaults, h => Effect.gen(function* () {
+  h.session("main");
+  yield* h.warming.prompt("main");
+  // The final request started at 0 and its reply streamed for 2m.
+  const long = { ...reply("claude-agent/opus"), time: { created: DateTime.makeUnsafe(0) } };
+
+  yield* h.after("2m");
+  yield* h.turn("main", long);
+  expect(h.arms()).toEqual([{ type: "arm", sessionID: "main", model: "claude-agent/opus", delay: 150_000, interval: 270_000 }]);
+  yield* h.after("2m29s");
+  expect(h.pings).toEqual([]);
+  yield* h.after("1s");
+  expect(h.pings).toEqual(["main"]);
+
+  // The ping's own reply is the last request: the next one is due 4m30s after it was sent.
+  yield* h.after("10s");
+  yield* h.turn("main", { ...reply("claude-agent/opus"), time: { created: DateTime.makeUnsafe(270_000) } });
+  expect(h.arms().at(-1)).toMatchObject({ delay: 260_000 });
+})));
+
+test("a turn that ended after its ping was due schedules nothing", () => run(defaults, h => Effect.gen(function* () {
+  h.session("main");
+  yield* h.warming.prompt("main");
+  yield* h.after("5m");
+  yield* h.turn("main", { ...reply("claude-agent/opus"), time: { created: DateTime.makeUnsafe(0) } });
+  expect(h.arms()).toEqual([]);
+  expect(h.events).toContainEqual({ type: "expired", sessionID: "main", interval: 270_000 });
+  expect(h.stops()).toEqual([]);
+  yield* h.after("1h");
+  expect(h.pings).toEqual([]);
+  expect((yield* h.warming.status("main")).state).toBe("idle");
+
+  // The owner's next turn arms as usual.
+  yield* h.ownerTurn("main", reply("claude-agent/opus"));
+  expect(h.arms()).toHaveLength(1);
+})));
+
+test("a model's own cacheTTL and window override the package-wide ones", () => run({
+  cacheTTL: "5m",
   window: "30m",
-  models: { "claude-agent/opus": {}, "claude-agent/fable": { interval: "2m", window: "3m" } },
+  models: { "claude-agent/opus": {}, "claude-agent/fable": { cacheTTL: "2m30s", window: "3m" } },
 }, h => Effect.gen(function* () {
   h.session("opus");
   h.session("fable");
@@ -167,7 +207,7 @@ test("any execution starting cancels a pending ping", () => run(defaults, h => E
   expect(h.pings).toEqual([]);
 })));
 
-test("only the owner's prompt restarts the window", () => run({ ...defaults, interval: "4m", window: "10m" }, h => Effect.gen(function* () {
+test("only the owner's prompt restarts the window", () => run({ ...defaults, cacheTTL: "4m30s", window: "10m" }, h => Effect.gen(function* () {
   h.session("main");
   yield* h.ownerTurn("main", reply("claude-agent/opus"));
   yield* h.after("4m");
@@ -367,17 +407,17 @@ test("turning warming off cancels the pending ping, nothing arms while it is off
   expect((yield* fresh.status("main")).state).toBe("off");
 })));
 
-test("turning warming on arms from now when the session is idle inside its window, and otherwise waits for a turn to end", () => run(defaults, h => Effect.gen(function* () {
+test("turning warming on arms when the session is idle and its last request's cache is alive, and otherwise waits for a turn to end", () => run(defaults, h => Effect.gen(function* () {
   h.session("main", { metadata: { warming: { off: true } } });
   yield* h.ownerTurn("main", reply("claude-agent/opus"));
-  yield* h.after("10m");
+  yield* h.after("1m");
   expect(h.arms()).toEqual([]);
   // What OpenCode records after the idle hook ran.
   h.push("main", { type: "idle" });
   yield* h.warming.set("main", true);
   expect(h.metadata("main")).toEqual({ warming: { off: false } });
-  expect(h.arms()).toHaveLength(1);
-  yield* h.after("4m29s");
+  expect(h.arms()).toEqual([{ type: "arm", sessionID: "main", model: "claude-agent/opus", delay: 210_000, interval: 270_000 }]);
+  yield* h.after("3m29s");
   expect(h.pings).toEqual([]);
   yield* h.after("1s");
   expect(h.pings).toEqual(["main"]);
@@ -392,34 +432,42 @@ test("turning warming on arms from now when the session is idle inside its windo
   yield* h.warming.idle("main");
   expect(h.arms()).toHaveLength(3);
 
-  // Past the window, turning on pauses instead of arming.
+  // Once the cache has expired, turning on schedules nothing.
   yield* h.warming.set("main", false);
-  yield* h.after("20m");
+  yield* h.after("10m");
+  yield* h.warming.set("main", true);
+  expect(h.events.at(-1)).toEqual({ type: "expired", sessionID: "main", interval: 270_000 });
+  expect(h.arms()).toHaveLength(3);
+
+  // A turn whose ping would land past the window pauses instead of arming when warming is turned on.
+  yield* h.warming.set("main", false);
+  yield* h.after("14m30s");
+  yield* h.turn("main", reply("claude-agent/opus"));
   yield* h.warming.set("main", true);
   expect(h.stops()).toEqual(["window"]);
   expect(h.arms()).toHaveLength(3);
 })));
 
-test("the status tells each state apart", () => run({ ...defaults, interval: "4m", window: "10m" }, h => Effect.gen(function* () {
+test("the status tells each state apart", () => run({ ...defaults, cacheTTL: "4m30s", window: "10m" }, h => Effect.gen(function* () {
   h.session("main");
   h.update("main", { model: { providerID: "claude-agent", id: "opus" } });
   const status = () => h.warming.status("main");
 
-  expect(yield* status()).toEqual({ state: "idle", models: ["claude-agent/opus"], interval: 240_000 });
+  expect(yield* status()).toEqual({ state: "idle", models: ["claude-agent/opus"], cacheTTL: 270_000, interval: 240_000 });
   yield* h.warming.prompt("main");
   yield* h.warming.started("main");
-  expect(yield* status()).toEqual({ state: "running", models: ["claude-agent/opus"], interval: 240_000, windowEndsAt: 600_000 });
+  expect(yield* status()).toEqual({ state: "running", models: ["claude-agent/opus"], cacheTTL: 270_000, interval: 240_000, windowEndsAt: 600_000 });
   h.push("main", { type: "user" });
   h.push("main", reply("claude-agent/opus"));
   yield* h.warming.idle("main");
-  expect(yield* status()).toEqual({ state: "scheduled", models: ["claude-agent/opus"], interval: 240_000, nextPingAt: 240_000, windowEndsAt: 600_000 });
+  expect(yield* status()).toEqual({ state: "scheduled", models: ["claude-agent/opus"], cacheTTL: 270_000, interval: 240_000, nextPingAt: 240_000, windowEndsAt: 600_000 });
   yield* h.after("4m");
   expect((yield* status()).state).toBe("running");
   yield* h.turn("main", reply("claude-agent/opus"));
   // A ping at 8m would land inside the window; the next one, at 12m, wouldn't.
   yield* h.after("4m");
   yield* h.turn("main", reply("claude-agent/opus"));
-  expect(yield* status()).toEqual({ state: "paused", models: ["claude-agent/opus"], interval: 240_000, windowEndsAt: 600_000, pausedBecause: "window" });
+  expect(yield* status()).toEqual({ state: "paused", models: ["claude-agent/opus"], cacheTTL: 270_000, interval: 240_000, windowEndsAt: 600_000, pausedBecause: "window" });
   yield* h.warming.set("main", false);
   expect((yield* status()).state).toBe("off");
 

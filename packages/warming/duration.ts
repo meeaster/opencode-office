@@ -1,3 +1,6 @@
+/** How long before the cache expires a ping goes out. */
+export const margin = 30_000;
+
 const pattern = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/;
 
 /** Milliseconds in a duration such as `4m30s`, `30m` or `1h`, or undefined for text that isn't a positive one. */
