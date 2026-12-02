@@ -16,7 +16,7 @@ export type DesktopPanel = typeof DesktopPanel.Type;
 
 const ConfigEntry = Schema.Struct({
   key: Schema.String.check(Schema.isPattern(/^[^.\s]+(?:\.[^.\s]+)*$/)),
-  value: Schema.Unknown,
+  value: Schema.Json,
 });
 
 /** An OpenCode config value at `key`, a dotted config path such as `worktree.directory`, which the managed server receives. */

@@ -303,7 +303,7 @@ test.skipIf(process.platform !== "linux")("packages' config entries reach the se
     write("runtime/data/opencode/config.json", '{ "worktree": { "directory": "/a" } }\n');
     const one = await plan();
 
-    expect(one.text).toContain(`export OPENCODE_CONFIG_CONTENT=\\"$(cat '${join(root, "runtime/data/opencode/config.json")}')\\"`);
+    expect(one.text).toContain(`OPENCODE_CONFIG_CONTENT=\\"$(cat '${join(root, "runtime/data/opencode/config.json")}')\\"\\nexport OPENCODE_CONFIG_CONTENT\\n`);
     expect(one.revision).not.toBe(none.revision);
 
     write("runtime/data/opencode/config.json", '{ "worktree": { "directory": "/b" } }\n');

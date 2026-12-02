@@ -65,6 +65,16 @@ test("check warns when the written document is out of date, and when no managed 
   expect(await check(entries, "host")).toEqual([{ level: "warning", message: "opencode.config: worktree.directory from the worktrees package reaches no server: opencode.managed is off" }]);
 });
 
+test("names an object inherits are ordinary keys, and with no entries a malformed owner file blocks nothing", async () => {
+  await sync(entriesOf(["notes", { key: "toString.__proto__", value: 1 }]));
+  expect(readFileSync(written(), "utf8")).toBe('{\n  "toString": {\n    "__proto__": 1\n  }\n}\n');
+
+  mkdirSync(join(root, "office/.opencode"));
+  writeFileSync(join(root, "office/.opencode/opencode.json"), "{ not json");
+  await sync(entriesOf());
+  expect(existsSync(written())).toBe(false);
+});
+
 test("a key inside another package's key fails sync, naming both", async () => {
   const message = (await failureOf(definition.sync!({ office: office(), entries: entriesOf(worktrees, ["other", { key: "worktree", value: {} }]), settings: {}, machineData: machineData() } as unknown as SyncInputs<{}>)))?.message;
 

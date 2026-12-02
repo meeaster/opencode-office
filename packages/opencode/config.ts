@@ -52,6 +52,7 @@ export type LeftOut = { readonly entry: Entry<ConfigEntry>; readonly file: strin
  * Two entries where one key lies inside the other fail, naming both.
  */
 export const mergedConfig = Effect.fnUntraced(function* (dir: string, entries: readonly Entry<ConfigEntry>[]) {
+  if (entries.length === 0) return { text: undefined, leftOut: [] as LeftOut[] };
   const owners = yield* ownerDocuments(dir);
   const leftOut: LeftOut[] = [];
   const kept: Entry<ConfigEntry>[] = [];
@@ -73,13 +74,15 @@ export const mergedConfig = Effect.fnUntraced(function* (dir: string, entries: r
     }
   }
 
-  const document: Record<string, unknown> = {};
+  // Null prototypes, so a key such as toString or __proto__ is an ordinary JSON key.
+  const node = (): Record<string, unknown> => Object.create(null) as Record<string, unknown>;
+  const document = node();
 
   for (const { value } of kept) {
     const path = value.key.split(".");
     let at = document;
 
-    for (const part of path.slice(0, -1)) at = (at[part] ??= {}) as Record<string, unknown>;
+    for (const part of path.slice(0, -1)) at = (at[part] ??= node()) as Record<string, unknown>;
     at[path.at(-1)!] = value.value;
   }
 

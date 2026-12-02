@@ -219,7 +219,7 @@ export const planServer = Effect.fn("opencode.planServer")(function* (office: Of
     `cd ${shellQuote(office.dir)}`,
     `. ${shellQuote(env)}`,
     // Before the env commands, so the owner's own command for it wins.
-    ...(config === undefined ? [] : [`export OPENCODE_CONFIG_CONTENT="$(cat ${shellQuote(config)})"`]),
+    ...(config === undefined ? [] : [`OPENCODE_CONFIG_CONTENT="$(cat ${shellQuote(config)})"`, "export OPENCODE_CONFIG_CONTENT"]),
     ...(ghProgram === undefined ? [] : [`gh() { ${shellQuote(ghProgram)} "$@"; }`]),
     ...commands.map(([key, command]) => [
       `if OFFICE_COMMAND_OUTPUT=$( ( eval ${shellQuote(command)} ) 2>/dev/null ); then`,
