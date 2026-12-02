@@ -24,7 +24,7 @@ function office(settings: string) {
   return dir;
 }
 
-test("sync delivers the bundled plugin and the panel's built bundle without its sources, and applies the settings with their defaults; a duration that doesn't read, a cacheTTL within the 30s margin or the removed interval fails the package", async () => {
+test("sync delivers the bundled plugin and the panel's built bundle without its sources, and applies the settings with their defaults", async () => {
   const dir = office("      models:\n        claude-agent/opus: {}\n        amazon-bedrock/claude-sonnet: { window: 1h }\n");
 
   await run(sync(await readOffice(dir)));
@@ -35,18 +35,14 @@ test("sync delivers the bundled plugin and the panel's built bundle without its 
     window: "30m",
     models: { "claude-agent/opus": {}, "amazon-bedrock/claude-sonnet": { window: "1h" } },
   });
+});
 
-  const wrong = office("      window: 5 minutes\n");
-  const failure: unknown = await run(sync(await readOffice(wrong))).catch((error: unknown) => error);
+test.each([
+  ["a duration that doesn't read", "      window: 5 minutes\n", "packages.warming.settings.window: a positive duration such as 4m30s, 30m or 1h"],
+  ["a cacheTTL within the 30s margin", "      models:\n        claude-agent/opus: { cacheTTL: 30s }\n", "packages.warming.settings.models.claude-agent/opus.cacheTTL: a duration longer than 30s, such as 5m or 1h"],
+  ["the removed interval", "      interval: 4m30s\n", "packages.warming.settings.interval: the package declares no such setting"],
+])("%s fails the package", async (_case, settings, message) => {
+  const refused: unknown = await run(sync(await readOffice(office(settings)))).catch((error: unknown) => error);
 
-  expect(JSON.stringify(failure)).toContain("FAILED package warming: packages.warming.settings.window: a positive duration such as 4m30s, 30m or 1h");
-
-  for (const [settings, message] of [
-    ["      models:\n        claude-agent/opus: { cacheTTL: 30s }\n", "packages.warming.settings.models.claude-agent/opus.cacheTTL: a duration longer than 30s, such as 5m or 1h"],
-    ["      interval: 4m30s\n", "packages.warming.settings.interval: the package declares no such setting"],
-  ] as const) {
-    const refused: unknown = await run(sync(await readOffice(office(settings)))).catch((error: unknown) => error);
-
-    expect(JSON.stringify(refused)).toContain(message);
-  }
+  expect(JSON.stringify(refused)).toContain(`FAILED package warming: ${message}`);
 });
