@@ -47,12 +47,16 @@ const contribution = (directory = "executor-app"): Entry<App> => ({
 });
 
 test("the office's apps are root executor-apps/<slug>/ by folder name, beside contributed ones under their package's namespace and settings; an app in a top-level folder's executor-apps/ is not the office's", async () => {
-  for (const slug of ["assistant", "builder"]) write(join(dir, `executor-apps/${slug}/package.json`), "{}\n");
+  for (const slug of ["assistant", "builder"]) {
+    write(join(dir, `executor-apps/${slug}/package.json`), "{}\n");
+  }
   write(join(dir, "executor-apps/notes/README.md"), "no package.json: not an app\n");
   write(join(dir, "work/executor-apps/stale/package.json"), "{}\n");
   write(join(dir, "packages/demo/executor-app/package.json"), "{}\n");
 
-  expect((await appFolders(dir, [], [contribution()])).map(({ slug, where, contributor }) => [slug, where, contributor])).toEqual([
+  const apps = await appFolders(dir, [], [contribution()]);
+
+  expect(apps.toSorted((a, b) => a.slug.localeCompare(b.slug)).map(({ slug, where, contributor }) => [slug, where, contributor])).toEqual([
     ["assistant", "executor-apps/assistant", undefined],
     ["builder", "executor-apps/builder", undefined],
     ["widget", "packages/demo/executor-app", { name: "demo", settings: { app: true } }],

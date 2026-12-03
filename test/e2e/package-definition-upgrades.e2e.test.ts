@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, lstatSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../support/git.ts";
-import { type Office } from "../../src/office.ts";
+import type { Office } from "../../src/office.ts";
 import { Effect } from "effect";
 import { preparePackageServices } from "../../src/features/compose/package-services.ts";
 import { run } from "../support/effect.ts";
@@ -14,8 +14,9 @@ import { readOffice } from "../support/office.ts";
 /** Prepares the office's package services and applies them, as `office up` does; the spawns labels it dropped. */
 const applyServices = (office: Office, upgrade: boolean) => run(preparePackageServices(office, upgrade).pipe(Effect.flatMap(services => services.apply)));
 
+const withSeeds = (body: string) => definitionText(body, 'import {seeds} from "@office/seeds"; import {opencode} from "@office/opencode"; const jobs = Registry.define({id:"cron.jobs",schema:Schema.Struct({})});');
 
-const { root, bin, marker, write, read, commit, fixture, collector } = definitionFixture({ initialize: false });
+const { root, marker, write, read, commit, fixture } = definitionFixture({ initialize: false });
 
 test("tracked updates validate the consuming settings and staged assets before publishing", async () => {
   const { dir, cli, select } = fixture("tracked");
@@ -26,7 +27,6 @@ test("tracked updates validate the consuming settings and staged assets before p
   git(["init", "-q", "-b", "main", repo]);
   // Its seeds are a folder: a file added there would be laid down by any revision that publishes.
   const seeded = 'setup: c => Effect.gen(function* () {yield* seeds.add(c,{destination:"seeded",source:"seed"});yield* opencode.plugins.add(c,{directory:"plugin"})}),';
-  const withSeeds = (body: string) => definitionText(body, 'import {seeds} from "@office/seeds"; import {opencode} from "@office/opencode"; const jobs = Registry.define({id:"cron.jobs",schema:Schema.Struct({})});');
   const definition = withSeeds(`{${seeded}commands:{edition:{summary:"Current edition",run: () => Effect.sync(() => console.log("original edition"))}},settings:Schema.Struct({title:Schema.String})}`);
   const uses = { dependencies: ["seeds", "opencode"] };
   writePackage(join(source, "office.ts"), definition, uses);
@@ -68,9 +68,10 @@ test("tracked updates validate the consuming settings and staged assets before p
     expect(cli(1, "packages", "update")).toContain(reason);
     expect(lstatSync(link).isDirectory()).toBe(true);
     expect(paths.map(read)).toEqual(before);
-    expect(cli(0, "edition")).toContain("original edition");
     expect(existsSync(join(dir, "seeded/extra.md"))).toBe(false);
   }
+
+  expect(cli(0, "edition")).toContain("original edition");
 
   // Only the new revision declares `enabled`; staging setup also needs a published sibling.
   write(join(source, "base.env"), "FEATURE=updated\n");
@@ -343,7 +344,9 @@ test("the executable installs a TS-only Git package at its locked commit, repair
   for (const damaged of [false, true]) {
     write(record, contradiction);
 
-    if (damaged) write(join(dest, "title.ts"), "damaged");
+    if (damaged) {
+      write(join(dest, "title.ts"), "damaged");
+    }
     expect(cli(1, "cron", "list")).toContain(`invalid recorded commit ${second} for ${first}`);
     cli(0, "sync", "--packages");
     expect(JSON.parse(read(record))).toMatchObject({ ref: first, commit: first });

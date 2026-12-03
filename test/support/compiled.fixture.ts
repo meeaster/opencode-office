@@ -1,4 +1,4 @@
-import { constants, copyFileSync } from "node:fs";
+import { linkSync } from "node:fs";
 
 import { compile } from "../../src/build.ts";
 import { run } from "./effect.ts";
@@ -7,6 +7,10 @@ import { run } from "./effect.ts";
 export async function fixtureExecutable(output: string) {
   const compiled = process.env.OFFICE_TEST_DISTRIBUTION;
 
-  if (compiled !== undefined) copyFileSync(compiled, output, constants.COPYFILE_FICLONE);
-  else await run(compile(output));
+  if (compiled === undefined) {
+    await run(compile(output));
+  } else {
+    // Both paths are in the test runner's scratch filesystem; fixtures only execute this binary.
+    linkSync(compiled, output);
+  }
 }
