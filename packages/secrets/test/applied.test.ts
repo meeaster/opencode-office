@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { Effect, Fiber, Queue, Redacted, Stream } from "effect";
@@ -49,7 +49,9 @@ test("readSecret is locked, not missing, while the office's sops isn't applied, 
   expect(await read()).toEqual({ state: "locked", reason: "secrets/provided/design.enc.json isn't a SOPS JSON file" });
 });
 
-test("watchSecret follows the file from before secrets/ and secrets/provided/ exist, through its creation, a write in place, a replacement by rename and its removal", async () => {
+test("watchSecret follows the file from before secrets/ and secrets/provided/ exist, through its creation, a replacement by rename, a write in place and its removal", async () => {
+  const file = join(office.dir, "secrets/provided/design.enc.json");
+
   const events = await run(Effect.scoped(Effect.gen(function* () {
     const seen = yield* Queue.unbounded<void>();
     const fiber = yield* watchSecret(office.dir, "design").pipe(Stream.runForEach(() => Queue.offer(seen, undefined)), Effect.forkScoped({ startImmediately: true }));
@@ -67,22 +69,19 @@ test("watchSecret follows the file from before secrets/ and secrets/provided/ ex
     yield* Effect.promise(() => store("DOOP_AGENT_KEY", "dpk_one"));
     yield* next;
     count++;
+    // office secrets set replaces the file by rename.
     yield* Queue.clear(seen);
     yield* Effect.promise(() => store("DOOP_AGENT_KEY", "dpk_two"));
     yield* next;
     count++;
+    // sops set run by hand writes it in place. Bun's watch drops an event identical to the one just
+    // before it, so this write also keeps the removal's rename event apart from the store's.
     yield* Queue.clear(seen);
-    copyFileSync(join(office.dir, "secrets/provided/design.enc.json"), join(office.dir, "secrets/provided/design.enc.json.new"));
-    renameSync(join(office.dir, "secrets/provided/design.enc.json.new"), join(office.dir, "secrets/provided/design.enc.json"));
-    yield* next;
-    count++;
-    // Bun's watch drops a rename event identical to the one just before it, so a write comes between.
-    yield* Queue.clear(seen);
-    yield* Effect.promise(() => store("DOOP_AGENT_KEY", "dpk_three"));
+    writeFileSync(file, readFileSync(file));
     yield* next;
     count++;
     yield* Queue.clear(seen);
-    rmSync(join(office.dir, "secrets/provided/design.enc.json"));
+    rmSync(file);
     yield* next;
     count++;
     yield* Fiber.interrupt(fiber);
@@ -90,7 +89,7 @@ test("watchSecret follows the file from before secrets/ and secrets/provided/ ex
     return count;
   })));
 
-  expect(events).toBe(6);
+  expect(events).toBe(5);
 });
 
 test("watchSecret waits in secrets/ for secrets/provided/ when only the first exists", async () => {

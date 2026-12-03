@@ -108,6 +108,24 @@ export const atomicWrite = Effect.fn("secrets.atomicWrite")(function* (path: str
   );
 }, Effect.catchTag("PlatformError", error => Effect.fail(new PackageError({ message: error.message }))));
 
+/**
+ * Runs `sops` with `args` on a copy of the SOPS file `path` and, when it succeeds, puts the copy in
+ * its place by rename, so a reader watching `path` never sees it half-written, as `sops set` and
+ * `unset` leave it while they rewrite it in place. The copy ends in the file's own name, so SOPS
+ * reads the same format. Whether SOPS succeeded; on failure `path` is left as it was.
+ */
+const sopsOnCopy = Effect.fnUntraced(function* (sops: string, path: string, args: (copy: string) => readonly string[], options: { cwd: string; input?: Redacted.Redacted<string>; env: Record<string, string> }) {
+  const fs = yield* FileSystem.FileSystem;
+  const copy = join(dirname(path), `.${randomBytes(8).toString("hex")}.${basename(path)}`);
+
+  return yield* fs.copyFile(path, copy).pipe(
+    Effect.andThen(runTool(sops, args(copy), options)),
+    Effect.flatMap(result => result.status === 0 ? Effect.as(fs.rename(copy, path), true) : Effect.succeed(false)),
+    Effect.ensuring(fs.remove(copy, { force: true }).pipe(Effect.ignore)),
+    Effect.catchTag("PlatformError", error => Effect.fail(new PackageError({ message: error.message }))),
+  );
+});
+
 /** Whether `path` exists, as existsSync answers: an error reading it reads as no. */
 export const exists = (path: string) => Effect.gen(function* () {
   return yield* (yield* FileSystem.FileSystem).exists(path);
@@ -202,9 +220,9 @@ export const storedNames = Effect.fn("secrets.storedNames")(function* (dir: stri
 });
 
 /**
- * Stores `value` as `name` in the office-relative SOPS `file`: `sops set`, which leaves the other
- * values' ciphertext as it was, or, with no file yet, a new one encrypted to the recipients
- * `.sops.yaml`'s creation rule names. The value reaches SOPS only on its standard input.
+ * Stores `value` as `name` in the office-relative SOPS `file`: `sops set` on a copy that replaces it
+ * by rename, which leaves the other values' ciphertext as it was, or, with no file yet, a new one
+ * encrypted to the recipients `.sops.yaml`'s creation rule names. The value reaches SOPS only on its standard input.
  */
 export const storeValue = Effect.fn("secrets.storeValue")(function* (dir: string, file: string, name: string, value: Redacted.Redacted<string>, tools: Tools) {
   const path = yield* source(dir, file);
@@ -217,9 +235,9 @@ export const storeValue = Effect.fn("secrets.storeValue")(function* (dir: string
     return yield* atomicWrite(path, encrypted);
   }
 
-  const stored = yield* runTool(tools.sops, ["set", "--value-stdin", path, index(name)], { cwd: dir, input: Redacted.make(JSON.stringify(Redacted.value(value))), env: { SOPS_AGE_KEY_FILE: tools.identity } });
+  const stored = yield* sopsOnCopy(tools.sops, path, copy => ["set", "--value-stdin", copy, index(name)], { cwd: dir, input: Redacted.make(JSON.stringify(Redacted.value(value))), env: { SOPS_AGE_KEY_FILE: tools.identity } });
 
-  if (stored.status !== 0) return yield* new PackageError({ message: `cannot store ${name} in ${file}: this machine's age identity can't decrypt it; it was left as it was` });
+  if (!stored) return yield* new PackageError({ message: `cannot store ${name} in ${file}: this machine's age identity can't decrypt it; it was left as it was` });
 });
 
 /**
@@ -231,9 +249,9 @@ export const removeValue = Effect.fn("secrets.removeValue")(function* (dir: stri
   const names = yield* storedNames(dir, file);
 
   if (Option.isNone(names) || !names.value.includes(name)) return yield* new PackageError({ message: `${name} isn't stored in ${file}` });
-  const removed = yield* runTool(tools.sops, ["unset", yield* source(dir, file), index(name)], { cwd: dir, env: { SOPS_AGE_KEY_FILE: tools.identity } });
+  const removed = yield* sopsOnCopy(tools.sops, yield* source(dir, file), copy => ["unset", copy, index(name)], { cwd: dir, env: { SOPS_AGE_KEY_FILE: tools.identity } });
 
-  if (removed.status !== 0) return yield* new PackageError({ message: `cannot remove ${name} from ${file}: this machine's age identity can't decrypt it; it was left as it was` });
+  if (!removed) return yield* new PackageError({ message: `cannot remove ${name} from ${file}: this machine's age identity can't decrypt it; it was left as it was` });
   const left = yield* storedNames(dir, file);
   const empty = Option.isSome(left) && left.value.length === 0;
 

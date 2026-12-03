@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { Effect, Redacted } from "effect";
@@ -65,17 +65,27 @@ test("get writes a declared, generated value exactly, without a newline, and nev
   expect((await failureOf(command("get", ["notes"]))).message).toBe("usage: office secrets get <package> <key>");
 });
 
-test("a provided value goes into its owner's flat SOPS file, and setting or removing one leaves the others' ciphertext as it was", async () => {
+test("a provided value goes into its owner's flat SOPS file, and setting or removing one leaves the others' ciphertext as it was and replaces the file whole", async () => {
   await store("notes", "NOTES_TOKEN", sentinel);
   expect(sopsDecrypt(office.dir, "secrets/provided/notes.enc.json")).toEqual({ NOTES_TOKEN: sentinel });
 
   await store("notes", "NOTES_SPARE", other);
   const kept = ciphertext("secrets/provided/notes.enc.json", "NOTES_TOKEN");
 
+  // A plugin watching the file reads it on every change, so it must never see it half-written: each change is a new file renamed into place.
+  const file = join(office.dir, "secrets/provided/notes.enc.json");
+  const before = statSync(file).ino;
+
   await store("notes", "NOTES_SPARE", "nt_replaced");
   expect(ciphertext("secrets/provided/notes.enc.json", "NOTES_TOKEN")).toBe(kept);
+  const replaced = statSync(file).ino;
+
+  expect(replaced).not.toBe(before);
   expect(await run(command("remove", ["notes", "NOTES_SPARE"]))).toBe("removed notes NOTES_SPARE from secrets/provided/notes.enc.json");
   expect(ciphertext("secrets/provided/notes.enc.json", "NOTES_TOKEN")).toBe(kept);
+  expect(statSync(file).ino).not.toBe(replaced);
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+  expect(readdirSync(join(office.dir, "secrets/provided"))).toEqual(["notes.enc.json"]);
   expect(sopsDecrypt(office.dir, "secrets/provided/notes.enc.json")).toEqual({ NOTES_TOKEN: sentinel });
   expect(readFileSync(join(office.dir, "secrets/provided/notes.enc.json"), "utf8")).not.toContain(sentinel);
 
