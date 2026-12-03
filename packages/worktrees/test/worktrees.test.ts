@@ -6,10 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Effect } from "effect";
+import { ChildProcessSpawner } from "effect/process";
 import { sync } from "../../../src/commands/sync.ts";
 import { run } from "../../../test/support/effect.ts";
 import { readOffice } from "../../../test/support/office.ts";
 import { recordSharedTools } from "../../../test/support/sync.fixture.ts";
+import { leftovers } from "../leftovers.ts";
 import definition from "../office.ts";
 
 const scratch: string[] = [];
@@ -94,4 +96,44 @@ test("check names a clean, unlocked worktree whose branch is merged, one whose f
   ]);
   expect(existsSync(at("app-merged"))).toBe(true);
   expect(git(checkout, "worktree", "list")).toContain("app-gone");
+});
+
+test("check asks a repository for its default branch only when a worktree could be merged, at most once, and still reports gone folders without one", async () => {
+  const dir = temporary();
+  const repo = (name: string) => {
+    const checkout = join(dir, "repos", name);
+
+    mkdirSync(checkout, { recursive: true });
+    git(checkout, "init", "--quiet");
+    git(checkout, "commit", "--quiet", "--allow-empty", "-m", "first");
+
+    return checkout;
+  };
+
+  repo("alone");
+  const gone = repo("gone");
+
+  git(gone, "worktree", "add", "--quiet", "-b", "gone", join(dir, "worktrees/gone-gone"));
+  rmSync(join(dir, "worktrees/gone-gone"), { recursive: true });
+  const many = repo("many");
+
+  git(many, "worktree", "add", "--quiet", "-b", "one", join(dir, "worktrees/many-one"));
+  git(many, "worktree", "add", "--quiet", "-b", "two", join(dir, "worktrees/many-two"));
+
+  const lookups: string[] = [];
+  const warnings = await run(Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
+    return yield* leftovers(dir).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, {
+      ...spawner,
+      spawn: command => {
+        if (command._tag === "StandardCommand" && command.args.includes("refs/remotes/origin/HEAD")) lookups.push(String(command.options.cwd));
+
+        return spawner.spawn(command);
+      },
+    }));
+  }));
+
+  expect(warnings).toEqual(["repos/gone lists a worktree at worktrees/gone-gone whose folder is gone; run git -C repos/gone worktree prune"]);
+  expect(lookups).toEqual([join(dir, "repos/many")]);
 });

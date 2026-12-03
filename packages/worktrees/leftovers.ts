@@ -87,8 +87,10 @@ export const leftovers = Effect.fn("worktrees.leftovers")(function* (office: str
     const list = yield* git(checkout, ["worktree", "list", "--porcelain"]);
 
     if (list.status !== 0) continue;
-    const head = yield* git(checkout, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
-    const base = head.status === 0 ? head.stdout.trim() : undefined;
+    // Looked up once, and only when a worktree's branch could be merged into it.
+    const defaultBranch = yield* Effect.cached(git(checkout, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).pipe(
+      Effect.map(head => head.status === 0 ? head.stdout.trim() : undefined),
+    ));
     const command = `git -C ${quoted(`repos/${name}`)}`;
 
     for (const worktree of linked(list.stdout)) {
@@ -104,7 +106,10 @@ export const leftovers = Effect.fn("worktrees.leftovers")(function* (office: str
         continue;
       }
 
-      if (base === undefined || worktree.branch === undefined || worktree.locked) continue;
+      if (worktree.branch === undefined || worktree.locked) continue;
+      const base = yield* defaultBranch;
+
+      if (base === undefined) continue;
       const merged = yield* git(checkout, ["merge-base", "--is-ancestor", `refs/heads/${worktree.branch}`, base]);
 
       if (merged.status !== 0) continue;
