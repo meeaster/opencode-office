@@ -287,9 +287,8 @@ function shadowedSettings(manifest: { namespace: string; settings: DeclaredSetti
   return Object.keys(settingProperties(manifest.settings)).filter((setting) => manifest.secrets[settingVariable(manifest.namespace, setting)] !== undefined);
 }
 
-function isDeclaredSettings(value: unknown): value is DeclaredSettings {
-  return Predicate.isTagged(value, "EffectSettings") || Predicate.isTagged(value, "MalformedSettings");
-}
+// The classes themselves, not their tags: a package's look-alike object is malformed settings.
+const isDeclaredSettings = Schema.is(Schema.Union([Schema.instanceOf(EffectSettings), Schema.instanceOf(MalformedSettings)]));
 
 // Settings that aren't a struct are a settings problem, reported when the settings are read
 // (loader/definitions/settings.ts), so the rest of the definition, its commands included, still

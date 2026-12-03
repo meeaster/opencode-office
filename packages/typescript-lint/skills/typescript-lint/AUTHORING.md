@@ -17,7 +17,7 @@ Success: after an ordinary JS/TS change the agent runs the checkpoint once on th
 - **Explicit "lint this folder"**: the whole preset, findings reported, target unchanged.
 - **A file outside any project** (no `tsconfig.json` or no `node_modules` above it): checked without type information, with one line saying so.
 - **Files from two repositories in one call**: one type-aware run; tsrs finds each file's own project.
-- **Effect codebase**: `--effect` turns on the Effect rules for the whole call, and turns React's `rules-of-hooks` off in non-JSX files; without it the Effect rules stay off whatever the target depends on.
+- **Effect codebase**: `--effect` turns on the Effect rules for the whole call, and turns React's `rules-of-hooks` off in `.ts`, `.mts`, `.cts`, `.js`, `.mjs` and `.cjs` files; without it the Effect rules stay off whatever the target depends on.
 - **A changed file carries a disable directive**: a successful exit isn't a clean checkpoint; removes the directive and fixes the cause when authorized, otherwise reports the checkpoint as blocked.
 - **Target has its own oxlint config** that turns rules off or on: neither applies.
 - **A folder git ignores**: the run fails, naming it, instead of passing with nothing checked.

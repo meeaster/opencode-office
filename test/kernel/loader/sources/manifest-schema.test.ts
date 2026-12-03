@@ -22,9 +22,10 @@ test("a secret can't share a variable with a setting the schema declares, set in
   expect(read).toEqual(Result.fail(["secrets: DEMO_KEY is also the variable of the setting key"]));
 });
 
-test("malformed settings leave commands readable and are rejected when validating settings", () => {
+// A copy of declared settings that lost its class is a look-alike, not declared settings.
+test.each([null, { ...new EffectSettings(Schema.Struct({})) }])("malformed settings (%p) leave commands readable and are rejected when validating settings", (settings) => {
   const read = parseManifest("demo", {
-    settings: null,
+    settings,
     commands: { hello: { summary: "Say hello", result: () => "hello" } },
   });
 

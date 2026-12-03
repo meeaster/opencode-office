@@ -231,7 +231,7 @@ test("--effect turns on the four Effect rules", () => {
 
 test("--effect leaves Effect's Service.use out of React's rules-of-hooks in non-JSX files, and JSX files keep it", () => {
   expect(lint(["effect/service.ts"]).output).toContain("rules-of-hooks");
-  expect(lint(["effect/service.ts", "--effect"]).output).not.toContain("rules-of-hooks");
+  expect(lint(["effect/service.ts", "--effect"])).toEqual({ status: 0, output: expect.not.stringContaining("rules-of-hooks") });
   expect(lint(["effect/view.tsx", "--effect"]).output).toContain("rules-of-hooks");
 });
 
