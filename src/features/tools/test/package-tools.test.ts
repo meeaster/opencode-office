@@ -72,6 +72,10 @@ test("versions order SemVer-like, and office doesn't guess one it can't read", (
   expect(compareToolVersions("7.1.0-beta.tsrs9", "7.1.0-beta.tsrs6")).toBe(1);
   expect(compareToolVersions("7.1.0-beta.tsrs6", "7.1.0-beta")).toBe(1);
   expect(compareToolVersions("1.0.0-beta2", "1.0.0-alpha10")).toBe(1);
+  // A total order: a suffix after the number orders after the number alone.
+  expect(compareToolVersions("1.0.0-tsrs10-hotfix", "1.0.0-tsrs10")).toBe(1);
+  expect(compareToolVersions("1.0.0-tsrs10-hotfix", "1.0.0-tsrs9")).toBe(1);
+  expect(compareToolVersions("1.0.0-1", "1.0.0-a")).toBe(-1);
   expect(compareToolVersions("latest", "1.0.0")).toBeUndefined();
   expect(compareToolVersions("1.0.0", "lts")).toBeUndefined();
 });

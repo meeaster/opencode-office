@@ -78,15 +78,16 @@ if (targets.length === 0) {
   process.exit(0);
 }
 
-// The tools come from PATH, where an office puts the copies it pins first. The npm shims run `node`
-// from PATH, and the preset needs a Node that loads its config, so this script's own Node goes first.
+// The tools come from the caller's PATH, where an office puts the copies it pins first. The npm
+// shims run `node` from PATH, and the preset needs a Node that loads its config, so this script's
+// own Node goes first on the tools' PATH only.
 const path = [dirname(process.execPath), process.env.PATH ?? ""].join(delimiter);
 
 function onPath(name) {
-  for (const folder of path.split(delimiter)) {
+  for (const folder of (process.env.PATH ?? "").split(delimiter)) {
     if (folder === "") continue;
 
-    const candidate = join(folder, name);
+    const candidate = resolve(folder, name);
 
     try {
       accessSync(candidate, constants.X_OK);

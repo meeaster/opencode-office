@@ -7,18 +7,29 @@
 // Not effect's SemVer: it orders strict versions as this does, but refuses `v1.4.4`, `1.4` and `1.2.3.4`.
 const orderable = /^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 
-// An identifier of letters then digits, such as tsrs's daily `tsrs10`: by its letters, then its number.
-const numbered = /^([A-Za-z]+)(\d+)$/;
+/** An identifier's parts: its leading letters, the number after them (-1 when none) and the rest. */
+function identifierParts(identifier: string): [string, number, string] {
+  const [, letters = "", digits = "", rest = ""] = /^([A-Za-z]*)(\d*)(.*)$/s.exec(identifier) ?? [];
 
-/** Orders two identifiers: numerically when both are numbers, by letters then number when both are numbered, else as text. */
+  return [letters, digits === "" ? -1 : Number(digits), rest];
+}
+
+/**
+ * Orders two identifiers: numerically when both are numbers, a number before any other; otherwise
+ * by leading letters as text, then the number after them, then the rest as text, so tsrs's daily
+ * `tsrs10` comes after `tsrs9` and the order stays total.
+ */
 function compareIdentifiers(a: string, b: string): number {
-  if (/^\d+$/.test(a) && /^\d+$/.test(b)) return Number(a) - Number(b);
+  const [aNumeric, bNumeric] = [/^\d+$/.test(a), /^\d+$/.test(b)];
 
-  const [left, right] = [numbered.exec(a), numbered.exec(b)];
+  if (aNumeric && bNumeric) return Number(a) - Number(b);
 
-  if (left !== null && right !== null && left[1] === right[1]) return Number(left[2]) - Number(right[2]);
+  if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
 
-  return a < b ? -1 : a > b ? 1 : 0;
+  const [left, right] = [identifierParts(a), identifierParts(b)];
+  const text = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+
+  return text(left[0], right[0]) || left[1] - right[1] || text(left[2], right[2]);
 }
 
 /** Compares dotted identifiers part by part, a missing one first. */

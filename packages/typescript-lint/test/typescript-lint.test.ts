@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 
@@ -14,6 +14,8 @@ const scratch = mkdtempSync(join(tmpdir(), "typescript-lint-"));
 const fixtures = join(scratch, "fixtures");
 // The launcher's TMPDIR, which must be empty after every run.
 const temp = join(scratch, "temp");
+// oxlint and tsrs-lint each take every core by default, which starves the suite's parallel files.
+const quiet = { RAYON_NUM_THREADS: "1", GOMAXPROCS: "1" };
 
 function write(path: string, text: string) {
   mkdirSync(dirname(path), { recursive: true });
@@ -96,7 +98,7 @@ beforeAll(() => {
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 function lint(args: string[], path = [tools, process.env.PATH].join(delimiter)) {
-  const result = spawnSync("node", [launcher, ...args], { cwd: fixtures, encoding: "utf8", env: { ...process.env, PATH: path, TMPDIR: temp } });
+  const result = spawnSync("node", [launcher, ...args], { cwd: fixtures, encoding: "utf8", env: { ...process.env, ...quiet, PATH: path, TMPDIR: temp } });
 
   expect(readdirSync(temp)).toEqual([]);
 
@@ -155,6 +157,18 @@ test("--effect turns on the four Effect rules", () => {
   }
 
   expect(lint(["effect/tagged.ts"]).output).not.toContain("effect(");
+});
+
+test("the Effect rules load as modules inside an office whose package.json says commonjs", () => {
+  const copy = join(scratch, "commonjs/office/skill");
+
+  write(join(scratch, "commonjs/package.json"), JSON.stringify({ type: "commonjs" }));
+  cpSync(resolve(launcher, "../.."), copy, { recursive: true });
+
+  const result = spawnSync("node", [join(copy, "scripts/typescript-lint.mjs"), "effect/tagged.ts", "--effect"], { cwd: fixtures, encoding: "utf8", env: { ...process.env, ...quiet, PATH: [tools, process.env.PATH].join(delimiter), TMPDIR: temp } });
+
+  expect(result.status).toBe(1);
+  expect(`${result.stdout}${result.stderr}`).toContain("effect(no-manual-tag-comparison)");
 });
 
 test("the target's own oxlint configuration is ignored", () => {
