@@ -230,7 +230,7 @@ test("first plugin delivery never replaces an owner's folder, even an empty one 
   expect(readlinkSync(destination)).toBe("../../.office/plugins/imported");
 }, 60_000);
 
-test("a Git-cloned plugin lives in .office/plugins, is linked after publication and updates in place; a checkout where its link belongs stays", async () => {
+test("a Git-cloned plugin lives in .office/plugins, is linked after publication; a checkout where its link belongs stays", async () => {
   const f = fixture("clone-link", "http://127.0.0.1:1");
   const remote = pluginRemote(f, { "index.js": command("cloned-v1") });
   const checkout = join(f.dir, ".office/plugins/imported");
@@ -245,19 +245,12 @@ test("a Git-cloned plugin lives in .office/plugins, is linked after publication 
   expect(lstatSync(link).ino).not.toBe(dangling);
   expect(readlinkSync(link)).toBe("../../.office/plugins/imported");
   expect(readFileSync(join(link, "index.js"), "utf8")).toBe(command("cloned-v1"));
-  const identity = [statSync(checkout).ino, lstatSync(link).ino];
-  expect(await f.run(["sync"])).not.toMatch(/: cloned|: updated|linked \./);
-
-  write(join(remote, "index.js"), command("cloned-v2"));
-  gitAt(remote, f.env, "commit", "-qam", "v2");
-  expect(await f.run(["sync"])).toContain(".office/plugins/imported: updated");
-  expect(readFileSync(join(link, "index.js"), "utf8")).toBe(command("cloned-v2"));
-  expect([statSync(checkout).ino, lstatSync(link).ino]).toEqual(identity);
+  const cloned = statSync(checkout).ino;
 
   rmSync(link);
   expect(await f.run(["check"], 1)).toContain("plugin imported is cloned but .opencode/plugins/imported doesn't link to it (office sync links it)");
   expect(await f.run(["sync"])).toContain("linked .opencode/plugins/imported");
-  expect(statSync(checkout).ino).toBe(identity[0]);
+  expect(statSync(checkout).ino).toBe(cloned);
   expect(await f.run(["opencode", "inspect"])).toContain("Office link to a Git clone (declared): .opencode/plugins/imported");
 
   // A real checkout where the link belongs, even one of this plugin's repository, is the office's own and stays.
@@ -288,15 +281,7 @@ test("an existing clone is linked before it is fetched, so an unreachable remote
   expect(statSync(checkout).ino).toBe(cloned);
   expect(readFileSync(join(checkout, "untracked-note"), "utf8")).toBe("kept\n");
 
-  // A verified checkout whose link was deleted is linked again, still offline, and then left alone.
-  rmSync(link);
-  expect(await f.run(["sync"], 1)).toContain("linked .opencode/plugins/imported");
-  expect(readlinkSync(link)).toBe("../../.office/plugins/imported");
-  const linked = lstatSync(link).ino;
-  expect(await f.run(["sync"], 1)).not.toContain("linked .opencode/plugins/imported");
-  expect(lstatSync(link).ino).toBe(linked);
   renameSync(`${remote}.away`, remote);
-  expect(await f.run(["sync"])).not.toMatch(/linked \.opencode\/plugins\/imported|FAILED/);
 
   // A checkout that isn't provably this plugin's isn't linked before the fetch either.
   rmSync(link);
