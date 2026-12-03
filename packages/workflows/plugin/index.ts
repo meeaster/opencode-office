@@ -15,10 +15,11 @@ import { afterTheRun, type Approval, folder, parseWorkflow } from "../workflow.t
 export const text = [
   "# Workflows",
   "This office keeps repeatable procedures (deploys, releases, maintenance) as workflows in",
-  "`workflows/<id>/`. They are skills left out of your skill list. When the user asks to run",
-  "or change one, find it with `workflow_search`, then load it with the `skill` tool. To create",
-  "one, use the `write-workflow` skill. Loading a workflow may ask the user first; reading its",
-  "files is not a way around that.",
+  "`workflows/<id>/`. They are skills left out of your skill list. Use one only when the user",
+  "asks for a workflow by that word (\"run the deploy workflow\"): then find it with",
+  "`workflow_search` and load it with the `skill` tool. Otherwise don't look for workflows,",
+  "even when a request resembles one. To create or change one, use the `write-workflow` skill.",
+  "Loading a workflow may ask the user first; reading its files is not a way around that.",
 ].join("\n");
 
 class WorkflowsError extends Schema.TaggedError<WorkflowsError>()("WorkflowsError", { message: Schema.String }) {}
@@ -176,7 +177,7 @@ export default Plugin.define({
 
     yield* ctx.tool.transform(editor => editor.add({
       name: "workflow_search",
-      description: "Find the office's workflows: repeatable procedures such as deploys, releases and maintenance, kept in workflows/ and left out of the skill list. Returns each match's id, name and description; load one with the skill tool by its id. Without a query, lists them all.",
+      description: "Find the office's workflows: repeatable procedures such as deploys, releases and maintenance, kept in workflows/ and left out of the skill list. Use only when the user asks for a workflow by that word. Returns each match's id, name and description; load one with the skill tool by its id. Without a query, lists them all.",
       input: SearchInput,
       output: SearchOutput,
       options: { codemode: false },
