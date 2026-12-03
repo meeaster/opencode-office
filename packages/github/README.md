@@ -1,6 +1,6 @@
 # github
 
-An `office` package: sessions reach GitHub through GitHub's own [remote MCP server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md) as the `github` MCP server, with a token the owner stores encrypted in the office, through the `github` Executor app, or both. It also installs the tools agents check GitHub Actions workflows with, and optionally act, to run them locally.
+An `office` package: sessions reach GitHub through GitHub's own [remote MCP server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md) as the `github` MCP server, with a token the owner stores encrypted in the office, through the `github` Executor app, or both. It also installs the tools agents check GitHub Actions workflows with, and act, to run them locally, unless `act: false` turns it off.
 
 ## Install
 
@@ -18,7 +18,7 @@ Then run `office sync` and commit what it wrote: the package in `.office/package
 | `opencode_mcp` | Whether OpenCode registers the `github` MCP server, with the token; `true` by default. See "Connecting sessions directly" |
 | `executor_app` | Whether sessions reach GitHub through the `github` Executor app; `false` by default. `true` needs the `executor` package, and `office sync` stops naming it when `office.yaml` doesn't select it. See "Connecting through Executor" |
 | `readonly` | Whether the `github` MCP server offers only GitHub's read tools; `false` by default. The plugin sends GitHub's `X-MCP-Readonly: true` header. Only read with `opencode_mcp` |
-| `act` | Whether the office installs [act](https://github.com/nektos/act), to run workflows locally in Docker; `false` by default. See "Workflow tools" |
+| `act` | Whether the office installs [act](https://github.com/nektos/act), to run workflows locally in Docker; `true` by default. Set `false` in an office without Docker. See "Workflow tools" |
 
 So an office has the `github` MCP server alone (the default), both (`executor_app: true`), the Executor app alone (`executor_app: true` and `opencode_mcp: false`), or neither. The `github` skill every session gets says which this office has, keeps only the sections for the routes that are on, and, for the server, whether the token is missing or can't be decrypted on this machine. With both, it tells sessions to prefer the server's tools, which are called directly, and use the app for what they don't cover or when the user asks.
 
@@ -65,13 +65,20 @@ Every office that selects the package gets these on its sessions' PATH, through 
 | [actionlint](https://github.com/rhysd/actionlint) | 1.7.12 | Checks workflows: syntax, expressions, action inputs, and the shell in `run:` scripts through shellcheck |
 | [shellcheck](https://github.com/koalaman/shellcheck) | 0.11.0 | Installed for actionlint |
 | [zizmor](https://github.com/zizmorcore/zizmor) | 1.33.1 | Audits workflows for security problems: template injection, unpinned actions, excessive permissions, credential leaks |
-| [act](https://github.com/nektos/act) | 0.2.99 | Only with `act: true`. Runs workflows locally in Docker |
+| [act](https://github.com/nektos/act) | 0.2.99 | Unless `act: false`. Runs workflows locally in Docker |
 
 The package leaves each tool's own configuration in charge: a repository's `.github/actionlint.yaml`, `.github/zizmor.yml` and `.actrc`, where act's runner image is chosen. Nothing runs them automatically; the `github` skill tells agents to run `actionlint` and `zizmor --offline .` after editing anything under `.github/`, and, with `act` on, which act commands they may run on their own and that a real run needs the user's say-so.
 
 zizmor runs offline: `GITHUB_TOKEN` stays with the `github` MCP server, and the skill has agents pass `--offline`, so zizmor skips its online audits even when a session's environment has a `GH_TOKEN` or `GITHUB_TOKEN` of its own.
 
-act needs a Docker daemon, which the office doesn't manage. With `act` on, `office check` warns when `docker info` fails.
+act needs a Docker daemon, which the office doesn't manage. With `act` on, the default, `office check` warns when `docker info` fails; an office without Docker sets `act: false`:
+
+```yaml
+packages:
+  - name: github
+    settings:
+      act: false
+```
 
 ## What it holds
 

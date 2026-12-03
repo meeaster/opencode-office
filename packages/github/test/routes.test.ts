@@ -27,8 +27,8 @@ const tokenPattern = "^(github_pat_|ghp_|gho_|ghu_|ghs_)|^[a-f0-9]{40}$";
 
 const applied = (routes: Routes) => Schema.decodeUnknownSync(declared)(routes);
 
-test("the direct route is on by default; the Executor app, read-only mode and act are off", () => {
-  expect(applied({})).toEqual({ opencode_mcp: true, executor_app: false, readonly: false, act: false });
+test("the direct route and act are on by default; the Executor app and read-only mode are off", () => {
+  expect(applied({})).toEqual({ opencode_mcp: true, executor_app: false, readonly: false, act: true });
 });
 
 const registered = { dispose: Effect.void };
@@ -94,7 +94,7 @@ test("by default the github server connects to GitHub's remote MCP server with t
 
   expect([...servers.keys()]).toEqual(["github"]);
   expect(servers.get("github")).toEqual({ type: "remote", url: "https://api.githubcopilot.com/mcp/", oauth: false, headers: { Authorization: "Bearer github_pat_SENTINEL" } });
-  expect(sections).toEqual(["With the token", "Workflows", "This office's GitHub"]);
+  expect(sections).toEqual(["With the token", "Workflows", "Running workflows locally (act)", "This office's GitHub"]);
   expect(skill).not.toContain("SENTINEL");
 });
 
@@ -139,12 +139,12 @@ test("opencode_mcp off: no server even with a stored token; the skill drops the 
   const off = await plugin({ opencode_mcp: false, executor_app: true }, "executor-only");
 
   expect(off.servers.size).toBe(0);
-  expect(off.sections).toEqual(["Through Executor", "Workflows", "This office's GitHub"]);
+  expect(off.sections).toEqual(["Through Executor", "Workflows", "Running workflows locally (act)", "This office's GitHub"]);
   expect(off.connection).toContain("There is no `github` MCP server.");
 
   const neither = await plugin({ opencode_mcp: false }, "neither");
 
-  expect(neither.sections).toEqual(["Workflows", "This office's GitHub"]);
+  expect(neither.sections).toEqual(["Workflows", "Running workflows locally (act)", "This office's GitHub"]);
   expect(neither.connection).toContain("this session has no tools for GitHub's API");
 });
 
@@ -152,14 +152,14 @@ test("with the Executor app as well, both are registered and described, and the 
   const { servers, sections, connection } = await plugin({ executor_app: true }, "both");
 
   expect([...servers.keys()]).toEqual(["github"]);
-  expect(sections).toEqual(["With the token", "Through Executor", "Workflows", "This office's GitHub"]);
+  expect(sections).toEqual(["With the token", "Through Executor", "Workflows", "Running workflows locally (act)", "This office's GitHub"]);
   expect(connection).toContain("Use the `github` MCP server's tools when this session has them");
 });
 
-test("with act on, the skill keeps its act section", async () => {
-  const { sections } = await plugin({ act: true }, "act");
+test("with act off, the skill drops its act section", async () => {
+  const { sections } = await plugin({ act: false }, "act-off");
 
-  expect(sections).toEqual(["With the token", "Workflows", "Running workflows locally (act)", "This office's GitHub"]);
+  expect(sections).toEqual(["With the token", "Workflows", "This office's GitHub"]);
 });
 
 /** The providers setup requires with `given`, as office.yaml gives them, and what it and the executor adapter add to each registry. */
@@ -203,10 +203,10 @@ test("GITHUB_TOKEN is declared only while the direct route is on, and only execu
 
 const linters = ["actionlint@1.7.12", "shellcheck@0.11.0", "zizmor@1.33.1"];
 
-test("the workflow linters are always required, and act only with act on", async () => {
-  expect((await setUp({})).tools).toEqual(linters);
-  expect((await setUp({ opencode_mcp: false })).tools).toEqual(linters);
-  expect((await setUp({ act: true })).tools).toEqual([...linters, "act@0.2.99"]);
+test("the workflow linters are always required, and act unless act is off", async () => {
+  expect((await setUp({})).tools).toEqual([...linters, "act@0.2.99"]);
+  expect((await setUp({ opencode_mcp: false })).tools).toEqual([...linters, "act@0.2.99"]);
+  expect((await setUp({ act: false })).tools).toEqual(linters);
 });
 
 test("with act on, office check runs docker info and warns naming Docker only when it fails; with act off it runs nothing", async () => {
