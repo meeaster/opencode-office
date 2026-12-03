@@ -309,6 +309,56 @@ test("a function that returns something other than an Effect fails naming that, 
   expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers } })))).toEqual({ ok: false, problem: "package notes: its up failed: Service not found: effect/Terminal" });
 });
 
+test("each function, a command's handler and a full-sync item's run are read once and called with their own object as this, however often a getter would answer anew", async () => {
+  pkg("notes", definitionText(`(() => {
+    const reads = { sync: 0, result: 0, item: 0 };
+    const self = {
+      get sync() {
+        const n = ++reads.sync;
+
+        return function () { return Effect.succeed([\`sync \${n} of \${reads.sync}\`, \`this \${this === self}\`]); };
+      },
+      commands: {
+        "notes go": {
+          summary: "Go",
+          get result() {
+            const n = ++reads.result;
+            const command = this;
+
+            return function () { return Effect.succeed(\`result \${n} of \${reads.result}, this \${this === command}\`); };
+          },
+        },
+      },
+      fullSync() {
+        const item = {
+          item: "notes/one",
+          get run() {
+            const n = ++reads.item;
+
+            return function () { return Effect.succeed({ ok: true, summary: \`item \${n} of \${reads.item}, this \${this === item}\` }); };
+          },
+        };
+
+        return Effect.succeed([item]);
+      },
+    };
+
+    return self;
+  })()`));
+  select({ notes: undefined });
+  const { manifest: definition } = await manifest();
+  const inputs = { office: { ...office, dir }, machineData, entries, settings: {}, updateExcluded: () => Effect.succeed([]) };
+  const sync = () => run(definition.sync?.({ ...inputs, exclude: () => Effect.void }) ?? Effect.void);
+  const result = () => run(definition.commands["notes go"].result?.({ ...inputs, args: [], replaceSetting: () => Effect.succeed({}) }) ?? Effect.void);
+
+  expect([await sync(), await sync()]).toEqual([["sync 1 of 1", "this true"], ["sync 1 of 1", "this true"]]);
+  expect([await result(), await result()]).toEqual(["result 1 of 1, this true", "result 1 of 1, this true"]);
+
+  const [item] = Schema.decodeUnknownSync(Items)(await run(definition.fullSync?.({ office: inputs.office, machineData, settings: {}, verbose: false }) ?? Effect.succeed([])));
+
+  expect([await run(item.run(() => {})), await run(item.run(() => {}))]).toEqual([{ ok: true, summary: "item 1 of 1, this true" }, { ok: true, summary: "item 1 of 1, this true" }]);
+});
+
 test("a process package code starts that ignores SIGTERM is killed 2 seconds after its scope closes, or after the grace it names", async () => {
   const own = hangingCommand(dir, { name: "own", ignoreTerm: true });
   const plain = hangingCommand(dir, { name: "plain", ignoreTerm: true });

@@ -53,10 +53,9 @@ test("aws-emulator: ports, a storage mode and no source reference", async () => 
   expect((await read("aws-emulator", {})).settings).toEqual({ port: 4566, ui_port: 4500, storage: "memory", source_reference: true });
   // Turned off, it adds no reference; on by default, it adds Floci's.
   const added = async (pkg: InstalledPackage) => (await additions(pkg)).flatMap(row => row.id === "opencode.plugins" ? [] : [row.value]);
-  const named = (name: string) => expect.objectContaining({ name });
 
-  expect(await added(item)).toEqual([named("aws-cli")]);
-  expect(await added(await read("aws-emulator", {}))).toEqual([named("aws-cli"), named("floci")]);
+  expect(await added(item)).toMatchObject([{ name: "aws-cli" }]);
+  expect(await added(await read("aws-emulator", {}))).toMatchObject([{ name: "aws-cli" }, { name: "floci" }]);
 });
 
 test("browser: tool profiles, Browse off and system Chrome on; its recipe's setting defaults to off", async () => {
@@ -90,7 +89,7 @@ test("github: the Executor app alone, read-only, without act; the direct route a
 test("artifact-share: the site's address is required; a title and theme replace the defaults", async () => {
   expect((await read("artifact-share", { url: "https://owner.github.io/site", title: "Notes", theme: "dracula" })).settings).toEqual({ url: "https://owner.github.io/site", title: "Notes", theme: "dracula" });
   expect((await read("artifact-share", { url: "https://owner.github.io/site" })).settings).toEqual({ url: "https://owner.github.io/site", title: "Artifacts", theme: "paper" });
-  await expect(read("artifact-share", {})).rejects.toThrow("packages.artifact-share.settings.url: is required");
+  expect(read("artifact-share", {})).rejects.toThrow("packages.artifact-share.settings.url: is required");
 });
 
 test("claude and codex: no settings; Bun, the vendor's installer for the launcher and a managed host's daily update", async () => {
@@ -111,14 +110,14 @@ test("references: the office's own entries, none by default; a wrong one is name
 
   expect((await read("references", { entries })).settings).toEqual({ entries });
   expect((await read("references", {})).settings).toEqual({ entries: [] });
-  await expect(read("references", { entries: [{ name: "Docs", url: "u" }] })).rejects.toThrow("packages.references.settings.entries.0.name: must be lowercase letters, digits and dashes, starting with a letter or digit");
-  await expect(read("references", { entries: [{ name: "docs", url: "u", branch: "main" }] })).rejects.toThrow("packages.references.settings.entries.0.branch: the package declares no such setting; remove it from office.yaml");
+  expect(read("references", { entries: [{ name: "Docs", url: "u" }] })).rejects.toThrow("packages.references.settings.entries.0.name: must be lowercase letters, digits and dashes, starting with a letter or digit");
+  expect(read("references", { entries: [{ name: "docs", url: "u", branch: "main" }] })).rejects.toThrow("packages.references.settings.entries.0.branch: the package declares no such setting; remove it from office.yaml");
 });
 
 test("knowledge, tools, mise-integration, claude and codex accept no settings", async () => {
   for (const name of ["knowledge", "tools", "mise-integration", "claude", "codex"]) {
     expect((await read(name, {})).settings).toEqual({});
-    await expect(read(name, { extra: true })).rejects.toThrow(`packages.${name}.settings.extra: the package declares no such setting`);
+    expect(read(name, { extra: true })).rejects.toThrow(`packages.${name}.settings.extra: the package declares no such setting`);
   }
 });
 
@@ -141,6 +140,6 @@ test("cron: the office's own jobs and overrides of packages' jobs; a wrong shape
     [{ overrides: { "package.office.upgrade-tools": { enabled: "no" } } }, "packages.cron.settings.overrides.package.office.upgrade-tools.enabled: Expected boolean"],
     [{ heartbeat: {} }, "packages.cron.settings.heartbeat: the package declares no such setting"],
   ] as const) {
-    await expect(read("cron", wrong)).rejects.toThrow(message);
+    expect(read("cron", wrong)).rejects.toThrow(message);
   }
 });

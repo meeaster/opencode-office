@@ -70,8 +70,7 @@ function githubAnswer<S extends Schema.ConstraintDecoder<unknown>>({ status, bod
     }
 
     const unexpected = (reason: string) => new OfficeError({ message: `GitHub's answer for ${what} has an unexpected shape: ${reason}` });
-    const json = yield* Effect.try({ try: (): unknown => JSON.parse(body), catch: (error) => unexpected(error instanceof Error ? error.message : String(error)) });
-    const result = decode(schema, json, openDecodeOptions);
+    const result = decode(Schema.fromJsonString(schema), body, openDecodeOptions);
 
     if (Result.isFailure(result)) {
       return yield* unexpected(result.failure[0] ?? "");

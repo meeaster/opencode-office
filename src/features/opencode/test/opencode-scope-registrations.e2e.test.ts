@@ -267,7 +267,7 @@ import { fileURLToPath } from "node:url";
 import { label } from "../route.ts";
 ${imports}
 if (process.env.SCOPE_IMPORTS) appendFileSync(process.env.SCOPE_IMPORTS, "pulled plugin ran\\n");
-export const note = () => Effect.runPromise(packageFolderOf(dirname(fileURLToPath(import.meta.url)), "folio").pipe(Effect.map(folder => [folder, readFileSync(join(folder, "assets/note.txt"), "utf8")])));
+export const note = Effect.runPromise(packageFolderOf(dirname(fileURLToPath(import.meta.url)), "folio").pipe(Effect.map(folder => [folder, readFileSync(join(folder, "assets/note.txt"), "utf8")])));
 export default Plugin.define({ id: label, effect: () => Effect.void });
 `;
   Object.assign(f.env, { OFFICE_TRACE: trace });
@@ -276,7 +276,7 @@ export default Plugin.define({ id: label, effect: () => Effect.void });
   write(join(upstream, "pkg/assets/note.txt"), "the pulled copy's note");
   // The local package's plugin finds its folder through the same helper, reached through sync's link.
   write(join(f.dir, "packages/common/assets/note.txt"), "the local package's note");
-  write(join(f.dir, "packages/common/plugin/folder.js"), 'import { dirname } from "node:path"; import { fileURLToPath } from "node:url"; import { Effect } from "effect"; import { packageFolderOf } from "@office/sdk/applied-settings";\nexport const folder = () => Effect.runPromise(packageFolderOf(dirname(fileURLToPath(import.meta.url)), "common"));\n');
+  write(join(f.dir, "packages/common/plugin/folder.js"), 'import { dirname } from "node:path"; import { fileURLToPath } from "node:url"; import { Effect } from "effect"; import { packageFolderOf } from "@office/sdk/applied-settings";\nexport const folder = Effect.runPromise(packageFolderOf(dirname(fileURLToPath(import.meta.url)), "common"));\n');
   write(join(upstream, "pkg/plugin/index.ts"), plugin(""));
   git("init", "-q");
   git("add", ".");
@@ -289,10 +289,12 @@ export default Plugin.define({ id: label, effect: () => Effect.void });
   expect(readdirSync(copy)).toEqual(["index.js"]);
   const bundle = readFileSync(join(copy, "index.js"), "utf8");
   expect(new Set([...bundle.matchAll(/ from "([^"]+)";/g)].map(match => match[1]))).toEqual(new Set(["fs", "path", "url", "effect", "@opencode/plugin/effect"]));
-  expect((await importPlugin<{ id: string }>(join(copy, "index.js"))).id).toBe("folio-bundled");
-  expect(await (await import(join(copy, "index.js"))).note()).toEqual([join(realpathSync(f.dir), ".office/packages/folio"), "the pulled copy's note"]);
+  expect((await importPlugin(join(copy, "index.js"))).id).toBe("folio-bundled");
+  const pulled: unknown = await import(join(copy, "index.js"));
+  expect(typeof pulled === "object" && pulled !== null && "note" in pulled ? await pulled.note : pulled).toEqual([join(realpathSync(f.dir), ".office/packages/folio"), "the pulled copy's note"]);
   expect(readlinkSync(join(f.dir, ".opencode/plugins/common"))).toBe("../../packages/common/plugin");
-  expect(await (await import(join(f.dir, ".opencode/plugins/common/folder.js"))).folder()).toBe(join(realpathSync(f.dir), "packages/common"));
+  const local: unknown = await import(join(f.dir, ".opencode/plugins/common/folder.js"));
+  expect(typeof local === "object" && local !== null && "folder" in local ? await local.folder : local).toBe(join(realpathSync(f.dir), "packages/common"));
   expect(await f.run(["check"], 1)).toMatch(/^ok {3}package folio: .*; plugin bundled to \.opencode\/plugins\/folio \(office-wide discovery\)$/m);
 
   const delivered = snapshot(copy);

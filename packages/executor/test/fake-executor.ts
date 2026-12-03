@@ -3,7 +3,7 @@
 import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
-import { Effect, Redacted } from "effect";
+import { Effect, Redacted, Schema } from "effect";
 import type { ExecutorAccess, OpenCodeLink } from "@office/sdk";
 import { client } from "../../../src/features/executor/executor.ts";
 import type { Call } from "../../../src/features/executor/executor.ts";
@@ -11,6 +11,12 @@ import { httpClient } from "../../../src/lib/http.ts";
 import { toolPath } from "../../../src/tool.ts";
 
 type File = { path: string; content: string; encoding?: "base64" };
+
+const decodeBody = Schema.decodeUnknownSync(Schema.Struct({
+  name: Schema.optionalKey(Schema.String),
+  entry: Schema.optionalKey(Schema.String),
+  files: Schema.optionalKey(Schema.Array(Schema.Struct({ path: Schema.String, content: Schema.String, encoding: Schema.optionalKey(Schema.Literal("base64")) }))),
+}));
 
 export type FakeApp = {
   id: string;
@@ -55,8 +61,7 @@ export function fakeExecutor() {
     async fetch(request) {
       const url = new URL(request.url);
       const path = url.pathname;
-      // SAFETY: the stand-in serves only the client under test, which sends Executor's request bodies.
-      const body = (request.method === "GET" ? {} : await request.json()) as { name?: string; entry?: string; files?: Array<File> };
+      const body = request.method === "GET" ? {} : decodeBody(await request.json());
 
       requests.push(`${request.method} ${path}`);
 
@@ -105,7 +110,7 @@ export function fakeExecutor() {
       const [, , rest] = match;
 
       if (rest === "deploy") {
-        deployed(app, body.files ?? []);
+        deployed(app, [...(body.files ?? [])]);
 
         return Response.json({ app });
       }

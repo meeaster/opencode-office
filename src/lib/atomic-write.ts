@@ -11,7 +11,7 @@ const suffix = SecureRandom.SecureRandom.use(random => random.randomBytes(8)).pi
  * the same filesystem, when a leftover beside it would be in the way (as in a committed folder). A
  * failure is the platform's message.
  */
-export const atomicWrite = Effect.fn("atomicWrite")(function* (path: string, content: string | Uint8Array, mode = 0o600, staging = dirname(path)) {
+export const atomicWrite = Effect.fn("atomicWrite")(function* (path: string, content: string | Uint8Array, mode: number = 0o600, staging: string = dirname(path)) {
   const fs = yield* FileSystem.FileSystem;
 
   yield* fs.makeDirectory(dirname(path), { recursive: true });

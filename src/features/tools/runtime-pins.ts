@@ -79,8 +79,12 @@ export const readApplied = Effect.fn("runtimePins.readApplied")(function* (offic
     return undefined;
   }
 
-  const data: unknown = yield* Effect.try({ try: () => JSON.parse(text), catch: () => new OfficeError({ message: `${path} is not valid: it is not JSON` }) });
-  const result = decode(Applied, data);
+  const data = decode(Schema.fromJsonString(Schema.Unknown), text);
+
+  if (Result.isFailure(data)) {
+    return yield* new OfficeError({ message: `${path} is not valid: it is not JSON` });
+  }
+  const result = decode(Applied, data.success);
 
   if (Result.isFailure(result)) {
     return yield* new OfficeError({ message: `${path} is not valid: ${result.failure.join("; ")}` });

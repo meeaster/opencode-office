@@ -16,7 +16,7 @@ import { installedRoot } from "./paths.ts";
  * Links each package as `<folder>/node_modules/@office/<name>`, relative, so the office can move;
  * a package this sync `rejected` gets none, so nothing imports it.
  */
-export const writePackageLinks = Effect.fn("links.writePackageLinks")(function* (folder: string, packages: ReadonlyArray<ResolvedPackage>, rejected: ReadonlyArray<string>, at = folder) {
+export const writePackageLinks = Effect.fn("links.writePackageLinks")(function* (folder: string, packages: ReadonlyArray<ResolvedPackage>, rejected: ReadonlyArray<string>, at: string = folder) {
   const fs = yield* FileSystem.FileSystem;
   const links = packageLinks(folder);
 

@@ -513,7 +513,7 @@ export const deliverPlugins = Effect.fn("opencode.deliverPlugins")(function* (of
     changes.push(`${plugin.kind === "bundle" ? "bundled" : "copied"} plugin ${at}`);
   }
 
-  if (JSON.stringify([...bundled].sort()) !== JSON.stringify([...records].sort())) {
+  if (JSON.stringify([...bundled].sort(([a], [b]) => a.localeCompare(b))) !== JSON.stringify([...records].sort(([a], [b]) => a.localeCompare(b)))) {
     yield* writeBundleRecords(office, bundled);
   }
 

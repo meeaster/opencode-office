@@ -6,6 +6,7 @@ import { command, gitAt, launcher, repoConfig, rootConfig, scopeFixture, write }
 import { pluginDefinition, writePackage } from "../../../../test/support/test-package.ts";
 
 const { sandbox, fixture } = scopeFixture();
+const CopyReceipt = Schema.fromJsonString(Schema.Struct({ copies: Schema.Array(Schema.String) }));
 
 test("compiled offline inventory distinguishes scoped declarations, links, clone and desktop; sync withdraws only its package link", async () => {
   let requests = 0;
@@ -91,7 +92,7 @@ test("compiled offline inventory distinguishes scoped declarations, links, clone
     expect(await f.run(sync, 1)).toContain("refusing to follow or replace it");
     expect(existsSync(join(f.env.OFFICE_APP_CONFIG_DIR, "common"))).toBe(false);
   } finally {
-    trap.stop(true);
+    await trap.stop(true);
   }
 }, 60_000);
 
@@ -173,7 +174,7 @@ test("changing a package between managed and local switches its plugin between a
   const managed = `packages: [{name: press, repo: ${upstream}, path: pkg, ref: '${gitAt(upstream, f.env, "rev-parse", "HEAD")}'}]\n`;
   f.select(managed);
   await f.run(["sync", "--packages"]);
-  const receipt = () => JSON.parse(readFileSync(join(f.dir, ".office/opencode/copies.json"), "utf8")).copies;
+  const receipt = () => Schema.decodeUnknownSync(CopyReceipt)(readFileSync(join(f.dir, ".office/opencode/copies.json"), "utf8")).copies;
 
   expect(lstatSync(link).isDirectory()).toBe(true);
   expect(receipt()).toContain(".opencode/plugins/press");

@@ -105,7 +105,7 @@ const registerPackage = Effect.fnUntraced(function* ({ name, manifest, settings,
   }
 
   for (const integration of integrations) {
-    yield* integration.setup({ settings: structuredClone(settings), add: ctx.add });
+    yield* integration.setup({ settings: structuredClone(settings), add: (handle, value) => ctx.add(handle, value) });
   }
 
   return { registries, additions } satisfies Registered;

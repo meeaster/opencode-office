@@ -221,7 +221,7 @@ test("a run executes the script from the office folder with the launcher, and re
     expect(readFileSync(join(root, "package-runs"), "utf8")).toBe(`${root}\n`);
     expect(await run(runJob(office("host"), fail))).toBe(23);
     expect(readFileSync(join(root, "launcher"), "utf8")).toBe(`${join(root, "bin/office")}\n`);
-    expect(out.mock.calls.map(call => call[0])).toEqual(["office cron: package.demo.digest exited 0", "office cron: package.demo.fail exited 23"]);
+    expect(out.mock.calls).toEqual([["office cron: package.demo.digest exited 0"], ["office cron: package.demo.fail exited 23"]]);
   } finally {
     out.mockRestore();
   }

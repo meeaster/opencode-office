@@ -35,7 +35,7 @@ export const runReader = Effect.fn("installed.runReader")(function* (dir: string
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Binds this process to the installed or staged set, whose rejected copies don't load. */
-export const bindReader = Effect.fn("installed.bindReader")(function* (dir: string, folder = installedRoot(dir)) {
+export const bindReader = Effect.fn("installed.bindReader")(function* (dir: string, folder: string = installedRoot(dir)) {
   const fs = yield* FileSystem.FileSystem;
   const file = join(folder, "unavailable.json");
   const text = yield* fs.readFileString(file).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("[]")));

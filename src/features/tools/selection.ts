@@ -22,6 +22,7 @@
 import { join } from "node:path";
 
 import { Effect, FileSystem, Result } from "effect";
+import type { Types } from "effect";
 
 import type { GatheredPackage } from "../../gather.ts";
 import { OfficeError } from "../../office.ts";
@@ -154,12 +155,20 @@ const plannedReleases = Effect.fnUntraced(function* (planned: ReadonlyArray<Plan
   if (planned.length === 0) {
     return { ok: true, value: selected } satisfies Step<Map<string, string>>;
   }
-  const tools = planned.map(({ demand, age }): PlannedTool => ({
-    name: demand.name,
+  const tools = planned.map(({ demand, age }): PlannedTool => {
+    const tool: Types.Mutable<PlannedTool> = { name: demand.name };
+
     // A package that needs a prerelease, such as tsrs's 7.1.0-beta.tsrsN, lets mise select one.
-    ...(prerelease.test(demand.floor) ? { prerelease: true } : {}),
-    ...(ageHours(age) === ageHours(blanket) ? {} : { age }),
-  }));
+    if (prerelease.test(demand.floor)) {
+      tool.prerelease = true;
+    }
+
+    if (ageHours(age) !== ageHours(blanket)) {
+      tool.age = age;
+    }
+
+    return tool;
+  });
   const result = yield* (yield* Mise).plan(mise, isolation, blanket, tools).pipe(Effect.result);
 
   if (Result.isFailure(result)) {

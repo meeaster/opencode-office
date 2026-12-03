@@ -77,7 +77,7 @@ test("install runs the downloaded installer from a temporary file, in the caller
     expect(readFileSync(join(home, "path"), "utf8")).toBe(`${home}/.local/bin:${process.env.PATH}\n`);
     expect(existsSync(dirname(file ?? ""))).toBe(false);
   } finally {
-    server.stop(true);
+    await server.stop(true);
   }
 });
 

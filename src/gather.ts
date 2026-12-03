@@ -110,7 +110,7 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
  * effective system setup, and a recipe whose file doesn't read is its package's problem.
  */
 export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (office: Office, { skip = new Set<string>(), machine = false }: { skip?: ReadonlySet<string>; machine?: boolean } = {}) {
-  const inventory = yield* installedPackages(office, skip, true);
+  const inventory: InstalledPackages = yield* installedPackages(office, skip, true);
   const problems: Array<GatherProblem> = inventory.problems.map(({ packages, message }) => ({ packages, message }));
   const settings = new Map(inventory.installed.map(item => [item.entry.name, item.settings]));
   const commands = [...inventory.definitions].flatMap(([owner, manifest]) => declaredCommands(manifest).map(command => ({ owner, command, settings: settings.get(owner) })));
@@ -215,7 +215,7 @@ function entryData(value: unknown, objects = new Set<object>(), path = ""): Resu
   if (value === null || typeof value !== "object" || objects.has(value)) {
     return Result.succeed(objects);
   }
-  const prototype = Object.getPrototypeOf(value);
+  const prototype: unknown = Object.getPrototypeOf(value);
 
   if (prototype !== null && prototype !== Object.prototype && prototype !== Array.prototype) {
     return Result.fail(`${path || "value"} must be a data object or array`);
@@ -366,7 +366,7 @@ function providedProblem(value: unknown, namespace: string, variables: ReadonlyA
   if (Object.hasOwn(value, "generate")) {
     return ": a generated secret comes only from a definition's secrets field";
   }
-  const name: unknown = Reflect.get(value, "name");
+  const name = "name" in value ? value.name : undefined;
 
   if (typeof name !== "string") {
     return undefined;

@@ -496,8 +496,8 @@ export const frameworkProblems = Effect.fn("executor.frameworkProblems")(functio
     problems: [
       ...plan.filter(item => !item.existing).map(item => `catalog app ${item.id} is missing`),
       ...pinnedElsewhere,
-      ...deployed.filter(app => app.apps !== version).map(app => `${app.slug} is deployed with apps@${app.apps ?? "?"}`),
-      ...authored.filter(folder => !deployed.some(app => app.slug === folder.slug)).map(folder => `${folder.slug} isn't deployed`),
+      ...deployed.flatMap(app => app.apps === version ? [] : [`${app.slug} is deployed with apps@${app.apps ?? "?"}`]),
+      ...authored.flatMap(folder => deployed.some(app => app.slug === folder.slug) ? [] : [`${folder.slug} isn't deployed`]),
     ],
   };
 });

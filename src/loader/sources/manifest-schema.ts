@@ -283,7 +283,7 @@ const secretsMessage = "must map variable names to how each is generated";
 const hostPathMessage = "must be a list of folders";
 
 /** The settings a schema declares whose compose variable is also one of the package's secrets. */
-function shadowedSettings(manifest: { namespace: string; settings: DeclaredSettings; secrets: { readonly [name: string]: unknown } }) {
+function shadowedSettings(manifest: { namespace: string; settings: DeclaredSettings; secrets: { readonly [name: string]: typeof PackageSecret.Type } }) {
   return Object.keys(settingProperties(manifest.settings)).filter((setting) => manifest.secrets[settingVariable(manifest.namespace, setting)] !== undefined);
 }
 

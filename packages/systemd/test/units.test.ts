@@ -354,7 +354,7 @@ test("a destination office doesn't own is refused before anything changes", asyn
     const foreign = "[Service]\nExecStart=/bin/true\n";
     write(path, foreign);
     expect((await failureOf(precheckUnits(office, declared))).message).toContain(`${path} exists and office didn't write it`);
-    expect((await run(reconcileUnits(office, declared, { upgrade: true })).catch((error: Error) => error)).toString()).toContain("office leaves it alone");
+    expect(String(await run(reconcileUnits(office, declared, { upgrade: true })).catch((error: unknown) => error))).toContain("office leaves it alone");
     expect(readFileSync(path, "utf8")).toBe(foreign);
 
     rmSync(path);

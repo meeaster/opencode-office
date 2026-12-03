@@ -2,14 +2,13 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Plugin } from "@opencode/plugin/effect";
-import type { SessionPrompt } from "@opencode/plugin/effect/session";
+import type { SessionHooks } from "@opencode/plugin/effect/session";
 import { Effect } from "effect";
 
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
 import { bundlePlugin } from "../../../src/tool.ts";
 import { run } from "../../../test/support/effect.ts";
-import { effectPluginContext, importPlugin, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { effectPluginContext, hookHandler, importPlugin, promptEvent, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 
 const scratch: Array<string> = [];
 
@@ -41,8 +40,8 @@ function server() {
 
 /** Starts the delivered plugin against `store`, as OpenCode loads it. */
 async function started(dir: string, store: ReturnType<typeof server>) {
-  const plugin = await importPlugin<Plugin.Plugin>(join(dir, ".opencode/plugins/repos/index.js"));
-  const prompts: Array<(event: SessionPrompt) => Effect.Effect<void>> = [];
+  const plugin = await importPlugin(join(dir, ".opencode/plugins/repos/index.js"));
+  const prompts: Array<(events: Partial<SessionHooks>) => Effect.Effect<void>> = [];
   const registered = { dispose: Effect.void };
   const session = (id: string) => store.entries.get(id) ?? store.entries.set(id, new Map()).get(id) ?? new Map<string, string>();
 
@@ -50,8 +49,7 @@ async function started(dir: string, store: ReturnType<typeof server>) {
     session: {
       hook: (name, callback) => Effect.sync(() => {
         expect(String(name)).toBe("prompt");
-        // SAFETY: Only prompt hooks are accepted by the assertion above.
-        prompts.push(callback as (event: SessionPrompt) => Effect.Effect<void>);
+        prompts.push(hookHandler(name, callback));
 
         return registered;
       }),
@@ -69,8 +67,7 @@ async function started(dir: string, store: ReturnType<typeof server>) {
     },
   }));
 
-  // SAFETY: The plugin's prompt hook reads only the session ID.
-  return { close, prompt: (sessionID: string) => Effect.runPromise(prompts[0]({ sessionID } as SessionPrompt)) };
+  return { close, prompt: (sessionID: string) => Effect.runPromise(prompts[0]({ prompt: promptEvent(sessionID) })) };
 }
 
 const entries: Array<Record<string, string>> = [
@@ -89,12 +86,12 @@ test("the plugin attaches the applied inventory as the repos entry, says which c
 
   try {
     // Before the first sync applies settings, sessions get nothing.
-    await prompt("s1");
+    await prompt("ses_1");
     expect(store.changes).toEqual([]);
 
     await run(writeAppliedSnapshot(dir, { repos: { entries } }));
-    await prompt("s1");
-    expect(store.changes).toEqual([["s1", "repos", [
+    await prompt("ses_1");
+    expect(store.changes).toEqual([["ses_1", "repos", [
       "# Working repositories",
       "",
       "The office's working repositories, declared under the `repos` package's `settings.entries` in `office.yaml`: checkouts under `repos/` to edit, commit and push in. Paths are relative to the office root. Full `office sync` clones a missing one that has a URL and fetches the others without changing their branch, index or files; one without a URL is the owner's to create. A checkout's own instructions apply in sessions started inside it.",
@@ -104,28 +101,28 @@ test("the plugin attaches the applied inventory as the repos entry, says which c
       "- `repos/plain/`: A plain folder (local only, not a checkout here)",
     ].join("\n")]]);
 
-    await prompt("s1");
+    await prompt("ses_1");
     expect(store.changes).toHaveLength(1);
 
     // A sync that adds an entry changes the text on the next prompt; so does a checkout appearing.
     await run(writeAppliedSnapshot(dir, { repos: { entries: [...entries, { name: "beta", description: "The beta project" }] } }));
     mkdirSync(join(dir, "repos/life/.git"), { recursive: true });
-    await prompt("s1");
+    await prompt("ses_1");
     expect(store.changes).toHaveLength(2);
     expect(store.changes[1][2]).toContain("- `repos/life/`: Personal planning (local only)\n");
     expect(store.changes[1][2]).toEndWith("- `repos/beta/`: The beta project (local only, missing here)");
 
     // A snapshot that can't be read keeps the last good settings.
     writeFileSync(join(dir, ".office/runtime/settings.json"), "not json");
-    await prompt("s1");
+    await prompt("ses_1");
     expect(store.changes).toHaveLength(2);
 
     // Another session gets the text too; no entries at all takes it away.
-    await prompt("s2");
-    expect(store.changes[2]).toEqual(["s2", "repos", store.changes[1][2]]);
+    await prompt("ses_2");
+    expect(store.changes[2]).toEqual(["ses_2", "repos", store.changes[1][2]]);
     await run(writeAppliedSnapshot(dir, { repos: { entries: [] } }));
-    await prompt("s1");
-    expect(store.changes[3]).toEqual(["s1", "repos", undefined]);
+    await prompt("ses_1");
+    expect(store.changes[3]).toEqual(["ses_1", "repos", undefined]);
   } finally {
     await close();
   }
@@ -138,37 +135,37 @@ test("after a restart the plugin reconciles what a session already holds: an unc
   await run(writeAppliedSnapshot(dir, { repos: { entries } }));
   const first = await started(dir, store);
 
-  await first.prompt("s1");
-  await first.prompt("s2");
+  await first.prompt("ses_1");
+  await first.prompt("ses_2");
   await first.close();
-  expect(store.changes.map(([session, key]) => [session, key])).toEqual([["s1", "repos"], ["s2", "repos"]]);
+  expect(store.changes.map(([session, key]) => [session, key])).toEqual([["ses_1", "repos"], ["ses_2", "repos"]]);
 
   const second = await started(dir, store);
 
   try {
     // The same text already stored is not written again.
-    await second.prompt("s1");
+    await second.prompt("ses_1");
     expect(store.changes).toHaveLength(2);
 
     // A read that fails before any good one changes nothing either.
     writeFileSync(join(dir, ".office/runtime/settings.json"), "not json");
     const third = await started(dir, store);
 
-    await third.prompt("s2");
+    await third.prompt("ses_2");
     await third.close();
     expect(store.changes).toHaveLength(2);
 
     await run(writeAppliedSnapshot(dir, { repos: { entries: [] } }));
     const fourth = await started(dir, store);
 
-    await fourth.prompt("s2");
+    await fourth.prompt("ses_2");
     await fourth.close();
-    expect(store.changes[2]).toEqual(["s2", "repos", undefined]);
+    expect(store.changes[2]).toEqual(["ses_2", "repos", undefined]);
 
     // The package deselected while OpenCode runs: its entry goes on the next prompt.
     await run(writeAppliedSnapshot(dir, { office: {} }));
-    await second.prompt("s1");
-    expect(store.changes[3]).toEqual(["s1", "repos", undefined]);
+    await second.prompt("ses_1");
+    expect(store.changes[3]).toEqual(["ses_1", "repos", undefined]);
     expect([...store.entries.values()].every(session => !session.has("repos"))).toBe(true);
   } finally {
     await second.close();

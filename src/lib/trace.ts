@@ -18,7 +18,8 @@ export const ActiveTrace = Context.Reference<{ readonly flush: Effect.Effect<voi
  * that captures the spawner when it is built, so their children are spans too.
  */
 export const traceableSpawner = Layer.effect(ChildProcessSpawner.ChildProcessSpawner, Effect.gen(function* () {
-  const { spawn } = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const spawn: Spawn = command => spawner.spawn(command);
 
   return ChildProcessSpawner.make(command => Effect.flatMap(ActiveTrace, active => active === undefined ? spawn(command) : active.spawn(spawn, command)));
 }));
@@ -33,6 +34,6 @@ export const signalDeath = { endSpans: (): void => {} };
 export const flushTrace = Effect.flatMap(ActiveTrace, active => active?.flush ?? Effect.void);
 
 /** What a span says about a program it runs: its name and first two arguments, a URL's credentials and a redacted word hidden; never the rest or its environment. */
-export function runAttributes(command: string, args: ReadonlyArray<unknown>): Record<string, string> {
+export function runAttributes(command: string, args: ReadonlyArray<unknown>) {
   return { "process.command": basename(command), "process.args": args.slice(0, 2).map(word => typeof word === "string" ? redactUrl(word) : "<redacted>").join(" ") };
 }

@@ -35,7 +35,9 @@ const promptless = { GIT_TERMINAL_PROMPT: "0" };
  * office by the signal as before. Where a command answers the signal (`reported`, the reader's
  * full sync, the worker transport), it interrupts what runs git, and closing git's scope stops it.
  */
-const fallback: { users: number; starting: number; groups: Set<number>; signal?: NodeJS.Signals } = { users: 0, starting: 0, groups: new Set() };
+type Fallback = { users: number; starting: number; groups: Set<number>; signal?: NodeJS.Signals };
+
+const fallback: Fallback = { users: 0, starting: 0, groups: new Set() };
 
 const end = (signal: NodeJS.Signals) => {
   for (const group of fallback.groups) {

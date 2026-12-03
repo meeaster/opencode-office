@@ -3,11 +3,11 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import type { Plugin, Skill } from "@opencode/plugin/effect";
-import type { SessionPrompt } from "@opencode/plugin/effect/session";
+import type { Skill } from "@opencode/plugin/effect";
+import type { SessionHooks } from "@opencode/plugin/effect/session";
 import { Effect } from "effect";
 
-import { effectPluginContext, importPlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { effectPluginContext, hookHandler, importPlugin, promptEvent, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import { sync } from "../../../src/commands/sync.ts";
 import { builtinFiles } from "../../../src/tool.ts";
 import { run as runEffect } from "../../../test/support/effect.ts";
@@ -66,7 +66,7 @@ test("distributed plugin registers its installed skill and discovers only articl
 
   expect(readFileSync(join(office, "knowledge/old/export.md"), "utf8")).toBe(legacy);
   expect(readFileSync(join(office, "knowledge/AGENTS.md"), "utf8")).toBe("# Existing local rules\n");
-  expect((await runEffect(sync(await readOffice(office)))).map(String)).toEqual([unmanaged]);
+  expect((await runEffect(sync(await readOffice(office)))).map(String)).toEqual([expect.stringMatching(unmanaged)]);
 
   const files = await runEffect(builtinFiles("knowledge"));
 
@@ -78,13 +78,12 @@ test("distributed plugin registers its installed skill and discovers only articl
 
   symlinkSync(join(installed, "plugin"), link);
 
-  const plugin = await importPlugin<Plugin.Plugin>(join(link, "index.js"));
-  const prompts: Array<(event: SessionPrompt) => Effect.Effect<void>> = [];
+  const plugin = await importPlugin(join(link, "index.js"));
+  const prompts: Array<(events: Partial<SessionHooks>) => Effect.Effect<void>> = [];
   const entries: Array<string> = [];
   const skills: Array<Skill.Info> = [];
   const registered = { dispose: Effect.void };
-  // SAFETY: The plugin's prompt hook reads only the session ID.
-  const prompt = (sessionID: string) => Effect.runPromise(prompts[0]({ sessionID } as SessionPrompt));
+  const prompt = (sessionID: string) => Effect.runPromise(prompts[0]({ prompt: promptEvent(sessionID) }));
 
   const close = await startPlugin(plugin, effectPluginContext({
     skill: {
@@ -97,8 +96,7 @@ test("distributed plugin registers its installed skill and discovers only articl
     session: {
       hook: (name, callback) => Effect.sync(() => {
         expect(String(name)).toBe("prompt");
-        // SAFETY: Only prompt hooks are accepted by the assertion above.
-        prompts.push(callback as (event: SessionPrompt) => Effect.Effect<void>);
+        prompts.push(hookHandler(name, callback));
 
         return registered;
       }),
@@ -122,14 +120,14 @@ test("distributed plugin registers its installed skill and discovers only articl
     write(join(office, "knowledge", path), "---\ndescription: Excluded material\n---\n");
   }
 
-  await prompt("test");
+  await prompt("ses_test");
   expect(entries[0]).toContain("knowledge/articles/system.md");
   expect(entries[0]).toContain("knowledge/old/export.md");
   expect(entries[0]).not.toContain("Excluded material");
-  await prompt("test");
+  await prompt("ses_test");
   expect(entries).toHaveLength(1);
   write(join(office, "knowledge/articles/new.md"), "---\ndescription: Newly discovered\n---\n");
-  await prompt("test");
+  await prompt("ses_test");
   expect(entries[1]).toContain("Newly discovered");
   await close();
 });

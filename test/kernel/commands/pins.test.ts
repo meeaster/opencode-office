@@ -3,7 +3,7 @@
 // failure leaves a package as it was.
 import { officeCommand } from "../../support/cli.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Cause, Effect, Exit, Option } from "effect";
+import { Cause, Effect, Exit, Option, Schema } from "effect";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -108,8 +108,10 @@ async function synced(scope: "all" | "packages" = "all") {
   expect(changes.filter((line) => line.startsWith("FAILED"))).toEqual([]);
 }
 
-function record(path: string): { commit: string; ref: string | null } {
-  return JSON.parse(read(join(dir, "office", path, ".source.json")));
+const SourceRecord = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ commit: Schema.String, ref: Schema.optionalKey(Schema.String) }), [Schema.Record(Schema.String, Schema.Json)]));
+
+function record(path: string) {
+  return Schema.decodeUnknownSync(SourceRecord)(read(join(dir, "office", path, ".source.json")));
 }
 
 test("refresh keeps the updated pin through full sync, skips skills without the skills package, and stops before up on a failed reference", () => {

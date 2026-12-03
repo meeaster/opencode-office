@@ -6,7 +6,7 @@ import { readPackageJson } from "../sources/manifest.ts";
 import type { PackageJson } from "../sources/manifest.ts";
 import { markedDefinition } from "../../../sdk/mark.ts";
 import { effectDefinition } from "./effect-definition.ts";
-import { registerSdk } from "./sdk.ts";
+import { registerSdk, sdkDefault } from "./sdk.ts";
 import { parseManifest } from "../sources/manifest-schema.ts";
 import type { PackageManifest } from "../sources/manifest-schema.ts";
 
@@ -43,14 +43,14 @@ export const readDefinition = Effect.fn("definitions.readDefinition")(function* 
   yield* registerSdk;
   // Bun loads external TypeScript synchronously in both the launcher and the executable; a module
   // that throws while it loads is the definition's problem.
-  const loaded = yield* Effect.try({ try: (): unknown => require(path).default, catch: error => error instanceof Error ? error : new Error(String(error)) }).pipe(Effect.result);
+  const loaded = yield* Effect.try({ try: () => sdkDefault(require(path), markedDefinition), catch: error => error instanceof Error ? error : new Error(String(error)) }).pipe(Effect.result);
 
   if (Result.isFailure(loaded)) {
     return failed(file, loaded.failure);
   }
   const document = loaded.success;
 
-  if (!markedDefinition(document)) {
+  if (document === undefined) {
     return Result.fail([`${file}: the definition must be the result of Package.define from @office/sdk`]);
   }
   const result = yield* Effect.try({ try: () => parseManifest(name, effectDefinition(name, document)), catch: error => error instanceof Error ? error : new Error(String(error)) }).pipe(Effect.result);

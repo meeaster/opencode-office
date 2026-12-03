@@ -9,7 +9,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { executorEnvFile, OfficeError, readEnvFile } from "../office.ts";
 import type { Office } from "../office.ts";
-import { decode, openDecodeOptions } from "../parse.ts";
+import { decode, openDecodeOptions, parseJson } from "../parse.ts";
 import { emailPattern } from "../schema.ts";
 import { ownerRecord, saveOwner } from "../../packages/secrets/owner.ts";
 import { source } from "../../packages/secrets/store.ts";
@@ -33,8 +33,12 @@ const isEmail = Schema.is(Schema.String.check(Schema.isPattern(emailPattern)));
 /** Executor's JSON answer `text` read with `schema`; a failure names `label` and withholds the contents. */
 function parsed<S extends Schema.ConstraintDecoder<unknown>>(schema: S, text: string, label: string, options?: SchemaAST.ParseOptions): Effect.Effect<S["Type"], OfficeError> {
   return Effect.gen(function* () {
-    const document: unknown = yield* Effect.try({ try: () => JSON.parse(text), catch: () => new OfficeError({ message: `${label}: expected valid JSON (contents withheld)` }) });
-    const result = decode(schema, document, options);
+    const document = parseJson(text);
+
+    if (Result.isFailure(document)) {
+      return yield* new OfficeError({ message: `${label}: expected valid JSON (contents withheld)` });
+    }
+    const result = decode(schema, document.success, options);
 
     if (Result.isFailure(result)) {
       return yield* new OfficeError({ message: `${label}: invalid fields (contents withheld)` });
@@ -59,14 +63,14 @@ const send = Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientR
 });
 
 /** Auth responses and errors are never logged: they can contain passwords, keys and cookies. */
-const request = Effect.fnUntraced(function* (path: string, method: "GET" | "POST" = "GET", body?: Redacted.Redacted<string>, cookie = "") {
+const request = Effect.fnUntraced(function* (path: string, method: "GET" | "POST" = "GET", body?: Redacted.Redacted<string>, cookie: string = "") {
   const url = yield* executorUrl;
   const headers = HttpClientRequest.make(method)(`${url}${path}`, { headers: { origin: url, "content-type": "application/json", cookie } });
 
   return yield* send(body === undefined ? headers : HttpClientRequest.bodyText(headers, Redacted.value(body), "application/json"), 30_000, () => new OfficeError({ message: `Executor request failed at ${path}; rerun office setup when reachable` }));
 });
 
-const successful = Effect.fnUntraced(function* (path: string, method: "GET" | "POST" = "GET", body?: Redacted.Redacted<string>, cookie = "") {
+const successful = Effect.fnUntraced(function* (path: string, method: "GET" | "POST" = "GET", body?: Redacted.Redacted<string>, cookie: string = "") {
   const answer = yield* request(path, method, body, cookie);
 
   if (!answer.ok) {

@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Plugin, Skill } from "@opencode/plugin/effect";
+import type { Skill } from "@opencode/plugin/effect";
 import type { SkillEditor } from "@opencode/plugin/effect/skill";
 import { Effect, Queue, Result } from "effect";
 
@@ -66,7 +66,7 @@ const registered = { dispose: Effect.void };
 
 /** The plugin started in an office that applied `packages`: its skill as each load would see it, and its reloads in order. */
 async function started(office: string, packages: Parameters<typeof officePlugin>[2]) {
-  const plugin = await officePlugin<Plugin.Plugin>("aws-emulator", office, packages);
+  const plugin = await officePlugin("aws-emulator", office, packages);
   const reloads = Effect.runSync(Queue.unbounded<string | undefined>());
   let transform: ((editor: SkillEditor) => void) | undefined;
 
@@ -94,7 +94,7 @@ async function started(office: string, packages: Parameters<typeof officePlugin>
 
 /** The skill as the plugin registers it, delivered to an office that applied these settings. */
 async function registeredSkill(settings: Settings, office: string) {
-  const plugin = await officePlugin<Plugin.Plugin>("aws-emulator", office, { "aws-emulator": settings });
+  const plugin = await officePlugin("aws-emulator", office, { "aws-emulator": settings });
   const added: Array<Skill.Info> = [];
   const close = await startPlugin(plugin, effectPluginContext({
     skill: { transform: callback => Effect.sync(() => (callback(skillEditor(skill => { added.push(skill); })), registered)), reload: () => Effect.void },

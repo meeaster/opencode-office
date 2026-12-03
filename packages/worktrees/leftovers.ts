@@ -18,7 +18,7 @@ const git = Effect.fnUntraced(function* (cwd: string, args: ReadonlyArray<string
     const child = yield* spawner.spawn(ChildProcess.make("git", args, { cwd, env: { GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" }, extendEnv: true, stdin: "ignore", stdout: "pipe", stderr: "ignore" }));
     const [stdout, status] = yield* Effect.all([text(child.stdout), child.exitCode], { concurrency: "unbounded" });
 
-    return { status: status as number | undefined, stdout };
+    return { status, stdout };
   })).pipe(Effect.orElseSucceed(() => ({ status: undefined as number | undefined, stdout: "" })));
 });
 
@@ -45,7 +45,7 @@ function linked(porcelain: string): Array<Listed> {
     const branch = lines.find(line => line.startsWith("branch refs/heads/"));
 
     return {
-      path: lines[0]!.slice("worktree ".length),
+      path: lines[0].slice("worktree ".length),
       branch: branch?.slice("branch refs/heads/".length),
       prunable: lines.some(line => line.startsWith("prunable")),
       locked: lines.some(line => line === "locked" || line.startsWith("locked ")),

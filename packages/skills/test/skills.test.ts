@@ -203,7 +203,7 @@ test("settings default to no sources and nothing enabled; a wrong source reads o
   if (Result.isFailure(manifest)) {
     throw new Error(manifest.failure.join("; "));
   }
-  const decode = (settings: Record<string, unknown>) => schemaSettings({ entry: { name: "skills", settings: JSON.parse(JSON.stringify(settings)), source: undefined } }, manifest.success, "office.ts");
+  const decode = (settings: Schema.JsonObject) => schemaSettings({ entry: { name: "skills", settings: JSON.parse(JSON.stringify(settings)), source: undefined } }, manifest.success, "office.ts");
   const at = "packages.skills.settings";
 
   expect(decode({})).toEqual(Result.succeed({ sources: [], enabled: [] }));

@@ -40,7 +40,7 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
   process.env.OFFICE_SYSTEMD_USER_DIR = savedUnits;
 
   for (const name of ["pid", "new-pid"]) {
@@ -51,7 +51,7 @@ afterEach(() => {
     }
   }
 
-  server.stop(true);
+  await server.stop(true);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -62,7 +62,8 @@ function write(path: string, text: string, mode = 0o644): void {
 
 /** A process standing for OpenCode, started under `revision` (and the SDK digest `sdk`), as the unit starts it. */
 function serve(revision: string, sdk?: string): number {
-  const child = Bun.spawn(["sleep", "60"], { env: { OFFICE_SERVER_REVISION: revision, ...(sdk === undefined ? {} : { OFFICE_SERVER_SDK: sdk }) }, stdio: ["ignore", "ignore", "ignore"] });
+  const env = sdk === undefined ? { OFFICE_SERVER_REVISION: revision } : { OFFICE_SERVER_REVISION: revision, OFFICE_SERVER_SDK: sdk };
+  const child = Bun.spawn(["sleep", "60"], { env, stdio: ["ignore", "ignore", "ignore"] });
 
   child.unref();
 

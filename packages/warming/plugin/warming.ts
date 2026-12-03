@@ -1,3 +1,4 @@
+import type { SessionRequestMessage } from "@opencode/plugin/effect/session";
 import { Clock, DateTime, Effect, FiberMap, Option, Semaphore } from "effect";
 import { margin, parseDuration } from "../duration.ts";
 import { estimate, rebuildAvoided, totalsOf } from "./cost.ts";
@@ -20,7 +21,7 @@ export interface Message {
   readonly tokens?: Tokens;
   /** What the request cost in USD, as the endpoint reported it or OpenCode priced it; 0 when neither could. */
   readonly cost?: number;
-  readonly metadata?: { readonly [key: string]: unknown };
+  readonly metadata?: SessionRequestMessage["metadata"];
   /** An assistant message is created when its model request starts. */
   readonly time?: { readonly created: DateTime.Utc };
 }
@@ -86,7 +87,7 @@ export function timingFor(settings: Settings, model: string): Timing | undefined
  * The session's last turn: the message that started it and the assistant reply it ended with. OpenCode records an
  * `idle` message once the idle hook has run, so a turn read later ends before it.
  */
-function lastTurn(all: ReadonlyArray<Message>): { trigger?: Message; reply?: Message } {
+function lastTurn(all: ReadonlyArray<Message>) {
   const end = all.findLastIndex(message => message.type !== "idle");
   const messages = all.slice(0, end + 1);
   const reply = messages.at(-1);
@@ -513,7 +514,8 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
       const pending = scheduled.get(sessionID);
       const reason = stopped.get(sessionID);
       const windowEndsAt = start !== undefined && current !== undefined ? start + current.window : undefined;
-      const base = { models, cacheTTL: fallback?.cacheTTL ?? 0, interval: fallback?.interval ?? 0, ...(windowEndsAt === undefined ? {} : { windowEndsAt }), session: { pings, spent, net }, today };
+      const common = { models, cacheTTL: fallback?.cacheTTL ?? 0, interval: fallback?.interval ?? 0, session: { pings, spent, net }, today };
+      const base = windowEndsAt === undefined ? common : { ...common, windowEndsAt };
 
       if (info.parentID !== undefined) {
         return { ...base, state: "idle", subagent: true };

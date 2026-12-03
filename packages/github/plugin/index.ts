@@ -51,8 +51,13 @@ const both =
 const neither =
   "This office connects no sessions to it: there is no `github` MCP server and no `github` Executor app, so this session has no tools for GitHub's API. To give sessions those tools, the office turns on `opencode_mcp` (the `github` MCP server, with a token) or `executor_app` (the `github` Executor app, with the executor package) in the github package's settings in office.yaml, and runs office sync.";
 
+interface Route {
+  readonly connection: string;
+  readonly omit: ReadonlyArray<string>;
+}
+
 /** How this office's sessions reach GitHub, and the skill's sections for routes that are off, which it leaves out. */
-function route(settings: Settings): { connection: string; omit: ReadonlyArray<string> } {
+function route(settings: Settings): Route {
   if (settings.opencode_mcp && settings.executor_app) {
     return { connection: both, omit: [] };
   }

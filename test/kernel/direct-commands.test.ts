@@ -7,6 +7,7 @@ import { Registry } from "../../sdk/index.ts";
 import { references } from "../../packages/references/repositories.ts";
 import { secrets } from "../../packages/secrets/handles.ts";
 import type { Secret } from "../../packages/secrets/generated.ts";
+import type { Secret as AddedSecret } from "../../packages/secrets/handles.ts";
 import { opencode } from "../../packages/opencode/handles.ts";
 import { contributedAssets } from "../../src/features/opencode/assets.ts";
 import { commandHelp, dispatchCommand } from "../../src/direct-commands.ts";
@@ -158,7 +159,10 @@ test("a committed folder that isn't one plain folder under .office/, or is one o
   office(Object.fromEntries(paths.map((path, index) => [`p${index}`, { body: `{committed:[${JSON.stringify(path)}]}` }])));
   const { problems } = await run(gatherPackages(await readOffice(dir)));
 
-  expect(problems.map(({ packages, message }) => [packages, message])).toEqual(paths.map((path, index) => [[`p${index}`], expect.stringContaining(JSON.stringify(path))]));
+  expect(problems.map(({ packages }) => packages)).toEqual(paths.map((_, index) => [`p${index}`]));
+  for (const [index, path] of paths.entries()) {
+    expect(problems[index]?.message).toContain(JSON.stringify(path));
+  }
 });
 
 test("a package that can't load fails with its reason, and the others' commands are still listed", async () => {
@@ -418,7 +422,7 @@ test("a package adds the secrets its owner provides, named with its namespace an
   expect(load.problems).toEqual([]);
   expect(readEntries(load.entries, secrets).map(entry => [entry.owner, entry.value])).toEqual([["design", key], ["design", { name: "DOOP_DB_PASSWORD", generate: "hex", bytes: 32 }]]);
 
-  const refused = (value: object) => messages(parseEntries([setUp("secrets", provider(secrets)), doop(value)], declared, variables));
+  const refused = (value: AddedSecret) => messages(parseEntries([setUp("secrets", provider(secrets)), doop(value)], declared, variables));
 
   expect(refused({ name: "DOOP_KEY", generate: "hex", bytes: 16 })).toEqual([[["design"], "secrets: a generated secret comes only from a definition's secrets field"]]);
   expect(refused({ name: "DESIGN_KEY", label: "Key" })).toEqual([[["design"], "secrets DESIGN_KEY: must start with the package's namespace in capitals and _ for -, such as DOOP_"]]);
@@ -514,27 +518,25 @@ test("a registry's key: two owners clash, a package scope keeps keys per package
   expect(readEntries(load.entries, plain).map(entry => [entry.value, entry.owner])).toEqual([[{ destination: "~/a", source: "s" }, "alpha"], [{ destination: "~/a", source: "s" }, "beta"]]);
 });
 
-test("a key that isn't text, a key that throws, and a key two packages add each fail the run, naming the registry", async () => {
-  // Plain JavaScript, as a package can write it: no type stops these.
+test("a key that isn't text, a key that throws, and a key two packages add each fail the run, naming the registry; a result that isn't text is refused without being read", async () => {
+  // Plain JavaScript, as a package can write it: no type stops these. A BigInt can't be serialized, and the proxy throws when anything inspects it.
   office({
-    catalog: { body: '{setup: c => Effect.all([c.registry(numbered), c.registry(throwing), c.registry(shared)], {discard: true}),commands:{"catalog show":{summary:"Show",run: () => Effect.void}}}', prelude: 'const schema = Schema.Struct({name: Schema.String}); const numbered = Registry.define({id: "catalog.numbered", schema: Schema.Struct({count: Schema.Number}), key: e => e.count}); const throwing = Registry.define({id: "catalog.throwing", schema, key() { throw Error("no key"); }}); const shared = Registry.define({id: "catalog.shared", schema, key: e => e.name});' },
+    catalog: { body: '{setup: c => Effect.all([c.registry(numbered), c.registry(throwing), c.registry(shared), c.registry(big), c.registry(trap)], {discard: true}),commands:{"catalog show":{summary:"Show",run: () => Effect.void}}}', prelude: 'const schema = Schema.Struct({name: Schema.String}); const numbered = Registry.define({id: "catalog.numbered", schema: Schema.Struct({count: Schema.Number}), key: e => e.count}); const throwing = Registry.define({id: "catalog.throwing", schema, key() { throw Error("no key"); }}); const shared = Registry.define({id: "catalog.shared", schema, key: e => e.name}); const big = Registry.define({id: "catalog.big", schema, key: () => 1n}); const trap = Registry.define({id: "catalog.trap", schema, key: () => new Proxy({}, {get() { throw Error("result inspected"); }})});' },
     alpha: { body: '{setup: c => Effect.all([c.add({id: "catalog.numbered"}, {count: 1}), c.add({id: "catalog.shared"}, {name: "docs"})], {discard: true})}' },
     beta: { body: '{setup: c => Effect.all([c.add({id: "catalog.throwing"}, {name: "x"}), c.add({id: "catalog.shared"}, {name: "docs"})], {discard: true})}' },
+    gamma: { body: '{setup: c => Effect.all([c.add({id: "catalog.big"}, {name: "a"}), c.add({id: "catalog.trap"}, {name: "b"})], {discard: true})}' },
   });
 
   const { message: failure } = await failureOf(dispatchCommand({ dir }, ["catalog", "show"]));
   expect(failure).toContain("package alpha: catalog.numbered: its key returned something other than text");
   expect(failure).toContain("package beta: catalog.throwing: its key failed: no key");
+  expect(failure).toContain("package gamma: catalog.big: its key returned something other than text");
+  expect(failure).toContain("package gamma: catalog.trap: its key returned something other than text");
+  expect(failure).not.toContain("result inspected");
   expect(failure).toContain("catalog.shared docs claimed by both package alpha and package beta");
 });
 
-test("a mutating key fails on the frozen entry, and a result that isn't text is refused without being read", () => {
-  // A BigInt can't be serialized, and a proxy throws when anything inspects it. Object() types
-  // them as anything, as plain JavaScript would.
-  const hostile = new Proxy({}, { get() { throw new Error("result inspected"); } });
-  const big = Registry.define({ id: "catalog.big", schema: Named, key: (): string => Object(1n).valueOf() });
-  const trap = Registry.define({ id: "catalog.trap", schema: Named, key: (): string => Object(hostile) });
-
+test("a mutating key fails on the frozen entry", () => {
   const editing = Registry.define({
     id: "catalog.editing",
     schema: Named,
@@ -545,18 +547,9 @@ test("a mutating key fails on the frozen entry, and a result that isn't text is 
     },
   });
 
-  const load = parseEntries([
-    setUp("catalog", provider(big, trap, editing)),
-    setUp("alpha", add(big.id, { name: "a" })),
-    setUp("beta", add(trap.id, { name: "b" })),
-    setUp("gamma", add(editing.id, { name: "kept" })),
-  ]);
+  const load = parseEntries([setUp("catalog", provider(editing)), setUp("gamma", add(editing.id, { name: "kept" }))]);
 
-  expect(messages(load)).toEqual([
-    [["alpha"], "catalog.big: its key returned something other than text"],
-    [["beta"], "catalog.trap: its key returned something other than text"],
-    [["gamma"], expect.stringContaining("catalog.editing: its key failed")],
-  ]);
+  expect(messages(load)).toEqual([[["gamma"], expect.stringContaining("catalog.editing: its key failed")]]);
   expect(readEntries(load.entries, editing).map(entry => entry.value)).toEqual([{ name: "kept" }]);
 });
 

@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { parse } from "yaml";
 
 import { decode } from "../../src/parse.ts";
-import { OfficeConfig, pinnedTools, resolveTools } from "../../src/schema.ts";
+import { OfficeConfig, resolveTools } from "../../src/schema.ts";
 import type { ResolvedTools } from "../../src/schema.ts";
 
 const host = "opencode:\n  mode: host\n  url: http://127.0.0.1:49374\n";
@@ -110,7 +110,8 @@ test("empty lists and settings read as empty, a package from a repository carrie
 });
 
 test("tools defaults to a three-day age for everything, and a runtime without its own inherits the office's", () => {
-  const defaults = Object.fromEntries(pinnedTools.map((tool) => [tool, { version: undefined, minimumReleaseAge: "3d" }])) as ResolvedTools["runtimes"];
+  const runtime = { version: undefined, minimumReleaseAge: "3d" };
+  const defaults: ResolvedTools["runtimes"] = { opencode: runtime, executor: runtime, mise: runtime, sfw: runtime };
 
   expect(tools("")).toEqual({ minimumReleaseAge: "3d", runtimes: defaults, pinsVersions: false, socketFirewall: true } satisfies ResolvedTools);
 

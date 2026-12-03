@@ -1,11 +1,17 @@
 import { expect, test } from "bun:test";
-import { Effect } from "effect";
-import type { Tool } from "@opencode/plugin/effect";
+import { Effect, Schema } from "effect";
+import { Agent, Tool } from "@opencode/plugin/effect";
 
+import { MessageID, SessionID } from "../../../test/support/plugin-office.fixture.ts";
 import { compactSessionTool } from "../plugin/compact-session.ts";
 
-// SAFETY: The tool reads only the caller's session ID.
-const caller = { sessionID: "ses_caller" } as Tool.Context;
+const caller: Tool.Context = {
+  sessionID: Schema.decodeUnknownSync(SessionID)("ses_caller"),
+  agent: Schema.decodeUnknownSync(Agent.ID)("build"),
+  messageID: Schema.decodeUnknownSync(MessageID)("msg_caller"),
+  id: Schema.decodeUnknownSync(Tool.CallID)("call_caller"),
+  progress: () => Effect.void,
+};
 
 test("compact_session queues a compaction of the session that calls it, as a direct tool", async () => {
   const requests: Array<unknown> = [];

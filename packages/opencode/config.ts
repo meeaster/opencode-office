@@ -2,6 +2,7 @@
 // server's launch passes in OPENCODE_CONFIG_CONTENT. The owner's own config file wins a key.
 import { join } from "node:path";
 import { Effect, FileSystem } from "effect";
+import type { Schema } from "effect";
 import { PackageError } from "@office/sdk";
 import type { Entry } from "@office/sdk";
 import type { ConfigEntry } from "./handles.ts";
@@ -11,12 +12,34 @@ export const serverConfigFile = (machineData: string) => join(machineData, "conf
 
 const ownerFiles = [".opencode/opencode.jsonc", ".opencode/opencode.json"];
 
-type Document = { readonly [key: string]: unknown };
+const isObject = (value: Schema.Json): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const isObject = (value: unknown): value is Document => typeof value === "object" && value !== null && !Array.isArray(value);
+/** Whether `value` has a JSON value's shape; any number counts, as Bun.JSONC.parse reads `1e400` as Infinity. */
+function isJson(value: unknown): value is Schema.Json {
+  if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return true;
+  }
+
+  if (Array.isArray(value)) {
+    return value.every(isJson);
+  }
+
+  return typeof value === "object" && Object.values(value).every(isJson);
+}
+
+/** `text` parsed as JSONC; throws for text that isn't. */
+function parseJsonc(text: string): Schema.Json {
+  const parsed: unknown = Bun.JSONC.parse(text);
+
+  if (!isJson(parsed)) {
+    throw new Error("not a JSON value");
+  }
+
+  return parsed;
+}
 
 /** Whether `document` sets something `path` would override: a value at it or beneath it, or a non-object above it. */
-function sets(document: unknown, path: ReadonlyArray<string>): boolean {
+function sets(document: Schema.Json, path: ReadonlyArray<string>): boolean {
   let at = document;
 
   for (const part of path) {
@@ -38,7 +61,7 @@ function sets(document: unknown, path: ReadonlyArray<string>): boolean {
 /** The owner's config files that exist in the office's `.opencode/`, parsed. */
 const ownerDocuments = Effect.fnUntraced(function* (dir: string) {
   const fs = yield* FileSystem.FileSystem;
-  const documents: Array<{ file: string; document: unknown }> = [];
+  const documents: Array<{ file: string; document: Schema.Json }> = [];
 
   for (const file of ownerFiles) {
     const text = yield* fs.readFileString(join(dir, file)).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
@@ -46,13 +69,25 @@ const ownerDocuments = Effect.fnUntraced(function* (dir: string) {
     if (text === undefined) {
       continue;
     }
-    const document = yield* Effect.try({ try: (): unknown => Bun.JSONC.parse(text), catch: () => new PackageError({ message: `${file} isn't valid JSONC; fix it before office sync` }) });
+    const document = yield* Effect.try({ try: () => parseJsonc(text), catch: () => new PackageError({ message: `${file} isn't valid JSONC; fix it before office sync` }) });
 
     documents.push({ file, document });
   }
 
   return documents;
 });
+
+/**
+ * The document that sets each value at its path. No path lies inside another; Object.fromEntries defines every key as
+ * its own property, so a key such as toString or __proto__ is an ordinary JSON key.
+ */
+function nest(entries: ReadonlyArray<readonly [ReadonlyArray<string>, Schema.Json]>): Schema.JsonObject {
+  return Object.fromEntries(Map.groupBy(entries, ([path]) => path[0]).entries().map(([key, group]) => {
+    const leaf = group.find(([path]) => path.length === 1);
+
+    return [key, leaf === undefined ? nest(group.map(([path, value]) => [path.slice(1), value])) : leaf[1]];
+  }));
+}
 
 export type LeftOut = { readonly entry: Entry<ConfigEntry>; readonly file: string };
 
@@ -88,19 +123,7 @@ export const mergedConfig = Effect.fnUntraced(function* (dir: string, entries: R
     }
   }
 
-  // Null prototypes, so a key such as toString or __proto__ is an ordinary JSON key.
-  const node = (): Record<string, unknown> => Object.create(null) as Record<string, unknown>;
-  const document = node();
-
-  for (const { value } of kept) {
-    const path = value.key.split(".");
-    let at = document;
-
-    for (const part of path.slice(0, -1)) {
-      at = (at[part] ??= node()) as Record<string, unknown>;
-    }
-    at[path.at(-1)!] = "path" in value ? join(dir, value.path) : value.value;
-  }
+  const document = nest(kept.map(({ value }) => [value.key.split("."), "path" in value ? join(dir, value.path) : value.value]));
 
   return { text: kept.length === 0 ? undefined : `${JSON.stringify(document, null, 2)}\n`, leftOut };
 });

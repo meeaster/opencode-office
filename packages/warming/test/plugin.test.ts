@@ -2,25 +2,54 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Plugin } from "@opencode/plugin/effect";
-import { DateTime, Effect, Queue, Stream } from "effect";
+import { Agent, Location, Model } from "@opencode/plugin/effect";
+import type { SessionDomain, SessionHooks } from "@opencode/plugin/effect/session";
+import { DateTime, Effect, Queue, Schema, Stream } from "effect";
 
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
 import { bundlePlugin } from "../../../src/tool.ts";
 import { run } from "../../../test/support/effect.ts";
-import { effectPluginContext, importPlugin, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { effectPluginContext, hookHandler, importPlugin, MessageID, promptEvent, SessionID, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+
+type SessionInfo = Effect.Success<ReturnType<SessionDomain["get"]>>;
+
+type SessionUpdate = Parameters<SessionDomain["update"]>[0];
+
+// OpenCode's Money.USD, which @opencode/plugin doesn't export: the same brand on a finite number.
+const usd = Schema.decodeSync(Schema.Finite.pipe(Schema.brand("Money.USD")));
+
+const agent = Schema.decodeSync(Agent.ID)("build");
+
+const opus = Schema.decodeSync(Model.Ref)({ providerID: "claude-agent", id: "opus", variant: "high" });
+
+const noTokens = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
 
 test("the plugin follows the applied settings and pings an idle main session with a described synthetic message", async () => {
   const office = realpathSync(mkdtempSync(join(tmpdir(), "warming-")));
-  const hooks = new Map<string, (event: { sessionID: string }) => Effect.Effect<void>>();
+  const hooks = new Map<string, (events: Partial<SessionHooks>) => Effect.Effect<void>>();
   const synthetic: Array<unknown> = [];
   const events = Effect.runSync(Queue.unbounded<{ type: string; data: { sessionID: string; reason?: string } }>());
   const registration = { dispose: Effect.void };
-  const updates: Array<{ sessionID: string; metadata: unknown }> = [];
+  const updates: Array<SessionUpdate> = [];
   const announced: Array<unknown> = [];
-  const stored = new Map<string, unknown>();
+  const stored = new Map<string, Schema.Json>();
   let rpc: Record<string, (input: unknown) => Effect.Effect<unknown>> = {};
   const delivered = join(office, ".opencode/plugins/warming");
+  const location = Schema.decodeUnknownSync(Location.Info)({ directory: office, project: { id: "global", directory: office, canonical: office } });
+  const session = (id: SessionInfo["id"]): SessionInfo => {
+    const now = DateTime.nowUnsafe();
+
+    return {
+      id,
+      parentID: id === "ses_child" ? Schema.decodeSync(SessionID)("ses_main") : undefined,
+      projectID: location.project.id,
+      cost: usd(0),
+      tokens: noTokens,
+      time: { created: now, updated: now },
+      location: { directory: location.directory },
+      metadata: updates.findLast(update => update.sessionID === id)?.metadata ?? { title: "kept" },
+    };
+  };
 
   writeFileSync(join(office, "office.yaml"), "name: test\npackages: [warming]\n");
   mkdirSync(join(office, ".office/packages/warming"), { recursive: true });
@@ -28,26 +57,34 @@ test("the plugin follows the applied settings and pings an idle main session wit
   writeFileSync(join(delivered, "index.js"), await run(bundlePlugin("warming")));
   await run(writeAppliedSnapshot(office, { warming: { cacheTTL: "31s", window: "30m", models: { "claude-agent/opus": {}, "claude-agent/fable": { cacheTTL: "2m30s" } } } }));
 
-  const plugin = await importPlugin<Plugin.Plugin>(join(delivered, "index.js"));
+  const plugin = await importPlugin(join(delivered, "index.js"));
   const close = await startPlugin(plugin, {
     ...effectPluginContext({
       session: {
         hook: (name, callback) => Effect.sync(() => {
-          // SAFETY: The plugin's hooks read only sessionID.
-          hooks.set(String(name), callback as never);
+          hooks.set(name, hookHandler(name, callback));
 
           return registration;
         }),
-        get: ({ sessionID }) => Effect.succeed({ id: sessionID, parentID: sessionID === "ses_child" ? "ses_main" : undefined, time: {}, metadata: updates.findLast(update => update.sessionID === sessionID)?.metadata ?? { title: "kept" } } as never),
-        update: input => Effect.sync(() => { updates.push(input as never); }) as never,
-        context: () => Effect.succeed([{ type: "user" }, { type: "assistant", time: { created: DateTime.nowUnsafe() }, model: { providerID: "claude-agent", id: "opus", variant: "high" }, tokens: { input: 4, output: 4, reasoning: 0, cache: { read: 100, write: 1 } } }] as never),
-        synthetic: input => Effect.sync(() => { synthetic.push(input); }) as never,
+        get: ({ sessionID }) => Effect.sync(() => session(sessionID)),
+        update: input => Effect.sync(() => { updates.push(input); }),
+        context: () => Effect.sync(() => {
+          const created = DateTime.nowUnsafe();
+
+          return [
+            { id: Schema.decodeSync(MessageID)("msg_user"), type: "user", text: "", time: { created } },
+            { id: Schema.decodeSync(MessageID)("msg_reply"), type: "assistant", agent, model: opus, content: [], time: { created }, tokens: { input: 4, output: 4, reasoning: 0, cache: { read: 100, write: 1 } } },
+          ];
+        }),
+        synthetic: input => Effect.sync(() => {
+          synthetic.push(input);
+
+          return { id: Schema.decodeSync(MessageID)("msg_ping"), sessionID: input.sessionID, time: { created: DateTime.nowUnsafe() }, type: "synthetic", payload: { text: input.text }, delivery: "queue" };
+        }),
       },
+      storage: { get: key => Effect.sync(() => stored.get(key)), set: (key, value) => Effect.sync(() => { stored.set(key, value); }) },
+      model: { list: () => Effect.succeed({ location: Schema.decodeUnknownSync(Location.PublicRef)({ directory: office }), data: [] }) },
     }),
-    // SAFETY: The plugin keeps today's totals with get and set.
-    storage: { get: (key: string) => Effect.sync(() => stored.get(key)), set: (key: string, value: unknown) => Effect.sync(() => { stored.set(key, value); }) } as never,
-    // SAFETY: The plugin lists models for their prices.
-    model: { list: () => Effect.succeed({ data: [] }) } as never,
     // SAFETY: The plugin subscribes to session events and reads type and data.sessionID.
     // SAFETY: The plugin registers one definition and emits its events.
     rpc: { register: (_definition: unknown, handlers: typeof rpc) => Effect.sync(() => {
@@ -57,7 +94,14 @@ test("the plugin follows the applied settings and pings an idle main session wit
     }) } as never,
     event: { subscribe: ({ types }: { types: ReadonlyArray<string> }) => Stream.fromQueue(events).pipe(Stream.filter(event => types.includes(event.type))) } as never,
   });
-  const hook = (name: string, sessionID: string) => Effect.runPromise(hooks.get(name)?.({ sessionID }) ?? Effect.die(`no ${name} hook`));
+  const hook = (name: "prompt" | "experimental.idle" | "context", id: string) => {
+    const sessionID = Schema.decodeSync(SessionID)(id);
+    const event: Partial<SessionHooks> = name === "prompt" ? { prompt: promptEvent(id) }
+      : name === "context" ? { context: { sessionID, agent, model: opus, system: [], messages: [], options: {}, tools: {} } }
+      : { "experimental.idle": { sessionID, background: [] } };
+
+    return Effect.runPromise(hooks.get(name)?.(event) ?? Effect.die(`no ${name} hook`));
+  };
 
   try {
     // An automatic compaction inside the owner's turn doesn't stop warming: the turn's idle arms.
@@ -94,7 +138,7 @@ test("the plugin follows the applied settings and pings an idle main session wit
     // Each ping counted in its session's metadata and in today's totals in the plugin's storage.
     const pinged = { pings: 1, spent: 0, net: 0 };
 
-    expect(updates.findLast(update => update.sessionID === "ses_main")).toEqual({ sessionID: "ses_main", metadata: { title: "kept", warming: { off: true, ...pinged, session: "ses_main" } } });
+    expect<unknown>(updates.findLast(update => update.sessionID === "ses_main")).toEqual({ sessionID: "ses_main", metadata: { title: "kept", warming: { off: true, ...pinged, session: "ses_main" } } });
     expect(status).toMatchObject({ state: "off", models: ["claude-agent/fable", "claude-agent/opus"], session: pinged, today: { pings: 2, spent: 0, net: 0 } });
     expect([...stored.values()]).toEqual([{ pings: 2, spent: 0, net: 0 }]);
     expect(await Effect.runPromise(rpc.status({ sessionID: "ses_new", model: { providerID: "claude-agent", id: "fable" } }))).toMatchObject({ cacheTTL: 150_000, interval: 120_000 });

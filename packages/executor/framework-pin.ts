@@ -1,4 +1,4 @@
-import { Result } from "effect";
+import { Result, Schema } from "effect";
 
 // Locate the JSON value in the source so changing the pin keeps all other bytes.
 function propertyOffset(source: string, start: number, key: string): number | undefined {
@@ -52,7 +52,7 @@ export function withFramework(source: string, version: string, path: string): Re
     return Result.fail(`${path} must declare dependencies.apps as a version string`);
   }
 
-  const previous: string = JSON.parse(token[0]);
+  const previous = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String))(token[0]);
   const text = previous === version ? source : source.slice(0, token.index) + JSON.stringify(version) + source.slice(value.lastIndex);
 
   return Result.succeed({ text, previous });

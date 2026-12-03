@@ -99,8 +99,8 @@ beforeEach(() => {
   writeFileSync(join(dir, "office.yaml"), "name: proof\nopencode: { mode: host, url: http://127.0.0.1:4096 }\nstate: ./custom-state\n");
 });
 
-afterEach(() => {
-  server.stop(true);
+afterEach(async () => {
+  await server.stop(true);
   if (port === undefined) {
     delete process.env.EXECUTOR_PORT;
   } else {
@@ -174,7 +174,7 @@ test("a redirect is refused, so neither the token nor the OpenCode password reac
     expect((await failure(executor?.linkOpenCode("assistant")))?.message).toBe("connecting assistant's OpenCode account failed: HTTP 307");
     expect(elsewhere).toEqual([]);
   } finally {
-    target.stop(true);
+    await target.stop(true);
   }
 });
 

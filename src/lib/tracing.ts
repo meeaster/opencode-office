@@ -50,7 +50,7 @@ type Ended = Extract<Tracer.SpanStatus, { _tag: "Ended" }>;
 
 const reason = (error: unknown) => ({
   tag: error instanceof Object && "_tag" in error && typeof error._tag === "string" ? error._tag : error instanceof Error ? error.name : "Unknown",
-  message: redactUrl(error instanceof Error || (error instanceof Object && "message" in error && typeof error.message === "string") ? String(Reflect.get(error, "message")) : String(error)),
+  message: redactUrl(error instanceof Object && "message" in error && (error instanceof Error || typeof error.message === "string") ? String(error.message) : String(error)),
 });
 
 /** How an ended span came out, with the failure's tag and message for a failure. */

@@ -20,6 +20,18 @@ export type Artifact = { version: string; url: string; size: number; sha256: str
 /** What this machine is, as the official installer reads it. */
 export type Machine = { platform: string; arch: string; avx2: boolean; musl: boolean; rosetta: boolean };
 
+function isJson(value: unknown): value is Json {
+  if (value === null || typeof value === "boolean" || typeof value === "number" || typeof value === "string") {
+    return true;
+  }
+
+  if (Array.isArray(value)) {
+    return value.every(isJson);
+  }
+
+  return typeof value === "object" && Object.values(value).every(isJson);
+}
+
 /** The value of `key` in a JSON object, or undefined for anything else. */
 function field(value: Json | undefined, key: string): Json | undefined {
   if (value === undefined || value === null || Array.isArray(value) || !(value instanceof Object)) {
@@ -127,7 +139,12 @@ async function download(url: string): Promise<Response> {
  */
 export async function installBrowse({ home, machine, service = releaseService }: { home: string; machine: Machine; service?: string }): Promise<{ version: string; path: string }> {
   const target = targetFor(machine);
-  const document: Json = JSON.parse(await (await download(`${service}/browse/cli/stable.json`)).text());
+  const document: unknown = JSON.parse(await (await download(`${service}/browse/cli/stable.json`)).text());
+
+  if (!isJson(document)) {
+    throw new Error("the manifest isn't JSON");
+  }
+
   const artifact = parseManifest(document, target);
   const bytes = new Uint8Array(await (await download(`${new URL(service).origin}${artifact.url}`)).arrayBuffer());
 

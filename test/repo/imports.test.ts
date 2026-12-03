@@ -150,7 +150,7 @@ function quoted(text: string | undefined, dynamic = false): string | undefined {
     return undefined;
   }
 
-  return text.slice(1, -1).replace(/\\(?:u\{([\da-fA-F]+)\}|u([\da-fA-F]{4})|x([\da-fA-F]{2})|(\r\n|[\s\S]))/g, (_match, codePoint, unicode, hex, char) => {
+  return text.slice(1, -1).replace(/\\(?:u\{([\da-fA-F]+)\}|u([\da-fA-F]{4})|x([\da-fA-F]{2})|(\r\n|[\s\S]))/g, (_match, codePoint: string | undefined, unicode: string | undefined, hex: string | undefined, char: string) => {
     const digits = codePoint ?? unicode ?? hex;
 
     if (digits !== undefined) {
@@ -299,7 +299,7 @@ function resolvedImports(from: string, source: string, files: ReadonlySet<string
 }
 
 function cycleTargets(imports: ReadonlyArray<ResolvedImport>, production: ReadonlySet<string>): Set<string> {
-  return new Set(imports.map(({ to }) => to).filter(to => to.startsWith("src/") && production.has(to)));
+  return new Set(imports.flatMap(({ to }) => (to.startsWith("src/") && production.has(to) ? [to] : [])));
 }
 
 function cycleProblems(graph: ReadonlyMap<string, ReadonlySet<string>>): Array<string> {

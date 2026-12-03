@@ -135,6 +135,6 @@ test("words a rate limit, a missing repository, an unexpected answer and an unre
   const closed = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   const url = closed.url.href;
 
-  closed.stop(true);
+  await closed.stop(true);
   expect((await failureOf(live(url, (github) => github.releases("test/office")))).message).toStartWith(`couldn't reach ${closed.url.host}: `);
 });

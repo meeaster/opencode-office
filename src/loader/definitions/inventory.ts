@@ -282,7 +282,7 @@ export const installedPackages = Effect.fn("inventory.installedPackages")(functi
   const blocked = live ? [...problems, ...unknown] : gate;
 
   if (blocked.length) {
-    return { selected, installed, problems: [...problems, ...unknown], unread, blocked, invalidSettings: [], definitions: new Map() } satisfies InstalledPackages;
+    return { selected, installed, problems: [...problems, ...unknown], unread, blocked, invalidSettings: [], definitions: new Map<string, PackageManifest>() } satisfies InstalledPackages;
   }
 
   const invalidSettings: Array<PackageProblem> = [];

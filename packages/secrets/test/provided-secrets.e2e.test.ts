@@ -122,12 +122,12 @@ async function onTerminal(f: ReturnType<typeof fixture>, owner: string, name: st
 
     if (!typed && transcript.includes(`${label}: `)) {
       typed = true;
-      child.stdin.write(keys);
-      child.stdin.flush();
+      await child.stdin.write(keys);
+      await child.stdin.flush();
     }
   }
 
-  child.stdin.end();
+  await child.stdin.end();
   await child.exited;
 
   return transcript;

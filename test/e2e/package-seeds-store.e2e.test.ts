@@ -4,7 +4,8 @@
 import { expect, test } from "bun:test";
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { sha256 } from "../../packages/seeds/store.ts";
+import { Result } from "effect";
+import { parseReceipts, receiptsFile, sha256 } from "../../packages/seeds/store.ts";
 import { git } from "../support/git.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
@@ -12,7 +13,7 @@ import { toolPath } from "../../src/tool.ts";
 
 const { exe, write, read, fixture } = definitionFixture({ second: false });
 
-const receipts = (dir: string) => JSON.parse(read(join(dir, ".office/seeds/receipts.json"))).receipts;
+const receipts = (dir: string) => Object.fromEntries(Result.getOrThrow(parseReceipts(read(join(dir, receiptsFile)))));
 
 /** Every file under `folder`, relative to it, with its bytes. */
 function tree(folder: string): Record<string, string> {
@@ -104,7 +105,12 @@ test("a clone's first sync keeps the committed receipts and store, an edited fil
   write(join(pkg, "starter/kept.md"), "changed by the package\n");
   write(join(dir, "notes/kept.md"), "the owner's too\n");
   write(join(pkg, "starter/extra.md"), "new\n");
-  const missing = receipts(dir)["notes/deleted.md"].sha256;
+  const deleted = receipts(dir)["notes/deleted.md"];
+
+  if (deleted === undefined || !("sha256" in deleted)) {
+    throw new Error("notes/deleted.md has no stored seed");
+  }
+  const missing = deleted.sha256;
 
   rmSync(join(store, missing));
   const before = { store: tree(store), notes: tree(join(dir, "notes")), lock: read(join(dir, "office.lock")) };

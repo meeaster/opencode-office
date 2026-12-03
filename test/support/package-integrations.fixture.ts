@@ -5,8 +5,11 @@
 import { expect } from "bun:test";
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { Schema } from "effect";
 import type { DefinitionFixture } from "./package-definition.fixture.ts";
 import { toolPath } from "../../src/tool.ts";
+
+const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 
 const example = toolPath("examples/optional-integrations/packages");
 
@@ -42,7 +45,7 @@ export function json(exe: string, f: DefinitionFixture, ...args: Array<string>) 
 
   expect(result.exitCode, result.stderr.toString()).toBe(0);
 
-  return JSON.parse(result.stdout.toString());
+  return decodeJson(result.stdout.toString());
 }
 
 /** What the example's stand-in runtime reads from the applied settings, run by Bun as its own process. */
@@ -51,5 +54,5 @@ export function runtime(f: DefinitionFixture) {
 
   expect(result.exitCode, result.stderr.toString()).toBe(0);
 
-  return JSON.parse(result.stdout.toString());
+  return decodeJson(result.stdout.toString());
 }

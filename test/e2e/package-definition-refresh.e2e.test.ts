@@ -1,9 +1,14 @@
 import { expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { Schema } from "effect";
+import { Resolved } from "../../packages/references/resolved.ts";
 import { git } from "../support/git.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
+
+/** resolved.json as the references package writes it; the decode rejects a field it doesn't write. */
+const ResolvedFile = Schema.fromJsonString(Schema.Struct({ references: Schema.Array(Resolved) }));
 
 const { root, marker, write, read, commit, prompt, promptEntries, fixture, pausedRefresh, published } = definitionFixture();
 const handle = 'const references = Registry.define({id:"references",schema:Schema.Struct({})});';
@@ -62,7 +67,7 @@ packages: [${[`{name: references, settings: {entries: [{name: ${owner}, url: ${w
   // The settings' own first, then the packages' in the order they were set up: manual before floci, not alphabetically.
   expect(names(list())).toEqual(["z-owner", "a-owner", "manual", "floci"]);
   expect(cli(0, "references", "list")).toBe(list());
-  expect(JSON.parse(read(applied)).references.find((row: { name: string }) => row.name === "floci")).toEqual({ name: "floci", url: floci, ref: "main", description: expect.any(String), owner: "aws-emulator" });
+  expect(Schema.decodeUnknownSync(ResolvedFile)(read(applied), { onExcessProperty: "error" }).references.find(row => row.name === "floci")).toEqual({ name: "floci", url: floci, ref: "main", description: expect.any(String), owner: "aws-emulator" });
   expect(read(applied)).not.toContain(dir);
   expect(head(checkout)).toBe(first);
   expect(head(join(dir, "references/floci"))).toBe(first);

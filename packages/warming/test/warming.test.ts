@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { Clock, DateTime, Effect, Option } from "effect";
-import type { Scope } from "effect";
+import type { Schema, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { parseDuration } from "../duration.ts";
 import { ledgerOf, withLedger } from "../plugin/cost.ts";
-import type { Price } from "../plugin/cost.ts";
+import type { Price, Totals } from "../plugin/cost.ts";
 import { dayKey, makeWarming } from "../plugin/warming.ts";
 import type { Message, Settings, Tokens, WarmingEvent } from "../plugin/warming.ts";
 
@@ -28,13 +28,13 @@ const defaults: Settings = { cacheTTL: "5m", window: "30m", models: { "claude-ag
 /** Runs `body` against a warming instance on TestClock, with sessions the test fills in. */
 function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void, unknown, Scope.Scope>) {
   return Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-    const sessions = new Map<string, { parentID?: string; model?: { providerID: string; id: string }; reverting?: boolean; archived?: boolean; metadata?: unknown; messages: Array<Message> }>();
+    const sessions = new Map<string, { parentID?: string; model?: { providerID: string; id: string }; reverting?: boolean; archived?: boolean; metadata?: Schema.JsonObject; messages: Array<Message> }>();
     const events: Array<WarmingEvent> = [];
     const pings: Array<string> = [];
     const changes: Array<string> = [];
     let current = settings;
     let duringRead: Effect.Effect<void, unknown> = Effect.void;
-    const stored = new Map<string, unknown>();
+    const stored = new Map<string, Totals>();
     const clock = yield* Clock.Clock;
     // A reply recorded without a time had its last request start now, as a short one does.
     const stamped = (message: Message): Message => message.type === "assistant" && !message.time ? { ...message, time: { created: DateTime.makeUnsafe(clock.currentTimeMillisUnsafe()) } } : message;
@@ -102,7 +102,7 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
       }),
       // A ping firing starts a turn the test then finishes.
       after: duration => TestClock.adjust(parseDuration(duration)!).pipe(Effect.andThen(Effect.yieldNow), Effect.andThen(Effect.yieldNow)),
-      stops: () => events.filter(event => event.type === "stop").map(event => event.type === "stop" ? event.reason : ""),
+      stops: () => events.flatMap(event => (event.type === "stop" ? [event.reason] : [])),
       arms: () => events.filter(event => event.type === "arm"),
     };
 
@@ -118,12 +118,12 @@ interface Harness {
   readonly events: Array<WarmingEvent>;
   readonly pings: Array<string>;
   readonly changes: Array<string>;
-  readonly metadata: (id: string) => unknown;
+  readonly metadata: (id: string) => Schema.JsonObject | undefined;
   /** Today's totals as stored. */
-  readonly today: () => unknown;
+  readonly today: () => Totals | undefined;
   /** Runs `effect` while warming next reads a session's messages, as a concurrent call would. */
   readonly duringRead: (effect: Effect.Effect<void, unknown>) => void;
-  readonly session: (id: string, init?: { parentID?: string; metadata?: unknown }) => void;
+  readonly session: (id: string, init?: { parentID?: string; metadata?: Schema.JsonObject }) => void;
   readonly update: (id: string, change: { model?: { providerID: string; id: string }; reverting?: boolean; archived?: boolean }) => void;
   readonly push: (id: string, message: Message) => void;
   readonly setSettings: (settings: Settings) => void;
@@ -621,13 +621,13 @@ test("a prompt within the cache's lifetime settles the gap at minus its pings", 
 })));
 
 test("warming stopping before a prompt settles the gap at minus its pings: window, off, archived and miss", async () => {
-  const cases: Record<string, (h: Harness) => Effect.Effect<void, unknown>> = {
+  const cases = {
     // The next ping, at 9m, would land past the 8m window.
     window: () => Effect.void,
     off: h => h.warming.set("main", false),
     archived: h => Effect.sync(() => h.update("main", { archived: true })).pipe(Effect.andThen(h.warming.archived("main"))),
     miss: h => h.after("4m30s").pipe(Effect.andThen(h.turn("main", reply("claude-agent/opus", cold)))),
-  };
+  } satisfies Record<string, (h: Harness) => Effect.Effect<void, unknown>>;
 
   for (const [reason, stop] of Object.entries(cases)) {
     await run({ ...defaults, window: reason === "window" ? "8m" : "30m" }, h => Effect.gen(function* () {
@@ -636,7 +636,7 @@ test("warming stopping before a prompt settles the gap at minus its pings: windo
       const spent = priced(warm) + (reason === "miss" ? priced(cold) : 0);
 
       expect(ledger(h), reason).toEqual({ off: reason === "off", pings: reason === "miss" ? 2 : 1, spent, net: -spent });
-      expect((h.today() as { net: number }).net, reason).toBe(-spent);
+      expect(h.today()?.net, reason).toBe(-spent);
       // The owner's next prompt has no gap left to settle.
       yield* h.after("10m");
       yield* h.ownerTurn("main", reply("claude-agent/opus"));
@@ -706,7 +706,7 @@ test("the rebuild avoided is read from the prompt's first request, not a later o
 })));
 
 test("prices that can't be read count as none: the gap still settles and the next ping still arms", () => Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-  let metadata: unknown;
+  let metadata: Schema.JsonObject | undefined;
   const messages: Array<Message> = [];
   const stamp = (message: Message): Effect.Effect<Message> => Effect.map(Clock.currentTimeMillis, now => ({ ...message, time: { created: DateTime.makeUnsafe(now) } }));
   const warming = yield* makeWarming({

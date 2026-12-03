@@ -15,7 +15,7 @@ import { runEvaluator } from "./worker.ts";
 import { resolvePackages } from "./sources/selection.ts";
 import { decode, openDecodeOptions } from "../parse.ts";
 import { SettingValue } from "../schema.ts";
-import { accessWithSdk, registerSdk } from "./definitions/sdk.ts";
+import { accessWithSdk, registerSdk, sdkDefault } from "./definitions/sdk.ts";
 import { builtinFiles, toolPath } from "../tool.ts";
 
 /** A repository a package declared, under the package's name. */
@@ -145,9 +145,10 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message : S
 
 /** Runs one declaration with its package's settings: what it returned, or why it failed. */
 const answerOf = ({ owner, module, settings }: Request) => Effect.gen(function* () {
-  const declared: unknown = (yield* Effect.tryPromise({ try: () => import(module), catch: messageOf })).default;
+  const loaded: unknown = yield* Effect.tryPromise({ try: () => import(module), catch: messageOf });
+  const declared = sdkDefault(loaded, accessWithSdk);
 
-  if (!accessWithSdk(declared)) {
+  if (declared === undefined) {
     return yield* Effect.fail("must be the result of Package.access from @office/sdk");
   }
   const sources = decode(Sources, yield* Effect.try({ try: () => declared(structuredClone(settings)), catch: messageOf }));

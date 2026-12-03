@@ -14,7 +14,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { Effect, FileSystem, Result, Schema } from "effect";
 
-import type { Timer, TimerState } from "../../../sdk/index.ts";
+import type { TimerState } from "../../../sdk/index.ts";
 import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { decode } from "../../parse.ts";
@@ -379,7 +379,7 @@ export function hostTimers(office: Office, name: string) {
   const owner = { package: name };
 
   return {
-    set: Effect.fn("timers.set")(function* (timers: ReadonlyArray<Timer>) {
+    set: Effect.fn("timers.set")(function* (timers: unknown) {
       // A package's code is plain JavaScript at run time, whatever its types said.
       const parsed = decode(PackageTimers, timers);
 

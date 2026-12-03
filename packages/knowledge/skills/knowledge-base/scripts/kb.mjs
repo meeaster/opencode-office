@@ -123,7 +123,7 @@ function markdownFiles(folder) {
     }
   }
 
-  return found.sort();
+  return found.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 const rel = (root, path) => relative(root, path).split(sep).join("/");

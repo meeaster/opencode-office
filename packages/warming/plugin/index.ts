@@ -2,17 +2,20 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Deferred, Duration, Effect, Option, Ref, Result, Schema, Stream } from "effect";
-import { Plugin } from "@opencode/plugin/effect";
+import { PersistentPty, Plugin } from "@opencode/plugin/effect";
 import { officeRootOf, packageFolderOf, watchAppliedSettingsAs } from "@office/sdk/applied-settings";
 import { ledgerOf, loadModelsDev, pricesFor, withLedger } from "./cost.ts";
-import type { ListedModel, Price } from "./cost.ts";
+import type { Price } from "./cost.ts";
 import { WarmingRpc } from "./rpc.ts";
 import { makeWarming, pingText } from "./warming.ts";
-import type { Message, Settings, WarmingEvent } from "./warming.ts";
+import type { Settings, WarmingEvent } from "./warming.ts";
 
 const Timing = Schema.Struct({ cacheTTL: Schema.optionalKey(Schema.String), window: Schema.optionalKey(Schema.String) });
 
 const SettingsSchema = Schema.Struct({ cacheTTL: Schema.String, window: Schema.String, models: Schema.Record(Schema.String, Timing) });
+
+// OpenCode's Session.ID, which @opencode/plugin reaches only through the schemas that use it.
+const sessionIDOf = Schema.decodeEffect(PersistentPty.Info.fields.sessionID);
 
 const format = (millis: number) => Duration.format(Duration.millis(millis));
 
@@ -89,8 +92,7 @@ export default Plugin.define({
 
     const warming = yield* makeWarming({
       settings: Ref.get(settings),
-      // SAFETY: Model.Info's cost has the shape of Price, with branded numbers.
-      prices: model => pricesFor(model, ctx.model.list().pipe(Effect.map(listed => listed.data as unknown as ReadonlyArray<ListedModel>)), Effect.tryPromise(pricesFromModelsDev)),
+      prices: model => pricesFor(model, ctx.model.list().pipe(Effect.map(listed => listed.data)), Effect.tryPromise(pricesFromModelsDev)),
       storage: {
         get: key => ctx.storage.get(key),
         set: (key, value) => ctx.storage.set(key, { ...value }),
@@ -99,13 +101,17 @@ export default Plugin.define({
       // The registration below exists before any hook or event can run.
       changed: (sessionID): Effect.Effect<void> => Effect.suspend(() => rpc.events.emit("changed", { sessionID })).pipe(Effect.catchCause(cause => Effect.logWarning("warming: cannot announce a change", cause))),
       sessions: {
-        info: sessionID => ctx.session.get({ sessionID: sessionID as never }).pipe(Effect.map(session => ({ parentID: session.parentID, model: session.model, reverting: session.revert !== undefined, archived: session.time.archived !== undefined, ledger: ledgerOf(session.metadata, sessionID) }))),
-        // SAFETY: Stored messages carry more fields; warming reads type, model, time, tokens, cost and metadata.
-        messages: sessionID => ctx.session.context({ sessionID: sessionID as never }).pipe(Effect.map(messages => messages as unknown as ReadonlyArray<Message>)),
-        ping: sessionID => ctx.session.synthetic({ sessionID: sessionID as never, text: pingText, description: "Cache keep-alive", metadata: { warming: true }, resume: true }).pipe(Effect.asVoid),
+        info: sessionID => sessionIDOf(sessionID).pipe(
+          Effect.flatMap(id => ctx.session.get({ sessionID: id })),
+          Effect.map(session => ({ parentID: session.parentID, model: session.model, reverting: session.revert !== undefined, archived: session.time.archived !== undefined, ledger: ledgerOf(session.metadata, sessionID) })),
+        ),
+        messages: sessionID => sessionIDOf(sessionID).pipe(Effect.flatMap(id => ctx.session.context({ sessionID: id }))),
+        ping: sessionID => sessionIDOf(sessionID).pipe(Effect.flatMap(id => ctx.session.synthetic({ sessionID: id, text: pingText, description: "Cache keep-alive", metadata: { warming: true }, resume: true })), Effect.asVoid),
         // A read, then an update that replaces the whole object: a write by another plugin in between would be lost.
-        record: (sessionID, change) => ctx.session.get({ sessionID: sessionID as never }).pipe(
-          Effect.flatMap(session => ctx.session.update({ sessionID: sessionID as never, metadata: withLedger(session.metadata, sessionID, change) as never })),
+        record: (sessionID, change) => sessionIDOf(sessionID).pipe(
+          Effect.flatMap(id => ctx.session.get({ sessionID: id }).pipe(
+            Effect.flatMap(session => ctx.session.update({ sessionID: id, metadata: withLedger(session.metadata, sessionID, change) })),
+          )),
         ),
       },
     });

@@ -34,22 +34,22 @@ const entries: Entries = registry => readEntries([generated, provided, injected]
 const settings: Settings = { entries: [{ name: "ROUTER_PASSWORD", label: "Router admin password" }, { name: "HA_PATH", label: "Home Assistant path", env: true }] };
 const managed: OfficeInfo = { dir: "", name: "test", mode: "managed-host", launcher: "office", serverSecrets: server };
 
-function inputs(args: Array<string>, info: Partial<OfficeInfo> = {}): CommandInputs<Settings> {
-  const refuse = () => Effect.die("not in these tests");
+const refuse = () => Effect.die("not in these tests");
+const host = { timers: { set: refuse, clear: refuse, status: refuse } };
 
+function inputs(args: Array<string>, info: Partial<OfficeInfo> = {}): CommandInputs<Settings> {
   return { office: { ...managed, dir: office.dir, ...info }, machineData: office.machineData, entries, settings, args, replaceSetting: refuse, updateExcluded: refuse };
 }
 
 const command = (name: string, args: Array<string>, info: Partial<OfficeInfo> = {}) => {
   const declared = definition.commands![`secrets ${name}`];
 
-  return declared.result ? declared.result(inputs(args, info)) : declared.run!(inputs(args, info)).pipe(Effect.as(""));
+  return declared.result ? declared.result(inputs(args, info)) : declared.run(inputs(args, info)).pipe(Effect.as(""));
 };
 
 const store = (file: string, name: string, value: string) => run(storeValue(office.dir, file, name, Redacted.make(value), { sops: "sops", identity: identity() }));
 
-// SAFETY: the secrets package's check reads only office, entries, settings and machineData.
-const check = (info: Partial<OfficeInfo> = {}) => definition.check!({ office: inputs([], info).office, entries, settings, machineData: office.machineData } as CheckInputs<Settings>);
+const check = (info: Partial<OfficeInfo> = {}) => definition.check!({ office: inputs([], info).office, entries, settings, machineData: office.machineData, host } satisfies CheckInputs<Settings>);
 
 const marker = "envq8w2-never-shown";
 

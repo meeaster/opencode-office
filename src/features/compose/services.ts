@@ -80,15 +80,11 @@ export const appliedSpawns = Effect.fn("composeServices.appliedSpawns")(function
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 export function parseCompose(text: string): Result.Result<ComposeFile, Array<string>> {
-  let document;
-
   try {
-    document = parse(text);
+    return decode(ComposeFile, parse(text));
   } catch (error) {
     return Result.fail([error instanceof Error ? error.message : String(error)]);
   }
-
-  return decode(ComposeFile, document);
 }
 
 /**

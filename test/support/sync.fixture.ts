@@ -1,4 +1,3 @@
-import { expect } from "bun:test";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -17,4 +16,4 @@ export function recordSharedTools(dir: string): void {
 }
 
 /** The line every sync of an office without consent to manage the machine ends with. */
-export const unmanaged = expect.stringMatching(/^not linking machine\.toml and \.office\/mise\/ into /);
+export const unmanaged = /^not linking machine\.toml and \.office\/mise\/ into /;

@@ -27,17 +27,17 @@ export class Unrun {
   }
 
   /** An `add` to `handle`'s registry, with the entry's key where the handle gives one or the entry has a name. */
-  static addition(handle: { readonly id: string; key?(entry: never): string }, value: unknown): string {
+  static addition(handle: { readonly id: string; key?(entry: unknown): string }, value: unknown): string {
     const key = entryKey(handle, value);
 
     return `add to ${handle.id}${key === undefined ? "" : ` (${key})`}`;
   }
 }
 
-function entryKey(handle: { key?(entry: never): string }, value: unknown): string | undefined {
+function entryKey(handle: { key?(entry: unknown): string }, value: unknown): string | undefined {
   // The value isn't decoded yet, so a key function can fail on it; then it names nothing.
   try {
-    const key: unknown = typeof handle.key === "function" ? Reflect.apply(handle.key, handle, [value]) : undefined;
+    const key = typeof handle.key === "function" ? handle.key(value) : undefined;
 
     if (typeof key === "string") {
       return key;

@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Plugin } from "@opencode/plugin/effect";
 
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
 import { officePlugin, replacePackage } from "../../../test/support/plugin-office.fixture.ts";
@@ -27,7 +26,7 @@ test("a host session takes only the activated agent-browser, ignoring a misleadi
   const contents = "#!/bin/sh\nexit 0\n";
   const sha256 = `sha256:${createHash("sha256").update(contents).digest("hex")}`;
 
-  await officePlugin<Plugin.Plugin>("browser", office, { browser: { agent_browser_tools: "core", browse: false, system_chrome: false } });
+  await officePlugin("browser", office, { browser: { agent_browser_tools: "core", browse: false, system_chrome: false } });
   mkdirSync(generation, { recursive: true });
   writeFileSync(path, contents, { mode: 0o755 });
   writeFileSync(join(generation, "applied.json"), JSON.stringify({
@@ -51,7 +50,7 @@ test("a host session takes only the activated agent-browser, ignoring a misleadi
 
 /** The plugin started in an office that applied `packages`. */
 async function started(office: string, packages: Parameters<typeof officePlugin>[2]) {
-  return startBrowser(await officePlugin<Plugin.Plugin>("browser", office, packages));
+  return startBrowser(await officePlugin("browser", office, packages));
 }
 
 test("the skill follows the settings the office applied, and the package's defaults before it has any", async () => {

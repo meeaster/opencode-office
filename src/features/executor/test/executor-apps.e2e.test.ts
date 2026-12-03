@@ -6,7 +6,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Plugin } from "@opencode/plugin/effect";
 import { Effect, Redacted } from "effect";
 import { storeValue } from "../../../../packages/secrets/store.ts";
 import { identity, useHostSops } from "../../../../packages/secrets/test/sops.fixture.ts";
@@ -177,7 +176,7 @@ async function doopServers(f: DefinitionFixture): Promise<Array<string>> {
   await useHostSops(f.dir);
   await run(storeValue(f.dir, "secrets/provided/design.enc.json", "DOOP_AGENT_KEY", Redacted.make("dpk_fixture_key"), { sops: "sops", identity: identity() }));
   // Sync replaces the installed package, so import the current files.
-  const plugin = await importPlugin<Plugin.Plugin>(join(realpathSync(join(f.dir, ".opencode/plugins/design")), "index.js"));
+  const plugin = await importPlugin(join(realpathSync(join(f.dir, ".opencode/plugins/design")), "index.js"));
   const servers: Array<string> = [];
   const registered = { dispose: Effect.void };
 

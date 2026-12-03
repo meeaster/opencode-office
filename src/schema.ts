@@ -390,8 +390,8 @@ export type ResolvedTools = {
 export function resolveTools(config: Pick<OfficeConfig, "tools" | "minimum_release_age">): ResolvedTools {
   const entries = config.tools ?? {};
   const general = config.minimum_release_age ?? defaultReleaseAge;
-  // SAFETY: each PinnedTool appears exactly once in pinnedTools, the source of this record's keys.
-  const runtimes = Object.fromEntries(pinnedTools.map((tool) => [tool, { version: entries[tool]?.version, minimumReleaseAge: entries[tool]?.minimum_release_age ?? general }])) as Record<PinnedTool, Runtime>;
+  const runtime = (tool: PinnedTool): Runtime => ({ version: entries[tool]?.version, minimumReleaseAge: entries[tool]?.minimum_release_age ?? general });
+  const runtimes = { opencode: runtime("opencode"), executor: runtime("executor"), mise: runtime("mise"), sfw: runtime("sfw") } satisfies Record<PinnedTool, Runtime>;
 
   return { minimumReleaseAge: general, runtimes, pinsVersions: pinnedTools.some((tool) => entries[tool]?.version !== undefined), socketFirewall: entries.sfw?.enabled ?? true };
 }

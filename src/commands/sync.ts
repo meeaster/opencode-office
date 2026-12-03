@@ -400,7 +400,7 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
  * update` both apply packages this way. A rejected candidate applies nothing. Each change goes to
  * `changes`. Succeeds with whether a package's sync function stopped the sync, and, when the set was applied whole, the committed folders.
  */
-const syncPackages = Effect.fnUntraced(function* (office: Office, changes: { push: (...lines: Array<Change>) => Effect.Effect<void> }, exclude = true) {
+const syncPackages = Effect.fnUntraced(function* (office: Office, changes: { push: (...lines: Array<Change>) => Effect.Effect<void> }, exclude: boolean = true) {
   yield* requirePluginDestination(office);
   const result = yield* publishPackages(office, exclude);
 

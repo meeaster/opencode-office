@@ -58,7 +58,7 @@ if (!bundle.success || bundle.outputs.length !== 1) {
   throw new AggregateError(bundle.logs, "bundling @pierre/highlights failed");
 }
 
-writeFileSync(join(vendor, "highlights/highlights.js"), await bundle.outputs[0]!.text());
+writeFileSync(join(vendor, "highlights/highlights.js"), await bundle.outputs[0].text());
 
 copyFileSync(join(highlightsDir, "LICENSE.md"), join(vendor, "highlights/LICENSE.md"));
 

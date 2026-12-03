@@ -64,8 +64,12 @@ export const readCopies = Effect.fn("opencode.readCopies")(function* (office: Of
     return new Set<string>();
   }
   const text = yield* readText(path).pipe(Effect.mapError(error => new OfficeError({ message: `cannot read ${receiptFile}: ${error.message}` })));
-  const parsed = yield* Effect.try({ try: (): unknown => JSON.parse(text), catch: error => new OfficeError({ message: `cannot read ${receiptFile}: ${error instanceof Error ? error.message : String(error)}` }) });
-  const read = decode(Receipt, parsed);
+  const parsed = decode(Schema.fromJsonString(Schema.Unknown), text);
+
+  if (Result.isFailure(parsed)) {
+    return yield* new OfficeError({ message: `cannot read ${receiptFile}: ${parsed.failure.join("; ")}` });
+  }
+  const read = decode(Receipt, parsed.success);
 
   if (Result.isFailure(read)) {
     return yield* new OfficeError({ message: `${receiptFile} is not a record of folders in ${pluginFolder}/` });

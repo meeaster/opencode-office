@@ -210,8 +210,8 @@ test("ids and calendars must fit one safe unit name and line; a malformed list i
   fake.reset();
   expect((await failureOf(notes.set([daily("x"), daily("x")]))).message).toContain("office-o-notes-x is wanted twice");
   expect((await failureOf(notes.set([{ id: "x", calendar: "daily", run: [] }]))).message).toContain("takes a list of { id, calendar, run }");
-  // SAFETY: deliberately not a list, as an untyped package could pass; the check at run time is what's tested.
-  expect((await failureOf(notes.set("x" as never))).message).toContain("takes a list of { id, calendar, run }");
+  // Not a list, as an untyped package could pass.
+  expect((await failureOf(notes.set("x"))).message).toContain("takes a list of { id, calendar, run }");
   expect(units()).toEqual([]);
   expect([...fake.calls, ...fake.reads]).toEqual([]);
 });

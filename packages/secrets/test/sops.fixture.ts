@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Schema } from "effect";
 import { run } from "../../../test/support/effect.ts";
 import { applyOfficeTools } from "../../../test/support/test-package.ts";
 import { initializeIdentity } from "../store.ts";
@@ -47,13 +48,15 @@ export async function sopsOffice(name = "office-secrets-"): Promise<{ dir: strin
   return { dir, ...await useHostSops(dir, name) };
 }
 
-/** `sops decrypt` of `file` in `dir` with the worker's identity, as JSON. */
-export function sopsDecrypt(dir: string, file: string): unknown {
+const decodeSecrets = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
+
+/** `sops decrypt` of `file` in `dir` with the worker's identity: its names and values. */
+export function sopsDecrypt(dir: string, file: string) {
   const result = Bun.spawnSync(["sops", "decrypt", "--output-type", "json", file], { cwd: dir, env: { ...process.env, SOPS_AGE_KEY_FILE: identity() } });
 
   if (result.exitCode !== 0) {
     throw new Error(`sops decrypt ${file}: ${result.stderr.toString()}`);
   }
 
-  return JSON.parse(result.stdout.toString());
+  return decodeSecrets(result.stdout.toString());
 }

@@ -33,11 +33,27 @@ export const toneCount = 6;
 const required = ["neutral", "ink", "primary", "success", "warning", "error", "info"] as const;
 const optional = ["accent", "interactive", "diffAdd", "diffDelete"] as const;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+type Json = null | boolean | number | string | Array<Json> | JsonObject;
+
+type JsonObject = { [key: string]: Json | undefined };
+
+function isJson(value: unknown): value is Json {
+  if (value === null || typeof value === "boolean" || typeof value === "number" || typeof value === "string") {
+    return true;
+  }
+
+  if (Array.isArray(value)) {
+    return value.every(isJson);
+  }
+
+  return typeof value === "object" && Object.values(value).every((item) => item === undefined || isJson(item));
+}
+
+function isRecord(value: Json | undefined): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function hex(value: unknown, where: string): Hex {
+function hex(value: Json | undefined, where: string): Hex {
   if (value === undefined) {
     throw new Error(`${where} is missing`);
   }
@@ -48,10 +64,10 @@ function hex(value: unknown, where: string): Hex {
 
   const digits = value.slice(1).toLowerCase();
 
-  return `#${digits.length === 3 ? [...digits].map((digit) => digit + digit).join("") : digits}`;
+  return `#${digits.length === 3 ? digits.replaceAll(/[0-9a-f]/g, (digit) => digit + digit) : digits}`;
 }
 
-function palette(variant: unknown, where: string): Palette {
+function palette(variant: Json | undefined, where: string): Palette {
   if (!isRecord(variant)) {
     throw new Error(`${where} must be an object with a palette`);
   }
@@ -95,7 +111,7 @@ function palette(variant: unknown, where: string): Palette {
  * without `.json`, which the theme's own id must match, since the picker and saved choices use it.
  */
 export function parseTheme(data: unknown, id: string): Theme {
-  if (!isRecord(data)) {
+  if (!isJson(data) || !isRecord(data)) {
     throw new Error("it must hold a JSON object");
   }
 
@@ -217,9 +233,9 @@ export function variables(colours: Palette, dark: boolean) {
   // paper and ink stands out more. Its series colour, for diagrams, is the tone darkened or
   // lightened until text in the paper colour reads on it, as Pele sets a pie's labels.
   const covers = tones(colours).flatMap((tone, index) => [
-    [`tone-${index}`, tone],
-    [`on-tone-${index}`, contrast(tone, paper) > contrast(tone, ink) ? paper : ink],
-    [`series-${index}`, readable(tone, [paper], dark)],
+    [`tone-${index}`, tone] as const,
+    [`on-tone-${index}`, contrast(tone, paper) > contrast(tone, ink) ? paper : ink] as const,
+    [`series-${index}`, readable(tone, [paper], dark)] as const,
   ]);
 
   const muted = readable(mix(paper, ink, 0.62), [paper, surface], dark);
@@ -238,7 +254,7 @@ export function variables(colours: Palette, dark: boolean) {
     punctuation: dark ? muted : ink,
   };
 
-  const syntax = syntaxRoles.map((role) => [`syntax-${role}`, readable(colours.syntax[role] ?? derived[role], [code], dark)]);
+  const syntax = syntaxRoles.map((role) => [`syntax-${role}`, readable(colours.syntax[role] ?? derived[role], [code], dark)] as const);
 
   // A changed line is tinted with the theme's diff colour and set in that colour, darkened or
   // lightened until it reads on the tint.
@@ -246,23 +262,23 @@ export function variables(colours: Palette, dark: boolean) {
     const background = mix(code, colour, dark ? 0.2 : 0.16);
 
     return [
-      [`diff-${kind}`, readable(colour, [background], dark)],
-      [`diff-${kind}-bg`, background],
+      [`diff-${kind}`, readable(colour, [background], dark)] as const,
+      [`diff-${kind}-bg`, background] as const,
     ];
   });
 
-  return {
-    paper,
-    surface,
-    ink,
-    muted,
-    rule: mix(paper, ink, dark ? 0.16 : 0.14),
-    accent: readable(colours.primary, [paper, surface], dark),
-    code,
-    ...Object.fromEntries(covers),
-    ...Object.fromEntries(syntax),
-    ...Object.fromEntries(diff),
-  };
+  return Object.fromEntries([
+    ["paper", paper],
+    ["surface", surface],
+    ["ink", ink],
+    ["muted", muted],
+    ["rule", mix(paper, ink, dark ? 0.16 : 0.14)],
+    ["accent", readable(colours.primary, [paper, surface], dark)],
+    ["code", code],
+    ...covers,
+    ...syntax,
+    ...diff,
+  ]);
 }
 
 /**

@@ -7,7 +7,7 @@
 import { Context, Effect, FileSystem, Path, Schema, Tracer } from "effect";
 import type { Duration } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import type { CheckInputs, CommandInputs, Definition, DownInputs, FullSyncInputs, IntegrationContext, PackageServices, Run, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
+import type { CheckInputs, Command, CommandInputs, Definition, DownInputs, FullSyncInputs, IntegrationContext, PackageServices, Run, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
 import { EffectSettings, MalformedSettings } from "../sources/manifest-schema.ts";
 import type { Called } from "../sources/manifest-schema.ts";
 import { ActiveTrace } from "../../lib/trace.ts";
@@ -50,9 +50,22 @@ function graced(command: ChildProcess.Command): ChildProcess.Command {
 
 /** The context package code runs in: the platform services, the spawner granting each child the default grace. */
 function packageServices(context: Context.Context<FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner>) {
-  const { spawn } = Context.get(context, ChildProcessSpawner.ChildProcessSpawner);
+  const spawner = Context.get(context, ChildProcessSpawner.ChildProcessSpawner);
 
-  return Context.add(packageContext(context), ChildProcessSpawner.ChildProcessSpawner, ChildProcessSpawner.make(command => spawn(graced(command))));
+  return Context.add(packageContext(context), ChildProcessSpawner.ChildProcessSpawner, ChildProcessSpawner.make(command => spawner.spawn(graced(command))));
+}
+
+/** A function a package gave, called with its receiver; what it returns is checked when it runs. */
+export type PackageFunction<I> = (this: unknown, input: I) => unknown;
+
+/** Whether `value` is a function; what it accepts and returns is up to its package. */
+export function isPackageFunction<I>(value: unknown): value is PackageFunction<I> {
+  return typeof value === "function";
+}
+
+/** `value` given to `wrap` when it is a function; anything else passes on for the parser to reject. */
+function whenFunction<I, W>(value: unknown, wrap: (fn: PackageFunction<I>) => W) {
+  return isPackageFunction<I>(value) ? wrap(value) : value;
 }
 
 // What a package's code returned can't show its requirements at run time: one that needs a service
@@ -61,10 +74,10 @@ function isEffect(value: unknown): value is Run<unknown> {
   return Effect.isEffect(value);
 }
 
-/** What `call`, a function of a definition, returns, run as the package's: a throw, a defect or anything but an Effect is its failure. */
-function ran(call: () => unknown): Called {
+/** `fn` called with `receiver` and `input`, run as the package's: a throw, a defect or anything but an Effect is its failure. */
+function ran<I>(fn: PackageFunction<I>, receiver: unknown, input: () => I): Called {
   return Effect.suspend(() => {
-    const returned = call();
+    const returned = fn.call(receiver, input());
 
     if (!isEffect(returned)) {
       return Effect.fail(new Error("it returned something other than an Effect"));
@@ -87,12 +100,12 @@ function setupContext(ctx: SetupContext<Settings>, unrun: Unrun): SetupContext<S
   };
 }
 
-/** `setup` of a definition or integration run with the context `context` builds; one that leaves an Effect of it unrun fails, `subject` naming the setup. */
-function trackedSetup(subject: string, run: (unrun: Unrun) => unknown): Called<void> {
+/** `setup` of a definition or integration called with `receiver` and the context `context` builds; one that leaves an Effect of it unrun fails, `subject` naming the setup. */
+function trackedSetup<C>(subject: string, setup: PackageFunction<C>, receiver: unknown, context: (unrun: Unrun) => C): Called<void> {
   return Effect.suspend(() => {
     const unrun = new Unrun();
 
-    return ran(() => run(unrun)).pipe(Effect.andThen(() => {
+    return ran(setup, receiver, () => context(unrun)).pipe(Effect.andThen(() => {
       const left = unrun.left();
 
       return left.length ? Effect.fail(new Error(`${subject} built Effects it never ran: ${left.join(", ")}; each needs yield* to take effect`)) : Effect.void;
@@ -109,88 +122,99 @@ function declaredSettings(settings: SettingsSchema | undefined) {
   return Schema.isSchema(settings) && settings.fields instanceof Object ? new EffectSettings(settings) : new MalformedSettings("must be a Schema.Struct from effect");
 }
 
-/** The items a `fullSync` succeeded with, each `run` returning a Called; anything else is left for full sync to reject. */
-function calledItems(items: unknown, name: string): unknown {
-  if (!Array.isArray(items)) {
+function isList<T>(value: T): value is T & ReadonlyArray<unknown> {
+  return Array.isArray(value);
+}
+
+/** The items a `fullSync` succeeded with, each `run` read once and returning a Called; anything else is left for full sync to reject. */
+function calledItems(items: unknown, name: string) {
+  if (!isList(items)) {
     return items;
   }
 
-  return items.map((each: unknown) => {
+  return items.map(each => {
     if (!(each instanceof Object) || !("run" in each)) {
       return each;
     }
-    const { run } = each;
+    const { run, ...rest } = each;
+
+    if (!isPackageFunction<(line: string) => void>(run)) {
+      return each;
+    }
     const item = "item" in each ? String(each.item) : "";
 
-    return typeof run === "function" ? { ...each, run: (output: (line: string) => void) => ran(() => Reflect.apply(run, each, [output])).pipe(Effect.withSpan(`package.${name}.fullSync.item`, { attributes: { item } })) } : each;
+    return { ...rest, run: (output: (line: string) => void) => ran(run, each, () => output).pipe(Effect.withSpan(`package.${name}.fullSync.item`, { attributes: { item } })) };
   });
 }
 
-/** A field's value when it is a function: its declared type, or any function for a value read without one. */
-type Callable<F> = unknown extends F ? (...args: Array<never>) => unknown : Extract<F, (...args: Array<never>) => unknown>;
+/** A command's handlers, read as values: a package may give anything. */
+type CommandHandlers = { readonly result?: unknown; readonly run?: unknown };
 
-function isCallable<F>(value: F): value is F & Callable<F> {
-  return typeof value === "function";
+/** A command of package `name` under `route`, each of its handlers, `result` and `run`, read once and returning a Called in its span. */
+function wrapCommand(name: string, route: string, command: Command<Settings>) {
+  const handlers: CommandHandlers = command;
+  const { result, run, ...rest } = handlers;
+  const wrap = (handler: "result" | "run", value: unknown) => whenFunction(value, (fn: PackageFunction<CommandInputs<Settings>>) => (inputs: CommandInputs<Settings>) => ran(fn, command, () => inputs).pipe(Effect.withSpan(`package.${name}.command`, { attributes: { command: route, handler } })));
+  const wrapped = { ...rest };
+
+  if ("result" in command) {
+    Object.assign(wrapped, { result: wrap("result", result) });
+  }
+  if ("run" in command) {
+    Object.assign(wrapped, { run: wrap("run", run) });
+  }
+
+  return wrapped;
 }
 
-/** A field of a definition: when it is a function, `wrap` of it; anything else passes on for the parser to reject. */
-function fn<F>(value: F, wrap: (run: Callable<F>) => unknown): unknown {
-  return isCallable(value) ? wrap(value) : value;
-}
-
-function commandsOf(commands: unknown, wrap: (route: string, command: object) => unknown): unknown {
-  if (!(commands instanceof Object) || Array.isArray(commands)) {
+function wrapCommands(name: string, commands: Definition<SettingsSchema>["commands"]) {
+  if (!(commands instanceof Object) || isList(commands)) {
     return commands;
   }
 
-  return Object.fromEntries(Object.entries(commands).map(([route, command]: [string, unknown]) => [route, command instanceof Object ? wrap(route, command) : command]));
+  return Object.fromEntries(Object.entries(commands).map(([route, command]) => [route, command instanceof Object ? wrapCommand(name, route, command) : command]));
 }
 
-/** A command of package `name` under `route`, each of its handlers, `result` and `run`, given to `wrap` with its span. */
-function wrapCommand(name: string, route: string, command: object, wrap: (handler: (...args: Array<never>) => unknown) => (inputs: CommandInputs) => Called): object {
-  const handlers = Object.fromEntries((["result", "run"] as const).flatMap(handler => {
-    if (!(handler in command)) {
-      return [];
-    }
-    const span = Effect.withSpan(`package.${name}.command`, { attributes: { command: route, handler } });
-
-    return [[handler, fn(Reflect.get(command, handler), run => (inputs: CommandInputs) => wrap(run)(inputs).pipe(span))]];
-  }));
-
-  return { ...command, ...handlers };
-}
+/** A definition's fields as read once: each function a value, as a package may give anything. */
+type DefinitionFields = Omit<Definition<SettingsSchema>, "setup" | "sync" | "fullSync" | "check" | "up" | "down"> & {
+  readonly setup?: unknown;
+  readonly sync?: unknown;
+  readonly fullSync?: unknown;
+  readonly check?: unknown;
+  readonly up?: unknown;
+  readonly down?: unknown;
+};
 
 /**
  * `definition` in the shape the parser and the call sites read: its settings as
- * `EffectSettings`, and each function, a command's handler included, returning a Called in a span
- * named for package `name`. A field that isn't a function is passed on as it is, for the parser to reject.
+ * `EffectSettings`, and each function, a command's handler included, read once, called with its
+ * receiver and returning a Called in a span named for package `name`. A field that isn't a function
+ * is passed on as it is, for the parser to reject.
  */
-export function effectDefinition(name: string, definition: Definition<SettingsSchema>): object {
-  const { settings, commands, setup, sync, fullSync, check, up, down, ...rest } = definition;
+export function effectDefinition(name: string, definition: Definition<SettingsSchema>) {
+  const fields: DefinitionFields = definition;
+  const { settings, commands, setup, sync, fullSync, check, up, down, ...rest } = fields;
   const span = (what: string) => Effect.withSpan(`package.${name}.${what}`);
+  const lifecycle = <I>(what: string, value: unknown) => whenFunction(value, (fn: PackageFunction<I>) => (inputs: I) => ran(fn, definition, () => inputs).pipe(span(what)));
 
   return {
     ...rest,
     settings: declaredSettings(settings),
-    commands: commandsOf(commands, (route, command) => wrapCommand(name, route, command, run => inputs => ran(() => Reflect.apply(run, command, [inputs])))),
-    setup: fn(setup, run => (ctx: SetupContext<Settings>) => trackedSetup("its setup", unrun => run.call(definition, setupContext(ctx, unrun))).pipe(span("setup"))),
-    sync: fn(sync, run => (inputs: SyncInputs) => ran(() => run.call(definition, inputs)).pipe(span("sync"))),
-    fullSync: fn(fullSync, run => (inputs: FullSyncInputs) => ran(() => run.call(definition, inputs)).pipe(Effect.map(items => calledItems(items, name)), span("fullSync"))),
-    check: fn(check, run => (inputs: CheckInputs) => ran(() => run.call(definition, inputs)).pipe(span("check"))),
-    up: fn(up, run => (inputs: UpInputs) => ran(() => run.call(definition, inputs)).pipe(span("up"))),
-    down: fn(down, run => (inputs: DownInputs) => ran(() => run.call(definition, inputs)).pipe(span("down"))),
+    commands: wrapCommands(name, commands),
+    setup: whenFunction(setup, (fn: PackageFunction<SetupContext<Settings>>) => (ctx: SetupContext<Settings>) => trackedSetup("its setup", fn, definition, unrun => setupContext(ctx, unrun)).pipe(span("setup"))),
+    sync: lifecycle<SyncInputs<Settings>>("sync", sync),
+    fullSync: whenFunction(fullSync, (fn: PackageFunction<FullSyncInputs<Settings>>) => (inputs: FullSyncInputs<Settings>) => ran(fn, definition, () => inputs).pipe(Effect.map(items => calledItems(items, name)), span("fullSync"))),
+    check: lifecycle<CheckInputs<Settings>>("check", check),
+    up: lifecycle<UpInputs<Settings>>("up", up),
+    down: lifecycle<DownInputs<Settings>>("down", down),
   };
 }
 
-/** An integration's `setup`, read once, as the loader runs it for package `name`: its context tracks what it builds, as a package's setup's does. */
-export function integrationSetup(name: string, provider: string, integration: object, setup: (...args: Array<never>) => unknown) {
+/** An integration's `setup`, read once, as the loader runs it for package `name`, called with `integration`: its context tracks what it builds, as a package's setup's does. */
+export function integrationSetup(name: string, provider: string, integration: unknown, setup: PackageFunction<IntegrationContext<Settings>>) {
   const span = Effect.withSpan(`package.${name}.integration.setup`, { attributes: { provider } });
 
   return (ctx: IntegrationContext<Settings>): Effect.Effect<void, unknown, PackageServices> => {
-    return trackedSetup("it", unrun => {
-      const context: IntegrationContext<Settings> = { settings: ctx.settings, add: (handle, value) => unrun.track(Unrun.addition(handle, value), ctx.add(handle, value)) };
-
-      return Reflect.apply(setup, integration, [context]);
-    }).pipe(span);
+    return trackedSetup("it", setup, integration, (unrun): IntegrationContext<Settings> => ({ settings: ctx.settings, add: (handle, value) => unrun.track(Unrun.addition(handle, value), ctx.add(handle, value)) })).pipe(span);
   };
 }

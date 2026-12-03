@@ -16,14 +16,14 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "office-check-server-"));
 });
 
-afterEach(() => {
-  server?.stop(true);
+afterEach(async () => {
+  await server?.stop(true);
   server = undefined;
   rmSync(dir, { recursive: true, force: true });
 });
 
 /** An office with the plugins: clone plugprobe linked into the root's plugin folder, and a fake OpenCode answering `answers` by path. */
-async function officeWith(answers: (folder: string) => Record<string, unknown>) {
+async function officeWith(answers: (folder: string) => Record<string, { readonly data: ReadonlyArray<unknown> }>) {
   server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => Response.json(answers(`${dir}/.opencode/plugins/`)[new URL(request.url).pathname] ?? { data: [] }) });
   writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:${server.port} }\nstate: ./state\nplugins:\n  - name: plugprobe\n    repo: file:///nowhere/plug.git\n    ref: main\n`);
   mkdirSync(join(dir, ".office/plugins/plugprobe/.git"), { recursive: true });

@@ -171,12 +171,14 @@ function siteSettings() {
     return { source: "the renderer's defaults", url: undefined, title: "Artifacts", theme: "paper" };
   }
 
-  const settings: { [key: string]: unknown } = JSON.parse(read.stdout);
+  const settings: unknown = JSON.parse(read.stdout);
   const source = `package ${packageName}'s applied settings`;
 
-  const field = (key: string) => {
-    const value = settings[key];
+  if (typeof settings !== "object" || settings === null) {
+    fail(`${source} must be a JSON object; run office sync to publish them again`);
+  }
 
+  const field = (key: string, value: unknown) => {
     if (value !== undefined && typeof value !== "string") {
       fail(`${source}: ${key} must be a string; run office sync to publish them again`);
     }
@@ -184,9 +186,11 @@ function siteSettings() {
     return value;
   };
 
-  const url = field("url");
+  const url = field("url", "url" in settings ? settings.url : undefined);
+  const title = field("title", "title" in settings ? settings.title : undefined);
+  const theme = field("theme", "theme" in settings ? settings.theme : undefined);
 
-  return { source, url: url?.replace(/\/+$/, ""), title: field("title") ?? "Artifacts", theme: field("theme") ?? "paper" };
+  return { source, url: url?.replace(/\/+$/, ""), title: title ?? "Artifacts", theme: theme ?? "paper" };
 }
 
 /** The themes in a folder, each file `<id>.json`; `label` names the folder in errors. */

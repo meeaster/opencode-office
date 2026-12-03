@@ -33,7 +33,7 @@ export type FakeMiseWorld = {
 };
 
 /** The registry fixture offices read: the office package's tools, bun, and aws-cli by its aliases. */
-export const fixtureRegistry: Record<string, string> = Object.fromEntries([...officeRegistry.map(({ short, backends }) => [short, backends[0]]), ["bun", "core:bun"], ["aws-cli", "aqua:aws/aws-cli"], ["aws", "aqua:aws/aws-cli"], ["awscli", "aqua:aws/aws-cli"]]);
+export const fixtureRegistry: Record<string, string> = Object.fromEntries<string>([...officeRegistry.map(({ short, backends }) => [short, backends[0]] as const), ["bun", "core:bun"], ["aws-cli", "aqua:aws/aws-cli"], ["aws", "aqua:aws/aws-cli"], ["awscli", "aqua:aws/aws-cli"]]);
 
 /** A world whose host mise is the file at `path` (it must exist: office reads its real path), reporting the version offices pin, with the fixture registry. */
 export function pinnedWorld(path: string): FakeMiseWorld {

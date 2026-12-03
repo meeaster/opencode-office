@@ -271,12 +271,12 @@ const configFile = Effect.fnUntraced(function* (path: string) {
   if (text === undefined) {
     return invalid;
   }
-  const document = Result.try((): unknown => Bun.JSONC.parse(text));
+  const document = Result.try(() => decode(ConfigDocument, Bun.JSONC.parse(text)));
 
   if (Result.isFailure(document)) {
     return invalid;
   }
-  const read = decode(ConfigDocument, document.success);
+  const read = document.success;
 
   if (Result.isFailure(read)) {
     return [{ ...file, notes: ["doesn't have the shape OpenCode reads, so its plugins and MCP servers aren't listed"] }];

@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Schema } from "effect";
 
 const source = join(import.meta.dir, "..");
 let root: string;
@@ -133,7 +134,9 @@ test("launcher resolves mise shims and falls back to native when the shim is sta
 
 test("the plugin's SessionStart hook prints the office package's session scope", () => {
   const office = join(root, ".office/packages/office");
-  const hooks = JSON.parse(readFileSync(join(plugin, "hooks/hooks.json"), "utf8")).hooks.SessionStart[0].hooks as Array<{ command: string }>;
+  const Hooks = Schema.Array(Schema.Struct({ command: Schema.String }));
+  const hooksFile = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ hooks: Schema.Struct({ SessionStart: Schema.NonEmptyArray(Schema.Struct({ hooks: Hooks })) }) })))(readFileSync(join(plugin, "hooks/hooks.json"), "utf8"));
+  const hooks = hooksFile.hooks.SessionStart[0].hooks;
 
   cpSync(join(source, "../office/session-scope.txt"), join(office, "session-scope.txt"));
 

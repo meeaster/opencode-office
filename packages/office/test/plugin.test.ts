@@ -2,15 +2,16 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Location, Mcp, Plugin, Skill, Tool } from "@opencode/plugin/effect";
+import { Location, Skill } from "@opencode/plugin/effect";
+import type { Mcp, Tool } from "@opencode/plugin/effect";
 import type { MCPEditor } from "@opencode/plugin/effect/mcp";
 import type { SessionHooks } from "@opencode/plugin/effect/session";
 import type { SkillEditor } from "@opencode/plugin/effect/skill";
 import type { ToolEditor } from "@opencode/plugin/effect/tool";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
-import { effectPluginContext, officePlugin, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { effectPluginContext, hookHandler, mcpEditor, officePlugin, promptEvent, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import { officeInstructions } from "../plugin/instructions.ts";
 import { run } from "../../../test/support/effect.ts";
 
@@ -30,22 +31,23 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const skill = (id: string, path: string) => ({ id, name: id, description: id, path, content: "" }) as Skill.Info;
+const skill = (id: string, path: string) => Schema.decodeUnknownSync(Skill.Info)({ id, name: id, description: id, path, content: "" });
+
+const toolEditor = (add: (info: Tool.Info) => void): ToolEditor => ({ add, list: () => [], get: () => undefined, namespace: () => {}, update: () => {}, remove: () => {} });
 
 /** The office plugin started with fake domains that apply skill transforms in registration order, as OpenCode does. */
 async function started(settings: { ignore_claude_synced_skills: boolean; ignore_skill_folders: Array<string> }) {
-  const plugin = await officePlugin<Plugin.Plugin>("office", office, { office: settings });
+  const plugin = await officePlugin("office", office, { office: settings });
   const transforms: Array<(editor: SkillEditor) => void> = [];
   const registrations: Array<() => void> = [];
   const reloads: Array<() => void> = [];
   const mcpReloads: Array<() => void> = [];
-  const prompts: Array<(event: SessionHooks["prompt"]) => Effect.Effect<void>> = [];
+  const prompts: Array<(events: Partial<SessionHooks>) => Effect.Effect<void>> = [];
   const puts: Array<{ key: string; value: unknown }> = [];
   const tools: Array<Tool.Info> = [];
   const servers = new Map<string, Mcp.ServerConfig>();
   let mcp: ((editor: MCPEditor) => void) | undefined;
-  // SAFETY: The fixture creates an absolute directory, the only location field the plugin uses.
-  const location = { directory: office } as Location.Info;
+  const location = Schema.decodeUnknownSync(Location.PublicRef)({ directory: office });
 
   const load = () => {
     const skills = new Map<string, Skill.Info>();
@@ -79,11 +81,11 @@ async function started(settings: { ignore_claude_synced_skills: boolean; ignore_
       reload: () => Effect.sync(() => reloads.splice(0).forEach(resolve => resolve())),
     },
     session: {
-      hook: (_name, handler) => Effect.sync(() => (prompts.push(handler as (event: SessionHooks["prompt"]) => Effect.Effect<void>), { dispose: Effect.void })),
+      hook: (name, handler) => Effect.sync(() => (prompts.push(hookHandler(name, handler)), { dispose: Effect.void })),
       instructions: { entry: { list: () => Effect.succeed([]), put: entry => Effect.sync(() => void puts.push({ key: entry.key, value: entry.value })), remove: () => Effect.void } },
       compact: () => Effect.die("not called"),
     },
-    tool: { transform: callback => Effect.sync(() => (callback({ add: (info: Tool.Info) => void tools.push(info) } as ToolEditor), { dispose: Effect.void })) },
+    tool: { transform: callback => Effect.sync(() => (callback(toolEditor(info => void tools.push(info))), { dispose: Effect.void })) },
     mcp: {
       transform: callback => Effect.sync(() => ((mcp = callback), { dispose: Effect.void })),
       reload: () => Effect.sync(() => mcpReloads.splice(0).forEach(resolve => resolve())),
@@ -96,12 +98,12 @@ async function started(settings: { ignore_claude_synced_skills: boolean; ignore_
     registered: () => next(registrations),
     reloaded: () => next(reloads),
     mcpReloaded: () => next(mcpReloads),
-    prompt: (sessionID: string) => Effect.runPromise(Effect.forEach(prompts, hook => hook({ sessionID } as SessionHooks["prompt"]), { discard: true })),
+    prompt: (sessionID: string) => Effect.runPromise(Effect.forEach(prompts, hook => hook({ prompt: promptEvent(sessionID) }), { discard: true })),
     puts,
     tools,
     servers: () => {
       servers.clear();
-      mcp?.({ set: (name: string, config: Mcp.ServerConfig) => void servers.set(name, config) } as MCPEditor);
+      mcp?.(mcpEditor((name, config) => void servers.set(name, config)));
 
       return servers;
     },

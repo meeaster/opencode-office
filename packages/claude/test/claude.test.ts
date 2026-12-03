@@ -49,9 +49,9 @@ test("install runs the downloaded installer from a temporary file, in the caller
     expect(count).toBe("0");
     expect(file).toEndWith("/install.sh");
     expect(existsSync(dirname(file ?? ""))).toBe(false);
-    await expect(install({ url: `${server.url.origin}/missing`, env: { HOME: home } })).rejects.toThrow(`${server.url.origin}/missing answered 404`);
+    expect(install({ url: `${server.url.origin}/missing`, env: { HOME: home } })).rejects.toThrow(`${server.url.origin}/missing answered 404`);
   } finally {
-    server.stop(true);
+    await server.stop(true);
   }
 });
 

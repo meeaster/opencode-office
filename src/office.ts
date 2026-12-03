@@ -249,6 +249,8 @@ const isSettingPath = Schema.is(Schema.Array(Schema.Union([Schema.NonEmptyString
 
 const isScalarSetting = Schema.is(ScalarSetting);
 
+const isMapping = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
+
 /** `root` with `value` at `path`, copying each collection on the way so an aliased one elsewhere keeps its value. */
 function withDecoded(root: unknown, path: ReadonlyArray<string | number>, value: unknown): Result.Result<unknown, string> {
   if (path.length === 0) {
@@ -260,11 +262,11 @@ function withDecoded(root: unknown, path: ReadonlyArray<string | number>, value:
     return Result.all(root.map((item: unknown, index) => index === part ? withDecoded(item, rest, value) : Result.succeed(item)));
   }
 
-  if (root === null || typeof root !== "object") {
+  if (!isMapping(root)) {
     return Result.fail(`office.yaml: no setting at ${where([...path])}`);
   }
 
-  return Result.map(withDecoded(Reflect.get(root, part), rest, value), (changed) => ({ ...root, [part]: changed }));
+  return Result.map(withDecoded(root[String(part)], rest, value), (changed) => ({ ...root, [part]: changed }));
 }
 
 /** office.yaml's text with the scalar at `path` in package `name`'s settings replaced, and the settings `validate` gave, or why nothing may be written. */

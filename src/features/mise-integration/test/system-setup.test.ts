@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import type { Mock } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -27,7 +28,7 @@ let office: string;
 
 let printed: Array<string>;
 
-let logged: ReturnType<typeof spyOn>;
+let logged: Mock<typeof console.log>;
 
 const savedPlatform = process.env[systemPlatformVariable];
 

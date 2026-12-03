@@ -37,14 +37,14 @@ const previousPort = process.env.EXECUTOR_PORT;
 
 process.env.EXECUTOR_PORT = String(server.port);
 
-afterAll(() => {
+afterAll(async () => {
   if (previousPort === undefined) {
     delete process.env.EXECUTOR_PORT;
   } else {
     process.env.EXECUTOR_PORT = previousPort;
   }
 
-  server.stop(true);
+  await server.stop(true);
 });
 
 test("healthy setup rerun reuses its local key, saving its organization and writing Executor's address for the office plugin, without owner credentials or auth mutations", async () => {

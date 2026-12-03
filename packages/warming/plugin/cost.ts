@@ -3,7 +3,7 @@
 // warming, built in to opencode-office, can't import.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { Effect } from "effect";
+import { Effect, Option, Schema } from "effect";
 
 export interface Price {
   readonly tier?: { readonly type: "context"; readonly size: number };
@@ -70,53 +70,45 @@ export function priceKey(model: ModelRef): string {
   return `${model.providerID}/${model.id}`;
 }
 
-const isRecord = (value: unknown): value is { readonly [key: string]: unknown } => typeof value === "object" && value !== null && !Array.isArray(value);
+const Cost = Schema.Struct({ input: Schema.Finite, output: Schema.Finite, cache_read: Schema.optionalKey(Schema.Finite), cache_write: Schema.optionalKey(Schema.Finite) });
 
-const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
+const Entries = Schema.Record(Schema.String, Schema.Unknown);
 
-function priceOf(entry: { readonly [key: string]: unknown }, tier?: Price["tier"]): Price | undefined {
-  const input = num(entry.input);
-  const output = num(entry.output);
+const decodeEntries = Schema.decodeUnknownOption(Entries);
 
-  if (input === undefined || output === undefined) {
-    return undefined;
-  }
+const decodeProvider = Schema.decodeUnknownOption(Schema.Struct({ models: Entries }));
 
+const decodeModel = Schema.decodeUnknownOption(Schema.Struct({ cost: Cost }));
+
+const decodeTiers = Schema.decodeUnknownOption(Schema.Struct({ cost: Schema.Struct({ tiers: Schema.Array(Schema.Unknown) }) }));
+
+const decodeTier = Schema.decodeUnknownOption(Schema.Struct({ ...Cost.fields, tier: Schema.Struct({ type: Schema.Literal("context"), size: Schema.Finite }) }));
+
+function priceOf(cost: typeof Cost.Type, tier?: Price["tier"]): Price {
   // A model without cache prices pays the input price, as the projects package counts it.
-  return { ...(tier ? { tier } : {}), input, output, cache: { read: num(entry.cache_read) ?? input, write: num(entry.cache_write) ?? input } };
+  const price = { input: cost.input, output: cost.output, cache: { read: cost.cache_read ?? cost.input, write: cost.cache_write ?? cost.input } };
+
+  return tier === undefined ? price : { tier, ...price };
 }
+
+const entriesOf = <A>(decoded: Option.Option<A>, entries: (value: A) => ReadonlyArray<readonly [string, unknown]>) => Option.match(decoded, { onNone: () => [], onSome: entries });
 
 /** models.dev's api.json as prices by `provider/model`; models without a cost are left out. */
 export function modelsDevPrices(json: string): ReadonlyMap<string, ReadonlyArray<Price>> {
-  const parsed: unknown = JSON.parse(json);
   const prices = new Map<string, ReadonlyArray<Price>>();
 
-  if (!isRecord(parsed)) {
-    return prices;
-  }
-  for (const [provider, entry] of Object.entries(parsed)) {
-    if (!isRecord(entry) || !isRecord(entry.models)) {
-      continue;
-    }
-    for (const [id, model] of Object.entries(entry.models)) {
-      if (!isRecord(model) || !isRecord(model.cost)) {
+  for (const [provider, entry] of entriesOf(decodeEntries(JSON.parse(json)), Object.entries)) {
+    for (const [id, model] of entriesOf(decodeProvider(entry), ({ models }) => Object.entries(models))) {
+      const listed = decodeModel(model);
+
+      if (Option.isNone(listed)) {
         continue;
       }
-      const base = priceOf(model.cost);
+      const tiers = Option.match(decodeTiers(model), { onNone: () => [], onSome: ({ cost }) => cost.tiers }).flatMap(tier =>
+        Option.match(decodeTier(tier), { onNone: () => [], onSome: decoded => [priceOf(decoded, decoded.tier)] }),
+      );
 
-      if (base === undefined) {
-        continue;
-      }
-      const tiers = (Array.isArray(model.cost.tiers) ? model.cost.tiers : []).flatMap(tier => {
-        if (!isRecord(tier) || !isRecord(tier.tier) || tier.tier.type !== "context" || num(tier.tier.size) === undefined) {
-          return [];
-        }
-        const price = priceOf(tier, { type: "context", size: tier.tier.size as number });
-
-        return price ? [price] : [];
-      });
-
-      prices.set(`${provider}/${id}`, [base, ...tiers]);
+      prices.set(`${provider}/${id}`, [priceOf(listed.value.cost), ...tiers]);
     }
   }
 
@@ -212,30 +204,52 @@ export interface Totals {
 
 export const noTotals: Totals = { pings: 0, spent: 0, net: 0 };
 
-const count = (value: unknown) => num(value) ?? 0;
+/** A count as stored, with what's missing or malformed counted as zero. */
+const Count = Schema.Finite.pipe(Schema.catchDecoding(() => Effect.succeedSome(0)), Schema.withDecodingDefaultKey(Effect.succeed(0)));
+
+const StoredTotals = Schema.Struct({ pings: Count, spent: Count, net: Count });
+
+const StoredGap = Schema.Struct({ start: Schema.Finite, pings: Count, spent: Count });
+
+const decodeTotals = Schema.decodeUnknownOption(StoredTotals);
+
+const decodeWarming = Schema.decodeUnknownOption(Schema.Struct({
+  warming: Schema.Struct({
+    ...StoredTotals.fields,
+    off: Schema.optionalKey(Schema.Unknown),
+    session: Schema.optionalKey(Schema.Unknown),
+    gap: Schema.optionalKey(StoredGap.pipe(Schema.catchDecoding(() => Effect.succeedNone))),
+  }),
+}));
+
+const isJsonObject = (value: Schema.Json | undefined): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Totals as stored, with what's missing or malformed counted as zero. */
-export const totalsOf = (value: unknown): Totals => (isRecord(value) ? { pings: count(value.pings), spent: count(value.spent), net: count(value.net) } : noTotals);
+export const totalsOf = (value: unknown): Totals => Option.getOrElse(decodeTotals(value), () => noTotals);
 
 /** Warming's ledger in this session's metadata; totals another session wrote, as in a fork, count as none. */
 export function ledgerOf(metadata: unknown, sessionID: string): Ledger {
-  const warming = isRecord(metadata) && isRecord(metadata.warming) ? metadata.warming : {};
-  const off = warming.off === true;
+  const decoded = decodeWarming(metadata);
 
-  if (warming.session !== undefined && warming.session !== sessionID) {
-    return { off, ...noTotals };
+  if (Option.isNone(decoded)) {
+    return { off: false, ...noTotals };
   }
-  const gap = isRecord(warming.gap) && num(warming.gap.start) !== undefined ? { start: warming.gap.start as number, pings: count(warming.gap.pings), spent: count(warming.gap.spent) } : undefined;
+  const { off, session, gap, pings, spent, net } = decoded.value.warming;
+  const ledger = { off: off === true, pings, spent, net };
 
-  return { off, ...totalsOf(warming), ...(gap ? { gap } : {}) };
+  if (session !== undefined && session !== sessionID) {
+    return { ...ledger, ...noTotals };
+  }
+
+  return gap === undefined ? ledger : { ...ledger, gap };
 }
 
 /** The session's metadata with warming's ledger changed by `change`, keeping every other key: an update replaces the whole object. */
-export function withLedger(metadata: unknown, sessionID: string, change: (ledger: Ledger) => Ledger): { readonly [key: string]: unknown } {
-  const base = isRecord(metadata) ? metadata : {};
-  const warming = isRecord(base.warming) ? base.warming : {};
+export function withLedger(metadata: Schema.JsonObject | undefined, sessionID: string, change: (ledger: Ledger) => Ledger): Schema.JsonObject {
+  const base: typeof Schema.JsonObject.Type = metadata ?? {};
   const { gap, ...next } = change(ledgerOf(base, sessionID));
-  const { gap: _dropped, ...kept } = warming;
+  const { gap: _dropped, ...kept } = isJsonObject(base.warming) ? base.warming : {};
+  const warming = { ...kept, ...next, session: sessionID };
 
-  return { ...base, warming: { ...kept, ...next, session: sessionID, ...(gap ? { gap } : {}) } };
+  return { ...base, warming: gap === undefined ? warming : { ...warming, gap: { start: gap.start, pings: gap.pings, spent: gap.spent } } };
 }

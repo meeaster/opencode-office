@@ -20,7 +20,7 @@ import { wantedFirewall } from "../firewall.ts";
 import { hostWrappers } from "../sfw.ts";
 import { atTime, failureOf, run } from "../../../../test/support/effect.ts";
 import { fakeMise as inMemory, miseFailure } from "../../../../test/support/mise.ts";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { readOffice } from "../../../../test/support/office.ts";
@@ -159,12 +159,14 @@ function memoryMise({ at = join(dir, "path/mise"), version = "2026.11.7", fail =
   });
 }
 
-type Request = { args: Array<string>; cwd: string; noConfig: string | undefined };
+const Request = Schema.fromJsonString(Schema.Struct({ args: Schema.Array(Schema.String), cwd: Schema.String, noConfig: Schema.optionalKey(Schema.String) }));
+
+type Request = typeof Request.Type;
 
 function requests(): Array<Request> {
   const path = join(dir, "requests");
 
-  return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
+  return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").map((line) => Schema.decodeUnknownSync(Request)(line)) : [];
 }
 
 
@@ -438,7 +440,7 @@ test("integrity failures fail closed, and bootstrap checks the exact executable 
     expect((await run(installedTool("mise")))?.version).toBe("2026.11.7");
     expect(readdirSync(join(hostToolsRoot(hostFolders()), "bin"))).toEqual(["mise"]);
   } finally {
-    server.stop(true);
+    await server.stop(true);
   }
 
   expect(authoritativeDigest(null)).toBeUndefined();

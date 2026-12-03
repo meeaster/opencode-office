@@ -2,9 +2,10 @@ import { afterAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Mcp, Plugin } from "@opencode/plugin/effect";
+import type { Mcp } from "@opencode/plugin/effect";
 import type { MCPEditor } from "@opencode/plugin/effect/mcp";
 import { Effect, Redacted, Schema } from "effect";
+import type { Host } from "@office/sdk";
 import { run } from "../../../test/support/effect.ts";
 import { effectPluginContext, mcpEditor, officePlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import { storeValue } from "../../secrets/store.ts";
@@ -44,7 +45,7 @@ const store = (office: string, value: string) => run(storeValue(office, "secrets
  */
 async function start(routes: Routes, name: string, { token = "github_pat_stored", recipientFile }: { token?: string; recipientFile?: string } = {}) {
   const office = join(scratch, name);
-  const loaded = await officePlugin<Plugin.Plugin>("github", office, { github: applied(routes) });
+  const loaded = await officePlugin("github", office, { github: applied(routes) });
   const transforms: Array<(editor: MCPEditor) => void> = [];
   let skill = "";
   let reloaded = Promise.withResolvers<void>();
@@ -170,10 +171,18 @@ test("with act off, the skill drops its act section", async () => {
   expect(sections).toEqual(["With the token", "Workflows", "This office's GitHub"]);
 });
 
+interface Added {
+  readonly secrets: Array<unknown>;
+  readonly apps: Array<unknown>;
+  readonly tools: Array<string>;
+}
+
+const decodeTool = Schema.decodeUnknownSync(Schema.Struct({ name: Schema.String, minimum: Schema.String }));
+
 /** The providers setup requires with `given`, as office.yaml gives them, and what it and the executor adapter add to each registry. */
-async function setUp(given: Routes): Promise<{ requires: Array<string>; secrets: Array<unknown>; apps: Array<unknown>; tools: Array<string> }> {
+async function setUp(given: Routes): Promise<Added & { requires: Array<string> }> {
   const requires: Array<string> = [];
-  const added: { secrets: Array<unknown>; apps: Array<unknown>; tools: Array<string> } = { secrets: [], apps: [], tools: [] };
+  const added: Added = { secrets: [], apps: [], tools: [] };
   const inputs = {
     settings: applied(given),
     registry: () => Effect.void,
@@ -185,7 +194,7 @@ async function setUp(given: Routes): Promise<{ requires: Array<string>; secrets:
         added.apps.push(value);
       }
       if (registry.id === "tools.requirements") {
-        const tool = value as { name: string; minimum: string };
+        const tool = decodeTool(value);
 
         added.tools.push(`${tool.name}@${tool.minimum}`);
       }
@@ -213,6 +222,8 @@ test("GITHUB_TOKEN is declared only while the direct route is on, and only execu
   expect(await setUp({ executor_app: true, opencode_mcp: false })).toMatchObject({ requires: ["executor_app needs executor"], secrets: [], apps: [{ directory: "executor-app" }] });
 });
 
+const host: Host = { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } };
+
 const linters = ["actionlint@1.7.12", "shellcheck@0.11.0", "zizmor@1.33.1"];
 
 test("the workflow linters are always required, and act unless act is off", async () => {
@@ -235,7 +246,7 @@ test("with act on, office check runs docker info and warns naming Docker only wh
     process.env.PATH = `${bin}:${previous.PATH}`;
     process.env.FAKE_DOCKER_STATUS = String(status);
     try {
-      const problems = await run(definition.check!({ settings: applied({ act }) } as Parameters<NonNullable<typeof definition.check>>[0]));
+      const problems = await run(definition.check!({ office: { dir: scratch, name: "test", mode: "host", launcher: "office" }, entries: () => [], settings: applied({ act }), machineData: join(scratch, "machine"), host }));
 
       return { problems, calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [] };
     } finally {

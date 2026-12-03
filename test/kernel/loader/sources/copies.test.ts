@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -174,8 +173,13 @@ test("with OpenCode listening, sync asks for a restart when it links a plugin or
 
   await new Promise(resolve => server.once("listening", resolve));
 
-  const host = `name: t\nopencode: { mode: host, url: http://127.0.0.1:${(server.address() as AddressInfo).port} }\n`;
-  const notice = (name: string) => `restart OpenCode to load plugin ${name}: a running server doesn't follow a new or moved plugin link (restart the server at http://127.0.0.1:${(server.address() as AddressInfo).port})`;
+  const address = server.address();
+
+  if (address === null || typeof address === "string") {
+    throw new Error("the stand-in server has no TCP address");
+  }
+  const host = `name: t\nopencode: { mode: host, url: http://127.0.0.1:${address.port} }\n`;
+  const notice = (name: string) => `restart OpenCode to load plugin ${name}: a running server doesn't follow a new or moved plugin link (restart the server at http://127.0.0.1:${address.port})`;
 
   try {
     writePackage(join(office, "packages/demo/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
@@ -227,7 +231,7 @@ test("sync removes a copied package whose entry is gone, even an edited copy, an
   expect(changes).toEqual([
     "removed .office/packages/demo/, which office.yaml no longer lists",
     "wrote .office/runtime/settings.json",
-    unmanaged,
+    expect.stringMatching(unmanaged),
     "linked packages/node_modules/@office to the published package set, for editors",
     "office.lock: removed demo",
   ]);
@@ -236,7 +240,7 @@ test("sync removes a copied package whose entry is gone, even an edited copy, an
   expect(readFileSync(join(office, "out/marker.md"), "utf8")).toBe("from the package\n");
   expect(readFileSync(join(office, "out/my-page/index.md"), "utf8")).toBe("the office's own\n");
   expect(existsSync(join(office, "packages/own/office.ts"))).toBe(true);
-  expect(await sync(await readOffice(office))).toEqual([unmanaged]);
+  expect(await sync(await readOffice(office))).toEqual([expect.stringMatching(unmanaged)]);
 });
 
 test("a package set that can't be read runs no package's sync function, and the next sync that reads it does", async () => {
@@ -320,7 +324,7 @@ test("sync locks a Git package's commit in office.lock, keeps the entry when a c
   expect(failed.length).toBe(1);
   expect(failed[0]).toContain(`revision ${gone}`);
   expect(readFileSync(lock, "utf8")).toBe(unreachable);
-  expect(readFileSync(record, "utf8")).toBe(installed[0]!);
+  expect(readFileSync(record, "utf8")).toBe(installed[0]);
 
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
   expect(await sync(await readOffice(office), { scope: "packages" })).toContain("office.lock: removed demo");
@@ -355,11 +359,11 @@ test("sync installs the built-in packages from the tool and restores an edited c
   expect(restored).toEqual([
     expect.stringMatching(/^restored \.office\/packages\/office, undoing edits to skills\/office\/SKILL\.md \(edited\);/),
     expect.stringMatching(/^restored \.office\/packages\/knowledge, undoing edits to README\.md \(removed\);/),
-    unmanaged,
+    expect.stringMatching(unmanaged),
   ]);
   expect(readFileSync(skill, "utf8")).toBe(original);
   expect(await run(readReceipts(office))).toEqual(received);
-  expect(await sync(await readOffice(office))).toEqual([unmanaged]);
+  expect(await sync(await readOffice(office))).toEqual([expect.stringMatching(unmanaged)]);
 });
 
 test("the required office package ignores the Claude app's synced skills unless turned off, and takes more folders as a list", async () => {
@@ -372,7 +376,7 @@ test("the required office package ignores the Claude app's synced skills unless 
 
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    settings:\n      ignore_claude_synced_skills: false\n      ignore_skill_folders:\n        - ~/other/skills\n");
 
-  expect(await sync(await readOffice(office))).toEqual(["wrote .office/runtime/settings.json", unmanaged]);
+  expect(await sync(await readOffice(office))).toEqual(["wrote .office/runtime/settings.json", expect.stringMatching(unmanaged)]);
   expect(await run(readAppliedSettings(office, "office"))).toEqual({ ignore_claude_synced_skills: false, ignore_skill_folders: ["~/other/skills"] });
 
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    settings:\n      ignore_skill_folders: ~/.claude/skills/synced\n");

@@ -2,7 +2,6 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Plugin } from "@opencode/plugin/effect";
 import { Effect, Redacted, Schema } from "effect";
 import { EffectSettings, settingProperties, settingVariable } from "../../../src/loader/sources/manifest-schema.ts";
 import { run } from "../../../test/support/effect.ts";
@@ -38,7 +37,7 @@ const registered = { dispose: Effect.void };
  */
 async function plugin(routes: Routes, name: string, { key = "dpk_stored-key", recipientFile }: { key?: string; recipientFile?: string } = {}) {
   const office = join(scratch, name);
-  const loaded = await officePlugin<Plugin.Plugin>("design", office, { design: { port: 41_441, url: "", oauth: false, ...routes } });
+  const loaded = await officePlugin("design", office, { design: { port: 41_441, url: "", oauth: false, ...routes } });
   const servers: Array<string> = [];
   const keys: Array<string> = [];
   let skill = "";

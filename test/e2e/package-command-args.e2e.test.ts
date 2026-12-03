@@ -3,7 +3,8 @@
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { sha256 } from "../../packages/seeds/store.ts";
+import { Result } from "effect";
+import { parseReceipts, receiptsFile, sha256 } from "../../packages/seeds/store.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 
@@ -98,7 +99,7 @@ test("the seeds commands office prints for paths that look like options run as p
   const { dir, env, cli, select } = fixture("printed");
   const paths = ["--help", "--office=elsewhere", "--"];
   const declare = (text: string) => writePackage(join(dir, "packages/flags/office.ts"), definitionText(`{setup: c => Effect.all([${paths.map(path => `seeds.add(c,{destination:${JSON.stringify(path)},text:${JSON.stringify(text)}})`).join(",")}], {discard: true})}`, 'import {seeds} from "@office/seeds";'), { dependencies: ["seeds"] });
-  const receipts = () => JSON.parse(read(join(dir, ".office/seeds/receipts.json"))).receipts;
+  const receipts = () => Object.fromEntries(Result.getOrThrow(parseReceipts(read(join(dir, receiptsFile)))));
   const rootEntries = readdirSync(root).sort();
 
   /** Runs a printed command line through the shell, from the office's folder, as the owner would paste it. */

@@ -68,7 +68,7 @@ export function holdsCodex(dir: string): boolean {
  * that holds a `codex`, so the installer's PATH check passes and it finds no other Codex to warn
  * about, the two conditions under which it writes a shell startup file.
  */
-export function installerEnvironment(env: Env, hasCodex: (dir: string) => boolean = holdsCodex): Env {
+export function installerEnvironment<E extends Env>(env: E, hasCodex: (dir: string) => boolean = holdsCodex) {
   const dir = installDir(env);
   const rest = (env.PATH ?? "").split(":").filter(entry => entry !== dir && !hasCodex(entry));
 

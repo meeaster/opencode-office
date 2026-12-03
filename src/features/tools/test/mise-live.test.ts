@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 
 import { Mise } from "../mise/mise.ts";
 import type { Isolation, MiseOperations } from "../mise/mise.ts";
@@ -39,12 +39,14 @@ process.stderr.write(read(name + ".err") ?? "");
 process.exit(Number(read(name + ".status") ?? 0));
 `;
 
-type Call = { args: Array<string>; cwd: string; env: Record<string, string>; files: Record<string, string>; links: Array<string> };
+const Call = Schema.fromJsonString(Schema.Struct({ args: Schema.Array(Schema.String), cwd: Schema.String, env: Schema.Record(Schema.String, Schema.String), files: Schema.Record(Schema.String, Schema.String), links: Schema.Array(Schema.String) }));
+
+type Call = typeof Call.Type;
 
 function calls(): Array<Call> {
   const path = join(dir, "fake/calls");
 
-  return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+  return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map(line => Schema.decodeUnknownSync(Call)(line)) : [];
 }
 
 /** What the stand-in answers to `name`: its output, standard error and status. */

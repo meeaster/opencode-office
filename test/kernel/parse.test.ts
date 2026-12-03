@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 import { Result, Schema } from "effect";
 
-import { decode, decodeOptions, issueLines, openDecodeOptions } from "../../src/parse.ts";
+import { decode, decodeOptions, issueLines, openDecodeOptions, parseJson } from "../../src/parse.ts";
 import { parsePackageLock, parseToolLock } from "../../src/lock-schema.ts";
 import { mappingOf } from "../../src/schema.ts";
 
@@ -16,6 +16,11 @@ test("decode gives the value, or every issue as `<field>: <message>`, a list pos
 
   expect(decode(Document, { references: [{}] })).toEqual(Result.fail(["name: Missing key", "references[0].url: Missing key"]));
   expect(decode(Document, [])).toEqual(Result.fail(["the file: Expected object"]));
+});
+
+test("parseJson reads any JSON text, a number too large for a double included, and gives JSON.parse's reason for text that isn't", () => {
+  expect(parseJson('{ "a": [1e400, null] }')).toEqual(Result.succeed({ a: [Infinity, null] }));
+  expect(Result.isFailure(parseJson("{ not json"))).toBe(true);
 });
 
 test("decoding another program's output drops the keys the schema doesn't declare", () => {

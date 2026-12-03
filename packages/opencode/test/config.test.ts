@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { CheckInputs, Entries, OfficeInfo, SyncInputs } from "@office/sdk";
+import { Effect } from "effect";
+import type { Entries, Host, OfficeInfo } from "@office/sdk";
 import { failureOf, run } from "../../../test/support/effect.ts";
 import { readEntries } from "../../../src/gather.ts";
 import definition from "../office.ts";
@@ -28,9 +29,12 @@ const entriesOf = (...added: Array<[owner: string, entry: ConfigEntry]>): Entrie
 
 const office = (mode: OfficeInfo["mode"] = "managed-host"): OfficeInfo => ({ dir: join(root, "office"), name: "test", mode, launcher: "office" });
 
-// SAFETY: the opencode package's sync and check read only office, entries and machineData.
-const sync = (entries: Entries) => run(definition.sync!({ office: office(), entries, settings: {}, machineData: machineData() } as unknown as SyncInputs<{}>));
-const check = (entries: Entries, mode?: OfficeInfo["mode"]) => run(definition.check!({ office: office(mode), entries, settings: {}, machineData: machineData() } as unknown as CheckInputs<{}>));
+const host: Host = { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } };
+
+const syncInputs = (entries: Entries) => ({ office: office(), entries, settings: {}, machineData: machineData(), exclude: () => Effect.void, updateExcluded: () => Effect.succeed([]) });
+
+const sync = (entries: Entries) => run(definition.sync!(syncInputs(entries)));
+const check = (entries: Entries, mode?: OfficeInfo["mode"]) => run(definition.check!({ office: office(mode), entries, settings: {}, machineData: machineData(), host }));
 
 const worktrees = ["worktrees", { key: "worktree.directory", value: "/office/worktrees" }] as [string, ConfigEntry];
 
@@ -48,7 +52,7 @@ test("sync merges the entries into one document for the managed server, and remo
 
 test("a key the owner's own file sets is left out, and check names the key, the package and the file", async () => {
   mkdirSync(join(root, "office/.opencode"));
-  writeFileSync(join(root, "office/.opencode/opencode.jsonc"), '{\n  // the owner\'s\n  "worktree": { "directory": "/mine" },\n}\n');
+  writeFileSync(join(root, "office/.opencode/opencode.jsonc"), '{\n  // the owner\'s\n  "worktree": { "directory": "/mine" },\n  "limit": 1e400,\n}\n');
   const entries = entriesOf(worktrees, ["notes", { key: "share", value: "manual" }]);
 
   await sync(entries);
@@ -77,7 +81,7 @@ test("names an object inherits are ordinary keys, and with no entries a malforme
 });
 
 test("a key inside another package's key fails sync, naming both", async () => {
-  const message = (await failureOf(definition.sync!({ office: office(), entries: entriesOf(worktrees, ["other", { key: "worktree", value: {} }]), settings: {}, machineData: machineData() } as unknown as SyncInputs<{}>)))?.message;
+  const message = (await failureOf(definition.sync!(syncInputs(entriesOf(worktrees, ["other", { key: "worktree", value: {} }])))))?.message;
 
   expect(message).toContain("worktree.directory from the worktrees package and worktree from the other package overlap");
 });

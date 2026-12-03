@@ -249,19 +249,21 @@
     });
 
     for (const button of shelf.querySelectorAll(".copy")) {
-      button.addEventListener("click", async () => {
+      button.addEventListener("click", () => {
         const address = new URL(button.dataset.url, location.href).href;
+        const show = (state, message) => {
+          button.dataset.state = state;
+          status.textContent = message;
+          setTimeout(() => delete button.dataset.state, 1600);
+        };
 
-        try {
-          await navigator.clipboard.writeText(address);
-          button.dataset.state = "copied";
-          status.textContent = `Copied ${address}`;
-        } catch {
-          button.dataset.state = "failed";
-          status.textContent = `Couldn't copy the link: ${address}`;
-        }
-
-        setTimeout(() => delete button.dataset.state, 1600);
+        // Through a promise's executor, so a browser without navigator.clipboard fails like a refusal.
+        new Promise((resolve) => {
+          resolve(navigator.clipboard.writeText(address));
+        }).then(
+          () => show("copied", `Copied ${address}`),
+          () => show("failed", `Couldn't copy the link: ${address}`),
+        );
       });
 
       button.hidden = false;

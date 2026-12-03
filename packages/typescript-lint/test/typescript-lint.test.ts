@@ -4,7 +4,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 
-import type { Plugin, Skill } from "@opencode/plugin/effect";
+import type { Skill } from "@opencode/plugin/effect";
 import { Effect, Logger } from "effect";
 
 import { builtinFiles } from "../../../src/tool.ts";
@@ -123,7 +123,7 @@ test("offices get the skill's script and vendored code, without the package's te
 
 test("the plugin registers the installed SKILL.md, and keeps the last good skill when it can't be read", async () => {
   const office = join(scratch, "office");
-  const plugin = await officePlugin<Plugin.Plugin>("typescript-lint", office, { "typescript-lint": {} });
+  const plugin = await officePlugin("typescript-lint", office, { "typescript-lint": {} });
   const path = join(office, ".office/packages/typescript-lint/skills/typescript-lint/SKILL.md");
   const text = readFileSync(path, "utf8");
   const transforms: Array<() => void> = [];

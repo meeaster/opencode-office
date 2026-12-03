@@ -70,8 +70,13 @@ const bothConnection =
 const noConnection =
   "This office connects no sessions to it: there is no `doop` MCP server and no `doop` Executor app, so this session has no Doop tools. The user designs in the browser. To give sessions the tools, the office turns on `opencode_mcp` (the `doop` MCP server, with an agent key) or `executor_app` (the `doop` Executor app, with the executor package) in the design package's settings in office.yaml, and runs office sync.";
 
+interface Route {
+  readonly connection: string;
+  readonly omit: ReadonlyArray<string>;
+}
+
 /** How this office's sessions reach Doop, and the skill's sections for routes that are off, which it leaves out. */
-function route(settings: Settings): { connection: string; omit: ReadonlyArray<string> } {
+function route(settings: Settings): Route {
   if (direct(settings) && settings.executor_app) {
     return { connection: bothConnection, omit: [] };
   }

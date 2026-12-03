@@ -2,9 +2,10 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Location, Plugin, Skill } from "@opencode/plugin/effect";
+import { Location } from "@opencode/plugin/effect";
+import type { Skill } from "@opencode/plugin/effect";
 import type { SkillEditor } from "@opencode/plugin/effect/skill";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 
 import type { AppliedSettings } from "../../sdk/applied-settings.ts";
 import { effectPluginContext, officePlugin, skillEditor, startPlugin } from "../support/plugin-office.fixture.ts";
@@ -25,10 +26,9 @@ for (const { name, id, settings } of cases) {
     let close: (() => Promise<void>) | undefined;
 
     try {
-      const plugin = await officePlugin<Plugin.Plugin>(name, office, { [name]: settings });
+      const plugin = await officePlugin(name, office, { [name]: settings });
       const transforms: Array<(editor: SkillEditor) => void> = [];
-      // SAFETY: The fixture creates an absolute directory, the only location field the plugin uses.
-      const location = { directory: office } as Location.Info;
+      const location = Schema.decodeUnknownSync(Location.Info)({ directory: office, project: { id: "fixture", directory: office, canonical: office } });
 
       const skills = () => {
         const added = new Map<string, Skill.Info>();

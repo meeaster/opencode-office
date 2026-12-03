@@ -112,7 +112,7 @@ test("verbose plain output prints every subprocess line as it comes", async () =
 test("the plain renderer never prompts, and a stop or an interruption goes to stderr", async () => {
   const { out, err, reporter } = plain();
 
-  await expect(run(reporter.ask({ kind: "confirm", message: "Install?" }))).rejects.toThrow("no prompt opens without a terminal");
+  expect(run(reporter.ask({ kind: "confirm", message: "Install?" }))).rejects.toThrow("no prompt opens without a terminal");
   await run(Effect.andThen(reporter.stopped("sync failed\n  - references/b"), reporter.interrupted()));
 
   expect(out).toEqual([]);

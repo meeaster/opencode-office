@@ -253,7 +253,7 @@ test("activation switches one link: the record and PATH name the same generation
   const generations = readdirSync(join(tools, "generations"));
   const refused = fakeMise();
 
-  await expect(apply(refused)).rejects.toThrow(`${currentLink(tools)} isn't the link office switches between its tool generations; move it aside`);
+  expect(apply(refused)).rejects.toThrow(`${currentLink(tools)} isn't the link office switches between its tool generations; move it aside`);
   expect(refused.calls).toEqual([]);
   expect(readdirSync(join(tools, "generations"))).toEqual(generations);
 });

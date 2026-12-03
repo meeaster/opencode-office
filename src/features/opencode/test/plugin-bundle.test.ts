@@ -64,7 +64,7 @@ test("a pulled plugin bundles the SDK, another package's export and a file outsi
 
   write(join(delivered, "index.js"), index);
   // Evaluated with only effect and @opencode/plugin supplied, as OpenCode supplies them.
-  expect((await importPlugin<{ id: string }>(join(delivered, "index.js"))).id).toBe("a");
+  expect((await importPlugin(join(delivered, "index.js"))).id).toBe("a");
   expect((await import(join(delivered, "index.js"))).parts).toEqual(["from b", "outside the plugin folder", "function", "function"]);
 });
 

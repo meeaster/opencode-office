@@ -14,9 +14,28 @@ function location(path: ReadonlyArray<PropertyKey>): string {
   return where === "" ? "the file" : where;
 }
 
+/** Whether `value` has a JSON value's shape; any number counts, as JSON.parse reads `1e400` as Infinity. */
+function isJson(value: unknown): value is Schema.Json {
+  if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return true;
+  }
+
+  if (Array.isArray(value)) {
+    return value.every(isJson);
+  }
+
+  return typeof value === "object" && Object.values(value).every(isJson);
+}
+
 /** `text` parsed as JSON, or why it isn't JSON, in JSON.parse's words. */
-export function parseJson(text: string): Result.Result<unknown, string> {
-  return Result.try({ try: (): unknown => JSON.parse(text), catch: (error) => (error instanceof Error ? error.message : String(error)) });
+export function parseJson(text: string): Result.Result<Schema.Json, string> {
+  try {
+    const parsed: unknown = JSON.parse(text);
+
+    return isJson(parsed) ? Result.succeed(parsed) : Result.fail("not a JSON value");
+  } catch (error) {
+    return Result.fail(error instanceof Error ? error.message : String(error));
+  }
 }
 
 /** How a boundary decodes: every issue, and a key the schema doesn't declare is one. */

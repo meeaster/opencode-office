@@ -20,15 +20,15 @@ function schema<Value>(accepts: (value: unknown) => value is Value, expected: st
   };
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+const isObject = (value: unknown): value is object => typeof value === "object" && value !== null;
 
-const isSession = (value: unknown): value is { readonly sessionID: string } => isObject(value) && typeof value.sessionID === "string";
+const isSession = (value: unknown): value is { readonly sessionID: string } => isObject(value) && "sessionID" in value && typeof value.sessionID === "string";
 
-const isModel = (value: unknown): value is ModelRef => isObject(value) && typeof value.providerID === "string" && typeof value.id === "string";
+const isModel = (value: unknown): value is ModelRef => isObject(value) && "providerID" in value && typeof value.providerID === "string" && "id" in value && typeof value.id === "string";
 
-const isStatus = (value: unknown): value is { readonly sessionID: string; readonly model?: ModelRef } => isSession(value) && ((value as Record<string, unknown>).model === undefined || isModel((value as Record<string, unknown>).model));
+const isStatus = (value: unknown): value is { readonly sessionID: string; readonly model?: ModelRef } => isSession(value) && (!("model" in value) || value.model === undefined || isModel(value.model));
 
-const isSet = (value: unknown): value is { readonly sessionID: string; readonly on: boolean } => isSession(value) && typeof (value as Record<string, unknown>).on === "boolean";
+const isSet = (value: unknown): value is { readonly sessionID: string; readonly on: boolean } => isSession(value) && "on" in value && typeof value.on === "boolean";
 
 /** Outputs pass through unchecked: the plugin builds them. */
 const output = <Value>() => schema((_value: unknown): _value is Value => true, "the plugin's answer");

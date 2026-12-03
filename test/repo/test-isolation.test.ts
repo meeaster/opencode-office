@@ -15,7 +15,7 @@ test("fixture tools refuse a redirected state directory or executable before cha
 
   mkdirSync(sentinel);
   symlinkSync(sentinel, state);
-  await expect(applyOfficeTools(state)).rejects.toThrow("not a test directory");
+  expect(applyOfficeTools(state)).rejects.toThrow("not a test directory");
   expect(readdirSync(sentinel)).toEqual([]);
 
   const other = join(root, "other");
@@ -24,7 +24,7 @@ test("fixture tools refuse a redirected state directory or executable before cha
   mkdirSync(join(other, "tools/fixture"), { recursive: true });
   writeFileSync(target, "owner bytes");
   symlinkSync(target, join(other, "tools/fixture/sops"));
-  await expect(applyOfficeTools(other)).rejects.toThrow("EEXIST");
+  expect(applyOfficeTools(other)).rejects.toThrow("EEXIST");
   expect(readFileSync(target, "utf8")).toBe("owner bytes");
 });
 

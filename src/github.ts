@@ -47,7 +47,7 @@ const Hosts = Schema.NullishOr(Schema.Record(Schema.String, Schema.NullishOr(loo
 
 /** The host names in the text of a hosts.yml; none when it isn't one. */
 function hostNames(text: string): Array<string> {
-  let document;
+  let document: unknown;
 
   try {
     document = parse(text);

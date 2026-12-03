@@ -73,7 +73,7 @@ export const appliedSettingsFile = Effect.fn("AppliedSettings.appliedSettingsFil
   return file;
 });
 
-function isObject(value: unknown): value is { [key: string]: unknown } {
+function isObject(value: Schema.Json): value is Schema.JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -83,7 +83,7 @@ function isObject(value: unknown): value is { [key: string]: unknown } {
  * writes them (`-0` is `0`). Throws for a number JSON can't hold. Never changes `value`.
  */
 export function canonicalJson(value: Schema.Json, indent?: number): string {
-  return JSON.stringify(value, (_key, item: unknown) => {
+  return JSON.stringify(value, (_key, item: Schema.Json) => {
     if (typeof item === "number" && !Number.isFinite(item)) {
       throw new RangeError("a number JSON can't hold");
     }

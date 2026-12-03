@@ -7,9 +7,9 @@ import { join } from "node:path";
 import { scope } from "../sources/manifest.ts";
 import { markedIntegration } from "../../../sdk/mark.ts";
 import { Effect } from "effect";
-import type { IntegrationContext, PackageServices } from "../../../sdk/index.ts";
-import { integrationSetup } from "./effect-definition.ts";
-import { registerSdk } from "./sdk.ts";
+import type { IntegrationContext, PackageServices, SettingsSchema } from "../../../sdk/index.ts";
+import { integrationSetup, isPackageFunction } from "./effect-definition.ts";
+import { registerSdk, sdkDefault } from "./sdk.ts";
 
 /** An integration as the loader runs it: its setup, adding as its package. */
 export type Integration = { setup(ctx: IntegrationContext): Effect.Effect<void, Error, PackageServices> };
@@ -21,10 +21,6 @@ export type OptionalIntegration = { provider: string; module: string };
 type Selection = { selected: ReadonlySet<string>; unread: ReadonlySet<string> };
 
 /** An integration that can't run, or whose module is malformed: names the provider and module. */
-function isFunction(value: unknown): value is (...args: Array<unknown>) => unknown {
-  return typeof value === "function";
-}
-
 function problem({ provider, module }: OptionalIntegration, what: string) {
   return new Error(`integration ${scope}${provider} (${module}): ${what}`);
 }
@@ -67,18 +63,24 @@ export const loadIntegrations = Effect.fn("integrations.loadIntegrations")(funct
 
   return yield* Effect.forEach(active, integration => Effect.try({
     // Bun loads external TypeScript synchronously, as a definition is.
-    try: (): unknown => require(join(folder, integration.module)).default,
+    try: () => sdkDefault(require(join(folder, integration.module)), markedIntegration),
     catch: error => failure(integration, "its module failed to load", error),
-  }).pipe(Effect.flatMap(exported => {
+  }).pipe(Effect.flatMap(loaded => {
     const malformed = "its default export must be the result of Package.integration from @office/sdk, with a setup function";
-    if (!markedIntegration(exported)) {
+    if (loaded === undefined) {
       return Effect.fail(problem(integration, malformed));
     }
-    const loaded = exported;
 
     // Read once: a getter could give a different function, or throw, on a second read.
-    return Effect.try({ try: (): unknown => "setup" in loaded ? loaded.setup : undefined, catch: error => failure(integration, "its setup failed", error) }).pipe(Effect.flatMap(setup => {
-      if (!isFunction(setup)) {
+    return Effect.try({
+      try: () => {
+        const setup = "setup" in loaded ? loaded.setup : undefined;
+
+        return isPackageFunction<IntegrationContext<SettingsSchema["Type"]>>(setup) ? setup : undefined;
+      },
+      catch: error => failure(integration, "its setup failed", error),
+    }).pipe(Effect.flatMap(setup => {
+      if (setup === undefined) {
         return Effect.fail(problem(integration, malformed));
       }
       const run = integrationSetup(name, integration.provider, loaded, setup);

@@ -5,15 +5,17 @@ import { afterAll, beforeAll, expect, setDefaultTimeout } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Location } from "@opencode/plugin/effect";
+import { Location } from "@opencode/plugin/effect";
 import type { SessionHooks } from "@opencode/plugin/effect/session";
-import { Effect } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { fixtureExecutable } from "./compiled.fixture.ts";
-import { effectPluginContext, importPlugin, startPlugin } from "./plugin-office.fixture.ts";
+import { effectPluginContext, hookHandler, importPlugin, promptEvent, startPlugin } from "./plugin-office.fixture.ts";
 import { git } from "./git.ts";
 import { definitionText, pinnedMise, sharedToolsLock, writePackage } from "./test-package.ts";
-import type officePlugin from "../../packages/office/plugin/index.ts";
+import { parseResolved } from "../../packages/references/resolved.ts";
 import { toolPath } from "../../src/tool.ts";
+
+const MachineFiles = Schema.fromJsonString(Schema.Struct({ files: Schema.Array(Schema.Struct({ path: Schema.String })) }));
 
 /** mise's newest release at least three days old on the fixture's GitHub. */
 export const miseRelease = "2026.11.11";
@@ -32,7 +34,11 @@ export function definitionFixture({ second = true, initialize = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), "office-definition-"));
   // The office's GitHub API: setup's lookup of mise's releases; any other request is a 404.
   const github = new Worker(new URL("./github-api.worker.ts", import.meta.url));
-  const githubApi = new Promise<string>(resolve => github.addEventListener("message", event => resolve(event.data), { once: true }));
+  const githubApi = new Promise<string>(resolve => github.addEventListener("message", event => {
+    if (typeof event.data === "string") {
+      resolve(event.data);
+    }
+  }, { once: true }));
   let githubUrl = "";
 
   github.postMessage({ "/repos/jdx/mise/releases": miseReleases });
@@ -129,7 +135,7 @@ export function definitionFixture({ second = true, initialize = true } = {}) {
    * one session in `folder`, returning every entry they attach, by key.
    */
   async function promptEntries(dir: string, folder: string, plugins: ReadonlyArray<string> = ["office"]) {
-    const hooks: Array<(event: SessionHooks["prompt"]) => Effect.Effect<void>> = [];
+    const hooks: Array<(events: Partial<SessionHooks>) => Effect.Effect<void>> = [];
     const registered = { dispose: Effect.void };
     const entries: Record<string, string> = {};
     const closes: Array<() => Promise<void>> = [];
@@ -138,23 +144,21 @@ export function definitionFixture({ second = true, initialize = true } = {}) {
     // The office plugin asks the `office` on the server's PATH: here, the compiled one.
     process.env.PATH = `${bin}:${path}`;
 
-    // SAFETY: The fixture passes an absolute directory, the only location field the plugins use.
-    const location = { directory: folder } as Location.Info;
+    const location = Schema.decodeUnknownSync(Location.Info)({ directory: folder, project: { id: "fixture", directory: folder, canonical: folder } });
 
     const context = effectPluginContext({
       location,
       session: {
         hook: (name, handler) => Effect.sync(() => {
           expect(String(name)).toBe("prompt");
-          // SAFETY: Only prompt handlers are accepted by the assertion above.
-          hooks.push(handler as (event: SessionHooks["prompt"]) => Effect.Effect<void>);
+          hooks.push(hookHandler(name, handler));
 
           return registered;
         }),
         instructions: { entry: {
           list: () => Effect.succeed([]),
           put: (entry) => Effect.sync(() => {
-            expect(entry.value).toEqual(expect.any(String));
+            expect(typeof entry.value).toBe("string");
             entries[entry.key] = String(entry.value);
           }),
           remove: (entry) => Effect.sync(() => { delete entries[entry.key]; }),
@@ -167,11 +171,10 @@ export function definitionFixture({ second = true, initialize = true } = {}) {
 
     try {
       for (const name of plugins) {
-        closes.push(await startPlugin(await importPlugin<typeof officePlugin>(join(dir, ".opencode/plugins", name, "index.js")), context));
+        closes.push(await startPlugin(await importPlugin(join(dir, ".opencode/plugins", name, "index.js")), context));
       }
 
-      // SAFETY: These prompt handlers only read the session ID.
-      const event = { sessionID: "fixture" } as SessionHooks["prompt"];
+      const event = { prompt: promptEvent("ses_fixture") };
 
       for (const hook of hooks) {
         await Effect.runPromise(hook(event));
@@ -240,7 +243,7 @@ packages:
     // Gives the machine to the office at `office`, with this name: the files the record lists go with it.
     const manage = (office: string) => {
       if (existsSync(env.OFFICE_MACHINE_RECORD)) {
-        for (const file of (JSON.parse(read(env.OFFICE_MACHINE_RECORD)) as { files: Array<{ path: string }> }).files) {
+        for (const file of Schema.decodeUnknownSync(MachineFiles)(read(env.OFFICE_MACHINE_RECORD)).files) {
           rmSync(file.path, { force: true });
         }
       }
@@ -267,11 +270,7 @@ packages:
    * tests of what sync applied read the file.
    */
   function published(dir: string) {
-    type Row = { name: string; url: string; ref?: string; owner: string };
-
-    const applied: { references: Array<Row> } = JSON.parse(read(join(dir, ".office/data/references/resolved.json")));
-
-    return applied.references.map(row => `${row.name}\t${row.url}${row.ref ? ` @ ${row.ref}` : ""}\t${row.owner === "office.yaml" ? row.owner : `package ${row.owner}`}\n`).join("");
+    return Result.getOrThrow(parseResolved(read(join(dir, ".office/data/references/resolved.json")))).map(row => `${row.name}\t${row.url}${row.ref ? ` @ ${row.ref}` : ""}\t${row.owner === "office.yaml" ? row.owner : `package ${row.owner}`}\n`).join("");
   }
 
   /** A handle with the references registry's id: handles match by id. */

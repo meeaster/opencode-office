@@ -4,7 +4,8 @@
 import { expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join, relative } from "node:path";
-import { sha256 } from "../../packages/seeds/store.ts";
+import { Result } from "effect";
+import { parseReceipts, receiptsFile, sha256 } from "../../packages/seeds/store.ts";
 import { git } from "../support/git.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
@@ -25,7 +26,7 @@ const knowledge = (() => {
 })();
 
 /** The receipts file's map, or undefined when there is none. */
-const receipts = (dir: string) => existsSync(join(dir, ".office/seeds/receipts.json")) ? JSON.parse(read(join(dir, ".office/seeds/receipts.json"))).receipts : undefined;
+const receipts = (dir: string) => existsSync(join(dir, receiptsFile)) ? Object.fromEntries(Result.getOrThrow(parseReceipts(read(join(dir, receiptsFile))))) : undefined;
 
 /** Every seed output: the seeded files `paths` (null when absent), and every file in the store, with its bytes. */
 function outputs(dir: string, paths: Array<string>) {

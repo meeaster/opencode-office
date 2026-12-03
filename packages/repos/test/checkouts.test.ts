@@ -48,7 +48,7 @@ function upstream() {
 test("sync clones a missing checkout at its ref, then only fetches, saying what upstream has that isn't merged; a failing Git names its fatal line", async () => {
   const { work, url } = upstream();
   const lines: Array<string> = [];
-  const sync = (name: string, from: string, ref?: string) => run(syncCheckout(office, { name, description: name, url: from, ...(ref === undefined ? {} : { ref }) }, line => lines.push(line), false));
+  const sync = (name: string, from: string, ref?: string) => run(syncCheckout(office, ref === undefined ? { name, description: name, url: from } : { name, description: name, url: from, ref }, line => lines.push(line), false));
 
   expect(await sync("alpha", url, "release")).toEqual({ ok: true, summary: "cloned at release" });
   expect(git(["symbolic-ref", "--short", "HEAD"], join(office, "repos/alpha"))).toBe("release");

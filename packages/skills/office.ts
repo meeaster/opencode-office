@@ -274,12 +274,12 @@ export default Package.define({
     },
     "skills update": {
       summary: "Move each tracked Git skill source to where it points now and copy its enabled skills",
-      run: ({ office, settings, entries, args, replaceSetting, updateExcluded }) => (args.length ? Effect.fail(usage("skills update")) : update(office.dir, settings, entries, replaceSetting, updateExcluded)),
+      run: inputs => (inputs.args.length ? Effect.fail(usage("skills update")) : update(inputs.office.dir, inputs.settings, inputs.entries, (path, value) => inputs.replaceSetting(path, value), change => inputs.updateExcluded(change))),
     },
   },
   setup: ctx => ctx.registry(skills),
-  up: ({ office, settings, entries, updateExcluded, toolPostinstallFailed }) => deliver(office.dir, settings, entries, updateExcluded, { toolPostinstallFailed }),
-  sync: ({ office, settings, entries, exclude, updateExcluded }) => deliver(office.dir, settings, entries, updateExcluded, { exclude }),
+  up: inputs => deliver(inputs.office.dir, inputs.settings, inputs.entries, change => inputs.updateExcluded(change), { toolPostinstallFailed: owner => inputs.toolPostinstallFailed?.(owner) === true }),
+  sync: inputs => deliver(inputs.office.dir, inputs.settings, inputs.entries, change => inputs.updateExcluded(change), { exclude: paths => inputs.exclude(paths) }),
   check: ({ office, settings, entries }) => Effect.gen(function* () {
     const problems: Array<Problem> = [];
     const { wanted, problems: selected, unavailable, deferred } = yield* wantedSkills(office.dir, settings, entries);

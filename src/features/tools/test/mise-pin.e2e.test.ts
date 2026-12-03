@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { Schema } from "effect";
 import { parseDocument } from "yaml";
 
 import { hostPlatform } from "../runtime-pins.ts";
@@ -18,7 +19,7 @@ import { defaultPins } from "../../../versions.ts";
 const { exe, write, read, fixture } = definitionFixture({ second: false });
 
 /** A server answering `answers` on loopback from a thread of its own (see github-api.worker.ts), and its origin. */
-async function serve(answers: Record<string, unknown>) {
+async function serve(answers: Record<string, Schema.Json>) {
   const worker = new Worker(new URL("../../../../test/support/github-api.worker.ts", import.meta.url));
   const origin = new Promise<string>(resolve => worker.addEventListener("message", event => resolve(event.data), { once: true }));
 
@@ -26,6 +27,8 @@ async function serve(answers: Record<string, unknown>) {
 
   return { worker, origin: await origin };
 }
+
+const AppliedMise = Schema.fromJsonString(Schema.Struct({ pins: Schema.Struct({ mise: Schema.Struct({ version: Schema.String }) }) }));
 
 const bumped = "2026.11.15";
 const original = defaultPins.mise.version;
@@ -36,7 +39,7 @@ test.skipIf(hostPlatform() !== "linux-x64")("a mise bump the daily job records w
   await rig(f, write);
   mode(f, write, hostMode);
   f.cli(0, "up");
-  const applied = () => JSON.parse(readFileSync(join(f.dir, "state/applied.json"), "utf8")).pins.mise.version;
+  const applied = () => Schema.decodeUnknownSync(AppliedMise)(readFileSync(join(f.dir, "state/applied.json"), "utf8")).pins.mise.version;
 
   expect(applied()).toBe(original);
 

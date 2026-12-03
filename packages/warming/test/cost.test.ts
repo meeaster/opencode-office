@@ -67,7 +67,7 @@ test("models.dev is fetched once a day, and a stale copy stands in when the fetc
   const failing = async (): Promise<string> => { throw new Error("offline"); };
 
   try {
-    await expect(loadModelsDev(file, failing)).rejects.toThrow("offline");
+    expect(loadModelsDev(file, failing)).rejects.toThrow("offline");
     expect((await loadModelsDev(file, fetchApi)).has("other/plain")).toBe(true);
     expect((await loadModelsDev(file, failing)).has("other/plain")).toBe(true);
     expect(fetches).toBe(1);

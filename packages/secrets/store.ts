@@ -42,11 +42,17 @@ export const requireHostIdentity = Effect.fn("secrets.requireHostIdentity")(func
   return key;
 });
 
+const decodeJson = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Unknown));
+
 /** The JSON document `text` read with `schema`; a failure names `label` and withholds the contents. */
 export function parsed<S extends Schema.ConstraintDecoder<unknown>>(schema: S, text: Redacted.Redacted<string>, label: string, options?: SchemaAST.ParseOptions): Effect.Effect<S["Type"], PackageError> {
   return Effect.gen(function* () {
-    const document: unknown = yield* Effect.try({ try: () => JSON.parse(Redacted.value(text)), catch: () => new PackageError({ message: `${label}: expected valid JSON (contents withheld)` }) });
-    const result = Schema.decodeUnknownResult(schema, options)(document);
+    const document = decodeJson(Redacted.value(text));
+
+    if (Result.isFailure(document)) {
+      return yield* new PackageError({ message: `${label}: expected valid JSON (contents withheld)` });
+    }
+    const result = Schema.decodeUnknownResult(schema, options)(document.success);
 
     if (Result.isFailure(result)) {
       return yield* new PackageError({ message: `${label}: invalid fields (contents withheld)` });
@@ -110,7 +116,7 @@ export const encrypt = Effect.fn("secrets.encrypt")(function* (dir: string, file
 });
 
 /** Replaces `path` whole by rename, from a temporary beside it. A failure is the platform's message. */
-export const atomicWrite = Effect.fn("secrets.atomicWrite")(function* (path: string, content: string, mode = 0o600) {
+export const atomicWrite = Effect.fn("secrets.atomicWrite")(function* (path: string, content: string, mode: number = 0o600) {
   const fs = yield* FileSystem.FileSystem;
   const temporary = join(dirname(path), `${basename(path)}.${randomBytes(8).toString("hex")}.new`);
 

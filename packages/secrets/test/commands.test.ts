@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { Effect, Redacted } from "effect";
+import { Effect, Redacted, Schema } from "effect";
 import type { CheckInputs, CommandInputs, Entries } from "@office/sdk";
 import { failureOf, run } from "../../../test/support/effect.ts";
 import definition from "../office.ts";
@@ -33,22 +33,25 @@ const settings: Settings = { entries: [{ name: "ROUTER_PASSWORD", label: "Router
 const sentinel = "nt_SENTINEL-4c1d-never-shown";
 const other = "nt_other-value";
 
-function inputs(args: Array<string>): CommandInputs<Settings> {
-  const refuse = () => Effect.die("not in these tests");
+const refuse = () => Effect.die("not in these tests");
+const host = { timers: { set: refuse, clear: refuse, status: refuse } };
 
+function inputs(args: Array<string>): CommandInputs<Settings> {
   return { office: { dir: office.dir, name: "test", mode: "host", launcher: "office" }, machineData: office.machineData, entries, settings, args, replaceSetting: refuse, updateExcluded: refuse };
 }
 
 const command = (name: string, args: Array<string>) => {
   const declared = definition.commands![`secrets ${name}`];
 
-  return declared.result ? declared.result(inputs(args)) : declared.run!(inputs(args)).pipe(Effect.as(""));
+  return declared.result ? declared.result(inputs(args)) : declared.run(inputs(args)).pipe(Effect.as(""));
 };
 
 const store = (owner: string, name: string, value: string) => run(storeValue(office.dir, `secrets/provided/${owner}.enc.json`, name, Redacted.make(value), { sops: "sops", identity: identity() }));
 
+const decodeSopsFile = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)));
+
 /** The ciphertext SOPS keeps for `name` in `file`. */
-const ciphertext = (file: string, name: string) => JSON.parse(readFileSync(join(office.dir, file), "utf8"))[name];
+const ciphertext = (file: string, name: string) => decodeSopsFile(readFileSync(join(office.dir, file), "utf8"))[name];
 
 test("office secrets set, get, remove, list and decrypt are the secrets package's commands", () => {
   expect(Object.keys(definition.commands ?? {})).toEqual(["secrets set", "secrets get", "secrets remove", "secrets list", "secrets decrypt"]);
@@ -127,7 +130,7 @@ test("a new owner's file needs a .sops.yaml creation rule that covers it; withou
   expect(existsSync(join(office.dir, "secrets/provided/notes.enc.json"))).toBe(false);
 });
 
-const check = () => definition.check!({ office: inputs([]).office, entries, settings, machineData: office.machineData } as CheckInputs<Settings>);
+const check = () => definition.check!({ office: inputs([]).office, entries, settings, machineData: office.machineData, host } satisfies CheckInputs<Settings>);
 
 test("check warns of each declared secret that isn't provided and each stored one nothing declares, a removed package's whole store included, and fails a store this machine can't decrypt", async () => {
   expect(await run(check())).toEqual([

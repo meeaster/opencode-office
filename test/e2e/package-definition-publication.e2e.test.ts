@@ -128,7 +128,7 @@ test("an overlapping or interrupted collector cannot republish an explicitly wit
   try {
     select("");
     cli(0, "sync", "--packages");
-    old.stdin.end();
+    await old.stdin.end();
     expect(await old.exited).toBe(1);
     expect(cli(0, "references", "list")).not.toContain("docs\t");
     cli(0, "references", "update");
@@ -151,7 +151,7 @@ test("an overlapping or interrupted collector cannot republish an explicitly wit
     writePackage(module, empty);
     cli(0, "sync", "--packages");
     expect(read(join(dir, ".office/data/references/resolved.json"))).toBe(unchanged);
-    superseded.stdin.end();
+    await superseded.stdin.end();
     expect(await superseded.exited).toBe(1);
     expect(cli(0, "references", "list")).not.toContain("docs\t");
     cli(0, "references", "update");

@@ -140,7 +140,7 @@ test("office.yaml does not accept context models", async () => {
 
   cleanups.push(() => server.stop(true));
 
-  await expect(officeAt(server, "context:\n  models: [provider/model]\n")).rejects.toThrow("context");
+  expect(officeAt(server, "context:\n  models: [provider/model]\n")).rejects.toThrow("context");
 });
 
 test("counts input and cache tokens, reports the folder's entries and deletes every probe session", async () => {

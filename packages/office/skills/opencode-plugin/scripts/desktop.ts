@@ -46,35 +46,42 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isObject(value: unknown): value is object {
   return typeof value === "object" && value !== null;
 }
 
 function isRegistration(value: unknown): value is Registration {
-  return isRecord(value) && typeof value.url === "string" && typeof value.password === "string";
+  return isObject(value) && "url" in value && typeof value.url === "string" && "password" in value && typeof value.password === "string";
 }
 
 function isRun(value: unknown): value is Run {
-  return isRecord(value) && typeof value.root === "string" && typeof value.bundle === "string" && typeof value.panel === "string" && typeof value.cdpPort === "number";
+  return isObject(value) && "root" in value && typeof value.root === "string" && "bundle" in value && typeof value.bundle === "string" && "panel" in value && typeof value.panel === "string" && "cdpPort" in value && typeof value.cdpPort === "number";
+}
+
+/** What office.yaml says of OpenCode: the version it pins and its server's URL. */
+export interface OfficeSettings {
+  readonly pin?: string;
+  readonly url?: string;
 }
 
 /**
  * From the nearest office.yaml at or above `from`: the OpenCode version it pins (`tools.opencode`, a version or a
  * mapping with `version`) and its server's URL (`opencode.url`).
  */
-export function officeSettings(from: string): { pin?: string; url?: string } {
+export function officeSettings(from: string): OfficeSettings {
   for (let dir = resolve(from); ; dir = dirname(dir)) {
     const file = join(dir, "office.yaml");
 
     if (existsSync(file)) {
       const office: unknown = Bun.YAML.parse(readFileSync(file, "utf8"));
-      const tools = isRecord(office) ? office.tools : undefined;
-      const entry = isRecord(tools) ? tools.opencode : undefined;
-      const version = isRecord(entry) ? entry.version : entry;
-      const server = isRecord(office) ? office.opencode : undefined;
-      const url = isRecord(server) ? server.url : undefined;
+      const tools = isObject(office) && "tools" in office ? office.tools : undefined;
+      const entry = isObject(tools) && "opencode" in tools ? tools.opencode : undefined;
+      const version = isObject(entry) ? ("version" in entry ? entry.version : undefined) : entry;
+      const server = isObject(office) && "opencode" in office ? office.opencode : undefined;
+      const url = isObject(server) && "url" in server ? server.url : undefined;
+      const pinned: OfficeSettings = typeof version === "string" ? { pin: version } : {};
 
-      return { ...(typeof version === "string" ? { pin: version } : {}), ...(typeof url === "string" ? { url } : {}) };
+      return typeof url === "string" ? { ...pinned, url } : pinned;
     }
 
     if (dirname(dir) === dir) {
@@ -117,14 +124,20 @@ export async function serverVersion(url: string, stateHome: string): Promise<str
   try {
     const info: unknown = await (await answers(`${url.replace(/\/+$/, "")}/api/info`, authorization === undefined ? {} : { headers: { authorization } }))?.json();
 
-    return isRecord(info) && typeof info.version === "string" && releaseVersion.test(info.version) ? info.version : undefined;
+    return isObject(info) && "version" in info && typeof info.version === "string" && releaseVersion.test(info.version) ? info.version : undefined;
   } catch {
     return undefined;
   }
 }
 
+/** The app's version, and a warning when the server and the pin differ. */
+export interface VersionChoice {
+  readonly version?: string;
+  readonly warning?: string;
+}
+
 /** The app's version: `--version`, else the running server's, else the pin; with a warning when the server and the pin differ. */
-export function chooseVersion(choice: { flag?: string; pin?: string; server?: string }): { version?: string; warning?: string } {
+export function chooseVersion(choice: { flag?: string; pin?: string; server?: string }): VersionChoice {
   if (choice.flag !== undefined) {
     return { version: choice.flag };
   }
@@ -455,17 +468,17 @@ async function start(flags: { package?: string; version?: string; project?: stri
 
   const created = await answers(`${registration.url}/api/session`, { method: "POST", headers, body: JSON.stringify({ location: { directory: project } }) });
   const answer: unknown = await created?.json();
-  const session = isRecord(answer) ? answer.data : undefined;
-  const sessionId = isRecord(session) && typeof session.id === "string" ? session.id : fail(`creating a session in ${project} failed`);
+  const session = isObject(answer) && "data" in answer ? answer.data : undefined;
+  const sessionId = isObject(session) && "id" in session && typeof session.id === "string" ? session.id : fail(`creating a session in ${project} failed`);
   const link = join(project, ".opencode/plugins", basename(packageDir));
 
   // The project's plugins load a few seconds after the session's first request; until then the panel's RPC fails.
   if (existsSync(link)) {
     const status = await waitFor(`the package's plugin loading in ${project}`, 60, log, async () => {
       const listed: unknown = await (await answers(`${registration.url}/api/plugin?location[directory]=${encodeURIComponent(project)}`, { headers }))?.json();
-      const plugins: Array<unknown> = isRecord(listed) && Array.isArray(listed.data) ? listed.data : [];
-      const plugin: unknown = plugins.find((entry) => isRecord(entry) && isRecord(entry.source) && entry.source.path === link);
-      const state = isRecord(plugin) && isRecord(plugin.state) ? plugin.state.status : undefined;
+      const plugins: Array<unknown> = isObject(listed) && "data" in listed && Array.isArray(listed.data) ? listed.data : [];
+      const plugin: unknown = plugins.find((entry) => isObject(entry) && "source" in entry && isObject(entry.source) && "path" in entry.source && entry.source.path === link);
+      const state = isObject(plugin) && "state" in plugin && isObject(plugin.state) && "status" in plugin.state ? plugin.state.status : undefined;
 
       return typeof state === "string" ? state : undefined;
     });

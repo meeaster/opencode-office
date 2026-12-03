@@ -83,6 +83,11 @@ function wrap(columns: number, text: string): string {
 }
 
 // An SGR sequence, then one grapheme of anything else.
+/** Whether `value` answers `question`: a boolean for confirm, text for select and text. */
+function answers<Q extends Question>(question: Q, value: boolean | string): value is Answer<Q> {
+  return question.kind === "confirm" ? typeof value === "boolean" : typeof value === "string";
+}
+
 const styled = /\u001b\[[0-9;]*m/y;
 
 /**
@@ -323,8 +328,11 @@ class TerminalReporter implements Reporter {
         yield* screen.locked(resume);
       }
 
-      // SAFETY: confirm answered a boolean and select and text a string, as Answer<Q> maps each kind.
-      return answer.value as Answer<Q>;
+      if (!answers(question, answer.value)) {
+        return yield* Effect.die(new Error(`a ${question.kind} prompt answered ${typeof answer.value}`));
+      }
+
+      return answer.value;
     });
   }
 

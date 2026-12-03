@@ -39,8 +39,8 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
-  server.stop(true);
+afterEach(async () => {
+  await server.stop(true);
   rmSync(root, { recursive: true, force: true });
 });
 
