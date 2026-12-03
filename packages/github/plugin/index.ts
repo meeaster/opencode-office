@@ -1,4 +1,4 @@
-// Registers the package's github skill, and while `opencode_mcp` is on connects every session to
+// Registers the package's github skill, with its act section only while `act` is on, and while `opencode_mcp` is on connects every session to
 // GitHub's remote MCP server as the `github` MCP server. Sessions reach GitHub through the package's
 // github Executor app while `executor_app` is on; the skill names the routes that are on.
 //
@@ -22,7 +22,7 @@ class GitHubFileError extends Schema.TaggedError<GitHubFileError>()("GitHubFileE
   message: Schema.String,
 }) {}
 
-const Settings = Schema.Struct({ opencode_mcp: Schema.Boolean, executor_app: Schema.Boolean, readonly: Schema.Boolean });
+const Settings = Schema.Struct({ opencode_mcp: Schema.Boolean, executor_app: Schema.Boolean, readonly: Schema.Boolean, act: Schema.Boolean });
 
 type Settings = typeof Settings.Type;
 
@@ -56,6 +56,11 @@ function route(settings: Settings): { connection: string; omit: readonly string[
   if (settings.executor_app) return { connection: executorRoute, omit: ["With the token"] };
 
   return { connection: neither, omit: ["With the token", "Through Executor"] };
+}
+
+/** The skill's sections this office leaves out: routes that are off, and act unless it is installed. */
+function omitted(settings: Settings): readonly string[] {
+  return settings.act ? route(settings).omit : [...route(settings).omit, "Running workflows locally (act)"];
 }
 
 /** What the skill says of the token while the server has none to connect with. */
@@ -94,7 +99,7 @@ const readSkill = Effect.fn("github.readSkill")(function* (path: string, setting
     name: "github",
     description: meta.description,
     path,
-    content: `${withoutSections(text.slice(header[0].length), route(settings).omit).trimEnd()}\n\n## This office's GitHub\n\n${connection(settings, state)}\n`,
+    content: `${withoutSections(text.slice(header[0].length), omitted(settings)).trimEnd()}\n\n## This office's GitHub\n\n${connection(settings, state)}\n`,
   }).pipe(Effect.mapError(error => new GitHubFileError({ path, message: error.message })));
 });
 

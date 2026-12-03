@@ -1,6 +1,6 @@
 ---
 name: github
-description: Work with GitHub through GitHub's own MCP tools - repositories, code search, issues, pull requests, Actions and users. Use when the user asks about or wants to change something on GitHub.
+description: Work with GitHub through GitHub's own MCP tools - repositories, code search, issues, pull requests, Actions and users - and check GitHub Actions workflows with actionlint and zizmor. Use when the user asks about or wants to change something on GitHub, or after writing or editing anything under .github/.
 ---
 
 # GitHub
@@ -14,3 +14,16 @@ The tools are the `github` MCP server's, which acts as the account whose token t
 ## Through Executor
 
 The tools are the `github` Executor app's: find them with office-executor's `search` (namespace `github`); `mcp` holds GitHub's MCP tools and `api` the rest of the REST API. Tools that change anything ask the user for approval first; show them the approval link. Without a connected GitHub account the app has no tools: request a connection link for its `github` requirement, as the Executor app's `code-mode` skill describes.
+
+## Workflows
+
+After writing or editing anything under `.github/` (workflows, composite actions, dependabot), run from the repository's root:
+
+- `actionlint`: syntax, expressions, action inputs, and the shell in `run:` scripts (through shellcheck).
+- `zizmor .`: security: template injection, unpinned actions, excessive permissions, credential leaks. It runs offline here, without a GitHub token, so its online audits are skipped. `--fix` edits files in place: show the user the diff.
+
+Both read the repository's own configuration (`.github/actionlint.yaml`, `.github/zizmor.yml`); respect it rather than overriding it on the command line.
+
+## Running workflows locally (act)
+
+`act -l` (list jobs) and `act -n` (dry run) are fine to run. A real `act` run executes the workflow's code in Docker with whatever secrets you pass: ask the user first, and never pass real tokens unasked. It is not a GitHub replica: there is no OIDC, and permissions and environments are ignored. The runner image is the repository's choice (`.actrc`, `-P`).

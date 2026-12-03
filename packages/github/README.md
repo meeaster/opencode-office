@@ -1,6 +1,6 @@
 # github
 
-An `office` package: sessions reach GitHub through GitHub's own [remote MCP server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md) as the `github` MCP server, with a token the owner stores encrypted in the office, through the `github` Executor app, or both.
+An `office` package: sessions reach GitHub through GitHub's own [remote MCP server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md) as the `github` MCP server, with a token the owner stores encrypted in the office, through the `github` Executor app, or both. It also installs the tools agents check GitHub Actions workflows with, and optionally act, to run them locally.
 
 ## Install
 
@@ -18,6 +18,7 @@ Then run `office sync` and commit what it wrote: the package in `.office/package
 | `opencode_mcp` | Whether OpenCode registers the `github` MCP server, with the token; `true` by default. See "Connecting sessions directly" |
 | `executor_app` | Whether sessions reach GitHub through the `github` Executor app; `false` by default. `true` needs the `executor` package, and `office sync` stops naming it when `office.yaml` doesn't select it. See "Connecting through Executor" |
 | `readonly` | Whether the `github` MCP server offers only GitHub's read tools; `false` by default. The plugin sends GitHub's `X-MCP-Readonly: true` header. Only read with `opencode_mcp` |
+| `act` | Whether the office installs [act](https://github.com/nektos/act), to run workflows locally in Docker; `false` by default. See "Workflow tools" |
 
 So an office has the `github` MCP server alone (the default), both (`executor_app: true`), the Executor app alone (`executor_app: true` and `opencode_mcp: false`), or neither. The `github` skill every session gets says which this office has, keeps only the sections for the routes that are on, and, for the server, whether the token is missing or can't be decrypted on this machine. With both, it tells sessions to prefer the server's tools, which are called directly, and use the app for what they don't cover or when the user asks.
 
@@ -55,12 +56,29 @@ packages:
 
 The app's slug is `github`. An office that also has its own `executor-apps/github/`, or lists `github` in the executor package's `catalog_apps`, can't deploy both: deploy and check name the clash. Remove the office's own folder and catalog entry, and delete a `github` app installed from Executor's catalog in Executor's dashboard, before turning the app on here.
 
+## Workflow tools
+
+Every office that selects the package gets these on its sessions' PATH, through the office's tools (see "Tools" in the `office` README), at least at these versions:
+
+| Tool | Minimum | |
+|---|---|---|
+| [actionlint](https://github.com/rhysd/actionlint) | 1.7.12 | Checks workflows: syntax, expressions, action inputs, and the shell in `run:` scripts through shellcheck |
+| [shellcheck](https://github.com/koalaman/shellcheck) | 0.11.0 | Installed for actionlint |
+| [zizmor](https://github.com/zizmorcore/zizmor) | 1.33.1 | Audits workflows for security problems: template injection, unpinned actions, excessive permissions, credential leaks |
+| [act](https://github.com/nektos/act) | 0.2.99 | Only with `act: true`. Runs workflows locally in Docker |
+
+The package leaves each tool's own configuration in charge: a repository's `.github/actionlint.yaml`, `.github/zizmor.yml` and `.actrc`, where act's runner image is chosen. Nothing runs them automatically; the `github` skill tells agents to run `actionlint` and `zizmor .` after editing anything under `.github/`, and, with `act` on, which act commands they may run on their own and that a real run needs the user's say-so.
+
+zizmor runs offline: `GITHUB_TOKEN` stays with the `github` MCP server and is not in sessions' environment, so zizmor skips its online audits.
+
+act needs a Docker daemon, which the office doesn't manage. With `act` on, `office check` warns when `docker info` fails.
+
 ## What it holds
 
 | Path | |
 |---|---|
-| `office.ts` | The settings above, and `GITHUB_TOKEN`, which it declares while the `github` MCP server is on and the owner provides with `office secrets set` |
+| `office.ts` | The settings above; `GITHUB_TOKEN`, which it declares while the `github` MCP server is on and the owner provides with `office secrets set`; the workflow tools it requires; and the check that warns when act is on and Docker doesn't answer |
 | `executor.ts` | The adapter the `executor` package runs while selected: it offers `executor-app/` while `executor_app` is on |
 | `executor-app/` | The `github` Executor app: GitHub's MCP server and its REST API, with GitHub's OAuth or a personal access token |
-| `plugin/index.ts` | The OpenCode plugin, copied to `.opencode/plugins/github`. It registers the `github` MCP server while `opencode_mcp` is on and the token decrypts, with `readSecret` of `@office/secrets/applied`, adds `X-MCP-Readonly: true` with `readonly`, and gives the skill only the sections for the routes that are on and the token's state. It decrypts the token again and reloads MCP and the skill when `secrets/provided/github.enc.json` changes, and reloads them when settings or the published package change |
-| `skills/github/` | The skill every session gets: which route to use, and what to tell the user when the office isn't connected yet |
+| `plugin/index.ts` | The OpenCode plugin, copied to `.opencode/plugins/github`. It registers the `github` MCP server while `opencode_mcp` is on and the token decrypts, with `readSecret` of `@office/secrets/applied`, adds `X-MCP-Readonly: true` with `readonly`, and gives the skill only the sections for the routes that are on, its act section only with `act`, and the token's state. It decrypts the token again and reloads MCP and the skill when `secrets/provided/github.enc.json` changes, and reloads them when settings or the published package change |
+| `skills/github/` | The skill every session gets: which route to use, what to tell the user when the office isn't connected yet, and how to check and run workflows |

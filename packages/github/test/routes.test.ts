@@ -21,14 +21,14 @@ const settings = definition.settings;
 if (settings === undefined) throw new Error("the github package declares its settings");
 const declared = settings;
 
-type Routes = { opencode_mcp?: boolean; executor_app?: boolean; readonly?: boolean };
+type Routes = { opencode_mcp?: boolean; executor_app?: boolean; readonly?: boolean; act?: boolean };
 
 const tokenPattern = "^(github_pat_|ghp_|gho_|ghu_|ghs_)|^[a-f0-9]{40}$";
 
 const applied = (routes: Routes) => Schema.decodeUnknownSync(declared)(routes);
 
-test("the direct route is on by default; the Executor app and read-only mode are off", () => {
-  expect(applied({})).toEqual({ opencode_mcp: true, executor_app: false, readonly: false });
+test("the direct route is on by default; the Executor app, read-only mode and act are off", () => {
+  expect(applied({})).toEqual({ opencode_mcp: true, executor_app: false, readonly: false, act: false });
 });
 
 const registered = { dispose: Effect.void };
@@ -94,7 +94,7 @@ test("by default the github server connects to GitHub's remote MCP server with t
 
   expect([...servers.keys()]).toEqual(["github"]);
   expect(servers.get("github")).toEqual({ type: "remote", url: "https://api.githubcopilot.com/mcp/", oauth: false, headers: { Authorization: "Bearer github_pat_SENTINEL" } });
-  expect(sections).toEqual(["With the token", "This office's GitHub"]);
+  expect(sections).toEqual(["With the token", "Workflows", "This office's GitHub"]);
   expect(skill).not.toContain("SENTINEL");
 });
 
@@ -139,12 +139,12 @@ test("opencode_mcp off: no server even with a stored token; the skill drops the 
   const off = await plugin({ opencode_mcp: false, executor_app: true }, "executor-only");
 
   expect(off.servers.size).toBe(0);
-  expect(off.sections).toEqual(["Through Executor", "This office's GitHub"]);
+  expect(off.sections).toEqual(["Through Executor", "Workflows", "This office's GitHub"]);
   expect(off.connection).toContain("There is no `github` MCP server.");
 
   const neither = await plugin({ opencode_mcp: false }, "neither");
 
-  expect(neither.sections).toEqual(["This office's GitHub"]);
+  expect(neither.sections).toEqual(["Workflows", "This office's GitHub"]);
   expect(neither.connection).toContain("this session has no GitHub tools");
 });
 
@@ -152,20 +152,31 @@ test("with the Executor app as well, both are registered and described, and the 
   const { servers, sections, connection } = await plugin({ executor_app: true }, "both");
 
   expect([...servers.keys()]).toEqual(["github"]);
-  expect(sections).toEqual(["With the token", "Through Executor", "This office's GitHub"]);
+  expect(sections).toEqual(["With the token", "Through Executor", "Workflows", "This office's GitHub"]);
   expect(connection).toContain("Use the `github` MCP server's tools when this session has them");
 });
 
+test("with act on, the skill keeps its act section", async () => {
+  const { sections } = await plugin({ act: true }, "act");
+
+  expect(sections).toEqual(["With the token", "Workflows", "Running workflows locally (act)", "This office's GitHub"]);
+});
+
 /** The providers setup requires with `given`, as office.yaml gives them, and what it and the executor adapter add to each registry. */
-async function setUp(given: Routes): Promise<{ requires: string[]; secrets: unknown[]; apps: unknown[] }> {
+async function setUp(given: Routes): Promise<{ requires: string[]; secrets: unknown[]; apps: unknown[]; tools: string[] }> {
   const requires: string[] = [];
-  const added: { secrets: unknown[]; apps: unknown[] } = { secrets: [], apps: [] };
+  const added: { secrets: unknown[]; apps: unknown[]; tools: string[] } = { secrets: [], apps: [], tools: [] };
   const inputs = {
     settings: applied(given),
     registry: () => Effect.void,
     add: (registry: { id: string }, value: unknown) => Effect.sync(() => {
       if (registry.id === "secrets") added.secrets.push(value);
       if (registry.id === "executor.apps") added.apps.push(value);
+      if (registry.id === "tools.requirements") {
+        const tool = value as { name: string; minimum: string };
+
+        added.tools.push(`${tool.name}@${tool.minimum}`);
+      }
     }),
     providers: { selected: () => true, require: (provider: string, what: string) => Effect.sync(() => void requires.push(`${what} needs ${provider}`)) },
   };
@@ -184,10 +195,32 @@ test("GITHUB_TOKEN is declared only while the direct route is on, and only execu
     pattern: tokenPattern,
   };
 
-  expect(await setUp({})).toEqual({ requires: [], secrets: [token], apps: [] });
-  expect(await setUp({ opencode_mcp: false })).toEqual({ requires: [], secrets: [], apps: [] });
-  expect(await setUp({ executor_app: true })).toEqual({ requires: ["executor_app needs executor"], secrets: [token], apps: [{ directory: "executor-app" }] });
-  expect(await setUp({ executor_app: true, opencode_mcp: false })).toEqual({ requires: ["executor_app needs executor"], secrets: [], apps: [{ directory: "executor-app" }] });
+  expect(await setUp({})).toMatchObject({ requires: [], secrets: [token], apps: [] });
+  expect(await setUp({ opencode_mcp: false })).toMatchObject({ requires: [], secrets: [], apps: [] });
+  expect(await setUp({ executor_app: true })).toMatchObject({ requires: ["executor_app needs executor"], secrets: [token], apps: [{ directory: "executor-app" }] });
+  expect(await setUp({ executor_app: true, opencode_mcp: false })).toMatchObject({ requires: ["executor_app needs executor"], secrets: [], apps: [{ directory: "executor-app" }] });
+});
+
+const linters = ["actionlint@1.7.12", "shellcheck@0.11.0", "zizmor@1.33.1"];
+
+test("the workflow linters are always required, and act only with act on", async () => {
+  expect((await setUp({})).tools).toEqual(linters);
+  expect((await setUp({ opencode_mcp: false })).tools).toEqual(linters);
+  expect((await setUp({ act: true })).tools).toEqual([...linters, "act@0.2.99"]);
+});
+
+test("with act on, office check warns naming Docker when docker info fails, and checks nothing with act off", async () => {
+  const check = (act: boolean) => run(definition.check!({ settings: applied({ act }) } as Parameters<NonNullable<typeof definition.check>>[0]));
+  const previous = process.env.DOCKER_HOST;
+
+  process.env.DOCKER_HOST = `unix://${join(scratch, "no-docker.sock")}`;
+  try {
+    expect(await check(false)).toEqual([]);
+    expect(await check(true)).toEqual([{ level: "warning", message: expect.stringContaining("Docker") }]);
+  } finally {
+    if (previous === undefined) delete process.env.DOCKER_HOST;
+    else process.env.DOCKER_HOST = previous;
+  }
 });
 
 test("the token's pattern takes the prefixes GitHub's MCP server accepts and refuses anything else", () => {
