@@ -3,7 +3,8 @@ import { Effect, FileSystem, Result, Schema, Stdio, Stream } from "effect";
 import { bindPaths } from "../../bound-paths.ts";
 import { resultDescriptor } from "../../command-stdout.ts";
 import { decode } from "../../parse.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { startReader, workerStatus } from "../worker.ts";
 import { checkInstalled, hasPublishedSet, installedRoot } from "./paths.ts";
 
@@ -11,10 +12,12 @@ import { checkInstalled, hasPublishedSet, installedRoot } from "./paths.ts";
  * Runs `args` in a reader bound to the published package set, and prints a package command's
  * result once the reader exits 0; undefined when the office has none.
  */
-export const runReader = Effect.fn("installed.runReader")(function* (dir: string, args: readonly string[]) {
+export const runReader = Effect.fn("installed.runReader")(function* (dir: string, args: ReadonlyArray<string>) {
   yield* checkInstalled(dir);
 
-  if (!(yield* hasPublishedSet(dir))) return;
+  if (!(yield* hasPublishedSet(dir))) {
+    return;
+  }
 
   const [status, bytes] = yield* Effect.scoped(Effect.gen(function* () {
     const child = yield* startReader(dir, args);
@@ -24,7 +27,9 @@ export const runReader = Effect.fn("installed.runReader")(function* (dir: string
     return yield* Effect.all([workerStatus(child), Stream.mkUint8Array(child.getOutputFd(resultDescriptor))], { concurrency: 2 });
   }));
 
-  if (status === 0 && bytes.length) yield* Stream.make(bytes).pipe(Stream.run((yield* Stdio.Stdio).stdout()));
+  if (status === 0 && bytes.length) {
+    yield* Stream.make(bytes).pipe(Stream.run((yield* Stdio.Stdio).stdout()));
+  }
 
   return status;
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
@@ -36,7 +41,9 @@ export const bindReader = Effect.fn("installed.bindReader")(function* (dir: stri
   const text = yield* fs.readFileString(file).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("[]")));
   const read = decode(Schema.fromJsonString(Schema.Array(Schema.String)), text);
 
-  if (Result.isFailure(read)) return yield* new OfficeError({ message: `${file}: ${read.failure[0]}` });
+  if (Result.isFailure(read)) {
+    return yield* new OfficeError({ message: `${file}: ${read.failure[0]}` });
+  }
   const unavailable = new Set(read.success);
 
   yield* Effect.sync(() => bindPaths(dir, folder, unavailable, !Bun.isStandaloneExecutable && folder !== installedRoot(dir)));

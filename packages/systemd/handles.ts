@@ -2,11 +2,13 @@
 // a native systemd user unit. The unit's own text is authoritative for ExecStart, restart policy and
 // dependencies: the package either ships the file or renders it once the office's and machine's facts
 // are known, at `office up`, never during setup.
-import { type Effect, Schema, type Types } from "effect";
-import { type AddContext, type OfficeInfo, Registry } from "@office/sdk";
+import { Schema } from "effect";
+import type { Effect, Types } from "effect";
+import { Registry } from "@office/sdk";
+import type { AddContext, OfficeInfo } from "@office/sdk";
 
 /** A tool a unit runs: the handle `tools.require` or `tools.provide` returned, described by its shape. */
-export type UnitTool = { readonly name: string; readonly bin: readonly string[]; readonly minimum?: string };
+export type UnitTool = { readonly name: string; readonly bin: ReadonlyArray<string>; readonly minimum?: string };
 
 /** What a rendered unit and its readiness probe can know about this office and machine. */
 export type UnitFacts = {
@@ -35,7 +37,7 @@ type Source = { file: string; render?: never } | { render: Render; file?: never 
  * files the running process depends on: a change to any of them restarts it without rewriting the
  * unit. `ready` decides when a started unit serves; until it returns true the unit isn't ready.
  */
-export type UserUnitOptions = Source & { id: string; restartWhenChanged?: UnitTool | string | readonly (UnitTool | string)[]; ready?: Ready };
+export type UserUnitOptions = Source & { id: string; restartWhenChanged?: UnitTool | string | ReadonlyArray<UnitTool | string>; ready?: Ready };
 
 const PackageFile = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/));
 
@@ -69,21 +71,30 @@ const registry = Registry.define({ id: "systemd.user-units", schema: UserUnit, k
 /** Declares one native user unit of the calling package. */
 function add(ctx: AddContext, { id, restartWhenChanged, file, render, ready }: UserUnitOptions): Effect.Effect<void> {
   const dependencies = restartWhenChanged === undefined ? [] : [restartWhenChanged].flat();
-  const tools: (typeof UnitToolClaim.Encoded)[] = [];
-  const files: string[] = [];
+  const tools: Array<typeof UnitToolClaim.Encoded> = [];
+  const files: Array<string> = [];
 
   for (const item of dependencies) {
-    if (typeof item === "string") files.push(item);
-    else tools.push(item.minimum === undefined ? { name: item.name, bin: [...item.bin] } : { name: item.name, bin: [...item.bin], minimum: item.minimum });
+    if (typeof item === "string") {
+      files.push(item);
+    } else {
+      tools.push(item.minimum === undefined ? { name: item.name, bin: [...item.bin] } : { name: item.name, bin: [...item.bin], minimum: item.minimum });
+    }
   }
 
   const entry: Types.Mutable<UserUnitInput> = { id, tools, files };
 
-  if (file !== undefined) entry.file = file;
+  if (file !== undefined) {
+    entry.file = file;
+  }
 
-  if (render !== undefined) entry.render = render;
+  if (render !== undefined) {
+    entry.render = render;
+  }
 
-  if (ready !== undefined) entry.ready = ready;
+  if (ready !== undefined) {
+    entry.ready = ready;
+  }
 
   return ctx.add(registry, entry);
 }

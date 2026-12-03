@@ -1,5 +1,6 @@
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { Effect, FileSystem, type PlatformError } from "effect";
+import { Effect, FileSystem } from "effect";
+import type { PlatformError } from "effect";
 
 import { shell, zdotdir as zdotdirVariable } from "../../lib/env.ts";
 import { OfficeError } from "../../office.ts";
@@ -21,32 +22,43 @@ export const interactiveShell = Effect.fn("machine.interactiveShell")(function* 
 type Hit = { kind: "mise" | "office"; index: number; direct: boolean };
 
 /** Follow literal source commands without executing the user's startup code. */
-const inspect = (lines: string[], shell: Shell, home: string, envFile: string, seen: Set<string>): Effect.Effect<Hit[], PlatformError.PlatformError, FileSystem.FileSystem> => Effect.gen(function* () {
+const inspect = (lines: Array<string>, shell: Shell, home: string, envFile: string, seen: Set<string>): Effect.Effect<Array<Hit>, PlatformError.PlatformError, FileSystem.FileSystem> => Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const hits: Hit[] = [];
+  const hits: Array<Hit> = [];
 
   for (const [index, raw] of lines.entries()) {
     const line = raw.trim().replace(/\s+#.*$/, "");
 
-    if (line.startsWith("#")) continue;
+    if (line.startsWith("#")) {
+      continue;
+    }
 
-    if (/\beval\s+/.test(line) && new RegExp(`\\bmise['"]?\\s+activate\\b[^;&|]*\\b${shell}\\b`).test(line)) hits.push({ kind: "mise", index, direct: true });
+    if (/\beval\s+/.test(line) && new RegExp(`\\bmise['"]?\\s+activate\\b[^;&|]*\\b${shell}\\b`).test(line)) {
+      hits.push({ kind: "mise", index, direct: true });
+    }
 
     const source = /(?:^|&&\s*)(?:source|\.)\s+(?:"([^"]+)"|'([^']+)'|([^\s;]+))\s*;?$/.exec(line);
 
-    if (!source) continue;
+    if (!source) {
+      continue;
+    }
 
     const path = (source[1] ?? source[2] ?? source[3]).replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/)/, () => home);
 
-    if (path === envFile) hits.push({ kind: "office", index, direct: true });
-    else if (isAbsolute(path) && (yield* fs.stat(path).pipe(Effect.map(info => info.type === "File"), Effect.orElseSucceed(() => false)))) {
+    if (path === envFile) {
+      hits.push({ kind: "office", index, direct: true });
+    } else if (isAbsolute(path) && (yield* fs.stat(path).pipe(Effect.map(info => info.type === "File"), Effect.orElseSucceed(() => false)))) {
       const key = yield* fs.realPath(path);
 
-      if (seen.has(key)) continue;
+      if (seen.has(key)) {
+        continue;
+      }
 
       seen.add(key);
 
-      for (const hit of yield* inspect((yield* fs.readFileString(key)).split("\n"), shell, home, envFile, seen)) hits.push({ ...hit, index, direct: false });
+      for (const hit of yield* inspect((yield* fs.readFileString(key)).split("\n"), shell, home, envFile, seen)) {
+        hits.push({ ...hit, index, direct: false });
+      }
       seen.delete(key);
     }
   }
@@ -70,7 +82,9 @@ export const configureStartup = Effect.fn("machine.configureStartup")(function* 
   const newline = before.includes("\r\n") ? "\r\n" : "\n";
   const lines = before.split(newline);
 
-  if (lines.at(-1) === "") lines.pop();
+  if (lines.at(-1) === "") {
+    lines.pop();
+  }
 
   const seen = new Set((yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false))) ? [yield* fs.realPath(file)] : []);
   const hits = yield* inspect(lines, shell, home, envFile, seen);
@@ -81,10 +95,14 @@ export const configureStartup = Effect.fn("machine.configureStartup")(function* 
   let change: string;
 
   if (office && activation) {
-    if (hits.indexOf(office) > hits.indexOf(activation)) return false;
+    if (hits.indexOf(office) > hits.indexOf(activation)) {
+      return false;
+    }
 
     // Never move a user's conditional, or a source command that loads other settings.
-    if (!office.direct || lines[office.index] !== source) return true;
+    if (!office.direct || lines[office.index] !== source) {
+      return true;
+    }
     lines.splice(office.index, 1);
     lines.push(source);
     change = "move the office environment after mise activation";
@@ -92,14 +110,20 @@ export const configureStartup = Effect.fn("machine.configureStartup")(function* 
     lines.splice(office.index, 0, activate);
     change = "add mise activation before the existing office environment";
   } else {
-    if (!activation) lines.push(activate);
+    if (!activation) {
+      lines.push(activate);
+    }
     lines.push(source);
     change = activation ? "add the office environment after mise activation" : "add mise activation and then the office environment";
   }
 
-  if (!ask || (yield* ask(`Detected ${shell}. Update ${file} to ${change}? [yes/no]`)) !== "yes") return true;
+  if (!ask || (yield* ask(`Detected ${shell}. Update ${file} to ${change}? [yes/no]`)) !== "yes") {
+    return true;
+  }
 
-  if ((yield* read) !== before) return yield* new OfficeError({ message: `${file} changed during setup; rerun setup to use the new contents` });
+  if ((yield* read) !== before) {
+    return yield* new OfficeError({ message: `${file} changed during setup; rerun setup to use the new contents` });
+  }
   yield* fs.makeDirectory(dirname(file), { recursive: true });
   yield* fs.writeFileString(file, lines.join(newline) + newline);
 

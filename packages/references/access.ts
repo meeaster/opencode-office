@@ -9,7 +9,9 @@ export default Package.access(settings => {
   const entries = readEntries(settings);
 
   // An access declaration is a plain function: setup reports what it throws as its failure.
-  if (Result.isFailure(entries)) throw new Error(entries.failure);
+  if (Result.isFailure(entries)) {
+    throw new Error(entries.failure);
+  }
 
   return entries.success.map(({ name, url }) => ({ name, url, access: "read" as const }));
 });

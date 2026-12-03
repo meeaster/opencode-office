@@ -2,7 +2,8 @@
 import { randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
-import { Effect, FileSystem, Option, Redacted, Result, Schema, type SchemaAST, Stream } from "effect";
+import { Effect, FileSystem, Option, Redacted, Result, Schema, Stream } from "effect";
+import type { SchemaAST } from "effect";
 import { ChildProcess } from "effect/process";
 import { PackageError } from "@office/sdk";
 
@@ -30,9 +31,13 @@ const within = (folder: string, path: string) => {
 export const requireHostIdentity = Effect.fn("secrets.requireHostIdentity")(function* (place: Place, file: string) {
   const key = resolve(file);
 
-  if (within(place.dir, key)) return yield* new PackageError({ message: "the age private identity must be outside the office repository, which is mounted into OpenCode" });
+  if (within(place.dir, key)) {
+    return yield* new PackageError({ message: "the age private identity must be outside the office repository, which is mounted into OpenCode" });
+  }
 
-  if (within(place.state, key)) return yield* new PackageError({ message: "the age private identity must be outside office runtime state; parts of that state are mounted into OpenCode" });
+  if (within(place.state, key)) {
+    return yield* new PackageError({ message: "the age private identity must be outside office runtime state; parts of that state are mounted into OpenCode" });
+  }
 
   return key;
 });
@@ -43,7 +48,9 @@ export function parsed<S extends Schema.ConstraintDecoder<unknown>>(schema: S, t
     const document: unknown = yield* Effect.try({ try: () => JSON.parse(Redacted.value(text)), catch: () => new PackageError({ message: `${label}: expected valid JSON (contents withheld)` }) });
     const result = Schema.decodeUnknownResult(schema, options)(document);
 
-    if (Result.isFailure(result)) return yield* new PackageError({ message: `${label}: invalid fields (contents withheld)` });
+    if (Result.isFailure(result)) {
+      return yield* new PackageError({ message: `${label}: invalid fields (contents withheld)` });
+    }
 
     return result.success;
   });
@@ -53,7 +60,9 @@ export function parsed<S extends Schema.ConstraintDecoder<unknown>>(schema: S, t
 export const source = Effect.fn("secrets.source")(function* (dir: string, file: string) {
   const path = resolve(dir, file);
 
-  if (isAbsolute(file) || relative(dir, path).startsWith("..")) return yield* new PackageError({ message: "secret/config sources must be relative paths inside the office" });
+  if (isAbsolute(file) || relative(dir, path).startsWith("..")) {
+    return yield* new PackageError({ message: "secret/config sources must be relative paths inside the office" });
+  }
 
   return path;
 });
@@ -61,7 +70,7 @@ export const source = Effect.fn("secrets.source")(function* (dir: string, file: 
 /** What a host tool did: its status and standard output; a tool that couldn't start reads as status 1. */
 type ToolRun = { status: number; stdout: string };
 
-export const runTool = Effect.fnUntraced(function* (command: string, args: readonly string[], { cwd, input, env }: { cwd?: string; input?: Redacted.Redacted<string>; env?: Record<string, string> } = {}) {
+export const runTool = Effect.fnUntraced(function* (command: string, args: ReadonlyArray<string>, { cwd, input, env }: { cwd?: string; input?: Redacted.Redacted<string>; env?: Record<string, string> } = {}) {
   return yield* Effect.scoped(Effect.gen(function* () {
     const stdin = input === undefined ? "ignore" : Stream.make(new TextEncoder().encode(Redacted.value(input)));
     const options = { cwd, stdin, stderr: "ignore", detached: false } satisfies ChildProcess.CommandOptions;
@@ -77,7 +86,9 @@ export const decrypt = Effect.fn("secrets.decrypt")(function* (dir: string, file
   const path = yield* source(dir, file);
   const decrypted = yield* runTool(sops, ["decrypt", "--output-type", "json", path], { cwd: dir, env: { SOPS_AGE_KEY_FILE: identity } });
 
-  if (decrypted.status !== 0) return yield* new PackageError({ message: `cannot decrypt ${file}. Supply an authorized age identity (SOPS_AGE_KEY_FILE or the standard SOPS age keys.txt). For a new host, send its PUBLIC recipient to an authorized host, add it to .sops.yaml, then run sops updatekeys ${file} there and sync the encrypted file. A new key alone cannot decrypt existing secrets` });
+  if (decrypted.status !== 0) {
+    return yield* new PackageError({ message: `cannot decrypt ${file}. Supply an authorized age identity (SOPS_AGE_KEY_FILE or the standard SOPS age keys.txt). For a new host, send its PUBLIC recipient to an authorized host, add it to .sops.yaml, then run sops updatekeys ${file} there and sync the encrypted file. A new key alone cannot decrypt existing secrets` });
+  }
 
   return Redacted.make(decrypted.stdout);
 });
@@ -91,7 +102,9 @@ export const encrypt = Effect.fn("secrets.encrypt")(function* (dir: string, file
   const target = yield* source(dir, file).pipe(Effect.mapError(() => refused));
   const encrypted = yield* runTool(sops, ["encrypt", "--filename-override", target, "--input-type", "json", "--output-type", isYaml(file) ? "yaml" : "json"], { cwd: dir, input: plaintext });
 
-  if (encrypted.status !== 0) return yield* refused;
+  if (encrypted.status !== 0) {
+    return yield* refused;
+  }
 
   return encrypted.stdout;
 });
@@ -114,7 +127,7 @@ export const atomicWrite = Effect.fn("secrets.atomicWrite")(function* (path: str
  * `unset` leave it while they rewrite it in place. The copy ends in the file's own name, so SOPS
  * reads the same format. Whether SOPS succeeded; on failure `path` is left as it was.
  */
-const sopsOnCopy = Effect.fnUntraced(function* (sops: string, path: string, args: (copy: string) => readonly string[], options: { cwd: string; input?: Redacted.Redacted<string>; env: Record<string, string> }) {
+const sopsOnCopy = Effect.fnUntraced(function* (sops: string, path: string, args: (copy: string) => ReadonlyArray<string>, options: { cwd: string; input?: Redacted.Redacted<string>; env: Record<string, string> }) {
   const fs = yield* FileSystem.FileSystem;
   const copy = join(dirname(path), `.${randomBytes(8).toString("hex")}.${basename(path)}`);
 
@@ -145,16 +158,22 @@ export const initializeIdentity = Effect.fn("secrets.initializeIdentity")(functi
     yield* fs.makeDirectory(dirname(key), { recursive: true, mode: 0o700 }).pipe(Effect.mapError(error => new PackageError({ message: error.message })));
     const generated = yield* runTool(keygen, ["-o", key]);
 
-    if (generated.status !== 0 || !(yield* fs.chmod(key, 0o600).pipe(Effect.as(true), Effect.orElseSucceed(() => false)))) return yield* new PackageError({ message: "age identity generation failed; existing files were not replaced" });
+    if (generated.status !== 0 || !(yield* fs.chmod(key, 0o600).pipe(Effect.as(true), Effect.orElseSucceed(() => false)))) {
+      return yield* new PackageError({ message: "age identity generation failed; existing files were not replaced" });
+    }
   }
 
   const derived = yield* runTool(keygen, ["-y", key]);
 
-  if (derived.status !== 0) return yield* new PackageError({ message: "cannot derive a public recipient from the selected age identity (contents withheld)" });
+  if (derived.status !== 0) {
+    return yield* new PackageError({ message: "cannot derive a public recipient from the selected age identity (contents withheld)" });
+  }
   const recipient = derived.stdout.trim();
   const config = join(dir, ".sops.yaml");
 
-  if (yield* exists(config)) return { recipient, sopsConfig: "preserved" } satisfies Identity;
+  if (yield* exists(config)) {
+    return { recipient, sopsConfig: "preserved" } satisfies Identity;
+  }
 
   yield* atomicWrite(config, `creation_rules:\n  - path_regex: secrets/.*\\.enc\\.(json|yaml)$\n    age: ${recipient}\n`, 0o644);
 
@@ -177,7 +196,9 @@ export const storedOwners = Effect.fn("secrets.storedOwners")(function* (dir: st
   const fs = yield* FileSystem.FileSystem;
   const folder = join(dir, providedFolder);
 
-  if (!(yield* exists(folder))) return { owners: [] as string[], strays: [] as string[] };
+  if (!(yield* exists(folder))) {
+    return { owners: [] as Array<string>, strays: [] as Array<string> };
+  }
   const names = (yield* fs.readDirectory(folder).pipe(Effect.mapError(error => new PackageError({ message: error.message })))).sort();
   const store = /^([a-z0-9][a-z0-9-]*)\.enc\.json$/;
 
@@ -187,7 +208,7 @@ export const storedOwners = Effect.fn("secrets.storedOwners")(function* (dir: st
 const index = (name: string) => `["${name}"]`;
 
 /** The top-level keys of a SOPS YAML document: each an unindented `key:` line, quoted or not, as SOPS writes a flat map. */
-function yamlKeys(text: string): string[] | undefined {
+function yamlKeys(text: string): Array<string> | undefined {
   // SOPS quotes a key YAML would read as another type, such as YES or OFF.
   const keys = [...text.matchAll(/^(?:"([^"]+)"|'([^']+)'|([^\s#:"'-][^:]*)):/gm)].map(match => match[1] ?? match[2] ?? match[3]);
 
@@ -196,7 +217,7 @@ function yamlKeys(text: string): string[] | undefined {
 
 const Flat = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 
-function jsonKeys(text: string): string[] | undefined {
+function jsonKeys(text: string): Array<string> | undefined {
   const document = Schema.decodeUnknownResult(Flat)(text);
 
   return Result.isSuccess(document) && Object.hasOwn(document.success, "sops") ? Object.keys(document.success) : undefined;
@@ -210,11 +231,15 @@ export const storedNames = Effect.fn("secrets.storedNames")(function* (dir: stri
   const fs = yield* FileSystem.FileSystem;
   const path = yield* source(dir, file);
 
-  if (!(yield* exists(path))) return Option.none<readonly string[]>();
+  if (!(yield* exists(path))) {
+    return Option.none<ReadonlyArray<string>>();
+  }
   const text = yield* fs.readFileString(path).pipe(Effect.mapError(error => new PackageError({ message: error.message })));
   const keys = isYaml(file) ? yamlKeys(text) : jsonKeys(text);
 
-  if (keys === undefined) return yield* new PackageError({ message: `${file} isn't a SOPS ${isYaml(file) ? "YAML" : "JSON"} file` });
+  if (keys === undefined) {
+    return yield* new PackageError({ message: `${file} isn't a SOPS ${isYaml(file) ? "YAML" : "JSON"} file` });
+  }
 
   return Option.some(keys.filter(key => key !== "sops"));
 });
@@ -237,7 +262,9 @@ export const storeValue = Effect.fn("secrets.storeValue")(function* (dir: string
 
   const stored = yield* sopsOnCopy(tools.sops, path, copy => ["set", "--value-stdin", copy, index(name)], { cwd: dir, input: Redacted.make(JSON.stringify(Redacted.value(value))), env: { SOPS_AGE_KEY_FILE: tools.identity } });
 
-  if (!stored) return yield* new PackageError({ message: `cannot store ${name} in ${file}: this machine's age identity can't decrypt it; it was left as it was` });
+  if (!stored) {
+    return yield* new PackageError({ message: `cannot store ${name} in ${file}: this machine's age identity can't decrypt it; it was left as it was` });
+  }
 });
 
 /**
@@ -248,14 +275,20 @@ export const storeValue = Effect.fn("secrets.storeValue")(function* (dir: string
 export const removeValue = Effect.fn("secrets.removeValue")(function* (dir: string, file: string, name: string, tools: Tools, { deleteEmpty }: { readonly deleteEmpty: boolean }) {
   const names = yield* storedNames(dir, file);
 
-  if (Option.isNone(names) || !names.value.includes(name)) return yield* new PackageError({ message: `${name} isn't stored in ${file}` });
+  if (Option.isNone(names) || !names.value.includes(name)) {
+    return yield* new PackageError({ message: `${name} isn't stored in ${file}` });
+  }
   const removed = yield* sopsOnCopy(tools.sops, yield* source(dir, file), copy => ["unset", copy, index(name)], { cwd: dir, env: { SOPS_AGE_KEY_FILE: tools.identity } });
 
-  if (!removed) return yield* new PackageError({ message: `cannot remove ${name} from ${file}: this machine's age identity can't decrypt it; it was left as it was` });
+  if (!removed) {
+    return yield* new PackageError({ message: `cannot remove ${name} from ${file}: this machine's age identity can't decrypt it; it was left as it was` });
+  }
   const left = yield* storedNames(dir, file);
   const empty = Option.isSome(left) && left.value.length === 0;
 
-  if (deleteEmpty && empty) yield* (yield* FileSystem.FileSystem).remove(yield* source(dir, file)).pipe(Effect.mapError(error => new PackageError({ message: error.message })));
+  if (deleteEmpty && empty) {
+    yield* (yield* FileSystem.FileSystem).remove(yield* source(dir, file)).pipe(Effect.mapError(error => new PackageError({ message: error.message })));
+  }
 
   return deleteEmpty && empty ? "deleted" : "kept";
 });
@@ -264,7 +297,9 @@ export const removeValue = Effect.fn("secrets.removeValue")(function* (dir: stri
 export const storedValue = Effect.fn("secrets.storedValue")(function* (dir: string, file: string, name: string, tools: Tools) {
   const read = yield* runTool(tools.sops, ["decrypt", "--extract", index(name), yield* source(dir, file)], { cwd: dir, env: { SOPS_AGE_KEY_FILE: tools.identity } });
 
-  if (read.status !== 0) return yield* new PackageError({ message: `cannot decrypt ${file}: this machine's age identity isn't one of its recipients (SOPS_AGE_KEY_FILE or the standard SOPS age keys.txt)` });
+  if (read.status !== 0) {
+    return yield* new PackageError({ message: `cannot decrypt ${file}: this machine's age identity isn't one of its recipients (SOPS_AGE_KEY_FILE or the standard SOPS age keys.txt)` });
+  }
 
   return Redacted.make(read.stdout);
 });

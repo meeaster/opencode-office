@@ -39,7 +39,9 @@ let started: string | undefined;
 function fail(message: string): never {
   console.error(`desktop: ${message}`);
 
-  if (started !== undefined) console.error(`desktop: the app is still running; stop it with: bun ${process.argv[1]} stop --root ${started}`);
+  if (started !== undefined) {
+    console.error(`desktop: the app is still running; stop it with: bun ${process.argv[1]} stop --root ${started}`);
+  }
 
   process.exit(1);
 }
@@ -75,7 +77,9 @@ export function officeSettings(from: string): { pin?: string; url?: string } {
       return { ...(typeof version === "string" ? { pin: version } : {}), ...(typeof url === "string" ? { url } : {}) };
     }
 
-    if (dirname(dir) === dir) return {};
+    if (dirname(dir) === dir) {
+      return {};
+    }
   }
 }
 
@@ -86,7 +90,9 @@ const releaseVersion = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
 function loopbackOrigin(url: string): string {
   const parsed = new URL(url);
 
-  if (parsed.hostname === "localhost") parsed.hostname = "127.0.0.1";
+  if (parsed.hostname === "localhost") {
+    parsed.hostname = "127.0.0.1";
+  }
 
   return parsed.origin;
 }
@@ -101,7 +107,9 @@ export async function serverVersion(url: string, stateHome: string): Promise<str
   try {
     const registration: unknown = JSON.parse(readFileSync(join(stateHome, "opencode/service.json"), "utf8"));
 
-    if (isRegistration(registration) && loopbackOrigin(registration.url) === loopbackOrigin(url)) authorization = `Basic ${btoa(`opencode:${registration.password}`)}`;
+    if (isRegistration(registration) && loopbackOrigin(registration.url) === loopbackOrigin(url)) {
+      authorization = `Basic ${btoa(`opencode:${registration.password}`)}`;
+    }
   } catch {
     // No registration: ask without signing in.
   }
@@ -117,11 +125,17 @@ export async function serverVersion(url: string, stateHome: string): Promise<str
 
 /** The app's version: `--version`, else the running server's, else the pin; with a warning when the server and the pin differ. */
 export function chooseVersion(choice: { flag?: string; pin?: string; server?: string }): { version?: string; warning?: string } {
-  if (choice.flag !== undefined) return { version: choice.flag };
+  if (choice.flag !== undefined) {
+    return { version: choice.flag };
+  }
 
-  if (choice.server === undefined) return { version: choice.pin };
+  if (choice.server === undefined) {
+    return { version: choice.pin };
+  }
 
-  if (choice.pin === undefined || choice.pin === choice.server) return { version: choice.server };
+  if (choice.pin === undefined || choice.pin === choice.server) {
+    return { version: choice.server };
+  }
 
   return { version: choice.server, warning: `the office's OpenCode server runs ${choice.server}, but office.yaml pins ${choice.pin}; using ${choice.server}` };
 }
@@ -129,7 +143,9 @@ export function chooseVersion(choice: { flag?: string; pin?: string; server?: st
 async function download(url: string, target: string): Promise<void> {
   const response = await fetch(url, { headers: { "user-agent": "office" } });
 
-  if (!response.ok) fail(`downloading ${url} answered HTTP ${response.status}`);
+  if (!response.ok) {
+    fail(`downloading ${url} answered HTTP ${response.status}`);
+  }
 
   await Bun.write(target, response);
 }
@@ -137,7 +153,9 @@ async function download(url: string, target: string): Promise<void> {
 async function sha256(file: string): Promise<string> {
   const hasher = new Bun.CryptoHasher("sha256");
 
-  for await (const chunk of Bun.file(file).stream()) hasher.update(chunk);
+  for await (const chunk of Bun.file(file).stream()) {
+    hasher.update(chunk);
+  }
 
   return hasher.digest("hex");
 }
@@ -149,7 +167,9 @@ async function app(version: string): Promise<string> {
   const cache = join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "office/opencode-desktop");
   const folder = join(cache, `${version}-${machine}`);
 
-  if (existsSync(join(folder, executable))) return folder;
+  if (existsSync(join(folder, executable))) {
+    return folder;
+  }
 
   // Downloaded and extracted in a folder of its own, renamed into place only once complete.
   mkdirSync(cache, { recursive: true });
@@ -165,7 +185,9 @@ async function app(version: string): Promise<string> {
     .map((line) => line.trim().split(/\s+/))
     .find(([, name]) => name === asset)?.[0];
 
-  if (expected === undefined) fail(`the v${version} release's SHA256SUMS lists no ${asset}`);
+  if (expected === undefined) {
+    fail(`the v${version} release's SHA256SUMS lists no ${asset}`);
+  }
 
   await download(`${releases}/v${version}/${asset}`, image);
 
@@ -181,7 +203,9 @@ async function app(version: string): Promise<string> {
 
   const extracted = Bun.spawnSync([image, "--appimage-extract"], { cwd: staging, stdout: "ignore", stderr: "pipe" });
 
-  if (!extracted.success) fail(`extracting ${asset} failed: ${extracted.stderr.toString().trim()}`);
+  if (!extracted.success) {
+    fail(`extracting ${asset} failed: ${extracted.stderr.toString().trim()}`);
+  }
 
   rmSync(image);
   rmSync(folder, { recursive: true, force: true });
@@ -203,7 +227,9 @@ export function patchDebugGate(asar: Buffer): Buffer {
   const text = asar.toString("latin1");
   const hits = [...text.matchAll(/return!([\w$]+)\.packaged\|\|\1\.channel===(`beta`|"beta"|'beta')/g)];
 
-  if (hits.length !== 1) throw new Error(`${hits.length === 0 ? "found no" : `found ${hits.length} matches for the`} debugBuild() gate (return!X.packaged||X.channel===\`beta\`) in app.asar; read packages/gui-plugins/src/debug/options.ts in OpenCode's source at this version`);
+  if (hits.length !== 1) {
+    throw new Error(`${hits.length === 0 ? "found no" : `found ${hits.length} matches for the`} debugBuild() gate (return!X.packaged||X.channel===\`beta\`) in app.asar; read packages/gui-plugins/src/debug/options.ts in OpenCode's source at this version`);
+  }
 
   const [hit] = hits;
   const patched = Buffer.from(asar);
@@ -218,13 +244,18 @@ function linkTree(source: string, target: string, skip: string, under = ""): voi
   for (const entry of readdirSync(join(source, under), { withFileTypes: true })) {
     const path = join(under, entry.name);
 
-    if (path === skip) continue;
+    if (path === skip) {
+      continue;
+    }
 
-    if (entry.isSymbolicLink()) symlinkSync(readlinkSync(join(source, path)), join(target, path));
-    else if (entry.isDirectory()) {
+    if (entry.isSymbolicLink()) {
+      symlinkSync(readlinkSync(join(source, path)), join(target, path));
+    } else if (entry.isDirectory()) {
       mkdirSync(join(target, path), { mode: statSync(join(source, path)).mode });
       linkTree(source, target, skip, path);
-    } else linkSync(join(source, path), join(target, path));
+    } else {
+      linkSync(join(source, path), join(target, path));
+    }
   }
 }
 
@@ -236,7 +267,9 @@ function linkTree(source: string, target: string, skip: string, under = ""): voi
 export function debugApp(stock: string): string {
   const folder = `${stock}-debug`;
 
-  if (existsSync(join(folder, executable))) return folder;
+  if (existsSync(join(folder, executable))) {
+    return folder;
+  }
 
   const patched = patchDebugGate(readFileSync(join(stock, archive)));
   const staging = mkdtempSync(join(dirname(stock), `.${basename(folder)}-`));
@@ -281,7 +314,9 @@ async function waitFor<Value>(what: string, seconds: number, log: string, ready:
   while (Date.now() < deadline) {
     const value = await ready();
 
-    if (value !== undefined) return value;
+    if (value !== undefined) {
+      return value;
+    }
 
     await Bun.sleep(500);
   }
@@ -313,7 +348,9 @@ function stageProject(root: string, packageDir: string): string {
   mkdirSync(join(project, ".opencode/plugins"), { recursive: true });
   writeFileSync(join(project, "office.yaml"), "name: panel-check\n");
 
-  if (existsSync(plugin)) symlinkSync(plugin, join(project, ".opencode/plugins", basename(packageDir)));
+  if (existsSync(plugin)) {
+    symlinkSync(plugin, join(project, ".opencode/plugins", basename(packageDir)));
+  }
 
   return project;
 }
@@ -326,16 +363,22 @@ function appEnvironment(root: string) {
   const environment: Record<string, string> = {};
 
   for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && !key.startsWith("OPENCODE") && !dropped.has(key)) environment[key] = value;
+    if (value !== undefined && !key.startsWith("OPENCODE") && !dropped.has(key)) {
+      environment[key] = value;
+    }
   }
 
   return { ...environment, HOME: join(root, "home"), OPENCODE_TEST_HOME: join(root, "home"), OPENCODE_DESKTOP_TEST_ROOT: root };
 }
 
 async function start(flags: { package?: string; version?: string; project?: string; sandbox: boolean }): Promise<void> {
-  if (platform() !== "linux") fail("the headless check runs on Linux (WSL included)");
+  if (platform() !== "linux") {
+    fail("the headless check runs on Linux (WSL included)");
+  }
 
-  if (flags.package === undefined) fail("--package <package folder> is required");
+  if (flags.package === undefined) {
+    fail("--package <package folder> is required");
+  }
 
   const packageDir = resolve(flags.package);
   const office = flags.version === undefined ? officeSettings(packageDir) : {};
@@ -343,12 +386,18 @@ async function start(flags: { package?: string; version?: string; project?: stri
   const choice = chooseVersion({ flag: flags.version, pin: office.pin, server });
   const version = choice.version ?? fail("no OpenCode version under tools in an office.yaml above the package, and no server answering at its opencode.url; pass --version <x.y.z>");
 
-  if (!releaseVersion.test(version)) fail(`${version} isn't an OpenCode release version (x.y.z)`);
+  if (!releaseVersion.test(version)) {
+    fail(`${version} isn't an OpenCode release version (x.y.z)`);
+  }
 
-  if (choice.warning !== undefined) console.error(`desktop: ${choice.warning}`);
+  if (choice.warning !== undefined) {
+    console.error(`desktop: ${choice.warning}`);
+  }
 
   // Checked before the first run's download.
-  if (!existsSync(join(packageDir, "gui/dist/gui-experimental.cjs"))) fail(`${packageDir}/gui/dist/gui-experimental.cjs doesn't exist; build the panel first`);
+  if (!existsSync(join(packageDir, "gui/dist/gui-experimental.cjs"))) {
+    fail(`${packageDir}/gui/dist/gui-experimental.cjs doesn't exist; build the panel first`);
+  }
 
   const stock = await app(version);
   let patched: string;
@@ -386,7 +435,9 @@ async function start(flags: { package?: string; version?: string; project?: stri
   const registrationFile = join(root, "state/opencode/service.json");
 
   const registration = await waitFor("the sidecar registering", 90, log, async () => {
-    if (!existsSync(registrationFile)) return undefined;
+    if (!existsSync(registrationFile)) {
+      return undefined;
+    }
 
     try {
       const value: unknown = JSON.parse(readFileSync(registrationFile, "utf8"));
@@ -412,14 +463,16 @@ async function start(flags: { package?: string; version?: string; project?: stri
   if (existsSync(link)) {
     const status = await waitFor(`the package's plugin loading in ${project}`, 60, log, async () => {
       const listed: unknown = await (await answers(`${registration.url}/api/plugin?location[directory]=${encodeURIComponent(project)}`, { headers }))?.json();
-      const plugins: unknown[] = isRecord(listed) && Array.isArray(listed.data) ? listed.data : [];
+      const plugins: Array<unknown> = isRecord(listed) && Array.isArray(listed.data) ? listed.data : [];
       const plugin: unknown = plugins.find((entry) => isRecord(entry) && isRecord(entry.source) && entry.source.path === link);
       const state = isRecord(plugin) && isRecord(plugin.state) ? plugin.state.status : undefined;
 
       return typeof state === "string" ? state : undefined;
     });
 
-    if (status !== "active") fail(`the package's plugin is ${status} in ${project}; see ${join(root, "data/opencode/log/opencode.log")}`);
+    if (status !== "active") {
+      fail(`the package's plugin is ${status} in ${project}; see ${join(root, "data/opencode/log/opencode.log")}`);
+    }
   }
 
   const run: Run = { root, version, bundle, panel, project, session: sessionId, cdpPort, sidecar: { url: registration.url, username: "opencode", password: registration.password }, log };
@@ -444,13 +497,15 @@ function reload(root: string | undefined): void {
 }
 
 /** The processes of a run: those in the app's session, and the sidecar staged inside the root. */
-function runProcesses(root: string): number[] {
-  const pids: number[] = [];
+function runProcesses(root: string): Array<number> {
+  const pids: Array<number> = [];
   const pidFile = join(root, "app.pid");
   const app = existsSync(pidFile) ? readFileSync(pidFile, "utf8").trim() : undefined;
 
   for (const entry of readdirSync("/proc")) {
-    if (!/^\d+$/.test(entry)) continue;
+    if (!/^\d+$/.test(entry)) {
+      continue;
+    }
 
     try {
       // The fields after the command's closing parenthesis: state, parent, group, session. A zombie is
@@ -458,9 +513,13 @@ function runProcesses(root: string): number[] {
       const stat = readFileSync(`/proc/${entry}/stat`, "utf8");
       const [state, , , session] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
 
-      if (state === "Z") continue;
+      if (state === "Z") {
+        continue;
+      }
 
-      if (session === app || readlinkSync(`/proc/${entry}/exe`).startsWith(`${root}/`)) pids.push(Number(entry));
+      if (session === app || readlinkSync(`/proc/${entry}/exe`).startsWith(`${root}/`)) {
+        pids.push(Number(entry));
+      }
     } catch {
       // Gone, or another user's.
     }
@@ -470,13 +529,17 @@ function runProcesses(root: string): number[] {
 }
 
 async function stop(flags: { root?: string; keep: boolean }): Promise<void> {
-  if (flags.root === undefined) fail("--root <folder printed by start> is required");
+  if (flags.root === undefined) {
+    fail("--root <folder printed by start> is required");
+  }
 
   const root = resolve(flags.root);
 
-  if (!existsSync(join(root, "app.pid"))) fail(`${root} has no app.pid: it isn't a folder desktop.ts started`);
+  if (!existsSync(join(root, "app.pid"))) {
+    fail(`${root} has no app.pid: it isn't a folder desktop.ts started`);
+  }
 
-  const signal = (pids: number[], name: NodeJS.Signals) => {
+  const signal = (pids: Array<number>, name: NodeJS.Signals) => {
     for (const pid of pids) {
       try {
         process.kill(pid, name);
@@ -488,14 +551,18 @@ async function stop(flags: { root?: string; keep: boolean }): Promise<void> {
 
   signal(runProcesses(root), "SIGTERM");
 
-  for (let waited = 0; waited < 10 && runProcesses(root).length > 0; waited++) await Bun.sleep(500);
+  for (let waited = 0; waited < 10 && runProcesses(root).length > 0; waited++) {
+    await Bun.sleep(500);
+  }
 
   const left = runProcesses(root);
 
   signal(left, "SIGKILL");
   console.log(left.length > 0 ? `stopped; killed ${left.length} that ignored SIGTERM` : "stopped");
 
-  if (flags.keep) return;
+  if (flags.keep) {
+    return;
+  }
 
   rmSync(root, { recursive: true, force: true });
   console.log(`deleted ${root}`);
@@ -507,8 +574,13 @@ if (import.meta.main) {
     options: { package: { type: "string" }, version: { type: "string" }, project: { type: "string" }, root: { type: "string" }, "no-sandbox": { type: "boolean" }, keep: { type: "boolean" } },
   });
 
-  if (positionals[0] === "start") await start({ package: values.package, version: values.version, project: values.project, sandbox: values["no-sandbox"] !== true });
-  else if (positionals[0] === "reload") reload(values.root);
-  else if (positionals[0] === "stop") await stop({ root: values.root, keep: values.keep === true });
-  else fail("usage: bun desktop.ts start --package <folder> [--version <x.y.z>] [--project <folder>] [--no-sandbox] | reload --root <folder> | stop --root <folder> [--keep]");
+  if (positionals[0] === "start") {
+    await start({ package: values.package, version: values.version, project: values.project, sandbox: values["no-sandbox"] !== true });
+  } else if (positionals[0] === "reload") {
+    reload(values.root);
+  } else if (positionals[0] === "stop") {
+    await stop({ root: values.root, keep: values.keep === true });
+  } else {
+    fail("usage: bun desktop.ts start --package <folder> [--version <x.y.z>] [--project <folder>] [--no-sandbox] | reload --root <folder> | stop --root <folder> [--keep]");
+  }
 }

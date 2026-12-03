@@ -6,10 +6,10 @@ import type { PackageManifest } from "./loader/sources/manifest-schema.ts";
  * The first words of the CLI's own commands (src/cli.ts declares them; a test keeps the two equal),
  * with help and version: no package command starts with one.
  */
-export const reservedWords: readonly string[] = ["help", "version", "init", "setup", "executor", "settings", "sync", "packages", "check", "refresh", "instructions", "context", "up", "down", "pin", "pair", "gui", "bump", "upgrade-tools", "update", "env", "host-opencode-upgrade"];
+export const reservedWords: ReadonlyArray<string> = ["help", "version", "init", "setup", "executor", "settings", "sync", "packages", "check", "refresh", "instructions", "context", "up", "down", "pin", "pair", "gui", "bump", "upgrade-tools", "update", "env", "host-opencode-upgrade"];
 
 /** The CLI's commands under a first word packages may use too: packages can name others under it. */
-export const reservedSubcommands: readonly (readonly [string, string])[] = [["opencode", "inspect"], ["tools", "postinstall"]];
+export const reservedSubcommands: ReadonlyArray<readonly [string, string]> = [["opencode", "inspect"], ["tools", "postinstall"]];
 
 const reserved = new Set(reservedWords);
 
@@ -17,7 +17,7 @@ const reserved = new Set(reservedWords);
 export type RegisteredCommand = PackageManifest["commands"][string] & { name: string };
 
 /** The commands a definition declares, in order. */
-export function declaredCommands(manifest: Pick<PackageManifest, "commands">): RegisteredCommand[] {
+export function declaredCommands(manifest: Pick<PackageManifest, "commands">): Array<RegisteredCommand> {
   return Object.entries(manifest.commands).map(([name, command]) => ({ name, ...command }));
 }
 
@@ -39,24 +39,28 @@ export function commandNames(command: Pick<RegisteredCommand, "name" | "aliases"
 export type OwnedCommand = { owner: string; command: Pick<RegisteredCommand, "name" | "aliases"> };
 
 /** A name or alias that can't run: `name` is the offending name, `owners` the packages that claim it. */
-export type NameProblem = { name: string; owners: string[]; message: string };
+export type NameProblem = { name: string; owners: Array<string>; message: string };
 
 /**
  * The naming rule for the commands registered in one run: each name or alias has one owner, and
  * none takes a core command's name or a name under it.
  */
-export function nameProblems(commands: OwnedCommand[]): NameProblem[] {
+export function nameProblems(commands: Array<OwnedCommand>): Array<NameProblem> {
   const owners = new Map<string, string>();
-  const problems: NameProblem[] = [];
+  const problems: Array<NameProblem> = [];
 
   for (const { owner, command } of commands) {
     for (const name of commandNames(command)) {
       const first = owners.get(name);
       const [family, action] = name.split(" ");
 
-      if (first === owner) problems.push({ name, owners: [owner], message: `command ${name} claimed twice by package ${owner}` });
-      else if (first) problems.push({ name, owners: [first, owner], message: `command ${name} claimed by both package ${first} and package ${owner}` });
-      else if (reservedWord(family) || coreSubcommand(family, action)) problems.push({ name, owners: [owner], message: `package ${owner}: command ${name} is reserved` });
+      if (first === owner) {
+        problems.push({ name, owners: [owner], message: `command ${name} claimed twice by package ${owner}` });
+      } else if (first) {
+        problems.push({ name, owners: [first, owner], message: `command ${name} claimed by both package ${first} and package ${owner}` });
+      } else if (reservedWord(family) || coreSubcommand(family, action)) {
+        problems.push({ name, owners: [owner], message: `package ${owner}: command ${name} is reserved` });
+      }
       owners.set(name, owner);
     }
   }
@@ -65,7 +69,7 @@ export function nameProblems(commands: OwnedCommand[]): NameProblem[] {
 }
 
 /** A command line's `--office` folder, and its other words in order. */
-export type CommandLine = { office?: string; words: string[] };
+export type CommandLine = { office?: string; words: Array<string> };
 
 /**
  * The words of a command line, as given, with `--office <dir>` taken out, before any parsing. Only
@@ -73,8 +77,8 @@ export type CommandLine = { office?: string; words: string[] };
  * `--office` before `--` without a value or with one that starts with a dash, whatever the command
  * (`--office=<dir>` takes any).
  */
-export function commandWords(args: readonly string[]): Result.Result<CommandLine, string> {
-  const words: string[] = [];
+export function commandWords(args: ReadonlyArray<string>): Result.Result<CommandLine, string> {
+  const words: Array<string> = [];
   let office: string | undefined;
   let problem: string | undefined;
   let index = 0;
@@ -83,14 +87,22 @@ export function commandWords(args: readonly string[]): Result.Result<CommandLine
     const token = args[index];
     const value = args[index + 1];
 
-    if (token.startsWith("--office=")) office = token.slice("--office=".length);
-    else if (token !== "--office") words.push(token);
-    else if (value === undefined) problem ??= "option --office needs a folder: --office <dir>";
-    else if (value.startsWith("-")) problem ??= `option --office is ambiguous: ${value} starts with a dash; to name such a folder, use --office=${value}`;
-    else office = args[++index];
+    if (token.startsWith("--office=")) {
+      office = token.slice("--office=".length);
+    } else if (token !== "--office") {
+      words.push(token);
+    } else if (value === undefined) {
+      problem ??= "option --office needs a folder: --office <dir>";
+    } else if (value.startsWith("-")) {
+      problem ??= `option --office is ambiguous: ${value} starts with a dash; to name such a folder, use --office=${value}`;
+    } else {
+      office = args[++index];
+    }
   }
 
-  if (problem !== undefined) return Result.fail(problem);
+  if (problem !== undefined) {
+    return Result.fail(problem);
+  }
 
   return Result.succeed({ office, words: [...words, ...args.slice(index)] });
 }
@@ -104,7 +116,9 @@ export function commandWords(args: readonly string[]): Result.Result<CommandLine
 export function packageRoute(route: CommandLine): CommandLine | undefined {
   const [first, second] = route.words;
 
-  if (first === undefined || first.startsWith("-") || reservedWord(first) || coreSubcommand(first, second)) return;
+  if (first === undefined || first.startsWith("-") || reservedWord(first) || coreSubcommand(first, second)) {
+    return;
+  }
 
   return route;
 }

@@ -177,7 +177,9 @@ test("a required package can contribute a host PATH entry without a settings ent
   const { packages } = await run(gatherPackages(office));
   const tools = packages.find(item => item.entry.name === "tools");
 
-  if (!tools) throw new Error("required tools package did not load");
+  if (!tools) {
+    throw new Error("required tools package did not load");
+  }
   Object.assign(tools.manifest, { host: { path: ["bin"] } });
 
   expect((await run(hostEnvironment(office, packages))).environment.path).toContain(join(tools.dir, "bin"));
@@ -228,7 +230,7 @@ test("a package that fails to read stops sync: a deselected package's machine in
 });
 
 test("host PATH entries cannot contain shell code, PATH separators or parent traversal", () => {
-  const errors = (path: string[]) => {
+  const errors = (path: Array<string>) => {
     const result = parseManifest("bad", { host: { path } });
 
     return Result.isSuccess(result) ? [] : result.failure;

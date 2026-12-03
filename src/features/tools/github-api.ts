@@ -1,7 +1,8 @@
 // GitHubReleases' live implementation (github-releases.ts): GitHub's REST API and ghcr.io over the
 // CLI's HTTP client, without a login.
 import { join } from "node:path";
-import { type Context, Effect, FileSystem, Option, Result, Schema } from "effect";
+import { Effect, FileSystem, Option, Result, Schema } from "effect";
+import type { Context } from "effect";
 import * as Headers from "effect/http/Headers";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -56,17 +57,25 @@ type Answer<Value> = { value: Value; next: string | undefined };
 /** The answer to a GET on GitHub's API without a login; undefined for a 404. */
 function githubAnswer<S extends Schema.ConstraintDecoder<unknown>>({ status, body, link }: Got, schema: S, what: string): Effect.Effect<Answer<S["Type"]> | undefined, OfficeError> {
   return Effect.gen(function* () {
-    if (status === 404) return undefined;
+    if (status === 404) {
+      return undefined;
+    }
 
-    if (status === 403 || status === 429) return yield* new OfficeError({ message: `GitHub refused the request for ${what} (HTTP ${status}, probably its rate limit for requests without a login)` });
+    if (status === 403 || status === 429) {
+      return yield* new OfficeError({ message: `GitHub refused the request for ${what} (HTTP ${status}, probably its rate limit for requests without a login)` });
+    }
 
-    if (status !== 200) return yield* new OfficeError({ message: `GitHub answered HTTP ${status} for ${what}` });
+    if (status !== 200) {
+      return yield* new OfficeError({ message: `GitHub answered HTTP ${status} for ${what}` });
+    }
 
     const unexpected = (reason: string) => new OfficeError({ message: `GitHub's answer for ${what} has an unexpected shape: ${reason}` });
     const json = yield* Effect.try({ try: (): unknown => JSON.parse(body), catch: (error) => unexpected(error instanceof Error ? error.message : String(error)) });
     const result = decode(schema, json, openDecodeOptions);
 
-    if (Result.isFailure(result)) return yield* unexpected(result.failure[0] ?? "");
+    if (Result.isFailure(result)) {
+      return yield* unexpected(result.failure[0] ?? "");
+    }
 
     return { value: result.success, next: link?.match(/<([^>]+)>;\s*rel="next"/)?.[1] };
   });
@@ -80,7 +89,9 @@ const readPage = Effect.fnUntraced(function* (path: string) {
   const fs = yield* FileSystem.FileSystem;
   const text = yield* fs.readFileString(path).pipe(Effect.orElseSucceed(() => undefined));
 
-  if (text === undefined) return undefined;
+  if (text === undefined) {
+    return undefined;
+  }
 
   const result = Result.flatMap(parseJson(text), (document) => decode(CachedPage, document, openDecodeOptions));
 
@@ -92,16 +103,22 @@ const releasePage = Effect.fnUntraced(function* (url: string, repo: string, cach
   const cached = path === undefined ? undefined : yield* readPage(path);
   const response = yield* getJson(url, cached ? { ...githubHeaders, "if-none-match": cached.etag } : githubHeaders);
 
-  if (response.status === 304 && cached) return { value: cached.value, next: cached.next } satisfies Answer<Release[]>;
+  if (response.status === 304 && cached) {
+    return { value: cached.value, next: cached.next } satisfies Answer<Array<Release>>;
+  }
 
   const answer = yield* githubAnswer(response, Page, `${repo}'s releases`);
 
-  if (answer === undefined) return yield* new OfficeError({ message: `GitHub has no repository ${repo}` });
+  if (answer === undefined) {
+    return yield* new OfficeError({ message: `GitHub has no repository ${repo}` });
+  }
 
   const { etag } = response;
 
   // Cache writes are optional; the release lookup succeeded.
-  if (path !== undefined && etag) yield* atomicWrite(path, JSON.stringify({ ...answer, etag })).pipe(Effect.ignore);
+  if (path !== undefined && etag) {
+    yield* atomicWrite(path, JSON.stringify({ ...answer, etag })).pipe(Effect.ignore);
+  }
 
   return answer;
 });
@@ -111,11 +128,15 @@ const TokenAnswer = Schema.Struct({ token: Schema.String });
 const imageDigest = function* (image: string, version: string) {
   const token = yield* getJson(`https://ghcr.io/token?scope=repository:${image}:pull`, {});
 
-  if (token.status !== 200) return yield* new OfficeError({ message: `ghcr.io refused an anonymous token (HTTP ${token.status})` });
+  if (token.status !== 200) {
+    return yield* new OfficeError({ message: `ghcr.io refused an anonymous token (HTTP ${token.status})` });
+  }
 
   const parsed = yield* Effect.try({ try: () => decode(TokenAnswer, JSON.parse(token.body), openDecodeOptions), catch: () => undefined }).pipe(Effect.orElseSucceed(() => undefined));
 
-  if (parsed === undefined || Result.isFailure(parsed)) return yield* new OfficeError({ message: "ghcr.io's token answer has an unexpected shape" });
+  if (parsed === undefined || Result.isFailure(parsed)) {
+    return yield* new OfficeError({ message: "ghcr.io's token answer has an unexpected shape" });
+  }
 
   const response = yield* send(HttpClientRequest.head(`https://ghcr.io/v2/${image}/manifests/${version}`, {
     headers: {
@@ -129,9 +150,13 @@ const imageDigest = function* (image: string, version: string) {
     },
   }));
 
-  if (response.status === 404) return undefined;
+  if (response.status === 404) {
+    return undefined;
+  }
 
-  if (response.status < 200 || response.status >= 300) return yield* new OfficeError({ message: `ghcr.io answered HTTP ${response.status} for ${image}:${version}` });
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new OfficeError({ message: `ghcr.io answered HTTP ${response.status} for ${image}:${version}` });
+  }
 
   return response.digest;
 };
@@ -140,11 +165,11 @@ const imageDigest = function* (image: string, version: string) {
 export function make(api: string, services: Context.Context<HttpClient.HttpClient | FileSystem.FileSystem>) {
   return {
     releases: Effect.fn("GitHubReleases.releases")(function* (repo: string, { pages = 1, cache }: { readonly pages?: number; readonly cache?: string } = {}) {
-      const found: Release[] = [];
+      const found: Array<Release> = [];
       let next: string | undefined = `${api}/repos/${repo}/releases?per_page=100`;
 
       for (let page = 0; page < pages && next !== undefined; page++) {
-        const answer: Answer<Release[]> = yield* releasePage(next, repo, cache);
+        const answer: Answer<Array<Release>> = yield* releasePage(next, repo, cache);
 
         found.push(...answer.value);
         next = answer.next;

@@ -17,7 +17,9 @@ function repository(name: string, files: Record<string, string>) {
 
   git(["init", "-q", "-b", "main", repo]);
 
-  for (const [file, text] of Object.entries(files)) write(join(repo, file), text);
+  for (const [file, text] of Object.entries(files)) {
+    write(join(repo, file), text);
+  }
 
   return { repo, ref: commit(repo) };
 }
@@ -66,7 +68,9 @@ test("list shows sources and enablement under setup noise; sync links whole fold
   // Exactly the managed links are kept out of commits; the owner's skills and folders are committed.
   const exclude = read(join(f.dir, ".git/info/exclude"));
 
-  for (const id of ["alpha", "review", "zeta"]) expect(exclude).toContain(`\n/.agents/skills/${id}\n`);
+  for (const id of ["alpha", "review", "zeta"]) {
+    expect(exclude).toContain(`\n/.agents/skills/${id}\n`);
+  }
   expect(exclude).not.toContain("/.agents/skills/manual");
   expect(git(["check-ignore", ".agents/skills/alpha"], f.dir)).toBe(".agents/skills/alpha");
   const untracked = git(["status", "--porcelain", "--untracked-files=all"], f.dir);

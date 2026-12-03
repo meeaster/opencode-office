@@ -3,7 +3,8 @@
 // (its last lines), unless `verbose` prints every line as it comes.
 import { Console, Effect } from "effect";
 
-import { type Answer, elapsed, partFailure, type NextStep, type Part, type Question, type Reporter, type Stage } from "./reporter.ts";
+import { elapsed, partFailure } from "./reporter.ts";
+import type { Answer, NextStep, Part, Question, Reporter, Stage } from "./reporter.ts";
 
 /** How many of a failed subprocess's last lines are shown. */
 const tailLength = 12;
@@ -38,13 +39,17 @@ export class PlainReporter implements Reporter {
     // A multi-line message keeps its prefix on every line.
     const say = (text: string) => Effect.forEach(text.split("\n"), line => this.write(`${key}: ${line}`), { discard: true });
 
-    const tail: string[] = [];
+    const tail: Array<string> = [];
 
     const keep = (line: string) => Effect.suspend(() => {
-      if (this.verbose) return say(`| ${line}`);
+      if (this.verbose) {
+        return say(`| ${line}`);
+      }
       tail.push(line);
 
-      if (tail.length > tailLength) tail.shift();
+      if (tail.length > tailLength) {
+        tail.shift();
+      }
 
       return Effect.void;
     });
@@ -53,19 +58,25 @@ export class PlainReporter implements Reporter {
     const took = (from: number) => (elapsed(performance.now() - from) ? ` (${elapsed(performance.now() - from)})` : "");
 
     const end = () => {
-      if (this.active === stage) this.active = undefined;
+      if (this.active === stage) {
+        this.active = undefined;
+      }
     };
 
     const part = (name: string, doing: string): Part => {
       const partStart = performance.now();
-      const own: string[] = [];
+      const own: Array<string> = [];
 
       return {
         output: (line) => Effect.suspend(() => {
-          if (this.verbose) return say(`| ${name}: ${line}`);
+          if (this.verbose) {
+            return say(`| ${name}: ${line}`);
+          }
           own.push(line);
 
-          if (own.length > tailLength) own.shift();
+          if (own.length > tailLength) {
+            own.shift();
+          }
 
           return Effect.void;
         }),
@@ -113,7 +124,7 @@ export class PlainReporter implements Reporter {
     return Effect.forEach(text.split("\n"), line => this.write(`${this.command}: ${line}`), { discard: true });
   }
 
-  finish(steps: NextStep[]) {
+  finish(steps: Array<NextStep>) {
     return Effect.suspend(() => Effect.andThen(
       this.write(`${this.command}: done (${elapsed(performance.now() - this.started) || "0s"})`),
       Effect.forEach(steps.flatMap(step => step.items), item => this.write(`next: ${[item.label.replace(/:$/, ""), item.value].filter(Boolean).join(": ")}`), { discard: true }),

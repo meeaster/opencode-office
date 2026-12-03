@@ -5,7 +5,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 
-import { Effect, FileSystem, type PlatformError, Predicate, Result, Schema } from "effect";
+import { Effect, FileSystem, Predicate, Result, Schema } from "effect";
+import type { PlatformError } from "effect";
 import { PackageError } from "@office/sdk";
 
 /** The seed store, office-relative. */
@@ -89,7 +90,9 @@ export function plainPath(path: string): boolean {
 function nothingThere(error: PlatformError.PlatformError): boolean {
   const { reason } = error;
 
-  if (Predicate.isTagged(reason, "NotFound")) return true;
+  if (Predicate.isTagged(reason, "NotFound")) {
+    return true;
+  }
 
   return Predicate.isTagged(reason, "BadResource") && reason.cause instanceof Error && "code" in reason.cause && reason.cause.code === "ENOTDIR";
 }
@@ -103,9 +106,13 @@ export const entryAt = Effect.fnUntraced(function* (path: string) {
 
 /** One receipt read from the file, or why it isn't one. */
 function parseReceipt(path: string, value: unknown): Result.Result<Receipt, string> {
-  if (!plainPath(path)) return Result.fail(`${path}: must be a path relative to the office`);
+  if (!plainPath(path)) {
+    return Result.fail(`${path}: must be a path relative to the office`);
+  }
 
-  if (Result.isFailure(Schema.decodeUnknownResult(Named)(value))) return Result.fail(`${path}: must be { package, sha256 } or { package, existing: true }, with a package name`);
+  if (Result.isFailure(Schema.decodeUnknownResult(Named)(value))) {
+    return Result.fail(`${path}: must be { package, sha256 } or { package, existing: true }, with a package name`);
+  }
 
   return Schema.decodeUnknownResult(Receipt)(value, strict).pipe(Result.mapError(() => `${path}: must be { package, sha256 } with 64 lowercase hex digits, or { package, existing: true }`));
 }
@@ -122,19 +129,26 @@ export function parseReceipts(text: string): Result.Result<Receipts, string> {
 
   const document = Schema.decodeUnknownResult(ReceiptsDocument)(json, strict);
 
-  if (Result.isFailure(document)) return Result.fail(`${receiptsFile} is not valid: it must be { "receipts": { "<path>": … } }; restore it from Git`);
+  if (Result.isFailure(document)) {
+    return Result.fail(`${receiptsFile} is not valid: it must be { "receipts": { "<path>": … } }; restore it from Git`);
+  }
   const receipts: Receipts = new Map();
-  const problems: string[] = [];
+  const problems: Array<string> = [];
 
   // JSON.parse defines every key as an own property, so `__proto__` is read as a path too.
   for (const [path, value] of Object.entries(document.success.receipts)) {
     const receipt = parseReceipt(path, value);
 
-    if (Result.isFailure(receipt)) problems.push(receipt.failure);
-    else receipts.set(path, receipt.success);
+    if (Result.isFailure(receipt)) {
+      problems.push(receipt.failure);
+    } else {
+      receipts.set(path, receipt.success);
+    }
   }
 
-  if (problems.length) return Result.fail(`${receiptsFile} is not valid: ${problems.join("; ")}; restore it from Git`);
+  if (problems.length) {
+    return Result.fail(`${receiptsFile} is not valid: ${problems.join("; ")}; restore it from Git`);
+  }
 
   return Result.succeed(receipts);
 }
@@ -150,19 +164,25 @@ export const readReceipts = Effect.fn("seeds.readReceipts")(function* (dir: stri
   const info = yield* entryAt(file).pipe(Effect.mapError(error => new PackageError({ message: error.message })));
   const none: Receipts = new Map();
 
-  if (info === undefined) return none;
+  if (info === undefined) {
+    return none;
+  }
 
-  if (info.type !== "File") return yield* new PackageError({ message: `${receiptsFile} is not a file (${info.type === "SymbolicLink" ? "a link" : "a folder or other entry"}); restore it from Git` });
+  if (info.type !== "File") {
+    return yield* new PackageError({ message: `${receiptsFile} is not a file (${info.type === "SymbolicLink" ? "a link" : "a folder or other entry"}); restore it from Git` });
+  }
   const text = yield* fs.readFileString(file, "utf8").pipe(Effect.mapError(error => new PackageError({ message: `${receiptsFile} is not valid JSON: ${error.message}; restore it from Git` })));
   const receipts = parseReceipts(text);
 
-  if (Result.isFailure(receipts)) return yield* new PackageError({ message: receipts.failure });
+  if (Result.isFailure(receipts)) {
+    return yield* new PackageError({ message: receipts.failure });
+  }
 
   return receipts.success;
 });
 
 /** A map's entries sorted by their path keys: the order of the receipts file and of every listing. */
-export function byPath<T>(map: ReadonlyMap<string, T>): [string, T][] {
+export function byPath<T>(map: ReadonlyMap<string, T>): Array<[string, T]> {
   return [...map].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
 }
 
@@ -218,9 +238,13 @@ export const readStoredSeed = Effect.fn("seeds.readStoredSeed")(function* (dir: 
 
 /** What is wrong with a stored seed's entry for `hash`, and how to repair it, or undefined when nothing is. */
 function entryFault(entry: StoredEntry, hash: string): { what: string; repair: string } | undefined {
-  if (entry === "missing") return { what: "is missing", repair: restoreAdvice(hash) };
+  if (entry === "missing") {
+    return { what: "is missing", repair: restoreAdvice(hash) };
+  }
 
-  if (entry === "not a file") return { what: "is not a file", repair: `remove it, then ${restoreAdvice(hash)}` };
+  if (entry === "not a file") {
+    return { what: "is not a file", repair: `remove it, then ${restoreAdvice(hash)}` };
+  }
 
   return sha256(entry) === hash ? undefined : { what: "doesn't hash to its name", repair: restoreAdvice(hash) };
 }
@@ -247,11 +271,15 @@ export const storeSeed = Effect.fn("seeds.storeSeed")(function* (dir: string, ha
   const fault = yield* Effect.gen(function* () {
     const entry = yield* storedEntry(dir, hash);
 
-    if (entry !== "missing") return entryFault(entry, hash);
+    if (entry !== "missing") {
+      return entryFault(entry, hash);
+    }
     yield* atomicWrite(join(dir, stored), bytes, 0o644, join(dir, staging));
   }).pipe(Effect.mapError(error => new PackageError({ message: `could not store it as ${stored}, so it isn't copied: ${error.message}` })));
 
-  if (fault !== undefined) return yield* new PackageError({ message: `${stored} ${fault.what}, so it isn't copied; ${fault.repair}` });
+  if (fault !== undefined) {
+    return yield* new PackageError({ message: `${stored} ${fault.what}, so it isn't copied; ${fault.repair}` });
+  }
 });
 
 /**
@@ -264,9 +292,13 @@ export const keepSeedAttributes = Effect.fn("seeds.keepSeedAttributes")(function
   const attributes = `${seedStore}/.gitattributes`;
 
   const wrote = yield* Effect.gen(function* () {
-    if (!receipts && (!(yield* fs.exists(join(dir, seedStore))) || !(yield* fs.readDirectory(join(dir, seedStore))).some(name => name !== ".gitattributes"))) return false;
+    if (!receipts && (!(yield* fs.exists(join(dir, seedStore))) || !(yield* fs.readDirectory(join(dir, seedStore))).some(name => name !== ".gitattributes"))) {
+      return false;
+    }
 
-    if ((yield* fs.exists(join(dir, attributes))) && (yield* fs.readFileString(join(dir, attributes), "utf8")) === seedAttributes) return false;
+    if ((yield* fs.exists(join(dir, attributes))) && (yield* fs.readFileString(join(dir, attributes), "utf8")) === seedAttributes) {
+      return false;
+    }
     yield* atomicWrite(join(dir, attributes), utf8(seedAttributes), 0o644, join(dir, staging));
 
     return true;

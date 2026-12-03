@@ -3,12 +3,16 @@ import { Effect, FileSystem } from "effect";
 import { redactUrl } from "../../../sdk/redact-url.ts";
 import { pulledFolder } from "../../bound-paths.ts";
 import { copyFromRepository } from "../../git.ts";
-import { failure, type Change } from "../../lib/change.ts";
+import { failure } from "../../lib/change.ts";
+import type { Change } from "../../lib/change.ts";
 import { sha256 } from "../../lib/hash.ts";
-import { type Office, OfficeError, type PackageEntry } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office, PackageEntry } from "../../office.ts";
 import { build, buildCommit } from "../../tool.ts";
-import { pulledDir, type ResolvedPackage } from "./selection.ts";
-import { describeRecord, embeddedPackage, fileHashes, isCommand, localEdits, type PackageRecord, readOnlyNote, readRecord, records, replaceFolder, sourceFile, unrunnableCommands, writeJson } from "./records.ts";
+import { pulledDir } from "./selection.ts";
+import type { ResolvedPackage } from "./selection.ts";
+import { describeRecord, embeddedPackage, fileHashes, isCommand, localEdits, readOnlyNote, readRecord, records, replaceFolder, sourceFile, unrunnableCommands, writeJson } from "./records.ts";
+import type { PackageRecord } from "./records.ts";
 
 export { readRecord, sourceFile } from "./records.ts";
 
@@ -38,14 +42,16 @@ const installBuiltinFiles = Effect.fnUntraced(function* (entry: PackageEntry, di
   const thisCopy = describeRecord(builtin);
 
   if ((yield* fs.exists(dir)) && Bun.deepEquals(yield* fileHashes(dir), hashes)) {
-    const restored: string[] = [];
+    const restored: Array<string> = [];
 
     for (const file of yield* unrunnableCommands(dir, wanted.keys())) {
       yield* fs.chmod(join(dir, file), 0o755);
       restored.push(`made ${where}/${file} executable again`);
     }
 
-    if (record !== undefined && !("repo" in record) && Bun.deepEquals(record.files, hashes)) return restored;
+    if (record !== undefined && !("repo" in record) && Bun.deepEquals(record.files, hashes)) {
+      return restored;
+    }
 
     yield* writeJson(join(dir, sourceFile), builtin);
 
@@ -63,9 +69,13 @@ const installBuiltinFiles = Effect.fnUntraced(function* (entry: PackageEntry, di
     yield* writeJson(join(staging, sourceFile), builtin);
   }));
 
-  if (record === undefined) return [`installed ${where}, the built-in ${entry.name} package`];
+  if (record === undefined) {
+    return [`installed ${where}, the built-in ${entry.name} package`];
+  }
 
-  if (edits.length > 0) return [`restored ${where}, undoing edits to ${edits.join(", ")}; ${readOnlyNote}`];
+  if (edits.length > 0) {
+    return [`restored ${where}, undoing edits to ${edits.join(", ")}; ${readOnlyNote}`];
+  }
 
   return [`updated ${where} from ${describeRecord(record)} to ${thisCopy}`];
 });
@@ -106,9 +116,13 @@ const fetchPackage = Effect.fnUntraced(function* (office: Office, entry: Package
   const refuse = (message: string) => Effect.fail(new OfficeError({ message: message }));
 
   const changes = Effect.gen(function* () {
-    if (boundCommit && !verifiedCommit(source.ref, boundCommit)) return yield* refuse(`invalid locked commit ${boundCommit} for ${source.ref}`);
+    if (boundCommit && !verifiedCommit(source.ref, boundCommit)) {
+      return yield* refuse(`invalid locked commit ${boundCommit} for ${source.ref}`);
+    }
 
-    if (known && edits.length === 0) return [];
+    if (known && edits.length === 0) {
+      return [];
+    }
 
     if (!boundCommit && (record === undefined || (current && !known)) && (yield* fs.exists(dir)) && (yield* fs.readDirectory(dir)).length > 0 && !fullCommit.test(source.ref)) {
       return yield* refuse(`cannot repair from ${source.ref} without the recorded commit; restore ${where}/${sourceFile} from office history or pin a full commit SHA`);
@@ -117,22 +131,32 @@ const fetchPackage = Effect.fnUntraced(function* (office: Office, entry: Package
     const commit = yield* replaceFolder(dir, staging => Effect.gen(function* () {
       const copied = yield* copyFromRepository({ ...source, ref: revision }, staging);
 
-      if (!verifiedCommit(revision, copied)) return yield* refuse(`expected ${revision}, got ${copied}`);
+      if (!verifiedCommit(revision, copied)) {
+        return yield* refuse(`expected ${revision}, got ${copied}`);
+      }
 
       // A package shared from another office's packages/ carries that office's records; its
       // records describe that office, not this one.
-      for (const file of records) yield* fs.remove(join(staging, file), { force: true });
+      for (const file of records) {
+        yield* fs.remove(join(staging, file), { force: true });
+      }
 
       yield* writeJson(join(staging, sourceFile), { repo: source.repo, path: source.path, ref: source.ref, commit: copied, files: yield* fileHashes(staging), copied: new Date().toISOString() });
 
       return copied;
     }));
 
-    if (record === undefined) return [redactUrl(`installed ${where} from ${source.repo} at ${commit}`)];
+    if (record === undefined) {
+      return [redactUrl(`installed ${where} from ${source.repo} at ${commit}`)];
+    }
 
-    if (current && !known) return [`restored ${where} to ${commit} for ${source.ref}; its record named commit ${record.commit}`];
+    if (current && !known) {
+      return [`restored ${where} to ${commit} for ${source.ref}; its record named commit ${record.commit}`];
+    }
 
-    if (current) return [`restored ${where} to its copy of ${source.ref}${commit === source.ref ? "" : ` (${commit})`}, undoing edits to ${edits.join(", ")}; ${readOnlyNote}`];
+    if (current) {
+      return [`restored ${where} to its copy of ${source.ref}${commit === source.ref ? "" : ` (${commit})`}, undoing edits to ${edits.join(", ")}; ${readOnlyNote}`];
+    }
 
     return [`updated ${where} from ${describeRecord(record)} to ${source.ref} (${commit})`];
   });
@@ -151,7 +175,9 @@ export const materializePackage = Effect.fn("copies.materializePackage")(functio
     return { changes: yield* installBuiltinFiles(item.entry, dir, wanted, hashes) };
   }
 
-  if (!item.entry.source) return yield* new OfficeError({ message: `missing source for ${item.entry.name}` });
+  if (!item.entry.source) {
+    return yield* new OfficeError({ message: `missing source for ${item.entry.name}` });
+  }
 
   return { changes: yield* fetchPackage(office, item.entry, item.entry.source, bound, dir) };
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
@@ -161,31 +187,43 @@ export const materializePackage = Effect.fn("copies.materializePackage")(functio
  * names a copy kept elsewhere. Returns one line per change.
  */
 export const removePackage = Effect.fn("copies.removePackage")(function* (office: Office, name: string, retained?: string) {
-  if (!retained) yield* (yield* FileSystem.FileSystem).remove(pulledDir(office, name), { recursive: true });
+  if (!retained) {
+    yield* (yield* FileSystem.FileSystem).remove(pulledDir(office, name), { recursive: true });
+  }
 
   return [`removed ${join(pulledFolder, name)}/, which office.yaml no longer lists`];
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** A pulled-in copy must match its record; a local package isn't checked. Fails with what is wrong. */
 export const verifyCopy = Effect.fn("copies.verifyCopy")(function* ({ kind, entry, dir }: ResolvedPackage) {
-  if (kind === "local") return;
+  if (kind === "local") {
+    return;
+  }
 
   const record = yield* readRecord(dir);
   const refuse = (message: string) => Effect.fail(new OfficeError({ message }));
 
-  if (record === undefined) return yield* refuse(`no readable ${sourceFile}; ${kind === "built-in" ? "office sync restores the built-in copy" : "restore it from office history or run office sync with an exact pin"}`);
+  if (record === undefined) {
+    return yield* refuse(`no readable ${sourceFile}; ${kind === "built-in" ? "office sync restores the built-in copy" : "restore it from office history or run office sync with an exact pin"}`);
+  }
 
-  if (kind === "built-in" && "repo" in record) return yield* refuse("the installed copy is remote, not built-in; run office sync");
+  if (kind === "built-in" && "repo" in record) {
+    return yield* refuse("the installed copy is remote, not built-in; run office sync");
+  }
 
   if (kind === "remote" && !("repo" in record && entry.source && !sourceDifferences(record, entry.source).length)) {
     return yield* refuse("the installed copy is not from the selected source and ref; run office sync");
   }
 
-  if ("repo" in record && !verifiedCommit(record.ref, record.commit)) return yield* refuse(`invalid recorded commit ${record.commit} for ${record.ref}; run office sync`);
+  if ("repo" in record && !verifiedCommit(record.ref, record.commit)) {
+    return yield* refuse(`invalid recorded commit ${record.commit} for ${record.ref}; run office sync`);
+  }
 
   const edits = yield* localEdits(dir, record);
 
-  if (edits.length > 0) return yield* refuse(`package files edited: ${edits.join(", ")}; office sync restores them`);
+  if (edits.length > 0) {
+    return yield* refuse(`package files edited: ${edits.join(", ")}; office sync restores them`);
+  }
 
   return record;
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

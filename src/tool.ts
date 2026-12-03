@@ -85,10 +85,14 @@ export const builtinFiles = Effect.fn("tool.builtinFiles")(function* (name: stri
   const files = new Map<string, string>();
 
   for (const file of yield* toolFiles(folder)) {
-    if (shippedFile(file) && !(bundled && file.startsWith("plugin/"))) files.set(file, yield* read(`${folder}/${file}`));
+    if (shippedFile(file) && !(bundled && file.startsWith("plugin/"))) {
+      files.set(file, yield* read(`${folder}/${file}`));
+    }
   }
 
-  if (bundled) files.set("plugin/index.js", yield* bundlePlugin(name));
+  if (bundled) {
+    files.set("plugin/index.js", yield* bundlePlugin(name));
+  }
 
   files.set("LICENSE", yield* read("LICENSE"));
 
@@ -109,13 +113,16 @@ export const writeToolFile = Effect.fn("tool.writeToolFile")(function* (target: 
 /** Every file under a tool folder, as paths relative to it, sorted. */
 export const toolFiles = Effect.fn("tool.toolFiles")(function* (folder: string) {
   const fs = yield* FileSystem.FileSystem;
-  const files: string[] = [];
+  const files: Array<string> = [];
 
   const walk = (path: string): Effect.Effect<void, PlatformError> => Effect.gen(function* () {
     for (const entry of yield* fs.readDirectoryEntries(toolPath(join(folder, path)))) {
       // A panel's build installs its dependencies beside its sources; they never ship.
-      if (entry.type === "Directory" && entry.name !== "node_modules") yield* walk(join(path, entry.name));
-      else if (entry.type === "File") files.push(join(path, entry.name));
+      if (entry.type === "Directory" && entry.name !== "node_modules") {
+        yield* walk(join(path, entry.name));
+      } else if (entry.type === "File") {
+        files.push(join(path, entry.name));
+      }
     }
   });
 
@@ -125,7 +132,7 @@ export const toolFiles = Effect.fn("tool.toolFiles")(function* (folder: string) 
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** git's trimmed output in the checkout; a failure quotes its standard error, as execFileSync's did. */
-const checkoutGit = (args: string[]) => git(args, root);
+const checkoutGit = (args: Array<string>) => git(args, root);
 
 /** The full commit of the checkout, for a run from source; "+uncommitted" when the tree has changes. */
 export const checkoutCommit = Effect.fn("tool.checkoutCommit")(function* () {
@@ -186,10 +193,14 @@ export const unpackedCompose = Effect.fn("tool.unpackedCompose")(function* () {
   const dir = join(cache, `compose-${sha256(text).slice(0, 16)}`);
   const file = join(dir, "compose.yaml");
 
-  if (yield* exists(dir)) return file;
+  if (yield* exists(dir)) {
+    return file;
+  }
 
   for (const entry of (yield* exists(cache)) ? yield* fs.readDirectory(cache) : []) {
-    if (entry.startsWith("compose-")) yield* fs.remove(join(cache, entry), { recursive: true, force: true });
+    if (entry.startsWith("compose-")) {
+      yield* fs.remove(join(cache, entry), { recursive: true, force: true });
+    }
   }
 
   // Written beside the final folder and renamed, so an interrupted unpack is never used.

@@ -38,7 +38,9 @@ const readSkill = Effect.fn("knowledge.readSkill")(function* (path: string) {
   const header = frontMatter.exec(text);
   const about = header ? description(header[1]) : undefined;
 
-  if (!header || about === undefined) return yield* new KnowledgeFileError({ path, message: `${path} needs front matter with a description` });
+  if (!header || about === undefined) {
+    return yield* new KnowledgeFileError({ path, message: `${path} needs front matter with a description` });
+  }
 
   return yield* Schema.decodeUnknownEffect(Skill.Info)({ id: "knowledge-base", name: "knowledge-base", description: about, path, content: text.slice(header[0].length) }).pipe(
     Effect.mapError(error => new KnowledgeFileError({ path, message: error.message })),
@@ -47,8 +49,8 @@ const readSkill = Effect.fn("knowledge.readSkill")(function* (path: string) {
 
 /** The session text: every article under `knowledge`, with its description, and the legacy files beside them. */
 const listing = Effect.fn("knowledge.listing")(function* (office: string, knowledge: string) {
-  const articles: string[] = [];
-  const legacy: string[] = [];
+  const articles: Array<string> = [];
+  const legacy: Array<string> = [];
   const paths = yield* Effect.try({
     try: () => existsSync(knowledge) ? readdirSync(knowledge, { recursive: true, encoding: "utf8" }).sort() : [],
     catch: error => new KnowledgeFileError({ path: knowledge, message: errorMessage(error) }),
@@ -57,9 +59,13 @@ const listing = Effect.fn("knowledge.listing")(function* (office: string, knowle
   for (const path of paths) {
     const parts = path.split(sep);
 
-    if (!path.endsWith(".md") || ["README.md", "AGENTS.md", "origins.md"].includes(basename(path))) continue;
+    if (!path.endsWith(".md") || ["README.md", "AGENTS.md", "origins.md"].includes(basename(path))) {
+      continue;
+    }
 
-    if (parts.some((part) => part.startsWith(".")) || ["references", "sources", "evidence"].includes(parts[0])) continue;
+    if (parts.some((part) => part.startsWith(".")) || ["references", "sources", "evidence"].includes(parts[0])) {
+      continue;
+    }
 
     // Legacy files with invalid front matter are still listed by path.
     const header = frontMatter.exec(yield* readText(join(knowledge, path)));
@@ -67,8 +73,11 @@ const listing = Effect.fn("knowledge.listing")(function* (office: string, knowle
     const location = relative(office, join(knowledge, path));
     const line = about === undefined ? `- \`${location}\`` : `- \`${location}\`: ${about}`;
 
-    if (parts[0] === "articles") articles.push(line);
-    else legacy.push(line);
+    if (parts[0] === "articles") {
+      articles.push(line);
+    } else {
+      legacy.push(line);
+    }
   }
 
   return [
@@ -102,7 +111,9 @@ export default Plugin.define({
         Effect.andThen(Ref.get(last)),
       ));
 
-      if (Option.isSome(skill)) editor.add(skill.value);
+      if (Option.isSome(skill)) {
+        editor.add(skill.value);
+      }
     });
 
     // The text last attached to each session, so an unchanged list isn't announced again.

@@ -87,13 +87,17 @@ test("explicit registrations: one owned link and an isolated panel; nothing by f
     while (!watching.includes("watching packages/common/desktop/built.cjs")) {
       const next = await reader.read();
 
-      if (next.done) throw new Error("gui dev did not watch the registered bundle");
+      if (next.done) {
+        throw new Error("gui dev did not watch the registered bundle");
+      }
       watching += new TextDecoder().decode(next.value);
     }
 
     write(join(pkg, "desktop/built.cjs"), "// watched build");
 
-    for (let i = 0; i < 80 && readFileSync(panel, "utf8") !== "// watched build"; i++) await Bun.sleep(50);
+    for (let i = 0; i < 80 && readFileSync(panel, "utf8") !== "// watched build"; i++) {
+      await Bun.sleep(50);
+    }
     expect(readFileSync(panel, "utf8")).toBe("// watched build");
     // gui dev reads what sync applied; it never runs the package's setup, nor imports a definition
     // that would fail.
@@ -101,7 +105,9 @@ test("explicit registrations: one owned link and an isolated panel; nothing by f
     writePackage(join(pkg, "office.ts"), definitionText('{}', 'throw new Error("imported");'));
     write(join(pkg, "desktop/built.cjs"), "// still disk only");
 
-    for (let i = 0; i < 80 && readFileSync(panel, "utf8") !== "// still disk only"; i++) await Bun.sleep(50);
+    for (let i = 0; i < 80 && readFileSync(panel, "utf8") !== "// still disk only"; i++) {
+      await Bun.sleep(50);
+    }
     expect(readFileSync(panel, "utf8")).toBe("// still disk only");
     writePackage(join(pkg, "office.ts"), editions, { dependencies: ["opencode"] });
     change("server");
@@ -209,7 +215,7 @@ test("a pinned package's registrations repair the bound revision and an invalid 
   const upstream = join(f.home, "upstream");
   const pkg = join(upstream, "pkg");
   const pulled = join(f.dir, ".office/packages/folio");
-  const git = (...args: string[]) => gitAt(upstream, f.env, ...args);
+  const git = (...args: Array<string>) => gitAt(upstream, f.env, ...args);
   const select = (ref: string) => f.select(`packages: [{name: folio, repo: ${upstream}, path: pkg, ref: '${ref}'}]\n`);
   const definition = pluginDefinition("src/server", { panel: "dist/panel.cjs" });
   writePackage(join(pkg, "office.ts"), definition, { name: "folio", dependencies: ["opencode"] });
@@ -240,7 +246,7 @@ test("a pinned package's registrations repair the bound revision and an invalid 
 test("a pulled package's plugin is delivered as a bundle of what it imports, bundled again only when its sources change, and one that can't be bundled is named", async () => {
   const f = fixture("authored-bundle", "http://127.0.0.1:1");
   const upstream = join(f.home, "upstream");
-  const git = (...args: string[]) => gitAt(upstream, f.env, ...args);
+  const git = (...args: Array<string>) => gitAt(upstream, f.env, ...args);
   const trace = join(f.home, "trace.jsonl");
   const copy = join(f.dir, ".opencode/plugins/folio");
   const sync = async (status = 0) => {
@@ -310,7 +316,7 @@ export default Plugin.define({ id: label, effect: () => Effect.void });
 test("deselecting a pulled package notes its retained panel at the registered bundle path", async () => {
   const f = fixture("authored-deselect", "http://127.0.0.1:1");
   const upstream = join(f.home, "upstream");
-  const git = (...args: string[]) => gitAt(upstream, f.env, ...args);
+  const git = (...args: Array<string>) => gitAt(upstream, f.env, ...args);
   writePackage(join(upstream, "pkg/office.ts"), definitionText(`{setup: ctx => opencode.panels.add(ctx, {file: "dist/panel.cjs"})}`, 'import {opencode} from "@office/opencode";'), { name: "folio", dependencies: ["opencode"] });
   write(join(upstream, "pkg/dist/panel.cjs"), "// registered only");
   git("init", "-q");

@@ -1,7 +1,8 @@
 // What Mise's operations take and answer, and the failures they name (mise.ts is the service).
 // A module of its own so the live implementation (live.ts), which the service loads, needs
 // nothing of the service's.
-import { type Effect, type FileSystem, type Path, Schema } from "effect";
+import { Schema } from "effect";
+import type { Effect, FileSystem, Path } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 
 import type { OfficeError } from "../../../office.ts";
@@ -10,7 +11,7 @@ import type { OfficeError } from "../../../office.ts";
 export type Variables = Readonly<Record<string, string>>;
 
 /** How to start mise: the command before mise's own arguments, `[mise]` or `[sfw, mise]`, and the variables that command needs over the caller's. */
-export type Program = { readonly argv: readonly string[]; readonly env?: Variables };
+export type Program = { readonly argv: ReadonlyArray<string>; readonly env?: Variables };
 
 /**
  * An isolated run of mise: run in `dir`, every mise folder inside `root`, no MISE_ variable of the
@@ -23,10 +24,10 @@ export type Isolation = {
   readonly root: string;
   readonly dir: string;
   readonly trusted: string;
-  readonly runtimes?: readonly string[];
+  readonly runtimes?: ReadonlyArray<string>;
   readonly ceiling?: string;
   readonly data?: string;
-  readonly path?: readonly string[];
+  readonly path?: ReadonlyArray<string>;
   readonly variables?: Variables;
 };
 
@@ -52,7 +53,7 @@ export class MiseFailed extends Schema.TaggedError<MiseFailed>()("MiseFailed", {
 export class MiseUnreadable extends Schema.TaggedError<MiseUnreadable>()("MiseUnreadable", { json: Schema.Boolean, issues: Schema.Array(Schema.String), stderr: Schema.String }) {}
 
 /** mise's warnings in `stderr`, such as a release its age left out or a backend without dates. */
-export function miseWarnings(stderr: string): string[] {
+export function miseWarnings(stderr: string): Array<string> {
   return stderr.split("\n").map(line => line.trim()).filter(line => /^mise\s+WARN\b/.test(line));
 }
 
@@ -79,29 +80,29 @@ export interface MiseOperations {
   readonly resolve: (mise: string, dir: string, command: string) => Effect.Effect<string | undefined>;
 
   /** The versions of `tool` mise has installed, whichever config selects them or none; undefined when it can't say. */
-  readonly installed: (mise: string, tool: string) => Effect.Effect<readonly string[] | undefined>;
+  readonly installed: (mise: string, tool: string) => Effect.Effect<ReadonlyArray<string> | undefined>;
   /** Where mise installed `command` of `tool` at `version`, read without config; undefined when it isn't installed. */
   readonly installedExecutable: (mise: string, tool: string, version: string, command: string) => Effect.Effect<string | undefined>;
   /** Installs exact `specs` (`tool@version`) without config, from `/`, its output to the running stage. */
-  readonly installHost: (program: Program, specs: readonly string[]) => Effect.Effect<void, MiseFailed>;
+  readonly installHost: (program: Program, specs: ReadonlyArray<string>) => Effect.Effect<void, MiseFailed>;
 
   /** Trusts the config file `config`, its output to the running stage. */
   readonly trust: (mise: string, config: string) => Effect.Effect<void, MiseFailed>;
   /** Installs what the config in `dir` selects, its output to the running stage. */
   readonly installConfig: (program: Program, dir: string) => Effect.Effect<void, MiseFailed>;
   /** The newer release of each of `pins` (`tool@version`, as the config in `dir` requests them), at least `age` old; `unchecked` are the lines naming a tool mise couldn't check. */
-  readonly outdated: (mise: string, dir: string, pins: readonly string[], age: string) => Effect.Effect<{ readonly rows: Readonly<Record<string, OutdatedRow>>; readonly unchecked: readonly string[] }, MiseFailed | MiseUnreadable>;
+  readonly outdated: (mise: string, dir: string, pins: ReadonlyArray<string>, age: string) => Effect.Effect<{ readonly rows: Readonly<Record<string, OutdatedRow>>; readonly unchecked: ReadonlyArray<string> }, MiseFailed | MiseUnreadable>;
   /** The newest release `spec` stands for in `dir`, with `age` at least that old: a tool, or `tool@version` to tell an exact pin from a range. */
   readonly latest: (mise: string, dir: string, spec: string, age?: string) => Effect.Effect<string, MiseFailed>;
   /** Installs exact `specs` with the config in `dir`, never asking. */
-  readonly install: (program: Program, dir: string, specs: readonly string[]) => Effect.Effect<void, MiseFailed>;
+  readonly install: (program: Program, dir: string, specs: ReadonlyArray<string>) => Effect.Effect<void, MiseFailed>;
   /** Rewrites the mise.lock in `dir` for its mise.toml. */
   readonly lock: (mise: string, dir: string) => Effect.Effect<void, MiseFailed>;
 
   /** Whether mise lists `version` among `tool`'s releases, at no age limit, as exact requests aren't age-filtered. */
-  readonly listsRelease: (program: Program, isolation: Isolation, tool: string, version: string) => Effect.Effect<{ readonly listed: boolean; readonly warnings: readonly string[] }, MiseFailed>;
+  readonly listsRelease: (program: Program, isolation: Isolation, tool: string, version: string) => Effect.Effect<{ readonly listed: boolean; readonly warnings: ReadonlyArray<string> }, MiseFailed>;
   /** The exact release a dry run of `mise upgrade --bump` selects for each of `tools` at `age` (or its own), by the name mise prints. */
-  readonly plan: (program: Program, isolation: Isolation, age: string, tools: readonly PlannedTool[]) => Effect.Effect<{ readonly installs: ReadonlyMap<string, string>; readonly warnings: readonly string[] }, MiseFailed | MiseUnreadable>;
+  readonly plan: (program: Program, isolation: Isolation, age: string, tools: ReadonlyArray<PlannedTool>) => Effect.Effect<{ readonly installs: ReadonlyMap<string, string>; readonly warnings: ReadonlyArray<string> }, MiseFailed | MiseUnreadable>;
   /** Installs `tool` at exactly `version`, its only config. */
   readonly installExact: (program: Program, isolation: Isolation, tool: string, version: string) => Effect.Effect<void, MiseFailed>;
   /** Where mise installed `spec` (`tool@version`). */
@@ -114,9 +115,9 @@ export interface MiseOperations {
   readonly runTask: (program: Program, isolation: Isolation, task: string) => Effect.Effect<void, MiseFailed>;
 
   /** What `mise bootstrap` would change, with mise reading only `files` (machine-wide mise files, in conf.d's order), without sudo, network or changes. */
-  readonly bootstrapPlan: (mise: string, files: readonly string[]) => Effect.Effect<{ readonly resources: readonly BootstrapResource[]; readonly unchanged: number }, MiseFailed | MiseUnreadable>;
+  readonly bootstrapPlan: (mise: string, files: ReadonlyArray<string>) => Effect.Effect<{ readonly resources: ReadonlyArray<BootstrapResource>; readonly unchanged: number }, MiseFailed | MiseUnreadable>;
   /** Applies the packages and files `files` declare, mise given this terminal for sudo's prompt. */
-  readonly bootstrap: (mise: string, files: readonly string[]) => Effect.Effect<void, MiseFailed>;
+  readonly bootstrap: (mise: string, files: ReadonlyArray<string>) => Effect.Effect<void, MiseFailed>;
 }
 
 /** The services the live operations run on, captured when the layer is built. */

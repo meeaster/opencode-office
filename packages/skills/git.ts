@@ -7,7 +7,8 @@ import { dirname, join } from "node:path";
 import { Effect, FileSystem, Option, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { PackageError } from "@office/sdk";
-import { highestTag, type RemoteTag } from "@office/sdk/git-tags";
+import { highestTag } from "@office/sdk/git-tags";
+import type { RemoteTag } from "@office/sdk/git-tags";
 import { redactUrl } from "@office/sdk/redact-url";
 import { exists } from "./files.ts";
 
@@ -18,7 +19,7 @@ export const stateFolder = ".office/skills";
 class GitError extends Schema.TaggedError<GitError>()("skills.GitError", { message: Schema.String }) {}
 
 /** Git's output, trimmed, never asking for credentials on a terminal. */
-const git = Effect.fnUntraced(function* (args: readonly string[], cwd?: string) {
+const git = Effect.fnUntraced(function* (args: ReadonlyArray<string>, cwd?: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const command = ChildProcess.make("git", args, { cwd, env: { GIT_TERMINAL_PROMPT: "0" }, extendEnv: true, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
 
@@ -28,7 +29,9 @@ const git = Effect.fnUntraced(function* (args: readonly string[], cwd?: string) 
     return yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode], { concurrency: "unbounded" });
   })).pipe(Effect.mapError(() => new GitError({ message: `git ${args[0]} could not run` })));
 
-  if (status !== 0) return yield* new GitError({ message: `git ${args[0]} exited ${status}` });
+  if (status !== 0) {
+    return yield* new GitError({ message: `git ${args[0]} exited ${status}` });
+  }
 
   return stdout.trim();
 });
@@ -51,7 +54,9 @@ export const checkoutProblem = Effect.fn("skills.checkoutProblem")(function* (of
   const folder = checkoutFolder(repo, commit);
   const dir = join(office, folder);
 
-  if ((yield* exists(dir)) && (yield* head(dir)) !== commit) return `${folder} isn't a checkout of ${short(commit)}; remove it and sync again`;
+  if ((yield* exists(dir)) && (yield* head(dir)) !== commit) {
+    return `${folder} isn't a checkout of ${short(commit)}; remove it and sync again`;
+  }
 
   return undefined;
 });
@@ -67,7 +72,9 @@ const fetchCheckout = Effect.fnUntraced(function* (repo: string, commit: string,
   );
   yield* git(["-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", commit], staging);
 
-  if ((yield* head(staging)) !== commit) return yield* new GitError({ message: "the checkout isn't at that commit" });
+  if ((yield* head(staging)) !== commit) {
+    return yield* new GitError({ message: "the checkout isn't at that commit" });
+  }
   yield* fs.makeDirectory(dirname(dir), { recursive: true });
   yield* fs.rename(staging, dir);
 });
@@ -83,9 +90,13 @@ export const ensureCheckout = Effect.fn("skills.ensureCheckout")(function* (offi
   const dir = join(office, folder);
   const problem = yield* checkoutProblem(office, repo, commit);
 
-  if (problem !== undefined) return yield* new PackageError({ message: problem });
+  if (problem !== undefined) {
+    return yield* new PackageError({ message: problem });
+  }
 
-  if (yield* exists(dir)) return { folder, fetched: false };
+  if (yield* exists(dir)) {
+    return { folder, fetched: false };
+  }
 
   yield* fs.makeDirectory(join(office, stateFolder), { recursive: true });
   yield* Effect.scoped(Effect.gen(function* () {
@@ -105,12 +116,12 @@ export type Resolved = { commit: string; via: string };
 /** One line of `git ls-remote`: a full commit, a tab and the ref's name. */
 const RemoteRef = Schema.TemplateLiteralParser([Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/)), "\t", Schema.String]);
 
-const remoteRefs = Effect.fnUntraced(function* (repo: string, args: readonly string[]) {
+const remoteRefs = Effect.fnUntraced(function* (repo: string, args: ReadonlyArray<string>) {
   const output = yield* git(["ls-remote", ...args, repo]).pipe(
     Effect.mapError(() => new PackageError({ message: `could not list ${redactUrl(repo)}'s refs; check the repository URL, the network and this machine's git credentials` })),
   );
 
-  return output.split("\n").flatMap((line): RemoteTag[] => Option.match(Schema.decodeUnknownOption(RemoteRef)(line), {
+  return output.split("\n").flatMap((line): Array<RemoteTag> => Option.match(Schema.decodeUnknownOption(RemoteRef)(line), {
     onNone: () => [],
     onSome: ([commit, , name]) => [{ name, commit }],
   }));
@@ -121,7 +132,9 @@ export const resolveTrack = Effect.fn("skills.resolveTrack")(function* (repo: st
   if (!track.includes("*")) {
     const branch = (yield* remoteRefs(repo, ["--heads"])).find(ref => ref.name === `refs/heads/${track}`);
 
-    if (branch === undefined) return yield* new PackageError({ message: `${redactUrl(repo)} has no branch ${track}` });
+    if (branch === undefined) {
+      return yield* new PackageError({ message: `${redactUrl(repo)} has no branch ${track}` });
+    }
 
     return { commit: branch.commit, via: `branch ${track}` } satisfies Resolved;
   }
@@ -132,12 +145,16 @@ export const resolveTrack = Effect.fn("skills.resolveTrack")(function* (repo: st
   for (const { name, commit } of yield* remoteRefs(repo, ["--tags"])) {
     const tag = name.replace(/^refs\/tags\//, "").replace(/\^\{\}$/, "");
 
-    if (name.endsWith("^{}") || !tags.has(tag)) tags.set(tag, commit);
+    if (name.endsWith("^{}") || !tags.has(tag)) {
+      tags.set(tag, commit);
+    }
   }
 
   const best = highestTag(track, Array.from(tags, ([name, commit]) => ({ name, commit })));
 
-  if (best === undefined) return yield* new PackageError({ message: `no stable SemVer tag of ${redactUrl(repo)} matches ${track}` });
+  if (best === undefined) {
+    return yield* new PackageError({ message: `no stable SemVer tag of ${redactUrl(repo)} matches ${track}` });
+  }
 
   return { commit: best.tag.commit, via: `tag ${best.tag.name}` } satisfies Resolved;
 });

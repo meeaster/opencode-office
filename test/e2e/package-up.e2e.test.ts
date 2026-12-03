@@ -4,7 +4,8 @@
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { definitionFixture, type DefinitionFixture } from "../support/package-definition.fixture.ts";
+import { definitionFixture } from "../support/package-definition.fixture.ts";
+import type { DefinitionFixture } from "../support/package-definition.fixture.ts";
 import { applyOfficeTools, builtinTools, definitionText, fakeRegistry, writePackage } from "../support/test-package.ts";
 
 const { exe, write, read, fixture } = definitionFixture({ second: false, initialize: false });
@@ -131,7 +132,7 @@ test("the readers that finish setup and refresh gather once and hand that gather
   const executor = Bun.serve({ port: 0, fetch: request => new URL(request.url).pathname === "/api/context" ? Response.json({ organization: "org" }) : new URL(request.url).pathname === "/health" ? new Response("ok") : new Response("no", { status: 500 }) });
   write(join(f.dir, "state/office-executor.env"), "EXECUTOR_TOKEN=fixture\nEXECUTOR_ORGANIZATION=org\n");
 
-  const counts = async (args: string[]) => {
+  const counts = async (args: Array<string>) => {
     rmSync(join(f.home, "counter"), { force: true });
     rmSync(join(f.dir, "up-ran"), { force: true });
     const child = Bun.spawn([exe, ...args], { cwd: f.dir, env: { ...f.env, EXECUTOR_PORT: String(executor.port) }, stdout: "pipe", stderr: "pipe" });
@@ -165,7 +166,7 @@ test("up gives sessions Executor's address but never its key, which office execu
   write(join(state, "office-executor.env"), `EXECUTOR_TOKEN=${key}\nEXECUTOR_ORGANIZATION=org\n`);
   f.cli(0, "sync", "--packages");
 
-  const office = (...args: string[]) => {
+  const office = (...args: Array<string>) => {
     const result = Bun.spawnSync([exe, "--office", f.dir, ...args], { cwd: f.dir, env: { ...f.env, OFFICE_TRACE: trace } });
 
     return { status: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };

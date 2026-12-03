@@ -6,7 +6,7 @@ import { Effect } from "effect";
 /** A question for the person at the terminal. Only an interactive reporter asks one. */
 export type Question =
   | { kind: "confirm"; message: string; initial?: boolean }
-  | { kind: "select"; message: string; options: { value: string; label: string; hint?: string }[] }
+  | { kind: "select"; message: string; options: Array<{ value: string; label: string; hint?: string }> }
   | { kind: "text"; message: string; validate?: (value: string) => string | undefined };
 
 export type Answer<Q extends Question> = Q extends { kind: "confirm" } ? boolean : string;
@@ -30,7 +30,7 @@ export interface Reporter {
   /** Something said outside any stage. */
   note(text: string): Effect.Effect<void>;
   /** The command succeeded: closing next steps, the things only the user can do. */
-  finish(steps: NextStep[]): Effect.Effect<void>;
+  finish(steps: Array<NextStep>): Effect.Effect<void>;
   /** The command stopped: what to fix, and that rerunning continues. */
   stopped(reason: string): Effect.Effect<void>;
   /** The user interrupted the command (Ctrl+C) or it was told to end (SIGTERM). */
@@ -68,12 +68,14 @@ export interface Part {
 }
 
 /** A closing group of things only the user can do: each a label and, usually, a command or URL. */
-export type NextStep = { title: string; items: { label: string; value?: string }[] };
+export type NextStep = { title: string; items: Array<{ label: string; value?: string }> };
 
 export function elapsed(ms: number): string {
   const seconds = Math.round(ms / 1000);
 
-  if (seconds < 1) return "";
+  if (seconds < 1) {
+    return "";
+  }
 
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
@@ -82,7 +84,7 @@ export function elapsed(ms: number): string {
  * A failed part's reason as one line, and the evidence to show under it: the part's own last
  * output lines, then any line of the reason that output doesn't already hold (git's error is both).
  */
-export function partFailure(reason: string, own: string[]) {
+export function partFailure(reason: string, own: Array<string>) {
   const [first = "", ...rest] = reason.split("\n");
   const extra = rest.map((line) => line.trim()).filter((line) => line !== "" && !own.some((seen) => seen.trim() === line));
 
@@ -113,6 +115,6 @@ const control = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u0
  * meters (git's, Docker's) separate their updates with, without escape codes, blank lines dropped.
  * The live rows count characters as width, so an escape code would break their erasing.
  */
-export function displayLines(text: string): string[] {
+export function displayLines(text: string): Array<string> {
   return text.split(/\r\n|\r|\n/).map((line) => line.replace(control, "").trimEnd()).filter((line) => line.trim() !== "");
 }

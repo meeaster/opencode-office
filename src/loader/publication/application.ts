@@ -7,13 +7,16 @@ import { installPanel, locate, panelId, removalNote } from "../../features/openc
 import { syncMachine } from "../../features/machine/owned-files.ts";
 import { machineReconciliation } from "../../features/machine/plan.ts";
 import { deliverPlugins, withPluginPlan } from "../../features/opencode/delivery.ts";
-import { type Declaration, readDeclarations } from "../../features/opencode/declarations.ts";
+import { readDeclarations } from "../../features/opencode/declarations.ts";
+import type { Declaration } from "../../features/opencode/declarations.ts";
 import { syncTools } from "../../features/mise-integration/delivery.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { removePackage } from "../sources/copies.ts";
 import { prepareAppliedSettings, publishAppliedSettings } from "../../applied-settings.ts";
 import { publishToolsLocation } from "../../features/tools/applied.ts";
-import { failure, isFailure, type Change } from "../../lib/change.ts";
+import { failure, isFailure } from "../../lib/change.ts";
+import type { Change } from "../../lib/change.ts";
 import { appliedSettingsPath } from "../../../sdk/applied-settings.ts";
 import { PackageError } from "../../../sdk/index.ts";
 import { excludeAppliedSettings, excludedPath, excludePlumbing, updateExcluded } from "../../exclude-plumbing.ts";
@@ -25,7 +28,7 @@ import { excludeAppliedSettings, excludedPath, excludePlumbing, updateExcluded }
  * others' OpenCode plugins and panels are still delivered, and the unread package's stay as the
  * last sync left them. Succeeds with the paths the sync functions excluded from commits.
  */
-export const applyPackages = Effect.fn("publication.applyPackages")(function* (office: Office, gathered: Gathered, changes: Change[], exclude: boolean, withdrawals: string) {
+export const applyPackages = Effect.fn("publication.applyPackages")(function* (office: Office, gathered: Gathered, changes: Array<Change>, exclude: boolean, withdrawals: string) {
   const fs = yield* FileSystem.FileSystem;
   const installed = gathered.inventory;
 
@@ -34,17 +37,21 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
 
   // .office/packages/ holds only what sync pulled in, so a folder no package wants goes. Its panel
   // stays on the app's machine, where other offices may use it.
-  const removedPanels: string[] = [];
+  const removedPanels: Array<string> = [];
   let declarations: Map<string, Declaration> | undefined;
 
   for (const name of yield* fs.readDirectory(withdrawals)) {
-    if (installed.unread.has(name) || installed.selected.has(name)) continue;
+    if (installed.unread.has(name) || installed.selected.has(name)) {
+      continue;
+    }
 
     // The last synced registration names the bundle.
     const claim = (declarations ??= yield* readDeclarations(office)).get(name);
     const bundle = claim?.state === "declared" ? claim.paths.panel : undefined;
 
-    if (bundle !== undefined && (yield* fs.exists(join(withdrawals, name, bundle)))) removedPanels.push(name);
+    if (bundle !== undefined && (yield* fs.exists(join(withdrawals, name, bundle)))) {
+      removedPanels.push(name);
+    }
 
     changes.push(...yield* removePackage(office, name, join(withdrawals, name)));
     yield* fs.remove(join(withdrawals, name), { recursive: true });
@@ -66,11 +73,13 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
 
     changes.push(...exclusion);
 
-    if (exclusion.some(isFailure)) return yield* new OfficeError({ message: `not publishing the applied settings: ${appliedSettingsPath} isn't kept out of commits (above)` });
+    if (exclusion.some(isFailure)) {
+      return yield* new OfficeError({ message: `not publishing the applied settings: ${appliedSettingsPath} isn't kept out of commits (above)` });
+    }
     changes.push(...yield* publishAppliedSettings(office, installed.installed));
     changes.push(...yield* publishToolsLocation(office));
 
-    const exclude = (additions: readonly string[]) => Effect.forEach(additions, path => Effect.fromResult(excludedPath(path)).pipe(Effect.map(checked => {
+    const exclude = (additions: ReadonlyArray<string>) => Effect.forEach(additions, path => Effect.fromResult(excludedPath(path)).pipe(Effect.map(checked => {
       paths.add(checked);
     })), { discard: true }).pipe(Effect.mapError(error => new PackageError({ message: error.message })));
     const hooks = runPackageHooks(office, gathered, { phase: "sync", exclude });
@@ -87,7 +96,9 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
 
     changes.push(...plan.problems.map((problem) => failure(`FAILED package ${problem.packages.join(", ")}: ${problem.message}`)));
 
-    if (plan.conflict) return yield* new OfficeError({ message: "a plugin destination belongs to the owner" });
+    if (plan.conflict) {
+      return yield* new OfficeError({ message: "a plugin destination belongs to the owner" });
+    }
     changes.push(...yield* deliverPlugins(office, plan, path => updateExcluded(office, { add: [path] })));
 
     return plan;
@@ -98,7 +109,9 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
 
   const excluded = [...paths].sort();
 
-  if (exclude && !gathered.unread.size) changes.push(...yield* excludePlumbing(office, gathered.committed, excluded));
+  if (exclude && !gathered.unread.size) {
+    changes.push(...yield* excludePlumbing(office, gathered.committed, excluded));
+  }
 
   return excluded;
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
@@ -117,21 +130,29 @@ const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, u
  * the panel of a package that left office.yaml. The app machine is looked up only when there is a
  * panel to handle; when it can't be reached, nothing is installed.
  */
-const installPanels = Effect.fnUntraced(function* (office: Office, bundles: ReadonlyMap<string, string>, removed: string[]) {
+const installPanels = Effect.fnUntraced(function* (office: Office, bundles: ReadonlyMap<string, string>, removed: Array<string>) {
   const panels = [...bundles].map(([name, bundle]) => ({ name, bundle }));
 
-  if (panels.length === 0 && removed.length === 0) return [];
+  if (panels.length === 0 && removed.length === 0) {
+    return [];
+  }
 
   const where = yield* locate();
   const names = panels.map((panel) => panelId(panel.name)).join(", ");
 
-  if (where.kind === "unreachable") return panels.length === 0 ? [] : [`not installing panels (${names}): ${where.reason}`];
+  if (where.kind === "unreachable") {
+    return panels.length === 0 ? [] : [`not installing panels (${names}): ${where.reason}`];
+  }
 
-  const changes: Change[] = [];
+  const changes: Array<Change> = [];
 
-  for (const panel of panels) changes.push(...yield* installPanel(where.machine, office, panel));
+  for (const panel of panels) {
+    changes.push(...yield* installPanel(where.machine, office, panel));
+  }
 
-  for (const name of removed) changes.push(yield* removalNote(where.machine, name));
+  for (const name of removed) {
+    changes.push(yield* removalNote(where.machine, name));
+  }
 
   return changes;
 });

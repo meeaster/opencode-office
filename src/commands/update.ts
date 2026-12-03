@@ -14,9 +14,11 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { Age, Version } from "../schema.ts";
 import { OfficeError } from "../office.ts";
 import { downloadBytes, downloadFile } from "../features/tools/download.ts";
-import { GitHubReleases, type Release } from "../features/tools/github-releases.ts";
+import { GitHubReleases } from "../features/tools/github-releases.ts";
+import type { Release } from "../features/tools/github-releases.ts";
 import { ageMs } from "../features/tools/releases.ts";
-import { type Build, build, toolPath, toolRepository, version } from "../tool.ts";
+import { build, toolPath, toolRepository, version } from "../tool.ts";
+import type { Build } from "../tool.ts";
 import { compareVersions } from "../versions.ts";
 
 /** The tags the release workflow publishes: the package version and the UTC time of the build. */
@@ -64,7 +66,9 @@ function downloadOf(release: Release): Result.Result<Download, OfficeError> {
     return Result.fail(new OfficeError({ message: `release ${release.tag_name} has no ${assetName} for this machine (it publishes ${published.join(", ") || "no executables"}); build office from a checkout instead (see README.md)` }));
   }
 
-  if (sums === undefined) return Result.fail(new OfficeError({ message: `release ${release.tag_name} has no ${sumsName}, so its ${assetName} can't be verified` }));
+  if (sums === undefined) {
+    return Result.fail(new OfficeError({ message: `release ${release.tag_name} has no ${sumsName}, so its ${assetName} can't be verified` }));
+  }
 
   const commit = /^[0-9a-f]{40}$/.test(release.target_commitish) ? release.target_commitish.slice(0, 12) : undefined;
 
@@ -76,9 +80,9 @@ export type Selection = {
   /** The highest complete release at least the minimum age old. */
   chosen: Release | undefined;
   /** Complete releases too new for the age. */
-  tooNew: string[];
+  tooNew: Array<string>;
   /** Releases with this machine's executable but no SHA256SUMS, which can't be verified. */
-  incomplete: string[];
+  incomplete: Array<string>;
   /** The release version this `office` counts as; undefined for a local build no release can place. */
   baseline: string | undefined;
 };
@@ -89,21 +93,27 @@ export type Selection = {
  * built from its commit; a build of a commit no release has, or with uncommitted changes, gets no
  * baseline. Fails when no release publishes this machine's executable, or none can be verified.
  */
-export function selectRelease(listed: readonly Release[], current: Build, age: string, now: number): Result.Result<Selection, OfficeError> {
+export function selectRelease(listed: ReadonlyArray<Release>, current: Build, age: string, now: number): Result.Result<Selection, OfficeError> {
   const office = listed.filter((release) => releaseTag.test(release.tag_name) && !release.draft && release.published_at !== null);
 
-  if (office.length === 0) return Result.fail(new OfficeError({ message: `${toolRepository} has no published releases of office` }));
+  if (office.length === 0) {
+    return Result.fail(new OfficeError({ message: `${toolRepository} has no published releases of office` }));
+  }
 
   office.sort((left, right) => compareVersions(right.tag_name, left.tag_name));
 
   const forMachine = office.filter((release) => uploaded(release, assetName) !== undefined);
 
-  if (forMachine.length === 0) return Result.fail(new OfficeError({ message: `no release of office publishes ${assetName} for this machine; build office from a checkout instead (see README.md)` }));
+  if (forMachine.length === 0) {
+    return Result.fail(new OfficeError({ message: `no release of office publishes ${assetName} for this machine; build office from a checkout instead (see README.md)` }));
+  }
 
   const complete = forMachine.filter((release) => uploaded(release, sumsName) !== undefined);
   const incomplete = forMachine.flatMap((release) => (uploaded(release, sumsName) === undefined ? [release.tag_name] : []));
 
-  if (complete.length === 0) return Result.fail(new OfficeError({ message: `no release of office that publishes ${assetName} also publishes ${sumsName}, so none can be verified (${incomplete.join(", ")})` }));
+  if (complete.length === 0) {
+    return Result.fail(new OfficeError({ message: `no release of office that publishes ${assetName} also publishes ${sumsName}, so none can be verified (${incomplete.join(", ")})` }));
+  }
 
   const cutoff = now - ageMs(age);
   const isOldEnough = (release: Release) => new Date(release.published_at ?? "").getTime() <= cutoff;
@@ -123,7 +133,9 @@ const newest = Effect.fnUntraced(function* (current: Build, age: string) {
   const listed = yield* (yield* GitHubReleases).releases(toolRepository, { pages: 10 });
   const { chosen, tooNew, incomplete, baseline } = yield* Effect.fromResult(selectRelease(listed, current, age, yield* Clock.currentTimeMillis));
 
-  if (incomplete.length > 0) yield* Console.log(`skipped, without ${sumsName}: ${incomplete.join(", ")}`);
+  if (incomplete.length > 0) {
+    yield* Console.log(`skipped, without ${sumsName}: ${incomplete.join(", ")}`);
+  }
 
   if (chosen === undefined) {
     yield* Console.log(`no release is at least ${age} old${tooNew.length > 0 ? `; newer: ${tooNew.join(", ")} (office update --version <release> installs one now)` : ""}`);
@@ -143,19 +155,26 @@ const newest = Effect.fnUntraced(function* (current: Build, age: string) {
 
   const order = compareVersions(chosen.tag_name, baseline);
 
-  if (order === 0) yield* Console.log(baseline === current.version ? "already current" : `already current: release ${baseline} was built from this commit`);
-  else if (order < 0) yield* Console.log(`this office is newer than ${chosen.tag_name}; nothing to do`);
+  if (order === 0) {
+    yield* Console.log(baseline === current.version ? "already current" : `already current: release ${baseline} was built from this commit`);
+  } else if (order < 0) {
+    yield* Console.log(`this office is newer than ${chosen.tag_name}; nothing to do`);
+  }
 
   return order > 0 ? yield* Effect.fromResult(downloadOf(chosen)) : undefined;
 });
 
 /** The release tagged `tag`, whatever its age, unless this `office` already is that release. */
 const exact = Effect.fnUntraced(function* (current: Build, tag: string) {
-  if (!releaseTag.test(tag)) return yield* new OfficeError({ message: `${tag} isn't an office release; releases are named like 0.1.0-20261116T163238Z` });
+  if (!releaseTag.test(tag)) {
+    return yield* new OfficeError({ message: `${tag} isn't an office release; releases are named like 0.1.0-20261116T163238Z` });
+  }
 
   const release = yield* (yield* GitHubReleases).release(toolRepository, tag);
 
-  if (release === undefined || release.draft || release.published_at === null) return yield* new OfficeError({ message: `${toolRepository} has no release ${tag}` });
+  if (release === undefined || release.draft || release.published_at === null) {
+    return yield* new OfficeError({ message: `${toolRepository} has no release ${tag}` });
+  }
 
   if (current.version === tag && !current.dirty) {
     yield* Console.log(`already running ${tag}`);
@@ -163,7 +182,9 @@ const exact = Effect.fnUntraced(function* (current: Build, tag: string) {
     return undefined;
   }
 
-  if (releaseTag.test(current.version) && compareVersions(tag, current.version) < 0) yield* Console.log(`${tag} is older than this office's ${current.version}`);
+  if (releaseTag.test(current.version) && compareVersions(tag, current.version) < 0) {
+    yield* Console.log(`${tag} is older than this office's ${current.version}`);
+  }
 
   return yield* Effect.fromResult(downloadOf(release));
 });
@@ -173,7 +194,9 @@ function listedHash(sums: string, name: string): string | undefined {
   for (const line of sums.split("\n")) {
     const match = /^([0-9a-f]{64}) [ *](.+)$/.exec(line.trim());
 
-    if (match?.[2] === name) return match[1];
+    if (match?.[2] === name) {
+      return match[1];
+    }
   }
 
   return undefined;
@@ -193,7 +216,9 @@ const reportedVersion = Effect.fnUntraced(function* (executable: string) {
     Effect.timeoutOrElse({ duration: versionTimeoutMs, orElse: () => Effect.fail(`no answer within ${versionTimeoutMs / 1000}s`) }),
   );
 
-  if (status !== 0) return yield* Effect.fail(`exited ${status}${stderr.trim() === "" ? "" : `: ${stderr.trim()}`}`);
+  if (status !== 0) {
+    return yield* Effect.fail(`exited ${status}${stderr.trim() === "" ? "" : `: ${stderr.trim()}`}`);
+  }
 
   return stdout.trim();
 });
@@ -213,7 +238,9 @@ export const replaceExecutable = Effect.fn("update.replaceExecutable")(function*
 
   const expected = listedHash(new TextDecoder().decode(yield* downloadBytes(download.sums, `${download.tag}'s ${sumsName}`)), download.name);
 
-  if (expected === undefined) return yield* new OfficeError({ message: `${download.tag}'s ${sumsName} lists no ${download.name}; ${unchanged}` });
+  if (expected === undefined) {
+    return yield* new OfficeError({ message: `${download.tag}'s ${sumsName} lists no ${download.name}; ${unchanged}` });
+  }
 
   yield* downloadFile(download.binary, executable, {
     what: `${download.tag}'s ${download.name}`,
@@ -244,7 +271,9 @@ export const update = Effect.fn("update.run")(function* ({ check, age, version: 
 
   const download = wanted === undefined ? yield* newest(current, age) : yield* exact(current, wanted);
 
-  if (download === undefined) return;
+  if (download === undefined) {
+    return;
+  }
 
   if (check) {
     // The command that would install it now; a later plain `office update` may pick another release.

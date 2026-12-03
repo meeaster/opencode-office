@@ -3,8 +3,10 @@
 import { dirname, join } from "node:path";
 
 import { Effect, FileSystem, Schema } from "effect";
-import { type ExecutorAccess, PackageError } from "@office/sdk";
-import { adoptionMarker, type AppFolder, openDecodeOptions } from "./inventory.ts";
+import { PackageError } from "@office/sdk";
+import type { ExecutorAccess } from "@office/sdk";
+import { adoptionMarker, openDecodeOptions } from "./inventory.ts";
+import type { AppFolder } from "./inventory.ts";
 import { rootFolder } from "./session.ts";
 
 const Optional = <S extends Schema.Top>(schema: S) => Schema.optionalKey(Schema.NullOr(schema));
@@ -77,20 +79,26 @@ export const installedApps = Effect.fn("executor.installedApps")(function* (exec
 export type CatalogItem = { id: string; pkg: string; existing: ExecutorApp | undefined };
 
 /** Plans every listed catalog app before installing any; a same-name app isn't proof of its origin. */
-export const catalogPlan = Effect.fn("executor.catalogPlan")(function* (executor: ExecutorAccess, base: string, ids: readonly string[], apps: readonly ExecutorApp[], folders: readonly AppFolder[]) {
+export const catalogPlan = Effect.fn("executor.catalogPlan")(function* (executor: ExecutorAccess, base: string, ids: ReadonlyArray<string>, apps: ReadonlyArray<ExecutorApp>, folders: ReadonlyArray<AppFolder>) {
   for (const id of ids) {
-    if (folders.some(folder => folder.slug === id && !folder.adopted)) return yield* new PackageError({ message: `catalog app ${id} conflicts with a local app folder; rename one of them` });
+    if (folders.some(folder => folder.slug === id && !folder.adopted)) {
+      return yield* new PackageError({ message: `catalog app ${id} conflicts with a local app folder; rename one of them` });
+    }
   }
 
   return yield* Effect.forEach(ids, id => Effect.gen(function* () {
     const entries = yield* getCatalog(executor, "GET", `${base}/catalog?search=${encodeURIComponent(id)}&limit=100`);
     const item = entries.find(candidate => candidate.id === id);
 
-    if (!item) return yield* new PackageError({ message: `Executor catalog has no exact entry ${id}; check the ID and that the catalog is enabled` });
+    if (!item) {
+      return yield* new PackageError({ message: `Executor catalog has no exact entry ${id}; check the ID and that the catalog is enabled` });
+    }
 
     const existing = apps.find(app => app.slug === id);
 
-    if (existing && existing.copiedFrom?.name !== item.package) return yield* new PackageError({ message: `Executor app ${id} exists but is not from ${item.package}` });
+    if (existing && existing.copiedFrom?.name !== item.package) {
+      return yield* new PackageError({ message: `Executor app ${id} exists but is not from ${item.package}` });
+    }
 
     const planned: CatalogItem = { id, pkg: item.package, existing };
 
@@ -99,14 +107,18 @@ export const catalogPlan = Effect.fn("executor.catalogPlan")(function* (executor
 });
 
 /** Installs each planned app that isn't there yet, adding it to `apps`; succeeds with what it did. */
-export const installMissing = Effect.fn("executor.installMissing")(function* (executor: ExecutorAccess, base: string, plan: readonly CatalogItem[], apps: ExecutorApp[]) {
-  const lines: string[] = [];
+export const installMissing = Effect.fn("executor.installMissing")(function* (executor: ExecutorAccess, base: string, plan: ReadonlyArray<CatalogItem>, apps: Array<ExecutorApp>) {
+  const lines: Array<string> = [];
 
   for (const { id, pkg, existing } of plan) {
-    if (existing) continue;
+    if (existing) {
+      continue;
+    }
     const app = yield* getApp(executor, "POST", `${base}/apps/install`, { entry: id, name: id });
 
-    if (app.slug !== id || app.copiedFrom?.name !== pkg) return yield* new PackageError({ message: `Executor installed ${app.slug} instead of the expected ${id} from ${pkg}; inspect the apps before retrying` });
+    if (app.slug !== id || app.copiedFrom?.name !== pkg) {
+      return yield* new PackageError({ message: `Executor installed ${app.slug} instead of the expected ${id} from ${pkg}; inspect the apps before retrying` });
+    }
 
     apps.push(app);
     lines.push(`installed catalog app ${id} (${app.id})`);
@@ -121,18 +133,28 @@ type WorkspaceFile = { path: string; content: string; encoding?: "base64" };
 
 /** One file of an app's source as adoption writes it: a plain relative path, and its bytes. */
 function workspaceFile(id: string, file: unknown): Effect.Effect<WorkspaceFile, PackageError> {
-  if (!(file instanceof Object) || Array.isArray(file)) return Effect.fail(unexpected(`${id}'s source`));
+  if (!(file instanceof Object) || Array.isArray(file)) {
+    return Effect.fail(unexpected(`${id}'s source`));
+  }
   const path = "path" in file ? file.path : undefined;
   const content = "content" in file ? file.content : undefined;
   const encoding = "encoding" in file ? file.encoding : undefined;
 
-  if (typeof path !== "string" || path.includes("\\") || path.includes("\0") || path.split("/").some(part => reservedParts.has(part))) return Effect.fail(new PackageError({ message: `${id}: invalid app source path ${JSON.stringify(path)}` }));
+  if (typeof path !== "string" || path.includes("\\") || path.includes("\0") || path.split("/").some(part => reservedParts.has(part))) {
+    return Effect.fail(new PackageError({ message: `${id}: invalid app source path ${JSON.stringify(path)}` }));
+  }
 
-  if (typeof content !== "string") return Effect.fail(new PackageError({ message: `${id}: source bytes unavailable; clone the app from Executor instead` }));
+  if (typeof content !== "string") {
+    return Effect.fail(new PackageError({ message: `${id}: source bytes unavailable; clone the app from Executor instead` }));
+  }
 
-  if (encoding === undefined) return Effect.succeed({ path, content });
+  if (encoding === undefined) {
+    return Effect.succeed({ path, content });
+  }
 
-  if (encoding !== "base64") return Effect.fail(new PackageError({ message: `${id}: unknown encoding for ${path}` }));
+  if (encoding !== "base64") {
+    return Effect.fail(new PackageError({ message: `${id}: unknown encoding for ${path}` }));
+  }
 
   return Effect.succeed({ path, content, encoding });
 }
@@ -141,30 +163,40 @@ function workspaceFile(id: string, file: unknown): Effect.Effect<WorkspaceFile, 
  * Copies installed catalog app `id`'s source into `executor-apps/<id>/` with the adoption marker,
  * never over an existing folder and never leaving a partial copy. Succeeds with what it did.
  */
-export const adoptCatalog = Effect.fn("executor.adoptCatalog")(function* (officeDir: string, catalogApps: readonly string[], id: string, executor: ExecutorAccess, folders: readonly AppFolder[]) {
+export const adoptCatalog = Effect.fn("executor.adoptCatalog")(function* (officeDir: string, catalogApps: ReadonlyArray<string>, id: string, executor: ExecutorAccess, folders: ReadonlyArray<AppFolder>) {
   const fs = yield* FileSystem.FileSystem;
 
-  if (!catalogApps.includes(id)) return yield* new PackageError({ message: `list ${id} in the executor package's catalog_apps setting in office.yaml first` });
+  if (!catalogApps.includes(id)) {
+    return yield* new PackageError({ message: `list ${id} in the executor package's catalog_apps setting in office.yaml first` });
+  }
 
   const base = yield* organizationPath(executor);
   const [item] = yield* catalogPlan(executor, base, [id], yield* installedApps(executor, base), folders);
   const app = item.existing;
 
-  if (!app) return yield* new PackageError({ message: `catalog app ${id} isn't installed; run office apps deploy first` });
+  if (!app) {
+    return yield* new PackageError({ message: `catalog app ${id} isn't installed; run office apps deploy first` });
+  }
 
   const parent = join(officeDir, rootFolder);
   const dir = join(parent, id);
 
-  if (yield* fs.exists(dir)) return yield* new PackageError({ message: `${dir} already exists; adoption will not overwrite it` });
+  if (yield* fs.exists(dir)) {
+    return yield* new PackageError({ message: `${dir} already exists; adoption will not overwrite it` });
+  }
 
   const source = yield* getSource(executor, "GET", `${base}/apps/${app.id}/source`);
   const files = yield* Effect.forEach(source.files, file => workspaceFile(id, file));
 
-  if (!["package.json", "index.ts"].every(name => files.some(file => file.path === name))) return yield* new PackageError({ message: `${id}: source needs package.json and index.ts` });
+  if (!["package.json", "index.ts"].every(name => files.some(file => file.path === name))) {
+    return yield* new PackageError({ message: `${id}: source needs package.json and index.ts` });
+  }
 
   yield* fs.makeDirectory(parent, { recursive: true });
 
-  if ((yield* fs.realPath(parent)) !== join(yield* fs.realPath(officeDir), rootFolder)) return yield* new PackageError({ message: `${parent} must not be a symlink` });
+  if ((yield* fs.realPath(parent)) !== join(yield* fs.realPath(officeDir), rootFolder)) {
+    return yield* new PackageError({ message: `${parent} must not be a symlink` });
+  }
   yield* fs.makeDirectory(dir);
 
   yield* Effect.gen(function* () {
@@ -173,8 +205,11 @@ export const adoptCatalog = Effect.fn("executor.adoptCatalog")(function* (office
 
       yield* fs.makeDirectory(dirname(target), { recursive: true });
 
-      if (file.encoding === "base64") yield* fs.writeFile(target, Buffer.from(file.content, "base64"), { flag: "wx" });
-      else yield* fs.writeFileString(target, file.content, { flag: "wx" });
+      if (file.encoding === "base64") {
+        yield* fs.writeFile(target, Buffer.from(file.content, "base64"), { flag: "wx" });
+      } else {
+        yield* fs.writeFileString(target, file.content, { flag: "wx" });
+      }
     }
 
     yield* fs.writeFileString(join(dir, adoptionMarker), `${id}\n`);

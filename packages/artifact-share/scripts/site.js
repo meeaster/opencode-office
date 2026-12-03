@@ -15,8 +15,11 @@
   // Storage throws where it is blocked; the choice then lasts only for this page.
   function save(key, value) {
     try {
-      if (value === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, value);
+      if (value === null) {
+        localStorage.removeItem(key);
+      } else {
+        localStorage.setItem(key, value);
+      }
     } catch {}
   }
 
@@ -37,7 +40,9 @@
     function activate(index) {
       active = index;
 
-      for (const [i, option] of options.entries()) option.classList.toggle("active", i === index);
+      for (const [i, option] of options.entries()) {
+        option.classList.toggle("active", i === index);
+      }
 
       list.setAttribute("aria-activedescendant", options[index].id);
       options[index].scrollIntoView({ block: "nearest" });
@@ -49,7 +54,9 @@
     }
 
     function mark() {
-      for (const option of options) option.setAttribute("aria-selected", String(option.dataset.id === committed));
+      for (const option of options) {
+        option.setAttribute("aria-selected", String(option.dataset.id === committed));
+      }
 
       name.textContent = label(options[committedIndex()]);
     }
@@ -62,7 +69,9 @@
     }
 
     function close(commit) {
-      if (list.hidden) return;
+      if (list.hidden) {
+        return;
+      }
 
       if (commit) {
         committed = options[active].dataset.id;
@@ -78,7 +87,9 @@
     button.addEventListener("click", () => (list.hidden ? open() : close(false)));
 
     button.addEventListener("keydown", (event) => {
-      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
+        return;
+      }
 
       event.preventDefault();
       open();
@@ -104,13 +115,17 @@
         const next = options.findIndex((option, i) => i > active && label(option).toLowerCase().startsWith(letter));
         const first = options.findIndex((option) => label(option).toLowerCase().startsWith(letter));
 
-        if (next >= 0 || first >= 0) activate(next >= 0 ? next : first);
+        if (next >= 0 || first >= 0) {
+          activate(next >= 0 ? next : first);
+        }
       }
     });
 
     for (const [i, option] of options.entries()) {
       option.addEventListener("pointermove", () => {
-        if (active !== i || root.dataset.theme !== option.dataset.id) activate(i);
+        if (active !== i || root.dataset.theme !== option.dataset.id) {
+          activate(i);
+        }
       });
 
       option.addEventListener("click", () => {
@@ -122,15 +137,21 @@
 
     // Moving the pointer off the list goes back to the chosen theme until another is pointed at.
     list.addEventListener("pointerleave", () => {
-      if (!list.hidden) activate(committedIndex());
+      if (!list.hidden) {
+        activate(committedIndex());
+      }
     });
 
     list.addEventListener("focusout", (event) => {
-      if (!controls.contains(event.relatedTarget)) close(false);
+      if (!controls.contains(event.relatedTarget)) {
+        close(false);
+      }
     });
 
     document.addEventListener("pointerdown", (event) => {
-      if (!controls.querySelector(".picker").contains(event.target)) close(false);
+      if (!controls.querySelector(".picker").contains(event.target)) {
+        close(false);
+      }
     });
 
     mark();
@@ -141,8 +162,11 @@
       radio.checked = radio.value === scheme;
 
       radio.addEventListener("change", () => {
-        if (radio.value === "system") delete root.dataset.scheme;
-        else root.dataset.scheme = radio.value;
+        if (radio.value === "system") {
+          delete root.dataset.scheme;
+        } else {
+          root.dataset.scheme = radio.value;
+        }
 
         save("artifact-share:scheme", radio.value === "system" ? null : radio.value);
       });
@@ -168,7 +192,9 @@
       for (const item of items) {
         item.hidden = !words.every((word) => text.get(item).includes(word));
 
-        if (!item.hidden) shown += 1;
+        if (!item.hidden) {
+          shown += 1;
+        }
       }
 
       empty.hidden = shown > 0;
@@ -189,13 +215,17 @@
 
     const saved = load("artifact-share:sort");
 
-    if (saved in orders) sort.value = saved;
+    if (saved in orders) {
+      sort.value = saved;
+    }
 
     order();
     search.addEventListener("input", filter);
 
     search.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape" || search.value === "") return;
+      if (event.key !== "Escape" || search.value === "") {
+        return;
+      }
 
       search.value = "";
       filter();
@@ -209,7 +239,9 @@
     document.addEventListener("keydown", (event) => {
       const target = event.target;
 
-      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || target.isContentEditable || ["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName) || target.closest("[role=listbox]")) return;
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || target.isContentEditable || ["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName) || target.closest("[role=listbox]")) {
+        return;
+      }
 
       event.preventDefault();
       search.focus();
@@ -238,9 +270,13 @@
     tools.hidden = false;
   }
 
-  for (const controls of document.querySelectorAll(".appearance")) setUpAppearance(controls);
+  for (const controls of document.querySelectorAll(".appearance")) {
+    setUpAppearance(controls);
+  }
 
   const tools = document.querySelector(".tools");
 
-  if (tools) setUpIndex(tools);
+  if (tools) {
+    setUpIndex(tools);
+  }
 })();

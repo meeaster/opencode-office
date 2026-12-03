@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { Effect, Layer } from "effect";
 
 import { OfficeError } from "../../src/office.ts";
-import { type TimerSchedule, type UnitState, UserSystemd } from "../../src/features/systemd/user-systemd.ts";
+import { UserSystemd } from "../../src/features/systemd/user-systemd.ts";
+import type { TimerSchedule, UnitState } from "../../src/features/systemd/user-systemd.ts";
 import { unitDir } from "./machine-folders.ts";
 
 /** A unit as the fake manager holds it; `ran` is the text its running process was started from. */
@@ -34,8 +35,8 @@ type Options = {
 export function fakeUserSystemd({ available = true, environment = {}, launch }: Options = {}) {
   const units = new Map<string, FakeUnit>();
   const loaded = new Map<string, string>();
-  const calls: string[] = [];
-  const reads: string[] = [];
+  const calls: Array<string> = [];
+  const reads: Array<string> = [];
   const overrides = new Map<string, Partial<UnitState>>();
   const refuse = new Map<string, string>();
   const breaks = new Set<string>();
@@ -51,7 +52,7 @@ export function fakeUserSystemd({ available = true, environment = {}, launch }: 
     return found;
   };
 
-  const reloaded: (() => void)[] = [];
+  const reloaded: Array<() => void> = [];
 
   const reload = () => {
     loaded.clear();
@@ -60,19 +61,27 @@ export function fakeUserSystemd({ available = true, environment = {}, launch }: 
     for (const file of [...units.keys(), ...overrides.keys()]) {
       const path = join(unitDir(), file);
 
-      if (existsSync(path)) loaded.set(file, readFileSync(path, "utf8"));
+      if (existsSync(path)) {
+        loaded.set(file, readFileSync(path, "utf8"));
+      }
     }
 
-    for (const then of reloaded) then();
+    for (const then of reloaded) {
+      then();
+    }
   };
 
   const start = (name: string) => {
     const text = loaded.get(name);
     const found = unit(name);
 
-    if (breaks.has(name)) return Object.assign(found, { active: "failed", pid: 0, invocation: "", ran: undefined });
+    if (breaks.has(name)) {
+      return Object.assign(found, { active: "failed", pid: 0, invocation: "", ran: undefined });
+    }
 
-    if (text === undefined && !overrides.has(name)) throw new OfficeError({ message: `Unit ${name} not found.` });
+    if (text === undefined && !overrides.has(name)) {
+      throw new OfficeError({ message: `Unit ${name} not found.` });
+    }
     const pid = launch?.(name) ?? (next += 1);
 
     Object.assign(found, { active: "active", pid, invocation: `run-${pid}`, ran: text });
@@ -82,7 +91,9 @@ export function fakeUserSystemd({ available = true, environment = {}, launch }: 
     const found = unit(name);
     const path = join(unitDir(), name);
 
-    if (!loaded.has(name) && existsSync(path)) loaded.set(name, readFileSync(path, "utf8"));
+    if (!loaded.has(name) && existsSync(path)) {
+      loaded.set(name, readFileSync(path, "utf8"));
+    }
 
     const changed = loaded.has(name) && existsSync(path) && readFileSync(path, "utf8") !== loaded.get(name);
 
@@ -98,7 +109,9 @@ export function fakeUserSystemd({ available = true, environment = {}, launch }: 
 
     calls.push(refused === undefined ? call : `failed ${call}`);
 
-    if (refused !== undefined) return Effect.fail(new OfficeError({ message: refused }));
+    if (refused !== undefined) {
+      return Effect.fail(new OfficeError({ message: refused }));
+    }
 
     return Effect.try({ try: act, catch: error => error instanceof OfficeError ? error : new OfficeError({ message: String(error) }) });
   });
@@ -119,24 +132,38 @@ export function fakeUserSystemd({ available = true, environment = {}, launch }: 
       for (const name of names) {
         unit(name).enabled = "enabled";
 
-        if (!reloading) marked.add(name);
+        if (!reloading) {
+          marked.add(name);
+        }
       }
 
-      if (reloading) reload();
+      if (reloading) {
+        reload();
+      }
 
-      if (now) for (const name of names) start(name);
+      if (now) {
+        for (const name of names) {
+          start(name);
+        }
+      }
     }),
     disable: names => change(`disable ${names.join(" ")}`, () => {
-      for (const name of names) Object.assign(unit(name), { enabled: "disabled", active: "inactive", pid: 0 });
+      for (const name of names) {
+        Object.assign(unit(name), { enabled: "disabled", active: "inactive", pid: 0 });
+      }
       reload();
     }),
     start: name => change(`start ${name}`, () => start(name)),
     stop: names => change(`stop ${names.join(" ")}`, () => {
-      for (const name of names) Object.assign(unit(name), { active: "inactive", pid: 0 });
+      for (const name of names) {
+        Object.assign(unit(name), { active: "inactive", pid: 0 });
+      }
     }),
     restart: name => change(`restart ${name}`, () => start(name)),
     tryRestart: name => change(`try-restart ${name}`, () => {
-      if (state(name).active === "active") start(name);
+      if (state(name).active === "active") {
+        start(name);
+      }
     }),
     reload: change("reload", reload),
     queue: (name, script) => change(`queue ${name}`, () => void queued.set(name, script)),

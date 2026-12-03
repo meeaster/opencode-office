@@ -7,7 +7,8 @@ import { Effect } from "effect";
 import { run } from "../../../test/support/effect.ts";
 import { registryProblem } from "../../../test/support/registries.fixture.ts";
 import { effectiveJobs as effective } from "../effective.ts";
-import { cron, type GivenSettings, type Job } from "../handles.ts";
+import { cron } from "../handles.ts";
+import type { GivenSettings, Job } from "../handles.ts";
 import { runJob } from "../runner.ts";
 import { calendar, parseSchedule } from "../schedule.ts";
 
@@ -33,15 +34,15 @@ type Mode = "host" | "managed-host";
 const office = (mode: Mode = "host", dir = root) => ({ dir, name: "test", mode, launcher: join(root, "bin/office") });
 
 /** Entries as `entries(cron.jobs)` returns them, owned by `owner` in packages/<owner>. */
-function declared(owner: string, ...list: Job[]) {
+function declared(owner: string, ...list: Array<Job>) {
   return list.map(value => ({ value, owner, folder: join(root, "packages", owner) }));
 }
 
 /** Packages demo and office with their scripts, and the office's own script. */
 function scripts(): void {
-  write("packages/demo/digest.sh", "printf '%s\\n' \"$PWD\" >> package-runs");
+  write("packages/demo/digest.sh", String.raw`printf '%s\n' "$PWD" >> package-runs`);
   write("packages/office/updater.sh", "true");
-  write("cron/office.sh", "printf '%s\\n' \"$PWD\" >> office-runs");
+  write("cron/office.sh", String.raw`printf '%s\n' "$PWD" >> office-runs`);
 }
 
 const demo = () => declared("demo",
@@ -52,7 +53,7 @@ const updater = () => declared("office", { name: "update", schedule: "30 7 * * *
 
 const own = { jobs: { digest: { schedule: "0 6 * * *", script: "cron/office.sh" } } };
 
-const ids = (list: { id: string }[]) => list.map(job => job.id);
+const ids = (list: Array<{ id: string }>) => list.map(job => job.id);
 
 const effectiveJobs = (...args: Parameters<typeof effective>) => run(effective(...args));
 
@@ -70,7 +71,7 @@ test("the registry validates declared jobs and names the job and rejected field"
   expect(registryProblem(cron.jobs, job)).toBe("");
   expect(registryProblem(cron.jobs, { ...job, when: "managed-host" })).toBe("");
 
-  const refused: [object, string][] = [
+  const refused: Array<[object, string]> = [
     [{ ...job, schedule: "every tuesday" }, 'cron.jobs digest: schedule must be five UTC cron fields or a macro such as @daily, not "every tuesday"'],
     [{ ...job, schedule: "*/0 * * * *" }, "schedule must be"],
     [{ ...job, schedule: "0 99 * * *" }, "schedule must be"],
@@ -95,7 +96,9 @@ test("the registry validates declared jobs and names the job and rejected field"
 
   expect(registryProblem(cron.jobs, { ...job, name: "a".repeat(48) })).toBe("");
 
-  for (const [input, message] of refused) expect(registryProblem(cron.jobs, input)).toContain(message);
+  for (const [input, message] of refused) {
+    expect(registryProblem(cron.jobs, input)).toContain(message);
+  }
 });
 
 test("a schedule's OnCalendar: the built-in and office schedules as before, macros, names and 7 for Sunday, and a field every value fills as *", () => {

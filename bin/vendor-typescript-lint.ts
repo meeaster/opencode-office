@@ -26,7 +26,9 @@ function pinned(name: string) {
   const { version, license } = Schema.decodeUnknownSync(Schema.Struct({ version: Schema.String, license: Schema.String }))(JSON.parse(readFileSync(join(root, "node_modules", name, "package.json"), "utf8")));
   const integrity = lockfile.packages[`${name}@${version}`]?.resolution.integrity;
 
-  if (integrity === undefined) throw new Error(`pnpm-lock.yaml has no ${name}@${version}; run pnpm install`);
+  if (integrity === undefined) {
+    throw new Error(`pnpm-lock.yaml has no ${name}@${version}; run pnpm install`);
+  }
 
   return { name, version, license, integrity };
 }

@@ -39,12 +39,16 @@ export const bundleEntry = Effect.fn("pluginBundle.bundleEntry")(function* (base
     previous => Effect.sync(() => process.chdir(previous)),
   );
 
-  if (!result.success) return yield* new PluginBundleError({ message: [...new Set(result.logs.filter(log => log.level === "error").map(log => problem(base, log)))].join("; ") || "the bundler failed" });
+  if (!result.success) {
+    return yield* new PluginBundleError({ message: [...new Set(result.logs.filter(log => log.level === "error").map(log => problem(base, log)))].join("; ") || "the bundler failed" });
+  }
 
   const extra = result.outputs.filter(output => output.kind !== "entry-point");
   const [output] = result.outputs;
 
-  if (extra.length || output === undefined) return yield* new PluginBundleError({ message: `it imports files a bundle can't carry (${extra.map(file => relative(".", file.path)).join(", ")})` });
+  if (extra.length || output === undefined) {
+    return yield* new PluginBundleError({ message: `it imports files a bundle can't carry (${extra.map(file => relative(".", file.path)).join(", ")})` });
+  }
 
   return { text: yield* Effect.promise(() => output.text()), inputs: Object.keys(result.metafile?.inputs ?? {}).sort() };
 });
@@ -59,7 +63,7 @@ export const BundleOutcome = Schema.Union([
  * `office --bundle-plugin <base> <entry> <banner>`: bundles in a process of its own, whose module
  * resolution has seen no earlier state of the folders it reads, and prints the outcome as JSON.
  */
-export const bundleChild = Effect.fn("pluginBundle.bundleChild")(function* (args: readonly string[]) {
+export const bundleChild = Effect.fn("pluginBundle.bundleChild")(function* (args: ReadonlyArray<string>) {
   const [base = "", entry = "", banner = ""] = args;
   const outcome: typeof BundleOutcome.Type = yield* bundleEntry(base, entry, banner).pipe(Effect.catchTag("PluginBundleError", error => Effect.succeed({ failure: error.message })));
 
@@ -69,7 +73,9 @@ export const bundleChild = Effect.fn("pluginBundle.bundleChild")(function* (args
 function problem(base: string, log: BuildMessage | ResolveMessage) {
   const file = log.position?.file ? relative(base, resolve(base, log.position.file)) : undefined;
 
-  if (log.name === "ResolveMessage") return `${file ?? relative(base, resolve(base, log.referrer))} imports "${log.specifier}", which resolves to nothing`;
+  if (log.name === "ResolveMessage") {
+    return `${file ?? relative(base, resolve(base, log.referrer))} imports "${log.specifier}", which resolves to nothing`;
+  }
 
   return file ? `${file}: ${log.message}` : log.message;
 }

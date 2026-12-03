@@ -47,7 +47,7 @@ function upstream() {
   return { work, url: `file://${bare}` };
 }
 
-const refreshed = (name: string, url: string, ref?: string, lines: string[] = []) => run(refresh(office, { name, url, ...(ref === undefined ? {} : { ref }) }, line => lines.push(line), false));
+const refreshed = (name: string, url: string, ref?: string, lines: Array<string> = []) => run(refresh(office, { name, url, ...(ref === undefined ? {} : { ref }) }, line => lines.push(line), false));
 
 test("a missing reference is cloned shallow at its ref, detached; later runs move it to the ref's newest commit", async () => {
   const { work, url } = upstream();
@@ -72,7 +72,7 @@ test("a missing reference is cloned shallow at its ref, detached; later runs mov
 
 test("a failed clone leaves nothing behind and names Git's fatal line", async () => {
   const { url } = upstream();
-  const lines: string[] = [];
+  const lines: Array<string> = [];
   const result = await refreshed("docs", url, "missing-branch", lines);
 
   expect(result.ok).toBe(false);

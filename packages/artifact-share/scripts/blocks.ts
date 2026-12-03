@@ -2,7 +2,8 @@
 // by the theme's variables: a mermaid block into a diagram drawn by Pele, a diff block into added
 // and removed lines, and a block in a language @pierre/highlights knows into highlighted code.
 // Other blocks keep their code as Bun's renderer wrote it.
-import { codeToHtml, isSupportedLanguage, type Theme } from "./vendor/highlights/highlights.js";
+import { codeToHtml, isSupportedLanguage } from "./vendor/highlights/highlights.js";
+import type { Theme } from "./vendor/highlights/highlights.js";
 import { PeleError, render } from "./vendor/pele/pele.js";
 
 /**
@@ -82,7 +83,9 @@ function diagram(source: string, index: number): string {
   try {
     rendered = render(source, { idPrefix: `diagram-${index}-`, maxWidth: columnWidth, directionBreakpoint: columnWidth + 1, linkSchemes: ["http", "https", "mailto"], images: false });
   } catch (error) {
-    if (error instanceof PeleError) throw new Error(`mermaid block ${index}, line ${error.line}, column ${error.column}: ${error.message}`, { cause: error });
+    if (error instanceof PeleError) {
+      throw new Error(`mermaid block ${index}, line ${error.line}, column ${error.column}: ${error.message}`, { cause: error });
+    }
 
     throw error;
   }
@@ -101,7 +104,9 @@ function diff(text: string): string {
   let inHunk = false;
 
   const lines = text.replace(/\n$/, "").split("\n").map((line) => {
-    if (line.startsWith("diff ")) inHunk = false;
+    if (line.startsWith("diff ")) {
+      inHunk = false;
+    }
 
     let kind = "";
 
@@ -139,7 +144,9 @@ export function renderBlocks(html: string): string {
   let diagrams = 0;
 
   return html.replaceAll(/<pre><code(?: class="language-([^"]*)")?>([\s\S]*?)<\/code><\/pre>/g, (_, escapedLanguage: string | undefined, code: string) => {
-    if (escapedLanguage === undefined) return `${pre("Code")}<code>${code}</code></pre>`;
+    if (escapedLanguage === undefined) {
+      return `${pre("Code")}<code>${code}</code></pre>`;
+    }
 
     const language = unescape(escapedLanguage).toLowerCase();
     const open = `<code class="language-${escapedLanguage}">`;
@@ -150,11 +157,15 @@ export function renderBlocks(html: string): string {
       return diagram(unescape(code), diagrams);
     }
 
-    if (language === "diff" || language === "patch") return `${pre("Diff", "diff")}${open}${diff(unescape(code))}</code></pre>`;
+    if (language === "diff" || language === "patch") {
+      return `${pre("Diff", "diff")}${open}${diff(unescape(code))}</code></pre>`;
+    }
 
     const name = `${escapedLanguage} code`;
 
-    if (!isSupportedLanguage(language)) return `${pre(name)}${open}${code}</code></pre>`;
+    if (!isSupportedLanguage(language)) {
+      return `${pre(name)}${open}${code}</code></pre>`;
+    }
 
     // The highlighter's own <pre> carries inline colours for its theme; the page's styles them instead.
     const highlighted = new TextDecoder().decode(codeToHtml(unescape(code), { lang: language, theme: codeTheme })).replace(/^<pre[^>]*><code>/, "").replace(/<\/code><\/pre>$/, "");

@@ -35,12 +35,14 @@ const Line = Schema.Struct({
   role: Schema.String,
 });
 
-const folders: string[] = [];
+const folders: Array<string> = [];
 
 afterEach(() => {
   delete process.env.OFFICE_TRACE;
 
-  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+  for (const folder of folders.splice(0)) {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 function folder() {
@@ -57,7 +59,9 @@ test("OFFICE_TRACE is an absolute file path or an http(s) URL; anything else is 
   expect(traceTarget("/tmp/trace.jsonl")).toEqual({ kind: "file", path: "/tmp/trace.jsonl" });
   expect(traceTarget("http://127.0.0.1:4318/")).toEqual({ kind: "otlp", url: "http://127.0.0.1:4318" });
 
-  for (const value of ["trace.jsonl", "ftp://host/x", "https://"]) expect(traceTarget(value)).toBeUndefined();
+  for (const value of ["trace.jsonl", "ftp://host/x", "https://"]) {
+    expect(traceTarget(value)).toBeUndefined();
+  }
 
   process.env.OFFICE_TRACE = "trace.jsonl";
   expect((await failureOf(traced(Effect.void))).message).toBe("OFFICE_TRACE is neither an absolute file path nor an http:// or https:// URL");
@@ -137,7 +141,7 @@ test("the reporter's flush ends the open spans before the process ends itself", 
 });
 
 test("OTLP: the spans reach the collector at the base URL's /v1/traces, flushed before the program returns", async () => {
-  const bodies: unknown[] = [];
+  const bodies: Array<unknown> = [];
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async request => {
     bodies.push({ path: new URL(request.url).pathname, body: await request.json() });
 

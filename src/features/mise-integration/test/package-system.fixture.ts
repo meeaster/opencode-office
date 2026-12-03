@@ -85,7 +85,9 @@ export async function notes() {
   const loaded = await readOffice(office);
   const item = (await run(gatherPackages(loaded, { machine: true }))).packages.find((candidate) => candidate.entry.name === "demo");
 
-  if (item === undefined) throw new Error("demo isn't installed");
+  if (item === undefined) {
+    throw new Error("demo isn't installed");
+  }
 
   return run(fragmentNotes(loaded, item));
 }

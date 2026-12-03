@@ -10,10 +10,13 @@
 // Nothing about pending is stored; it is worked out on each run.
 import { dirname, join } from "node:path";
 
-import { Effect, FileSystem, type PlatformError, Result } from "effect";
-import { type Entry, PackageError, type Problem } from "@office/sdk";
+import { Effect, FileSystem, Result } from "effect";
+import type { PlatformError } from "effect";
+import { PackageError } from "@office/sdk";
+import type { Entry, Problem } from "@office/sdk";
 import type { Seed } from "./handles.ts";
-import { atomicWrite, byPath, entryAt, keepSeedAttributes, plainPath, readReceipts, readStoredSeed, type Receipt, type Receipts, receiptsFile, sameReceipts, seedsCommand, seedStore, sha256, storedSeedFault, storeSeed, writeReceipts } from "./store.ts";
+import { atomicWrite, byPath, entryAt, keepSeedAttributes, plainPath, readReceipts, readStoredSeed, receiptsFile, sameReceipts, seedsCommand, seedStore, sha256, storedSeedFault, storeSeed, writeReceipts } from "./store.ts";
+import type { Receipt, Receipts } from "./store.ts";
 
 /** A seed file as the declarations want it: its office path, its package, its bytes and mode, and the package file it came from (none for text). */
 export type Desired = { path: string; owner: string; bytes: Uint8Array; mode: number; origin?: string };
@@ -30,26 +33,34 @@ type Fs = FileSystem.FileSystem;
  * real folders.
  */
 const destinationProblem = Effect.fnUntraced(function* (dir: string, file: string) {
-  if (!plainPath(file)) return "not a plain path relative to the office";
+  if (!plainPath(file)) {
+    return "not a plain path relative to the office";
+  }
   const parts = file.split("/");
 
   // Compared without case, as a case-insensitive filesystem would.
-  if (parts[0].toLowerCase() === ".office") return "in .office/, which office manages";
+  if (parts[0].toLowerCase() === ".office") {
+    return "in .office/, which office manages";
+  }
 
   for (let depth = 1; depth < parts.length; depth++) {
     const folder = parts.slice(0, depth).join("/");
     const info = yield* entryAt(join(dir, folder));
 
-    if (info === undefined) return undefined;
+    if (info === undefined) {
+      return undefined;
+    }
 
-    if (info.type !== "Directory") return `${folder} is ${info.type === "SymbolicLink" ? "a link" : "not a folder"}, which office doesn't follow`;
+    if (info.type !== "Directory") {
+      return `${folder} is ${info.type === "SymbolicLink" ? "a link" : "not a folder"}, which office doesn't follow`;
+    }
   }
 
   return undefined;
 });
 
 /** A source's files and folders, by their paths relative to the source; a folder source's own is "". */
-type Found = { files: { relative: string; path: string }[]; folders: string[]; problems: string[] };
+type Found = { files: Array<{ relative: string; path: string }>; folders: Array<string>; problems: Array<string> };
 
 const refusedSource = (problem: string): Found => ({ files: [], folders: [], problems: [problem] });
 
@@ -62,13 +73,17 @@ const filesUnder = (path: string, below: string, found: Found): Effect.Effect<vo
     const relative = below === "" ? entry.name : `${below}/${entry.name}`;
     const full = join(path, entry.name);
 
-    if (entry.type === "SymbolicLink") found.problems.push(`${relative} is a link, which seeds don't follow`);
-    else if (entry.type === "Directory") {
+    if (entry.type === "SymbolicLink") {
+      found.problems.push(`${relative} is a link, which seeds don't follow`);
+    } else if (entry.type === "Directory") {
       found.folders.push(relative);
       yield* filesUnder(full, relative, found);
     }
-    else if (entry.type === "File") found.files.push({ relative, path: full });
-    else found.problems.push(`${relative} is not a file or a folder`);
+    else if (entry.type === "File") {
+      found.files.push({ relative, path: full });
+    } else {
+      found.problems.push(`${relative} is not a file or a folder`);
+    }
   }
 });
 
@@ -80,11 +95,17 @@ const filesOf = Effect.fnUntraced(function* (root: string, source: string) {
     const path = join(root, ...parts.slice(0, depth));
     const info = yield* entryAt(path);
 
-    if (info === undefined || (depth < parts.length && info.type === "File")) return refusedSource(`source ${source} does not exist in the package`);
+    if (info === undefined || (depth < parts.length && info.type === "File")) {
+      return refusedSource(`source ${source} does not exist in the package`);
+    }
 
-    if (info.type === "SymbolicLink") return refusedSource(`source ${source}: ${parts.slice(0, depth).join("/")} is a link, which seeds don't follow`);
+    if (info.type === "SymbolicLink") {
+      return refusedSource(`source ${source}: ${parts.slice(0, depth).join("/")} is a link, which seeds don't follow`);
+    }
 
-    if (depth < parts.length) continue;
+    if (depth < parts.length) {
+      continue;
+    }
 
     if (info.type === "File") {
       const found: Found = { files: [{ relative: "", path }], folders: [], problems: [] };
@@ -92,7 +113,9 @@ const filesOf = Effect.fnUntraced(function* (root: string, source: string) {
       return found;
     }
 
-    if (info.type !== "Directory") return refusedSource(`source ${source} is not a file or a folder`);
+    if (info.type !== "Directory") {
+      return refusedSource(`source ${source} is not a file or a folder`);
+    }
     const found: Found = { files: [], folders: [""], problems: [] };
 
     yield* filesUnder(path, "", found);
@@ -109,11 +132,15 @@ const filesOf = Effect.fnUntraced(function* (root: string, source: string) {
  * below it may be one, so a source never leads outside the package.
  */
 const sourceFiles = Effect.fnUntraced(function* (folder: string, source: string) {
-  if (!plainPath(source)) return refusedSource(`source ${source} is not a path inside the package`);
+  if (!plainPath(source)) {
+    return refusedSource(`source ${source} is not a path inside the package`);
+  }
   const fs = yield* FileSystem.FileSystem;
   const root = yield* Effect.result(fs.realPath(folder));
 
-  if (Result.isFailure(root)) return refusedSource(`its folder ${folder} can't be read: ${root.failure.message}`);
+  if (Result.isFailure(root)) {
+    return refusedSource(`its folder ${folder} can't be read: ${root.failure.message}`);
+  }
 
   return yield* filesOf(root.success, source).pipe(Effect.catch(error => Effect.succeed(refusedSource(`source ${source} can't be read: ${error.message}`))));
 });
@@ -132,22 +159,25 @@ const destinationRefusal = (dir: string, file: string) => destinationProblem(dir
  * even a folder holding no file. Clashes are found whatever is wrong with the paths. Fails listing
  * every problem, each naming its package.
  */
-export const resolveSeeds = Effect.fn("seeds.resolveSeeds")(function* (dir: string, declarations: readonly Entry<Seed>[]) {
+export const resolveSeeds = Effect.fn("seeds.resolveSeeds")(function* (dir: string, declarations: ReadonlyArray<Entry<Seed>>) {
   const fs = yield* FileSystem.FileSystem;
   const desired: DesiredSeeds = new Map();
   // The folders a folder source lays down, empty ones too: only checked against files, never made on their own.
-  const folders: { path: string; owner: string }[] = [];
-  const problems: string[] = [];
+  const folders: Array<{ path: string; owner: string }> = [];
+  const problems: Array<string> = [];
 
   for (const { value, owner, folder } of declarations) {
     const declared = `package ${owner}'s seed ${value.destination}`;
     const refused = yield* destinationRefusal(dir, value.destination);
-    const files: Desired[] = [];
+    const files: Array<Desired> = [];
 
-    if (refused !== undefined) problems.push(`${declared}: ${value.destination}: ${refused}`);
+    if (refused !== undefined) {
+      problems.push(`${declared}: ${value.destination}: ${refused}`);
+    }
 
-    if (value.text !== undefined) files.push({ path: value.destination, owner, bytes: new TextEncoder().encode(value.text), mode: 0o644 });
-    else {
+    if (value.text !== undefined) {
+      files.push({ path: value.destination, owner, bytes: new TextEncoder().encode(value.text), mode: 0o644 });
+    } else {
       const found = yield* sourceFiles(folder, value.source);
 
       problems.push(...found.problems.map(problem => `${declared}: ${problem}`));
@@ -156,8 +186,11 @@ export const resolveSeeds = Effect.fn("seeds.resolveSeeds")(function* (dir: stri
       for (const file of found.files) {
         const read = yield* Effect.result(Effect.all([fs.readFile(file.path), fs.stat(file.path)]));
 
-        if (Result.isFailure(read)) problems.push(`${declared}: ${file.path} can't be read: ${read.failure.message}`);
-        else files.push({ path: file.relative === "" ? value.destination : `${value.destination}/${file.relative}`, owner, bytes: read.success[0], mode: read.success[1].mode & 0o777, origin: file.path });
+        if (Result.isFailure(read)) {
+          problems.push(`${declared}: ${file.path} can't be read: ${read.failure.message}`);
+        } else {
+          files.push({ path: file.relative === "" ? value.destination : `${value.destination}/${file.relative}`, owner, bytes: read.success[0], mode: read.success[1].mode & 0o777, origin: file.path });
+        }
       }
     }
 
@@ -174,7 +207,9 @@ export const resolveSeeds = Effect.fn("seeds.resolveSeeds")(function* (dir: stri
       // A file below an accepted destination: its own name and the folders under the destination.
       const below = refused === undefined && file.path !== value.destination ? yield* destinationRefusal(dir, file.path) : undefined;
 
-      if (below !== undefined) problems.push(`${declared}: ${file.path}: ${below}`);
+      if (below !== undefined) {
+        problems.push(`${declared}: ${file.path}: ${below}`);
+      }
     }
   }
 
@@ -187,7 +222,9 @@ export const resolveSeeds = Effect.fn("seeds.resolveSeeds")(function* (dir: stri
     for (let depth = 1; depth < parts.length; depth++) {
       const above = desired.get(parts.slice(0, depth).join("/"));
 
-      if (above === undefined) continue;
+      if (above === undefined) {
+        continue;
+      }
       named.add(`${above.path}\0${file.owner}`);
       problems.push(`${above.path} is a file seeded by package ${above.owner}, but package ${file.owner} seeds ${path} under it`);
     }
@@ -199,13 +236,17 @@ export const resolveSeeds = Effect.fn("seeds.resolveSeeds")(function* (dir: stri
     for (let depth = 1; depth <= parts.length; depth++) {
       const above = desired.get(parts.slice(0, depth).join("/"));
 
-      if (above === undefined || named.has(`${above.path}\0${folder.owner}`)) continue;
+      if (above === undefined || named.has(`${above.path}\0${folder.owner}`)) {
+        continue;
+      }
       named.add(`${above.path}\0${folder.owner}`);
       problems.push(`${above.path} is a file seeded by package ${above.owner}, but package ${folder.owner} seeds the folder ${folder.path}${depth === parts.length ? " there" : " under it"}`);
     }
   }
 
-  if (problems.length) return yield* new PackageError({ message: `no seed was written: ${problems.join("; ")}` });
+  if (problems.length) {
+    return yield* new PackageError({ message: `no seed was written: ${problems.join("; ")}` });
+  }
 
   return desired;
 });
@@ -231,22 +272,36 @@ export type OfficeFile = Uint8Array | "missing" | "other";
  * file. Pure: sync, check and the seeds commands all decide through it.
  */
 export function classifySeed(receipt: Receipt, stored: Uint8Array | undefined, seed: Uint8Array | undefined, file: OfficeFile): SeedClass {
-  if (seed === undefined) return "dropped";
+  if (seed === undefined) {
+    return "dropped";
+  }
 
-  if (!("sha256" in receipt)) return "unowned";
+  if (!("sha256" in receipt)) {
+    return "unowned";
+  }
   const wanted = sha256(seed);
 
-  if (wanted === receipt.sha256) return "current";
+  if (wanted === receipt.sha256) {
+    return "current";
+  }
 
   // Without the seed office laid down, nothing can show the file is untouched or what changed in it.
-  if (stored === undefined || sha256(stored) !== receipt.sha256) return "blocked";
+  if (stored === undefined || sha256(stored) !== receipt.sha256) {
+    return "blocked";
+  }
 
-  if (file === "missing") return "advance";
+  if (file === "missing") {
+    return "advance";
+  }
 
-  if (file === "other") return "pending";
+  if (file === "other") {
+    return "pending";
+  }
   const has = sha256(file);
 
-  if (has === wanted) return "advance";
+  if (has === wanted) {
+    return "advance";
+  }
 
   return has === receipt.sha256 ? "replace" : "pending";
 }
@@ -255,10 +310,14 @@ export function classifySeed(receipt: Receipt, stored: Uint8Array | undefined, s
 const readOfficeFile = Effect.fnUntraced(function* (dir: string, file: string) {
   const fs = yield* FileSystem.FileSystem;
 
-  if ((yield* destinationProblem(dir, file)) !== undefined) return "other";
+  if ((yield* destinationProblem(dir, file)) !== undefined) {
+    return "other";
+  }
   const info = yield* entryAt(join(dir, file));
 
-  if (info === undefined) return "missing";
+  if (info === undefined) {
+    return "missing";
+  }
 
   return info.type === "File" ? yield* fs.readFile(join(dir, file)) : "other";
 });
@@ -282,7 +341,9 @@ export const inspectSeed = Effect.fn("seeds.inspectSeed")(function* (dir: string
 /** Why a `blocked` path's stored seed can't be used, with how to repair it (`restoreAdvice`). */
 export const blockedReason = Effect.fn("seeds.blockedReason")(function* (dir: string, receipt: Receipt) {
   // Only a receipt with a hash is ever blocked (classifySeed), and only when its stored seed has a fault.
-  if (!("sha256" in receipt)) return "its stored seed can't be read";
+  if (!("sha256" in receipt)) {
+    return "its stored seed can't be read";
+  }
 
   return `the seed office laid down, ${seedStore}/${receipt.sha256}, ${(yield* storedSeedFault(dir, receipt.sha256)) ?? "can't be read"}`;
 });
@@ -322,19 +383,29 @@ const updateSeed = Effect.fnUntraced(function* (dir: string, seed: Desired, rece
   const { state, has } = yield* inspectSeed(dir, seed.path, receipt, seed);
   const name = seed.owner;
 
-  if (state === "pending") return `pending ${seed.path}: package ${name} changed its seed, and the file differs from the seed office laid down; ${seedsCommand("diff", seed.path)}`;
+  if (state === "pending") {
+    return `pending ${seed.path}: package ${name} changed its seed, and the file differs from the seed office laid down; ${seedsCommand("diff", seed.path)}`;
+  }
 
-  if (state === "blocked") return `kept ${seed.path}: package ${name} changed its seed, but ${yield* blockedReason(dir, receipt)}`;
+  if (state === "blocked") {
+    return `kept ${seed.path}: package ${name} changed its seed, but ${yield* blockedReason(dir, receipt)}`;
+  }
 
-  if (state !== "replace" && state !== "advance") return undefined;
+  if (state !== "replace" && state !== "advance") {
+    return undefined;
+  }
   const hash = sha256(seed.bytes);
 
   yield* storeSeed(dir, hash, seed.bytes);
 
-  if (state === "replace") yield* atomicWrite(join(dir, seed.path), seed.bytes, seed.mode, join(dir, ".office"));
+  if (state === "replace") {
+    yield* atomicWrite(join(dir, seed.path), seed.bytes, seed.mode, join(dir, ".office"));
+  }
   receipts.set(seed.path, { package: name, sha256: hash });
 
-  if (state === "replace") return `updated ${seed.path} to package ${name}'s new seed, as the file was unchanged`;
+  if (state === "replace") {
+    return `updated ${seed.path} to package ${name}'s new seed, as the file was unchanged`;
+  }
 
   return `recorded package ${name}'s new seed for ${seed.path}, ${has === "missing" ? "which stays deleted" : "which already has it"}`;
 });
@@ -349,14 +420,16 @@ const updateSeed = Effect.fnUntraced(function* (dir: string, seed: Desired, rece
  * receipts of the files already written are saved, then it fails naming the path, and saying
  * whether the receipts could be saved. Succeeds with one line per change or report.
  */
-export const applySeeds = Effect.fn("seeds.applySeeds")(function* (dir: string, declarations: readonly Entry<Seed>[]) {
+export const applySeeds = Effect.fn("seeds.applySeeds")(function* (dir: string, declarations: ReadonlyArray<Entry<Seed>>) {
   const receipts = yield* readReceipts(dir);
   const desired = yield* resolveSeeds(dir, declarations);
   const next: Receipts = new Map(receipts);
-  const lines: string[] = [];
+  const lines: Array<string> = [];
 
   for (const [path, receipt] of byPath(receipts)) {
-    if (desired.get(path)?.owner === receipt.package) continue;
+    if (desired.get(path)?.owner === receipt.package) {
+      continue;
+    }
     next.delete(path);
     lines.push(`left in place: ${path} (package ${receipt.package} no longer seeds it)`);
   }
@@ -372,16 +445,21 @@ export const applySeeds = Effect.fn("seeds.applySeeds")(function* (dir: string, 
       break;
     }
 
-    if (done.success !== undefined) lines.push(done.success);
+    if (done.success !== undefined) {
+      lines.push(done.success);
+    }
   }
 
   const changed = !sameReceipts(receipts, next);
-  const failures: string[] = [];
+  const failures: Array<string> = [];
   let saved = true;
   const attributes = yield* Effect.result(keepSeedAttributes(dir, changed));
 
-  if (Result.isFailure(attributes)) failures.push(attributes.failure.message);
-  else lines.push(...attributes.success);
+  if (Result.isFailure(attributes)) {
+    failures.push(attributes.failure.message);
+  } else {
+    lines.push(...attributes.success);
+  }
 
   if (changed) {
     const written = yield* Effect.result(writeReceipts(dir, next));
@@ -392,16 +470,22 @@ export const applySeeds = Effect.fn("seeds.applySeeds")(function* (dir: string, 
     }
   }
 
-  if (failure !== undefined) failures.unshift(saved ? `${failure}; the receipts of the files written before it are saved` : failure);
+  if (failure !== undefined) {
+    failures.unshift(saved ? `${failure}; the receipts of the files written before it are saved` : failure);
+  }
 
-  if (failures.length) return yield* new PackageError({ message: failures.join("; ") });
+  if (failures.length) {
+    return yield* new PackageError({ message: failures.join("; ") });
+  }
 
   return lines;
 });
 
 /** Receipts whose stored seed is missing, isn't a file or doesn't hash to its name, one line each. Reads only. */
 const storedSeedProblems = (dir: string, receipts: Receipts) => Effect.forEach(byPath(receipts), ([file, receipt]) => Effect.gen(function* () {
-  if (!("sha256" in receipt)) return [];
+  if (!("sha256" in receipt)) {
+    return [];
+  }
   const fault = yield* storedSeedFault(dir, receipt.sha256);
 
   return fault === undefined ? [] : [`${file}: its seed ${seedStore}/${receipt.sha256} ${fault}`];
@@ -412,21 +496,21 @@ const storedSeedProblems = (dir: string, receipts: Receipts) => Effect.forEach(b
  * would stop on; a warning for each stored seed that is missing, not a file or corrupt, for each receipt sync
  * will drop, and one with the count of pending paths.
  */
-export const seedProblems = Effect.fn("seeds.seedProblems")(function* (dir: string, declarations: readonly Entry<Seed>[]) {
+export const seedProblems = Effect.fn("seeds.seedProblems")(function* (dir: string, declarations: ReadonlyArray<Entry<Seed>>) {
   const read = yield* Effect.result(readReceipts(dir));
 
   if (Result.isFailure(read)) {
-    const failed: Problem[] = [{ level: "failed", message: read.failure.message }];
+    const failed: Array<Problem> = [{ level: "failed", message: read.failure.message }];
 
     return failed;
   }
 
   const receipts = read.success;
-  const problems: Problem[] = (yield* storedSeedProblems(dir, receipts)).map(line => ({ level: "warning", message: line }));
+  const problems: Array<Problem> = (yield* storedSeedProblems(dir, receipts)).map(line => ({ level: "warning", message: line }));
   const desired = yield* Effect.result(resolveSeeds(dir, declarations));
 
   if (Result.isFailure(desired)) {
-    const stopped: Problem[] = [...problems, { level: "failed", message: `office sync stops on the seed declarations: ${desired.failure.message}` }];
+    const stopped: Array<Problem> = [...problems, { level: "failed", message: `office sync stops on the seed declarations: ${desired.failure.message}` }];
 
     return stopped;
   }
@@ -436,12 +520,18 @@ export const seedProblems = Effect.fn("seeds.seedProblems")(function* (dir: stri
   for (const [file, receipt] of byPath(receipts)) {
     const { state } = yield* inspectSeed(dir, file, receipt, desired.success.get(file));
 
-    if (state === "dropped") problems.push({ level: "warning", message: `${file}: package ${receipt.package} no longer seeds it; office sync drops its receipt and leaves the file` });
+    if (state === "dropped") {
+      problems.push({ level: "warning", message: `${file}: package ${receipt.package} no longer seeds it; office sync drops its receipt and leaves the file` });
+    }
 
-    if (state === "pending") pending++;
+    if (state === "pending") {
+      pending++;
+    }
   }
 
-  if (pending > 0) problems.push({ level: "warning", message: `${pending} ${pending === 1 ? "seed" : "seeds"} pending; office seeds diff` });
+  if (pending > 0) {
+    problems.push({ level: "warning", message: `${pending} ${pending === 1 ? "seed" : "seeds"} pending; office seeds diff` });
+  }
 
   return problems;
 });

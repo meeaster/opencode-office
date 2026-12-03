@@ -24,9 +24,13 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 async function stage() {
   const folder = join(dir, ".office/tmp/stage");
 
-  for (const path of ["packages/notes", "installed-links/node_modules/@office", "withdrawals"]) mkdirSync(join(folder, path), { recursive: true });
+  for (const path of ["packages/notes", "installed-links/node_modules/@office", "withdrawals"]) {
+    mkdirSync(join(folder, path), { recursive: true });
+  }
 
-  for (const file of ["selection.json", "unavailable.json"]) writeFileSync(join(folder, file), "[]");
+  for (const file of ["selection.json", "unavailable.json"]) {
+    writeFileSync(join(folder, file), "[]");
+  }
   writeFileSync(join(folder, "packages/notes/edition"), "incoming");
 
   return { dir, folder, original, lock: await run(readLockText(dir)) };

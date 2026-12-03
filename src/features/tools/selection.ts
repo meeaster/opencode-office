@@ -24,15 +24,19 @@ import { join } from "node:path";
 import { Effect, FileSystem, Result } from "effect";
 
 import type { GatheredPackage } from "../../gather.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import type { ToolLock } from "../../lock-schema.ts";
 import { ageHours } from "./sfw.ts";
 import { editLock, lockFile, lockSections, readLockText } from "../../versions.ts";
 import { machineFile } from "../mise-integration/delivery.ts";
 import { compareToolVersions } from "./versions.ts";
-import { type Admission, admitTools, type Consumer, consumersOf, consumersThat, type Demand } from "./admission.ts";
-import { officeRegistry, type RegistryRead } from "./registry.ts";
-import { type Isolation, Mise, miseWarnings, type PlannedTool, type Program } from "./mise/mise.ts";
+import { admitTools, consumersOf, consumersThat } from "./admission.ts";
+import type { Admission, Consumer, Demand } from "./admission.ts";
+import { officeRegistry } from "./registry.ts";
+import type { RegistryRead } from "./registry.ts";
+import { Mise, miseWarnings } from "./mise/mise.ts";
+import type { Isolation, PlannedTool, Program } from "./mise/mise.ts";
 
 /**
  * What selecting needs: the mise command (the office's Socket Firewall, then the operation's one
@@ -40,10 +44,10 @@ import { type Isolation, Mise, miseWarnings, type PlannedTool, type Program } fr
  * isolated run of mise needs, such as node and pnpm for npm tools, as the host's own toolchain
  * resolves them (src/features/tools/host.ts).
  */
-export type SelectionInputs = { mise: Program; registry?: RegistryRead; runtimes?: readonly string[] };
+export type SelectionInputs = { mise: Program; registry?: RegistryRead; runtimes?: ReadonlyArray<string> };
 
 /** What a step on the shared tools said, one line each, and what failed, each without its FAILED; with a failure, nothing changed. */
-export type ToolOutcome = { lines: string[]; failures: string[] };
+export type ToolOutcome = { lines: Array<string>; failures: Array<string> };
 
 /** A selection's outcome; with a failure, office.lock is left as it was. */
 export type Selection = ToolOutcome;
@@ -51,7 +55,7 @@ export type Selection = ToolOutcome;
 export type ToolSelection = Selection & { edit?: (previous: ToolLock) => ToolLock };
 
 /** The lines of `outcome` as office prints them: what it said, then each failure after FAILED. */
-export function outcomeLines({ lines, failures }: ToolOutcome): string[] {
+export function outcomeLines({ lines, failures }: ToolOutcome): Array<string> {
   return [...lines, ...failures.map(failure => `FAILED ${failure}`)];
 }
 
@@ -62,7 +66,7 @@ type Planned = { demand: Demand; age: string };
 const prerelease = /^v?\d+(?:\.\d+)*-/;
 
 /** The consumers' strictest effective age: a package's own age in office.yaml replaces the office's for that package only. */
-export function effectiveAge(blanket: string, consumers: readonly Consumer[], overrides: ReadonlyMap<string, string>): string {
+export function effectiveAge(blanket: string, consumers: ReadonlyArray<Consumer>, overrides: ReadonlyMap<string, string>): string {
   const ages = consumers.map(consumer => overrides.get(consumer.package) ?? blanket);
 
   return ages.reduce((strictest, age) => (ageHours(age) > ageHours(strictest) ? age : strictest));
@@ -75,22 +79,26 @@ export function packageAges(office: Pick<Office, "packages">): Map<string, strin
 
 /** Whether office.lock's `locked` version no longer serves `demand`: missing, below its floor, or not the owner's `held` version. */
 function unmetBy(locked: string | undefined, demand: Demand, held: string | undefined): boolean {
-  if (locked === undefined) return true;
+  if (locked === undefined) {
+    return true;
+  }
 
   return held === undefined ? (compareToolVersions(locked, demand.floor) ?? -1) < 0 : held !== locked;
 }
 
 /** The mise-managed demands whose release in `locked` (if any) no longer serves them. */
-function unmetDemands(admission: Admission, locked: ToolLock): Demand[] {
+function unmetDemands(admission: Admission, locked: ToolLock): Array<Demand> {
   return admission.managed.filter(demand => unmetBy(locked.get(demand.name)?.version, demand, admission.holds.get(demand.name)?.version));
 }
 
 /** The mise-managed tools whose release office.lock records (if any) no longer serves them, each with that release; empty while admission finds a problem. */
-export const unmetTools = Effect.fn("selection.unmetTools")(function* (office: Office, packages: readonly GatheredPackage[], registry: RegistryRead = officeRegistry(office)) {
+export const unmetTools = Effect.fn("selection.unmetTools")(function* (office: Office, packages: ReadonlyArray<GatheredPackage>, registry: RegistryRead = officeRegistry(office)) {
   const admission = yield* admitTools(office, packages, registry);
   const read = lockSections(yield* readLockText(office.dir)).tools;
 
-  if (admission.problems.length || !read.ok) return [];
+  if (admission.problems.length || !read.ok) {
+    return [];
+  }
 
   return unmetDemands(admission, read.value).map((demand): { name: string; recorded?: string } => {
     const recorded = read.value.get(demand.name)?.version;
@@ -107,17 +115,19 @@ function stopped(failure: string) {
 }
 
 /** How a selection runs mise: the command, and the lines mise's warnings go to. */
-type MiseRuns = { mise: Program; lines: string[] };
+type MiseRuns = { mise: Program; lines: Array<string> };
 
 /** Each held tool's version, once mise lists it among the tool's releases at no age limit, as exact requests aren't age-filtered. */
-const heldReleases = Effect.fnUntraced(function* (demands: readonly Demand[], holds: Admission["holds"], { mise, lines }: MiseRuns, isolation: Isolation) {
+const heldReleases = Effect.fnUntraced(function* (demands: ReadonlyArray<Demand>, holds: Admission["holds"], { mise, lines }: MiseRuns, isolation: Isolation) {
   const service = yield* Mise;
   const selected = new Map<string, string>();
 
   for (const demand of demands) {
     const hold = holds.get(demand.name);
 
-    if (hold === undefined) continue;
+    if (hold === undefined) {
+      continue;
+    }
     const listed = yield* service.listsRelease(mise, isolation, demand.name, hold.version).pipe(Effect.result);
 
     if (Result.isFailure(listed)) {
@@ -128,7 +138,9 @@ const heldReleases = Effect.fnUntraced(function* (demands: readonly Demand[], ho
 
     lines.push(...listed.success.warnings);
 
-    if (!listed.success.listed) return stopped(`${machineFile} holds tool ${hold.key} at ${hold.version}, which isn't one of the releases mise lists for ${demand.name}; ${consumersThat(demand, "requires", "require")} it: pin one exact release there, or remove the entry`);
+    if (!listed.success.listed) {
+      return stopped(`${machineFile} holds tool ${hold.key} at ${hold.version}, which isn't one of the releases mise lists for ${demand.name}; ${consumersThat(demand, "requires", "require")} it: pin one exact release there, or remove the entry`);
+    }
     selected.set(demand.name, hold.version);
   }
 
@@ -136,10 +148,12 @@ const heldReleases = Effect.fnUntraced(function* (demands: readonly Demand[], ho
 });
 
 /** Each planned tool's release from one `mise upgrade --bump --dry-run` of the planning mise.toml, each at or above its floor; a tool's own age only where it differs from the blanket one. */
-const plannedReleases = Effect.fnUntraced(function* (planned: readonly Planned[], blanket: string, { mise, lines }: MiseRuns, isolation: Isolation) {
+const plannedReleases = Effect.fnUntraced(function* (planned: ReadonlyArray<Planned>, blanket: string, { mise, lines }: MiseRuns, isolation: Isolation) {
   const selected = new Map<string, string>();
 
-  if (planned.length === 0) return { ok: true, value: selected } satisfies Step<Map<string, string>>;
+  if (planned.length === 0) {
+    return { ok: true, value: selected } satisfies Step<Map<string, string>>;
+  }
   const tools = planned.map(({ demand, age }): PlannedTool => ({
     name: demand.name,
     // A package that needs a prerelease, such as tsrs's 7.1.0-beta.tsrsN, lets mise select one.
@@ -163,11 +177,15 @@ const plannedReleases = Effect.fnUntraced(function* (planned: readonly Planned[]
     // mise prints a tool of its core backend by its short name: core:bun as bun.
     const version = installs.get(demand.name) ?? (demand.name.startsWith("core:") ? installs.get(demand.name.slice("core:".length)) : undefined);
 
-    if (version === undefined) return stopped(`mise selected no release of tool ${demand.name}, which ${consumersThat(demand, "requires", "require")}`);
+    if (version === undefined) {
+      return stopped(`mise selected no release of tool ${demand.name}, which ${consumersThat(demand, "requires", "require")}`);
+    }
 
     const order = compareToolVersions(version, demand.floor);
 
-    if (order === undefined || order < 0) return stopped(`mise selected tool ${demand.name} ${version}, ${order === undefined ? "which office can't order against" : "below"} the ${demand.floor} ${consumersThat(demand, "needs", "need")}`);
+    if (order === undefined || order < 0) {
+      return stopped(`mise selected tool ${demand.name} ${version}, ${order === undefined ? "which office can't order against" : "below"} the ${demand.floor} ${consumersThat(demand, "needs", "need")}`);
+    }
     selected.set(demand.name, version);
   }
 
@@ -184,22 +202,28 @@ type Chosen = { demand: Demand; version: string };
  * them (none, one below a raised minimum, or not the owner's hold), asks mise nothing when there
  * are none, and leaves every other entry as it is.
  */
-export const planTools = Effect.fn("selection.planTools")(function* (office: Office, packages: readonly GatheredPackage[], { mise, registry = officeRegistry(office), runtimes = [], unmet = false }: SelectionInputs & { unmet?: boolean }) {
-  const lines: string[] = [];
+export const planTools = Effect.fn("selection.planTools")(function* (office: Office, packages: ReadonlyArray<GatheredPackage>, { mise, registry = officeRegistry(office), runtimes = [], unmet = false }: SelectionInputs & { unmet?: boolean }) {
+  const lines: Array<string> = [];
   const failed = (line: string): ToolSelection => ({ lines, failures: [`${line}; ${lockFile} is left as it was`] });
   const admission = yield* admitTools(office, packages, registry);
 
-  if (admission.problems.length) return { lines: [], failures: [...admission.problems.map(problem => problem.message), `the packages' tools don't pass admission; ${lockFile} is left as it was`] } satisfies ToolSelection;
+  if (admission.problems.length) {
+    return { lines: [], failures: [...admission.problems.map(problem => problem.message), `the packages' tools don't pass admission; ${lockFile} is left as it was`] } satisfies ToolSelection;
+  }
 
   const read = lockSections(yield* readLockText(office.dir)).tools;
 
-  if (!read.ok) return failed(read.error.message);
+  if (!read.ok) {
+    return failed(read.error.message);
+  }
   const demands = (unmet ? unmetDemands(admission, read.value) : admission.managed).toSorted((a, b) => a.name.localeCompare(b.name));
 
-  if (demands.length === 0 && unmet) return { lines, failures: [] } satisfies ToolSelection;
+  if (demands.length === 0 && unmet) {
+    return { lines, failures: [] } satisfies ToolSelection;
+  }
   const blanket = office.tools.minimumReleaseAge;
   const overrides = packageAges(office);
-  const planned: Planned[] = demands.flatMap(demand => admission.holds.has(demand.name) ? [] : [{ demand, age: effectiveAge(blanket, demand.consumers, overrides) }]);
+  const planned: Array<Planned> = demands.flatMap(demand => admission.holds.has(demand.name) ? [] : [{ demand, age: effectiveAge(blanket, demand.consumers, overrides) }]);
   const runs: MiseRuns = { mise, lines };
   const fs = yield* FileSystem.FileSystem;
 
@@ -212,10 +236,14 @@ export const planTools = Effect.fn("selection.planTools")(function* (office: Off
     yield* fs.makeDirectory(releases);
     const held = yield* heldReleases(demands, admission.holds, runs, { root, dir: releases, trusted: plan, runtimes });
 
-    if (!held.ok) return failed(held.failure);
+    if (!held.ok) {
+      return failed(held.failure);
+    }
     const batch = yield* plannedReleases(planned, blanket, runs, { root, dir: plan, trusted: plan, runtimes });
 
-    if (!batch.ok) return failed(batch.failure);
+    if (!batch.ok) {
+      return failed(batch.failure);
+    }
 
     const chosen = demands.map((demand): Chosen => {
       const version = held.value.get(demand.name) ?? batch.value.get(demand.name) ?? demand.floor;
@@ -236,14 +264,20 @@ export const planTools = Effect.fn("selection.planTools")(function* (office: Off
           continue;
         }
 
-        if (hold !== undefined) lines.push(`${machineFile} holds tool ${hold.key} at ${hold.version}`);
+        if (hold !== undefined) {
+          lines.push(`${machineFile} holds tool ${hold.key} at ${hold.version}`);
+        }
 
-        if (before?.version !== version) lines.push(`${lockFile}: selected tool ${demand.name} ${version}${before === undefined ? "" : ` (was ${before.version})`} for ${consumersOf(demand)}`);
+        if (before?.version !== version) {
+          lines.push(`${lockFile}: selected tool ${demand.name} ${version}${before === undefined ? "" : ` (was ${before.version})`} for ${consumersOf(demand)}`);
+        }
         tools.set(demand.name, { version });
       }
 
       for (const backend of previous.keys()) {
-        if (!unmet && !tools.has(backend)) lines.push(`${lockFile}: removed tool ${backend}, which no package requires here any more`);
+        if (!unmet && !tools.has(backend)) {
+          lines.push(`${lockFile}: removed tool ${backend}, which no package requires here any more`);
+        }
       }
 
       return tools;
@@ -254,10 +288,12 @@ export const planTools = Effect.fn("selection.planTools")(function* (office: Off
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Plans the tools' releases (`planTools`) and records them in office.lock in one edit. */
-export const selectTools = Effect.fn("selection.selectTools")(function* (office: Office, packages: readonly GatheredPackage[], inputs: SelectionInputs & { unmet?: boolean }) {
+export const selectTools = Effect.fn("selection.selectTools")(function* (office: Office, packages: ReadonlyArray<GatheredPackage>, inputs: SelectionInputs & { unmet?: boolean }) {
   const { lines, failures, edit } = yield* planTools(office, packages, inputs);
 
-  if (edit) yield* editLock(office.dir, sections => { sections.tools = edit(sections.tools); });
+  if (edit) {
+    yield* editLock(office.dir, sections => { sections.tools = edit(sections.tools); });
+  }
 
   return { lines, failures } satisfies Selection;
 });

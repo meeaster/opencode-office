@@ -9,11 +9,13 @@ import type { ResolvedPackage } from "../sources/selection.ts";
  * staged copy records. A package that failed keeps its previous entry with its previous copy;
  * deselected packages drop out.
  */
-export const candidatePackageLock = Effect.fn("publication.candidatePackageLock")(function* (selected: ResolvedPackage[], staged: string, rejected: string[], previous: PackageLock) {
+export const candidatePackageLock = Effect.fn("publication.candidatePackageLock")(function* (selected: Array<ResolvedPackage>, staged: string, rejected: Array<string>, previous: PackageLock) {
   const lock: PackageLock = new Map();
 
   for (const { entry, kind } of selected) {
-    if (kind !== "remote" || !entry.source) continue;
+    if (kind !== "remote" || !entry.source) {
+      continue;
+    }
     const record = rejected.includes(entry.name) ? undefined : yield* readRecord(join(staged, entry.name));
     const { repo, path, ref } = entry.source;
 
@@ -25,7 +27,9 @@ export const candidatePackageLock = Effect.fn("publication.candidatePackageLock"
 
     const kept = previous.get(entry.name);
 
-    if (kept) lock.set(entry.name, kept);
+    if (kept) {
+      lock.set(entry.name, kept);
+    }
   }
 
   return lock;

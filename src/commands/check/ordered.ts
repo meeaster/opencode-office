@@ -7,13 +7,15 @@ export type Emit = (output: Effect.Effect<void>) => Effect.Effect<void>;
 function lane<E>() {
   return Effect.gen(function* () {
     const lock = yield* Semaphore.make(1);
-    const state = yield* Ref.make<{ open: boolean; held: readonly Effect.Effect<void>[] }>({ open: false, held: [] });
+    const state = yield* Ref.make<{ open: boolean; held: ReadonlyArray<Effect.Effect<void>> }>({ open: false, held: [] });
     const done = yield* Deferred.make<void, E>();
 
     const emit: Emit = output => lock.withPermit(Effect.flatMap(Ref.get(state), ({ open }) => open ? output : Ref.update(state, ({ held }) => ({ open, held: [...held, output] }))));
 
     const open = lock.withPermit(Effect.gen(function* () {
-      for (const output of (yield* Ref.get(state)).held) yield* output;
+      for (const output of (yield* Ref.get(state)).held) {
+        yield* output;
+      }
 
       yield* Ref.set(state, { open: true, held: [] });
     }));
@@ -28,7 +30,7 @@ function lane<E>() {
  * every step before it is done. A step that fails fails the run after its output and that of the
  * steps before it; the later steps are interrupted and their output dropped.
  */
-export function inOrder<E, R>(steps: readonly ((emit: Emit) => Effect.Effect<void, E, R>)[], concurrency: number): Effect.Effect<void, E, R> {
+export function inOrder<E, R>(steps: ReadonlyArray<(emit: Emit) => Effect.Effect<void, E, R>>, concurrency: number): Effect.Effect<void, E, R> {
   return Effect.scoped(Effect.gen(function* () {
     const lanes = yield* Effect.forEach(steps, step => Effect.map(lane<E>(), output => ({ ...output, step })));
 

@@ -14,9 +14,11 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Deferred, Effect, Option, Redacted, Ref, Result, Schema, Semaphore, Stream } from "effect";
-import { type Mcp, Plugin, Skill } from "@opencode/plugin/effect";
+import { Plugin, Skill } from "@opencode/plugin/effect";
+import type { Mcp } from "@opencode/plugin/effect";
 import { officeRootOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/sdk/applied-settings";
-import { readSecret, type SecretState, watchSecret } from "@office/secrets/applied";
+import { readSecret, watchSecret } from "@office/secrets/applied";
+import type { SecretState } from "@office/secrets/applied";
 
 class DesignFileError extends Schema.TaggedError<DesignFileError>()("DesignFileError", {
   path: Schema.String,
@@ -45,7 +47,9 @@ const errorMessage = (error: unknown) => error instanceof Error ? error.message 
  * http://localhost:<port>.
  */
 function browserAddress(settings: Settings): string {
-  if (settings.url !== "") return settings.url.replace(/\/+$/, "");
+  if (settings.url !== "") {
+    return settings.url.replace(/\/+$/, "");
+  }
 
   return settings.executor_app && settings.oauth ? `http://doop.localhost:${settings.port}` : `http://localhost:${settings.port}`;
 }
@@ -67,10 +71,16 @@ const noConnection =
   "This office connects no sessions to it: there is no `doop` MCP server and no `doop` Executor app, so this session has no Doop tools. The user designs in the browser. To give sessions the tools, the office turns on `opencode_mcp` (the `doop` MCP server, with an agent key) or `executor_app` (the `doop` Executor app, with the executor package) in the design package's settings in office.yaml, and runs office sync.";
 
 /** How this office's sessions reach Doop, and the skill's sections for routes that are off, which it leaves out. */
-function route(settings: Settings): { connection: string; omit: readonly string[] } {
-  if (direct(settings) && settings.executor_app) return { connection: bothConnection, omit: [] };
-  if (direct(settings)) return { connection: keyConnection, omit: ["Through Executor"] };
-  if (settings.executor_app) return { connection: executorConnection, omit: ["With the agent key"] };
+function route(settings: Settings): { connection: string; omit: ReadonlyArray<string> } {
+  if (direct(settings) && settings.executor_app) {
+    return { connection: bothConnection, omit: [] };
+  }
+  if (direct(settings)) {
+    return { connection: keyConnection, omit: ["Through Executor"] };
+  }
+  if (settings.executor_app) {
+    return { connection: executorConnection, omit: ["With the agent key"] };
+  }
 
   return { connection: noConnection, omit: ["Using it", "With the agent key", "Through Executor"] };
 }
@@ -80,9 +90,13 @@ const missingKey =
 
 /** What the skill says of the agent key while the server has none to connect with. */
 function keyNote(key: SecretState): string {
-  if (key.state === "missing") return ` ${missingKey}`;
+  if (key.state === "missing") {
+    return ` ${missingKey}`;
+  }
 
-  if (key.state === "locked") return ` The office keeps the agent key, but it can't be decrypted here (${key.reason}), so there is no \`doop\` MCP server. Don't ask for the key: the user gives this machine an age identity the office's encrypted secrets are encrypted to (see "Portable secrets" in the office README), and the tools arrive once it decrypts.`;
+  if (key.state === "locked") {
+    return ` The office keeps the agent key, but it can't be decrypted here (${key.reason}), so there is no \`doop\` MCP server. Don't ask for the key: the user gives this machine an age identity the office's encrypted secrets are encrypted to (see "Portable secrets" in the office README), and the tools arrive once it decrypts.`;
+  }
 
   return "";
 }
@@ -93,7 +107,7 @@ function connection(settings: Settings, key: SecretState): string {
 }
 
 /** `body` without its `## ` sections titled in `omit`. */
-function withoutSections(body: string, omit: readonly string[]): string {
+function withoutSections(body: string, omit: ReadonlyArray<string>): string {
   return body.split(/(?=^## )/m).filter(part => !omit.some(title => part.startsWith(`## ${title}\n`) || part.startsWith(`## ${title}\r\n`))).join("");
 }
 
@@ -102,7 +116,9 @@ const readSkill = Effect.fn("design.readSkill")(function* (path: string, setting
   const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new DesignFileError({ path, message: errorMessage(error) }) });
   const header = frontMatter.exec(text);
 
-  if (header === null) return yield* new DesignFileError({ path, message: `${path} has no front matter` });
+  if (header === null) {
+    return yield* new DesignFileError({ path, message: `${path} has no front matter` });
+  }
   const meta = yield* Effect.try({ try: () => Bun.YAML.parse(header[1]), catch: error => new DesignFileError({ path, message: `${path}: ${errorMessage(error)}` }) }).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Header)),
     Effect.mapError(() => new DesignFileError({ path, message: `${path} has no description` })),
@@ -119,7 +135,9 @@ const readSkill = Effect.fn("design.readSkill")(function* (path: string, setting
 
 /** The doop server with the office's agent key, or none: with `opencode_mcp` off, or without a key to connect with. */
 function server(settings: Settings, key: SecretState): Option.Option<Mcp.ServerConfig> {
-  if (!direct(settings) || key.state !== "ready") return Option.none();
+  if (!direct(settings) || key.state !== "ready") {
+    return Option.none();
+  }
 
   return Option.some({ type: "remote", url: `${serverAddress(settings)}/mcp`, oauth: false, headers: { Authorization: `Bearer ${Redacted.value(key.value).trim()}` } });
 }
@@ -149,9 +167,13 @@ export default Plugin.define({
       const next: SecretState = Option.isSome(current) && direct(current.value) ? yield* readSecret(office, agentKey) : { state: "missing" };
       const previous = yield* Ref.getAndSet(key, next);
 
-      if (next.state === "locked" && (previous.state !== "locked" || previous.reason !== next.reason)) yield* Effect.logError(`design plugin: the Doop agent key can't be read: ${next.reason}`);
+      if (next.state === "locked" && (previous.state !== "locked" || previous.reason !== next.reason)) {
+        yield* Effect.logError(`design plugin: the Doop agent key can't be read: ${next.reason}`);
+      }
 
-      if (next.state !== previous.state || next.state === "ready") yield* reload;
+      if (next.state !== previous.state || next.state === "ready") {
+        yield* reload;
+      }
     }));
 
     // Only a change to this package's settings reloads, not another package's.
@@ -191,7 +213,9 @@ export default Plugin.define({
           Effect.andThen(Ref.get(lastSkill)),
         )));
 
-      if (Option.isSome(skill)) editor.add(skill.value);
+      if (Option.isSome(skill)) {
+        editor.add(skill.value);
+      }
     });
 
     // Served from what the last read decrypted. Without a key there is nothing to connect with yet;
@@ -199,7 +223,9 @@ export default Plugin.define({
     yield* ctx.mcp.transform(editor => {
       const doop = run(Effect.map(Effect.all([Ref.get(settings), Ref.get(key)]), ([current, agent]) => Option.flatMap(current, value => server(value, agent))));
 
-      if (Option.isSome(doop)) editor.set("doop", doop.value);
+      if (Option.isSome(doop)) {
+        editor.set("doop", doop.value);
+      }
     });
 
     yield* Deferred.succeed(registered, undefined);

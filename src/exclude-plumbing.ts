@@ -5,8 +5,10 @@ import { git, runGit } from "./git.ts";
 import { officeFailure } from "./features/opencode/files.ts";
 import { officeEntries } from "./features/opencode/ownership.ts";
 import { atomicWrite } from "./lib/atomic-write.ts";
-import { type Office, OfficeError } from "./office.ts";
-import { changeText, failure, isFailure, type Change } from "./lib/change.ts";
+import { OfficeError } from "./office.ts";
+import type { Office } from "./office.ts";
+import { changeText, failure, isFailure } from "./lib/change.ts";
+import type { Change } from "./lib/change.ts";
 import { appliedSettingsPath } from "../sdk/applied-settings.ts";
 
 // A package's code gives the path: its type is checked here, not trusted.
@@ -21,7 +23,9 @@ const isExcludable = Schema.is(Schema.String.check(Schema.makeFilter(path => {
  * office, outside `.office/` (excluded whole already) and on one line.
  */
 export function excludedPath(path: string): Result.Result<string, OfficeError> {
-  if (!isExcludable(path)) return Result.fail(new OfficeError({ message: `can't exclude ${JSON.stringify(path)}: it must be a normalized path inside the office and outside .office/` }));
+  if (!isExcludable(path)) {
+    return Result.fail(new OfficeError({ message: `can't exclude ${JSON.stringify(path)}: it must be a normalized path inside the office and outside .office/` }));
+  }
 
   return Result.succeed(path);
 }
@@ -60,7 +64,7 @@ const unlocated = "could not locate the office repository's info/exclude; Office
  * writing at once each keep every owner line they read, and the last rename wins; only an owner
  * edit made within that moment, between a sync's read and its rename, can be overwritten.
  */
-export const excludePlumbing = Effect.fn("excludePlumbing")(function* (office: Office, committed: readonly string[], excluded: readonly string[] = []) {
+export const excludePlumbing = Effect.fn("excludePlumbing")(function* (office: Office, committed: ReadonlyArray<string>, excluded: ReadonlyArray<string> = []) {
   const paths = [...new Set([...yield* officeEntries(office), ...excluded])].sort();
   const wanted = ["/.office/*", runtimeLine, ...[...committed].sort().map(folder => `!/${folder}`), `/${dirname(editorLinks)}/`, ...paths.map(literal)];
 
@@ -69,7 +73,7 @@ export const excludePlumbing = Effect.fn("excludePlumbing")(function* (office: O
 
 /** An office-relative path as an exclude line naming that one path: leading slash, pattern characters escaped. */
 function literal(path: string) {
-  return `/${path.replaceAll(/[\\*?[]/g, "\\$&").replace(/ $/, "\\ ")}`;
+  return `/${path.replaceAll(/[\\*?[]/g, String.raw`\$&`).replace(/ $/, String.raw`\ `)}`;
 }
 
 /**
@@ -82,7 +86,9 @@ export const excludeAppliedSettings = Effect.fn("excludeAppliedSettings")(functi
   // Unlike the whole block's, an unlocated exclude file fails here: the caller must not publish.
   const changes = (yield* editExcludeBlock(office, block => (block.includes(runtimeLine) ? [...block] : [...block, runtimeLine]))).map(change => (change === unlocated ? failure(`FAILED ${unlocated}`) : change));
 
-  if (changes.some(isFailure)) return changes;
+  if (changes.some(isFailure)) {
+    return changes;
+  }
   const problem = yield* committable(office, appliedSettingsPath);
 
   return problem === undefined ? changes : [...changes, failure(`FAILED ${problem}`)];
@@ -97,7 +103,7 @@ export const excludeAppliedSettings = Effect.fn("excludeAppliedSettings")(functi
  */
 const committable = Effect.fnUntraced(function* (office: Office, path: string) {
   // A git that doesn't start has no status, and the reason in place of its standard error.
-  const ask = (...args: string[]) => runGit(args, office.dir).pipe(Effect.catch(error => Effect.succeed({ status: -1, stdout: "", stderr: error.message })));
+  const ask = (...args: Array<string>) => runGit(args, office.dir).pipe(Effect.catch(error => Effect.succeed({ status: -1, stdout: "", stderr: error.message })));
   const unasked = (result: { stderr: string }) => `couldn't ask Git whether it ignores ${path}: ${result.stderr.trim()}`;
 
   if (!(yield* exists(join(office.dir, ".git")))) {
@@ -112,21 +118,31 @@ const committable = Effect.fnUntraced(function* (office: Office, path: string) {
 
   const tracked = yield* ask("--literal-pathspecs", "ls-files", "-z", "--cached", "--", path.replace(/\/$/, ""));
 
-  if (tracked.status !== 0) return unasked(tracked);
+  if (tracked.status !== 0) {
+    return unasked(tracked);
+  }
 
-  if (tracked.stdout !== "") return `${path} is tracked in Git's index, so its changes would be committed; take it out of the index (git rm --cached ${path}) and sync again`;
+  if (tracked.stdout !== "") {
+    return `${path} is tracked in Git's index, so its changes would be committed; take it out of the index (git rm --cached ${path}) and sync again`;
+  }
   const ignored = yield* ask("check-ignore", "-q", "--", path);
 
-  if (ignored.status === 0) return undefined;
+  if (ignored.status === 0) {
+    return undefined;
+  }
 
-  if (ignored.status !== 1) return unasked(ignored);
+  if (ignored.status !== 1) {
+    return unasked(ignored);
+  }
 
   // Verbose also names a negating rule and exits 0 for it, so it only explains. The rule that
   // re-includes the file can be one on a folder above it, which Git names only for that folder.
   for (let parent = path; parent !== "."; parent = dirname(parent)) {
     const [rule = ""] = (yield* ask("check-ignore", "-v", "-n", "--", parent)).stdout.split("\t");
 
-    if (rule !== "" && rule !== "::") return `Git doesn't ignore ${path}: ${rule} re-includes ${parent}, so it would be committed; make Git ignore it and sync again`;
+    if (rule !== "" && rule !== "::") {
+      return `Git doesn't ignore ${path}: ${rule} re-includes ${parent}, so it would be committed; make Git ignore it and sync again`;
+    }
   }
 
   return `Git doesn't ignore ${path}, so it would be committed; make Git ignore it and sync again`;
@@ -143,9 +159,13 @@ export const gitMarkerAbove = Effect.fn("gitMarkerAbove")(function* (dir: string
   while (true) {
     const marker = yield* fs.stat(join(at, ".git")).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
 
-    if (marker?.type === "Directory" || marker?.type === "File") return join(at, ".git");
+    if (marker?.type === "Directory" || marker?.type === "File") {
+      return join(at, ".git");
+    }
 
-    if (dirname(at) === at) return undefined;
+    if (dirname(at) === at) {
+      return undefined;
+    }
     at = dirname(at);
   }
 }, officeFailure);
@@ -156,22 +176,26 @@ export const gitMarkerAbove = Effect.fn("gitMarkerAbove")(function* (dir: string
  * package that placed or gave up paths outside a whole sync, which rewrites the block from every
  * package's paths: its command, or its sync that is about to stop the rest.
  */
-export const updateExcluded = Effect.fn("updateExcluded")(function* (office: Office, change: { add?: readonly string[]; remove?: readonly string[] }) {
+export const updateExcluded = Effect.fn("updateExcluded")(function* (office: Office, change: { add?: ReadonlyArray<string>; remove?: ReadonlyArray<string> }) {
   const changes = yield* exclusionChanges(office, change);
   const failed = changes.flatMap(each => (isFailure(each) ? [each.failure.replace(/^FAILED /, "")] : each === unlocated ? [unlocated] : []));
 
-  if (failed.length) return yield* new OfficeError({ message: failed.join("; ") });
+  if (failed.length) {
+    return yield* new OfficeError({ message: failed.join("; ") });
+  }
 
   for (const path of change.add ?? []) {
     const problem = yield* committable(office, path);
 
-    if (problem !== undefined) return yield* new OfficeError({ message: problem });
+    if (problem !== undefined) {
+      return yield* new OfficeError({ message: problem });
+    }
   }
 
   return changes.map(changeText);
 }, officeFailure);
 
-const exclusionChanges = Effect.fnUntraced(function* (office: Office, { add = [], remove = [] }: { add?: readonly string[]; remove?: readonly string[] }) {
+const exclusionChanges = Effect.fnUntraced(function* (office: Office, { add = [], remove = [] }: { add?: ReadonlyArray<string>; remove?: ReadonlyArray<string> }) {
   const exact = (path: string) => Effect.fromResult(excludedPath(path.replace(/\/$/, ""))).pipe(Effect.map(literal));
   const adding = yield* Effect.forEach(add, exact);
   const removing = new Set(yield* Effect.forEach(remove, exact));
@@ -187,18 +211,24 @@ const exclusionChanges = Effect.fnUntraced(function* (office: Office, { add = []
  * Replaces the lines of Office's block in info/exclude with what `next` makes of them (none when
  * there is no block yet), and returns one line per exclusion added or removed.
  */
-const editExcludeBlock = Effect.fnUntraced(function* (office: Office, next: (block: readonly string[]) => string[]) {
+const editExcludeBlock = Effect.fnUntraced(function* (office: Office, next: (block: ReadonlyArray<string>) => Array<string>) {
   const fs = yield* FileSystem.FileSystem;
 
-  if (!(yield* exists(join(office.dir, ".git")))) return [];
+  if (!(yield* exists(join(office.dir, ".git")))) {
+    return [];
+  }
 
   // In a worktree office .git is a file; Git names the exclude file the worktrees share.
   const located = yield* git(["rev-parse", "--git-path", "info/exclude"], office.dir).pipe(Effect.option);
 
-  if (Option.isNone(located)) return [unlocated];
+  if (Option.isNone(located)) {
+    return [unlocated];
+  }
   let exclude = resolve(office.dir, located.value);
 
-  if (yield* exists(exclude)) exclude = yield* fs.realPath(exclude);
+  if (yield* exists(exclude)) {
+    exclude = yield* fs.realPath(exclude);
+  }
   const text = (yield* exists(exclude)) ? utf8.decode(yield* fs.readFile(exclude)) : "";
   const raw = text === "" ? [] : text.replace(/\n$/, "").split("\n");
   const lines = raw.map((line) => line.replace(/\r$/, ""));
@@ -216,13 +246,17 @@ const editExcludeBlock = Effect.fnUntraced(function* (office: Office, next: (blo
   const block = lines.slice(start + 1, end);
   const wanted = next(block);
 
-  if (starts.length === 0 && wanted.length === 0) return [];
+  if (starts.length === 0 && wanted.length === 0) {
+    return [];
+  }
   const [before, after] = [raw.slice(0, start), raw.slice(end + 1)];
   // Office's lines take the file's line ending: CRLF when all of its lines have one.
   const cr = text.includes("\r\n") && !/(^|[^\r])\n/.test(text) ? "\r" : "";
   const updated = `${[...before, ...[excludeStart, ...wanted, excludeEnd].map((line) => line + cr), ...after].join("\n")}\n`;
 
-  if (updated === text) return [];
+  if (updated === text) {
+    return [];
+  }
 
   yield* atomicWrite(exclude, updated, 0o644);
 

@@ -10,7 +10,8 @@ import { basename, dirname, join, relative } from "node:path";
 
 import { installPanel, locate } from "../features/opencode/desktop.ts";
 import { resolvePackages } from "../loader/sources/selection.ts";
-import { loadOffice, type Office, OfficeError } from "../office.ts";
+import { loadOffice, OfficeError } from "../office.ts";
+import type { Office } from "../office.ts";
 import { validateAssets } from "../features/opencode/assets.ts";
 import { declarationBinding } from "../features/opencode/delivery.ts";
 import { readDeclarations } from "../features/opencode/declarations.ts";
@@ -19,14 +20,22 @@ import { readDeclarations } from "../features/opencode/declarations.ts";
 const panelSource = Effect.fnUntraced(function* (office: Office, name: string) {
   const resolved = (yield* resolvePackages(office, name)).packages[0];
 
-  if (resolved === undefined) return yield* new OfficeError({ message: `office.yaml lists no package ${name}` });
+  if (resolved === undefined) {
+    return yield* new OfficeError({ message: `office.yaml lists no package ${name}` });
+  }
 
-  if (resolved.kind !== "local") return yield* new OfficeError({ message: `${name} is a ${resolved.kind} package; office gui dev works on the office's own packages, in packages/<name>/` });
+  if (resolved.kind !== "local") {
+    return yield* new OfficeError({ message: `${name} is a ${resolved.kind} package; office gui dev works on the office's own packages, in packages/<name>/` });
+  }
   const declared = (yield* readDeclarations(office)).get(name);
 
-  if (declared?.state !== "declared" || !declared.paths.panel) return yield* new OfficeError({ message: `${name} has no desktop panel registered with opencode.panels.add at the last sync; register one and run office sync --packages` });
+  if (declared?.state !== "declared" || !declared.paths.panel) {
+    return yield* new OfficeError({ message: `${name} has no desktop panel registered with opencode.panels.add at the last sync; register one and run office sync --packages` });
+  }
 
-  if (declared.binding !== (yield* declarationBinding(resolved))) return yield* new OfficeError({ message: `${name}'s settings or source changed since the last sync; run office sync --packages` });
+  if (declared.binding !== (yield* declarationBinding(resolved))) {
+    return yield* new OfficeError({ message: `${name}'s settings or source changed since the last sync; run office sync --packages` });
+  }
 
   return { dir: resolved.dir, file: declared.paths.panel };
 });
@@ -50,12 +59,18 @@ const watchedFolder = Effect.fnUntraced(function* (dir: string, file: string) {
   const folder = dirname(join(dir, file));
   let existing = folder;
 
-  while (!(yield* present(existing))) existing = dirname(existing);
+  while (!(yield* present(existing))) {
+    existing = dirname(existing);
+  }
 
-  if (!(yield* direct(dir, existing))) return yield* new OfficeError({ message: `${relative(dir, folder) || "."}: the panel's folder leads outside the package through a link; build it inside the package` });
+  if (!(yield* direct(dir, existing))) {
+    return yield* new OfficeError({ message: `${relative(dir, folder) || "."}: the panel's folder leads outside the package through a link; build it inside the package` });
+  }
   yield* fs.makeDirectory(folder, { recursive: true });
 
-  if (!(yield* direct(dir, folder))) return yield* new OfficeError({ message: `${relative(dir, folder)}: the panel's folder leads outside the package through a link; build it inside the package` });
+  if (!(yield* direct(dir, folder))) {
+    return yield* new OfficeError({ message: `${relative(dir, folder)}: the panel's folder leads outside the package through a link; build it inside the package` });
+  }
 
   return folder;
 });
@@ -84,7 +99,9 @@ export const guiDev = Effect.fn("gui.dev")(function* (office: Office, name: stri
 
   const where = yield* locate();
 
-  if (where.kind === "unreachable") return yield* new OfficeError({ message: `can't install panels: ${where.reason}` });
+  if (where.kind === "unreachable") {
+    return yield* new OfficeError({ message: `can't install panels: ${where.reason}` });
+  }
 
   const panel = { name, bundle };
   let installed: string | undefined;
@@ -94,20 +111,28 @@ export const guiDev = Effect.fn("gui.dev")(function* (office: Office, name: stri
   const install = Effect.gen(function* () {
     const current = yield* panelSource(yield* loadOffice(office.dir), name);
 
-    if (current.dir !== source.dir || current.file !== source.file) return yield* new OfficeError({ message: "panel registration changed; restart office gui dev for the new source" });
+    if (current.dir !== source.dir || current.file !== source.file) {
+      return yield* new OfficeError({ message: "panel registration changed; restart office gui dev for the new source" });
+    }
     yield* watchedFolder(source.dir, source.file);
 
-    if (!(yield* present(bundle))) return;
+    if (!(yield* present(bundle))) {
+      return;
+    }
     yield* validateAssets(office.dir, source.dir, { panel: source.file });
     const content = yield* fs.readFile(bundle);
     const hash = yield* Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, content)).pipe(Effect.provide(Digest.layerWebCrypto));
 
     // A build writes the file more than once; an empty or unchanged file isn't a new bundle.
-    if (content.length === 0 || hash === installed) return;
+    if (content.length === 0 || hash === installed) {
+      return;
+    }
 
     installed = hash;
 
-    for (const line of yield* installPanel(where.machine, office, panel)) yield* Console.log(`${new Date(yield* Clock.currentTimeMillis).toLocaleTimeString()} ${changeText(line)}`);
+    for (const line of yield* installPanel(where.machine, office, panel)) {
+      yield* Console.log(`${new Date(yield* Clock.currentTimeMillis).toLocaleTimeString()} ${changeText(line)}`);
+    }
   });
 
   // The build may replace the file rather than write it, so its folder is watched. Builds empty

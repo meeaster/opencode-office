@@ -157,7 +157,7 @@ test("a package command runs from the packages as they are now: edits, settings,
   const repo = join(root, "press-source");
   const saved = join(dir, ".office/data/references/resolved.json");
   // The handler prints the setting it is given: office.yaml's value in this run.
-  const route = (name: string, aliases: string[]) => `${JSON.stringify(name)}:{aliases:${JSON.stringify(aliases)}, summary:"Print edition", run:({settings}) => Effect.sync(() => print(settings.label))}`;
+  const route = (name: string, aliases: Array<string>) => `${JSON.stringify(name)}:{aliases:${JSON.stringify(aliases)}, summary:"Print edition", run:({settings}) => Effect.sync(() => print(settings.label))}`;
 
   const module = (commands: string, body = "") => definitionText(`{
     settings:Schema.Struct({label:Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("old"))),paper:Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)))}),

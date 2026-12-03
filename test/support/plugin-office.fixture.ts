@@ -77,6 +77,8 @@ export function replacePackage(office: string, name: string, change: (folder: st
 
 /** Waits until `expected` holds or two seconds pass, then long enough for a stray watcher event to arrive. */
 export async function settle(expected: () => boolean): Promise<void> {
-  for (let waited = 0; waited < 2000 && !expected(); waited += 20) await Bun.sleep(20);
+  for (let waited = 0; waited < 2000 && !expected(); waited += 20) {
+    await Bun.sleep(20);
+  }
   await Bun.sleep(100);
 }

@@ -6,7 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { parse } from "yaml";
 
 import { compose, composeArguments } from "../../../commands/compose.ts";
-import { type Office } from "../../../office.ts";
+import type { Office } from "../../../office.ts";
 import { composeProblems, planServices, settingsEnv as composeVariables } from "../services.ts";
 import { generatedPath, preparePackageServices } from "../package-services.ts";
 import { get } from "../../../../packages/secrets/commands.ts";
@@ -41,8 +41,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (cache === undefined) delete process.env.XDG_CACHE_HOME;
-  else process.env.XDG_CACHE_HOME = cache;
+  if (cache === undefined) {
+    delete process.env.XDG_CACHE_HOME;
+  } else {
+    process.env.XDG_CACHE_HOME = cache;
+  }
 
   rmSync(dir, { recursive: true, force: true });
 });
@@ -52,7 +55,9 @@ function write(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content);
 
-  if (basename(path) === "office.yaml") recordRequiredBuiltins(dirname(path));
+  if (basename(path) === "office.yaml") {
+    recordRequiredBuiltins(dirname(path));
+  }
 }
 
 test("a package's compose file may name only its own resources and publish only on 127.0.0.1", () => {
@@ -168,11 +173,14 @@ test.skipIf(Bun.which("docker") === null)("Compose uses applied package settings
   try {
     const config = JSON.parse(await run(compose(loaded, ["config", "--format", "json"], { capture: true })));
 
-    expect(config.services.canvas.ports).toEqual([{ mode: "ingress", host_ip: "127.0.0.1", target: 43219, published: "43219", protocol: "tcp" }]);
+    expect(config.services.canvas.ports).toEqual([{ mode: "ingress", host_ip: "127.0.0.1", target: 43_219, published: "43219", protocol: "tcp" }]);
     expect(config.services.canvas.environment.TITLE).toBe("Cost = lunch");
   } finally {
-    if (before === undefined) delete process.env.CANVAS_PORT;
-    else process.env.CANVAS_PORT = before;
+    if (before === undefined) {
+      delete process.env.CANVAS_PORT;
+    } else {
+      process.env.CANVAS_PORT = before;
+    }
   }
 });
 
@@ -213,7 +221,9 @@ test("office up runs the applied copy through an include in the package's folder
   write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: zeta\n  - name: demo\n    settings:\n      url: https://example.com\n");
   write(join(office, "compose.yaml"), "services: {}\n");
 
-  for (const name of ["demo", "zeta"]) write(join(office, `packages/${name}/compose.yaml`), services.replaceAll("demo", name));
+  for (const name of ["demo", "zeta"]) {
+    write(join(office, `packages/${name}/compose.yaml`), services.replaceAll("demo", name));
+  }
 
   writePackage(join(office, "packages/demo/office.ts"), definitionText(`{ settings: ${settingsSchema({}, { url: "string" })}, secrets: { DEMO_KEY: { generate: "hex", bytes: 16 } } }`));
   writePackage(join(office, "packages/zeta/office.ts"), definitionText("{}"));

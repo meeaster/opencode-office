@@ -1,7 +1,8 @@
 // The Executor owner login, kept encrypted in the office (office.yaml's secrets.executor_owner).
 import { Effect, Redacted, Schema } from "effect";
 import { PackageError } from "@office/sdk";
-import { atomicWrite, decrypt, encrypt, exists, parsed, source, type Tools } from "./store.ts";
+import { atomicWrite, decrypt, encrypt, exists, parsed, source } from "./store.ts";
+import type { Tools } from "./store.ts";
 
 const Nonempty = Schema.Trim.check(Schema.isMinLength(1));
 
@@ -26,19 +27,27 @@ export const saveOwner = Effect.fn("secrets.saveOwner")(function* (dir: string, 
 
   const recovered = yield* parsed(ownerSchema(emailPattern), yield* decrypt(dir, file, tools), file);
 
-  if (Redacted.value(recovered.password) !== Redacted.value(owner.password)) return yield* new PackageError({ message: "encrypted owner recovery verification failed" });
+  if (Redacted.value(recovered.password) !== Redacted.value(owner.password)) {
+    return yield* new PackageError({ message: "encrypted owner recovery verification failed" });
+  }
 });
 
 /** The owner record `file`, decrypted with `tools`, which are read only when there is a file. */
 export const ownerRecord = Effect.fn("secrets.ownerRecord")(function* <E, R>(dir: string, file: string | undefined, tools: Effect.Effect<Tools, E, R>, emailPattern: RegExp) {
-  if (file === undefined) return yield* new PackageError({ message: "no secrets.executor_owner source configured; run office setup" });
+  if (file === undefined) {
+    return yield* new PackageError({ message: "no secrets.executor_owner source configured; run office setup" });
+  }
 
   return yield* parsed(ownerSchema(emailPattern), yield* decrypt(dir, file, yield* tools), file);
 });
 
 /** Decrypts the owner record `file`, when configured, before any service changes, so a failure changes nothing. */
 export const prepareSecrets = Effect.fn("secrets.prepareSecrets")(function* <E, R>(dir: string, file: string | undefined, tools: Effect.Effect<Tools, E, R>, emailPattern: RegExp, { allowMissingOwner = false }: { allowMissingOwner?: boolean } = {}) {
-  if (file === undefined) return;
+  if (file === undefined) {
+    return;
+  }
 
-  if (!allowMissingOwner || (yield* exists(yield* source(dir, file)))) yield* ownerRecord(dir, file, tools, emailPattern);
+  if (!allowMissingOwner || (yield* exists(yield* source(dir, file)))) {
+    yield* ownerRecord(dir, file, tools, emailPattern);
+  }
 });

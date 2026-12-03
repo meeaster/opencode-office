@@ -13,11 +13,11 @@ import { readOffice } from "../support/office.ts";
 
 // What the loader reads a handler as; the parser only checks that it is a function.
 const run = () => Effect.void;
-const owned = (owner: string, name: string, aliases: string[] = []) => ({ owner, command: { name, aliases } });
-const messages = (...commands: ReturnType<typeof owned>[]) => nameProblems(commands).map(problem => problem.message);
+const owned = (owner: string, name: string, aliases: Array<string> = []) => ({ owner, command: { name, aliases } });
+const messages = (...commands: Array<ReturnType<typeof owned>>) => nameProblems(commands).map(problem => problem.message);
 
 test("a definition declares commands by name: a name or alias is lowercase words, not a flag or options", () => {
-  const commands = (name: string, aliases: string[]) => parseManifest("draft", { commands: { [name]: { summary: "Draft", aliases, run } } });
+  const commands = (name: string, aliases: Array<string>) => parseManifest("draft", { commands: { [name]: { summary: "Draft", aliases, run } } });
 
   for (const [name, alias] of [["draft show", "sync --packages"], ["draft show", "--help"], ["Draft Show", "draft read"]]) {
     const read = commands(name, [alias]);
@@ -85,7 +85,7 @@ test("a package can't take a first word of the CLI's own commands, nor opencode 
   expect(messages(owned("ink", "references list"), owned("press", "opencode tidy"), owned("quill", "seeds list"), owned("pages", "apps deploy"))).toEqual([]);
 });
 
-const packageRoute = (args: string[]) => routeOf(Result.getOrThrow(commandWords(args)));
+const packageRoute = (args: Array<string>) => routeOf(Result.getOrThrow(commandWords(args)));
 
 test("a package command's words are the tokens as given, without --office, flags such as --help too; the CLI's own commands and opencode inspect stay the CLI's", () => {
   expect(packageRoute(["notes", "show", "my notes/a b.md", "--force", "-x"])).toEqual({ office: undefined, words: ["notes", "show", "my notes/a b.md", "--force", "-x"] });
@@ -93,7 +93,9 @@ test("a package command's words are the tokens as given, without --office, flags
   expect(packageRoute(["notes", "show", "x", "--office=/o"])).toEqual({ office: "/o", words: ["notes", "show", "x"] });
   expect(packageRoute(["notes", "--help", "-h", "--version"])).toEqual({ office: undefined, words: ["notes", "--help", "-h", "--version"] });
 
-  for (const args of [[], ["sync", "--force"], ["gui", "extra"], ["opencode", "inspect"], ["--verbose", "notes"], ["--help", "notes"]]) expect(packageRoute(args)).toBeUndefined();
+  for (const args of [[], ["sync", "--force"], ["gui", "extra"], ["opencode", "inspect"], ["--verbose", "notes"], ["--help", "notes"]]) {
+    expect(packageRoute(args)).toBeUndefined();
+  }
 
   expect(packageRoute(["opencode", "tidy"])).toEqual({ office: undefined, words: ["opencode", "tidy"] });
   expect(packageRoute(["apps", "deploy", "--verbose"])).toEqual({ office: undefined, words: ["apps", "deploy", "--verbose"] });

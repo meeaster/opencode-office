@@ -20,7 +20,9 @@ const deadbolt = Effect.fn("browser.deadbolt")(function* (dir: string, action: "
     const child = yield* spawner.spawn(ChildProcess.make("/usr/bin/python3", [script, action], { detached: false, stdin: "ignore", stdout: "pipe", stderr: "pipe" }));
     const [stdout, stderr, status] = yield* Effect.all([text(child.stdout), text(child.stderr), child.exitCode], { concurrency: "unbounded" });
 
-    if (status !== 0) return yield* new PackageError({ message: stderr.trim() || `deadbolt.py ${action} exited ${status}` });
+    if (status !== 0) {
+      return yield* new PackageError({ message: stderr.trim() || `deadbolt.py ${action} exited ${status}` });
+    }
 
     return stdout.trim();
   })).pipe(Effect.catchTag("PlatformError", error => Effect.fail(new PackageError({ message: error.message }))));

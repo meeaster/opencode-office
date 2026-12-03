@@ -10,7 +10,8 @@ import { dirname, join } from "node:path";
 
 import { git } from "../../support/git.ts";
 import { loadOffice } from "../../../src/office.ts";
-import { silentStage, type Stage } from "../../../src/report/index.ts";
+import { silentStage } from "../../../src/report/index.ts";
+import type { Stage } from "../../../src/report/index.ts";
 import { editLock, readLockSection } from "../../../src/versions.ts";
 import { updatePackages } from "../../../src/commands/pins.ts";
 import { run, runExit, failureOf } from "../../support/effect.ts";
@@ -45,22 +46,29 @@ function read(path: string): string {
 
 /** A repository with `files`, committed (and tagged with `tag`) in that state; returns the commit. */
 function commit(repo: string, files: Record<string, string | null>, tag?: string): string {
-  if (!existsSync(join(repo, ".git"))) git(["init", "--quiet", "--initial-branch", "main", repo]);
+  if (!existsSync(join(repo, ".git"))) {
+    git(["init", "--quiet", "--initial-branch", "main", repo]);
+  }
 
   for (const [path, content] of Object.entries(files)) {
-    if (content === null) rmSync(join(repo, path), { recursive: true, force: true });
-    else write(join(repo, path), content);
+    if (content === null) {
+      rmSync(join(repo, path), { recursive: true, force: true });
+    } else {
+      write(join(repo, path), content);
+    }
   }
 
   git(["add", "--all"], repo);
   git([...identity, "commit", "--quiet", "--allow-empty", "-m", tag ?? "change"], repo);
 
-  if (tag !== undefined) git([...identity, "tag", "-a", tag, "-m", tag], repo);
+  if (tag !== undefined) {
+    git([...identity, "tag", "-a", tag, "-m", tag], repo);
+  }
 
   return git(["rev-parse", "HEAD"], repo);
 }
 
-function office(...args: string[]) {
+function office(...args: Array<string>) {
   const run = Bun.spawnSync([...officeCommand(), "--office", join(dir, "office"), ...args], { env: { ...process.env, NO_COLOR: "1" }, cwd: dir });
 
   return { status: run.exitCode, out: run.stdout.toString(), err: run.stderr.toString() };
@@ -71,7 +79,7 @@ function office(...args: string[]) {
  * and `out` holds the stage's lines (details, notes, errors, then "done: …" or "FAILED: …").
  */
 async function update() {
-  const lines: string[] = [];
+  const lines: Array<string> = [];
   const line = (text: string) => Effect.sync(() => {
     lines.push(text);
   });
@@ -79,12 +87,16 @@ async function update() {
 
   const exit = await runExit(updatePackages(await readOffice(join(dir, "office")), stage));
 
-  if (Exit.isSuccess(exit)) return { ok: true, out: lines.join("\n") };
+  if (Exit.isSuccess(exit)) {
+    return { ok: true, out: lines.join("\n") };
+  }
 
   // What the CLI reports as "stopped:" before exiting 1; anything else is a bug the test should show.
   const failure = Cause.findErrorOption(exit.cause);
 
-  if (!(Option.isSome(failure) && failure.value._tag === "OfficeError" && failure.value.message === "Fix the failures above and run the update again")) throw Cause.squash(exit.cause);
+  if (!(Option.isSome(failure) && failure.value._tag === "OfficeError" && failure.value.message === "Fix the failures above and run the update again")) {
+    throw Cause.squash(exit.cause);
+  }
 
   return { ok: false, out: lines.join("\n") };
 }
@@ -248,7 +260,7 @@ async function installers() {
 }
 
 /** Commits each candidate of alpha (its office.ts, problem it is rejected for, and run.ts, null for none) in turn and expects the update to reject it and leave `before`. */
-async function rejects(context: Awaited<ReturnType<typeof installers>>, candidates: [code: string, problem: string, script: string | null][]) {
+async function rejects(context: Awaited<ReturnType<typeof installers>>, candidates: Array<[code: string, problem: string, script: string | null]>) {
   for (const [code, problem, script] of candidates) {
     commit(context.repo, { "alpha/office.ts": code, "alpha/run.ts": script });
     const rejected = await update();
@@ -282,7 +294,9 @@ test("a candidate without its install's script is rejected; repaired installers 
   write(yaml, selected);
   expect((await update()).out).toContain("done: 2 updated");
 
-  for (const name of names) expect(record(`.office/packages/${name}`).commit).toBe(next);
+  for (const name of names) {
+    expect(record(`.office/packages/${name}`).commit).toBe(next);
+  }
 });
 
 test("help names packages update and no longer skills.copied, and office.yaml refuses a track without a repository and the removed skills keys", async () => {

@@ -8,9 +8,11 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpMethod from "effect/http/HttpMethod";
 
-import { type ExecutorAccess, ExecutorRequestError, type JsonValue, type OpenCodeLink, PackageError } from "../../../sdk/index.ts";
+import { ExecutorRequestError, PackageError } from "../../../sdk/index.ts";
+import type { ExecutorAccess, JsonValue, OpenCodeLink } from "../../../sdk/index.ts";
 import { executorPort, opencodePassword as passwordVariable } from "../../lib/env.ts";
-import { executorEnvFile, type Office, OfficeError, readEnvFile } from "../../office.ts";
+import { executorEnvFile, OfficeError, readEnvFile } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { decode, openDecodeOptions, parseJson } from "../../parse.ts";
 
 export type Connection = { url: string; token: Redacted.Redacted<string> };
@@ -22,7 +24,9 @@ export type Connection = { url: string; token: Redacted.Redacted<string> };
 const stored = Effect.fnUntraced(function* (office: Office) {
   const found = (yield* readEnvFile(executorEnvFile(office))).EXECUTOR_TOKEN;
 
-  if (!found?.trim()) return undefined;
+  if (!found?.trim()) {
+    return undefined;
+  }
 
   return { url: `http://localhost:${yield* executorPort}`, token: Redacted.make(found) } satisfies Connection;
 });
@@ -31,7 +35,9 @@ const stored = Effect.fnUntraced(function* (office: Office) {
 export const connection = Effect.fn("executor.connection")(function* (office: Office) {
   const found = yield* stored(office);
 
-  if (found === undefined) return yield* new OfficeError({ message: `no Executor token: office setup saves the office's key in ${executorEnvFile(office)}` });
+  if (found === undefined) {
+    return yield* new OfficeError({ message: `no Executor token: office setup saves the office's key in ${executorEnvFile(office)}` });
+  }
 
   return found;
 });
@@ -67,13 +73,19 @@ export function client({ url, token: redacted }: Connection): Call {
   return (method: string, path: string, body?: JsonValue, { timeout = 300_000 }: { timeout?: number } = {}) => Effect.gen(function* () {
     const refused = (why: string) => new ExecutorRequestError({ message: `${method} ${path}: ${why}` });
 
-    if (!path.startsWith("/") || path.startsWith("//")) return yield* refused("an Executor request takes a path starting with /, not an address");
+    if (!path.startsWith("/") || path.startsWith("//")) {
+      return yield* refused("an Executor request takes a path starting with /, not an address");
+    }
     const target = yield* Effect.try({ try: () => new URL(`${url}${path}`), catch: error => refused(error instanceof Error ? error.message : String(error)) });
 
-    if (target.origin !== origin) return yield* refused("the path leaves the office's Executor");
+    if (target.origin !== origin) {
+      return yield* refused("the path leaves the office's Executor");
+    }
     const verb = method.toUpperCase();
 
-    if (!HttpMethod.isHttpMethod(verb)) return yield* refused("not an HTTP method");
+    if (!HttpMethod.isHttpMethod(verb)) {
+      return yield* refused("not an HTTP method");
+    }
     const token = Redacted.value(redacted);
     const request = HttpClientRequest.make(verb)(target, { headers: { authorization: `Bearer ${token}` } });
     const http = yield* HttpClient.HttpClient;
@@ -85,13 +97,19 @@ export function client({ url, token: redacted }: Connection): Call {
       Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.fail(refused(`Executor didn't answer within ${timeout} ms`)) }),
     );
 
-    if (status >= 300 && status < 400) return yield* new ExecutorRequestError({ message: `${method} ${path}: HTTP ${status}: Executor redirected the request, which is refused`, status });
+    if (status >= 300 && status < 400) {
+      return yield* new ExecutorRequestError({ message: `${method} ${path}: HTTP ${status}: Executor redirected the request, which is refused`, status });
+    }
 
-    if (status < 200 || status >= 300) return yield* new ExecutorRequestError({ message: `${method} ${path}: HTTP ${status} ${text.replaceAll(token, "***")}`, status });
+    if (status < 200 || status >= 300) {
+      return yield* new ExecutorRequestError({ message: `${method} ${path}: HTTP ${status} ${text.replaceAll(token, "***")}`, status });
+    }
 
     const answer = Result.flatMap(parseJson(text === "" ? "null" : text), value => Result.mapError(isJson(value), error => error.message));
 
-    if (Result.isFailure(answer)) return yield* refused(answer.failure);
+    if (Result.isFailure(answer)) {
+      return yield* refused(answer.failure);
+    }
 
     return answer.success;
   });
@@ -134,10 +152,14 @@ function parsed<S extends Schema.ConstraintDecoder<unknown>>(schema: S, value: u
 const opencodePassword = Effect.fnUntraced(function* (office: Office) {
   const set = yield* passwordVariable;
 
-  if (Option.isSome(set)) return set.value;
+  if (Option.isSome(set)) {
+    return set.value;
+  }
   const stored = (yield* readEnvFile(join(office.state, "secrets.env"))).OPENCODE_PASSWORD;
 
-  if (stored === undefined) return yield* new OfficeError({ message: "OPENCODE_PASSWORD is missing from the office state's secrets.env" });
+  if (stored === undefined) {
+    return yield* new OfficeError({ message: "OPENCODE_PASSWORD is missing from the office state's secrets.env" });
+  }
 
   return Redacted.make(stored);
 });
@@ -154,20 +176,30 @@ const linkOpenCode = Effect.fnUntraced(function* (office: Office, call: Call, sl
   const apps = yield* parsed(AppList, yield* call("GET", `${base}/apps`));
   const app = apps.find((entry) => entry.slug === slug);
 
-  if (app === undefined) return yield* new OfficeError({ message: `no Executor app ${slug} to link to OpenCode` });
+  if (app === undefined) {
+    return yield* new OfficeError({ message: `no Executor app ${slug} to link to OpenCode` });
+  }
 
-  if (app.requirements?.accounts?.opencode?.scope !== "app") return { outcome: "not-required" } satisfies OpenCodeLink;
+  if (app.requirements?.accounts?.opencode?.scope !== "app") {
+    return { outcome: "not-required" } satisfies OpenCodeLink;
+  }
   const host = opencodeHost(office);
   const linked = (id: string) => call("GET", `${base}/apps/${id}/accounts/app`).pipe(Effect.flatMap(answer => parsed(AccountLinks, answer)), Effect.map(links => links.find((link) => link.requirement === "opencode" && accountHost(link.account.label) === host)));
   const own = yield* linked(app.id);
 
-  if (own !== undefined) return { outcome: "unchanged", account: own.account.id } satisfies OpenCodeLink;
+  if (own !== undefined) {
+    return { outcome: "unchanged", account: own.account.id } satisfies OpenCodeLink;
+  }
 
   for (const other of apps) {
-    if (other.id === app.id || other.requirements?.accounts?.opencode?.scope !== "app") continue;
+    if (other.id === app.id || other.requirements?.accounts?.opencode?.scope !== "app") {
+      continue;
+    }
     const found = yield* linked(other.id);
 
-    if (found === undefined) continue;
+    if (found === undefined) {
+      continue;
+    }
     yield* call("PUT", `${base}/apps/${app.id}/accounts/app/opencode/${found.account.id}`);
 
     return { outcome: "linked", account: found.account.id } satisfies OpenCodeLink;
@@ -198,14 +230,18 @@ const linkOpenCode = Effect.fnUntraced(function* (office: Office, call: Call, sl
 export const executorAccess = Effect.fn("executor.executorAccess")(function* (office: Office, { readOnly = false }: { readOnly?: boolean } = {}) {
   const found = yield* stored(office);
 
-  if (found === undefined) return undefined;
+  if (found === undefined) {
+    return undefined;
+  }
   const services = yield* Effect.context<HttpClient.HttpClient | FileSystem.FileSystem>();
   const call = client(found);
   const refusal = (what: string) => `${what}: a package's check only reports; it can't change Executor`;
 
   const access: ExecutorAccess = {
     request: (method: string, path: string, body?: JsonValue, options?: { timeout?: number }) => {
-      if (readOnly && method.toUpperCase() !== "GET") return Effect.fail(new ExecutorRequestError({ message: refusal(`${method} ${path}`) }));
+      if (readOnly && method.toUpperCase() !== "GET") {
+        return Effect.fail(new ExecutorRequestError({ message: refusal(`${method} ${path}`) }));
+      }
 
       return call(method, path, body, options).pipe(Effect.provide(services));
     },

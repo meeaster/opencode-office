@@ -29,7 +29,9 @@ export const checkInstalled = Effect.fn("installed.checkInstalled")(function* (d
     yield* checkPath(join(root, folder), "folder");
   }
 
-  for (const file of ["selection.json", "unavailable.json"]) yield* checkPath(join(root, file), "file");
+  for (const file of ["selection.json", "unavailable.json"]) {
+    yield* checkPath(join(root, file), "file");
+  }
 });
 
 export const hasPublishedSet = Effect.fn("installed.hasPublishedSet")(function* (dir: string) {
@@ -41,5 +43,7 @@ export const installedSelection = Effect.fn("installed.installedSelection")(func
   // FileSystem's file info has no change time, which tells two selections with the same bytes apart.
   const entry = yield* Effect.sync(() => lstatSync(selectionFile(dir), { throwIfNoEntry: false, bigint: true }));
 
-  if (entry) return `${entry.ino}:${entry.ctimeNs}`;
+  if (entry) {
+    return `${entry.ino}:${entry.ctimeNs}`;
+  }
 });

@@ -8,10 +8,12 @@ import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { ghLink, installedTool, officeTool, officeToolNamed, onboardHostTools, requireOfficeTool, startingVersions } from "../host-tools.ts";
 import { hostToolsRoot } from "../tools-root.ts";
 import { authoritativeDigest, installMise, miseAsset, unsupportedHost } from "../mise-bootstrap.ts";
-import { loadOffice, type Office } from "../../../office.ts";
+import { loadOffice } from "../../../office.ts";
+import type { Office } from "../../../office.ts";
 import { toolPath } from "../../../tool.ts";
 import type { Release } from "../github-releases.ts";
-import { type Candidate, selectToolRelease } from "../releases.ts";
+import { selectToolRelease } from "../releases.ts";
+import type { Candidate } from "../releases.ts";
 import { fakeGitHubReleases, githubRelease } from "../../../../test/support/github-releases.ts";
 import { activate } from "../applied.ts";
 import { wantedFirewall } from "../firewall.ts";
@@ -37,8 +39,11 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const key of ["PATH", "XDG_DATA_HOME"] as const) {
-    if (previous[key] === undefined) delete process.env[key];
-    else process.env[key] = previous[key];
+    if (previous[key] === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = previous[key];
+    }
   }
 
   rmSync(dir, { recursive: true, force: true });
@@ -144,15 +149,19 @@ function memoryMise({ at = join(dir, "path/mise"), version = "2026.11.7", fail =
       for (const spec of specs) {
         const [tool, release] = spec.split("@");
 
-        if (tool !== fail) for (const command of commandsOf(tool)) installed(tool, release, command);
+        if (tool !== fail) {
+          for (const command of commandsOf(tool)) {
+            installed(tool, release, command);
+          }
+        }
       }
     }),
   });
 }
 
-type Request = { args: string[]; cwd: string; noConfig: string | undefined };
+type Request = { args: Array<string>; cwd: string; noConfig: string | undefined };
 
-function requests(): Request[] {
+function requests(): Array<Request> {
   const path = join(dir, "requests");
 
   return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
@@ -179,7 +188,7 @@ test("three days means 72 hours inclusive; prereleases, drafts, invalid dates an
 function miseDownload(version: string) {
   const text = `#!/bin/sh\necho ${version}\n`;
   const digest = `sha256:${createHash("sha256").update(text).digest("hex")}`;
-  const urls: string[] = [];
+  const urls: Array<string> = [];
   const http = Layer.succeed(HttpClient.HttpClient, HttpClient.make(request => Effect.sync(() => {
     urls.push(request.url);
 
@@ -242,7 +251,9 @@ test.skipIf(hostPlatform() !== "linux-x64")("once office up applied a mise, setu
 test("the office package starts every office at exact versions of the tools the CLI runs", () => {
   expect(Object.keys(startingVersions())).toEqual(["sops", "age", "gh", "pre-commit"]);
 
-  for (const version of Object.values(startingVersions())) expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+  for (const version of Object.values(startingVersions())) {
+    expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+  }
 });
 
 test("an office's own pin of one of these tools is recognized under its registry name or another backend", () => {
@@ -293,7 +304,7 @@ test("declining keeps compatible tools on PATH, with one prompt and no install",
   executable(join(dir, "path/age"), "1.2.0");
   executable(join(dir, "path/age-keygen"), "1.2.0");
 
-  const prompts: string[] = [];
+  const prompts: Array<string> = [];
   const mise = memoryMise();
 
   await run(onboarding(await office(), false, (text) => Effect.sync(() => {
@@ -332,7 +343,7 @@ test("a required tool mise didn't install fails setup; an optional one only warn
 
 test("an install mise fails leaves what it didn't install missing: setup fails naming it, and mise's output stays off the console", async () => {
   const mise = inMemory(memoryMise().world, { installHost: () => Effect.fail(miseFailure("mise ERROR sops: download failed\n", 1, "fetching sops\n")) });
-  const printed: string[] = [];
+  const printed: Array<string> = [];
   const log = console.log;
 
   console.log = (line: string) => printed.push(line);
@@ -353,7 +364,7 @@ test("a tool mise installed that doesn't run is named as such, not as a failed d
   mkdirSync(dirname(broken), { recursive: true });
   writeFileSync(broken, "#!/nonexistent/python3\n", { mode: 0o755 });
 
-  const printed: string[] = [];
+  const printed: Array<string> = [];
   const log = console.log;
 
   console.log = (line: string) => printed.push(line);
@@ -391,7 +402,9 @@ test("office and the generated firewall wrapper use the managed mise ahead of an
 
   const text = await wrapperText();
 
-  if (text === undefined) throw Error("expected a mise wrapper");
+  if (text === undefined) {
+    throw Error("expected a mise wrapper");
+  }
   mkdirSync(dirname(wrapper), { recursive: true });
   writeFileSync(wrapper, text, { mode: 0o755 });
   const result = Bun.spawnSync([wrapper, "--version"]);

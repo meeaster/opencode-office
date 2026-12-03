@@ -19,7 +19,9 @@ const edited = (...args: Parameters<typeof setVersions>) => Result.getOrThrow(se
 function versionsOf(text: string) {
   const result = decode(OfficeConfig, { opencode: { mode: "host", url: "http://127.0.0.1:49374" }, ...parse(text) });
 
-  if (Result.isFailure(result)) throw new Error(result.failure.join("\n"));
+  if (Result.isFailure(result)) {
+    throw new Error(result.failure.join("\n"));
+  }
 
   return Object.fromEntries(Object.entries(resolveTools(result.success).runtimes).map(([tool, runtime]) => [tool, runtime.version]));
 }

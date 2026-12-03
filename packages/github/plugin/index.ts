@@ -13,9 +13,11 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Deferred, Effect, Option, Redacted, Ref, Result, Schema, Semaphore, Stream } from "effect";
-import { type Mcp, Plugin, Skill } from "@opencode/plugin/effect";
+import { Plugin, Skill } from "@opencode/plugin/effect";
+import type { Mcp } from "@opencode/plugin/effect";
 import { officeRootOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/sdk/applied-settings";
-import { readSecret, type SecretState, watchSecret } from "@office/secrets/applied";
+import { readSecret, watchSecret } from "@office/secrets/applied";
+import type { SecretState } from "@office/secrets/applied";
 
 class GitHubFileError extends Schema.TaggedError<GitHubFileError>()("GitHubFileError", {
   path: Schema.String,
@@ -50,36 +52,48 @@ const neither =
   "This office connects no sessions to it: there is no `github` MCP server and no `github` Executor app, so this session has no tools for GitHub's API. To give sessions those tools, the office turns on `opencode_mcp` (the `github` MCP server, with a token) or `executor_app` (the `github` Executor app, with the executor package) in the github package's settings in office.yaml, and runs office sync.";
 
 /** How this office's sessions reach GitHub, and the skill's sections for routes that are off, which it leaves out. */
-function route(settings: Settings): { connection: string; omit: readonly string[] } {
-  if (settings.opencode_mcp && settings.executor_app) return { connection: both, omit: [] };
-  if (settings.opencode_mcp) return { connection: direct, omit: ["Through Executor"] };
-  if (settings.executor_app) return { connection: executorRoute, omit: ["With the token"] };
+function route(settings: Settings): { connection: string; omit: ReadonlyArray<string> } {
+  if (settings.opencode_mcp && settings.executor_app) {
+    return { connection: both, omit: [] };
+  }
+  if (settings.opencode_mcp) {
+    return { connection: direct, omit: ["Through Executor"] };
+  }
+  if (settings.executor_app) {
+    return { connection: executorRoute, omit: ["With the token"] };
+  }
 
   return { connection: neither, omit: ["With the token", "Through Executor"] };
 }
 
 /** The skill's sections this office leaves out: routes that are off, and act unless it is installed. */
-function omitted(settings: Settings): readonly string[] {
+function omitted(settings: Settings): ReadonlyArray<string> {
   return settings.act ? route(settings).omit : [...route(settings).omit, "Running workflows locally (act)"];
 }
 
 /** What the skill says of the token while the server has none to connect with. */
 function tokenNote(state: SecretState): string {
-  if (state.state === "missing") return " The token isn't provided yet, so there is no `github` MCP server: the user stores one with `office secrets set github GITHUB_TOKEN` in their own terminal, as described under \"With the token\".";
+  if (state.state === "missing") {
+    return " The token isn't provided yet, so there is no `github` MCP server: the user stores one with `office secrets set github GITHUB_TOKEN` in their own terminal, as described under \"With the token\".";
+  }
 
-  if (state.state === "locked") return ` The office keeps the token, but it can't be decrypted here (${state.reason}), so there is no \`github\` MCP server. Don't ask for the token: the user gives this machine an age identity the office's encrypted secrets are encrypted to (see "Portable secrets" in the office README), and the tools arrive once it decrypts.`;
+  if (state.state === "locked") {
+    return ` The office keeps the token, but it can't be decrypted here (${state.reason}), so there is no \`github\` MCP server. Don't ask for the token: the user gives this machine an age identity the office's encrypted secrets are encrypted to (see "Portable secrets" in the office README), and the tools arrive once it decrypts.`;
+  }
 
   return "";
 }
 
 function connection(settings: Settings, state: SecretState): string {
-  if (!settings.opencode_mcp) return route(settings).connection;
+  if (!settings.opencode_mcp) {
+    return route(settings).connection;
+  }
 
   return `${route(settings).connection}${settings.readonly ? readOnly : ""}${tokenNote(state)}`;
 }
 
 /** `body` without its `## ` sections titled in `omit`. */
-function withoutSections(body: string, omit: readonly string[]): string {
+function withoutSections(body: string, omit: ReadonlyArray<string>): string {
   return body.split(/(?=^## )/m).filter(part => !omit.some(title => part.startsWith(`## ${title}\n`) || part.startsWith(`## ${title}\r\n`))).join("");
 }
 
@@ -88,7 +102,9 @@ const readSkill = Effect.fn("github.readSkill")(function* (path: string, setting
   const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new GitHubFileError({ path, message: errorMessage(error) }) });
   const header = frontMatter.exec(text);
 
-  if (header === null) return yield* new GitHubFileError({ path, message: `${path} has no front matter` });
+  if (header === null) {
+    return yield* new GitHubFileError({ path, message: `${path} has no front matter` });
+  }
   const meta = yield* Effect.try({ try: () => Bun.YAML.parse(header[1]), catch: error => new GitHubFileError({ path, message: `${path}: ${errorMessage(error)}` }) }).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Header)),
     Effect.mapError(() => new GitHubFileError({ path, message: `${path} has no description` })),
@@ -105,7 +121,9 @@ const readSkill = Effect.fn("github.readSkill")(function* (path: string, setting
 
 /** The github server with the office's token, or none: with `opencode_mcp` off, or without a token to connect with. */
 function server(settings: Settings, state: SecretState): Option.Option<Mcp.ServerConfig> {
-  if (!settings.opencode_mcp || state.state !== "ready") return Option.none();
+  if (!settings.opencode_mcp || state.state !== "ready") {
+    return Option.none();
+  }
   const authorization = { Authorization: `Bearer ${Redacted.value(state.value).trim()}` };
 
   return Option.some({ type: "remote", url: serverUrl, oauth: false, headers: settings.readonly ? { ...authorization, "X-MCP-Readonly": "true" } : authorization });
@@ -135,9 +153,13 @@ export default Plugin.define({
       const next: SecretState = Option.isSome(current) && current.value.opencode_mcp ? yield* readSecret(office, token) : { state: "missing" };
       const previous = yield* Ref.getAndSet(key, next);
 
-      if (next.state === "locked" && (previous.state !== "locked" || previous.reason !== next.reason)) yield* Effect.logError(`github plugin: the GitHub token can't be read: ${next.reason}`);
+      if (next.state === "locked" && (previous.state !== "locked" || previous.reason !== next.reason)) {
+        yield* Effect.logError(`github plugin: the GitHub token can't be read: ${next.reason}`);
+      }
 
-      if (next.state !== previous.state || next.state === "ready") yield* reload;
+      if (next.state !== previous.state || next.state === "ready") {
+        yield* reload;
+      }
     }));
 
     // Only a change to this package's settings reloads, not another package's.
@@ -177,7 +199,9 @@ export default Plugin.define({
           Effect.andThen(Ref.get(lastSkill)),
         )));
 
-      if (Option.isSome(skill)) editor.add(skill.value);
+      if (Option.isSome(skill)) {
+        editor.add(skill.value);
+      }
     });
 
     // Served from what the last read decrypted. Without a token there is nothing to connect with yet;
@@ -185,7 +209,9 @@ export default Plugin.define({
     yield* ctx.mcp.transform(editor => {
       const github = run(Effect.map(Effect.all([Ref.get(settings), Ref.get(key)]), ([current, state]) => Option.flatMap(current, value => server(value, state))));
 
-      if (Option.isSome(github)) editor.set("github", github.value);
+      if (Option.isSome(github)) {
+        editor.set("github", github.value);
+      }
     });
 
     yield* Deferred.succeed(registered, undefined);

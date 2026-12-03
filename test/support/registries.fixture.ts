@@ -3,7 +3,7 @@ import { parseEntries, problemText } from "../../src/gather.ts";
 
 type Handle = RegistryDefinition<EntrySchema>;
 
-export function registryProviders(...handles: Handle[]) {
+export function registryProviders(...handles: Array<Handle>) {
   return new Map(handles.map(handle => [handle.id, handle]));
 }
 

@@ -10,7 +10,7 @@ import { definitionText, writePackage } from "../support/test-package.ts";
 const { root, write, read, commit, fixture } = definitionFixture({ second: false, initialize: false });
 
 /** A package that declares `committed` and writes `.office/notes/x.md` in its sync. */
-const keeper = (committed: string[]) => definitionText(`{committed: ${JSON.stringify(committed)}, sync: ({office}) => Effect.sync(() => { mkdirSync(join(office.dir, ".office/notes"), {recursive: true}); writeFileSync(join(office.dir, ".office/notes/x.md"), "x\\n"); })}`, 'import {mkdirSync, writeFileSync} from "node:fs"; import {join} from "node:path";');
+const keeper = (committed: Array<string>) => definitionText(`{committed: ${JSON.stringify(committed)}, sync: ({office}) => Effect.sync(() => { mkdirSync(join(office.dir, ".office/notes"), {recursive: true}); writeFileSync(join(office.dir, ".office/notes/x.md"), "x\\n"); })}`, 'import {mkdirSync, writeFileSync} from "node:fs"; import {join} from "node:path";');
 
 /** Untracked entries of .office/ git status shows, but for the seeds package's store. */
 const untracked = (dir: string) => git(["status", "--porcelain", "--untracked-files=all"], dir).split("\n").filter(line => line.includes(".office/") && !line.includes(".office/seeds/"));
@@ -31,7 +31,7 @@ test("a committed folder shows in git status, office's own folders and paths out
     writePackage(definition, keeper([path]));
     const output = cli(1, "sync");
 
-    expect(output).toMatch(new RegExp(`package keeper: .*${JSON.stringify(path).replaceAll(".", "\\.")}`));
+    expect(output).toMatch(new RegExp(`package keeper: .*${JSON.stringify(path).replaceAll(".", String.raw`\.`)}`));
     expect(read(exclude)).toBe(block);
   }
 

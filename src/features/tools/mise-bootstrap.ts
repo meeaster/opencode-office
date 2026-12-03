@@ -46,18 +46,26 @@ export function authoritativeDigest(digest: string | null | undefined): string |
 export const installMise = Effect.fn("miseBootstrap.installMise")(function* (candidate: Pick<Candidate, "version" | "release">, locked?: string) {
   const unsupported = unsupportedHost(process.platform, process.arch);
 
-  if (unsupported !== undefined) return yield* unsupported;
+  if (unsupported !== undefined) {
+    return yield* unsupported;
+  }
 
   const name = miseAsset(candidate.version);
   const asset = candidate.release.assets.find((entry) => entry.name === name && entry.state === "uploaded");
 
-  if (asset === undefined) return yield* new OfficeError({ message: `mise ${candidate.version} publishes no ${name}; install mise manually on PATH` });
+  if (asset === undefined) {
+    return yield* new OfficeError({ message: `mise ${candidate.version} publishes no ${name}; install mise manually on PATH` });
+  }
 
-  if (locked === undefined && !asset.digest) return yield* new OfficeError({ message: `${name} has no authoritative digest; nothing was installed` });
+  if (locked === undefined && !asset.digest) {
+    return yield* new OfficeError({ message: `${name} has no authoritative digest; nothing was installed` });
+  }
 
   const wanted = locked ?? authoritativeDigest(asset.digest);
 
-  if (wanted === undefined) return yield* new OfficeError({ message: `${name} has no authoritative SHA-256 digest; nothing was installed` });
+  if (wanted === undefined) {
+    return yield* new OfficeError({ message: `${name} has no authoritative SHA-256 digest; nothing was installed` });
+  }
 
   const path = managedMisePath(yield* machineFolders);
 
@@ -66,7 +74,9 @@ export const installMise = Effect.fn("miseBootstrap.installMise")(function* (can
     mode: 0o755,
     sha256: { expected: wanted, mismatch: () => new OfficeError({ message: locked === undefined ? `${name} failed SHA-256 verification; nothing was installed` : `${name} doesn't match office.lock's SHA-256; nothing was installed` }) },
     check: (staged) => Effect.gen(function* () {
-      if ((yield* (yield* Mise).version(staged)) !== candidate.version) return yield* new OfficeError({ message: `downloaded mise does not report ${candidate.version}; existing mise preserved` });
+      if ((yield* (yield* Mise).version(staged)) !== candidate.version) {
+        return yield* new OfficeError({ message: `downloaded mise does not report ${candidate.version}; existing mise preserved` });
+      }
     }),
   });
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));

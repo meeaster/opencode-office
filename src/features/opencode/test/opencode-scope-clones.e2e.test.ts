@@ -15,7 +15,9 @@ test("a first plugin clone verifies the effective origin before fetching and bef
   const shim = join(f.home, "bin/git");
   const native = Bun.which("git", { PATH: f.env.PATH });
 
-  if (!native) throw new Error("git required for plugin checkout test");
+  if (!native) {
+    throw new Error("git required for plugin checkout test");
+  }
 
   write(join(remote, "note"), "declared\n");
   gitAt(remote, f.env, "init", "-q");
@@ -78,7 +80,7 @@ test("a plugin checkout with the wrong origin is not cleaned, fetched or force-c
   const remote = join(f.home, "original");
   const plugin = join(f.dir, ".office/plugins/imported");
   write(join(remote, "index.js"), command("original"));
-  const git = (...args: string[]) => gitAt(remote, f.env, ...args);
+  const git = (...args: Array<string>) => gitAt(remote, f.env, ...args);
   git("init", "-q");
   git("add", ".");
   git("commit", "-qm", "original");
@@ -103,7 +105,9 @@ test("a plugin checkout with the wrong origin is not cleaned, fetched or force-c
   // A real fetch can wait. Change only the fixture's origin after fetching, before --force.
   const gitPath = Bun.which("git", { PATH: f.env.PATH });
 
-  if (!gitPath) throw new Error("git required for plugin checkout test");
+  if (!gitPath) {
+    throw new Error("git required for plugin checkout test");
+  }
   const shim = join(f.home, "bin/git");
   write(shim, `#!/bin/sh\n"${gitPath}" "$@" || exit $?\nif [ "$1" = fetch ]; then "${gitPath}" remote set-url origin ../different; fi\n`);
   chmodSync(shim, 0o755);
@@ -169,7 +173,9 @@ test("first plugin delivery never replaces an owner's folder, even an empty one 
   const remote = pluginRemote(f, { "index.js": command("delivered") });
   const native = Bun.which("git", { PATH: f.env.PATH });
 
-  if (!native) throw new Error("git required for plugin checkout test");
+  if (!native) {
+    throw new Error("git required for plugin checkout test");
+  }
   const shim = join(f.home, "bin/git");
   const trace = join(f.home, "git.trace");
   const originalPath = f.env.PATH;

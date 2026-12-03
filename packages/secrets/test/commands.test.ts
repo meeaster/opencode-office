@@ -8,7 +8,8 @@ import { failureOf, run } from "../../../test/support/effect.ts";
 import definition from "../office.ts";
 import { readEntries } from "../../../src/gather.ts";
 import type { Settings } from "../declared.ts";
-import { type Generated, type Provided, secrets } from "../handles.ts";
+import { secrets } from "../handles.ts";
+import type { Generated, Provided } from "../handles.ts";
 import { storeValue } from "../store.ts";
 import { identity, recipient, sopsConfig, sopsDecrypt, sopsOffice } from "./sops.fixture.ts";
 
@@ -32,13 +33,13 @@ const settings: Settings = { entries: [{ name: "ROUTER_PASSWORD", label: "Router
 const sentinel = "nt_SENTINEL-4c1d-never-shown";
 const other = "nt_other-value";
 
-function inputs(args: string[]): CommandInputs<Settings> {
+function inputs(args: Array<string>): CommandInputs<Settings> {
   const refuse = () => Effect.die("not in these tests");
 
   return { office: { dir: office.dir, name: "test", mode: "host", launcher: "office" }, machineData: office.machineData, entries, settings, args, replaceSetting: refuse, updateExcluded: refuse };
 }
 
-const command = (name: string, args: string[]) => {
+const command = (name: string, args: Array<string>) => {
   const declared = definition.commands![`secrets ${name}`];
 
   return declared.result ? declared.result(inputs(args)) : declared.run!(inputs(args)).pipe(Effect.as(""));
@@ -112,7 +113,7 @@ test("set refuses a name nothing declares, and a generated one, before it reads 
 });
 
 test("office setup's .sops.yaml rule covers secrets/provided/, beside the office's own SOPS files", async () => {
-  expect(readFileSync(join(office.dir, ".sops.yaml"), "utf8")).toContain("path_regex: secrets/.*\\.enc\\.(json|yaml)$");
+  expect(readFileSync(join(office.dir, ".sops.yaml"), "utf8")).toContain(String.raw`path_regex: secrets/.*\.enc\.(json|yaml)$`);
   await store("executor-owner", "EXECUTOR_OWNER_NOTE", "x");
   expect(existsSync(join(office.dir, "secrets/provided/executor-owner.enc.json"))).toBe(true);
   expect(existsSync(join(office.dir, "secrets/executor-owner.enc.json"))).toBe(false);

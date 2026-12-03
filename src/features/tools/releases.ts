@@ -6,8 +6,10 @@ import { Clock, Effect } from "effect";
 import { OfficeError } from "../../office.ts";
 import type { HostPlatform } from "../../lock-schema.ts";
 import type { PinnedTool } from "../../schema.ts";
-import { compareVersions, type Pin } from "../../versions.ts";
-import { GitHubReleases, type Release } from "./github-releases.ts";
+import { compareVersions } from "../../versions.ts";
+import type { Pin } from "../../versions.ts";
+import { GitHubReleases } from "./github-releases.ts";
+import type { Release } from "./github-releases.ts";
 
 type Source = {
   repo: string;
@@ -51,9 +53,9 @@ export type Lookup = {
   /** The highest version at least `age` old, or undefined when none is. */
   chosen: Candidate | undefined;
   /** Versions of the line too new for `age`. */
-  tooNew: string[];
+  tooNew: Array<string>;
   /** Tags of other lines the filter left out. */
-  ignored: string[];
+  ignored: Array<string>;
 };
 
 /** The highest release of `tool`'s line that is at least `age` old now; with `cache`, GitHub's answers are revalidated there. */
@@ -64,12 +66,12 @@ export const newestRelease = Effect.fn("releases.newestRelease")(function* (tool
 });
 
 /** The highest release of `tool`'s line in `listed` that is at least `age` old at `now` (milliseconds since the epoch). */
-export function selectToolRelease(tool: PinnedTool, listed: readonly Release[], age: string, now: number): Lookup {
+export function selectToolRelease(tool: PinnedTool, listed: ReadonlyArray<Release>, age: string, now: number): Lookup {
   const source = sources[tool];
   const cutoff = now - ageMs(age);
-  const candidates: Candidate[] = [];
-  const tooNew: string[] = [];
-  const ignored: string[] = [];
+  const candidates: Array<Candidate> = [];
+  const tooNew: Array<string> = [];
+  const ignored: Array<string> = [];
 
   for (const release of listed) {
     const version = source.tag.exec(release.tag_name)?.[1];
@@ -80,8 +82,11 @@ export function selectToolRelease(tool: PinnedTool, listed: readonly Release[], 
       continue;
     }
 
-    if (published > cutoff) tooNew.push(version);
-    else candidates.push({ version, published: new Date(published).toISOString(), release });
+    if (published > cutoff) {
+      tooNew.push(version);
+    } else {
+      candidates.push({ version, published: new Date(published).toISOString(), release });
+    }
   }
 
   candidates.sort((left, right) => compareVersions(right.version, left.version));
@@ -100,26 +105,34 @@ export const pinFor = Effect.fn("releases.pinFor")(function* (tool: PinnedTool, 
   if (source.asset === undefined) {
     const digest = yield* github.imageDigest(executorImage, version);
 
-    if (digest === undefined) return yield* new OfficeError({ message: `${executorImage}:${version} doesn't exist on ghcr.io` });
+    if (digest === undefined) {
+      return yield* new OfficeError({ message: `${executorImage}:${version} doesn't exist on ghcr.io` });
+    }
 
     return { version, digest } satisfies Pin;
   }
 
   const found = release ?? (yield* github.releases(source.repo)).find((entry) => source.tag.exec(entry.tag_name)?.[1] === version);
 
-  if (found === undefined) return yield* new OfficeError({ message: `${source.repo} has no release ${version} among its newest hundred` });
+  if (found === undefined) {
+    return yield* new OfficeError({ message: `${source.repo} has no release ${version} among its newest hundred` });
+  }
 
   const { platforms } = source;
   const names = [source.asset(version), ...(platforms === undefined ? [] : [platforms["linux-x64"], platforms["linux-arm64"], platforms["darwin-x64"], platforms["darwin-arm64"]])];
   const digests = new Map(names.map((name) => [name, found.assets.find((entry) => entry.name === name && entry.state === "uploaded")?.digest ?? undefined]));
   const missing = names.find((name) => digests.get(name) === undefined);
 
-  if (missing !== undefined) return yield* new OfficeError({ message: `${source.repo} ${version} has no uploaded ${missing} with a digest` });
+  if (missing !== undefined) {
+    return yield* new OfficeError({ message: `${source.repo} ${version} has no uploaded ${missing} with a digest` });
+  }
 
   const digestOf = (name: string) => digests.get(name) ?? "";
   const digest = digestOf(source.asset(version));
 
-  if (platforms === undefined) return { version, digest } satisfies Pin;
+  if (platforms === undefined) {
+    return { version, digest } satisfies Pin;
+  }
 
   return {
     version,

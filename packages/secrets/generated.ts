@@ -20,7 +20,9 @@ const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 export const readGenerated = Effect.fn("secrets.readGenerated")(function* (path: string) {
   const fs = yield* FileSystem.FileSystem;
 
-  if (!(yield* fs.exists(path).pipe(Effect.orElseSucceed(() => false)))) return {};
+  if (!(yield* fs.exists(path).pipe(Effect.orElseSucceed(() => false)))) {
+    return {};
+  }
 
   return Object.fromEntries(
     (yield* fs.readFileString(path))
@@ -61,10 +63,14 @@ export const ensureGenerated = Effect.fn("secrets.ensureGenerated")(function* (p
  * It is never generated here.
  */
 export const generatedValue = Effect.fn("secrets.generatedValue")(function* (machineData: string, owner: string, key: string, declared: boolean) {
-  if (!declared) return yield* new PackageError({ message: `no installed package ${owner} declares ${key}` });
+  if (!declared) {
+    return yield* new PackageError({ message: `no installed package ${owner} declares ${key}` });
+  }
   const values = yield* readGenerated(generatedFile(machineData, owner));
 
-  if (!Object.hasOwn(values, key)) return yield* new PackageError({ message: `${owner}: ${key} has not been generated; run office up` });
+  if (!Object.hasOwn(values, key)) {
+    return yield* new PackageError({ message: `${owner}: ${key} has not been generated; run office up` });
+  }
 
   return values[key];
 });

@@ -4,7 +4,8 @@
 // folder that isn't a checkout of its own, a link, a checkout with another origin, or one without a
 // commit that holds files is named and left alone. Messages never show a URL's credentials.
 import { isAbsolute, join } from "node:path";
-import { Clock, Effect, FileSystem, type PlatformError, Predicate, Stream } from "effect";
+import { Clock, Effect, FileSystem, Predicate, Stream } from "effect";
+import type { PlatformError } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ItemResult } from "@office/sdk";
 import { redactUrl } from "@office/sdk/redact-url";
@@ -24,14 +25,14 @@ export function checkoutPath(name: string): string {
  * credential helper) and what that started, which Git leaves running when it is signalled, with
  * SIGKILL after a grace.
  */
-function git(args: readonly string[], cwd: string, output: "pipe" | "ignore") {
+function git(args: ReadonlyArray<string>, cwd: string, output: "pipe" | "ignore") {
   return ChildProcess.make("git", args, { cwd, env: { GIT_TERMINAL_PROMPT: "0" }, extendEnv: true, detached: true, forceKillAfter: "2 seconds", stdin: "ignore", stdout: "pipe", stderr: output });
 }
 
 const text = (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>) => Stream.mkString(Stream.decodeText(stream));
 
 /** What Git prints, as it prints it, without a network or a write; undefined when Git refuses. */
-const gitOutput = Effect.fnUntraced(function* (args: readonly string[], cwd: string) {
+const gitOutput = Effect.fnUntraced(function* (args: ReadonlyArray<string>, cwd: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
   return yield* Effect.scoped(Effect.gen(function* () {
@@ -43,7 +44,7 @@ const gitOutput = Effect.fnUntraced(function* (args: readonly string[], cwd: str
 });
 
 /** `gitOutput`, trimmed: for a value Git prints on a line of its own. */
-const gitValue = (args: readonly string[], cwd: string) => gitOutput(args, cwd).pipe(Effect.map(output => output?.trim()));
+const gitValue = (args: ReadonlyArray<string>, cwd: string) => gitOutput(args, cwd).pipe(Effect.map(output => output?.trim()));
 
 /** What is at a reference's folder: nothing, a checkout of its own, or something else, said. */
 export type Found = { kind: "missing" } | { kind: "checkout" } | { kind: "other"; problem: string };
@@ -52,7 +53,9 @@ export type Found = { kind: "missing" } | { kind: "checkout" } | { kind: "other"
 function nothingThere(error: PlatformError.PlatformError): boolean {
   const { reason } = error;
 
-  if (Predicate.isTagged(reason, "NotFound")) return true;
+  if (Predicate.isTagged(reason, "NotFound")) {
+    return true;
+  }
 
   return Predicate.isTagged(reason, "BadResource") && reason.cause instanceof Error && "code" in reason.cause && reason.cause.code === "ENOTDIR";
 }
@@ -66,18 +69,28 @@ export const inspect = Effect.fn("references.inspect")(function* (office: string
   const dir = join(root, name);
   const other = (problem: string): Found => ({ kind: "other", problem });
 
-  if ((yield* lstatAt(root))?.type === "SymbolicLink") return other(`is inside ${checkoutRoot}/, which is a link; sync writes only to folders of the office's own`);
+  if ((yield* lstatAt(root))?.type === "SymbolicLink") {
+    return other(`is inside ${checkoutRoot}/, which is a link; sync writes only to folders of the office's own`);
+  }
   const entry = yield* lstatAt(dir);
 
-  if (entry === undefined) return { kind: "missing" } satisfies Found;
+  if (entry === undefined) {
+    return { kind: "missing" } satisfies Found;
+  }
 
-  if (entry.type === "SymbolicLink") return other("is a link; sync writes only to folders of the office's own");
+  if (entry.type === "SymbolicLink") {
+    return other("is a link; sync writes only to folders of the office's own");
+  }
 
-  if (entry.type !== "Directory") return other("is not a folder");
+  if (entry.type !== "Directory") {
+    return other("is not a folder");
+  }
   const top = yield* gitValue(["rev-parse", "--show-toplevel"], dir);
 
   // A plain folder answers with the office's repository, so only a checkout rooted here counts.
-  if (top === undefined || (yield* fs.realPath(top)) !== (yield* fs.realPath(dir))) return other("is not a Git checkout of its own");
+  if (top === undefined || (yield* fs.realPath(top)) !== (yield* fs.realPath(dir))) {
+    return other("is not a Git checkout of its own");
+  }
 
   return { kind: "checkout" } satisfies Found;
 });
@@ -102,17 +115,25 @@ const repositoryOf = (url: string, dir: string) => gitValue(["-C", url, "rev-par
 export const originProblem = Effect.fn("references.originProblem")(function* (dir: string, url: string) {
   const configured = (yield* gitOutput(["config", "--null", "--get-all", "remote.origin.url"], dir))?.split("\0").slice(0, -1) ?? [];
 
-  if (configured.length === 0) return redactUrl(`has no origin remote; the declared origin is ${url}`);
+  if (configured.length === 0) {
+    return redactUrl(`has no origin remote; the declared origin is ${url}`);
+  }
 
-  if (configured.length > 1) return redactUrl(`has more than one origin URL; the declared origin is ${url}`);
+  if (configured.length > 1) {
+    return redactUrl(`has more than one origin URL; the declared origin is ${url}`);
+  }
   const [actual] = configured;
 
-  if (actual === url) return undefined;
+  if (actual === url) {
+    return undefined;
+  }
 
   if (localPath(actual) && localPath(url)) {
     const [at, declared] = [yield* repositoryOf(actual, dir), yield* repositoryOf(url, dir)];
 
-    if (at !== undefined && at === declared) return undefined;
+    if (at !== undefined && at === declared) {
+      return undefined;
+    }
   }
 
   return redactUrl(`has origin ${actual}, not the declared ${url}`);
@@ -123,12 +144,14 @@ export const originProblem = Effect.fn("references.originProblem")(function* (di
  * line ended by a carriage return) at most once a second. Succeeds with its first fatal line when it
  * fails. Credentials in URLs are never shown.
  */
-const streamed = Effect.fnUntraced(function* (args: readonly string[], cwd: string, output: (line: string) => void) {
+const streamed = Effect.fnUntraced(function* (args: ReadonlyArray<string>, cwd: string, output: (line: string) => void) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const lines: string[] = [];
+  const lines: Array<string> = [];
 
   const show = (line: string) => {
-    if (line.trim() === "") return;
+    if (line.trim() === "") {
+      return;
+    }
     const safe = redactUrl(line);
 
     lines.push(safe);
@@ -149,7 +172,9 @@ const streamed = Effect.fnUntraced(function* (args: readonly string[], cwd: stri
         if (pieces[index + 1] === "\r") {
           const now = yield* Clock.currentTimeMillis;
 
-          if (now - meter < 1000) continue;
+          if (now - meter < 1000) {
+            continue;
+          }
           meter = now;
         }
 
@@ -166,7 +191,9 @@ const streamed = Effect.fnUntraced(function* (args: readonly string[], cwd: stri
     return exit;
   }));
 
-  if (status === 0) return undefined;
+  if (status === 0) {
+    return undefined;
+  }
 
   return lines.find(line => line.startsWith("fatal:")) ?? lines.at(-1) ?? `git ${args[0]} exited ${status}`;
 });
@@ -176,11 +203,13 @@ const done = (summary: string): ItemResult => ({ ok: true, summary });
 const stopped = (reason: string): ItemResult => ({ ok: false, reason });
 
 /** Runs each Git command in `dir` in turn; the first failure's line, or undefined when all succeed. */
-const steps = Effect.fnUntraced(function* (commands: readonly (readonly string[])[], dir: string, output: (line: string) => void) {
+const steps = Effect.fnUntraced(function* (commands: ReadonlyArray<ReadonlyArray<string>>, dir: string, output: (line: string) => void) {
   for (const args of commands) {
     const failed = yield* streamed(args, dir, output);
 
-    if (failed !== undefined) return failed;
+    if (failed !== undefined) {
+      return failed;
+    }
   }
 
   return undefined;
@@ -203,7 +232,9 @@ export const refresh = Effect.fn("references.refresh")(function* (office: string
   const found = yield* inspect(office, reference.name);
   const refused = (reason: string) => stopped(`${checkoutPath(reference.name)} ${reason}; not updated, and left as it is`);
 
-  if (found.kind === "other") return refused(found.problem);
+  if (found.kind === "other") {
+    return refused(found.problem);
+  }
 
   if (found.kind === "missing") {
     yield* fs.makeDirectory(root, { recursive: true });
@@ -213,9 +244,13 @@ export const refresh = Effect.fn("references.refresh")(function* (office: string
     return yield* Effect.gen(function* () {
       const failed = yield* steps([["init", "--quiet"], ["remote", "add", "--", "origin", reference.url], fetch, checkout], staging, output);
 
-      if (failed !== undefined) return stopped(failed);
+      if (failed !== undefined) {
+        return stopped(failed);
+      }
 
-      if ((yield* inspect(office, reference.name)).kind !== "missing") return refused("appeared while it was cloned");
+      if ((yield* inspect(office, reference.name)).kind !== "missing") {
+        return refused("appeared while it was cloned");
+      }
       yield* fs.rename(staging, dir);
 
       return done(reference.ref === undefined ? "cloned" : `cloned at ${reference.ref}`);
@@ -224,14 +259,20 @@ export const refresh = Effect.fn("references.refresh")(function* (office: string
 
   const problem = yield* originProblem(dir, reference.url);
 
-  if (problem !== undefined) return refused(problem);
+  if (problem !== undefined) {
+    return refused(problem);
+  }
   const before = yield* gitValue(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], dir);
 
   // A forced checkout would overwrite the files of a checkout without a commit.
-  if (before === undefined && (yield* fs.readDirectory(dir)).some(name => name !== ".git")) return refused("has no commit and holds files besides .git; move it aside so sync can clone it afresh");
+  if (before === undefined && (yield* fs.readDirectory(dir)).some(name => name !== ".git")) {
+    return refused("has no commit and holds files besides .git; move it aside so sync can clone it afresh");
+  }
   const failed = yield* steps([fetch, checkout], dir, output);
 
-  if (failed !== undefined) return stopped(failed);
+  if (failed !== undefined) {
+    return stopped(failed);
+  }
 
   return done((yield* gitValue(["rev-parse", "HEAD"], dir)) === before ? "current" : reference.ref === undefined ? "updated" : `updated to ${reference.ref}`);
 });

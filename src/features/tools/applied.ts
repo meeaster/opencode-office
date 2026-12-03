@@ -8,10 +8,13 @@
 // Desired pins in office.lock never reach either.
 import { basename, join, relative } from "node:path";
 
-import { Effect, FileSystem, Option, type PlatformError } from "effect";
+import { Effect, FileSystem, Option } from "effect";
+import type { PlatformError } from "effect";
 
-import { activeBin, type AppliedRecord, type AppliedTool, currentLink, driftMessage, driftOf, readRecord, toolsLocationPath, type ToolsLocation } from "../../../packages/tools/applied.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { activeBin, currentLink, driftMessage, driftOf, readRecord, toolsLocationPath } from "../../../packages/tools/applied.ts";
+import type { AppliedRecord, AppliedTool, ToolsLocation } from "../../../packages/tools/applied.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 
 export type { AppliedExecutable, AppliedTool } from "../../../packages/tools/applied.ts";
@@ -40,7 +43,9 @@ export const ownedFolder = Effect.fn("applied.ownedFolder")(function* (path: str
 
   yield* fs.makeDirectory(path, { recursive: true });
 
-  if ((yield* fs.lstat(path)).type !== "Directory") return yield* new OfficeError({ message: `${path} is a link or not a folder, so office doesn't write its tools there; move it aside` });
+  if ((yield* fs.lstat(path)).type !== "Directory") {
+    return yield* new OfficeError({ message: `${path} is a link or not a folder, so office doesn't write its tools there; move it aside` });
+  }
 
   return path;
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
@@ -71,7 +76,9 @@ export const activate = Effect.fn("applied.activate")(function* (office: Pick<Of
   const link = currentLink(tools);
   const current = yield* fs.lstat(link).pipe(notFound);
 
-  if (current !== undefined && current.type !== "SymbolicLink") return yield* new OfficeError({ message: `${link} isn't the link office switches between its tool generations; move it aside` });
+  if (current !== undefined && current.type !== "SymbolicLink") {
+    return yield* new OfficeError({ message: `${link} isn't the link office switches between its tool generations; move it aside` });
+  }
   const previous = current === undefined ? undefined : yield* fs.readLink(link);
   const folder = yield* fs.makeTempDirectory({ directory: generations, prefix: "g-" });
   const bin = join(folder, "bin");
@@ -80,7 +87,9 @@ export const activate = Effect.fn("applied.activate")(function* (office: Pick<Of
   yield* fs.makeDirectory(bin);
 
   for (const tool of applied.tools.values()) {
-    for (const [name, executable] of Object.entries(tool.bin)) yield* fs.symlink(executable.path, join(bin, name));
+    for (const [name, executable] of Object.entries(tool.bin)) {
+      yield* fs.symlink(executable.path, join(bin, name));
+    }
   }
 
   yield* fs.writeFileString(join(folder, "applied.json"), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o644 });
@@ -89,10 +98,14 @@ export const activate = Effect.fn("applied.activate")(function* (office: Pick<Of
   yield* fs.symlink(relative(tools, folder), next);
   yield* fs.rename(next, link);
 
-  if (previous === undefined) return;
+  if (previous === undefined) {
+    return;
+  }
   const replaced = join(tools, previous);
 
-  if (relative(generations, replaced) === basename(replaced) && generationName.test(basename(replaced)) && (yield* fs.lstat(replaced).pipe(notFound))?.type === "Directory") yield* fs.remove(replaced, { recursive: true, force: true });
+  if (relative(generations, replaced) === basename(replaced) && generationName.test(basename(replaced)) && (yield* fs.lstat(replaced).pipe(notFound))?.type === "Directory") {
+    yield* fs.remove(replaced, { recursive: true, force: true });
+  }
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 /**
@@ -106,10 +119,14 @@ export const appliedExecutable = Effect.fn("applied.appliedExecutable")(function
   for (const [name, tool] of (yield* readApplied(office)).tools) {
     const executable = tool.bin[bin];
 
-    if (executable === undefined) continue;
+    if (executable === undefined) {
+      continue;
+    }
     const drift = yield* driftOf(tools, bin, executable);
 
-    if (Option.isSome(drift)) return yield* new OfficeError({ message: driftMessage(name, tool.version, drift.value, tools) });
+    if (Option.isSome(drift)) {
+      return yield* new OfficeError({ message: driftMessage(name, tool.version, drift.value, tools) });
+    }
 
     return { path: executable.path, version: tool.version };
   }
@@ -125,7 +142,9 @@ export const publishToolsLocation = Effect.fn("applied.publishToolsLocation")(fu
   const path = join(office.dir, toolsLocationPath);
   const info = yield* fs.lstat(path).pipe(notFound);
 
-  if (info?.type === "File" && new TextDecoder("utf-8", { ignoreBOM: true }).decode(yield* fs.readFile(path)) === text) return [];
+  if (info?.type === "File" && new TextDecoder("utf-8", { ignoreBOM: true }).decode(yield* fs.readFile(path)) === text) {
+    return [];
+  }
   yield* atomicWrite(path, text, 0o644);
 
   return [`wrote ${toolsLocationPath}`];

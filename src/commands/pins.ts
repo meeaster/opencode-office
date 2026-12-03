@@ -7,12 +7,15 @@
 import { Effect, Result } from "effect";
 import { Command } from "effect/cli";
 import type { ChildProcessSpawner } from "effect/process";
-import { type Office, OfficeError, withScalar } from "../office.ts";
-import { failure, isFailure, type Change } from "../lib/change.ts";
+import { OfficeError, withScalar } from "../office.ts";
+import type { Office } from "../office.ts";
+import { failure, isFailure } from "../lib/change.ts";
+import type { Change } from "../lib/change.ts";
 import { fullCommit, sourceDifferences } from "../loader/sources/copies.ts";
 import { requirePackageOwnership, resolvePackages } from "../loader/sources/selection.ts";
 import type { Stage } from "../report/index.ts";
-import { resolveRef, resolveTrack, type Resolved, short } from "../track.ts";
+import { resolveRef, resolveTrack, short } from "../track.ts";
+import type { Resolved } from "../track.ts";
 import { publishPackages } from "../loader/publication/publish.ts";
 import { readLockSection } from "../versions.ts";
 import { commandOffice, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
@@ -33,9 +36,11 @@ class UpdateProgress {
 
   constructor(private readonly stage: Stage) {}
 
-  push(...lines: Change[]): Effect.Effect<void> {
+  push(...lines: Array<Change>): Effect.Effect<void> {
     return Effect.forEach(lines, line => {
-      if (!isFailure(line)) return this.stage.note(line);
+      if (!isFailure(line)) {
+        return this.stage.note(line);
+      }
       this.failed++;
 
       return this.stage.error(line.failure);
@@ -43,7 +48,9 @@ class UpdateProgress {
   }
 
   finish(): Effect.Effect<void, OfficeError> {
-    if (this.failed > 0) return Effect.andThen(this.stage.fail(`${this.updated} updated, ${this.failed} failed`), Effect.fail(new OfficeError({ message: "Fix the failures above and run the update again" })));
+    if (this.failed > 0) {
+      return Effect.andThen(this.stage.fail(`${this.updated} updated, ${this.failed} failed`), Effect.fail(new OfficeError({ message: "Fix the failures above and run the update again" })));
+    }
 
     return this.stage.done(this.updated === 0 ? "nothing to update" : `${this.updated} updated`);
   }
@@ -64,7 +71,7 @@ export const updatePackages = Effect.fn("pins.updatePackages")(function* (loaded
   yield* requirePackageOwnership(loaded);
   const office = loaded;
 
-  const pending: PackageMove[] = [];
+  const pending: Array<PackageMove> = [];
   const lines = new UpdateProgress(stage);
   const tracked = office.packages.flatMap((entry, index) => (entry.source === undefined ? [] : [{ entry, index, source: entry.source }]));
   const remote = new Map((yield* resolvePackages(office)).packages.flatMap(item => item.kind === "remote" ? [[item.entry.name, item.dir]] : []));
@@ -163,7 +170,9 @@ export const updatePackages = Effect.fn("pins.updatePackages")(function* (loaded
     }
   }
 
-  if (tracked.length === 0) yield* lines.push("office.yaml lists no packages from other repositories to update");
+  if (tracked.length === 0) {
+    yield* lines.push("office.yaml lists no packages from other repositories to update");
+  }
   yield* lines.finish();
 });
 

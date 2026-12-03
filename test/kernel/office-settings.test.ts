@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { settingsSchema } from "../../packages/skills/settings.ts";
-import { loadOffice, type PackageEntry, replacePackageSetting } from "../../src/office.ts";
+import { loadOffice, replacePackageSetting } from "../../src/office.ts";
+import type { PackageEntry } from "../../src/office.ts";
 import { schemaSettings } from "../../src/loader/definitions/settings.ts";
 import { EffectSettings, parseManifest } from "../../src/loader/sources/manifest-schema.ts";
 import { readOffice } from "../support/office.ts";
@@ -46,14 +47,16 @@ packages:
 const manifest = parseManifest("skills", { settings: new EffectSettings(settingsSchema) });
 
 function validate(entry: PackageEntry) {
-  if (Result.isFailure(manifest)) throw new Error(manifest.failure.join("; "));
+  if (Result.isFailure(manifest)) {
+    throw new Error(manifest.failure.join("; "));
+  }
 
   return schemaSettings({ entry }, manifest.success, "packages/skills/office.ts");
 }
 
 const file = () => readFileSync(join(dir, "office.yaml"), "utf8");
 
-function replace(path: (string | number)[], value: string | number | boolean, name = "skills") {
+function replace(path: Array<string | number>, value: string | number | boolean, name = "skills") {
   return replacePackageSetting(dir, name, path, value, validate);
 }
 
@@ -128,7 +131,7 @@ packages:
 test("a block scalar's header keeps its exact spacing, comment and line ending, and the file its final bytes", async () => {
   const entry = (title: string) => `name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: notes\n    settings:\n      title: ${title}`;
 
-  const cases: [string, string][] = [
+  const cases: Array<[string, string]> = [
     [entry("|  # keep-final-byte"), entry(`"one\\ntwo"  # keep-final-byte`)],
     [entry("|-2   # spaced\n        first\n        second"), entry(`"one\\ntwo"   # spaced`)],
     [entry(">+\n        first\n\n      after: x\n"), entry(`"one\\ntwo"\n      after: x\n`)],
@@ -148,7 +151,7 @@ test("a block-scalar pin keeps its header's own line ending when its body's diff
   const source = (ref: string, after: string) => `# The office.\r\nname: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: skills\n    settings:\n      enabled: [review] # chosen\r\n      sources:\n        - repo: https://example.com/handbook.git\n          skills: [{ name: review, path: engineering/review }]\n          ref: ${ref}${after}`;
   const following = "          # after the pin\r\n          track: main\n      # trailing\r\n";
 
-  const cases: [string, string][] = [
+  const cases: Array<[string, string]> = [
     [source(`|-  # pin\r\n            ${old}\n`, following), source(`${next}  # pin\r\n`, following)],
     [source(`|2-\n            ${old}\r\n`, following), source(`${next}\n`, following)],
     [source(`|-2 # pin\r\n            ${old}\n`, following.replaceAll("\r\n", "\n")), source(`${next} # pin\r\n`, following.replaceAll("\r\n", "\n"))],

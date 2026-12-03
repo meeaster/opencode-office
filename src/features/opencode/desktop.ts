@@ -1,4 +1,5 @@
-import { failure, type Change } from "../../lib/change.ts";
+import { failure } from "../../lib/change.ts";
+import type { Change } from "../../lib/change.ts";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -35,7 +36,7 @@ export type Probe = {
   exists(path: string): Effect.Effect<boolean>;
   read(path: string): Effect.Effect<string, unknown>;
   /** Runs a command and succeeds with its standard output; fails when it fails. */
-  run(command: string, args: string[]): Effect.Effect<string, { readonly message: string }>;
+  run(command: string, args: Array<string>): Effect.Effect<string, { readonly message: string }>;
 };
 
 const probeVariables = Effect.all({
@@ -51,13 +52,15 @@ const systemProbe = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const { home, ...env } = yield* probeVariables;
 
-  const run = (command: string, args: string[]) => Effect.scoped(Effect.gen(function* () {
+  const run = (command: string, args: Array<string>) => Effect.scoped(Effect.gen(function* () {
     // Windows commands run from a Windows folder, so cmd.exe doesn't warn about a UNC current folder.
     const cwd = (yield* fs.exists("/mnt/c").pipe(Effect.orElseSucceed(() => false))) ? "/mnt/c" : "/";
     const child = yield* spawner.spawn(ChildProcess.make(command, args, { cwd, detached: false, stdin: "ignore", stderr: "ignore" }));
     const [stdout, status] = yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode], { concurrency: "unbounded" });
 
-    if (Number(status) !== 0) return yield* new OfficeError({ message: `Command failed: ${[command, ...args].join(" ")}` });
+    if (Number(status) !== 0) {
+      return yield* new OfficeError({ message: `Command failed: ${[command, ...args].join(" ")}` });
+    }
 
     return stdout;
   })).pipe(
@@ -81,7 +84,9 @@ function localMachine(label: string, configDir: string, panelsDir: string): AppM
 
 const isWsl = Effect.fnUntraced(function* (probe: Probe) {
   // WSL_DISTRO_NAME can be empty in agent shells, so the kernel and the interop entry decide.
-  if (yield* probe.exists("/proc/sys/fs/binfmt_misc/WSLInterop")) return true;
+  if (yield* probe.exists("/proc/sys/fs/binfmt_misc/WSLInterop")) {
+    return true;
+  }
 
   return yield* probe.read("/proc/version").pipe(Effect.map((text) => text.toLowerCase().includes("microsoft")), Effect.orElseSucceed(() => false));
 });
@@ -89,7 +94,7 @@ const isWsl = Effect.fnUntraced(function* (probe: Probe) {
 /** Windows, seen from WSL: the profile and local app data folders, through cmd.exe and wslpath. */
 const windows = Effect.fnUntraced(function* (probe: Probe) {
   let printed: string | undefined;
-  const failures: string[] = [];
+  const failures: Array<string> = [];
 
   // Windows' folders are often left off WSL's PATH.
   for (const command of ["cmd.exe", "/mnt/c/Windows/System32/cmd.exe"]) {
@@ -104,15 +109,21 @@ const windows = Effect.fnUntraced(function* (probe: Probe) {
     failures.push(`${command}: ${ran.failure.message.split("\n")[0]}`);
   }
 
-  if (printed === undefined) return { kind: "unreachable", reason: `this is WSL, but Windows couldn't be asked for its folders (${failures.join("; ")})` } satisfies Location;
+  if (printed === undefined) {
+    return { kind: "unreachable", reason: `this is WSL, but Windows couldn't be asked for its folders (${failures.join("; ")})` } satisfies Location;
+  }
 
   const [profile = "", local = ""] = printed.trim().split("|");
 
-  if (!/^[A-Za-z]:\\/.test(profile) || !/^[A-Za-z]:\\/.test(local)) return { kind: "unreachable", reason: `this is WSL, but Windows answered ${JSON.stringify(printed.trim())} for its profile and app data folders` } satisfies Location;
+  if (!/^[A-Za-z]:\\/.test(profile) || !/^[A-Za-z]:\\/.test(local)) {
+    return { kind: "unreachable", reason: `this is WSL, but Windows answered ${JSON.stringify(printed.trim())} for its profile and app data folders` } satisfies Location;
+  }
 
   const mapped = yield* Effect.forEach([profile, local], (path) => probe.run("wslpath", ["-u", path]).pipe(Effect.map((text) => text.trim())), { concurrency: 1 }).pipe(Effect.result);
 
-  if (Result.isFailure(mapped)) return { kind: "unreachable", reason: `this is WSL, but wslpath couldn't map Windows' folders: ${mapped.failure.message.split("\n")[0]}` } satisfies Location;
+  if (Result.isFailure(mapped)) {
+    return { kind: "unreachable", reason: `this is WSL, but wslpath couldn't map Windows' folders: ${mapped.failure.message.split("\n")[0]}` } satisfies Location;
+  }
 
   const [profileDir = "", localDir = ""] = mapped.success;
   const panels = `${local}\\office\\gui`;
@@ -134,9 +145,13 @@ export const locate = Effect.fn("opencode.locate")(function* (given?: Probe, pro
   const configDir = probe.env[configDirVariable];
   const panelsDir = probe.env[panelsDirVariable];
 
-  if (configDir !== undefined && configDir !== "" && panelsDir !== undefined && panelsDir !== "") return { kind: "app", machine: localMachine(`the app machine ${configDirVariable} and ${panelsDirVariable} stand for`, configDir, panelsDir) } satisfies Location;
+  if (configDir !== undefined && configDir !== "" && panelsDir !== undefined && panelsDir !== "") {
+    return { kind: "app", machine: localMachine(`the app machine ${configDirVariable} and ${panelsDirVariable} stand for`, configDir, panelsDir) } satisfies Location;
+  }
 
-  if (yield* isWsl(probe)) return probeWindows ? yield* windows(probe) : { kind: "unreachable", reason: "Windows folders require a machine probe" } satisfies Location;
+  if (yield* isWsl(probe)) {
+    return probeWindows ? yield* windows(probe) : { kind: "unreachable", reason: "Windows folders require a machine probe" } satisfies Location;
+  }
 
   const config = probe.env.XDG_CONFIG_HOME || join(probe.home, ".config");
   const data = probe.env.XDG_DATA_HOME || join(probe.home, ".local/share");
@@ -154,8 +169,8 @@ export const configFile = Effect.fn("opencode.configFile")(function* (machine: A
 type Token = { kind: string; start: number; end: number; text: string };
 
 /** The JSON tokens of a JSONC text, without whitespace and comments; undefined when a string or comment never ends. */
-function tokens(text: string): Token[] | undefined {
-  const found: Token[] = [];
+function tokens(text: string): Array<Token> | undefined {
+  const found: Array<Token> = [];
 
   for (let at = 0; at < text.length; ) {
     const char = text.charAt(at);
@@ -169,15 +184,21 @@ function tokens(text: string): Token[] | undefined {
     } else if (text.startsWith("/*", at)) {
       const end = text.indexOf("*/", at + 2);
 
-      if (end === -1) return undefined;
+      if (end === -1) {
+        return undefined;
+      }
 
       at = end + 2;
     } else if (char === '"') {
       let end = at + 1;
 
-      while (end < text.length && text.charAt(end) !== '"') end += text.charAt(end) === "\\" ? 2 : 1;
+      while (end < text.length && text.charAt(end) !== '"') {
+        end += text.charAt(end) === "\\" ? 2 : 1;
+      }
 
-      if (end >= text.length) return undefined;
+      if (end >= text.length) {
+        return undefined;
+      }
 
       found.push({ kind: "string", start: at, end: end + 1, text: text.slice(at, end + 1) });
       at = end + 1;
@@ -240,25 +261,36 @@ export type ConfigEdit = { kind: "present" } | { kind: "added"; text: string } |
 export function withPlugin(text: string, url: string): ConfigEdit {
   const before = parseConfig(text);
 
-  if (Result.isFailure(before)) return { kind: "failed", reason: `it doesn't parse as a configuration: ${before.failure.join("; ")}` };
+  if (Result.isFailure(before)) {
+    return { kind: "failed", reason: `it doesn't parse as a configuration: ${before.failure.join("; ")}` };
+  }
 
-  if ((before.success.plugins ?? []).includes(url)) return { kind: "present" };
+  if ((before.success.plugins ?? []).includes(url)) {
+    return { kind: "present" };
+  }
 
   const found = tokens(text);
 
-  if (found === undefined || found[0]?.kind !== "{") return { kind: "failed", reason: "it isn't one JSON object" };
+  if (found === undefined || found[0]?.kind !== "{") {
+    return { kind: "failed", reason: "it isn't one JSON object" };
+  }
 
   const entry = JSON.stringify(url);
   let depth = 0;
   let edited: string | undefined;
 
   for (const [index, token] of found.entries()) {
-    if (token.kind === "{" || token.kind === "[") depth++;
-    else if (token.kind === "}" || token.kind === "]") depth--;
+    if (token.kind === "{" || token.kind === "[") {
+      depth++;
+    } else if (token.kind === "}" || token.kind === "]") {
+      depth--;
+    }
 
     const open = found[index + 2];
 
-    if (depth !== 1 || token.kind !== "string" || token.text !== '"plugins"' || found[index + 1]?.kind !== ":" || open?.kind !== "[") continue;
+    if (depth !== 1 || token.kind !== "string" || token.text !== '"plugins"' || found[index + 1]?.kind !== ":" || open?.kind !== "[") {
+      continue;
+    }
 
     // The list's closing bracket, and its last token before it.
     let level = 0;
@@ -267,14 +299,19 @@ export function withPlugin(text: string, url: string): ConfigEdit {
     for (; close < found.length; close++) {
       const kind = found[close]?.kind;
 
-      if (kind === "[" || kind === "{") level++;
-      else if ((kind === "]" || kind === "}") && --level === 0) break;
+      if (kind === "[" || kind === "{") {
+        level++;
+      } else if ((kind === "]" || kind === "}") && --level === 0) {
+        break;
+      }
     }
 
     const first = found[index + 3];
     const last = found[close - 1];
 
-    if (first === undefined || last === undefined || close >= found.length) break;
+    if (first === undefined || last === undefined || close >= found.length) {
+      break;
+    }
 
     if (last === open) {
       edited = `${text.slice(0, open.end)}${entry}${text.slice(open.end)}`;
@@ -300,7 +337,9 @@ export function withPlugin(text: string, url: string): ConfigEdit {
         : `${text.slice(0, brace.end)}${separator(text, brace.end, firstKey)}"plugins": [${entry}],${text.slice(brace.end)}`;
   }
 
-  if (edited === undefined) return { kind: "failed", reason: "its plugins list couldn't be found in the text" };
+  if (edited === undefined) {
+    return { kind: "failed", reason: "its plugins list couldn't be found in the text" };
+  }
 
   const after = parseConfig(edited);
   const expected = { ...before.success, plugins: [...(before.success.plugins ?? []), url] };
@@ -313,10 +352,14 @@ export const isRegistered = Effect.fn("opencode.isRegistered")(function* (machin
   const fs = yield* FileSystem.FileSystem;
   const path = yield* configFile(machine);
 
-  if (!(yield* exists(path))) return false;
+  if (!(yield* exists(path))) {
+    return false;
+  }
 
   return yield* Effect.gen(function* () {
-    if ((yield* fs.stat(path)).type !== "File") return undefined;
+    if ((yield* fs.stat(path)).type !== "File") {
+      return undefined;
+    }
 
     const text = yield* fs.readFileString(path);
     const read = decode(Registration, Bun.JSONC.parse(text), openDecodeOptions);
@@ -338,16 +381,20 @@ export const register = Effect.fn("opencode.register")(function* (machine: AppMa
     yield* fs.makeDirectory(machine.configDir, { recursive: true });
     yield* fs.writeFileString(path, `${JSON.stringify({ plugins: [url] }, null, 2)}\n`);
 
-    const created: Change[] = [`created ${path} with ${url} in plugins`];
+    const created: Array<Change> = [`created ${path} with ${url} in plugins`];
 
     return created;
   }
 
   const edit = withPlugin(yield* readText(path), url);
 
-  if (edit.kind === "present") return [];
+  if (edit.kind === "present") {
+    return [];
+  }
 
-  if (edit.kind === "failed") return [failure(`FAILED to add ${url} to plugins in ${path}: ${edit.reason}; add it yourself`)];
+  if (edit.kind === "failed") {
+    return [failure(`FAILED to add ${url} to plugins in ${path}: ${edit.reason}; add it yourself`)];
+  }
 
   yield* fs.writeFileString(path, edit.text);
 
@@ -388,7 +435,9 @@ export function panelDir(machine: AppMachine, name: string): string {
 export const installedPanelNames = Effect.fn("opencode.installedPanelNames")(function* (machine: AppMachine) {
   const fs = yield* FileSystem.FileSystem;
 
-  if (!(yield* exists(machine.panelsDir))) return [];
+  if (!(yield* exists(machine.panelsDir))) {
+    return [];
+  }
 
   return (yield* fs.readDirectoryEntries(machine.panelsDir)).flatMap((entry) => (entry.type === "Directory" ? [entry.name] : []));
 }, officeFailure);
@@ -399,7 +448,9 @@ export const readPanelRecord = Effect.fn("opencode.readPanelRecord")(function* (
   const path = join(panelDir(machine, name), panelRecordFile);
 
   return yield* Effect.gen(function* () {
-    if ((yield* typeAt(path)) !== "File") return undefined;
+    if ((yield* typeAt(path)) !== "File") {
+      return undefined;
+    }
 
     return Result.getOrUndefined(Result.flatMap(parseJson(yield* fs.readFileString(path)), document => decode(PanelRecord, document, openDecodeOptions)));
   }).pipe(Effect.orElseSucceed(() => undefined));
@@ -437,7 +488,7 @@ export const installPanel = Effect.fn("opencode.installPanel")(function* (machin
   const hash = yield* sha256(content);
   const state = yield* panelState(machine, panel);
   const recorded = state.record?.sha256 === hash && state.record.office === office.name && state.record.dir === office.dir;
-  const changes: Change[] = [];
+  const changes: Array<Change> = [];
 
   if (!state.current || !recorded) {
     const manifest = `${JSON.stringify({ name: panelId(panel.name), exports: { "./gui-experimental": `./${installedBundle}` } }, null, 2)}\n`;

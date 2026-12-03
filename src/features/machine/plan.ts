@@ -40,7 +40,9 @@ export const machineReconciliation = Effect.map(Effect.all([UserSystemd, Mise]),
   }),
   afterPlacement: firstFirewallInstallNotice,
   initialReport: () => Effect.gen(function* () {
-    if (!(yield* miseGlobalConfigFile)) return [];
+    if (!(yield* miseGlobalConfigFile)) {
+      return [];
+    }
 
     return [{ ok: "warn", name: "machine", detail: "MISE_GLOBAL_CONFIG_FILE is set here, which makes mise ignore its global conf.d and so the office's linked tools; unset it" } satisfies MachineLine];
   }),

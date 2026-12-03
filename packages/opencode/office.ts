@@ -1,5 +1,6 @@
 import { Effect } from "effect";
-import { type Lifecycle, Package, PackageError, type Problem } from "@office/sdk";
+import { Package, PackageError } from "@office/sdk";
+import type { Lifecycle, Problem } from "@office/sdk";
 import { mergedConfig, writeConfig, writtenConfig } from "./config.ts";
 import { opencode } from "./handles.ts";
 
@@ -20,18 +21,26 @@ export default Package.define({
   }).pipe(Effect.mapError(failure)),
   check: inputs => Effect.gen(function* () {
     const configured = inputs.entries(opencode.config);
-    const problems: Problem[] = [];
+    const problems: Array<Problem> = [];
 
-    if (configured.length === 0 && (yield* writtenConfig(inputs.machineData)) === undefined) return problems;
+    if (configured.length === 0 && (yield* writtenConfig(inputs.machineData)) === undefined) {
+      return problems;
+    }
     const merged = yield* Effect.result(merge(inputs));
 
-    if (merged._tag === "Failure") return [{ level: "failed", message: merged.failure.message } satisfies Problem];
+    if (merged._tag === "Failure") {
+      return [{ level: "failed", message: merged.failure.message } satisfies Problem];
+    }
     const { text, leftOut } = merged.success;
 
-    for (const { entry, file } of leftOut) problems.push({ level: "warning", message: `opencode.config: ${entry.value.key} from the ${entry.owner} package is left out: ${file} sets it` });
+    for (const { entry, file } of leftOut) {
+      problems.push({ level: "warning", message: `opencode.config: ${entry.value.key} from the ${entry.owner} package is left out: ${file} sets it` });
+    }
 
     if (inputs.office.mode === "host") {
-      for (const entry of configured) problems.push({ level: "warning", message: `opencode.config: ${entry.value.key} from the ${entry.owner} package reaches no server: opencode.managed is off` });
+      for (const entry of configured) {
+        problems.push({ level: "warning", message: `opencode.config: ${entry.value.key} from the ${entry.owner} package reaches no server: opencode.managed is off` });
+      }
     } else if ((yield* writtenConfig(inputs.machineData)) !== text) {
       problems.push({ level: "warning", message: "opencode.config: the managed server's config entries changed since the last sync; run office sync, then office up" });
     }

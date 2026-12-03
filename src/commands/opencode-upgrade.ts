@@ -3,8 +3,10 @@ import { dirname, join } from "node:path";
 import { machineFolders } from "../features/machine/paths.ts";
 import { applyAgentServerVersion, inManagedServer, updatePeer } from "../features/opencode/host-server.ts";
 import { recordedUpgradeLaunch } from "../features/opencode/server-units.ts";
-import { type Office, OfficeError } from "../office.ts";
-import { Console, Deferred, Effect, Option, type PlatformError, Stream } from "effect";
+import { OfficeError } from "../office.ts";
+import type { Office } from "../office.ts";
+import { Console, Deferred, Effect, Option, Stream } from "effect";
+import type { PlatformError } from "effect";
 import { Command } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { commandOffice, exitStatus, inReader, OfficeFlag } from "./invocation.ts";
@@ -62,7 +64,7 @@ const upgradeEnvironment = Effect.gen(function* () {
   return { ...managedAgentEnvironment, CI: "1", ...yield* passedOn(inherited) };
 });
 
-const executeUpgrade = Effect.fnUntraced(function* (envFile: string, programDir: string, command: readonly string[]) {
+const executeUpgrade = Effect.fnUntraced(function* (envFile: string, programDir: string, command: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const env = { ...(yield* upgradeEnvironment), [behindSfwVariable]: "1" };
 
@@ -71,7 +73,9 @@ const executeUpgrade = Effect.fnUntraced(function* (envFile: string, programDir:
   const child = ChildProcess.make("/bin/sh", ["-ec", script, "sh", envFile, programDir, ...command], { cwd: "/", env, detached: false, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
   const code = yield* Effect.scoped(Effect.flatMap(spawner.spawn(child), (handle) => handle.exitCode)).pipe(officeFailure);
 
-  if (code !== 0) return yield* new OfficeError({ message: `native updater exited ${code}` });
+  if (code !== 0) {
+    return yield* new OfficeError({ message: `native updater exited ${code}` });
+  }
 });
 
 const openCodeVersion = Effect.fnUntraced(function* (program: string) {
@@ -87,20 +91,28 @@ const openCodeVersion = Effect.fnUntraced(function* (program: string) {
     Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.fail(new OfficeError({ message: `${program} --version did not answer within 10s` })) }),
   );
 
-  if (code !== 0) return yield* new OfficeError({ message: `${program} --version exited ${code}` });
+  if (code !== 0) {
+    return yield* new OfficeError({ message: `${program} --version exited ${code}` });
+  }
 
   const version = /^(?:opencode )?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)$/i.exec(out.trim())?.[1];
 
-  if (version === undefined) return yield* new OfficeError({ message: "the installed OpenCode did not report a release version" });
+  if (version === undefined) {
+    return yield* new OfficeError({ message: "the installed OpenCode did not report a release version" });
+  }
 
   return version;
 });
 
 /** Manual and timer invocations enter the same locked narrow operation. */
 export const upgradeManagedOpenCode = Effect.fn("opencode-upgrade.run")(function* (office: Office) {
-  if (office.opencode.managed === undefined || process.platform !== "linux") return yield* new OfficeError({ message: "OpenCode upgrades require a managed Linux host" });
+  if (office.opencode.managed === undefined || process.platform !== "linux") {
+    return yield* new OfficeError({ message: "OpenCode upgrades require a managed Linux host" });
+  }
 
-  if (yield* inManagedServer(office)) return yield* new OfficeError({ message: `run office cron run ${opencodeUpgradeJob} from a separate terminal, not one owned by the managed server` });
+  if (yield* inManagedServer(office)) {
+    return yield* new OfficeError({ message: `run office cron run ${opencodeUpgradeJob} from a separate terminal, not one owned by the managed server` });
+  }
 
   return yield* withUpgradeLock(Effect.gen(function* () {
     const launch = yield* recordedUpgradeLaunch(office);
@@ -113,11 +125,17 @@ export const upgradeManagedOpenCode = Effect.fn("opencode-upgrade.run")(function
 
     // A server that stopped meanwhile is left alone: nothing more to upgrade.
     const upgrade = Effect.gen(function* () {
-      if (launch.sfw === undefined) return yield* new OfficeError({ message: "recorded Socket Firewall is unavailable; OpenCode is not upgraded without screening" });
+      if (launch.sfw === undefined) {
+        return yield* new OfficeError({ message: "recorded Socket Firewall is unavailable; OpenCode is not upgraded without screening" });
+      }
 
-      if (launch.program !== join((yield* machineFolders).opencodeBin, "opencode")) return yield* new OfficeError({ message: "OpenCode needs its native ~/.opencode/bin/opencode launcher for unattended updates" });
+      if (launch.program !== join((yield* machineFolders).opencodeBin, "opencode")) {
+        return yield* new OfficeError({ message: "OpenCode needs its native ~/.opencode/bin/opencode launcher for unattended updates" });
+      }
 
-      if (!(yield* attempt(updatePeer(office)))) return;
+      if (!(yield* attempt(updatePeer(office)))) {
+        return;
+      }
 
       yield* Console.log("office: running sfw opencode upgrade");
       yield* executeUpgrade(launch.env, dirname(launch.program), [launch.sfw, "opencode", "upgrade"]);
@@ -125,12 +143,19 @@ export const upgradeManagedOpenCode = Effect.fn("opencode-upgrade.run")(function
       const installed = yield* openCodeVersion(launch.program);
       const peer = yield* attempt(updatePeer(office));
 
-      if (peer === undefined) return;
+      if (peer === undefined) {
+        return;
+      }
 
-      if (compareVersions(installed, peer.version) < 0) return yield* new OfficeError({ message: `installed OpenCode ${installed} is older than the running ${peer.version}; leaving the server alone` });
+      if (compareVersions(installed, peer.version) < 0) {
+        return yield* new OfficeError({ message: `installed OpenCode ${installed} is older than the running ${peer.version}; leaving the server alone` });
+      }
 
-      if (!peer.owned || peer.version !== installed) yield* attempt(applyAgentServerVersion(office, launch.program, installed, peer));
-      else yield* Console.log(`office: managed OpenCode ${installed} is already current at PID ${peer.pid}`);
+      if (!peer.owned || peer.version !== installed) {
+        yield* attempt(applyAgentServerVersion(office, launch.program, installed, peer));
+      } else {
+        yield* Console.log(`office: managed OpenCode ${installed} is already current at PID ${peer.pid}`);
+      }
     });
 
     return yield* upgrade.pipe(Effect.as(0), Effect.catch((error) => Console.error(`office: OpenCode update failed: ${error.message}`).pipe(Effect.as(1))));

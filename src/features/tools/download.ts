@@ -26,7 +26,9 @@ function fetched<A, R>(url: string, what: string, read: (response: HttpClientRes
     const client = yield* HttpClient.HttpClient;
     const response = yield* client.execute(HttpClientRequest.get(url, { headers: { "user-agent": "office" } }));
 
-    if (response.status < 200 || response.status >= 300) return yield* new OfficeError({ message: `downloading ${what} answered HTTP ${response.status}` });
+    if (response.status < 200 || response.status >= 300) {
+      return yield* new OfficeError({ message: `downloading ${what} answered HTTP ${response.status}` });
+    }
 
     return yield* read(response);
   }).pipe(
@@ -71,10 +73,14 @@ export function downloadFile<E = never, R = never>(url: string, path: string, { 
       if (sha256 !== undefined) {
         const actual = yield* fileSha256(staged);
 
-        if (actual !== sha256.expected) return yield* sha256.mismatch(actual);
+        if (actual !== sha256.expected) {
+          return yield* sha256.mismatch(actual);
+        }
       }
 
-      if (check !== undefined) yield* check(staged);
+      if (check !== undefined) {
+        yield* check(staged);
+      }
 
       yield* fs.rename(staged, path);
     }).pipe(Effect.ensuring(fs.remove(staging, { recursive: true, force: true }).pipe(Effect.ignore)));

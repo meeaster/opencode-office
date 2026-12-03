@@ -19,8 +19,9 @@ for (const kind of ["local", "tracked"]) {
     write(join(pkg, "plugin/index.ts"), "// original plugin");
     let identity = "packages/arrival";
 
-    if (kind === "local") select("  - name: arrival\n");
-    else {
+    if (kind === "local") {
+      select("  - name: arrival\n");
+    } else {
       git(["init", "-q", "-b", "main", repo]);
       const first = commit(repo);
       identity = `${repo}@${first}:arrival`;
@@ -32,7 +33,9 @@ for (const kind of ["local", "tracked"]) {
     cli(0, "sync", "--packages");
     const paths = [join(dir, "office.yaml"), join(dir, "office.lock"), join(installed, "office.ts"), join(link, kind === "local" ? "index.ts" : "index.js"), join(dir, "arrival.md")];
 
-    if (kind === "tracked") paths.push(join(installed, ".source.json"));
+    if (kind === "tracked") {
+      paths.push(join(installed, ".source.json"));
+    }
     const old = paths.map(read);
     rmSync(probe);
 
@@ -43,7 +46,9 @@ for (const kind of ["local", "tracked"]) {
       expect(existsSync(probe)).toBe(false);
       expect(paths.map(read)).toEqual(old);
 
-      if (kind === "local") expect(existsSync(join(dir, ".office/packages/arrival"))).toBe(false);
+      if (kind === "local") {
+        expect(existsSync(join(dir, ".office/packages/arrival"))).toBe(false);
+      }
     }
   }, 60_000);
 }

@@ -29,7 +29,9 @@ const readOffice = Effect.fn("office.readOffice")(function* (office: string) {
   // The plugin and the compiled `office` both run on Bun, which parses YAML itself.
   const result = decode(OfficeConfig, yield* Effect.try({ try: () => Bun.YAML.parse(readFileSync(path, "utf8")), catch: error => new OfficeInstructionsError({ path, message: `${path}: ${errorMessage(error)}` }) }));
 
-  if (Result.isFailure(result)) return Result.fail(result.failure);
+  if (Result.isFailure(result)) {
+    return Result.fail(result.failure);
+  }
 
   const config = result.success;
   const tools = resolveTools(config);
@@ -42,7 +44,7 @@ const readOffice = Effect.fn("office.readOffice")(function* (office: string) {
 });
 
 /** What a session is told when office.yaml doesn't match the schema. */
-function invalidText(errors: string[]): string {
+function invalidText(errors: Array<string>): string {
   return [
     "# This office's office.yaml is not valid",
     "",
@@ -57,8 +59,10 @@ function invalidText(errors: string[]): string {
  * holds wherever the office's environment is loaded: the managed OpenCode service, and a shell that
  * sources the environment file (`office setup` prints the line).
  */
-function firewallLines(office: OfficeInfo): string[] {
-  if (!office.socketFirewall) return [];
+function firewallLines(office: OfficeInfo): Array<string> {
+  if (!office.socketFirewall) {
+    return [];
+  }
 
   const ages = /^0+[hdw]$/.test(office.minimumReleaseAge) ? "Package managers take new releases as soon as they're published." : `Package managers take only releases at least ${office.minimumReleaseAge} old (\`minimum_release_age\` in \`office.yaml\`), so a just-published version isn't found yet.`;
 
@@ -87,7 +91,9 @@ function officeText(office: OfficeInfo): string {
 export const officeInstructions = Effect.fn("office.officeInstructions")(function* (folder: string) {
   const dir = yield* officeRootAt(folder);
 
-  if (Option.isNone(dir)) return "";
+  if (Option.isNone(dir)) {
+    return "";
+  }
 
   const read = yield* readOffice(dir.value);
 

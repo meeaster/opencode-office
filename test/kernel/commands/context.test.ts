@@ -19,16 +19,18 @@ type Session = { id: string; title: string; directory: string; model?: { id: str
 const decodeCreateBody = Schema.decodeUnknownSync(Schema.Struct({ title: Schema.String, location: Schema.Struct({ directory: Schema.String }), model: Schema.Struct({ id: Schema.String, providerID: Schema.String, variant: Schema.optionalKey(Schema.String) }) }));
 
 /** A fake OpenCode server: sessions, one answer per prompt chosen by `answer`, and a log of every request. */
-function fakeServer(answer: (session: Session, baseline: boolean) => object, existing: Session[] = []) {
+function fakeServer(answer: (session: Session, baseline: boolean) => object, existing: Array<Session> = []) {
   const sessions = new Map(existing.map((session) => [session.id, session]));
-  const requests: string[] = [];
+  const requests: Array<string> = [];
   const answers = new Map<string, object>();
   let next = 0;
 
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     async fetch(request) {
-      if (request.headers.get("authorization") !== auth) return new Response(null, { status: 403 });
+      if (request.headers.get("authorization") !== auth) {
+        return new Response(null, { status: 403 });
+      }
 
       const url = new URL(request.url);
       const parts = url.pathname.split("/").filter(Boolean);
@@ -55,7 +57,9 @@ function fakeServer(answer: (session: Session, baseline: boolean) => object, exi
       const id = parts.find((part) => part.startsWith("ses_")) ?? "";
       const session = sessions.get(id);
 
-      if (session === undefined) return new Response(null, { status: 404 });
+      if (session === undefined) {
+        return new Response(null, { status: 404 });
+      }
 
       if (request.method === "DELETE" && parts.length === 3) {
         sessions.delete(id);
@@ -66,20 +70,26 @@ function fakeServer(answer: (session: Session, baseline: boolean) => object, exi
       if (request.method === "POST" && parts[3] === "prompt") {
         const answered = answer(session, session.directory.includes("office-context-"));
 
-        if ("httpStatus" in answered) return new Response("provider unavailable", { status: Number(answered.httpStatus) });
+        if ("httpStatus" in answered) {
+          return new Response("provider unavailable", { status: Number(answered.httpStatus) });
+        }
 
         answers.set(id, answered);
 
         return Response.json({ data: {} });
       }
 
-      if (request.method === "POST" && parts.at(-1) === "wait") return new Response(null, { status: 204 });
+      if (request.method === "POST" && parts.at(-1) === "wait") {
+        return new Response(null, { status: 204 });
+      }
 
       if (request.method === "GET" && parts[3] === "message") {
         return Response.json({ data: [{ type: "user", time: { created: 1 } }, { type: "assistant", time: { created: 2 }, ...answers.get(id) }] });
       }
 
-      if (request.method === "GET" && parts.at(-1) === "entries") return Response.json({ data: [{ key: "office", value: "x".repeat(1234) }, { key: "knowledge", value: "yy" }] });
+      if (request.method === "GET" && parts.at(-1) === "entries") {
+        return Response.json({ data: [{ key: "office", value: "x".repeat(1234) }, { key: "knowledge", value: "yy" }] });
+      }
 
       return new Response(null, { status: 404 });
     },
@@ -88,10 +98,12 @@ function fakeServer(answer: (session: Session, baseline: boolean) => object, exi
   return { server, sessions, requests };
 }
 
-const cleanups: (() => Promise<void> | void)[] = [];
+const cleanups: Array<() => Promise<void> | void> = [];
 
 afterEach(async () => {
-  for (const cleanup of cleanups.splice(0)) await cleanup();
+  for (const cleanup of cleanups.splice(0)) {
+    await cleanup();
+  }
 });
 
 async function officeAt(server: { url: URL }, extra = "") {
@@ -133,7 +145,7 @@ test("office.yaml does not accept context models", async () => {
 
 test("counts input and cache tokens, reports the folder's entries and deletes every probe session", async () => {
   const { server, sessions, requests } = fakeServer((session, baseline) => session.model?.providerID === "claude-agent"
-    ? (baseline ? tokens(2, 6139, 7800) : tokens(2, 6139, 12308))
+    ? (baseline ? tokens(2, 6139, 7800) : tokens(2, 6139, 12_308))
     : (baseline ? tokens(7175, 0, 0) : tokens(9000, 1158, 0)));
 
   cleanups.push(() => server.stop(true));
@@ -196,10 +208,12 @@ test("removes only leftover sessions titled exactly as probes", async () => {
 });
 
 test("context requires --model, rejects a folder argument and measures the working directory", async () => {
-  const measured: string[] = [];
+  const measured: Array<string> = [];
 
   const { server, requests } = fakeServer((session, baseline) => {
-    if (!baseline) measured.push(`${session.model?.id} in ${session.directory}`);
+    if (!baseline) {
+      measured.push(`${session.model?.id} in ${session.directory}`);
+    }
 
     return tokens(1, 0, 0);
   });

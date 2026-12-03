@@ -17,7 +17,8 @@ import { settingVariable, spawnsOfficeName } from "../../loader/sources/manifest
 import { OfficeError, readEnvFile } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { say } from "../../report/index.ts";
-import { ScalarSetting, type SettingValue } from "../../schema.ts";
+import { ScalarSetting } from "../../schema.ts";
+import type { SettingValue } from "../../schema.ts";
 import { ComposeFile } from "./compose-schema.ts";
 
 type Project = { name: string; state: string };
@@ -70,13 +71,15 @@ export const appliedSpawns = Effect.fn("composeServices.appliedSpawns")(function
   for (const name of (yield* appliedServices(office)).keys()) {
     const label = yield* readSpawns(appliedDir(office, name));
 
-    if (label !== undefined) labels.set(name, label);
+    if (label !== undefined) {
+      labels.set(name, label);
+    }
   }
 
   return labels;
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
-export function parseCompose(text: string): Result.Result<ComposeFile, string[]> {
+export function parseCompose(text: string): Result.Result<ComposeFile, Array<string>> {
   let document;
 
   try {
@@ -92,27 +95,37 @@ export function parseCompose(text: string): Result.Result<ComposeFile, string[]>
  * What is wrong with a package's compose file: every service and top-level named resource must be
  * named after the package's namespace, `<namespace>` or `<namespace>-*`, and every published port must bind 127.0.0.1.
  */
-export function composeProblems(namespace: string, text: string): string[] {
-  if (coreServices.includes(namespace)) return [`${namespace} is one of the office's own services, so a package with that namespace can't have a ${packageComposeFile}`];
+export function composeProblems(namespace: string, text: string): Array<string> {
+  if (coreServices.includes(namespace)) {
+    return [`${namespace} is one of the office's own services, so a package with that namespace can't have a ${packageComposeFile}`];
+  }
 
   const read = parseCompose(text);
 
-  if (Result.isFailure(read)) return read.failure;
+  if (Result.isFailure(read)) {
+    return read.failure;
+  }
 
   const owned = (key: string) => key === namespace || key.startsWith(`${namespace}-`);
-  const problems: string[] = [];
+  const problems: Array<string> = [];
 
   for (const kind of ["services", "volumes", "networks", "configs", "secrets"] as const) {
     for (const key of Object.keys(read.success[kind])) {
-      if (!owned(key)) problems.push(`${kind}.${key}: must be named ${namespace} or ${namespace}-*`);
+      if (!owned(key)) {
+        problems.push(`${kind}.${key}: must be named ${namespace} or ${namespace}-*`);
+      }
     }
   }
 
   for (const [service, definition] of Object.entries(read.success.services)) {
-    if (definition.network_mode === "host") problems.push(`services.${service}: network_mode host would publish every port beyond 127.0.0.1`);
+    if (definition.network_mode === "host") {
+      problems.push(`services.${service}: network_mode host would publish every port beyond 127.0.0.1`);
+    }
 
     for (const [index, port] of (definition.ports ?? []).entries()) {
-      if (!port.loopback) problems.push(`services.${service}.ports[${index}]: must bind 127.0.0.1, such as "127.0.0.1:8080:80" or host_ip: 127.0.0.1`);
+      if (!port.loopback) {
+        problems.push(`services.${service}.ports[${index}]: must bind 127.0.0.1, such as "127.0.0.1:8080:80" or host_ip: 127.0.0.1`);
+      }
     }
   }
 
@@ -124,12 +137,16 @@ const isScalarSetting = Schema.is(ScalarSetting);
 /** A package's settings as an env file for its compose file, each value single-quoted so Compose takes it literally; or why one can't be. */
 export function settingsEnv(installed: ComposeSource): Result.Result<string, string> {
   const lines = Object.entries(installed.settings).map(([key, value]): Result.Result<string, string> => {
-    if (!isScalarSetting(value)) return Result.succeed("");
+    if (!isScalarSetting(value)) {
+      return Result.succeed("");
+    }
 
     const text = String(value);
 
     // A single-quoted value can't hold a quote or a line break.
-    if (/['\n]/.test(text)) return Result.fail(`package ${installed.name}: setting ${key} holds a quote or a line break, which can't reach its compose file`);
+    if (/['\n]/.test(text)) {
+      return Result.fail(`package ${installed.name}: setting ${key} holds a quote or a line break, which can't reach its compose file`);
+    }
 
     return Result.succeed(`${settingVariable(installed.namespace, key)}='${text}'\n`);
   });
@@ -147,26 +164,35 @@ type ServiceChange = { name: string; from: string | undefined; to: string | unde
  * of one that left office.yaml, apply without `--upgrade`.
  */
 export function planServices(current: ReadonlyMap<string, string | undefined>, applied: ReadonlyMap<string, string>, listed: ReadonlySet<string>, upgrade: boolean) {
-  const apply: ServiceChange[] = [];
-  const pending: string[] = [];
+  const apply: Array<ServiceChange> = [];
+  const pending: Array<string> = [];
 
   for (const name of [...new Set([...current.keys(), ...applied.keys()])].sort()) {
     const from = applied.get(name);
 
     if (!listed.has(name)) {
-      if (from !== undefined) apply.push({ name, from, to: undefined });
+      if (from !== undefined) {
+        apply.push({ name, from, to: undefined });
+      }
 
       continue;
     }
 
-    if (!current.has(name)) continue;
+    if (!current.has(name)) {
+      continue;
+    }
 
     const to = current.get(name);
 
-    if (to === from) continue;
+    if (to === from) {
+      continue;
+    }
 
-    if (from === undefined || upgrade) apply.push({ name, from, to });
-    else pending.push(name);
+    if (from === undefined || upgrade) {
+      apply.push({ name, from, to });
+    } else {
+      pending.push(name);
+    }
   }
 
   return { apply, pending };
@@ -178,12 +204,16 @@ export const appliedServices = Effect.fn("composeServices.appliedServices")(func
   const dir = servicesState(office);
   const applied = new Map<string, string>();
 
-  if (!(yield* fs.exists(dir))) return applied;
+  if (!(yield* fs.exists(dir))) {
+    return applied;
+  }
 
   for (const entry of yield* fs.readDirectoryEntries(dir)) {
     const copy = entry.type === "Directory" ? yield* readText(join(dir, entry.name, packageComposeFile)) : undefined;
 
-    if (copy !== undefined) applied.set(entry.name, copy);
+    if (copy !== undefined) {
+      applied.set(entry.name, copy);
+    }
   }
 
   return applied;
@@ -192,12 +222,14 @@ export const appliedServices = Effect.fn("composeServices.appliedServices")(func
 /** The include file of each package's applied compose file, in package-name order, for `docker compose -f`. */
 export const serviceFiles = Effect.fn("composeServices.serviceFiles")(function* (office: Project) {
   const fs = yield* FileSystem.FileSystem;
-  const files: string[] = [];
+  const files: Array<string> = [];
 
   for (const name of [...(yield* appliedServices(office)).keys()].sort()) {
     const file = join(appliedDir(office, name), "include.yaml");
 
-    if (yield* fs.exists(file)) files.push(file);
+    if (yield* fs.exists(file)) {
+      files.push(file);
+    }
   }
 
   return files;
@@ -209,7 +241,9 @@ export const serviceSettings = Effect.fn("composeServices.serviceSettings")(func
 
   for (const name of (yield* appliedServices(office)).keys()) {
     // settingsEnv writes single-quoted literals, unlike the unquoted secrets files.
-    for (const [key, value] of Object.entries(yield* readEnvFile(join(appliedDir(office, name), "settings.env")))) settings[key] = value.slice(1, -1);
+    for (const [key, value] of Object.entries(yield* readEnvFile(join(appliedDir(office, name), "settings.env")))) {
+      settings[key] = value.slice(1, -1);
+    }
   }
 
   return settings;
@@ -222,7 +256,9 @@ export const serviceStatus = Effect.fn("composeServices.serviceStatus")(function
   const text = yield* currentFile(installed);
   const applied = (yield* appliedServices(office)).get(installed.name);
 
-  if (text === undefined) return { services: [], problems: [], pending: applied !== undefined };
+  if (text === undefined) {
+    return { services: [], problems: [], pending: applied !== undefined };
+  }
 
   const read = parseCompose(text);
 
@@ -233,20 +269,22 @@ export const serviceStatus = Effect.fn("composeServices.serviceStatus")(function
  * The packages that claim a namespace another package of the office claims too, each with the
  * others: their services, volumes and variables would be the same.
  */
-export function sharedNamespaces(installed: readonly ComposeSource[]): Map<string, string[]> {
-  const shared = new Map<string, string[]>();
+export function sharedNamespaces(installed: ReadonlyArray<ComposeSource>): Map<string, Array<string>> {
+  const shared = new Map<string, Array<string>>();
 
   for (const item of installed) {
     const others = installed.flatMap((other) => (other !== item && other.namespace === item.namespace ? [other.name] : []));
 
-    if (others.length > 0) shared.set(item.name, others);
+    if (others.length > 0) {
+      shared.set(item.name, others);
+    }
   }
 
   return shared;
 }
 
 /** What an upgrade replaces: the package and the services and volumes its applied file declares. */
-export type UpgradedServices = { name: string; services: string[]; volumes: string[] };
+export type UpgradedServices = { name: string; services: Array<string>; volumes: Array<string> };
 
 /**
  * Decides which package compose files `office up` runs, refusing an invalid one it would apply,
@@ -254,11 +292,13 @@ export type UpgradedServices = { name: string; services: string[]; volumes: stri
  * backing up first. After backup, apply the definitions, then write each active include with its
  * own prepared environment. Neither planning nor reading applied state needs a secrets provider.
  */
-export const prepareServices = Effect.fn("composeServices.prepareServices")(function* (office: Project, installed: readonly ComposeSource[], listed: ReadonlySet<string>, upgrade: boolean) {
+export const prepareServices = Effect.fn("composeServices.prepareServices")(function* (office: Project, installed: ReadonlyArray<ComposeSource>, listed: ReadonlySet<string>, upgrade: boolean) {
   const fs = yield* FileSystem.FileSystem;
   const current = new Map<string, string | undefined>();
 
-  for (const item of installed) current.set(item.name, yield* currentFile(item));
+  for (const item of installed) {
+    current.set(item.name, yield* currentFile(item));
+  }
   const namespaces = new Map(installed.map((item) => [item.name, item.namespace]));
   const namespaceOf = (name: string) => namespaces.get(name) ?? name;
   const shared = sharedNamespaces(installed);
@@ -275,7 +315,9 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
   const plan = planServices(current, applied, listed, upgrade);
   const problems = plan.apply.flatMap((change) => (change.to === undefined ? [] : composeProblems(namespaceOf(change.name), change.to).map((problem) => `package ${change.name}: ${packageComposeFile}: ${problem}`)));
 
-  if (problems.length > 0) return yield* new OfficeError({ message: `refusing to start package services:\n${problems.map((line) => `  ${line}`).join("\n")}` });
+  if (problems.length > 0) {
+    return yield* new OfficeError({ message: `refusing to start package services:\n${problems.map((line) => `  ${line}`).join("\n")}` });
+  }
 
   if (plan.pending.length > 0) {
     const invalid = plan.pending.filter((name) => composeProblems(namespaceOf(name), current.get(name) ?? "").length > 0);
@@ -286,8 +328,10 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
     );
   }
 
-  const upgraded: UpgradedServices[] = plan.apply.flatMap((change) => {
-    if (change.from === undefined || change.to === undefined) return [];
+  const upgraded: Array<UpgradedServices> = plan.apply.flatMap((change) => {
+    if (change.from === undefined || change.to === undefined) {
+      return [];
+    }
 
     const read = parseCompose(change.from);
     const volumes = Result.isSuccess(read) ? Object.entries(read.success.volumes).flatMap(([key, volume]) => (volume?.external === true ? [] : [volume?.name ?? `office-${office.name}_${key}`])) : [];
@@ -303,8 +347,11 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
 
     // The label describes what the applied copy runs, so a copy waiting for --upgrade keeps its own.
     if (!plan.pending.includes(item.name)) {
-      if (item.spawnLabel === undefined) yield* fs.remove(join(dir, spawnsFile), { force: true });
-      else yield* fs.writeFileString(join(dir, spawnsFile), `${spawnsLabel(item.spawnLabel, office.name)}\n`);
+      if (item.spawnLabel === undefined) {
+        yield* fs.remove(join(dir, spawnsFile), { force: true });
+      } else {
+        yield* fs.writeFileString(join(dir, spawnsFile), `${spawnsLabel(item.spawnLabel, office.name)}\n`);
+      }
     }
 
     yield* fs.writeFileString(
@@ -316,7 +363,7 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
   }).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
   const applyDefinitions = (environmentPath: (name: string) => string) => Effect.gen(function* () {
-    const dropped: string[] = [];
+    const dropped: Array<string> = [];
 
     yield* fs.makeDirectory(servicesState(office), { recursive: true, mode: 0o700 });
     yield* fs.chmod(servicesState(office), 0o700);
@@ -327,7 +374,9 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
       if (change.to === undefined) {
         const label = yield* readSpawns(dir);
 
-        if (label !== undefined) dropped.push(label);
+        if (label !== undefined) {
+          dropped.push(label);
+        }
 
         yield* fs.remove(dir, { recursive: true, force: true });
         yield* say(
@@ -349,7 +398,9 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
     const includes = new Map<string, Effect.Effect<void, OfficeError>>();
 
     for (const item of installed) {
-      if (running.has(item.name)) includes.set(item.name, include(item, environmentPath));
+      if (running.has(item.name)) {
+        includes.set(item.name, include(item, environmentPath));
+      }
     }
 
     return { dropped, includes };

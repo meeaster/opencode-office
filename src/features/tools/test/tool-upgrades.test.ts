@@ -59,7 +59,7 @@ test("an upgrade refuses a downgrade, a desired release below a minimum or off t
   expect((await apply(fakeMise())).failures).toEqual([]);
   const before = await active();
 
-  const refusals: [() => Promise<void>, string][] = [
+  const refusals: Array<[() => Promise<void>, string]> = [
     [() => lock({ "core:bun": { version: "1.4.4" } }), "refused tool core:bun 1.4.4: it is older than 1.4.5, the highest version applied here, and a tool is never downgraded"],
     [() => lock({ "core:bun": { version: "1.4.3" } }), "office.lock records tool core:bun 1.4.3, below the 1.4.4 package alpha needs; run office bump"],
     [() => lock({}), "office.lock has no release of tool core:bun, which package alpha requires; run office bump"],

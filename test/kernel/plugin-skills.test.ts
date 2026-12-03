@@ -9,11 +9,11 @@ import { Effect } from "effect";
 import type { AppliedSettings } from "../../sdk/applied-settings.ts";
 import { effectPluginContext, officePlugin, skillEditor, startPlugin } from "../support/plugin-office.fixture.ts";
 
-const cases: { name: string; id: string; settings: AppliedSettings }[] = [
+const cases: Array<{ name: string; id: string; settings: AppliedSettings }> = [
   { name: "artifact-share", id: "share-artifact", settings: { url: "https://example.github.io/artifacts", title: "Artifacts", theme: "paper" } },
   { name: "aws-emulator", id: "floci", settings: { port: 4566, ui_port: 4500, storage: "memory" } },
   { name: "browser", id: "browser-automation", settings: { agent_browser_tools: "", browse: false, system_chrome: false } },
-  { name: "design", id: "doop", settings: { port: 41441, url: "", executor_app: true, opencode_mcp: true, oauth: true } },
+  { name: "design", id: "doop", settings: { port: 41_441, url: "", executor_app: true, opencode_mcp: true, oauth: true } },
   { name: "github", id: "github", settings: { opencode_mcp: true, executor_app: true, readonly: false, act: true } },
   { name: "knowledge", id: "knowledge-base", settings: {} },
   { name: "office", id: "opencode-plugin", settings: { ignore_claude_synced_skills: true, ignore_skill_folders: [] } },
@@ -26,14 +26,16 @@ for (const { name, id, settings } of cases) {
 
     try {
       const plugin = await officePlugin<Plugin.Plugin>(name, office, { [name]: settings });
-      const transforms: ((editor: SkillEditor) => void)[] = [];
+      const transforms: Array<(editor: SkillEditor) => void> = [];
       // SAFETY: The fixture creates an absolute directory, the only location field the plugin uses.
       const location = { directory: office } as Location.Info;
 
       const skills = () => {
         const added = new Map<string, Skill.Info>();
 
-        for (const transform of transforms) transform(skillEditor(skill => { added.set(skill.id, skill); }));
+        for (const transform of transforms) {
+          transform(skillEditor(skill => { added.set(skill.id, skill); }));
+        }
 
         return added;
       };
@@ -52,7 +54,9 @@ for (const { name, id, settings } of cases) {
 
       expect(original).toBeDefined();
 
-      if (!original) throw new Error(`${id} did not register`);
+      if (!original) {
+        throw new Error(`${id} did not register`);
+      }
       const text = readFileSync(original.path, "utf8");
 
       rmSync(original.path);

@@ -21,14 +21,18 @@ function pinned(name: string) {
   const { version, license } = Schema.decodeUnknownSync(Schema.Struct({ version: Schema.String, license: Schema.String }))(JSON.parse(readFileSync(join(root, "node_modules", name, "package.json"), "utf8")));
   const integrity = lockfile.packages[`${name}@${version}`]?.resolution.integrity;
 
-  if (integrity === undefined) throw new Error(`pnpm-lock.yaml has no ${name}@${version}; run pnpm install`);
+  if (integrity === undefined) {
+    throw new Error(`pnpm-lock.yaml has no ${name}@${version}; run pnpm install`);
+  }
 
   return { name, version, license, integrity };
 }
 
 // Declarations (*.d.ts) are written by hand beside each library and kept.
 for (const library of ["pele", "highlights"]) {
-  for (const file of ["LICENSE", "LICENSE.md", "NOTICE.md", `${library}.js`]) rmSync(join(vendor, library, file), { force: true });
+  for (const file of ["LICENSE", "LICENSE.md", "NOTICE.md", `${library}.js`]) {
+    rmSync(join(vendor, library, file), { force: true });
+  }
 
   mkdirSync(join(vendor, library), { recursive: true });
 }
@@ -50,7 +54,9 @@ const bundle = await Bun.build({
   banner: `// ${highlights.name} ${highlights.version}, bundled by bin/vendor-artifact-share.ts in opencode-office; don't edit.`,
 });
 
-if (!bundle.success || bundle.outputs.length !== 1) throw new AggregateError(bundle.logs, "bundling @pierre/highlights failed");
+if (!bundle.success || bundle.outputs.length !== 1) {
+  throw new AggregateError(bundle.logs, "bundling @pierre/highlights failed");
+}
 
 writeFileSync(join(vendor, "highlights/highlights.js"), await bundle.outputs[0]!.text());
 
@@ -76,7 +82,9 @@ const references = join(skill, "references");
 async function download(url: string): Promise<string> {
   const response = await fetch(url);
 
-  if (!response.ok) throw new Error(`${url}: ${response.status} ${response.statusText}`);
+  if (!response.ok) {
+    throw new Error(`${url}: ${response.status} ${response.statusText}`);
+  }
 
   return response.text();
 }
@@ -89,7 +97,9 @@ const { renderBlocks } = await import("../packages/artifact-share/scripts/blocks
 
 /** The block as a page's Markdown holds it, if it renders there. */
 function renderable(source: string): string | undefined {
-  if (source.includes("```")) throw new Error(`a corpus example holds a code fence:\n${source}`);
+  if (source.includes("```")) {
+    throw new Error(`a corpus example holds a code fence:\n${source}`);
+  }
 
   const block = `\`\`\`mermaid\n${source.trimEnd()}\n\`\`\`\n`;
 
@@ -113,22 +123,28 @@ rmSync(references, { recursive: true, force: true });
 
 mkdirSync(references);
 
-const types: { type: string; keywords: string[]; examples: number }[] = [];
+const types: Array<{ type: string; keywords: Array<string>; examples: number }> = [];
 
 for (const file of corpusFiles.toSorted((a, b) => a.name.localeCompare(b.name))) {
   const type = file.name.match(/^(.+)-docs\.json$/)?.[1];
 
-  if (type === undefined || skippedTypes.includes(type)) continue;
+  if (type === undefined || skippedTypes.includes(type)) {
+    continue;
+  }
 
   const text = await download(`https://raw.githubusercontent.com/${peleRepo}/${peleCommit}/tests/corpus/${file.name}`);
   const blob = new Bun.CryptoHasher("sha1").update(`blob ${Buffer.byteLength(text)}\0${text}`).digest("hex");
 
-  if (blob !== file.sha) throw new Error(`tests/corpus/${file.name} doesn't match its blob ${file.sha} at ${peleCommit}`);
+  if (blob !== file.sha) {
+    throw new Error(`tests/corpus/${file.name} doesn't match its blob ${file.sha} at ${peleCommit}`);
+  }
 
   const sources = [...new Set(Schema.decodeUnknownSync(Schema.Array(Schema.String))(JSON.parse(text)))].filter((source) => !setsColour.test(source));
   const blocks = sources.flatMap((source) => renderable(source) ?? []);
 
-  if (blocks.length === 0) continue;
+  if (blocks.length === 0) {
+    continue;
+  }
 
   types.push({ type, keywords: [...new Set(sources.map(keyword))], examples: blocks.length });
 
@@ -163,7 +179,9 @@ const table = [
 const [before, rest] = readFileSync(skillFile, "utf8").split("<!-- diagram types -->\n");
 const after = rest?.split("<!-- end of diagram types -->")[1];
 
-if (before === undefined || after === undefined) throw new Error(`${skillFile} has no <!-- diagram types --> ... <!-- end of diagram types --> section`);
+if (before === undefined || after === undefined) {
+  throw new Error(`${skillFile} has no <!-- diagram types --> ... <!-- end of diagram types --> section`);
+}
 
 writeFileSync(skillFile, `${before}<!-- diagram types -->\n${table}\n<!-- end of diagram types -->${after}`);
 

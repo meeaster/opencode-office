@@ -12,7 +12,7 @@ type Location = "kernel" | "kernel/commands" | Feature | Package | undefined;
 
 type Allowed = { from: string; to: Feature | Package | "kernel/commands"; needsApi?: true };
 
-const allowed: readonly Allowed[] = [
+const allowed: ReadonlyArray<Allowed> = [
   { from: "src/commands/check/repository.ts", to: "packages/office", needsApi: true },
   { from: "src/commands/compose.ts", to: "packages/secrets", needsApi: true },
   { from: "src/commands/executor.ts", to: "packages/secrets", needsApi: true },
@@ -48,8 +48,8 @@ const allowed: readonly Allowed[] = [
 
 // Read tokens rather than matching lines: type imports, comments between tokens and semicolon-free
 // declarations all count. The scanner only needs to distinguish code from literals and comments.
-function tokens(source: string): string[] {
-  const result: string[] = [];
+function tokens(source: string): Array<string> {
+  const result: Array<string> = [];
   const token = /\s+|#![^\n]*|\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'|[\p{ID_Continue}$]+|\?\.|=>|\+\+|--|[^\s]/uy;
   const regex = /\/(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/[\\\r\n])+\/[a-z]*/y;
   const template = /(?:\\[\s\S]|[^\\`$]|\$(?!\{))*(?:\$\{|`)/y;
@@ -60,17 +60,23 @@ function tokens(source: string): string[] {
   function code(inTemplate: boolean) {
     let afterBlock = false;
     let afterControl = false;
-    const blocks: boolean[] = [];
-    const parens: boolean[] = [];
+    const blocks: Array<boolean> = [];
+    const parens: Array<boolean> = [];
 
     while (token.lastIndex < source.length) {
       const text = token.exec(source)?.[0];
 
-      if (text === undefined) break;
+      if (text === undefined) {
+        break;
+      }
 
-      if (!text.trim() || text.startsWith("//") || text.startsWith("/*") || text.startsWith("#!")) continue;
+      if (!text.trim() || text.startsWith("//") || text.startsWith("/*") || text.startsWith("#!")) {
+        continue;
+      }
 
-      if (inTemplate && text === "}" && blocks.length === 0) return;
+      if (inTemplate && text === "}" && blocks.length === 0) {
+        return;
+      }
 
       const previous = result.at(-1) ?? ";";
       const canStartRegex = afterControl || afterBlock || beforeRegex.has(previous);
@@ -98,12 +104,16 @@ function tokens(source: string): string[] {
           template.lastIndex = token.lastIndex;
           const part = template.exec(source)?.[0];
 
-          if (part === undefined) break;
+          if (part === undefined) {
+            break;
+          }
 
           token.lastIndex = template.lastIndex;
 
           if (part.endsWith("`")) {
-            if (!interpolated) result[start] = "`" + part;
+            if (!interpolated) {
+              result[start] = "`" + part;
+            }
             break;
           }
 
@@ -118,7 +128,9 @@ function tokens(source: string): string[] {
         if (regex.exec(source)) {
           token.lastIndex = regex.lastIndex;
           result.push("/regex/");
-        } else result.push(text);
+        } else {
+          result.push(text);
+        }
       } else {
         // A TypeScript postfix non-null assertion ends an expression, unlike prefix `!`.
         result.push(text === "!" && !canStartRegex ? "postfix!" : text);
@@ -134,14 +146,20 @@ function tokens(source: string): string[] {
 const escapes = new Map(Object.entries({ n: "\n", r: "\r", t: "\t", b: "\b", f: "\f", v: "\v", "0": "\0" }));
 
 function quoted(text: string | undefined, dynamic = false): string | undefined {
-  if (text === undefined || text.length < 2 || (text[0] !== "'" && text[0] !== '"' && !(dynamic && text[0] === "`"))) return undefined;
+  if (text === undefined || text.length < 2 || (text[0] !== "'" && text[0] !== '"' && !(dynamic && text[0] === "`"))) {
+    return undefined;
+  }
 
   return text.slice(1, -1).replace(/\\(?:u\{([\da-fA-F]+)\}|u([\da-fA-F]{4})|x([\da-fA-F]{2})|(\r\n|[\s\S]))/g, (_match, codePoint, unicode, hex, char) => {
     const digits = codePoint ?? unicode ?? hex;
 
-    if (digits !== undefined) return String.fromCodePoint(Number.parseInt(digits, 16));
+    if (digits !== undefined) {
+      return String.fromCodePoint(Number.parseInt(digits, 16));
+    }
 
-    if (/^[\r\n\u2028\u2029]/.test(char)) return "";
+    if (/^[\r\n\u2028\u2029]/.test(char)) {
+      return "";
+    }
 
     return escapes.get(char) ?? char;
   });
@@ -151,14 +169,18 @@ type ImportKind = "static" | "type-only" | "import-call";
 
 type Specifier = { specifier: string; kind: ImportKind };
 
-function importSpecifiers(source: string): Specifier[] {
+function importSpecifiers(source: string): Array<Specifier> {
   const code = tokens(source);
-  const specifiers: Specifier[] = [];
+  const specifiers: Array<Specifier> = [];
 
   for (const [index, keyword] of code.entries()) {
-    if (keyword !== "import" && keyword !== "export") continue;
+    if (keyword !== "import" && keyword !== "export") {
+      continue;
+    }
 
-    if (code[index - 1] === "." || code[index - 1] === "?.") continue;
+    if (code[index - 1] === "." || code[index - 1] === "?.") {
+      continue;
+    }
 
     let next = index + 1;
     const first = code[next];
@@ -173,7 +195,9 @@ function importSpecifiers(source: string): Specifier[] {
       const dynamic = quoted(code[next + 1], true);
       const after = code[next + 2];
 
-      if (dynamic !== undefined && (after === ")" || after === ",")) specifiers.push({ specifier: dynamic, kind: "import-call" });
+      if (dynamic !== undefined && (after === ")" || after === ",")) {
+        specifiers.push({ specifier: dynamic, kind: "import-call" });
+      }
 
       continue;
     }
@@ -181,7 +205,9 @@ function importSpecifiers(source: string): Specifier[] {
     const typeOnly = first === "type" && code[next + 1] !== "from" && code[next + 1] !== ",";
     const kind = typeOnly ? "type-only" : "static";
 
-    if (typeOnly) next++;
+    if (typeOnly) {
+      next++;
+    }
 
     if (keyword === "import" && /^[\p{ID_Start}$_]/u.test(code[next] ?? "")) {
       next++;
@@ -189,27 +215,39 @@ function importSpecifiers(source: string): Specifier[] {
       if (code[next] === "=" && code[next + 1] === "require" && code[next + 2] === "(" && code[next + 4] === ")") {
         const imported = quoted(code[next + 3]);
 
-        if (imported !== undefined) specifiers.push({ specifier: imported, kind });
+        if (imported !== undefined) {
+          specifiers.push({ specifier: imported, kind });
+        }
         continue;
       }
 
-      if (code[next] === ",") next++;
-    } else if (code[next] !== "{" && code[next] !== "*") continue;
+      if (code[next] === ",") {
+        next++;
+      }
+    } else if (code[next] !== "{" && code[next] !== "*") {
+      continue;
+    }
 
     if (code[next] === "{") {
       next = code.indexOf("}", next + 1);
 
-      if (next === -1) continue;
+      if (next === -1) {
+        continue;
+      }
       next++;
     } else if (code[next] === "*") {
       next++;
 
-      if (code[next] === "as") next += 2;
+      if (code[next] === "as") {
+        next += 2;
+      }
     }
 
     const specifier = code[next] === "from" ? quoted(code[next + 1]) : undefined;
 
-    if (specifier !== undefined) specifiers.push({ specifier, kind });
+    if (specifier !== undefined) {
+      specifiers.push({ specifier, kind });
+    }
   }
 
   return specifiers;
@@ -218,14 +256,20 @@ function importSpecifiers(source: string): Specifier[] {
 const aliases = new Map(Object.entries(compilerOptions.paths));
 
 function targetPath(from: string, specifier: string, requireAlias = true): string | undefined {
-  if (specifier.startsWith("./") || specifier.startsWith("../")) return posix.join(posix.dirname(from), specifier);
+  if (specifier.startsWith("./") || specifier.startsWith("../")) {
+    return posix.join(posix.dirname(from), specifier);
+  }
 
-  if (!specifier.startsWith("@office/")) return undefined;
+  if (!specifier.startsWith("@office/")) {
+    return undefined;
+  }
 
   const path = aliases.get(specifier)?.[0];
 
   if (path === undefined) {
-    if (requireAlias) throw new Error(`${from}: ${specifier} has no tsconfig.json path`);
+    if (requireAlias) {
+      throw new Error(`${from}: ${specifier} has no tsconfig.json path`);
+    }
 
     return undefined;
   }
@@ -235,13 +279,15 @@ function targetPath(from: string, specifier: string, requireAlias = true): strin
 
 type ResolvedImport = { to: string; kind: ImportKind };
 
-function resolvedImports(from: string, source: string, files: ReadonlySet<string>, requireAlias: boolean): ResolvedImport[] {
-  const imports: ResolvedImport[] = [];
+function resolvedImports(from: string, source: string, files: ReadonlySet<string>, requireAlias: boolean): Array<ResolvedImport> {
+  const imports: Array<ResolvedImport> = [];
 
   for (const { specifier, kind } of importSpecifiers(source)) {
     const path = targetPath(from, specifier, requireAlias);
 
-    if (path === undefined || path.startsWith("sdk/")) continue;
+    if (path === undefined || path.startsWith("sdk/")) {
+      continue;
+    }
 
     const typescriptPath = path.replace(/\.js$/, ".ts");
     const to = [path, typescriptPath, `${path}.ts`, posix.join(path, "index.ts")].find(candidate => files.has(candidate)) ?? path;
@@ -252,15 +298,15 @@ function resolvedImports(from: string, source: string, files: ReadonlySet<string
   return imports;
 }
 
-function cycleTargets(imports: readonly ResolvedImport[], production: ReadonlySet<string>): Set<string> {
+function cycleTargets(imports: ReadonlyArray<ResolvedImport>, production: ReadonlySet<string>): Set<string> {
   return new Set(imports.map(({ to }) => to).filter(to => to.startsWith("src/") && production.has(to)));
 }
 
-function cycleProblems(graph: ReadonlyMap<string, ReadonlySet<string>>): string[] {
+function cycleProblems(graph: ReadonlyMap<string, ReadonlySet<string>>): Array<string> {
   const visited = new Set<string>();
   const active = new Map<string, number>();
-  const stack: string[] = [];
-  const problems: string[] = [];
+  const stack: Array<string> = [];
+  const problems: Array<string> = [];
 
   // Tarjan's algorithm: the earliest reachable active vertex is the root of a component.
   function visit(from: string): number {
@@ -274,13 +320,17 @@ function cycleProblems(graph: ReadonlyMap<string, ReadonlySet<string>>): string[
     for (const to of graph.get(from) ?? []) {
       const reachable = visited.has(to) ? active.get(to) : visit(to);
 
-      if (reachable !== undefined) low = Math.min(low, reachable);
+      if (reachable !== undefined) {
+        low = Math.min(low, reachable);
+      }
     }
 
     if (low === index) {
       const component = stack.splice(stack.lastIndexOf(from));
 
-      for (const file of component) active.delete(file);
+      for (const file of component) {
+        active.delete(file);
+      }
 
       if (component.length > 1 || graph.get(from)?.has(from)) {
         problems.push(`source import cycle: ${component.sort().join(", ")}`);
@@ -291,7 +341,9 @@ function cycleProblems(graph: ReadonlyMap<string, ReadonlySet<string>>): string[
   }
 
   for (const file of graph.keys()) {
-    if (!visited.has(file)) visit(file);
+    if (!visited.has(file)) {
+      visit(file);
+    }
   }
 
   return problems.sort();
@@ -310,11 +362,17 @@ function packageFolder(path: string): Package | undefined {
 function fileFolder(path: string): Location {
   const feature = /^src\/features\/([^/]+)\//.exec(path)?.[1];
 
-  if (feature !== undefined) return `features/${feature}`;
+  if (feature !== undefined) {
+    return `features/${feature}`;
+  }
 
-  if (path.startsWith("src/commands/")) return "kernel/commands";
+  if (path.startsWith("src/commands/")) {
+    return "kernel/commands";
+  }
 
-  if (path.startsWith("src/")) return "kernel";
+  if (path.startsWith("src/")) {
+    return "kernel";
+  }
 
   return packageFolder(path);
 }
@@ -323,7 +381,7 @@ function isFeature(folder: Location): folder is Feature {
   return folder?.startsWith("features/") ?? false;
 }
 
-const loaderEntries = new Map<string, readonly string[]>([
+const loaderEntries = new Map<string, ReadonlyArray<string>>([
   ["sources", ["sources/selection.ts", "sources/manifest.ts", "sources/manifest-schema.ts", "sources/copies.ts", "sources/drift.ts"]],
   ["definitions", ["definitions/inventory.ts", "definitions/settings.ts", "definitions/registration.ts", "definitions/sdk.ts"]],
   ["access", ["access.ts"]],
@@ -340,7 +398,9 @@ function loaderModule(path: string) {
 function privateLoaderImport(from: string, to: string): boolean {
   const module = loaderModule(to);
 
-  if (module === undefined || loaderModule(from) === module) return false;
+  if (module === undefined || loaderModule(from) === module) {
+    return false;
+  }
   const entries = loaderEntries.get(module);
 
   return entries?.includes(to.slice("src/loader/".length)) !== true;
@@ -366,13 +426,21 @@ const machinePlanCallers = new Set([
 ]);
 
 function violation(from: string, origin: Location, destination: Location, pkg: Package | undefined): Allowed["to"] | undefined {
-  if (pkg && (origin === "kernel" || origin === "kernel/commands")) return pkg;
+  if (pkg && (origin === "kernel" || origin === "kernel/commands")) {
+    return pkg;
+  }
 
-  if (pkg && isFeature(origin) && pkg.slice("packages/".length) !== origin.slice("features/".length)) return pkg;
+  if (pkg && isFeature(origin) && pkg.slice("packages/".length) !== origin.slice("features/".length)) {
+    return pkg;
+  }
 
-  if (origin === "kernel" && from !== "src/cli.ts" && isFeature(destination)) return destination;
+  if (origin === "kernel" && from !== "src/cli.ts" && isFeature(destination)) {
+    return destination;
+  }
 
-  if (isFeature(origin) && destination === "kernel/commands") return destination;
+  if (isFeature(origin) && destination === "kernel/commands") {
+    return destination;
+  }
 
   return undefined;
 }
@@ -382,7 +450,7 @@ test("imports follow loader entry points, and production imports follow the layo
   const production = new Set(files.filter(path => /^(src|packages)\//.test(path) && !testFolders.test(path) && !/\.(test|fixture)\.ts$/.test(path)));
 
   const seen = new Set(files);
-  const problems: string[] = [];
+  const problems: Array<string> = [];
   const graph = new Map<string, ReadonlySet<string>>();
   const key = (from: string, to: string) => `${from} → ${to}`;
   const exceptions = new Set(allowed.map(entry => key(entry.from, entry.to)));
@@ -393,7 +461,9 @@ test("imports follow loader entry points, and production imports follow the layo
   for (const file of production) {
     const folder = fileFolder(file);
 
-    if (isFeature(folder) && !distance.has(folder)) distance.set(folder, { kernel: new Set(), commands: 0 });
+    if (isFeature(folder) && !distance.has(folder)) {
+      distance.set(folder, { kernel: new Set(), commands: 0 });
+    }
   }
 
   for (const from of files) {
@@ -402,21 +472,35 @@ test("imports follow loader entry points, and production imports follow the layo
     const imports = resolvedImports(from, readFileSync(join(root, from), "utf8"), seen, productionFile);
     const targets = new Set(imports.map(({ to }) => to));
 
-    if (productionFile && from.startsWith("src/")) graph.set(from, cycleTargets(imports, production));
+    if (productionFile && from.startsWith("src/")) {
+      graph.set(from, cycleTargets(imports, production));
+    }
 
     for (const to of targets) {
-      if (privateLoaderImport(from, to)) problems.push(`private loader import: ${key(from, to)}`);
+      if (privateLoaderImport(from, to)) {
+        problems.push(`private loader import: ${key(from, to)}`);
+      }
 
-      if (workerImportsHandler(from, to)) problems.push(`worker transport imports a handler: ${key(from, to)}`);
+      if (workerImportsHandler(from, to)) {
+        problems.push(`worker transport imports a handler: ${key(from, to)}`);
+      }
 
-      if (!productionFile) continue;
+      if (!productionFile) {
+        continue;
+      }
       const destination = fileFolder(to);
 
-      if (machineCore.has(from) && isFeature(destination) && !machineCore.has(to)) problems.push(`machine core imports a feature: ${key(from, to)}`);
+      if (machineCore.has(from) && isFeature(destination) && !machineCore.has(to)) {
+        problems.push(`machine core imports a feature: ${key(from, to)}`);
+      }
 
-      if (to === "src/features/machine/plan.ts" && !machinePlanCallers.has(from)) problems.push(`machine plan import outside its callers: ${key(from, to)}`);
+      if (to === "src/features/machine/plan.ts" && !machinePlanCallers.has(from)) {
+        problems.push(`machine plan import outside its callers: ${key(from, to)}`);
+      }
 
-      if (packageFolder(from) && to.startsWith("src/")) packageImports.add(key(from, to));
+      if (packageFolder(from) && to.startsWith("src/")) {
+        packageImports.add(key(from, to));
+      }
 
       if (isFeature(origin) && (destination === "kernel" || destination === "kernel/commands")) {
         distance.get(origin)?.kernel.add(to);
@@ -425,25 +509,36 @@ test("imports follow loader entry points, and production imports follow the layo
       if (isFeature(destination) && (origin === "kernel/commands" || from === "src/cli.ts")) {
         const feature = distance.get(destination);
 
-        if (feature) feature.commands++;
+        if (feature) {
+          feature.commands++;
+        }
       }
 
       const forbidden = violation(from, origin, destination, packageFolder(to));
 
-      if (forbidden === undefined) continue;
+      if (forbidden === undefined) {
+        continue;
+      }
 
       const edge = key(from, forbidden);
 
-      if (exceptions.has(edge)) matched.add(edge);
-      else problems.push(`disallowed import: ${edge} (${to})`);
+      if (exceptions.has(edge)) {
+        matched.add(edge);
+      } else {
+        problems.push(`disallowed import: ${edge} (${to})`);
+      }
     }
   }
 
   for (const edge of exceptions) {
-    if (!matched.has(edge)) problems.push(`stale allowlist entry: ${edge}`);
+    if (!matched.has(edge)) {
+      problems.push(`stale allowlist entry: ${edge}`);
+    }
   }
 
-  if (exceptions.size !== allowed.length) problems.push("duplicate allowlist entries");
+  if (exceptions.size !== allowed.length) {
+    problems.push("duplicate allowlist entries");
+  }
 
   problems.push(...cycleProblems(graph));
 
@@ -454,10 +549,12 @@ test("imports follow loader entry points, and production imports follow the layo
     console.log(`${folder}: ${commands} from commands/cli; kernel: ${[...kernel].sort().join(", ") || "none"}`);
   }
 
-  if (problems.length) throw new Error(problems.sort().join("\n"));
+  if (problems.length) {
+    throw new Error(problems.sort().join("\n"));
+  }
 });
 
-function fixtureCycleProblems(sources: Record<string, string>): string[] {
+function fixtureCycleProblems(sources: Record<string, string>): Array<string> {
   const files = new Set(Object.keys(sources));
   const graph = new Map<string, ReadonlySet<string>>();
 

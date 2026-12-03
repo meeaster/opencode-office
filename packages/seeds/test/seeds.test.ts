@@ -9,10 +9,13 @@ import { Effect } from "effect";
 import type { Entry } from "@office/sdk";
 import { run } from "../../../test/support/effect.ts";
 import { registryProblem } from "../../../test/support/registries.fixture.ts";
-import { type Seed, seeds } from "../handles.ts";
+import { seeds } from "../handles.ts";
+import type { Seed } from "../handles.ts";
 import definition from "../office.ts";
-import { applySeeds, classifySeed, type OfficeFile, type SeedClass, seedProblems } from "../seeds.ts";
-import { keepSeedAttributes, type Receipt, readReceipts, receiptsFile, renderReceipts, restoreAdvice, sha256, writeReceipts } from "../store.ts";
+import { applySeeds, classifySeed, seedProblems } from "../seeds.ts";
+import type { OfficeFile, SeedClass } from "../seeds.ts";
+import { keepSeedAttributes, readReceipts, receiptsFile, renderReceipts, restoreAdvice, sha256, writeReceipts } from "../store.ts";
+import type { Receipt } from "../store.ts";
 
 let root: string;
 let office: string;
@@ -41,7 +44,9 @@ function pack(name: string, files: Record<string, string> = {}): string {
 
   mkdirSync(real, { recursive: true });
 
-  for (const [file, text] of Object.entries(files)) write(join(real, file), text);
+  for (const [file, text] of Object.entries(files)) {
+    write(join(real, file), text);
+  }
   const link = join(root, "linked", name);
 
   mkdirSync(dirname(link), { recursive: true });
@@ -61,8 +66,11 @@ function files(folder = office, found: Record<string, string> = {}): Record<stri
   for (const item of existsSync(folder) ? readdirSync(folder, { withFileTypes: true }) : []) {
     const path = join(folder, item.name);
 
-    if (item.isDirectory()) files(path, found);
-    else if (item.isFile()) found[path.slice(office.length + 1)] = readFileSync(path, "utf8");
+    if (item.isDirectory()) {
+      files(path, found);
+    } else if (item.isFile()) {
+      found[path.slice(office.length + 1)] = readFileSync(path, "utf8");
+    }
   }
 
   return found;
@@ -79,7 +87,7 @@ async function failsWith(effect: Effect.Effect<unknown, { readonly _tag: string;
 const stored = () => (existsSync(join(office, ".office/seeds")) ? readdirSync(join(office, ".office/seeds")).filter(name => /^[0-9a-f]{64}$/.test(name)).sort() : []);
 
 test("seeds.add declares one seed when its Effect runs; gathering requires a destination and exactly one of source and text", async () => {
-  const added: unknown[] = [];
+  const added: Array<unknown> = [];
   const later = seeds.add({ add: (_registry, value) => Effect.sync(() => void added.push(value)) }, { destination: "previews/.gitignore", text: "*\n" });
 
   expect(added).toHaveLength(0);
@@ -98,7 +106,7 @@ test("seeds.add declares one seed when its Effect runs; gathering requires a des
 test("the definition registers the registry, commits the store and declares the two commands with their usage", async () => {
   expect(definition.committed).toEqual([".office/seeds/"]);
   expect(Object.entries(definition.commands ?? {}).map(([name, { usage }]) => [name, usage])).toEqual([["seeds diff", "[<path>]"], ["seeds settle", "<path>"]]);
-  const registered: string[] = [];
+  const registered: Array<string> = [];
 
   await run(definition.setup?.({ settings: {}, registry: handle => Effect.sync(() => void registered.push(handle.id)), add: () => Effect.void, providers: { selected: () => false, require: () => Effect.void } }) ?? Effect.void);
   expect(registered).toEqual(["seeds"]);
@@ -149,7 +157,9 @@ async function laysDown(): Promise<void> {
   });
 
   // Each stored seed's bytes hash to its name; the empty file's seed is stored once.
-  for (const name of stored()) expect(sha256(readFileSync(join(office, ".office/seeds", name)))).toBe(name);
+  for (const name of stored()) {
+    expect(sha256(readFileSync(join(office, ".office/seeds", name)))).toBe(name);
+  }
   expect(stored()).toHaveLength(5);
 
   // A second sync changes nothing and rewrites nothing.
@@ -190,7 +200,7 @@ test("a file already there is kept and marked, with no stored seed, its mode unt
 });
 
 /** Sync with `declarations`, expecting it to throw `error` and leave every seed output, the office's whole tree, byte-identical. */
-async function refused(declarations: Entry<Seed>[], error: string | RegExp): Promise<void> {
+async function refused(declarations: Array<Entry<Seed>>, error: string | RegExp): Promise<void> {
   const before = files();
 
   await failsWith(applySeeds(office, declarations), error);
@@ -295,7 +305,7 @@ test("a dropped receipt is retired whatever is at its path now, even under what 
 
 test("a first receipts file of files that were already there is guarded before it is written, so Git keeps its bytes under any line-ending setting", async () => {
   const folder = pack("demo", { "kept.md": "the package's\n" });
-  const git = (cwd: string, ...args: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=true", ...args], { cwd, encoding: "utf8" });
+  const git = (cwd: string, ...args: Array<string>) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=true", ...args], { cwd, encoding: "utf8" });
 
   write(join(office, "kept.md"), "the office's own\n");
   await run(applySeeds(office, [entry("demo", folder, { destination: "kept.md", source: "kept.md" })]));
@@ -322,7 +332,9 @@ test("a folder or link where a stored seed belongs is unusable: sync keeps the f
   rmSync(b);
   symlinkSync(join(root, "elsewhere"), b);
 
-  for (const file of ["a.md", "b.md"]) write(join(folder, file), `${file} v2\n`);
+  for (const file of ["a.md", "b.md"]) {
+    write(join(folder, file), `${file} v2\n`);
+  }
   const fault = (text: string) => `.office/seeds/${sha256(text)}, is not a file; remove it, then ${restoreAdvice(sha256(text))}`;
   const before = files();
 
@@ -504,7 +516,7 @@ test("an invalid receipts file, or one of the wrong shape, fails sync and check 
   const folder = pack("demo", { "a.md": "a\n" });
   const declared = [entry("demo", folder, { destination: "a.md", source: "a.md" })];
 
-  const cases: [string, RegExp][] = [
+  const cases: Array<[string, RegExp]> = [
     ["not json", /^\.office\/seeds\/receipts\.json is not valid JSON: /],
     ['{ "receipts": [] }', /^\.office\/seeds\/receipts\.json is not valid: it must be/],
     ['{ "receipts": {}, "extra": 1 }', /^\.office\/seeds\/receipts\.json is not valid: it must be/],
@@ -577,7 +589,9 @@ test("a changed seed replaces an unchanged file, stored first and with the packa
   write(join(office, "equal.md"), "equal v2\n");
   rmSync(join(office, ".office/seeds", sha256("blocked v1\n")));
 
-  for (const name of names) write(join(folder, `${name}.md`), `${name} v2\n`);
+  for (const name of names) {
+    write(join(folder, `${name}.md`), `${name} v2\n`);
+  }
   chmodSync(join(folder, "untouched.md"), 0o755);
 
   expect(await run(applySeeds(office, all))).toEqual([

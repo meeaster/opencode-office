@@ -22,7 +22,9 @@ const tree = Effect.fnUntraced(function* (root: string, source: boolean) {
     if (info?.type === "Directory") {
       nodes.set(path, { kind: "folder" });
 
-      for (const name of (yield* fs.readDirectory(absolute)).sort()) yield* visit(join(path, name));
+      for (const name of (yield* fs.readDirectory(absolute)).sort()) {
+        yield* visit(join(path, name));
+      }
     } else if (info?.type === "File" && path !== "") {
       nodes.set(path, { kind: "file", mode: info.mode & 0o7777 });
     } else if (source) {
@@ -42,14 +44,21 @@ const directory = Effect.fnUntraced(function* (office: string, path: string, cre
   let folder = office;
 
   for (const part of relative(office, path).split(sep)) {
-    if (!part) continue;
+    if (!part) {
+      continue;
+    }
     folder = join(folder, part);
     const info = yield* infoAt(fs, folder);
 
-    if (info?.type === "Directory") continue;
+    if (info?.type === "Directory") {
+      continue;
+    }
 
-    if (!info && create) yield* fs.makeDirectory(folder);
-    else return yield* new PackageError({ message: `cannot deliver copy through ${folder}: expected a real folder` });
+    if (!info && create) {
+      yield* fs.makeDirectory(folder);
+    } else {
+      return yield* new PackageError({ message: `cannot deliver copy through ${folder}: expected a real folder` });
+    }
   }
 });
 
@@ -69,52 +78,71 @@ export const planCopy = Effect.fn("copyTree.planCopy")(function* (source: string
   const fs = yield* FileSystem.FileSystem;
   const incoming = yield* tree(source, true);
   const existing = yield* tree(destination, false);
-  const folders: string[] = [];
-  const files: { path: string; mode: number }[] = [];
+  const folders: Array<string> = [];
+  const files: Array<{ path: string; mode: number }> = [];
   const entrypoints = new Map<string, number>();
   const blockers = new Set<string>();
-  const stale: string[] = [];
-  const differences: string[] = [];
+  const stale: Array<string> = [];
+  const differences: Array<string> = [];
 
   for (const [path, node] of incoming) {
     const current = existing.get(path);
 
     if (node.kind === "folder") {
-      if (current?.kind === "folder") continue;
+      if (current?.kind === "folder") {
+        continue;
+      }
       folders.push(path);
     } else if (node.kind === "file") {
-      if (current?.kind === "file" && node.mode === current.mode && sameBytes(yield* fs.readFile(join(source, path)), yield* fs.readFile(join(destination, path)))) continue;
+      if (current?.kind === "file" && node.mode === current.mode && sameBytes(yield* fs.readFile(join(source, path)), yield* fs.readFile(join(destination, path)))) {
+        continue;
+      }
 
-      if (last?.has(path)) entrypoints.set(path, node.mode);
-      else files.push({ path, mode: node.mode });
+      if (last?.has(path)) {
+        entrypoints.set(path, node.mode);
+      } else {
+        files.push({ path, mode: node.mode });
+      }
     }
 
-    if (current && current.kind !== node.kind) blockers.add(path);
+    if (current && current.kind !== node.kind) {
+      blockers.add(path);
+    }
     differences.push(path);
   }
 
   // Children must go before their folders. A folder blocking an incoming file is removed
   // immediately before that file; everything else obsolete stays until the writes finish.
   for (const path of [...existing.keys()].reverse()) {
-    if (incoming.has(path)) continue;
+    if (incoming.has(path)) {
+      continue;
+    }
     let parent = dirname(path);
 
-    while (parent !== "." && incoming.get(parent)?.kind !== "file") parent = dirname(parent);
+    while (parent !== "." && incoming.get(parent)?.kind !== "file") {
+      parent = dirname(parent);
+    }
 
-    if (parent === ".") stale.push(path);
+    if (parent === ".") {
+      stale.push(path);
+    }
     differences.push(path);
   }
 
   for (const path of last ?? []) {
     const mode = entrypoints.get(path);
 
-    if (mode !== undefined) files.push({ path, mode });
+    if (mode !== undefined) {
+      files.push({ path, mode });
+    }
   }
 
   const write = Effect.fn("copyTree.write")(function* (office: string) {
     const staging = join(office, stagingFolder);
 
-    if (files.length) yield* directory(office, staging, true);
+    if (files.length) {
+      yield* directory(office, staging, true);
+    }
     yield* directory(office, dirname(destination), true);
 
     for (const path of folders) {
@@ -122,7 +150,9 @@ export const planCopy = Effect.fn("copyTree.planCopy")(function* (source: string
 
       yield* directory(office, dirname(target));
 
-      if (blockers.has(path)) yield* fs.remove(target, { force: true });
+      if (blockers.has(path)) {
+        yield* fs.remove(target, { force: true });
+      }
       yield* fs.makeDirectory(target);
     }
 
@@ -136,7 +166,9 @@ export const planCopy = Effect.fn("copyTree.planCopy")(function* (source: string
         yield* fs.chmod(staged, mode);
         yield* directory(office, dirname(target));
 
-        if (existing.get(path)?.kind === "folder") yield* fs.remove(target, { recursive: true });
+        if (existing.get(path)?.kind === "folder") {
+          yield* fs.remove(target, { recursive: true });
+        }
         yield* fs.rename(staged, target);
       }));
     }
@@ -147,8 +179,11 @@ export const planCopy = Effect.fn("copyTree.planCopy")(function* (source: string
       yield* directory(office, dirname(target));
 
       // Only an empty folder: anything that appeared in it since the plan stays. FileSystem has no remove-only-if-empty.
-      if (existing.get(path)?.kind === "folder") yield* Effect.try({ try: () => rmdirSync(target), catch: error => new PackageError({ message: error instanceof Error ? error.message : String(error) }) });
-      else yield* fs.remove(target);
+      if (existing.get(path)?.kind === "folder") {
+        yield* Effect.try({ try: () => rmdirSync(target), catch: error => new PackageError({ message: error instanceof Error ? error.message : String(error) }) });
+      } else {
+        yield* fs.remove(target);
+      }
     }
   }, packageFailure);
 

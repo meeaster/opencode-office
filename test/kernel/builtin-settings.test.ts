@@ -6,7 +6,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { project } from "../../src/features/mise-integration/projection.ts";
-import { installedDefinition, type InstalledPackage, type InstalledPackages } from "../../src/loader/definitions/inventory.ts";
+import { installedDefinition } from "../../src/loader/definitions/inventory.ts";
+import type { InstalledPackage, InstalledPackages } from "../../src/loader/definitions/inventory.ts";
 import { registerPackages } from "../../src/loader/definitions/registration.ts";
 import { schemaSettings } from "../../src/loader/definitions/settings.ts";
 import { defaultOffSetting } from "../../src/loader/sources/manifest-schema.ts";
@@ -25,11 +26,15 @@ async function read(name: string, settings: Record<string, SettingValue>): Promi
   const item = { entry: { name, settings, source: undefined }, kind: "local" as const, dir: toolPath(`packages/${name}`) };
   const result = await run(installedDefinition(await readOffice(office), item));
 
-  if (Result.isFailure(result)) throw new Error(result.failure.join("\n"));
+  if (Result.isFailure(result)) {
+    throw new Error(result.failure.join("\n"));
+  }
   const { manifest, integrations, file } = result.success;
   const validated = schemaSettings(item, manifest, file);
 
-  if (Result.isFailure(validated)) throw new Error(validated.failure.join("\n"));
+  if (Result.isFailure(validated)) {
+    throw new Error(validated.failure.join("\n"));
+  }
 
   return { ...item, manifest, integrations, settings: validated.success };
 }
@@ -73,8 +78,8 @@ test("office: more ignored skill folders, and the Claude app's synced skills loa
 });
 
 test("design: a port, an address and the Executor app with OAuth off", async () => {
-  expect((await read("design", { port: 41462, url: "https://doop.example.ts.net", executor_app: true, oauth: false })).settings).toEqual({ port: 41462, url: "https://doop.example.ts.net", executor_app: true, oauth: false });
-  expect((await read("design", {})).settings).toEqual({ port: 41441, url: "", executor_app: false, oauth: true });
+  expect((await read("design", { port: 41_462, url: "https://doop.example.ts.net", executor_app: true, oauth: false })).settings).toEqual({ port: 41_462, url: "https://doop.example.ts.net", executor_app: true, oauth: false });
+  expect((await read("design", {})).settings).toEqual({ port: 41_441, url: "", executor_app: false, oauth: true });
 });
 
 test("github: the Executor app alone, read-only, without act; the direct route and act are on by default", async () => {

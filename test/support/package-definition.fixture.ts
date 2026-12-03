@@ -69,22 +69,30 @@ export function definitionFixture({ second = true, initialize = true } = {}) {
     await fixtureExecutable(exe);
     const gitPath = Bun.which("git");
 
-    if (!gitPath) throw new Error("git required for the pinned package fixture");
+    if (!gitPath) {
+      throw new Error("git required for the pinned package fixture");
+    }
 
     symlinkSync(gitPath, join(bin, "git"));
     // Only the unrelated health checks get stand-ins: an empty list of containers and tool versions.
     write(join(bin, "docker"), '#!/bin/sh\ncase "$*" in "compose "*" ps --status running --format {{.Service}}") exit 0;; *) exit 1;; esac\n', 0o755);
 
-    for (const name of ["sops", "age", "age-keygen"]) write(join(bin, name), '#!/bin/sh\n[ "$1" = --version ] && echo 1.0.0\n', 0o755);
+    for (const name of ["sops", "age", "age-keygen"]) {
+      write(join(bin, name), '#!/bin/sh\n[ "$1" = --version ] && echo 1.0.0\n', 0o755);
+    }
 
-    if (!second) return;
+    if (!second) {
+      return;
+    }
 
     // Build a second distribution, without modifying the checkout's packages or template.
     const dist = join(root, "distribution");
     const checkout = toolPath(".");
     git(["init", "-q", dist]);
 
-    for (const path of ["src", "packages", "sdk", "template", "compose.yaml", "LICENSE", "package.json", "tsconfig.json"]) cpSync(join(checkout, path), join(dist, path), { recursive: true });
+    for (const path of ["src", "packages", "sdk", "template", "compose.yaml", "LICENSE", "package.json", "tsconfig.json"]) {
+      cpSync(join(checkout, path), join(dist, path), { recursive: true });
+    }
     writePackage(join(dist, "packages/arrival/office.ts"), definitionText(`{}`, `${marker}`));
     const aws = join(dist, "packages/aws-emulator/office.ts");
     write(aws, read(aws).replace("if (!ctx.settings.source_reference) return;", 'throw Error("changed built-in collector");'));
@@ -103,7 +111,9 @@ export function definitionFixture({ second = true, initialize = true } = {}) {
 
   afterAll(() => {
     github.terminate();
-    if (read(fixtureMarker) !== import.meta.url) throw new Error(`refusing cleanup of unmarked fixture ${root}`);
+    if (read(fixtureMarker) !== import.meta.url) {
+      throw new Error(`refusing cleanup of unmarked fixture ${root}`);
+    }
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -118,11 +128,11 @@ export function definitionFixture({ second = true, initialize = true } = {}) {
    * Runs the prompt hooks of the office's installed OpenCode plugin bundles named in `plugins` for
    * one session in `folder`, returning every entry they attach, by key.
    */
-  async function promptEntries(dir: string, folder: string, plugins: readonly string[] = ["office"]) {
-    const hooks: ((event: SessionHooks["prompt"]) => Effect.Effect<void>)[] = [];
+  async function promptEntries(dir: string, folder: string, plugins: ReadonlyArray<string> = ["office"]) {
+    const hooks: Array<(event: SessionHooks["prompt"]) => Effect.Effect<void>> = [];
     const registered = { dispose: Effect.void };
     const entries: Record<string, string> = {};
-    const closes: (() => Promise<void>)[] = [];
+    const closes: Array<() => Promise<void>> = [];
     const path = process.env.PATH;
 
     // The office plugin asks the `office` on the server's PATH: here, the compiled one.
@@ -156,17 +166,23 @@ export function definitionFixture({ second = true, initialize = true } = {}) {
     });
 
     try {
-      for (const name of plugins) closes.push(await startPlugin(await importPlugin<typeof officePlugin>(join(dir, ".opencode/plugins", name, "index.js")), context));
+      for (const name of plugins) {
+        closes.push(await startPlugin(await importPlugin<typeof officePlugin>(join(dir, ".opencode/plugins", name, "index.js")), context));
+      }
 
       // SAFETY: These prompt handlers only read the session ID.
       const event = { sessionID: "fixture" } as SessionHooks["prompt"];
 
-      for (const hook of hooks) await Effect.runPromise(hook(event));
+      for (const hook of hooks) {
+        await Effect.runPromise(hook(event));
+      }
 
       return entries;
     } finally {
       process.env.PATH = path;
-      for (const close of closes) await close();
+      for (const close of closes) {
+        await close();
+      }
     }
   }
 
@@ -190,7 +206,7 @@ export function definitionFixture({ second = true, initialize = true } = {}) {
       OFFICE_GITHUB_API_URL: githubUrl, HTTPS_PROXY: "http://127.0.0.1:1", HTTP_PROXY: "http://127.0.0.1:1", NO_PROXY: "127.0.0.1,localhost",
     };
 
-    const run = (binary: string, status: number, ...args: string[]) => {
+    const run = (binary: string, status: number, ...args: Array<string>) => {
       const result = Bun.spawnSync([binary, ...args], { cwd: root, env });
       const output = result.stdout.toString() + result.stderr.toString();
 
@@ -224,7 +240,9 @@ packages:
     // Gives the machine to the office at `office`, with this name: the files the record lists go with it.
     const manage = (office: string) => {
       if (existsSync(env.OFFICE_MACHINE_RECORD)) {
-        for (const file of (JSON.parse(read(env.OFFICE_MACHINE_RECORD)) as { files: { path: string }[] }).files) rmSync(file.path, { force: true });
+        for (const file of (JSON.parse(read(env.OFFICE_MACHINE_RECORD)) as { files: Array<{ path: string }> }).files) {
+          rmSync(file.path, { force: true });
+        }
       }
 
       writeFileSync(env.OFFICE_MACHINE_RECORD, JSON.stringify({ office: { name: officeName, dir: office }, consented: "fixture", files: [] }));
@@ -236,8 +254,8 @@ packages:
     const quietJobs = "  - name: cron\n    settings: {overrides: {package.references.update: {enabled: false}, package.office.upgrade-tools: {enabled: false}}}\n";
 
     writeFileSync(config, initial + quietJobs);
-    const cli = (status: number, ...args: string[]) => run(exe, status, "--office", dir, ...args);
-    const newer = (status: number, ...args: string[]) => run(variant, status, "--office", dir, ...args);
+    const cli = (status: number, ...args: Array<string>) => run(exe, status, "--office", dir, ...args);
+    const newer = (status: number, ...args: Array<string>) => run(variant, status, "--office", dir, ...args);
 
     // A test that selects cron itself says which jobs apply.
     return { dir, home, env, probe, cli, newer, run, manage, select: (entries: string) => write(config, initial + (/^ {2}- name: cron$/m.test(entries) ? "" : quietJobs) + entries) };
@@ -251,7 +269,7 @@ packages:
   function published(dir: string) {
     type Row = { name: string; url: string; ref?: string; owner: string };
 
-    const applied: { references: Row[] } = JSON.parse(read(join(dir, ".office/data/references/resolved.json")));
+    const applied: { references: Array<Row> } = JSON.parse(read(join(dir, ".office/data/references/resolved.json")));
 
     return applied.references.map(row => `${row.name}\t${row.url}${row.ref ? ` @ ${row.ref}` : ""}\t${row.owner === "office.yaml" ? row.owner : `package ${row.owner}`}\n`).join("");
   }
@@ -284,7 +302,9 @@ packages:
 
     const output = Promise.all([new Response(process.stdout).text(), new Response(process.stderr).text()]);
 
-    for (let i = 0; i < 500 && readdirSync(gate).length < count && process.exitCode === null; i++) await Bun.sleep(20);
+    for (let i = 0; i < 500 && readdirSync(gate).length < count && process.exitCode === null; i++) {
+      await Bun.sleep(20);
+    }
 
     if (readdirSync(gate).length !== count) {
       write(join(gate, "go"), "");

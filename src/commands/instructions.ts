@@ -20,7 +20,9 @@ export const instructionsCommand = Command.make(
       ? yield* commandOffice.pipe(Effect.flatMap(office => sessionInstructions(office, session.value)))
       : yield* officeInstructions(Option.getOrElse(folder, () => resolve(flag ?? process.cwd())));
 
-    if (text !== "") yield* Console.log(text);
+    if (text !== "") {
+      yield* Console.log(text);
+    }
   })),
 ).pipe(
   Command.validate(({ folder, session }) => Option.isSome(folder) && Option.isSome(session)

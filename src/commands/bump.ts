@@ -5,7 +5,8 @@ import { attestation, firewalledMise } from "../features/tools/host.ts";
 import type { Program } from "../features/tools/mise/mise.ts";
 import { outcomeLines, selectTools } from "../features/tools/selection.ts";
 import { gatherPackages, problemLines } from "../gather.ts";
-import { type Office, OfficeError } from "../office.ts";
+import { OfficeError } from "../office.ts";
+import type { Office } from "../office.ts";
 import { Console, Effect } from "effect";
 import { Command } from "effect/cli";
 import { commandOffice, exitStatus, inReader, OfficeFlag } from "./invocation.ts";
@@ -19,7 +20,9 @@ const protectedMise = (office: Office) => firewalledMise(office).pipe(
 export const bump = Effect.fn("bump.select")(function* (office: Office, { mise }: { mise?: Program } = {}) {
   const gathered = yield* gatherPackages(office, { machine: true });
 
-  if (!gathered.complete) return yield* new OfficeError({ message: `packages didn't load, so no release was selected: ${problemLines(gathered.problems).join("; ") || `not loaded: ${[...gathered.unread].join(", ")}`}; fix them and run office sync, then office bump` });
+  if (!gathered.complete) {
+    return yield* new OfficeError({ message: `packages didn't load, so no release was selected: ${problemLines(gathered.problems).join("; ") || `not loaded: ${[...gathered.unread].join(", ")}`}; fix them and run office sync, then office bump` });
+  }
 
   if (mise !== undefined) {
     const selection = yield* selectTools(office, gathered.packages, { mise });
@@ -37,9 +40,13 @@ export const bumpCommand = Command.make("bump", {}, () => inReader(Effect.gen(fu
   const office = yield* commandOffice;
   const result = yield* bump(office);
 
-  for (const line of result.lines) yield* Console.log(line);
+  for (const line of result.lines) {
+    yield* Console.log(line);
+  }
 
-  if (!result.ok) yield* exitStatus(1);
+  if (!result.ok) {
+    yield* exitStatus(1);
+  }
 }))).pipe(
   Command.withDescription("select a release of each mise tool the packages require, at least minimum_release_age old (or a package entry's own), and record it in office.lock; installs nothing. machine.toml's exact pins are held"),
   Command.withShortDescription("select a release of each mise tool the packages require and record it in office.lock; installs nothing"),

@@ -45,7 +45,7 @@ test("the managed server unit goes through the unit writer: consent and a record
   // The record names the bytes before the manager rereads them.
   fake.reloaded.push(() => {
     const bytes = readFileSync(plan.path);
-    const written: { files: { path: string }[] } = JSON.parse(readFileSync(hostFolders().machineRecord, "utf8"));
+    const written: { files: Array<{ path: string }> } = JSON.parse(readFileSync(hostFolders().machineRecord, "utf8"));
 
     expect(written.files.find(file => file.path === plan.path)).toMatchObject({ sha256: createHash("sha256").update(bytes).digest("hex") });
   });

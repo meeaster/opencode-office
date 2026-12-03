@@ -12,7 +12,7 @@ let server: ReturnType<typeof Bun.serve> | undefined;
 afterEach(() => server?.stop(true));
 
 /** An Executor answering /api/context with each status of `statuses` in turn, then 200; returns how many requests it got. */
-function executor(statuses: number[]) {
+function executor(statuses: Array<number>) {
   const seen = { count: 0 };
 
   server = Bun.serve({

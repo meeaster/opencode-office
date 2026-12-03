@@ -8,7 +8,8 @@ import { join } from "node:path";
 
 import { Effect } from "effect";
 
-import { type Isolation, Mise, type MiseOperations } from "../mise/mise.ts";
+import { Mise } from "../mise/mise.ts";
+import type { Isolation, MiseOperations } from "../mise/mise.ts";
 import { isolatedEnvironment } from "../mise/live.ts";
 import { failureOf, run } from "../../../../test/support/effect.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
@@ -38,9 +39,9 @@ process.stderr.write(read(name + ".err") ?? "");
 process.exit(Number(read(name + ".status") ?? 0));
 `;
 
-type Call = { args: string[]; cwd: string; env: Record<string, string>; files: Record<string, string>; links: string[] };
+type Call = { args: Array<string>; cwd: string; env: Record<string, string>; files: Record<string, string>; links: Array<string> };
 
-function calls(): Call[] {
+function calls(): Array<Call> {
   const path = join(dir, "fake/calls");
 
   return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
@@ -65,8 +66,11 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const [key, value] of Object.entries(saved)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
+    if (value === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = value;
+    }
   }
 
   rmSync(dir, { recursive: true, force: true });
@@ -312,7 +316,9 @@ test("staging installs exactly one release into its own data folder, never askin
 test("bootstrap reads only the files given, linked in order into a scratch conf.d, with none of the variables that point mise at other config", async () => {
   const files = [join(dir, "a.toml"), join(dir, "machine.toml")];
 
-  for (const file of files) writeFileSync(file, "");
+  for (const file of files) {
+    writeFileSync(file, "");
+  }
   process.env.MISE_GLOBAL_CONFIG_FILE = join(dir, "ambient.toml");
   answer("bootstrap", JSON.stringify({ resources: [{ id: { kind: "package", name: "apt:nasm" }, action: "create", current: "missing" }, { id: { kind: "hook", name: "pre" }, action: "run" }], summary: {} }));
 

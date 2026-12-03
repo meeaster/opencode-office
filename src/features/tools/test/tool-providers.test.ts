@@ -41,8 +41,11 @@ test("each provider's task runs in its own package folder, whatever the caller's
   try {
     expect((await apply(mise)).failures).toEqual([]);
   } finally {
-    if (ambient === undefined) delete process.env.MISE_CONFIG_DIR;
-    else process.env.MISE_CONFIG_DIR = ambient;
+    if (ambient === undefined) {
+      delete process.env.MISE_CONFIG_DIR;
+    } else {
+      process.env.MISE_CONFIG_DIR = ambient;
+    }
   }
 
   // The caller's mise config never reaches the run: isolation sets every mise folder (src/features/tools/test/mise-live.test.ts).

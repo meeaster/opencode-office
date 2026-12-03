@@ -1,12 +1,14 @@
 import { basename, dirname, join, relative, sep } from "node:path";
 import { Effect, FileSystem, Result } from "effect";
 import { configFile, installedPanelNames, isRegistered, locate, panelDir, readPanelRecord } from "./desktop.ts";
-import { findOffice, loadOffice, OfficeError, readOfficeFields, type Office } from "../../office.ts";
+import { findOffice, loadOffice, OfficeError, readOfficeFields } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { requiredPackages, resolvePackages } from "../../loader/sources/selection.ts";
 import { separateFolders } from "../../layout.ts";
 import { OfficeConfig } from "../../schema.ts";
 import { cloneTarget, declarationBinding, pluginClones, pluginOf, pluginProblem } from "./delivery.ts";
-import { configSources, conventionSources, projectDirectories, type Source } from "./native.ts";
+import { configSources, conventionSources, projectDirectories } from "./native.ts";
+import type { Source } from "./native.ts";
 import { readDeclarations } from "./declarations.ts";
 import { officeTarget, pluginFolder, readCopies } from "./ownership.ts";
 import { readPackageJson } from "../../loader/sources/manifest.ts";
@@ -24,15 +26,19 @@ type PanelState = "declared" | "withheld" | "unconfirmed";
 const desktopSources = Effect.fnUntraced(function* (office: Office, selected: Set<string>, panels: ReadonlyMap<string, PanelState>) {
   const location = yield* locate(undefined, false);
 
-  if (location.kind !== "app") return ["desktop: app machine not inspected"];
+  if (location.kind !== "app") {
+    return ["desktop: app machine not inspected"];
+  }
 
   const { machine } = location;
-  const found: string[] = [];
+  const found: Array<string> = [];
 
   for (const name of (yield* installedPanelNames(machine)).sort()) {
     const record = yield* readPanelRecord(machine, name);
 
-    if (record?.dir !== office.dir || record.office !== office.name || record.package !== name) continue;
+    if (record?.dir !== office.dir || record.office !== office.name || record.package !== name) {
+      continue;
+    }
 
     const dir = panelDir(machine, name);
     const registered = yield* isRegistered(machine, machine.url(name));
@@ -56,7 +62,9 @@ const layoutFolders = ["references", ...separateFolders];
 // Echo structural Office names only. An arbitrary directory, even one with ordinary filename
 // syntax, may carry a credential. Ordinals refer to the single ancestor chain being inspected.
 function scopePath(office: Office, dir: string) {
-  if (dir === office.dir) return "";
+  if (dir === office.dir) {
+    return "";
+  }
   const parts = relative(office.dir, dir).split(sep);
   // The office's own layout folders; what is inside them is named only by position.
   const known = layoutFolders.includes(parts[0]) ? 1 : 0;
@@ -75,7 +83,7 @@ const inventory = Effect.fnUntraced(function* (office: Office, folder: string) {
   const dirs = yield* projectDirectories(office.dir, folder);
   const selected = new Set([...requiredPackages, ...office.packages.map(entry => entry.name)]);
   const managed = join(office.dir, pluginFolder);
-  const matches = new Map<string, string[]>();
+  const matches = new Map<string, Array<string>>();
   const declarations = yield* readDeclarations(office);
   const copies = yield* readCopies(office);
   const { packages, problems } = yield* resolvePackages(office);
@@ -105,12 +113,16 @@ const inventory = Effect.fnUntraced(function* (office: Office, folder: string) {
   for (const prefix of ["", ".opencode"]) {
     for (const dir of dirs) {
       // Inspecting .opencode itself (or a child) reaches that same document by both walks.
-      if (!prefix && dir !== office.dir && basename(dir) === ".opencode") continue;
+      if (!prefix && dir !== office.dir && basename(dir) === ".opencode") {
+        continue;
+      }
 
       for (const file of ["opencode.json", "opencode.jsonc"]) {
         const origin = join(scopePath(office, dir), prefix, file);
 
-        for (const source of yield* configSources(office.dir, join(dir, prefix, file), origin)) describe(dir, source);
+        for (const source of yield* configSources(office.dir, join(dir, prefix, file), origin)) {
+          describe(dir, source);
+        }
       }
     }
   }
@@ -157,17 +169,23 @@ const inventory = Effect.fnUntraced(function* (office: Office, folder: string) {
 
           const problem = yield* pluginProblem(office, entry.name, plugin, copies);
 
-          if (problem) describe(office.dir, { origin, description: `declared server ${plugin.kind} missing or different` });
+          if (problem) {
+            describe(office.dir, { origin, description: `declared server ${plugin.kind} missing or different` });
+          }
         }
       }
 
       continue;
     }
 
-    if (!(yield* exists(dir))) describe(office.dir, { origin: relative(office.dir, dir), description: `selected ${kinds.get(entry.name)} package ${entry.name} (source missing; plugin not inspected)` });
+    if (!(yield* exists(dir))) {
+      describe(office.dir, { origin: relative(office.dir, dir), description: `selected ${kinds.get(entry.name)} package ${entry.name} (source missing; plugin not inspected)` });
+    }
   }
 
-  for (const problem of problems) lines.push(`package selection unresolved: ${problem.packages.join(", ")} (see office check)`);
+  for (const problem of problems) {
+    lines.push(`package selection unresolved: ${problem.packages.join(", ")} (see office check)`);
+  }
 
   for (const clone of pluginClones(office)) {
     const status = (yield* exists(join(clone.dir, ".git"))) ? ".git present; identity not checked" : "no checkout observed";
@@ -176,7 +194,9 @@ const inventory = Effect.fnUntraced(function* (office: Office, folder: string) {
   }
 
   for (const [identity, sources] of matches) {
-    if (sources.length > 1) lines.push(`possible duplicate source (${identity.startsWith("npm:") ? "same package name or ID; versions not resolved" : "same filesystem target"}; activation not checked):`, ...sources.map(line => `  ${line}`));
+    if (sources.length > 1) {
+      lines.push(`possible duplicate source (${identity.startsWith("npm:") ? "same package name or ID; versions not resolved" : "same filesystem target"}; activation not checked):`, ...sources.map(line => `  ${line}`));
+    }
   }
 
   return [...lines, ...yield* desktopSources(office, selected, panels)];
@@ -189,7 +209,9 @@ export const inspect = Effect.fn("opencode.inspect")(function* (folder: string, 
   const invalid = new OfficeError({ message: "cannot inspect: office.yaml is unreadable or invalid" });
 
   // YAML warnings can quote an entire source line to stderr even when parsing succeeds.
-  if ((yield* fs.stat(join(root, "office.yaml")).pipe(failingAs(invalid))).type !== "File") return yield* invalid;
+  if ((yield* fs.stat(join(root, "office.yaml")).pipe(failingAs(invalid))).type !== "File") {
+    return yield* invalid;
+  }
   const office = yield* readOfficeFields(root, OfficeConfig, "error").pipe(Effect.flatMap((config) => loadOffice(root, config)), failingAs(invalid));
 
   return yield* inventory(office, folder).pipe(

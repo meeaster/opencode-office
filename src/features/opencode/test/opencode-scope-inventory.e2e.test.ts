@@ -64,7 +64,7 @@ test("compiled offline inventory distinguishes scoped declarations, links, clone
     const failed = await f.run(["opencode", "inspect", join(f.home, "hidden-lookup\nINJECTED")], 1);
     expect(failed).not.toMatch(/hidden-lookup|INJECTED/);
     // The parser names a flag it refuses, its control characters written out, so it starts no line of its own.
-    expect(await f.run(["opencode", "inspect", "--hidden-flag\nINJECTED"], 1)).toContain("Unrecognized flag: --hidden-flag\\x0aINJECTED in command office opencode inspect");
+    expect(await f.run(["opencode", "inspect", "--hidden-flag\nINJECTED"], 1)).toContain(String.raw`Unrecognized flag: --hidden-flag\x0aINJECTED in command office opencode inspect`);
 
     f.select(selected);
     await f.run(sync, 1);
@@ -209,15 +209,23 @@ test("changing a package between managed and local switches its plugin between a
 
 // Opt-in: a real v2 launcher, isolated HOME and server on a kernel-assigned loopback port.
 test.skipIf(!launcher)("OpenCode sees the shared command in every working repository, the builder commands and override only in builder and its nested repo", async () => {
-  if (!launcher) throw new Error("set OFFICE_TEST_OPENCODE to an absolute OpenCode V2 launcher");
+  if (!launcher) {
+    throw new Error("set OFFICE_TEST_OPENCODE to an absolute OpenCode V2 launcher");
+  }
 
   // V2 also searches above a project and loads system config. Only run on a clean Linux hierarchy.
-  if (process.platform !== "linux" || existsSync("/etc/opencode")) throw new Error("use an isolated Linux environment with no system OpenCode config");
+  if (process.platform !== "linux" || existsSync("/etc/opencode")) {
+    throw new Error("use an isolated Linux environment with no system OpenCode config");
+  }
 
   for (let dir = dirname(sandbox); ; dir = dirname(dir)) {
-    if ([".opencode", "opencode.json", "opencode.jsonc"].some(name => existsSync(join(dir, name)))) throw new Error("fixture would inherit non-test project config; choose a clean TMPDIR");
+    if ([".opencode", "opencode.json", "opencode.jsonc"].some(name => existsSync(join(dir, name)))) {
+      throw new Error("fixture would inherit non-test project config; choose a clean TMPDIR");
+    }
 
-    if (dir === dirname(dir)) break;
+    if (dir === dirname(dir)) {
+      break;
+    }
   }
 
   const f = fixture("native", "http://127.0.0.1:1");
@@ -249,10 +257,14 @@ test.skipIf(!launcher)("OpenCode sees the shared command in every working reposi
       log += new TextDecoder().decode(bytes);
       url = log.match(/server listening on (http:\/\/127\.0\.0\.1:\d+)\s/)?.[1];
 
-      if (url) break;
+      if (url) {
+        break;
+      }
     }
 
-    if (!url) throw new Error("private fixture server did not announce its loopback URL");
+    if (!url) {
+      throw new Error("private fixture server did not announce its loopback URL");
+    }
 
     async function verify(folder: string, inBuilder: boolean, shared: boolean) {
       const headers = { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`, "x-opencode-directory": encodeURIComponent(folder) };
@@ -266,7 +278,7 @@ test.skipIf(!launcher)("OpenCode sees the shared command in every working reposi
       };
 
       const listing = async () => Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.optionalKey(Schema.String) })) }))(await get("command")).data;
-      const deadline = Date.now() + 8_000;
+      const deadline = Date.now() + 8000;
       const expected = ["scope-setting", ...(shared ? ["shared-command", "cloned-command"] : []), ...(inBuilder ? ["builder-command", "native-command"] : [])];
       let entries = await listing();
 
@@ -290,14 +302,16 @@ test.skipIf(!launcher)("OpenCode sees the shared command in every working reposi
     await verify(f.repo, true, true);
     await verify(join(f.dir, "repos/sibling"), false, true);
 
-    const loads = async (folder: string, names: string[]) => {
+    const loads = async (folder: string, names: Array<string>) => {
       const headers = { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`, "x-opencode-directory": encodeURIComponent(folder) };
-      const deadline = Date.now() + 8_000;
+      const deadline = Date.now() + 8000;
 
       for (;;) {
         const listed = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Array(Schema.Struct({ name: Schema.String })) }))(await (await fetch(`${url}/api/command`, { headers, signal: AbortSignal.timeout(10_000) })).json()).data.map(item => item.name);
 
-        if (names.every(name => listed.includes(name)) || Date.now() > deadline) return names.filter(name => listed.includes(name));
+        if (names.every(name => listed.includes(name)) || Date.now() > deadline) {
+          return names.filter(name => listed.includes(name));
+        }
         await Bun.sleep(200);
       }
     };
@@ -311,7 +325,9 @@ test.skipIf(!launcher)("OpenCode sees the shared command in every working reposi
     const fresh = join(f.dir, "repos/sibling/after-offline-sync");
     mkdirSync(fresh);
 
-    for (const folder of [f.dir, f.builder, fresh]) expect(await loads(folder, ["cloned-command"])).toEqual(["cloned-command"]);
+    for (const folder of [f.dir, f.builder, fresh]) {
+      expect(await loads(folder, ["cloned-command"])).toEqual(["cloned-command"]);
+    }
     renameSync(`${remote}.away`, remote);
     f.select("");
     await f.run(["sync", "--packages"]);

@@ -151,7 +151,9 @@ test("while a Git package can't be fetched, another's changed copy is still admi
   const gone = join(root, "unread-admission-gone");
   const moving = join(root, "unread-admission-moving");
 
-  for (const repo of [gone, moving]) git(["init", "-qb", "main", repo]);
+  for (const repo of [gone, moving]) {
+    git(["init", "-qb", "main", repo]);
+  }
   writePackage(join(gone, "gone/office.ts"), definitionText("{}"), { name: "gone" });
   writePackage(join(moving, "moving/office.ts"), pluginDefinition(), { name: "moving", dependencies: ["opencode"] });
   write(join(moving, "moving/plugin/index.ts"), "export default { id: \"moving\", async setup() {} };\n");

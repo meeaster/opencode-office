@@ -17,8 +17,10 @@ type FolderSettings = { ignore_claude_synced_skills?: unknown; ignore_skill_fold
  * The folders the two settings name, as `office sync` last applied them; only the Claude app's
  * before it has applied any.
  */
-export function ignoredFolders(settings: FolderSettings | undefined): string[] {
-  if (settings === undefined) return [claudeSyncedSkills];
+export function ignoredFolders(settings: FolderSettings | undefined): Array<string> {
+  if (settings === undefined) {
+    return [claudeSyncedSkills];
+  }
   const folders = settings.ignore_skill_folders;
   const more = Array.isArray(folders) ? folders.filter((folder): folder is string => typeof folder === "string" && folder !== "") : [];
 
@@ -28,9 +30,13 @@ export function ignoredFolders(settings: FolderSettings | undefined): string[] {
 
 /** A folder as the setting names it: `~` is the session's home, a relative path is from the office root. */
 export function expandFolder(folder: string, home: string, office: string): string {
-  if (folder === "~") return home;
+  if (folder === "~") {
+    return home;
+  }
 
-  if (folder.startsWith("~/")) return join(home, folder.slice(2));
+  if (folder.startsWith("~/")) {
+    return join(home, folder.slice(2));
+  }
 
   return isAbsolute(folder) ? resolve(folder) : resolve(office, folder);
 }
@@ -54,8 +60,10 @@ function contains(parent: string, child: string): boolean {
  * compatibility folder by its resolved path and one from a configured folder as written, so both
  * forms of each side are compared; a path that can't be resolved is compared as written.
  */
-export const inFolders = Effect.fn("office.inFolders")(function* (folders: readonly string[], skillPath: string) {
-  if (skillPath.includes("://")) return false;
+export const inFolders = Effect.fn("office.inFolders")(function* (folders: ReadonlyArray<string>, skillPath: string) {
+  if (skillPath.includes("://")) {
+    return false;
+  }
 
   return yield* Effect.sync(() => {
     const paths = [skillPath, join(real(dirname(skillPath)), basename(skillPath))];
@@ -67,8 +75,8 @@ export const inFolders = Effect.fn("office.inFolders")(function* (folders: reado
 type Entry = { name: string; path: string; type: "file" | "dir" | "other" };
 
 /** A folder's entries OpenCode would look at, following links; none when it can't be read. */
-function entries(dir: string): Entry[] {
-  let names: string[];
+function entries(dir: string): Array<Entry> {
+  let names: Array<string>;
 
   try {
     names = readdirSync(dir).toSorted();
@@ -98,8 +106,8 @@ export type FoundSkill = { id: string; path: string };
  * down and named by that folder, and Markdown files at the top. A folder without a SKILL.md is not
  * a skill but is searched, so the skills in `<folder>/<group>/<id>/` are found.
  */
-export function skillsIn(folder: string): FoundSkill[] {
-  const found: FoundSkill[] = [];
+export function skillsIn(folder: string): Array<FoundSkill> {
+  const found: Array<FoundSkill> = [];
   const queue = [{ dir: folder, depth: 0 }];
 
   for (const { dir, depth } of queue) {
@@ -113,11 +121,15 @@ export function skillsIn(folder: string): FoundSkill[] {
 
     if (depth === 0) {
       for (const entry of children) {
-        if (entry.type === "file" && entry.name.endsWith(".md")) found.push({ id: entry.name.slice(0, -3), path: entry.path });
+        if (entry.type === "file" && entry.name.endsWith(".md")) {
+          found.push({ id: entry.name.slice(0, -3), path: entry.path });
+        }
       }
     }
 
-    if (depth < 6) queue.push(...children.filter((entry) => entry.type === "dir").map((entry) => ({ dir: entry.path, depth: depth + 1 })));
+    if (depth < 6) {
+      queue.push(...children.filter((entry) => entry.type === "dir").map((entry) => ({ dir: entry.path, depth: depth + 1 })));
+    }
   }
 
   return found;
@@ -125,15 +137,15 @@ export function skillsIn(folder: string): FoundSkill[] {
 
 export type IgnoredSkills = {
   /** The setting's folders, expanded. */
-  folders: string[];
+  folders: Array<string>;
   /** Those of them that don't exist. */
-  missing: string[];
+  missing: Array<string>;
   /** Skills in those folders that sessions don't get. */
-  hidden: FoundSkill[];
+  hidden: Array<FoundSkill>;
 };
 
 /** What the setting hides for an office, by reading the folders as they are now. */
-export const ignoredSkills = Effect.fn("office.ignoredSkills")(function* (office: string, settingFolders: string[], home: string) {
+export const ignoredSkills = Effect.fn("office.ignoredSkills")(function* (office: string, settingFolders: Array<string>, home: string) {
   const folders = settingFolders.map((folder) => expandFolder(folder, home, office));
 
   return yield* Effect.sync((): IgnoredSkills => ({ folders, missing: folders.filter((folder) => !existsSync(folder)), hidden: folders.flatMap(skillsIn) }));
@@ -145,7 +157,7 @@ function short(home: string, path: string): string {
 }
 
 /** One line per ignored folder, for `office check`. */
-export function describeIgnoredSkills(found: IgnoredSkills, home: string): string[] {
+export function describeIgnoredSkills(found: IgnoredSkills, home: string): Array<string> {
   return found.folders.map((folder) => {
     const hidden = found.hidden.filter((skill) => contains(folder, skill.path)).map((skill) => skill.id);
 

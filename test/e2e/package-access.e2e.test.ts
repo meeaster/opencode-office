@@ -29,7 +29,9 @@ test("fresh setup reads shipped and local access declarations before any clone; 
   const f = fixture("fresh-access");
   const log = join(f.home, "git.log");
 
-  for (const name of ["handbook", "notes"]) bare(name);
+  for (const name of ["handbook", "notes"]) {
+    bare(name);
+  }
   cpSync(example, join(f.dir, "packages/mirrors"), { recursive: true });
   // GitHub URLs read from local bare repositories: offline, and still on the GitHub host for planning.
   write(join(f.home, ".gitconfig"), `[url "file://${root}/github/"]\n\tinsteadOf = https://github.com/example/\n`);

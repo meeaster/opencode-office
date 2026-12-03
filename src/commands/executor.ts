@@ -1,4 +1,5 @@
-import { Effect, FileSystem, Redacted, Result, Schema, type SchemaAST } from "effect";
+import { Effect, FileSystem, Redacted, Result, Schema } from "effect";
+import type { SchemaAST } from "effect";
 import { Command, Flag } from "effect/cli";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -6,7 +7,8 @@ import * as Cookies from "effect/http/Cookies";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
-import { executorEnvFile, type Office, OfficeError, readEnvFile } from "../office.ts";
+import { executorEnvFile, OfficeError, readEnvFile } from "../office.ts";
+import type { Office } from "../office.ts";
 import { decode, openDecodeOptions } from "../parse.ts";
 import { emailPattern } from "../schema.ts";
 import { ownerRecord, saveOwner } from "../../packages/secrets/owner.ts";
@@ -34,7 +36,9 @@ function parsed<S extends Schema.ConstraintDecoder<unknown>>(schema: S, text: st
     const document: unknown = yield* Effect.try({ try: () => JSON.parse(text), catch: () => new OfficeError({ message: `${label}: expected valid JSON (contents withheld)` }) });
     const result = decode(schema, document, options);
 
-    if (Result.isFailure(result)) return yield* new OfficeError({ message: `${label}: invalid fields (contents withheld)` });
+    if (Result.isFailure(result)) {
+      return yield* new OfficeError({ message: `${label}: invalid fields (contents withheld)` });
+    }
 
     return result.success;
   });
@@ -65,7 +69,9 @@ const request = Effect.fnUntraced(function* (path: string, method: "GET" | "POST
 const successful = Effect.fnUntraced(function* (path: string, method: "GET" | "POST" = "GET", body?: Redacted.Redacted<string>, cookie = "") {
   const answer = yield* request(path, method, body, cookie);
 
-  if (!answer.ok) return yield* new OfficeError({ message: `Executor ${path}: HTTP ${answer.status} (response withheld). Existing accounts were not reset; check the stored owner's login or authenticate in Executor, save an organization-bound token locally and rerun office setup` });
+  if (!answer.ok) {
+    return yield* new OfficeError({ message: `Executor ${path}: HTTP ${answer.status} (response withheld). Existing accounts were not reset; check the stored owner's login or authenticate in Executor, save an organization-bound token locally and rerun office setup` });
+  }
 
   return answer;
 });
@@ -77,16 +83,22 @@ const successful = Effect.fnUntraced(function* (path: string, method: "GET" | "P
 export const keyOrganization = Effect.fn("executor.keyOrganization")(function* (office: Office) {
   const saved = (yield* readEnvFile(executorEnvFile(office))).EXECUTOR_TOKEN;
 
-  if (saved === undefined || saved === "") return undefined;
+  if (saved === undefined || saved === "") {
+    return undefined;
+  }
 
   const token = Redacted.make(saved);
   const url = yield* executorUrl;
   const check = HttpClientRequest.get(`${url}/api/context`, { headers: { authorization: `Bearer ${Redacted.value(token)}` } });
   const answer = yield* send(check, 10_000, () => new OfficeError({ message: "Executor request failed at /api/context; rerun office setup when reachable" }));
 
-  if (answer.status === 401 || answer.status === 403) return undefined;
+  if (answer.status === 401 || answer.status === 403) {
+    return undefined;
+  }
 
-  if (!answer.ok) return yield* new OfficeError({ message: `Executor token check: HTTP ${answer.status}; not creating a replacement token` });
+  if (!answer.ok) {
+    return yield* new OfficeError({ message: `Executor token check: HTTP ${answer.status}; not creating a replacement token` });
+  }
 
   return (yield* parsed(Context, answer.body, "Executor context", openDecodeOptions)).organization;
 });
@@ -119,9 +131,13 @@ const ownerLogin = Effect.fnUntraced(function* (office: Office, file: string, fr
     return yield* fromPackage(ownerRecord(office.dir, file, secretsTools(office), emailPattern));
   }
 
-  if (!fresh) return yield* new OfficeError({ message: `Executor already has accounts. Preserve them: use sops to create ${file} with the existing owner's email, password, name and organization, or save an existing organization-bound EXECUTOR_TOKEN in the local office-executor.env. No account was reset` });
+  if (!fresh) {
+    return yield* new OfficeError({ message: `Executor already has accounts. Preserve them: use sops to create ${file} with the existing owner's email, password, name and organization, or save an existing organization-bound EXECUTOR_TOKEN in the local office-executor.env. No account was reset` });
+  }
 
-  if (!isEmail(email)) return yield* new OfficeError({ message: "a fresh Executor needs --owner-email <email> (or answer the interactive prompt)" });
+  if (!isEmail(email)) {
+    return yield* new OfficeError({ message: "a fresh Executor needs --owner-email <email> (or answer the interactive prompt)" });
+  }
 
   const created = { email, password: yield* newPassword, name: `${office.name} owner`, organization: office.name } satisfies OwnerLogin;
 
@@ -133,9 +149,14 @@ const ownerLogin = Effect.fnUntraced(function* (office: Office, file: string, fr
   if (process.stdout.isTTY && process.stdin.isTTY) {
     const revealed = `Generated Executor owner password (copy now): ${Redacted.value(created.password)}`;
 
-    if ((yield* currentReporter)?.interactive) yield* say(revealed);
-    else yield* write(`${revealed}\n`);
-  } else yield* say("Owner password withheld from noninteractive output; retrieve deliberately with office executor credentials");
+    if ((yield* currentReporter)?.interactive) {
+      yield* say(revealed);
+    } else {
+      yield* write(`${revealed}\n`);
+    }
+  } else {
+    yield* say("Owner password withheld from noninteractive output; retrieve deliberately with office executor credentials");
+  }
 
   return created;
 });
@@ -148,7 +169,9 @@ export const bootstrapExecutor = Effect.fn("executor.bootstrap")(function* (offi
     const saved = yield* readEnvFile(executorEnvFile(office));
 
     // A key saved before the file held its organization; the key itself tells which one it is.
-    if (saved.EXECUTOR_ORGANIZATION !== working) yield* saveKey(office, Redacted.make(saved.EXECUTOR_TOKEN), working);
+    if (saved.EXECUTOR_ORGANIZATION !== working) {
+      yield* saveKey(office, Redacted.make(saved.EXECUTOR_TOKEN), working);
+    }
 
     yield* say("reusing the working local office key", "Executor: ");
 
@@ -159,7 +182,9 @@ export const bootstrapExecutor = Effect.fn("executor.bootstrap")(function* (offi
   const configuration = yield* parsed(Configuration, configured.body, "Executor configuration", openDecodeOptions);
   const file = office.secrets?.executor_owner;
 
-  if (file === undefined) return yield* new OfficeError({ message: "Executor needs authentication. Set secrets.executor_owner: secrets/executor-owner.enc.json in office.yaml and configure .sops.yaml; use sops to store the existing owner's email, password, name and organization in that record, then rerun office setup. Alternatively save an existing organization-bound EXECUTOR_TOKEN in the local office-executor.env. Existing accounts were not reset" });
+  if (file === undefined) {
+    return yield* new OfficeError({ message: "Executor needs authentication. Set secrets.executor_owner: secrets/executor-owner.enc.json in office.yaml and configure .sops.yaml; use sops to store the existing owner's email, password, name and organization in that record, then rerun office setup. Alternatively save an existing organization-bound EXECUTOR_TOKEN in the local office-executor.env. Existing accounts were not reset" });
+  }
 
   const owner = yield* ownerLogin(office, file, configuration.setup, email);
 
@@ -176,7 +201,9 @@ export const bootstrapExecutor = Effect.fn("executor.bootstrap")(function* (offi
   const organizations = yield* parsed(Organizations, listed.body, "Executor organizations", openDecodeOptions);
   const organization = organizations.find((item) => item.name === owner.organization);
 
-  if (organization === undefined) return yield* new OfficeError({ message: "stored owner's organization was not found; correct the encrypted owner record before retrying" });
+  if (organization === undefined) {
+    return yield* new OfficeError({ message: "stored owner's organization was not found; correct the encrypted owner record before retrying" });
+  }
 
   const created = yield* successful("/api/auth/api-key/create", "POST", Redacted.make(JSON.stringify({ name: "office", metadata: { organization: organization.id } })), login.cookie);
   const { key } = yield* parsed(Token, created.body, "Executor token", openDecodeOptions);
@@ -189,7 +216,9 @@ export const credentials = Effect.fn("executor.credentials")(function* (office: 
   const owner = yield* fromPackage(ownerRecord(office.dir, office.secrets?.executor_owner, secretsTools(office), emailPattern));
   const password = owner.password;
 
-  if (passwordOnly) return yield* write(Redacted.value(password));
+  if (passwordOnly) {
+    return yield* write(Redacted.value(password));
+  }
 
   yield* write(`Executor URL: ${yield* executorUrl}\nEmail: ${owner.email}\nPassword: ${Redacted.value(password)}\nStored credentials; not a live password verification.\n`);
 });

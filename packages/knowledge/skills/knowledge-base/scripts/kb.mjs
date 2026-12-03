@@ -519,11 +519,17 @@ function check(root) {
   for (const path of markdownFiles(root)) {
     const name = rel(root, path);
 
-    if (name.split("/").some((part) => part.startsWith("."))) continue;
+    if (name.split("/").some((part) => part.startsWith("."))) {
+      continue;
+    }
 
-    if (["articles", "references", "sources", "evidence"].includes(topFolder(root, path))) continue;
+    if (["articles", "references", "sources", "evidence"].includes(topFolder(root, path))) {
+      continue;
+    }
 
-    if (["README.md", "AGENTS.md", "origins.md"].includes(name.split("/").at(-1))) continue;
+    if (["README.md", "AGENTS.md", "origins.md"].includes(name.split("/").at(-1))) {
+      continue;
+    }
 
     out.warn(name, "legacy article outside articles/; still discoverable, but not format-checked; migrate explicitly with approval");
   }

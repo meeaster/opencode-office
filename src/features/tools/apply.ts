@@ -20,24 +20,31 @@
 //   identity activation recorded; office neither replaces it nor lets another copy stand in.
 // - Every change is staged and checked first; when any staging fails, nothing is activated. Then
 //   every change is activated at once, in one switch of the applied generation.
-import { Clock, Effect, type FileSystem, Option, Result, Schema } from "effect";
+import { Clock, Effect, Option, Result, Schema } from "effect";
+import type { FileSystem } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 
 import type { Provision } from "../../../packages/tools/handles.ts";
 import type { GatheredPackage } from "../../gather.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 import { ageHours } from "./sfw.ts";
 import { lockFile, lockSections, readLockText } from "../../versions.ts";
 import { machineFile } from "../mise-integration/delivery.ts";
 import { compareToolVersions } from "./versions.ts";
-import { admitTools, consumersThat, type Demand } from "./admission.ts";
+import { admitTools, consumersThat } from "./admission.ts";
+import type { Demand } from "./admission.ts";
 import { driftMessage, driftOf } from "../../../packages/tools/applied.ts";
-import { activate, type Applied, type AppliedTool, readApplied, toolsState } from "./applied.ts";
+import { activate, readApplied, toolsState } from "./applied.ts";
+import type { Applied, AppliedTool } from "./applied.ts";
 import type { Mise } from "./mise/mise.ts";
-import { officeRegistry, type RegistryRead } from "./registry.ts";
-import { effectiveAge, packageAges, type ToolOutcome } from "./selection.ts";
-import { providedDestination, type Staged, stageManaged, stageProvided, type StagingInputs } from "./staging.ts";
+import { officeRegistry } from "./registry.ts";
+import type { RegistryRead } from "./registry.ts";
+import { effectiveAge, packageAges } from "./selection.ts";
+import type { ToolOutcome } from "./selection.ts";
+import { providedDestination, stageManaged, stageProvided } from "./staging.ts";
+import type { Staged, StagingInputs } from "./staging.ts";
 
 /** What checking the shared tools needs: whether the run upgrades, and mise's registry. */
 export type CheckInputs = { upgrade: boolean; registry?: RegistryRead };
@@ -59,7 +66,9 @@ const providerReleases = Effect.fn("apply.providerReleases")(function* (provisio
   const listed = yield* Effect.tryPromise({ try: async () => releases(), catch: error => new OfficeError({ message: error instanceof Error ? error.message : String(error) }) });
   const read = decode(ReleaseList, listed, openDecodeOptions);
 
-  if (Result.isFailure(read)) return yield* new OfficeError({ message: `tool ${provision.name}: its provider's release list isn't valid: ${read.failure.join("; ")}` });
+  if (Result.isFailure(read)) {
+    return yield* new OfficeError({ message: `tool ${provision.name}: its provider's release list isn't valid: ${read.failure.join("; ")}` });
+  }
 
   return read.success;
 });
@@ -68,10 +77,10 @@ const providerReleases = Effect.fn("apply.providerReleases")(function* (provisio
 type Needs = FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner | Mise;
 
 /** A tool this run brings to its desired release: the names its consumers require it by, its executables, what refuses it before anything stages, and how it stages. */
-type Target = { tool: string; version: string; names: string[]; bin: readonly string[]; check: Effect.Effect<string | undefined, OfficeError, Needs>; stage: (staging: StagingInputs) => Effect.Effect<Staged, OfficeError, Needs> };
+type Target = { tool: string; version: string; names: Array<string>; bin: ReadonlyArray<string>; check: Effect.Effect<string | undefined, OfficeError, Needs>; stage: (staging: StagingInputs) => Effect.Effect<Staged, OfficeError, Needs> };
 
 /** What a run would do before staging: lines to say, refusals, what it stages, and the applied tools it keeps, as consumers now name them. */
-type Plan = { lines: string[]; refused: string[]; targets: Target[]; kept: Map<string, AppliedTool>; applied: Applied };
+type Plan = { lines: Array<string>; refused: Array<string>; targets: Array<Target>; kept: Map<string, AppliedTool>; applied: Applied };
 
 // A publication time with a date, a time and a zone, as ISO 8601 writes one.
 const isoTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -80,31 +89,41 @@ const isoTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{
 const clockSkew = 5 * 60_000;
 
 /** Why the provider's `version` of `tool` can't be installed at `age` at `now`, or undefined when it can. */
-function releaseRefusal(tool: string, version: string, releases: readonly { version: string; published?: string }[], age: string, now: number): string | undefined {
+function releaseRefusal(tool: string, version: string, releases: ReadonlyArray<{ version: string; published?: string }>, age: string, now: number): string | undefined {
   const release = releases.find(item => item.version === version);
 
-  if (release === undefined) return `tool ${tool} ${version} isn't among the releases its provider lists`;
+  if (release === undefined) {
+    return `tool ${tool} ${version} isn't among the releases its provider lists`;
+  }
 
-  if (release.published === undefined) return `tool ${tool} ${version}: its provider's release list states no publication time, so its age can't be checked`;
+  if (release.published === undefined) {
+    return `tool ${tool} ${version}: its provider's release list states no publication time, so its age can't be checked`;
+  }
   const published = isoTime.test(release.published) ? Date.parse(release.published) : Number.NaN;
 
-  if (!Number.isFinite(published)) return `tool ${tool} ${version}: its provider's publication time ${JSON.stringify(release.published)} isn't an ISO 8601 time with a zone`;
+  if (!Number.isFinite(published)) {
+    return `tool ${tool} ${version}: its provider's publication time ${JSON.stringify(release.published)} isn't an ISO 8601 time with a zone`;
+  }
 
-  if (published > now + clockSkew) return `tool ${tool} ${version}: its provider's publication time ${release.published} is in the future, so it isn't trusted`;
+  if (published > now + clockSkew) {
+    return `tool ${tool} ${version}: its provider's publication time ${release.published} is in the future, so it isn't trusted`;
+  }
   const eligible = published + ageHours(age) * 3_600_000;
 
-  if (eligible > now) return `tool ${tool} ${version} was published ${release.published}, younger than the ${age} its packages wait; it is eligible from ${new Date(eligible).toISOString()}`;
+  if (eligible > now) {
+    return `tool ${tool} ${version} was published ${release.published}, younger than the ${age} its packages wait; it is eligible from ${new Date(eligible).toISOString()}`;
+  }
 
   return undefined;
 }
 
 /** The applied executables of `tool` that `bin` names, and only those. */
-function exposing(tool: AppliedTool, names: readonly string[], bin: readonly string[]): AppliedTool {
+function exposing(tool: AppliedTool, names: ReadonlyArray<string>, bin: ReadonlyArray<string>): AppliedTool {
   return { ...tool, names: [...names], bin: Object.fromEntries(Object.entries(tool.bin).filter(([name]) => bin.includes(name))) };
 }
 
 /** The names a demand's consumers require it by, sorted and once each. */
-function namesOf(demand: Demand | undefined, own: readonly string[] = []): string[] {
+function namesOf(demand: Demand | undefined, own: ReadonlyArray<string> = []): Array<string> {
   return [...new Set([...own, ...(demand?.consumers.map(consumer => consumer.name) ?? [])])].toSorted();
 }
 
@@ -112,14 +131,18 @@ function namesOf(demand: Demand | undefined, own: readonly string[] = []): strin
  * What applying would do, checked without staging anything. With `selecting`, a mise-managed tool
  * whose office.lock release no longer serves it is left to the selection up runs first.
  */
-const planTools = Effect.fnUntraced(function* (office: Office, packages: readonly GatheredPackage[], inputs: CheckInputs, selecting: boolean) {
+const planTools = Effect.fnUntraced(function* (office: Office, packages: ReadonlyArray<GatheredPackage>, inputs: CheckInputs, selecting: boolean) {
   const admission = yield* admitTools(office, packages, inputs.registry ?? officeRegistry(office));
 
-  if (admission.problems.length) return { lines: [], failures: [...admission.problems.map(problem => problem.message), "the packages' tools don't pass admission; no tool was installed or switched"] } satisfies Application;
+  if (admission.problems.length) {
+    return { lines: [], failures: [...admission.problems.map(problem => problem.message), "the packages' tools don't pass admission; no tool was installed or switched"] } satisfies Application;
+  }
 
   const locked = lockSections(yield* readLockText(office.dir)).tools;
 
-  if (!locked.ok) return { lines: [], failures: [locked.error.message] } satisfies Application;
+  if (!locked.ok) {
+    return { lines: [], failures: [locked.error.message] } satisfies Application;
+  }
   const applied = yield* readApplied(office);
   const ages = packageAges(office);
   const plan: Plan = { lines: [], refused: [], targets: [], kept: new Map(), applied };
@@ -133,7 +156,9 @@ const planTools = Effect.fnUntraced(function* (office: Office, packages: readonl
       for (const [name, executable] of Object.entries(kept.bin)) {
         const drift = yield* driftOf(toolsState(office), name, executable).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
 
-        if (Option.isSome(drift)) plan.refused.push(driftMessage(tool, kept.version, drift.value, toolsState(office)));
+        if (Option.isSome(drift)) {
+          plan.refused.push(driftMessage(tool, kept.version, drift.value, toolsState(office)));
+        }
       }
 
       plan.kept.set(tool, kept);
@@ -166,12 +191,14 @@ const planTools = Effect.fnUntraced(function* (office: Office, packages: readonl
       const version = item.settings[provision.versionSetting];
 
       // Admission accepted only an exact version here.
-      if (typeof version !== "string") continue;
+      if (typeof version !== "string") {
+        continue;
+      }
       const demand = admission.demands.get(provision.name);
       // The provider's own entry and every consumer's: the strictest age applies.
       const owners = [{ package: item.entry.name, name: provision.name, minimum: version }, ...(demand?.consumers ?? [])];
       const age = effectiveAge(office.tools.minimumReleaseAge, owners, ages);
-      let releases: readonly ListedRelease[] = [];
+      let releases: ReadonlyArray<ListedRelease> = [];
       const release = () => ({ tool: provision.name, version, bin: provision.bin, folder: item.dir, task: provision.install.task, releases });
 
       yield* consider({
@@ -180,7 +207,9 @@ const planTools = Effect.fnUntraced(function* (office: Office, packages: readonl
         check: Effect.gen(function* () {
           const listed = yield* Effect.result(providerReleases(provision));
 
-          if (Result.isFailure(listed)) return listed.failure.message;
+          if (Result.isFailure(listed)) {
+            return listed.failure.message;
+          }
           releases = listed.success;
 
           return releaseRefusal(provision.name, version, releases, age, yield* Clock.currentTimeMillis) ?? (yield* providedDestination(office, release()));
@@ -198,7 +227,9 @@ const planTools = Effect.fnUntraced(function* (office: Office, packages: readonl
         : hold !== undefined && hold.version !== entry.version ? `${machineFile} holds tool ${hold.key} at ${hold.version}, but ${lockFile} records ${entry.version}; run office bump` : undefined;
 
     if (unmet !== undefined || entry === undefined) {
-      if (!selecting && unmet !== undefined) plan.refused.push(unmet);
+      if (!selecting && unmet !== undefined) {
+        plan.refused.push(unmet);
+      }
 
       continue;
     }
@@ -213,7 +244,9 @@ const planTools = Effect.fnUntraced(function* (office: Office, packages: readonl
   for (const target of plan.targets) {
     const refusal = yield* target.check;
 
-    if (refusal !== undefined) plan.refused.push(refusal);
+    if (refusal !== undefined) {
+      plan.refused.push(refusal);
+    }
   }
 
   return plan;
@@ -223,16 +256,18 @@ const planTools = Effect.fnUntraced(function* (office: Office, packages: readonl
  * Up's checks of the shared tools before it starts any service: everything applying refuses that
  * this machine's files and the providers' lists already show. Installs, switches and asks mise nothing.
  */
-export const checkTools = Effect.fn("apply.checkTools")(function* (office: Office, packages: readonly GatheredPackage[], inputs: CheckInputs) {
+export const checkTools = Effect.fn("apply.checkTools")(function* (office: Office, packages: ReadonlyArray<GatheredPackage>, inputs: CheckInputs) {
   const plan = yield* planTools(office, packages, inputs, true);
 
-  if ("failures" in plan) return plan;
+  if ("failures" in plan) {
+    return plan;
+  }
 
   return (plan.refused.length ? { lines: [], failures: [...plan.refused, "no tool was installed or switched"] } : { lines: [], failures: [] }) satisfies Application;
 });
 
 /** Whether up would stage anything for `packages`, by the same checks; a refusal counts, since up would report it. Asks mise nothing. */
-export const stagingNeeded = Effect.fn("apply.stagingNeeded")(function* (office: Office, packages: readonly GatheredPackage[], inputs: CheckInputs) {
+export const stagingNeeded = Effect.fn("apply.stagingNeeded")(function* (office: Office, packages: ReadonlyArray<GatheredPackage>, inputs: CheckInputs) {
   const plan = yield* planTools(office, packages, inputs, true);
 
   return "failures" in plan || plan.refused.length > 0 || plan.targets.length > 0;
@@ -245,20 +280,26 @@ function recordText(applied: Applied): string {
 }
 
 /** Applies the desired shared tools of `packages`; see the module comment. */
-export const applyTools = Effect.fn("apply.applyTools")(function* (office: Office, packages: readonly GatheredPackage[], inputs: ApplyInputs) {
+export const applyTools = Effect.fn("apply.applyTools")(function* (office: Office, packages: ReadonlyArray<GatheredPackage>, inputs: ApplyInputs) {
   const plan = yield* planTools(office, packages, inputs, false);
 
-  if ("failures" in plan) return plan;
+  if ("failures" in plan) {
+    return plan;
+  }
   const { lines, refused, targets, kept, applied } = plan;
 
-  if (refused.length) return { lines, failures: [...refused, "no tool was installed or switched"] } satisfies Application;
+  if (refused.length) {
+    return { lines, failures: [...refused, "no tool was installed or switched"] } satisfies Application;
+  }
 
-  const staged = new Map<string, Staged & { names: string[] }>();
+  const staged = new Map<string, Staged & { names: Array<string> }>();
 
   for (const target of targets) {
     const result = yield* Effect.result(target.stage(inputs));
 
-    if (Result.isFailure(result)) return { lines, failures: [result.failure.message, staged.size === 0 ? "nothing was staged or switched" : `staged ${[...staged.keys()].join(", ")}, but no tool was switched`] } satisfies Application;
+    if (Result.isFailure(result)) {
+      return { lines, failures: [result.failure.message, staged.size === 0 ? "nothing was staged or switched" : `staged ${[...staged.keys()].join(", ")}, but no tool was switched`] } satisfies Application;
+    }
     staged.set(target.tool, { ...result.success, names: target.names });
   }
 
@@ -270,15 +311,21 @@ export const applyTools = Effect.fn("apply.applyTools")(function* (office: Offic
 
     next.tools.set(tool, { version, identity, names, bin });
 
-    if (highest === undefined || (compareToolVersions(version, highest) ?? 0) > 0) next.highest.set(tool, version);
+    if (highest === undefined || (compareToolVersions(version, highest) ?? 0) > 0) {
+      next.highest.set(tool, version);
+    }
     lines.push(`${before === undefined ? "installed" : before.version === version ? "added executables of" : "switched"} tool ${tool} ${version}${before === undefined || before.version === version ? "" : ` (was ${before.version})`}: ${identity}`);
   }
 
   for (const tool of applied.tools.keys()) {
-    if (!next.tools.has(tool)) lines.push(`tool ${tool} left PATH: no package requires it here any more`);
+    if (!next.tools.has(tool)) {
+      lines.push(`tool ${tool} left PATH: no package requires it here any more`);
+    }
   }
 
-  if (recordText(next) !== recordText(applied)) yield* activate(office, next);
+  if (recordText(next) !== recordText(applied)) {
+    yield* activate(office, next);
+  }
 
   return { lines, failures: [] } satisfies Application;
 });

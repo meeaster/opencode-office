@@ -51,7 +51,9 @@ const readSkill = Effect.fn("office.readSkill")(function* (skillsDir: string, id
   const text = yield* readText(path);
   const header = frontMatter.exec(text);
 
-  if (header === null) return yield* new OfficeFileError({ path, message: `${path} has no front matter` });
+  if (header === null) {
+    return yield* new OfficeFileError({ path, message: `${path} has no front matter` });
+  }
   // Bun's parser, not effect/encoding's Yaml, which drops a folded description's final newline.
   const meta = yield* Effect.try({ try: () => Bun.YAML.parse(header[1]), catch: error => new OfficeFileError({ path, message: `${path}: ${errorMessage(error)}` }) }).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Header)),
@@ -115,12 +117,16 @@ export default Plugin.define({
 
     // Which loaded skills the office's skill-folder settings hide: those whose file is in one of its
     // folders, as the settings are when they're asked.
-    const hidden = (skills: readonly { id: string; path: string }[]) => Effect.gen(function* () {
-      if (office === undefined) return [];
+    const hidden = (skills: ReadonlyArray<{ id: string; path: string }>) => Effect.gen(function* () {
+      if (office === undefined) {
+        return [];
+      }
 
       const folders = ignoredFolders(Option.getOrUndefined(yield* Ref.get(settings))).map((folder) => expandFolder(folder, home, office));
 
-      if (folders.length === 0) return [];
+      if (folders.length === 0) {
+        return [];
+      }
 
       const inside = yield* Effect.forEach(skills, skill => inFolders(folders, skill.path));
 
@@ -133,22 +139,28 @@ export default Plugin.define({
     // have removed is still listed: once after startup, and again should a later registration ever
     // follow it. From then on it runs on each load, which OpenCode starts when a folder changes.
     const removal = yield* Ref.make(Option.none<Registration>());
-    const lastHidden = yield* Ref.make<readonly string[]>([]);
+    const lastHidden = yield* Ref.make<ReadonlyArray<string>>([]);
     // The prompt hook and the check after a load can ask at once; one registers at a time.
     const removing = yield* Semaphore.make(1);
 
     const removeIgnored = Effect.gen(function* () {
-      if ((yield* hidden((yield* ctx.skill.list()).data)).length === 0) return;
+      if ((yield* hidden((yield* ctx.skill.list()).data)).length === 0) {
+        return;
+      }
 
       const earlier = yield* Ref.get(removal);
       const next = yield* ctx.skill.transform((editor) => {
         const ids = run(hidden(editor.list()).pipe(Effect.tap(ids => Ref.set(lastHidden, ids))));
 
-        for (const id of ids) editor.remove(id);
+        for (const id of ids) {
+          editor.remove(id);
+        }
       }).pipe(Scope.provide(scope));
 
       yield* Ref.set(removal, Option.some(next));
-      if (Option.isSome(earlier)) yield* earlier.value.dispose;
+      if (Option.isSome(earlier)) {
+        yield* earlier.value.dispose;
+      }
     }).pipe(
       removing.withPermits(1),
       Effect.catch(error => Effect.logError(`office plugin: skills in ignored folders may still be listed: ${errorMessage(error)}`)),
@@ -179,7 +191,9 @@ export default Plugin.define({
           Effect.catch(error => Effect.logError(`office plugin: cannot read ${id}: ${error.message}`).pipe(Effect.as(Option.fromNullishOr(earlier.get(id))))),
         );
 
-        if (Option.isSome(skill)) next.set(id, skill.value);
+        if (Option.isSome(skill)) {
+          next.set(id, skill.value);
+        }
       }
 
       yield* Ref.set(lastSkills, next);
@@ -189,14 +203,20 @@ export default Plugin.define({
     );
 
     yield* ctx.skill.transform((editor) => {
-      for (const skill of run(readSkills).values()) editor.add(skill);
+      for (const skill of run(readSkills).values()) {
+        editor.add(skill);
+      }
 
-      if (office !== undefined) Queue.offerUnsafe(loads, undefined);
+      if (office !== undefined) {
+        Queue.offerUnsafe(loads, undefined);
+      }
     });
 
     yield* ctx.tool.transform((editor) => editor.add(compactSessionTool(input => ctx.session.compact(input))));
 
-    if (office === undefined) return;
+    if (office === undefined) {
+      return;
+    }
 
     yield* watchPackageFolder(settingsOffice, "office").pipe(
       Stream.runForEach(() => reload),

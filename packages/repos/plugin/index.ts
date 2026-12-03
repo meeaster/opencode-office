@@ -13,7 +13,8 @@ import { fileURLToPath } from "node:url";
 import { Effect, Ref, Schema } from "effect";
 import { Plugin } from "@opencode/plugin/effect";
 import { officeRootOf, readAppliedSettingsAs } from "@office/sdk/applied-settings";
-import { checkoutPath, checkoutRoot, type Entry, settingsSchema } from "../settings.ts";
+import { checkoutPath, checkoutRoot, settingsSchema } from "../settings.ts";
+import type { Entry } from "../settings.ts";
 
 class ReposFileError extends Schema.TaggedError<ReposFileError>()("ReposFileError", {
   path: Schema.String,
@@ -34,7 +35,9 @@ const found = Effect.fn("repos.found")(function* (office: string, entry: Entry) 
 
   return yield* Effect.try({
     try: () => {
-      if (!existsSync(dir)) return "missing";
+      if (!existsSync(dir)) {
+        return "missing";
+      }
 
       return statSync(dir).isDirectory() && existsSync(join(dir, ".git")) ? "checkout" : "other";
     },
@@ -43,8 +46,10 @@ const found = Effect.fn("repos.found")(function* (office: string, entry: Entry) 
 });
 
 /** The session text: every entry, in office.yaml's order, with whether its checkout is here; "" without entries. */
-const inventory = Effect.fn("repos.inventory")(function* (office: string, entries: readonly Entry[]) {
-  if (entries.length === 0) return "";
+const inventory = Effect.fn("repos.inventory")(function* (office: string, entries: ReadonlyArray<Entry>) {
+  if (entries.length === 0) {
+    return "";
+  }
   const lines = yield* Effect.forEach(entries, entry => Effect.map(found(office, entry), here => {
     const notes = [entry.url === undefined ? "local only" : "", here === "missing" ? "missing here" : here === "other" ? "not a checkout here" : ""].filter(Boolean);
 
@@ -89,7 +94,9 @@ export default Plugin.define({
     yield* ctx.session.hook("prompt", ({ sessionID }) => Effect.gen(function* () {
       const now = yield* current;
 
-      if (now.state === "unread") return;
+      if (now.state === "unread") {
+        return;
+      }
       const text = now.state === "withdrawn" ? "" : yield* inventory(office, now.settings.entries);
       const wanted = text === "" ? undefined : text;
 

@@ -20,17 +20,21 @@ import { entryPattern, toolPins } from "../features/mise-integration/mise-toml.t
 import { firstError, Mise } from "../features/tools/mise/mise.ts";
 import { miseInstallCommand } from "../features/tools/firewall.ts";
 import { machineFile, pinnedMachineFiles } from "../features/mise-integration/delivery.ts";
-import { type Document, isMap, isNode, isScalar, parseDocument } from "yaml";
+import { isMap, isNode, isScalar, parseDocument } from "yaml";
+import type { Document } from "yaml";
 
-import { type Office, OfficeError } from "../office.ts";
+import { OfficeError } from "../office.ts";
+import type { Office } from "../office.ts";
 import { newestRelease, pinFor } from "../features/tools/releases.ts";
 import { atomicWrite } from "../lib/atomic-write.ts";
 import type { Stage } from "../report/index.ts";
 import type { LockedTool } from "../lock-schema.ts";
-import { type PinnedTool, pinnedTools } from "../schema.ts";
+import { pinnedTools } from "../schema.ts";
+import type { PinnedTool } from "../schema.ts";
 import { compareVersions, editLock, lockFile, lockSections, readLockText } from "../versions.ts";
 import { wantedPins } from "../features/tools/runtime-pins.ts";
-import { type GatheredPackage, gatherPackages, problemLines } from "../gather.ts";
+import { gatherPackages, problemLines } from "../gather.ts";
+import type { GatheredPackage } from "../gather.ts";
 import { admitTools, heldKeys } from "../features/tools/admission.ts";
 import { attestation, FirewallMissing, firewalledMise } from "../features/tools/host.ts";
 import { selectTools } from "../features/tools/selection.ts";
@@ -66,7 +70,9 @@ function compareMiseVersions(left: string, right: string): number {
     const [x = "0", y = "0"] = [a[index], b[index]];
     const order = /^\d+$/.test(x) && /^\d+$/.test(y) ? Number(x) - Number(y) : x.localeCompare(y);
 
-    if (order !== 0) return Math.sign(order);
+    if (order !== 0) {
+      return Math.sign(order);
+    }
   }
 
   return 0;
@@ -91,12 +97,16 @@ const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, s
   const text = yield* readText(path);
   const lines = text.split("\n");
   const pins = toolPins(text).filter(pin => !held.has(pin.tool));
-  const moves: Move[] = [];
-  const failures: string[] = [];
+  const moves: Array<Move> = [];
+  const failures: Array<string> = [];
 
-  if (!pins.length) return { moves, failures };
+  if (!pins.length) {
+    return { moves, failures };
+  }
 
-  if (executable === undefined) return { moves, failures: ["no usable mise in office's host-tools or on PATH; run office setup --install-deps"] };
+  if (executable === undefined) {
+    return { moves, failures: ["no usable mise in office's host-tools or on PATH; run office setup --install-deps"] };
+  }
 
   yield* stage.detail(`${relative(office.dir, path)}: checking ${pins.length} tool pins`);
   const age = ageFor(office);
@@ -131,16 +141,22 @@ const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, s
       latest = resolved.success;
     }
 
-    if (!latest || (row && row.requested !== pin.version) || compareMiseVersions(latest, pin.version) <= 0) continue;
+    if (!latest || (row && row.requested !== pin.version) || compareMiseVersions(latest, pin.version) <= 0) {
+      continue;
+    }
 
     // An installed exact request resolves to itself. For an uninstalled candidate, ask
     // mise to distinguish an exact pin from a range rather than guessing its syntax.
     if (row?.current !== pin.version) {
-      if (row?.current != null) continue;
+      if (row?.current != null) {
+        continue;
+      }
 
       const exact = yield* service.latest(executable, dir, `${pin.tool}@${pin.version}`).pipe(Effect.option);
 
-      if (Option.getOrUndefined(exact) !== pin.version) continue;
+      if (Option.getOrUndefined(exact) !== pin.version) {
+        continue;
+      }
     }
 
     yield* stage.detail(`Installing ${pin.tool} ${latest}`);
@@ -155,7 +171,9 @@ const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, s
     moves.push({ tool: pin.tool, from: pin.version, to: latest });
   }
 
-  if (moves.length > 0) yield* fs.writeFileString(path, lines.join("\n"));
+  if (moves.length > 0) {
+    yield* fs.writeFileString(path, lines.join("\n"));
+  }
 
   return { moves, failures };
 });
@@ -201,7 +219,9 @@ function versionEdit(document: Document, text: string, tool: PinnedTool, version
     const first = entry.items[0]?.key;
     const start = isNode(first) ? first.range?.[0] : undefined;
 
-    if (start !== undefined) return Result.succeed({ start, end: start, value: `version: ${version}\n${" ".repeat(columnOf(text, start))}` });
+    if (start !== undefined) {
+      return Result.succeed({ start, end: start, value: `version: ${version}\n${" ".repeat(columnOf(text, start))}` });
+    }
   }
 
   const map = document.get("tools", true);
@@ -227,7 +247,7 @@ function versionEdit(document: Document, text: string, tool: PinnedTool, version
  * Rewrites only the text of each moved version under office.yaml's `tools`, so every comment,
  * quote and the layout stay as the user wrote them.
  */
-export function setVersions(text: string, moves: { tool: PinnedTool; to: string }[]): Result.Result<string, string> {
+export function setVersions(text: string, moves: Array<{ tool: PinnedTool; to: string }>): Result.Result<string, string> {
   const document = parseDocument(text, { keepSourceTokens: true });
 
   return Result.map(Result.all(moves.map((move) => versionEdit(document, text, move.tool, move.to))), (edits) => [...edits].sort((left, right) => right.start - left.start).reduce((result, edit) => `${result.slice(0, edit.start)}${edit.value}${result.slice(edit.end)}`, text));
@@ -239,7 +259,7 @@ function failureText(error: unknown): string {
 }
 
 /** What bumping the runtimes' versions moved and couldn't, and the files it changed. */
-type VersionBump = { moves: Move[]; failures: string[]; changed: string[] };
+type VersionBump = { moves: Array<Move>; failures: Array<string>; changed: Array<string> };
 
 /**
  * Bumps the runtimes' versions office.yaml pins to the highest release of each line at least its age
@@ -257,11 +277,13 @@ export const upgradeVersions = Effect.fnUntraced(function* (office: Office, stag
 
   const wanted = yield* wantedPins(office).pipe(Effect.mapError(failureText), Effect.result);
 
-  if (Result.isFailure(wanted)) return { ...none, failures: [`office.yaml's versions: ${wanted.failure}`] };
+  if (Result.isFailure(wanted)) {
+    return { ...none, failures: [`office.yaml's versions: ${wanted.failure}`] };
+  }
 
   const lock = wanted.success;
-  const moves: (Move & { tool: PinnedTool })[] = [];
-  const failures: string[] = [];
+  const moves: Array<Move & { tool: PinnedTool }> = [];
+  const failures: Array<string> = [];
   const next = { ...lock };
 
   const cache = join(office.state, "release-pages");
@@ -281,11 +303,16 @@ export const upgradeVersions = Effect.fnUntraced(function* (office: Office, stag
   for (const tool of pinnedTools) {
     const error = errors.get(tool);
 
-    if (error !== undefined) failures.push(error);
-    else if (next[tool].version !== lock[tool].version) moves.push({ tool, from: lock[tool].version, to: next[tool].version });
+    if (error !== undefined) {
+      failures.push(error);
+    } else if (next[tool].version !== lock[tool].version) {
+      moves.push({ tool, from: lock[tool].version, to: next[tool].version });
+    }
   }
 
-  if (moves.length === 0) return { ...none, failures };
+  if (moves.length === 0) {
+    return { ...none, failures };
+  }
 
   const path = join(office.dir, "office.yaml");
 
@@ -297,7 +324,9 @@ export const upgradeVersions = Effect.fnUntraced(function* (office: Office, stag
 
     const edited = setVersions(text, moves);
 
-    if (Result.isFailure(edited)) return yield* new OfficeError({ message: edited.failure });
+    if (Result.isFailure(edited)) {
+      return yield* new OfficeError({ message: edited.failure });
+    }
     yield* atomicWrite(path, edited.success, mode & 0o777);
     sections.runtime = next;
   }), { replacing: "runtime" }).pipe(
@@ -305,7 +334,9 @@ export const upgradeVersions = Effect.fnUntraced(function* (office: Office, stag
     Effect.result,
   );
 
-  if (Result.isFailure(edited)) return { ...none, failures: [`office.yaml's versions: ${edited.failure}`] };
+  if (Result.isFailure(edited)) {
+    return { ...none, failures: [`office.yaml's versions: ${edited.failure}`] };
+  }
 
   return { moves, failures, changed: ["office.yaml", lockFile] };
 });
@@ -315,22 +346,28 @@ export const upgradeVersions = Effect.fnUntraced(function* (office: Office, stag
  * installs nothing. `notes` are what the selection said besides its failures, mise's warnings
  * included, whether or not it succeeded.
  */
-const bumpShared = Effect.fnUntraced(function* (office: Office, packages: readonly GatheredPackage[]) {
+const bumpShared = Effect.fnUntraced(function* (office: Office, packages: ReadonlyArray<GatheredPackage>) {
   const read = readLockText(office.dir).pipe(Effect.map(text => {
     const tools = lockSections(text).tools;
 
     return tools.ok ? tools.value : new Map<string, LockedTool>();
   }));
 
-  if ((yield* admitTools(office, packages)).managed.length === 0) return { moves: [], failures: [], notes: [] };
+  if ((yield* admitTools(office, packages)).managed.length === 0) {
+    return { moves: [], failures: [], notes: [] };
+  }
   const before = yield* read;
   const tools = yield* firewalledMise(office).pipe(Effect.catchTag("FirewallMissing", Effect.succeed));
 
-  if (tools instanceof FirewallMissing) return { moves: [], failures: [`the packages' shared tools aren't bumped: ${tools.reason}`], notes: [] };
+  if (tools instanceof FirewallMissing) {
+    return { moves: [], failures: [`the packages' shared tools aren't bumped: ${tools.reason}`], notes: [] };
+  }
   const selection = yield* selectTools(office, packages, tools.inputs);
   const notes = [attestation(tools), ...selection.lines];
 
-  if (selection.failures.length > 0) return { moves: [], failures: selection.failures, notes };
+  if (selection.failures.length > 0) {
+    return { moves: [], failures: selection.failures, notes };
+  }
 
   const moves = [...(yield* read)].flatMap(([tool, { version }]) => {
     const from = before.get(tool)?.version;
@@ -349,18 +386,22 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
   const files = [...((yield* fs.exists(officeToml)) ? [officeToml] : []), ...(yield* pinnedMachineFiles(office))];
   const executable = yield* (yield* Mise).executable;
 
-  const changed: string[] = [];
-  const report: (Move & { file: string })[] = [];
-  const failures: string[] = [];
+  const changed: Array<string> = [];
+  const report: Array<Move & { file: string }> = [];
+  const failures: Array<string> = [];
   let skipped = false;
   const shared = yield* gatherPackages(office, { machine: true });
   // The owner's holds of shared tools in machine.toml, which only the owner moves.
   const held = shared.complete ? yield* heldKeys(office, shared.packages) : new Set<string>();
 
-  if (!shared.complete) failures.push(`the packages didn't load (${problemLines(shared.problems).join("; ") || [...shared.unread].join(", ")}), so their shared tools aren't bumped and ${machineFile} is left as it is`);
+  if (!shared.complete) {
+    failures.push(`the packages didn't load (${problemLines(shared.problems).join("; ") || [...shared.unread].join(", ")}), so their shared tools aren't bumped and ${machineFile} is left as it is`);
+  }
 
-  const skipDirty = Effect.fnUntraced(function* (paths: string[]) {
-    if (!commit || (yield* git(["status", "--porcelain", "--", ...paths], office.dir)) === "") return false;
+  const skipDirty = Effect.fnUntraced(function* (paths: Array<string>) {
+    if (!commit || (yield* git(["status", "--porcelain", "--", ...paths], office.dir)) === "") {
+      return false;
+    }
 
     yield* stage.warn(`Skipped ${paths.join(" and ")}: uncommitted changes`);
     skipped = true;
@@ -375,16 +416,24 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
     const lock = join(project, "mise.lock");
     const paths = path === officeToml ? [name, relative(office.dir, lock)] : [name];
 
-    if (yield* skipDirty(paths)) continue;
+    if (yield* skipDirty(paths)) {
+      continue;
+    }
 
-    if (!shared.complete && name === machineFile) continue;
+    if (!shared.complete && name === machineFile) {
+      continue;
+    }
 
     const before = path === officeToml && (yield* fs.exists(lock)) ? { pins: yield* fs.readFile(path), lock: yield* fs.readFile(lock) } : undefined;
     const result = yield* upgradeFile(office, path, stage, executable, name === machineFile ? held : undefined);
 
-    for (const failure of result.failures) failures.push(`${name}: ${failure}`);
+    for (const failure of result.failures) {
+      failures.push(`${name}: ${failure}`);
+    }
 
-    if (result.moves.length === 0 || executable === undefined) continue;
+    if (result.moves.length === 0 || executable === undefined) {
+      continue;
+    }
 
     // The lock file, when the office uses one, follows the pins of the mise.toml beside it. The
     // machine-wide files apply through the global conf.d, which no lock in the office covers.
@@ -409,7 +458,9 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
     ? { changed: [], moves: [], failures: [] }
     : yield* upgradeVersions(office, stage);
 
-  for (const failure of versions.failures) failures.push(failure);
+  for (const failure of versions.failures) {
+    failures.push(failure);
+  }
 
   changed.push(...versions.changed);
   report.push(...versions.moves.map((move) => ({ ...move, file: "office.yaml" })));
@@ -420,14 +471,19 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
 
     // mise's warnings, such as a release its age left out or a backend without dates, reach the job's output.
     for (const note of desired.notes) {
-      if (/^mise\s+WARN\b/.test(note)) yield* stage.warn(note);
-      else yield* stage.note(note);
+      if (/^mise\s+WARN\b/.test(note)) {
+        yield* stage.warn(note);
+      } else {
+        yield* stage.note(note);
+      }
     }
 
     failures.push(...desired.failures);
     report.push(...desired.moves.map((move) => ({ ...move, file: lockFile })));
 
-    if (desired.moves.length > 0 && !changed.includes(lockFile)) changed.push(lockFile);
+    if (desired.moves.length > 0 && !changed.includes(lockFile)) {
+      changed.push(lockFile);
+    }
   }
 
   if (commit && report.length > 0) {
@@ -440,10 +496,14 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
     yield* git(["-c", `user.name=${name}`, "-c", `user.email=${email}`, "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", subject, "-m", body, "--", ...changed], office.dir);
     yield* stage.note(subject);
   } else {
-    for (const move of report) yield* stage.note(`${move.file}: ${move.tool} ${move.from} → ${move.to}`);
+    for (const move of report) {
+      yield* stage.note(`${move.file}: ${move.tool} ${move.from} → ${move.to}`);
+    }
   }
 
-  for (const failure of failures) yield* stage.error(failure);
+  for (const failure of failures) {
+    yield* stage.error(failure);
+  }
 
   if (report.length === 0 && failures.length === 0) {
     yield* stage.done(skipped ? "No pins updated; some files were skipped" : "No updates needed");

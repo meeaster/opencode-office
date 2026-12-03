@@ -6,8 +6,10 @@ import { CliError, Flag, GlobalFlag } from "effect/cli";
 import type { Reader } from "../direct-commands.ts";
 import { home as homeFolder } from "../lib/env.ts";
 import { runReader } from "../loader/installed/reader.ts";
-import { currentOffice, findOffice, type Office, type OfficeError } from "../office.ts";
-import { reported, type Reporter } from "../report/index.ts";
+import { currentOffice, findOffice } from "../office.ts";
+import type { Office, OfficeError } from "../office.ts";
+import { reported } from "../report/index.ts";
+import type { Reporter } from "../report/index.ts";
 
 /** `--office <dir>`: every command that acts on an office takes it, anywhere on the line. */
 export const OfficeFlag = GlobalFlag.Setting("office")({
@@ -28,7 +30,7 @@ export const VerboseFlag = GlobalFlag.Setting("verbose")({
 });
 
 /** This process: a reader bound to the office's published package set, or the first process, and the words it was given. */
-export class Invocation extends Context.Service<Invocation, { readonly reader: Reader | undefined; readonly args: readonly string[] }>()("office/Invocation") {}
+export class Invocation extends Context.Service<Invocation, { readonly reader: Reader | undefined; readonly args: ReadonlyArray<string> }>()("office/Invocation") {}
 
 /** The office a command acts on: the one at or above `--office`, or the current folder. */
 export const commandOffice = Effect.gen(function* () {
@@ -38,7 +40,7 @@ export const commandOffice = Effect.gen(function* () {
 });
 
 /** A flag this command needs that wasn't given, refused as the parser refuses a missing one. */
-export function missingFlag(commandPath: readonly string[], option: string) {
+export function missingFlag(commandPath: ReadonlyArray<string>, option: string) {
   return Effect.fail(new CliError.ShowHelp({ commandPath, errors: [new CliError.MissingOption({ option })] }));
 }
 
@@ -68,7 +70,9 @@ export function inReader<E, R>(handler: Effect.Effect<void, E, R>) {
       if (dir !== undefined) {
         const status = yield* runReader(dir, [...args]);
 
-        if (status !== undefined) return yield* exitStatus(status);
+        if (status !== undefined) {
+          return yield* exitStatus(status);
+        }
       }
     }
 

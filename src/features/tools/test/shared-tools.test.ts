@@ -7,11 +7,13 @@ import { appliedSettingsPath } from "../../../../sdk/applied-settings.ts";
 import { Effect, Result } from "effect";
 import type { AddContext } from "../../../../sdk/index.ts";
 import { mise } from "../../../../packages/mise-integration/handles.ts";
-import { tools, type ToolHandle } from "../../../../packages/tools/handles.ts";
+import { tools } from "../../../../packages/tools/handles.ts";
+import type { ToolHandle } from "../../../../packages/tools/handles.ts";
 import { withoutTools } from "../../mise-integration/delivery.ts";
 import { admitTools } from "../admission.ts";
 import { parseRegistry } from "../mise/live.ts";
-import { MiseUnreadable, type MiseFailed } from "../mise/mise.ts";
+import { MiseUnreadable } from "../mise/mise.ts";
+import type { MiseFailed } from "../mise/mise.ts";
 import { effectiveAge } from "../selection.ts";
 import { fakeMise as fakeMemory, isolationOf, miseFailure, pinnedWorld } from "../../../../test/support/mise.ts";
 import { reservedWord } from "../../../command-table.ts";
@@ -55,7 +57,7 @@ function toolPackage(name: string, body: string, settings = ""): void {
   writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{${settings ? `settings:${settings},` : ""}setup: ctx => ${body}}`, 'import { tools } from "@office/tools";'), { dependencies: ["tools"] });
 }
 
-function requires(name: string, tool: string, minimum: string, bin: string | string[] = "openspec"): void {
+function requires(name: string, tool: string, minimum: string, bin: string | Array<string> = "openspec"): void {
   toolPackage(name, `tools.require(ctx,{name:${JSON.stringify(tool)},minimum:${JSON.stringify(minimum)},bin:${JSON.stringify(bin)}})`);
 }
 
@@ -64,7 +66,7 @@ function provides(name: string, tool: string, version: string, bin: string): voi
 }
 
 /** office.yaml selecting each entry (`name`, or `name, <more keys>`), in an office with a three-day age. */
-function select(...entries: string[]): void {
+function select(...entries: Array<string>): void {
   write(join(office, "office.yaml"), `name: t\nstate: ./state\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\nminimum_release_age: 3d\npackages: [${entries.map(entry => `{name: ${entry}}`).join(", ")}]\n`);
 }
 
@@ -104,7 +106,7 @@ async function snapshot({ lock = true } = {}) {
   };
 }
 
-type FakeMise = { warnings?: readonly string[]; failure?: MiseFailed | MiseUnreadable; releases?: Readonly<Record<string, readonly string[]>> };
+type FakeMise = { warnings?: ReadonlyArray<string>; failure?: MiseFailed | MiseUnreadable; releases?: Readonly<Record<string, ReadonlyArray<string>>> };
 
 /**
  * A fake mise: it lists `releases[tool]` for a hold, and its plan selects `installs` (by the name
@@ -123,14 +125,16 @@ function fakeMise(installs: Record<string, string>, { warnings = [], failure, re
 const lockedTools = () => {
   const read = lockSections(lockText()).tools;
 
-  if (!read.ok) throw read.error;
+  if (!read.ok) {
+    throw read.error;
+  }
 
   // The office package's tools stay as the fixture recorded them.
   return Object.fromEntries([...read.value].filter(([tool]) => !isOfficeTool(tool)));
 };
 
 test("a handle names its tool and executables, once the setup yields it", async () => {
-  const added: unknown[] = [];
+  const added: Array<unknown> = [];
   const ctx: AddContext = { add: (_registry, value) => Effect.sync(() => void added.push(value)) };
   const releases = () => [{ version: "1.0.0", published: "2026-11-01T00:00:00Z", digests: { widget: `sha256:${"a".repeat(64)}` } }];
   const widget = { name: "widget", versionSetting: "version", install: mise.task("stage-widget"), releases, bin: ["widget", "widgetd", "widget"] };
@@ -167,7 +171,9 @@ test("a requirement needs a tested exact minimum and its executables; a provisio
     [{ ...requirement, hostOnly: true }, "hostOnly is not declared"],
   ] as const;
 
-  for (const [entry, message] of invalid) expect(registryProblem(tools.requirements, entry)).toContain(`tools.requirements ${openspec}: ${message}`);
+  for (const [entry, message] of invalid) {
+    expect(registryProblem(tools.requirements, entry)).toContain(`tools.requirements ${openspec}: ${message}`);
+  }
 });
 
 test("mise's registry names a short name's or an alias's first backend; a backend-qualified name stands for itself", () => {
@@ -217,7 +223,7 @@ test("a short name, its aliases and its backend are one tool: one floor, every e
 });
 
 /** Arranges each case, syncs, and checks it is refused before publication with `message`, leaving everything as `before` but machine.toml; up's gathering refuses too. */
-async function refused(cases: [() => void, string[], string][]) {
+async function refused(cases: Array<[() => void, Array<string>, string]>) {
   await seeded();
   requires("alpha", "bun", "1.4.4", "bun");
   select("alpha");

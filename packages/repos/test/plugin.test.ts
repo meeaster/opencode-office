@@ -11,10 +11,12 @@ import { bundlePlugin } from "../../../src/tool.ts";
 import { run } from "../../../test/support/effect.ts";
 import { effectPluginContext, importPlugin, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 
-const scratch: string[] = [];
+const scratch: Array<string> = [];
 
 afterEach(() => {
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of scratch.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 /** An office with the repos plugin's bundle delivered. */
@@ -32,7 +34,7 @@ async function office() {
 /** Each session's stored instruction entries, as OpenCode keeps them across plugin loads, and every change written. */
 function server() {
   const entries = new Map<string, Map<string, string>>();
-  const changes: [string, string, string | undefined][] = [];
+  const changes: Array<[string, string, string | undefined]> = [];
 
   return { entries, changes };
 }
@@ -40,7 +42,7 @@ function server() {
 /** Starts the delivered plugin against `store`, as OpenCode loads it. */
 async function started(dir: string, store: ReturnType<typeof server>) {
   const plugin = await importPlugin<Plugin.Plugin>(join(dir, ".opencode/plugins/repos/index.js"));
-  const prompts: ((event: SessionPrompt) => Effect.Effect<void>)[] = [];
+  const prompts: Array<(event: SessionPrompt) => Effect.Effect<void>> = [];
   const registered = { dispose: Effect.void };
   const session = (id: string) => store.entries.get(id) ?? store.entries.set(id, new Map()).get(id) ?? new Map<string, string>();
 
@@ -71,7 +73,7 @@ async function started(dir: string, store: ReturnType<typeof server>) {
   return { close, prompt: (sessionID: string) => Effect.runPromise(prompts[0]({ sessionID } as SessionPrompt)) };
 }
 
-const entries: Record<string, string>[] = [
+const entries: Array<Record<string, string>> = [
   { name: "alpha", description: "The alpha project", url: "https://example.invalid/alpha.git" },
   { name: "life", description: "Personal planning" },
   { name: "plain", description: "A plain folder" },

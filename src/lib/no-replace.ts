@@ -1,4 +1,5 @@
-import { dlopen, type Pointer, read } from "bun:ffi";
+import { dlopen, read } from "bun:ffi";
+import type { Pointer } from "bun:ffi";
 import { constants } from "node:os";
 
 import { Effect, Schema } from "effect";
@@ -57,12 +58,16 @@ export const renameNoReplace = Effect.fn("renameNoReplace")(function* (from: str
     catch: error => new RenameError({ code: "ENOSYS", message: `no-replace rename is unavailable: ${error instanceof Error ? error.message : String(error)}` }),
   });
 
-  if (native === undefined) return yield* new RenameError({ code: "ENOSYS", message: `no-replace rename is unavailable on ${process.platform}` });
+  if (native === undefined) {
+    return yield* new RenameError({ code: "ENOSYS", message: `no-replace rename is unavailable on ${process.platform}` });
+  }
 
   // errno is read at once, before anything else can set it.
   const errno = native.rename(Buffer.from(`${from}\0`), Buffer.from(`${to}\0`)) === 0 ? undefined : native.errno();
 
-  if (errno === undefined) return;
+  if (errno === undefined) {
+    return;
+  }
   const code = Object.entries(constants.errno).find(([, value]) => value === errno)?.[0] ?? `errno ${errno}`;
 
   return yield* new RenameError({ code, message: `${code}: cannot rename ${from} to ${to} without replacing` });

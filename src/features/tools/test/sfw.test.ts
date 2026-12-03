@@ -47,7 +47,9 @@ function fakes() {
   executable(files.script.path, files.script.text);
   executable(files.mise.path, files.mise.text);
 
-  for (const link of files.links) symlinkSync(link.target, link.path);
+  for (const link of files.links) {
+    symlinkSync(link.target, link.path);
+  }
 
   // The real npm, which runs npm again as an npm script does.
   executable(join(tools, "npm"), `#!/bin/sh\necho "real npm $* behind=$OFFICE_BEHIND_SFW"\n[ "$1" = nested ] && npm inner\nexit 0\n`);
@@ -86,7 +88,7 @@ test("the mise wrapper runs installs through sfw, reshim without its folder, and
   expect(run("sh", `${shellQuote(join(dir, "node"))} install`, path).out).toBe(`mise install path=${path}\n`);
 });
 
-const environment = { path: ["/opt/office/sfw/bin", "/home/u/.local/share/mise/shims", "/home/u/.opencode/bin", "/opt/it's here"], variables: [["NPM_CONFIG_MIN_RELEASE_AGE", "3"], ["QUOTED", "a 'b' $c `d`"]] satisfies [string, string][] };
+const environment = { path: ["/opt/office/sfw/bin", "/home/u/.local/share/mise/shims", "/home/u/.opencode/bin", "/opt/it's here"], variables: [["NPM_CONFIG_MIN_RELEASE_AGE", "3"], ["QUOTED", "a 'b' $c `d`"]] satisfies Array<[string, string]> };
 
 for (const shell of ["sh", "bash", "zsh"]) {
   test.skipIf(!available(shell))(`the environment file sourced twice in ${shell} puts its PATH entries first once, sets the variables and prints nothing`, () => {

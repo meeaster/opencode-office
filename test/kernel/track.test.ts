@@ -26,7 +26,9 @@ const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
 async function failure(lookup: Effect.Effect<unknown, { readonly _tag: string; readonly message: string }, BunServices>) {
   const exit = await runExit(Effect.flip(lookup));
 
-  if (!Exit.isSuccess(exit)) throw new Error("the lookup didn't fail with a typed error");
+  if (!Exit.isSuccess(exit)) {
+    throw new Error("the lookup didn't fail with a typed error");
+  }
   expect(exit.value._tag).toBe("OfficeError");
 
   return exit.value.message;
@@ -80,8 +82,12 @@ test("a branch resolves to its commit and a pattern or untracked ref to the comm
   // A qualified ref names one kind, and an annotated tag is peeled to its commit however it's named.
   const head = git(["rev-parse", "HEAD"], repo);
 
-  for (const ref of ["refs/tags/v1.2.0", "tags/v1.2.0"]) expect(await run(resolveRef(repo, ref))).toEqual({ commit: first, via: "tag v1.2.0" });
+  for (const ref of ["refs/tags/v1.2.0", "tags/v1.2.0"]) {
+    expect(await run(resolveRef(repo, ref))).toEqual({ commit: first, via: "tag v1.2.0" });
+  }
 
-  for (const ref of ["refs/heads/v1.2.0", "heads/v1.2.0"]) expect(await run(resolveRef(repo, ref))).toEqual({ commit: head, via: "branch v1.2.0" });
+  for (const ref of ["refs/heads/v1.2.0", "heads/v1.2.0"]) {
+    expect(await run(resolveRef(repo, ref))).toEqual({ commit: head, via: "branch v1.2.0" });
+  }
   expect(await failure(resolveRef(repo, "tags/main"))).toContain("has no tag main");
 });

@@ -1,5 +1,6 @@
 import { basename, dirname, join } from "node:path";
-import { Effect, FileSystem, type PlatformError, Result, Schema } from "effect";
+import { Effect, FileSystem, Result, Schema } from "effect";
+import type { PlatformError } from "effect";
 import { redactUrl } from "../../../sdk/redact-url.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { decode, openDecodeOptions, parseJson } from "../../parse.ts";
@@ -27,9 +28,11 @@ export type PackageRecord = typeof PackageRecord.Type;
 const filesIn = (dir: string) => Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
 
-  if (!(yield* fs.exists(dir))) return [];
+  if (!(yield* fs.exists(dir))) {
+    return [];
+  }
 
-  const walk = (relativeDir: string): Effect.Effect<string[], PlatformError.PlatformError> => Effect.gen(function* () {
+  const walk = (relativeDir: string): Effect.Effect<Array<string>, PlatformError.PlatformError> => Effect.gen(function* () {
     const entries = yield* fs.readDirectoryEntries(join(dir, relativeDir));
 
     const nested = yield* Effect.forEach(entries, entry => {
@@ -58,11 +61,13 @@ export const fileHashes = Effect.fn("records.fileHashes")(function* (dir: string
 const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
 /** A JSON file checked against `schema`, keys it doesn't declare dropped; a file that can't be read or doesn't parse is an error too. */
-function readJson<S extends Schema.ConstraintDecoder<unknown>>(path: string, schema: S): Effect.Effect<Result.Result<S["Type"], string[]>, never, FileSystem.FileSystem> {
+function readJson<S extends Schema.ConstraintDecoder<unknown>>(path: string, schema: S): Effect.Effect<Result.Result<S["Type"], Array<string>>, never, FileSystem.FileSystem> {
   return Effect.gen(function* () {
     const text = yield* FileSystem.FileSystem.use(fs => fs.readFile(path)).pipe(Effect.map(bytes => utf8.decode(bytes)), Effect.result);
 
-    if (Result.isFailure(text)) return Result.fail([text.failure.message]);
+    if (Result.isFailure(text)) {
+      return Result.fail([text.failure.message]);
+    }
     return Result.flatMap(Result.mapError(parseJson(text.success), (reason) => [reason]), (document) => decode(schema, document, openDecodeOptions));
   });
 }
@@ -71,7 +76,9 @@ function readJson<S extends Schema.ConstraintDecoder<unknown>>(path: string, sch
 export const readRecord = Effect.fn("records.readRecord")(function* (dir: string) {
   const path = join(dir, sourceFile);
 
-  if (!(yield* FileSystem.FileSystem.use(fs => fs.exists(path)).pipe(Effect.orElseSucceed(() => false)))) return undefined;
+  if (!(yield* FileSystem.FileSystem.use(fs => fs.exists(path)).pipe(Effect.orElseSucceed(() => false)))) {
+    return undefined;
+  }
 
   const result = yield* readJson(path, PackageRecord);
 
@@ -113,11 +120,15 @@ export const replaceFolder = <A, E, R>(dir: string, fill: (staging: string) => E
   const result = yield* fill(staging);
   const backup = (yield* fs.exists(dir)) ? yield* fs.makeTempDirectory({ directory: dirname(dir), prefix: `.${basename(dir)}.old-` }) : undefined;
 
-  if (backup) yield* fs.rename(dir, backup);
+  if (backup) {
+    yield* fs.rename(dir, backup);
+  }
 
   yield* fs.rename(staging, dir).pipe(Effect.tapError(() => backup ? fs.rename(backup, dir) : Effect.void));
 
-  if (backup) yield* fs.remove(backup, { recursive: true, force: true });
+  if (backup) {
+    yield* fs.remove(backup, { recursive: true, force: true });
+  }
 
   return result;
 }));
@@ -131,10 +142,12 @@ export const isCommand = (file: string) => file.startsWith("bin/") && !file.slic
 /** The commands of the copy in `dir` that can't be run: their mode has no execute bit. */
 export const unrunnableCommands = Effect.fn("records.unrunnableCommands")(function* (dir: string, files: Iterable<string>) {
   const fs = yield* FileSystem.FileSystem;
-  const found: string[] = [];
+  const found: Array<string> = [];
 
   for (const file of files) {
-    if (isCommand(file) && ((yield* fs.stat(join(dir, file))).mode & 0o111) === 0) found.push(file);
+    if (isCommand(file) && ((yield* fs.stat(join(dir, file))).mode & 0o111) === 0) {
+      found.push(file);
+    }
   }
 
   return found;

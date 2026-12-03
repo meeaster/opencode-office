@@ -1,19 +1,24 @@
 // The git operations sync needs: plugin clones of a ref, kept current by fetching that ref, and
 // copies of one folder of a repository.
-import { lstatSync, rmdirSync, type BigIntStats } from "node:fs";
+import { lstatSync, rmdirSync } from "node:fs";
+import type { BigIntStats } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 
-import { type Duration, Effect, FileSystem, Option, Schema, Stream } from "effect";
+import { Effect, FileSystem, Option, Schema, Stream } from "effect";
+import type { Duration } from "effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { isPlatformError, type PlatformError } from "effect/PlatformError";
-import { ChildProcess, type ChildProcessSpawner } from "effect/process";
+import { isPlatformError } from "effect/PlatformError";
+import type { PlatformError } from "effect/PlatformError";
+import { ChildProcess } from "effect/process";
+import type { ChildProcessSpawner } from "effect/process";
 
-import { type RenameError, renameNoReplace } from "./lib/no-replace.ts";
+import { renameNoReplace } from "./lib/no-replace.ts";
+import type { RenameError } from "./lib/no-replace.ts";
 import { signalDeath } from "./lib/trace.ts";
 import { OfficeError } from "./office.ts";
 import { streamChecked } from "./report/index.ts";
 
-const failed = (args: readonly string[], stderr: string) => new OfficeError({ message: `Command failed: git ${args.join(" ")}\n${stderr}` });
+const failed = (args: ReadonlyArray<string>, stderr: string) => new OfficeError({ message: `Command failed: git ${args.join(" ")}\n${stderr}` });
 
 // Every git office runs leads a process group of its own (a session, so no terminal), and
 // stopping it signals the group: that reaches its transport helper (git-remote-https, ssh, a
@@ -48,24 +53,36 @@ const end = (signal: NodeJS.Signals) => {
 };
 
 const listeners = new Map((["SIGINT", "SIGTERM", "SIGHUP"] as const).map(signal => [signal, () => {
-  if (process.listenerCount(signal) > 1) return;
+  if (process.listenerCount(signal) > 1) {
+    return;
+  }
   fallback.signal ??= signal;
 
-  if (fallback.starting === 0) end(fallback.signal);
+  if (fallback.starting === 0) {
+    end(fallback.signal);
+  }
 }]));
 
 const stopListening = () => {
-  for (const [signal, listener] of listeners) process.off(signal, listener);
+  for (const [signal, listener] of listeners) {
+    process.off(signal, listener);
+  }
 };
 
 /** Runs `start`, which starts git, under the fallback, and counts git's group as running until the scope closes. */
 const watched = <A, E, R>(start: Effect.Effect<A, E, R>, groupOf: (started: A) => number) => Effect.acquireRelease(
   Effect.sync(() => {
-    if (fallback.users++ === 0) for (const [signal, listener] of listeners) process.on(signal, listener);
+    if (fallback.users++ === 0) {
+      for (const [signal, listener] of listeners) {
+        process.on(signal, listener);
+      }
+    }
     fallback.starting++;
   }),
   () => Effect.sync(() => {
-    if (--fallback.users === 0) stopListening();
+    if (--fallback.users === 0) {
+      stopListening();
+    }
   }),
 ).pipe(
   Effect.andThen(start.pipe(
@@ -73,7 +90,9 @@ const watched = <A, E, R>(start: Effect.Effect<A, E, R>, groupOf: (started: A) =
     Effect.onExit(() => Effect.sync(() => {
       fallback.starting--;
 
-      if (fallback.signal !== undefined && fallback.starting === 0) end(fallback.signal);
+      if (fallback.signal !== undefined && fallback.starting === 0) {
+        end(fallback.signal);
+      }
     })),
   )),
   Effect.tap(started => Effect.addFinalizer(() => Effect.sync(() => fallback.groups.delete(groupOf(started))))),
@@ -93,7 +112,7 @@ type GitStart = { cwd?: string; env?: Record<string, string> };
  * Starts git, its stdin closed, in a process group of its own, which the scope's end stops. The
  * one way office starts git.
  */
-const startGit = (args: readonly string[], { cwd, env }: GitStart = {}) => watched(ChildProcess.make("git", args, { cwd, env: { ...promptless, ...env }, extendEnv: true, detached: true, forceKillAfter, stdin: "ignore" }), child => child.pid).pipe(
+const startGit = (args: ReadonlyArray<string>, { cwd, env }: GitStart = {}) => watched(ChildProcess.make("git", args, { cwd, env: { ...promptless, ...env }, extendEnv: true, detached: true, forceKillAfter, stdin: "ignore" }), child => child.pid).pipe(
   Effect.map((child): GitProcess => ({ stdout: child.stdout, stderr: child.stderr, exitCode: Effect.map(child.exitCode, Number) })),
 );
 
@@ -104,7 +123,7 @@ export type GitRan = { status: number; stdout: string; stderr: string };
  * Runs git to its end in `cwd` and tells how it went, whatever its exit status; only a git that
  * doesn't start fails. `env` is set over this process's.
  */
-export const runGit = Effect.fnUntraced(function* (args: readonly string[], cwd?: string, env?: Record<string, string>) {
+export const runGit = Effect.fnUntraced(function* (args: ReadonlyArray<string>, cwd?: string, env?: Record<string, string>) {
   return yield* Effect.scoped(Effect.gen(function* () {
     const child = yield* startGit(args, { cwd, env });
     const [stdout, stderr, status] = yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr)), child.exitCode], { concurrency: "unbounded" });
@@ -114,16 +133,18 @@ export const runGit = Effect.fnUntraced(function* (args: readonly string[], cwd?
 });
 
 /** `runGit`'s standard output, or a failure quoting its standard error when git exits other than 0. */
-const gitOutput = Effect.fnUntraced(function* (args: readonly string[], cwd?: string, env?: Record<string, string>) {
+const gitOutput = Effect.fnUntraced(function* (args: ReadonlyArray<string>, cwd?: string, env?: Record<string, string>) {
   const ran = yield* runGit(args, cwd, env);
 
-  if (ran.status !== 0) return yield* failed(args, ran.stderr);
+  if (ran.status !== 0) {
+    return yield* failed(args, ran.stderr);
+  }
 
   return ran.stdout;
 });
 
 /** Git's standard output, trimmed, or a failure quoting its standard error (`Command failed: git …`). */
-export const git = (args: readonly string[], cwd?: string, env?: Record<string, string>) => gitOutput(args, cwd, env).pipe(Effect.map(output => output.trim()));
+export const git = (args: ReadonlyArray<string>, cwd?: string, env?: Record<string, string>) => gitOutput(args, cwd, env).pipe(Effect.map(output => output.trim()));
 
 const headOf = (dir: string) => git(["rev-parse", "HEAD"], dir);
 
@@ -138,18 +159,28 @@ const originProblem = Effect.fn("git.originProblem")(function* (dir: string, wan
   const fs = yield* FileSystem.FileSystem;
   const linked = (path: string) => fs.lstat(path).pipe(Effect.map(info => info.type === "SymbolicLink"), Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)));
 
-  if ((yield* linked(dir)) || (yield* linked(dirname(dir)))) return `${dir} is reached through a link; refusing to update it`;
+  if ((yield* linked(dir)) || (yield* linked(dirname(dir)))) {
+    return `${dir} is reached through a link; refusing to update it`;
+  }
 
-  if (!(yield* exists(join(dir, ".git")))) return undefined;
+  if (!(yield* exists(join(dir, ".git")))) {
+    return undefined;
+  }
   const urls = yield* gitOutput(["config", "--null", "--get-all", "remote.origin.url"], dir).pipe(Effect.map(output => output.split("\0").slice(0, -1)), Effect.option);
 
-  if (Option.isNone(urls)) return `expected origin ${wanted}, but ${dir} has no readable origin; checkout left unchanged`;
+  if (Option.isNone(urls)) {
+    return `expected origin ${wanted}, but ${dir} has no readable origin; checkout left unchanged`;
+  }
 
   const [actual] = urls.value;
 
-  if (urls.value.length !== 1 || actual === undefined) return `expected one origin ${wanted}, found ${urls.value.join(", ")}; checkout left unchanged`;
+  if (urls.value.length !== 1 || actual === undefined) {
+    return `expected one origin ${wanted}, found ${urls.value.join(", ")}; checkout left unchanged`;
+  }
 
-  if (actual === wanted) return undefined;
+  if (actual === wanted) {
+    return undefined;
+  }
 
   // Git may store an absolute local origin for a relative clone argument. Require the
   // same existing path; lexical normalization alone doesn't establish that through links.
@@ -157,7 +188,9 @@ const originProblem = Effect.fn("git.originProblem")(function* (dir: string, wan
     const local = (url: string) => fs.realPath(isAbsolute(url) ? url : `${dir}/${url}`);
 
     // An unavailable path cannot establish equivalence.
-    if (yield* Effect.all([local(actual), local(wanted)]).pipe(Effect.map(([a, b]) => a === b), Effect.orElseSucceed(() => false))) return undefined;
+    if (yield* Effect.all([local(actual), local(wanted)]).pipe(Effect.map(([a, b]) => a === b), Effect.orElseSucceed(() => false))) {
+      return undefined;
+    }
   }
 
   return `expected origin ${wanted}, found ${actual}; checkout left unchanged`;
@@ -171,16 +204,22 @@ const originProblem = Effect.fn("git.originProblem")(function* (dir: string, wan
 export const isClone = Effect.fn("git.isClone")(function* (dir: string) {
   const fs = yield* FileSystem.FileSystem;
 
-  if (yield* exists(join(dir, ".git"))) return true;
+  if (yield* exists(join(dir, ".git"))) {
+    return true;
+  }
 
   // Unreadable: nothing there.
   const entry = yield* fs.lstat(dir).pipe(Effect.option);
 
-  if (Option.isNone(entry)) return false;
+  if (Option.isNone(entry)) {
+    return false;
+  }
 
   const found = entry.value.type === "SymbolicLink" ? `a link to ${yield* fs.readLink(dir)}` : entry.value.type !== "Directory" ? "a file" : (yield* fs.readDirectory(dir)).length > 0 ? "a folder that isn't a repository of its own (no .git)" : undefined;
 
-  if (found === undefined) return false;
+  if (found === undefined) {
+    return false;
+  }
 
   return yield* new OfficeError({ message: `${dir} holds ${found}, not a clone; move it away so office sync can clone there` });
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
@@ -243,7 +282,9 @@ const copyFolder = Effect.fnUntraced(function* (checkout: string, path: string, 
 
   const [license] = yield* licenses(checkout);
 
-  if (license !== undefined && (yield* licenses(to)).length === 0) yield* fs.copyFile(join(checkout, license), join(to, license));
+  if (license !== undefined && (yield* licenses(to)).length === 0) {
+    yield* fs.copyFile(join(checkout, license), join(to, license));
+  }
 });
 
 // The same operations without blocking, for sync, which runs several at once while a spinner
@@ -252,7 +293,7 @@ const copyFolder = Effect.fnUntraced(function* (checkout: string, path: string, 
 // when its output isn't a terminal; otherwise git stays quiet and prints only what went wrong.
 type GitOptions = { line?: (text: string) => Effect.Effect<void>; verbose?: boolean };
 
-function gitStreamed(args: string[], cwd: string | undefined, { line = () => Effect.void, verbose = false }: GitOptions) {
+function gitStreamed(args: Array<string>, cwd: string | undefined, { line = () => Effect.void, verbose = false }: GitOptions) {
   const [command, ...rest] = args;
   const flags = verbose && (command === "fetch" || command === "clone") ? ["--progress"] : command === "fetch" || command === "clone" ? ["--quiet"] : [];
 
@@ -304,7 +345,9 @@ export const pluginCheckoutVerified = Effect.fn("git.pluginCheckoutVerified")(fu
   const metadata = join(dir, ".git");
 
   return yield* Effect.gen(function* () {
-    if ((yield* fs.lstat(metadata)).type !== "Directory" || (yield* originProblem(dir, url))) return false;
+    if ((yield* fs.lstat(metadata)).type !== "Directory" || (yield* originProblem(dir, url))) {
+      return false;
+    }
 
     return (yield* fs.realPath(yield* git(["rev-parse", "--show-toplevel"], dir))) === (yield* fs.realPath(dir)) &&
       (yield* fs.realPath(yield* git(["rev-parse", "--absolute-git-dir"], dir))) === (yield* fs.realPath(metadata)) &&
@@ -348,7 +391,7 @@ export function clonePluginStreamed<E, R>(
     const released = join(work, "released");
     const metadata = join(dir, ".git");
     const token = yield* uuid;
-    const kept: string[] = [];
+    const kept: Array<string> = [];
     let published = false;
     let holdingClaim = false;
 
@@ -361,7 +404,9 @@ export function clonePluginStreamed<E, R>(
       return [yield* identity(claim), yield* identity(join(claim, ".git"))];
     }).pipe(Effect.onError(() => fs.remove(work, { recursive: true, force: true }).pipe(Effect.ignore)));
 
-    if (folder === undefined || owned === undefined) return yield* Effect.die(new Error(`the plugin claim at ${claim} vanished as it was made`));
+    if (folder === undefined || owned === undefined) {
+      return yield* Effect.die(new Error(`the plugin claim at ${claim} vanished as it was made`));
+    }
 
     /** Whether `path` is Office's .git: the same inode, still holding the token. */
     const ownGit = (path: string) => Effect.gen(function* () {
@@ -381,7 +426,9 @@ export function clonePluginStreamed<E, R>(
         return (yield* sameEntry(dir, folder)) && (yield* ownGit(metadata));
       }).pipe(Effect.orElseSucceed(() => false));
 
-      if (!same) return yield* new PluginCheckoutProblem({ message: "plugin destination changed during delivery; nothing was published" });
+      if (!same) {
+        return yield* new PluginCheckoutProblem({ message: "plugin destination changed during delivery; nothing was published" });
+      }
     });
 
     /**
@@ -393,10 +440,14 @@ export function clonePluginStreamed<E, R>(
     const withdraw = (path: string, ours: (held: string) => Effect.Effect<boolean, unknown>, holding: string) => Effect.gen(function* () {
       const moved = yield* rename(path, holding).pipe(Effect.as(true), Effect.catchIf(({ code }) => code === "ENOENT" || code === "ENOTDIR", () => Effect.succeed(false)));
 
-      if (!moved) return false;
+      if (!moved) {
+        return false;
+      }
 
       // An entry that cannot be checked, such as a file, is not ours.
-      if (yield* ours(holding).pipe(Effect.orElseSucceed(() => false))) return true;
+      if (yield* ours(holding).pipe(Effect.orElseSucceed(() => false))) {
+        return true;
+      }
 
       yield* rename(holding, path).pipe(Effect.catch(() => Effect.gen(function* () {
         const where = `an entry that appeared at ${path} during delivery is kept at ${holding}`;
@@ -404,7 +455,9 @@ export function clonePluginStreamed<E, R>(
         kept.push(where);
 
         // Not Office's .git, or not a folder: left as it is.
-        if (yield* ownGit(join(holding, ".git")).pipe(Effect.orElseSucceed(() => false))) yield* fs.remove(join(holding, ".git"), { recursive: true }).pipe(Effect.ignore);
+        if (yield* ownGit(join(holding, ".git")).pipe(Effect.orElseSucceed(() => false))) {
+          yield* fs.remove(join(holding, ".git"), { recursive: true }).pipe(Effect.ignore);
+        }
 
         return yield* new PluginCheckoutProblem({ message: where });
       })));
@@ -414,9 +467,13 @@ export function clonePluginStreamed<E, R>(
 
     /** Takes back Office's claim, or else just its `.git`, if still at the destination. */
     const withdrawClaim = Effect.gen(function* () {
-      if (yield* withdraw(dir, ownClaim, released)) return yield* fs.remove(released, { recursive: true });
+      if (yield* withdraw(dir, ownClaim, released)) {
+        return yield* fs.remove(released, { recursive: true });
+      }
 
-      if (yield* withdraw(metadata, ownGit, heldGit)) yield* fs.remove(heldGit, { recursive: true });
+      if (yield* withdraw(metadata, ownGit, heldGit)) {
+        yield* fs.remove(heldGit, { recursive: true });
+      }
     });
 
     const deliver = Effect.gen(function* () {
@@ -430,7 +487,9 @@ export function clonePluginStreamed<E, R>(
       yield* verify;
 
       // One withdrawal of the whole claim, so nothing can be swapped in between two of them.
-      if (!(yield* withdraw(dir, ownClaim, released))) return yield* new PluginCheckoutProblem({ message: "plugin destination changed during delivery; kept what appeared there and published nothing" });
+      if (!(yield* withdraw(dir, ownClaim, released))) {
+        return yield* new PluginCheckoutProblem({ message: "plugin destination changed during delivery; kept what appeared there and published nothing" });
+      }
       holdingClaim = true;
       yield* fs.remove(join(released, ".git", claimToken));
       yield* fs.rename(join(released, ".git"), join(tree, ".git"));
@@ -446,7 +505,9 @@ export function clonePluginStreamed<E, R>(
       yield* fs.remove(claim, { recursive: true, force: true });
 
       // Office's claim, withdrawn and verified, if publication stopped before taking its .git.
-      if (holdingClaim) yield* fs.remove(released, { recursive: true, force: true });
+      if (holdingClaim) {
+        yield* fs.remove(released, { recursive: true, force: true });
+      }
 
       // Fails, keeping the staging folder, only while a kept entry is in it.
       yield* removeEmpty(work).pipe(Effect.ignore);
@@ -455,10 +516,14 @@ export function clonePluginStreamed<E, R>(
     return yield* deliver.pipe(
       Effect.catchCause(cause => Effect.gen(function* () {
         // The original failure is the one to report; a kept entry is added below.
-        if (published) yield* withdrawClaim.pipe(Effect.ignoreCause);
+        if (published) {
+          yield* withdrawClaim.pipe(Effect.ignoreCause);
+        }
 
         // An entry that could not be put back outranks the original failure: it says where it is.
-        if (kept.length > 0) return yield* new PluginCheckoutProblem({ message: `${kept.join("; ")}; move it back yourself` });
+        if (kept.length > 0) {
+          return yield* new PluginCheckoutProblem({ message: `${kept.join("; ")}; move it back yourself` });
+        }
 
         return yield* Effect.failCause(cause);
       })),
@@ -473,7 +538,9 @@ export function refreshCloneStreamed<E, R>(ref: string | undefined, dir: string,
   return Effect.gen(function* () {
     const before = yield* verifiedHead(dir);
 
-    if (!before) return yield* new PluginCheckoutProblem({ message: "plugin checkout has no commit; left unchanged" });
+    if (!before) {
+      return yield* new PluginCheckoutProblem({ message: "plugin checkout has no commit; left unchanged" });
+    }
     yield* gitStreamed(["fetch", "--depth", "1", "origin", ref ?? "HEAD"], dir, options);
     yield* verifyCheckout(); // The fetch may have waited while another process redirected the checkout.
     yield* git(["checkout", "--quiet", "--force", "--detach", "FETCH_HEAD"], dir);

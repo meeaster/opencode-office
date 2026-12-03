@@ -2,7 +2,8 @@
 // `tools.provide` for one a package installs itself. Each gives a handle that names the tool; the
 // office resolves one exact release per tool, which every handle of that tool shares.
 import { Effect, Predicate, Schema } from "effect";
-import { type AddContext, Registry } from "@office/sdk";
+import { Registry } from "@office/sdk";
+import type { AddContext } from "@office/sdk";
 
 const ToolName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_.:@/-]+$/));
 const ExactVersion = Schema.String.check(Schema.isPattern(/^v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?$/));
@@ -29,7 +30,7 @@ export type Requirement = typeof Requirement.Type;
 export type Release = { version: string; published: string; digests: Readonly<Record<string, string>> };
 
 /** A provider's trusted list of its releases, which the office checks a staged version against. */
-export type Releases = () => readonly Release[] | Promise<readonly Release[]>;
+export type Releases = () => ReadonlyArray<Release> | Promise<ReadonlyArray<Release>>;
 
 /** A package's own native mise task, as `mise.task` from `@office/mise-integration` names it. */
 export type TaskBinding = { task: string };
@@ -55,21 +56,21 @@ const Provision = ProvisionFields.pipe(Schema.refine((entry): entry is Provision
  * minimum a requirement needs. A script or plugin resolves it to the applied executable with
  * `resolveTool` from `@office/tools/applied`.
  */
-export type ToolHandle = { readonly name: string; readonly bin: readonly string[]; readonly minimum?: string };
+export type ToolHandle = { readonly name: string; readonly bin: ReadonlyArray<string>; readonly minimum?: string };
 
 const requirements = Registry.define({ id: "tools.requirements", schema: Requirement, key: entry => entry.name, keyScope: "package" });
 
 const providers = Registry.define({ id: "tools.providers", schema: Provision, key: entry => entry.name });
 
-function handle(name: string, bin: readonly string[], minimum?: string): ToolHandle {
+function handle(name: string, bin: ReadonlyArray<string>, minimum?: string): ToolHandle {
   return Object.freeze(minimum === undefined ? { name, bin: Object.freeze([...bin]) } : { name, bin: Object.freeze([...bin]), minimum });
 }
 
 /** What a package's `setup` passes to `tools.require`; `bin` is one executable or a list. */
-export type RequireOptions = { name: string; minimum: string; bin: string | string[]; postinstall?: string };
+export type RequireOptions = { name: string; minimum: string; bin: string | Array<string>; postinstall?: string };
 
 /** What a package's `setup` passes to `tools.provide`. */
-export type ProvideOptions = { name: string; versionSetting: string; install: TaskBinding; releases: Releases; bin: string | string[] };
+export type ProvideOptions = { name: string; versionSetting: string; install: TaskBinding; releases: Releases; bin: string | Array<string> };
 
 /**
  * Declares a tool mise installs through its own backend; no package registers releases or an

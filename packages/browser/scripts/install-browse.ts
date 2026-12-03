@@ -12,7 +12,7 @@ import { join } from "node:path";
 /** The release service the official installer uses. */
 export const releaseService = "https://anoma.ly/release";
 
-type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+type Json = string | number | boolean | null | Array<Json> | { [key: string]: Json };
 
 /** One file of a release, as the manifest lists it for a target. */
 export type Artifact = { version: string; url: string; size: number; sha256: string };
@@ -22,7 +22,9 @@ export type Machine = { platform: string; arch: string; avx2: boolean; musl: boo
 
 /** The value of `key` in a JSON object, or undefined for anything else. */
 function field(value: Json | undefined, key: string): Json | undefined {
-  if (value === undefined || value === null || Array.isArray(value) || !(value instanceof Object)) return undefined;
+  if (value === undefined || value === null || Array.isArray(value) || !(value instanceof Object)) {
+    return undefined;
+  }
 
   return value[key];
 }
@@ -40,21 +42,31 @@ export function parseManifest(document: Json, target: string): Artifact {
   const release = field(document, "release");
   const version = String(field(release, "version"));
 
-  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error("the manifest's release has no version");
+  if (!/^\d+\.\d+\.\d+$/.test(version)) {
+    throw new Error("the manifest's release has no version");
+  }
 
   const file = field(field(release, "targets"), target);
 
-  if (file === undefined) throw new Error(`the stable release ${version} has no build for ${target}`);
+  if (file === undefined) {
+    throw new Error(`the stable release ${version} has no build for ${target}`);
+  }
 
   const url = String(field(file, "url"));
   const size = field(file, "size");
   const sha256 = String(field(file, "sha256"));
 
-  if (!/^\/release\/browse\/files\/[0-9a-f]{64}\/[A-Za-z0-9._-]+\.tgz$/.test(url)) throw new Error(`the ${target} build's url isn't a file on the release service`);
+  if (!/^\/release\/browse\/files\/[0-9a-f]{64}\/[A-Za-z0-9._-]+\.tgz$/.test(url)) {
+    throw new Error(`the ${target} build's url isn't a file on the release service`);
+  }
 
-  if (!Number.isSafeInteger(size) || Number(size) <= 0) throw new Error(`the ${target} build has no size`);
+  if (!Number.isSafeInteger(size) || Number(size) <= 0) {
+    throw new Error(`the ${target} build has no size`);
+  }
 
-  if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error(`the ${target} build has no SHA-256`);
+  if (!/^[0-9a-f]{64}$/.test(sha256)) {
+    throw new Error(`the ${target} build has no SHA-256`);
+  }
 
   return { version, url, size: Number(size), sha256 };
 }
@@ -68,12 +80,14 @@ export function targetFor(machine: Machine): string {
   // An x64 process on Apple silicon runs under Rosetta; the arm64 build is the native one.
   const arch = machine.platform === "darwin" && machine.rosetta ? "arm64" : { x64: "x64", arm64: "arm64" }[machine.arch];
 
-  if (os === undefined || arch === undefined) throw new Error(`browse has no build for ${machine.platform}-${machine.arch}; see https://opencode.ai/browse`);
+  if (os === undefined || arch === undefined) {
+    throw new Error(`browse has no build for ${machine.platform}-${machine.arch}; see https://opencode.ai/browse`);
+  }
 
   return `${os}-${arch}${arch === "x64" && !machine.avx2 ? "-baseline" : ""}${machine.platform === "linux" && machine.musl ? "-musl" : ""}`;
 }
 
-function output(command: string[]): string {
+function output(command: Array<string>): string {
   try {
     const result = Bun.spawnSync(command, { stderr: "pipe" });
 
@@ -99,7 +113,9 @@ function thisMachine(): Machine {
 async function download(url: string): Promise<Response> {
   const response = await fetch(url, { headers: { "user-agent": "office-browser-package" } });
 
-  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+  if (!response.ok) {
+    throw new Error(`${url} answered ${response.status}`);
+  }
 
   return response;
 }
@@ -115,11 +131,15 @@ export async function installBrowse({ home, machine, service = releaseService }:
   const artifact = parseManifest(document, target);
   const bytes = new Uint8Array(await (await download(`${new URL(service).origin}${artifact.url}`)).arrayBuffer());
 
-  if (bytes.length !== artifact.size) throw new Error(`the download is ${bytes.length} bytes, not the manifest's ${artifact.size}; nothing was installed`);
+  if (bytes.length !== artifact.size) {
+    throw new Error(`the download is ${bytes.length} bytes, not the manifest's ${artifact.size}; nothing was installed`);
+  }
 
   const sha256 = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 
-  if (sha256 !== artifact.sha256) throw new Error(`the download's SHA-256 is ${sha256}, not the manifest's ${artifact.sha256}; nothing was installed`);
+  if (sha256 !== artifact.sha256) {
+    throw new Error(`the download's SHA-256 is ${sha256}, not the manifest's ${artifact.sha256}; nothing was installed`);
+  }
 
   const work = mkdtempSync(join(tmpdir(), "browse-install-"));
 
@@ -129,7 +149,9 @@ export async function installBrowse({ home, machine, service = releaseService }:
     const tar = Bun.spawnSync(["tar", "-xzf", join(work, "browse.tgz"), "-C", work], { stderr: "pipe" });
     const unpacked = join(work, "package/bin/browse");
 
-    if (tar.exitCode !== 0 || !existsSync(unpacked)) throw new Error(`the download has no package/bin/browse: ${tar.stderr.toString().trim()}`);
+    if (tar.exitCode !== 0 || !existsSync(unpacked)) {
+      throw new Error(`the download has no package/bin/browse: ${tar.stderr.toString().trim()}`);
+    }
 
     const dir = join(home, ".local/bin");
     const path = join(dir, "browse");

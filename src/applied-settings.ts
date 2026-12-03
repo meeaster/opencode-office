@@ -2,8 +2,10 @@
 // runtimes through `@office/sdk/applied-settings` and `office settings get`, compared by check.
 import { dirname } from "node:path";
 import { Effect, FileSystem } from "effect";
-import { type AppliedSettings, appliedSettingsFile, appliedSettingsPath, canonicalJson, readAppliedSnapshot } from "../sdk/applied-settings.ts";
-import { type Office, OfficeError } from "./office.ts";
+import { appliedSettingsFile, appliedSettingsPath, canonicalJson, readAppliedSnapshot } from "../sdk/applied-settings.ts";
+import type { AppliedSettings } from "../sdk/applied-settings.ts";
+import { OfficeError } from "./office.ts";
+import type { Office } from "./office.ts";
 import { atomicWrite } from "./lib/atomic-write.ts";
 
 /** A selected package's settings, as package application and check hold them. */
@@ -33,14 +35,16 @@ export const writeAppliedSnapshot = Effect.fn("appliedSettings.writeSnapshot")(f
   const text = `${canonicalJson({ packages }, 2)}\n`;
   const current = yield* fs.readFile(path).pipe(Effect.map(bytes => utf8.decode(bytes)), Effect.orElseSucceed(() => undefined));
 
-  if (current === text) return false;
+  if (current === text) {
+    return false;
+  }
   yield* atomicWrite(path, text, 0o644);
 
   return true;
 });
 
 /** Publishes every selected package's settings. Only a complete application calls it: `installed` must be the whole selection. */
-export const publishAppliedSettings = Effect.fn("appliedSettings.publish")(function* (office: Pick<Office, "dir">, installed: readonly PackageSettings[]) {
+export const publishAppliedSettings = Effect.fn("appliedSettings.publish")(function* (office: Pick<Office, "dir">, installed: ReadonlyArray<PackageSettings>) {
   const wrote = yield* writeAppliedSnapshot(office.dir, Object.fromEntries(installed.map(item => [item.entry.name, item.settings] as const)));
 
   return wrote ? [`wrote ${appliedSettingsPath}`] : [];
@@ -58,17 +62,25 @@ export const appliedState = Effect.fn("appliedSettings.state")(function* (office
 
 /** What check says about one package's applied settings: undefined when the snapshot holds them. */
 export function appliedDifference(state: AppliedState, item: PackageSettings): string | undefined {
-  if (!state.ok) return state.problem;
+  if (!state.ok) {
+    return state.problem;
+  }
   const applied = state.packages.get(item.entry.name);
 
-  if (applied === undefined) return `${appliedSettingsPath} has no entry for it; office sync publishes it`;
+  if (applied === undefined) {
+    return `${appliedSettingsPath} has no entry for it; office sync publishes it`;
+  }
 
-  if (canonicalJson(applied) !== canonicalJson(item.settings)) return `${appliedSettingsPath} holds other settings for it; office sync publishes them`;
+  if (canonicalJson(applied) !== canonicalJson(item.settings)) {
+    return `${appliedSettingsPath} holds other settings for it; office sync publishes them`;
+  }
 }
 
 /** Each snapshot entry for a package office.yaml no longer selects. */
-export function staleApplied(state: AppliedState, selected: ReadonlySet<string>): string[] {
-  if (!state.ok) return [];
+export function staleApplied(state: AppliedState, selected: ReadonlySet<string>): Array<string> {
+  if (!state.ok) {
+    return [];
+  }
 
   return [...state.packages.keys()].filter(name => !selected.has(name)).sort().map(name => `${appliedSettingsPath} holds settings for package ${name}, which office.yaml no longer selects (office sync removes them)`);
 }

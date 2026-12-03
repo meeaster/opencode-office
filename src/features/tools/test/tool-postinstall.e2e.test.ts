@@ -9,7 +9,8 @@ import { toolPath } from "../../../tool.ts";
 import { defaultPins, editLock } from "../../../versions.ts";
 import { hostMode, mode, rig } from "../../../../test/support/office-up.fixture.ts";
 import { run } from "../../../../test/support/effect.ts";
-import { type DefinitionFixture, definitionFixture } from "../../../../test/support/package-definition.fixture.ts";
+import { definitionFixture } from "../../../../test/support/package-definition.fixture.ts";
+import type { DefinitionFixture } from "../../../../test/support/package-definition.fixture.ts";
 import { definitionText, officeRegistry, writePackage } from "../../../../test/support/test-package.ts";
 
 const { write, read, fixture } = definitionFixture({ second: false });

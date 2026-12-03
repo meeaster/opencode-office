@@ -33,11 +33,13 @@ function plural(count: number, unit: string): string {
  * which turns off its; uv and pip, which wait for nothing unless told, aren't set, since a cutoff
  * also leaves out files an index gives no upload time.
  */
-export function releaseAgeVariables(age: string): [string, string][] {
+export function releaseAgeVariables(age: string): Array<[string, string]> {
   const hours = ageHours(age);
   const days = Math.ceil(hours / 24);
 
-  if (hours === 0) return [["NPM_CONFIG_MIN_RELEASE_AGE", "0"], ["pnpm_config_minimum_release_age", "0"], ["MISE_MINIMUM_RELEASE_AGE", age]];
+  if (hours === 0) {
+    return [["NPM_CONFIG_MIN_RELEASE_AGE", "0"], ["pnpm_config_minimum_release_age", "0"], ["MISE_MINIMUM_RELEASE_AGE", age]];
+  }
 
   return [
     ["NPM_CONFIG_MIN_RELEASE_AGE", String(days)],
@@ -79,7 +81,7 @@ export const dropFromPath = (variable: string, entry: string) => [
 ];
 
 /** Refuses to run a download without sfw, rather than run it unchecked: the office's sfw comes with `office up`. */
-function missingSfw(layout: SfwLayout, indent: string): string[] {
+function missingSfw(layout: SfwLayout, indent: string): Array<string> {
   const message = `office: Socket Firewall is not installed at ${layout.sfw}, so this download doesn't run; run office up in the office (or give sfw enabled: false under tools in its office.yaml and run office sync)`;
 
   return [`if [ ! -x ${shellQuote(layout.sfw)} ]; then`, `${indent}echo ${shellQuote(message)} >&2`, `${indent}exit 127`, "fi"];
@@ -148,7 +150,7 @@ function miseWrapperScript(layout: SfwLayout): string {
 }
 
 /** The files of the wrappers' folder: the script, a link to it per package manager, and the mise wrapper. */
-export type WrapperFiles = { script: { path: string; text: string }; links: { path: string; target: string }[]; mise: { path: string; text: string } };
+export type WrapperFiles = { script: { path: string; text: string }; links: Array<{ path: string; target: string }>; mise: { path: string; text: string } };
 
 export function wrapperFiles(layout: SfwLayout): WrapperFiles {
   return {
@@ -159,7 +161,7 @@ export function wrapperFiles(layout: SfwLayout): WrapperFiles {
 }
 
 /** What the environment file sets: PATH entries, first to last, and plain variables. */
-export type Environment = { path: string[]; variables: [string, string][] };
+export type Environment = { path: Array<string>; variables: Array<[string, string]> };
 
 /** The host's sfw layout, its mise wrapper running the real mise at `mise`. */
 export function hostLayout(folders: Pick<MachineFolders, "machineDir">, mise: string): SfwLayout {

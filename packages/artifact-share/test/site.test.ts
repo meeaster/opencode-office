@@ -124,14 +124,22 @@ describe("themes", () => {
       const colours = variables(palette, dark);
 
       for (const text of [colours.ink, colours.muted, colours.accent]) {
-        for (const background of [colours.paper, colours.surface]) expect(contrast(text, background)).toBeGreaterThanOrEqual(4.5);
+        for (const background of [colours.paper, colours.surface]) {
+          expect(contrast(text, background)).toBeGreaterThanOrEqual(4.5);
+        }
       }
 
-      for (const role of syntaxRoles) expect(contrast(colours[`syntax-${role}`], colours.code)).toBeGreaterThanOrEqual(4.5);
+      for (const role of syntaxRoles) {
+        expect(contrast(colours[`syntax-${role}`], colours.code)).toBeGreaterThanOrEqual(4.5);
+      }
 
-      for (let index = 0; index < toneCount; index += 1) expect(contrast(colours[`series-${index}`], colours.paper)).toBeGreaterThanOrEqual(4.5);
+      for (let index = 0; index < toneCount; index += 1) {
+        expect(contrast(colours[`series-${index}`], colours.paper)).toBeGreaterThanOrEqual(4.5);
+      }
 
-      for (const kind of ["add", "delete"]) expect(contrast(colours[`diff-${kind}`], colours[`diff-${kind}-bg`])).toBeGreaterThanOrEqual(4.5);
+      for (const kind of ["add", "delete"]) {
+        expect(contrast(colours[`diff-${kind}`], colours[`diff-${kind}-bg`])).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 

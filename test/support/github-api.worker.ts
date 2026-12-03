@@ -11,7 +11,9 @@ self.onmessage = (event: MessageEvent<Record<string, unknown>>) => {
     fetch: request => {
       const path = new URL(request.url).pathname;
 
-      if (!(path in answers)) return new Response("Not Found", { status: 404 });
+      if (!(path in answers)) {
+        return new Response("Not Found", { status: 404 });
+      }
       const answer = answers[path];
 
       return typeof answer === "string" ? new Response(answer) : Response.json(answer);

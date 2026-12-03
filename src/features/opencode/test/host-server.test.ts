@@ -5,7 +5,8 @@ import { dirname, join } from "node:path";
 
 import { Effect } from "effect";
 
-import { planServer, restartStaleServer, type ServerPlan, serverReport, staleServer, startServer } from "../host-server.ts";
+import { planServer, restartStaleServer, serverReport, staleServer, startServer } from "../host-server.ts";
+import type { ServerPlan } from "../host-server.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { failureOf as cliFailureOf, run as cliRun } from "../../../../test/support/effect.ts";
 import { readOffice } from "../../../../test/support/office.ts";
@@ -30,7 +31,9 @@ beforeEach(() => {
     hostname: "127.0.0.1",
     port: 0,
     fetch(request) {
-      if (new URL(request.url).pathname !== "/api/info" || request.headers.get("authorization") !== `Basic ${btoa("opencode:fixture-password")}`) return new Response(null, { status: 401 });
+      if (new URL(request.url).pathname !== "/api/info" || request.headers.get("authorization") !== `Basic ${btoa("opencode:fixture-password")}`) {
+        return new Response(null, { status: 401 });
+      }
 
       return new Response(readFileSync(join(root, "info.json"), "utf8"), { headers: { "content-type": "application/json" } });
     },
@@ -112,7 +115,7 @@ test.skipIf(process.platform !== "linux")("a unit process started under an older
   expect(await run(staleServer(office, { ...plan, revision: "older" }))).toBeUndefined();
 
   // The address answers with a process that isn't the unit's: not the office's to restart.
-  write("info.json", JSON.stringify({ pid: pid + 100000, version: "2.3.0" }));
+  write("info.json", JSON.stringify({ pid: pid + 100_000, version: "2.3.0" }));
 
   expect(await run(staleServer(office, plan))).toBeUndefined();
 
@@ -132,7 +135,9 @@ test.skipIf(process.platform !== "linux")("restarting restarts the unit alone an
 
   const stale = await run(staleServer(office, plan));
 
-  if (stale === undefined) throw new Error("the fixture's server isn't stale");
+  if (stale === undefined) {
+    throw new Error("the fixture's server isn't stale");
+  }
 
   const fresh = await run(restartStaleServer(office, plan, stale));
 
@@ -151,7 +156,9 @@ test.skipIf(process.platform !== "linux")("a restart that comes back with other 
 
   const stale = await run(staleServer(office, plan));
 
-  if (stale === undefined) throw new Error("the fixture's server isn't stale");
+  if (stale === undefined) {
+    throw new Error("the fixture's server isn't stale");
+  }
 
   expect((await failureOf(restartStaleServer(office, plan, stale))).message).toContain("but not with the current settings");
 });
@@ -163,7 +170,7 @@ async function started(revision: string, upgrade: boolean, written: "unchanged" 
 
   process.env.OFFICE_SYSTEMD_USER_DIR = join(root, "units");
 
-  let lines: string[] = [];
+  let lines: Array<string> = [];
 
   try {
     await run(startServer(office, plan, upgrade, written));
@@ -265,7 +272,7 @@ test.skipIf(process.platform !== "linux")("with a local package's plugin linked,
 
     process.env.OFFICE_SYSTEMD_USER_DIR = join(root, "units");
 
-    let lines: string[] = [];
+    let lines: Array<string> = [];
 
     try {
       await run(startServer(current, changed, false, "held"));

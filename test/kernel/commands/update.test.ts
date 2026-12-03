@@ -9,7 +9,8 @@ import { join } from "node:path";
 import { Effect, Result } from "effect";
 
 import type { Release } from "../../../src/features/tools/github-releases.ts";
-import { type Download, replaceExecutable, selectRelease } from "../../../src/commands/update.ts";
+import { replaceExecutable, selectRelease } from "../../../src/commands/update.ts";
+import type { Download } from "../../../src/commands/update.ts";
 import { httpClient } from "../../../src/lib/http.ts";
 import { failureOf, run } from "../../support/effect.ts";
 

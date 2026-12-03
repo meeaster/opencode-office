@@ -31,7 +31,9 @@ export const checkoutLease = Effect.fn("checkoutLease")(function* (dir: string, 
     fd => Effect.sync(() => closeSync(fd)),
   );
 
-  if (!(yield* tryFileLock(fd, false))) return yield* new OfficeError({ message: `${busy} (the filesystem must support flock)` });
+  if (!(yield* tryFileLock(fd, false))) {
+    return yield* new OfficeError({ message: `${busy} (the filesystem must support flock)` });
+  }
 
   return { fd } satisfies CheckoutLease;
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

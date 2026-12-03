@@ -19,7 +19,9 @@ let registered = false;
  * compiled office, which has no node_modules, still loads it.
  */
 export const registerSdk = Effect.sync(() => {
-  if (registered) return;
+  if (registered) {
+    return;
+  }
   // Required before the redirects exist, which would otherwise answer this require too. The
   // executable keeps both in a chunk of its own, parsed only by a process that reads a definition.
   const effect: typeof EffectModule = require("effect");

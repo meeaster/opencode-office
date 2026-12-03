@@ -4,10 +4,12 @@ import { join } from "node:path";
 
 import { cloneTarget } from "../../features/opencode/delivery.ts";
 import { cloneFolder, entry as entryAt } from "../../features/opencode/ownership.ts";
-import { executorEnvFile, type Office, OfficeError } from "../../office.ts";
+import { executorEnvFile, OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { issueLines, openDecodeOptions } from "../../parse.ts";
 import type { Stage } from "../../report/index.ts";
-import { anyFailure, type Context, LoadedPlugin, messageOf, LoadedSkill, type Report, type RootAnswer } from "./context.ts";
+import { anyFailure, LoadedPlugin, messageOf, LoadedSkill } from "./context.ts";
+import type { Context, Report, RootAnswer } from "./context.ts";
 
 // OpenCode's list responses, with only the fields the check reads.
 const Listing = <S extends Schema.Top>(item: S) => Schema.Struct({ data: Schema.Array(item) });
@@ -45,7 +47,9 @@ export const rootSession = Effect.fn("check.rootSession")(function* (office: Off
     for (const plugin of office.plugins) {
       const link = yield* entryAt(office, plugin.name);
 
-      if (link?.office === true && !link.copied && link.target === cloneTarget(plugin.name) && (yield* fs.exists(join(office.dir, cloneFolder, plugin.name, ".git")).pipe(Effect.orElseSucceed(() => false)))) linkedClones.push(plugin);
+      if (link?.office === true && !link.copied && link.target === cloneTarget(plugin.name) && (yield* fs.exists(join(office.dir, cloneFolder, plugin.name, ".git")).pipe(Effect.orElseSucceed(() => false)))) {
+        linkedClones.push(plugin);
+      }
     }
 
     const plugins = [...run.loaded.plugins.keys(), ...linkedClones.map((plugin) => plugin.name)];
@@ -95,11 +99,15 @@ export function getJson<S extends Schema.Codec<unknown, unknown>>(url: string, s
   return Effect.gen(function* () {
     const response = yield* HttpClient.get(url, { headers }).pipe(Effect.timeout("10 seconds"));
 
-    if (response.status < 200 || response.status > 299) return yield* new OfficeError({ message: `${url}: HTTP ${response.status}` });
+    if (response.status < 200 || response.status > 299) {
+      return yield* new OfficeError({ message: `${url}: HTTP ${response.status}` });
+    }
 
     const answer = Schema.decodeUnknownResult(Schema.fromJsonString(schema), openDecodeOptions)(yield* response.text);
 
-    if (Result.isFailure(answer)) return yield* new OfficeError({ message: `${url}: ${issueLines(answer.failure.issue, ["answer"]).join("; ")}` });
+    if (Result.isFailure(answer)) {
+      return yield* new OfficeError({ message: `${url}: ${issueLines(answer.failure.issue, ["answer"]).join("; ")}` });
+    }
 
     return answer.success;
   });

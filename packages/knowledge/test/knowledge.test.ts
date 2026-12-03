@@ -14,7 +14,7 @@ import { run as runEffect } from "../../../test/support/effect.ts";
 import { recordSharedTools, unmanaged } from "../../../test/support/sync.fixture.ts";
 import { readOffice } from "../../../test/support/office.ts";
 
-const scratch: string[] = [];
+const scratch: Array<string> = [];
 const checker = resolve(import.meta.dir, "../skills/knowledge-base/scripts/kb.mjs");
 
 function temporary() {
@@ -30,7 +30,7 @@ function write(path: string, text: string) {
   writeFileSync(path, text);
 }
 
-function run(script: string, ...args: string[]) {
+function run(script: string, ...args: Array<string>) {
   const result = spawnSync("bun", [script, ...args], { encoding: "utf8" });
 
   return { status: result.status, text: result.stdout + result.stderr };
@@ -49,7 +49,9 @@ function base() {
 }
 
 afterEach(() => {
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of scratch.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("distributed plugin registers its installed skill and discovers only articles, retaining legacy files and refreshing prompts", async () => {
@@ -77,9 +79,9 @@ test("distributed plugin registers its installed skill and discovers only articl
   symlinkSync(join(installed, "plugin"), link);
 
   const plugin = await importPlugin<Plugin.Plugin>(join(link, "index.js"));
-  const prompts: ((event: SessionPrompt) => Effect.Effect<void>)[] = [];
-  const entries: string[] = [];
-  const skills: Skill.Info[] = [];
+  const prompts: Array<(event: SessionPrompt) => Effect.Effect<void>> = [];
+  const entries: Array<string> = [];
+  const skills: Array<Skill.Info> = [];
   const registered = { dispose: Effect.void };
   // SAFETY: The plugin's prompt hook reads only the session ID.
   const prompt = (sessionID: string) => Effect.runPromise(prompts[0]({ sessionID } as SessionPrompt));
@@ -152,7 +154,7 @@ test("checker accepts portable provenance and rejects missing metadata, unknown 
 test("checker preserves evidence and non-thread sources and permits only byte-preserving thread appends in a nested git base", () => {
   const root = base();
   const office = dirname(root);
-  const git = (...args: string[]) => execFileSync("git", ["-C", office, ...args], { encoding: "utf8" });
+  const git = (...args: Array<string>) => execFileSync("git", ["-C", office, ...args], { encoding: "utf8" });
   const thread = "---\nkind: email\noccurred: 2026-11-17\ndescription: Ownership thread\n---\n# Thread\n\n## 2026-11-17 · Owner (platform)\n\nWe own it.\n";
   const statement = "---\nkind: statement\noccurred: 2026-11-17\ndescription: Ownership statement\n---\n# Statement\n\nWe own it.\n";
 

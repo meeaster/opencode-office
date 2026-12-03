@@ -23,20 +23,26 @@
 // Ownership is checked for every destination before anything changes; one problem stops the run.
 import { join, relative } from "node:path";
 
-import { Effect, FileSystem, type PlatformError, Result, Schedule, Schema } from "effect";
+import { Effect, FileSystem, Result, Schedule, Schema } from "effect";
+import type { PlatformError } from "effect";
 
-import { systemd, type UnitFacts, type UnitToolClaim, type UserUnit } from "../../../packages/systemd/handles.ts";
-import { activeBin, readRecord, resolveIn, type AppliedRecord, type Resolved } from "../../../packages/tools/applied.ts";
+import { systemd } from "../../../packages/systemd/handles.ts";
+import type { UnitFacts, UnitToolClaim, UserUnit } from "../../../packages/systemd/handles.ts";
+import { activeBin, readRecord, resolveIn } from "../../../packages/tools/applied.ts";
+import type { AppliedRecord, Resolved } from "../../../packages/tools/applied.ts";
 import type { Entries } from "../../../sdk/index.ts";
 import type { MachineClaims } from "../mise-integration/projection.ts";
 import { officeInfo } from "../../lifecycle-inputs.ts";
-import { type Office, OfficeError } from "../../office.ts";
-import { type LaunchProfile, launchProfile, packageLaunch } from "./package-launch.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
+import { launchProfile, packageLaunch } from "./package-launch.ts";
+import type { LaunchProfile } from "./package-launch.ts";
 import { decode } from "../../parse.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { activationProblem, enableUnit, installProblem, ownershipProblem, removeUnit, running, unitPresent, unitSha256, writeUnit } from "./user-units.ts";
-import { type UnitState, UserSystemd } from "./user-systemd.ts";
+import { UserSystemd } from "./user-systemd.ts";
+import type { UnitState } from "./user-systemd.ts";
 import { toolsState } from "../tools/applied.ts";
 
 /** A destination's receipt: who owns it, the bytes office wrote, and the revision last verified ready, with the invocation that served it. */
@@ -61,7 +67,7 @@ export type UnitPackage = {
 };
 
 /** What the units read of a gathering: the registries' entries and the packages whose setup ran. */
-export type UnitInputs = { readonly entries: Entries; readonly packages: readonly UnitPackage[] };
+export type UnitInputs = { readonly entries: Entries; readonly packages: ReadonlyArray<UnitPackage> };
 
 /** A unit a selected package declares, before rendering. */
 type Declared = { owner: string; name: string; dir: string; unit: UserUnit };
@@ -93,9 +99,13 @@ const receiptFolder = Effect.fnUntraced(function* (office: Pick<Office, "state">
   const dir = receiptsDir(office);
   const info = yield* fs.lstat(dir).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)), Effect.mapError(fsFailure));
 
-  if (info === undefined) return undefined;
+  if (info === undefined) {
+    return undefined;
+  }
 
-  if (info.type !== "Directory") return yield* new OfficeError({ message: `${dir} is a link or not a folder, so office doesn't read unit receipts through it; move it aside` });
+  if (info.type !== "Directory") {
+    return yield* new OfficeError({ message: `${dir} is a link or not a folder, so office doesn't read unit receipts through it; move it aside` });
+  }
 
   return dir;
 });
@@ -104,7 +114,9 @@ const receiptFolder = Effect.fnUntraced(function* (office: Pick<Office, "state">
 function receiptOwner(office: Pick<Office, "name">, file: string): string | undefined {
   const prefix = `office-${office.name}-pkg-`;
 
-  if (!file.startsWith(prefix)) return undefined;
+  if (!file.startsWith(prefix)) {
+    return undefined;
+  }
 
   return /^([a-z0-9][a-z0-9-]*)\.[a-z0-9][a-z0-9-]{0,47}\.service\.json$/.exec(file.slice(prefix.length))?.[1];
 }
@@ -119,19 +131,27 @@ export const readReceipts = Effect.fn("units.readReceipts")(function* (office: P
   const dir = yield* receiptFolder(office);
   const receipts = new Map<string, Receipt>();
 
-  if (dir === undefined) return receipts;
+  if (dir === undefined) {
+    return receipts;
+  }
 
   for (const file of yield* fs.readDirectory(dir).pipe(Effect.mapError(fsFailure))) {
     const path = join(dir, file);
     const owner = receiptOwner(office, file);
 
-    if (owner === undefined) return yield* new OfficeError({ message: `${path} isn't a receipt of a unit of office ${office.name}'s packages; move it aside` });
+    if (owner === undefined) {
+      return yield* new OfficeError({ message: `${path} isn't a receipt of a unit of office ${office.name}'s packages; move it aside` });
+    }
 
-    if ((yield* fs.lstat(path).pipe(Effect.mapError(fsFailure))).type !== "File") return yield* new OfficeError({ message: `${path} is a link or not a regular file; move it aside` });
+    if ((yield* fs.lstat(path).pipe(Effect.mapError(fsFailure))).type !== "File") {
+      return yield* new OfficeError({ message: `${path} is a link or not a regular file; move it aside` });
+    }
     const text = yield* fs.readFile(path).pipe(Effect.map(bytes => utf8.decode(bytes)), Effect.orElseSucceed(() => undefined));
     const parsed = text === undefined ? undefined : decode(Schema.fromJsonString(ReceiptFile), text);
 
-    if (parsed === undefined || Result.isFailure(parsed) || parsed.success.owner !== owner) return yield* new OfficeError({ message: `${path} isn't a unit receipt office can read; restore it or move it aside` });
+    if (parsed === undefined || Result.isFailure(parsed) || parsed.success.owner !== owner) {
+      return yield* new OfficeError({ message: `${path} isn't a unit receipt office can read; restore it or move it aside` });
+    }
     receipts.set(file.slice(0, -".json".length), parsed.success);
   }
 
@@ -158,35 +178,41 @@ const packageFile = Effect.fnUntraced(function* (dir: string, file: string, what
   const info = yield* fs.stat(path).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
   const inside = info?.type === "File" && !relative(yield* fs.realPath(dir), yield* fs.realPath(path)).startsWith("..");
 
-  if (!inside) return yield* new OfficeError({ message: `${what}: ${file} must be a file inside the package` });
+  if (!inside) {
+    return yield* new OfficeError({ message: `${what}: ${file} must be a file inside the package` });
+  }
 
   return path;
 });
 
 function declaresTool(item: UnitPackage, tool: UnitToolClaim): boolean {
   const { required, provided } = item.claims;
-  const covers = (bin: readonly string[]) => tool.bin.every(name => bin.includes(name));
+  const covers = (bin: ReadonlyArray<string>) => tool.bin.every(name => bin.includes(name));
 
   return required.some(claim => claim.name === tool.name && claim.minimum === tool.minimum && covers(claim.bin))
     || provided.some(claim => claim.name === tool.name && tool.minimum === undefined && covers(claim.bin));
 }
 
 /** The units packages declare, and a problem for each declaration office can't use. */
-type Declarations = { units: Declared[]; problems: string[] };
+type Declarations = { units: Array<Declared>; problems: Array<string> };
 
 /** The units the office's packages declare. */
 function declaredUnits(office: Office, gathered: UnitInputs): Declarations {
-  const units: Declared[] = [];
-  const problems: string[] = [];
+  const units: Array<Declared> = [];
+  const problems: Array<string> = [];
 
   for (const { value, owner } of gathered.entries(systemd.userUnits)) {
     const item = gathered.packages.find(found => found.entry.name === owner);
     const name = unitName(office, owner, value.id);
 
-    if (item === undefined) continue;
+    if (item === undefined) {
+      continue;
+    }
 
     for (const tool of value.tools) {
-      if (!declaresTool(item, tool)) problems.push(`package ${owner}: user unit ${value.id} restarts with tool ${tool.name}, which the package doesn't require or provide with that handle; pass the handle its tools.require or tools.provide returned`);
+      if (!declaresTool(item, tool)) {
+        problems.push(`package ${owner}: user unit ${value.id} restarts with tool ${tool.name}, which the package doesn't require or provide with that handle; pass the handle its tools.require or tools.provide returned`);
+      }
     }
 
     units.push({ owner, name, dir: item.dir, unit: value });
@@ -199,7 +225,9 @@ function resolveTool(record: AppliedRecord, folder: string, tool: UnitToolClaim,
   const name = record.tools[tool.name] === undefined ? Object.keys(record.tools).find(key => record.tools[key].names.includes(tool.name)) : tool.name;
   const applied = name === undefined ? undefined : record.tools[name];
 
-  if (applied === undefined) return Effect.succeed<Resolved>({ status: "missing" });
+  if (applied === undefined) {
+    return Effect.succeed<Resolved>({ status: "missing" });
+  }
 
   return resolveIn(record, { name: tool.name, minimum: tool.minimum ?? applied.version, bin }, folder);
 }
@@ -209,7 +237,7 @@ function resolveTool(record: AppliedRecord, folder: string, tool: UnitToolClaim,
  * render, so it records each script it names, for `render` to check is a file in the package once
  * the render returns.
  */
-function facts(office: Office, declared: Declared, launch: LaunchProfile, scripts: string[]): UnitFacts {
+function facts(office: Office, declared: Declared, launch: LaunchProfile, scripts: Array<string>): UnitFacts {
   const what = `user unit ${declared.unit.id} of package ${declared.owner}`;
 
   return {
@@ -221,7 +249,9 @@ function facts(office: Office, declared: Declared, launch: LaunchProfile, script
       return packageLaunch(launch, office, declared.dir, script);
     },
     executable(tool, bin = tool.bin[0]) {
-      if (!declared.unit.tools.some(claim => claim.name === tool.name && claim.bin.includes(bin))) throw new OfficeError({ message: `${what}: tool ${tool.name}'s ${bin} isn't in its restartWhenChanged` });
+      if (!declared.unit.tools.some(claim => claim.name === tool.name && claim.bin.includes(bin))) {
+        throw new OfficeError({ message: `${what}: tool ${tool.name}'s ${bin} isn't in its restartWhenChanged` });
+      }
 
       return join(activeBin(toolsState(office)), bin);
     },
@@ -241,7 +271,7 @@ const render = Effect.fnUntraced(function* (office: Office, declared: Declared) 
   const attempt = <A>(run: () => A) => Effect.try({ try: run, catch: error => error });
 
   return yield* Effect.gen(function* () {
-    const inputs: string[][] = [];
+    const inputs: Array<Array<string>> = [];
 
     if (unit.tools.length > 0) {
       const folder = toolsState(office);
@@ -251,26 +281,38 @@ const render = Effect.fnUntraced(function* (office: Office, declared: Declared) 
         for (const bin of tool.bin) {
           const resolved = yield* resolveTool(record, folder, tool, bin);
 
-          if (resolved.status === "drifted") return { ok: false, problem: `${what}: ${resolved.message}` } satisfies Rendered;
+          if (resolved.status === "drifted") {
+            return { ok: false, problem: `${what}: ${resolved.message}` } satisfies Rendered;
+          }
 
-          if (resolved.status !== "ready") return { ok: false, problem: `${what}: tool ${tool.name} is ${resolved.status === "upgrade-pending" ? `${resolved.version}, below ${tool.minimum}` : "not applied"} yet; office up installs it` } satisfies Rendered;
+          if (resolved.status !== "ready") {
+            return { ok: false, problem: `${what}: tool ${tool.name} is ${resolved.status === "upgrade-pending" ? `${resolved.version}, below ${tool.minimum}` : "not applied"} yet; office up installs it` } satisfies Rendered;
+          }
           inputs.push(["tool", tool.name, bin, resolved.identity]);
         }
       }
     }
 
-    for (const file of unit.files) inputs.push(["file", file, unitSha256(yield* fs.readFile(yield* packageFile(dir, file, what)))]);
-    const scripts: string[] = [];
+    for (const file of unit.files) {
+      inputs.push(["file", file, unitSha256(yield* fs.readFile(yield* packageFile(dir, file, what)))]);
+    }
+    const scripts: Array<string> = [];
     const known = facts(office, declared, yield* launchProfile(), scripts);
     const { render } = unit;
     const text = render === undefined ? utf8.decode(yield* fs.readFile(yield* packageFile(dir, unit.file ?? "", what))) : yield* attempt(() => render(known));
 
-    for (const script of scripts) yield* packageFile(dir, script, what);
+    for (const script of scripts) {
+      yield* packageFile(dir, script, what);
+    }
 
-    if (text.trim() === "" || text.includes("\0")) return { ok: false, problem: `${what}: its unit text must be the unit file's contents` } satisfies Rendered;
+    if (text.trim() === "" || text.includes("\0")) {
+      return { ok: false, problem: `${what}: its unit text must be the unit file's contents` } satisfies Rendered;
+    }
     const broadens = installProblem(text);
 
-    if (broadens !== undefined) return { ok: false, problem: `${what}: ${broadens}`, refused: true } satisfies Rendered;
+    if (broadens !== undefined) {
+      return { ok: false, problem: `${what}: ${broadens}`, refused: true } satisfies Rendered;
+    }
     const sha256 = unitSha256(text);
 
     return { ok: true, desired: { ...declared, text, sha256, revision: unitSha256(JSON.stringify([sha256, inputs])), facts: known } } satisfies Rendered;
@@ -286,11 +328,13 @@ const unitState = (name: string) => UserSystemd.use(systemd => systemd.state(nam
  * Refuses, before anything changes, the declarations office can't use (`problems`) and every
  * destination it doesn't own: the units declared and those the receipts hold.
  */
-const refuseUnowned = Effect.fnUntraced(function* ({ dir }: UnitsContext, declared: readonly Declared[], receipts: ReadonlyMap<string, Receipt>, problems: readonly string[]) {
+const refuseUnowned = Effect.fnUntraced(function* ({ dir }: UnitsContext, declared: ReadonlyArray<Declared>, receipts: ReadonlyMap<string, Receipt>, problems: ReadonlyArray<string>) {
   const names = new Map<string, string | undefined>([...receipts.keys()].map(name => [name, undefined]));
   const refused = [...problems];
 
-  for (const unit of declared) names.set(unit.name, unit.owner);
+  for (const unit of declared) {
+    names.set(unit.name, unit.owner);
+  }
 
   for (const [name, owner] of names) {
     const receipt = receipts.get(name);
@@ -303,10 +347,14 @@ const refuseUnowned = Effect.fnUntraced(function* ({ dir }: UnitsContext, declar
     const state = yield* unitState(name);
     const problem = yield* ownershipProblem(dir, name, receipt?.sha256, state);
 
-    if (problem !== undefined) refused.push(problem);
+    if (problem !== undefined) {
+      refused.push(problem);
+    }
   }
 
-  if (refused.length > 0) return yield* new OfficeError({ message: `packages' user units: ${refused.join("; ")}` });
+  if (refused.length > 0) {
+    return yield* new OfficeError({ message: `packages' user units: ${refused.join("; ")}` });
+  }
 });
 
 /** The run's context, and the units declared and the receipts held, once `refuseUnowned` let them through. */
@@ -329,7 +377,9 @@ export const precheckUnits = Effect.fn("units.precheckUnits")(function* (office:
 const serves = (unit: UserUnit, pid: number, known: UnitFacts) => {
   const { ready } = unit;
 
-  if (ready === undefined) return Effect.succeed(true);
+  if (ready === undefined) {
+    return Effect.succeed(true);
+  }
 
   return Effect.tryPromise(async () => await ready({ pid, facts: known }) === true).pipe(Effect.orElseSucceed(() => false));
 };
@@ -347,7 +397,9 @@ const observe = Effect.fnUntraced(function* ({ dir }: UnitsContext, desired: Des
   const settled = (state: UnitState) => state.active === "active" && state.pid > 0 && state.invocation !== "" && !state.stale && state.fragment === path && state.dropIns === "";
   const state = yield* unitState(desired.name);
 
-  if (!settled(state) || !accepts(state.invocation) || !(yield* serves(desired.unit, state.pid, desired.facts))) return undefined;
+  if (!settled(state) || !accepts(state.invocation) || !(yield* serves(desired.unit, state.pid, desired.facts))) {
+    return undefined;
+  }
   const after = yield* unitState(desired.name);
 
   return settled(after) && after.pid === state.pid && after.invocation === state.invocation ? { pid: state.pid, invocation: state.invocation } satisfies Served : undefined;
@@ -357,7 +409,9 @@ const observe = Effect.fnUntraced(function* ({ dir }: UnitsContext, desired: Des
 const ready = (context: UnitsContext, desired: Desired, accepts: (invocation: string) => boolean, wait: Patience) => Effect.gen(function* () {
   const served = yield* observe(context, desired, accepts);
 
-  if (served !== undefined) return { served, done: true };
+  if (served !== undefined) {
+    return { served, done: true };
+  }
 
   return { served, done: (yield* unitState(desired.name)).active === "failed" };
 }).pipe(
@@ -373,7 +427,9 @@ type Step = [keyof Reconciled, string];
  * revision last verified (`applied`), or no verified revision vouches for its process.
  */
 function pendingDetail(pid: number, changed: boolean, applied: string | undefined, revision: string): string {
-  if (changed || (applied !== undefined && applied !== revision)) return `its ${changed ? "definition" : "launch inputs"} changed while it runs as PID ${pid}; office up --upgrade applies them`;
+  if (changed || (applied !== undefined && applied !== revision)) {
+    return `its ${changed ? "definition" : "launch inputs"} changed while it runs as PID ${pid}; office up --upgrade applies them`;
+  }
 
   return `it runs as PID ${pid}, a process office didn't start and verify; office up --upgrade restarts and verifies it`;
 }
@@ -396,19 +452,28 @@ const apply = Effect.fnUntraced(function* (context: UnitsContext, desired: Desir
 
   if (up && current) {
     // Systemd's view is stale though the file is office's bytes (touched, or a drop-in removed): only --upgrade reloads, then checks again.
-    if (state.stale && !upgrade) return ["pending", `${desired.name}: ${staleDetail(state.pid)}`] satisfies Step;
+    if (state.stale && !upgrade) {
+      return ["pending", `${desired.name}: ${staleDetail(state.pid)}`] satisfies Step;
+    }
 
-    if (state.enabled !== "enabled") yield* enableUnit(desired.name);
-    else if (state.stale) yield* systemd.reload;
+    if (state.enabled !== "enabled") {
+      yield* enableUnit(desired.name);
+    } else if (state.stale) {
+      yield* systemd.reload;
+    }
     const problem = yield* activation;
 
-    if (problem !== undefined) return ["failed", problem] satisfies Step;
+    if (problem !== undefined) {
+      return ["failed", problem] satisfies Step;
+    }
     const served = yield* ready(context, desired, invocation => invocation === receipt.invocation, wait);
 
     return (served === undefined ? ["failed", yield* unreadyNow] : ["lines", `${desired.name}: unchanged, ready as PID ${served.pid}`]) satisfies Step;
   }
 
-  if (up && !upgrade) return ["pending", `${desired.name}: ${pendingDetail(state.pid, changed, receipt?.applied, desired.revision)}`] satisfies Step;
+  if (up && !upgrade) {
+    return ["pending", `${desired.name}: ${pendingDetail(state.pid, changed, receipt?.applied, desired.revision)}`] satisfies Step;
+  }
 
   const enable = state.enabled !== "enabled";
   // Before anything starts, the receipt stops vouching for a process: only a verified one gets it back.
@@ -420,17 +485,24 @@ const apply = Effect.fnUntraced(function* (context: UnitsContext, desired: Desir
   } else {
     yield* saveReceipt(office, desired.name, unverified);
 
-    if (enable) yield* enableUnit(desired.name);
-    else if (state.stale) yield* systemd.reload;
+    if (enable) {
+      yield* enableUnit(desired.name);
+    } else if (state.stale) {
+      yield* systemd.reload;
+    }
   }
 
   const problem = yield* activation;
 
-  if (problem !== undefined) return ["failed", problem] satisfies Step;
+  if (problem !== undefined) {
+    return ["failed", problem] satisfies Step;
+  }
   yield* (up ? systemd.restart(desired.name) : systemd.start(desired.name));
   const served = yield* ready(context, desired, invocation => !up || invocation !== state.invocation, wait);
 
-  if (served === undefined) return ["failed", yield* unreadyNow] satisfies Step;
+  if (served === undefined) {
+    return ["failed", yield* unreadyNow] satisfies Step;
+  }
   yield* saveReceipt(office, desired.name, { ...unverified, applied: desired.revision, invocation: served.invocation });
 
   return ["lines", `${desired.name}: ${up ? "restarted" : "started"}${changed ? " with its new definition" : ""}, ready as PID ${served.pid}`] satisfies Step;
@@ -441,7 +513,7 @@ function unready(name: string, state: UnitState): string {
 }
 
 /** What `up`'s part did and verified, what waits for `--upgrade` or a verified tool, and what failed; any failure fails up after the rest is said. */
-export type Reconciled = { lines: string[]; pending: string[]; failed: string[] };
+export type Reconciled = { lines: Array<string>; pending: Array<string>; failed: Array<string> };
 
 /** `up`'s part, after the shared tools staged: removes units no package wants, then installs, holds or upgrades the rest. */
 export const reconcileUnits = Effect.fn("units.reconcileUnits")(function* (office: Office, gathered: UnitInputs, { upgrade, patience: wait = patience }: UnitsRun & { upgrade: boolean }) {
@@ -449,7 +521,9 @@ export const reconcileUnits = Effect.fn("units.reconcileUnits")(function* (offic
   const result: Reconciled = { lines: [], pending: [], failed: [] };
 
   for (const name of receipts.keys()) {
-    if (units.some(unit => unit.name === name)) continue;
+    if (units.some(unit => unit.name === name)) {
+      continue;
+    }
 
     yield* anyFailure(Effect.gen(function* () {
       yield* removeUnit(context.dir, name);
@@ -464,8 +538,11 @@ export const reconcileUnits = Effect.fn("units.reconcileUnits")(function* (offic
     const rendered = yield* render(office, declared);
 
     if (!rendered.ok) {
-      if (rendered.refused === undefined && running(yield* unitState(declared.name))) result.pending.push(`${declared.name}: held at its running process, as ${rendered.problem}`);
-      else result.failed.push(rendered.problem);
+      if (rendered.refused === undefined && running(yield* unitState(declared.name))) {
+        result.pending.push(`${declared.name}: held at its running process, as ${rendered.problem}`);
+      } else {
+        result.failed.push(rendered.problem);
+      }
       continue;
     }
 
@@ -503,7 +580,9 @@ export const unitStatus = Effect.fn("units.unitStatus")(function* (office: Offic
   const context: UnitsContext = { office, dir: (yield* machineFolders).systemdUser };
   const { dir } = context;
 
-  for (const problem of problems) yield* report(false, "user units", problem);
+  for (const problem of problems) {
+    yield* report(false, "user units", problem);
+  }
 
   for (const declared of units) {
     const receipt = receipts.get(declared.name);
@@ -511,13 +590,19 @@ export const unitStatus = Effect.fn("units.unitStatus")(function* (office: Offic
     const problem = yield* ownershipProblem(dir, declared.name, receipt?.sha256, state);
     const rendered = yield* render(office, declared);
 
-    if (problem !== undefined) yield* report(false, declared.name, problem);
-    else if (receipt === undefined || !(yield* fs.exists(join(dir, declared.name)).pipe(Effect.orElseSucceed(() => false)))) yield* report(false, declared.name, "not installed; run office up");
-    else if (!rendered.ok) yield* report(false, declared.name, rendered.problem);
-    else if (!running(state)) yield* report(false, declared.name, "not active; run office up");
-    else if (receipt.sha256 !== rendered.desired.sha256 || receipt.applied !== rendered.desired.revision || receipt.invocation !== state.invocation) yield* report("warn", declared.name, pendingDetail(state.pid, receipt.sha256 !== rendered.desired.sha256, receipt.applied, rendered.desired.revision));
-    else if (state.stale) yield* report("warn", declared.name, staleDetail(state.pid));
-    else {
+    if (problem !== undefined) {
+      yield* report(false, declared.name, problem);
+    } else if (receipt === undefined || !(yield* fs.exists(join(dir, declared.name)).pipe(Effect.orElseSucceed(() => false)))) {
+      yield* report(false, declared.name, "not installed; run office up");
+    } else if (!rendered.ok) {
+      yield* report(false, declared.name, rendered.problem);
+    } else if (!running(state)) {
+      yield* report(false, declared.name, "not active; run office up");
+    } else if (receipt.sha256 !== rendered.desired.sha256 || receipt.applied !== rendered.desired.revision || receipt.invocation !== state.invocation) {
+      yield* report("warn", declared.name, pendingDetail(state.pid, receipt.sha256 !== rendered.desired.sha256, receipt.applied, rendered.desired.revision));
+    } else if (state.stale) {
+      yield* report("warn", declared.name, staleDetail(state.pid));
+    } else {
       const served = yield* observe(context, rendered.desired, invocation => invocation === receipt.invocation);
       const now = yield* unitState(declared.name);
 
@@ -526,6 +611,8 @@ export const unitStatus = Effect.fn("units.unitStatus")(function* (office: Offic
   }
 
   for (const name of receipts.keys()) {
-    if (!units.some(unit => unit.name === name)) yield* report(false, name, "no package wants it; office up removes it");
+    if (!units.some(unit => unit.name === name)) {
+      yield* report(false, name, "no package wants it; office up removes it");
+    }
   }
 });

@@ -10,7 +10,8 @@ import { run as cliRun } from "../../../../test/support/effect.ts";
 import { fakeUserSystemd } from "../../../../test/support/user-systemd.ts";
 import cron from "../../../../packages/cron/office.ts";
 import { officeInfo, packageHost } from "../../../lifecycle-inputs.ts";
-import { machineData, type Office } from "../../../office.ts";
+import { machineData } from "../../../office.ts";
+import type { Office } from "../../../office.ts";
 import { officeCommand } from "../../../tool.ts";
 import { writeMachine } from "../../machine/record.ts";
 import { readOffice } from "../../../../test/support/office.ts";
@@ -28,7 +29,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  for (const key of Object.keys(process.env)) delete process.env[key];
+  for (const key of Object.keys(process.env)) {
+    delete process.env[key];
+  }
   Object.assign(process.env, saved);
   rmSync(root, { recursive: true, force: true });
 });
@@ -38,14 +41,18 @@ async function prepare() {
   const dir = join(root, "my office%1$x");
   const git = Bun.which("git");
 
-  if (!git) throw new Error("git required");
+  if (!git) {
+    throw new Error("git required");
+  }
   mkdirSync(join(root, "bin"), { recursive: true });
   mkdirSync(dir);
   symlinkSync(git, join(root, "bin/git"));
   writeFileSync(join(dir, "office.yaml"), `name: bytes\nstate: ./state\nopencode: { mode: host, url: 'http://127.0.0.1:49374' }\ngit: { name: Office Bot, email: bot@example.com }\n`);
   writeFileSync(join(dir, "run.sh"), "true\n");
 
-  for (const key of Object.keys(process.env)) delete process.env[key];
+  for (const key of Object.keys(process.env)) {
+    delete process.env[key];
+  }
   Object.assign(process.env, {
     PATH: `/opt/m/mise/installs/node/22/bin:${root}/bin:/usr/bin:/bin`, HOME: join(root, "home"), UNRELATED: "x", EXECUTOR_PORT: "42440",
     XDG_CONFIG_HOME: join(root, "home/.config"), OFFICE_SYSTEMD_USER_DIR: join(root, "units"),

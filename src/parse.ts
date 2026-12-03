@@ -1,7 +1,8 @@
-import { Result, Schema, SchemaIssue, type SchemaAST } from "effect";
+import { Result, Schema, SchemaIssue } from "effect";
+import type { SchemaAST } from "effect";
 
 /** Where an issue is, such as `references[0].url`: list positions in brackets, keys after dots, `the file` for the root. */
-function location(path: readonly PropertyKey[]): string {
+function location(path: ReadonlyArray<PropertyKey>): string {
   let where = "";
 
   for (const item of path) {
@@ -24,7 +25,7 @@ export const decodeOptions = { errors: "all", onExcessProperty: "error" } as con
 const standard = SchemaIssue.makeFormatterStandardSchemaV1();
 
 /** A decode failure as `<field>: <message>` lines, one per issue; `at` is where the decoded value sits. */
-export function issueLines(issue: SchemaIssue.Issue, at: readonly PropertyKey[] = []): string[] {
+export function issueLines(issue: SchemaIssue.Issue, at: ReadonlyArray<PropertyKey> = []): Array<string> {
   return standard(issue).issues.map((item) => `${location([...at, ...(item.path ?? []).map((part) => (typeof part === "object" ? part.key : part))])}: ${item.message}`);
 }
 
@@ -32,6 +33,6 @@ export function issueLines(issue: SchemaIssue.Issue, at: readonly PropertyKey[] 
 export const openDecodeOptions = { errors: "all" } as const satisfies SchemaAST.ParseOptions;
 
 /** `input` decoded by an Effect Schema at a boundary (a parsed YAML or JSON document), or every issue as a line reading `<field>: <message>`. */
-export function decode<S extends Schema.ConstraintDecoder<unknown>>(schema: S, input: unknown, options: SchemaAST.ParseOptions = decodeOptions): Result.Result<S["Type"], string[]> {
+export function decode<S extends Schema.ConstraintDecoder<unknown>>(schema: S, input: unknown, options: SchemaAST.ParseOptions = decodeOptions): Result.Result<S["Type"], Array<string>> {
   return Result.mapError(Schema.decodeUnknownResult(schema, options)(input), (error) => issueLines(error.issue));
 }

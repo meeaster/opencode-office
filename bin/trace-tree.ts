@@ -22,13 +22,13 @@ const Line = Schema.Struct({
 type Line = typeof Line.Type;
 
 // A span's extent covers its descendants too: a child process or a forked fiber can outlast the span that started it.
-type Node = { span: Line; children: Node[]; self: number; orphan: boolean; from: number; to: number };
+type Node = { span: Line; children: Array<Node>; self: number; orphan: boolean; from: number; to: number };
 
 export type Options = { min: number; trace?: string };
 
 const decodeLine = Schema.decodeUnknownSync(Schema.fromJsonString(Line));
 
-export function parseSpans(text: string): Line[] {
+export function parseSpans(text: string): Array<Line> {
   return text.split("\n").filter(line => line.trim() !== "").map((line, index) => {
     try {
       return decodeLine(line);
@@ -47,7 +47,9 @@ function selfTime(node: Node): number {
   let reached = startMs;
 
   for (const [from, to] of intervals) {
-    if (to <= reached) continue;
+    if (to <= reached) {
+      continue;
+    }
     covered += to - Math.max(from, reached);
     reached = to;
   }
@@ -66,13 +68,15 @@ function extend(node: Node): void {
 }
 
 /** The trees of `spans`: a span whose parent wasn't recorded hangs under its process's root span, or stands alone. */
-function trees(spans: readonly Line[]): Node[] {
+function trees(spans: ReadonlyArray<Line>): Array<Node> {
   const nodes = new Map(spans.map((span): [string, Node] => [span.spanId, { span, children: [], self: 0, orphan: false, from: span.startMs, to: span.startMs + span.durationMs }]));
-  const roots: Node[] = [];
+  const roots: Array<Node> = [];
   const processRoot = new Map<number, Node>();
 
   for (const node of nodes.values()) {
-    if (node.span.name === "office" && typeof node.span.attributes["office.role"] === "string" && !nodes.has(node.span.parentSpanId ?? "")) processRoot.set(node.span.pid, node);
+    if (node.span.name === "office" && typeof node.span.attributes["office.role"] === "string" && !nodes.has(node.span.parentSpanId ?? "")) {
+      processRoot.set(node.span.pid, node);
+    }
   }
 
   for (const node of nodes.values()) {
@@ -87,10 +91,14 @@ function trees(spans: readonly Line[]): Node[] {
     if (root !== undefined && root !== node) {
       node.orphan = true;
       root.children.push(node);
-    } else roots.push(node);
+    } else {
+      roots.push(node);
+    }
   }
 
-  for (const root of roots) extend(root);
+  for (const root of roots) {
+    extend(root);
+  }
 
   return roots.toSorted((a, b) => a.span.startMs - b.span.startMs);
 }
@@ -108,19 +116,24 @@ function label(span: Line): string {
     return `${["office", attributes["office.command"]].filter(Boolean).join(" ")} (${attributes["office.role"]}, pid ${span.pid}${startup})${failed}`;
   }
 
-  if (typeof attributes["process.command"] === "string") return `${span.name} ${attributes["process.command"]} ${attributes["process.args"] ?? ""}`.trimEnd() + failed;
+  if (typeof attributes["process.command"] === "string") {
+    return `${span.name} ${attributes["process.command"]} ${attributes["process.args"] ?? ""}`.trimEnd() + failed;
+  }
   const shown = Object.entries(attributes).filter(([key]) => !key.startsWith("code.")).map(([key, value]) => `${key}=${String(value).slice(0, 80)}`);
 
   return `${span.name}${shown.length ? ` {${shown.join(", ")}}` : ""}${failed}`;
 }
 
-function render(node: Node, depth: number, min: number, out: string[]): number {
+function render(node: Node, depth: number, min: number, out: Array<string>): number {
   out.push(`${ms(node.span.durationMs)} ${ms(node.self)}  ${"  ".repeat(depth)}${node.orphan ? "(parent not recorded) " : ""}${label(node.span)}`);
   let hidden = 0;
 
   for (const child of node.children) {
-    if (child.to - child.from < min) hidden += 1 + count(child);
-    else hidden += render(child, depth + 1, min, out);
+    if (child.to - child.from < min) {
+      hidden += 1 + count(child);
+    } else {
+      hidden += render(child, depth + 1, min, out);
+    }
   }
 
   return hidden;
@@ -131,21 +144,27 @@ const count = (node: Node): number => node.children.reduce((sum, child) => sum +
 function walk(node: Node, each: (node: Node) => void) {
   each(node);
 
-  for (const child of node.children) walk(child, each);
+  for (const child of node.children) {
+    walk(child, each);
+  }
 }
 
-function table(title: string, header: string, rows: string[][]): string[] {
+function table(title: string, header: string, rows: Array<Array<string>>): Array<string> {
   return ["", title, header, ...rows.map(row => row.join("  "))];
 }
 
 /** The report of one trace in `spans`: the newest, or the one `options.trace` names. */
-export function traceTree(spans: readonly Line[], options: Options): string {
+export function traceTree(spans: ReadonlyArray<Line>, options: Options): string {
   const traceId = options.trace ?? spans.filter(span => span.parentSpanId === null).toSorted((a, b) => b.startMs - a.startMs)[0]?.traceId ?? spans.at(-1)?.traceId;
 
-  if (traceId === undefined) return "no spans";
+  if (traceId === undefined) {
+    return "no spans";
+  }
   const ofTrace = spans.filter(span => span.traceId === traceId);
 
-  if (ofTrace.length === 0) return `no spans of trace ${traceId}`;
+  if (ofTrace.length === 0) {
+    return `no spans of trace ${traceId}`;
+  }
   const roots = trees(ofTrace);
   const start = Math.min(...ofTrace.map(span => span.startMs));
   const end = Math.max(...ofTrace.map(span => span.startMs + span.durationMs));
@@ -153,12 +172,16 @@ export function traceTree(spans: readonly Line[], options: Options): string {
   const out = [`trace ${traceId}: ${(end - start).toFixed(1)} ms of spans, ${ofTrace.length} spans in ${pids.size} process${pids.size === 1 ? "" : "es"}`, "", `${"total ms".padStart(9)} ${"self ms".padStart(9)}  span`];
   let hidden = 0;
 
-  for (const root of roots) hidden += render(root, 0, options.min, out);
+  for (const root of roots) {
+    hidden += render(root, 0, options.min, out);
+  }
 
-  if (hidden) out.push(`(${hidden} span${hidden === 1 ? "" : "s"} under ${options.min} ms not shown)`);
+  if (hidden) {
+    out.push(`(${hidden} span${hidden === 1 ? "" : "s"} under ${options.min} ms not shown)`);
+  }
   const byName = new Map<string, { self: number; count: number }>();
   const byProgram = new Map<string, { total: number; count: number; longest: number }>();
-  const processes: Node[] = [];
+  const processes: Array<Node> = [];
 
   for (const root of roots) {
     walk(root, node => {
@@ -175,7 +198,9 @@ export function traceTree(spans: readonly Line[], options: Options): string {
         byProgram.set(program, { total: each.total + span.durationMs, count: each.count + 1, longest: Math.max(each.longest, span.durationMs) });
       }
 
-      if (span.name === "office" && typeof span.attributes["office.role"] === "string") processes.push(node);
+      if (span.name === "office" && typeof span.attributes["office.role"] === "string") {
+        processes.push(node);
+      }
     });
   }
 
@@ -192,18 +217,23 @@ export function traceTree(spans: readonly Line[], options: Options): string {
 }
 
 /** The command line: a file, `--min <ms>` and `--trace <id>`. */
-export function main(argv: readonly string[]): number {
+export function main(argv: ReadonlyArray<string>): number {
   const options: Options = { min: 0 };
-  const files: string[] = [];
+  const files: Array<string> = [];
   let usable = true;
 
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
 
-    if (arg === "--min") options.min = Number(argv[++index]);
-    else if (arg === "--trace") options.trace = argv[++index];
-    else if (arg.startsWith("--")) usable = false;
-    else files.push(arg);
+    if (arg === "--min") {
+      options.min = Number(argv[++index]);
+    } else if (arg === "--trace") {
+      options.trace = argv[++index];
+    } else if (arg.startsWith("--")) {
+      usable = false;
+    } else {
+      files.push(arg);
+    }
   }
   const [file] = files;
 

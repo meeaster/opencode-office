@@ -18,7 +18,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Config, Deferred, Effect, Option, Ref, Result, Schedule, Schema, Stream } from "effect";
 import { UserDirectories } from "effect/persistence";
-import { type Mcp, Plugin, Skill } from "@opencode/plugin/effect";
+import { Plugin, Skill } from "@opencode/plugin/effect";
+import type { Mcp } from "@opencode/plugin/effect";
 import { officeRootOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/sdk/applied-settings";
 import { currentLink, readLocation, resolveTool, toolsLocationPath } from "@office/tools/applied";
 import { agentBrowser } from "../tool.ts";
@@ -54,20 +55,24 @@ const findBrowse = Effect.gen(function* () {
   const dirs = [...Option.toArray(Option.map(browserHome, dir => join(dir, "bin"))), ...Option.toArray(binHome), ...Option.toArray(Option.map(home, dir => join(dir, ".local/bin")))];
 
   for (const path of dirs.map(dir => join(dir, "browse"))) {
-    if (yield* executable(path)) return Option.some(path);
+    if (yield* executable(path)) {
+      return Option.some(path);
+    }
   }
 
   return Option.none<string>();
 });
 
 /** Each server this session gets, by name, with its command; why each other one is absent; and notes on what they drive. */
-type Servers = { present: Map<string, string[]>; absent: string[]; notes: string[] };
+type Servers = { present: Map<string, Array<string>>; absent: Array<string>; notes: Array<string> };
 
 /** Which browser agent-browser launches from this server, and whether the server predates the office's choice. */
 const launchNotes = Effect.fn("browser.launchNotes")(function* (settings: Settings) {
   const path = yield* variable("AGENT_BROWSER_EXECUTABLE_PATH");
 
-  if (Option.isSome(path)) return [`\`agent-browser\` launches \`${path.value}\` (AGENT_BROWSER_EXECUTABLE_PATH)${(yield* executable(path.value)) ? "" : ", which isn't an executable file on this machine, so launches fail"}, with a temporary profile of its own`];
+  if (Option.isSome(path)) {
+    return [`\`agent-browser\` launches \`${path.value}\` (AGENT_BROWSER_EXECUTABLE_PATH)${(yield* executable(path.value)) ? "" : ", which isn't an executable file on this machine, so launches fail"}, with a temporary profile of its own`];
+  }
 
   if (settings.system_chrome) {
     return ["`agent-browser` launches its own Chrome for Testing: the package's `system_chrome` is on, but this OpenCode server's environment has no AGENT_BROWSER_EXECUTABLE_PATH. The office's environment file sets it where the setup applies (`office check` says), and the server gets it when it restarts, which office setup offers"];
@@ -80,7 +85,9 @@ const launchNotes = Effect.fn("browser.launchNotes")(function* (settings: Settin
 const agentBrowserServer = Effect.fn("browser.agentBrowserServer")(function* (office: string, tools: string) {
   const resolved = yield* Effect.result(resolveTool(office, agentBrowser));
 
-  if (Result.isFailure(resolved)) return Result.fail(`\`agent-browser\`: ${resolved.failure.message}`);
+  if (Result.isFailure(resolved)) {
+    return Result.fail(`\`agent-browser\`: ${resolved.failure.message}`);
+  }
 
   switch (resolved.success.status) {
     case "ready": return Result.succeed([resolved.success.path, "mcp", "--tools", tools]);
@@ -91,24 +98,32 @@ const agentBrowserServer = Effect.fn("browser.agentBrowserServer")(function* (of
 });
 
 const servers = Effect.fn("browser.servers")(function* (office: string, settings: Settings) {
-  const present = new Map<string, string[]>();
-  const absent: string[] = [];
+  const present = new Map<string, Array<string>>();
+  const absent: Array<string> = [];
   const tools = settings.agent_browser_tools.replaceAll(/\s+/g, "");
 
-  if (tools === "") absent.push("`agent-browser`: turned off (the package's `agent_browser_tools` setting is empty)");
-  else {
+  if (tools === "") {
+    absent.push("`agent-browser`: turned off (the package's `agent_browser_tools` setting is empty)");
+  } else {
     const server = yield* agentBrowserServer(office, tools);
 
-    if (Result.isSuccess(server)) present.set("agent-browser", server.success);
-    else absent.push(server.failure);
+    if (Result.isSuccess(server)) {
+      present.set("agent-browser", server.success);
+    } else {
+      absent.push(server.failure);
+    }
   }
 
-  if (!settings.browse) absent.push("`browse`: turned off (the package's `browse` setting is false)");
-  else {
+  if (!settings.browse) {
+    absent.push("`browse`: turned off (the package's `browse` setting is false)");
+  } else {
     const browse = yield* findBrowse;
 
-    if (Option.isNone(browse)) absent.push("`browse`: not installed yet. `office up` installs it once (or `mise install`, or `mise run browser:install`); it updates itself after that, and the user pairs Chrome once with `~/.local/bin/browse pair`");
-    else present.set("browse", [browse.value, "mcp"]);
+    if (Option.isNone(browse)) {
+      absent.push("`browse`: not installed yet. `office up` installs it once (or `mise install`, or `mise run browser:install`); it updates itself after that, and the user pairs Chrome once with `~/.local/bin/browse pair`");
+    } else {
+      present.set("browse", [browse.value, "mcp"]);
+    }
   }
 
   return { present, absent, notes: present.has("agent-browser") ? yield* launchNotes(settings) : [] } satisfies Servers;
@@ -119,7 +134,9 @@ const readSkill = Effect.fn("browser.readSkill")(function* (office: string, path
   const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new SkillFileError({ path, message: errorMessage(error) }) });
   const header = frontMatter.exec(text);
 
-  if (header === null) return yield* new SkillFileError({ path, message: `${path} has no front matter` });
+  if (header === null) {
+    return yield* new SkillFileError({ path, message: `${path} has no front matter` });
+  }
   const meta = yield* Effect.try({ try: () => Bun.YAML.parse(header[1]), catch: error => new SkillFileError({ path, message: `${path}: ${errorMessage(error)}` }) }).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Header)),
     Effect.mapError(() => new SkillFileError({ path, message: `${path} has no description` })),
@@ -187,9 +204,13 @@ export default Plugin.define({
     yield* Effect.gen(function* () {
       const next = yield* toolsState(office);
 
-      if (next.identity === (yield* Ref.getAndSet(tools, next.identity))) return;
+      if (next.identity === (yield* Ref.getAndSet(tools, next.identity))) {
+        return;
+      }
 
-      if (Option.isSome(next.problem)) yield* Effect.logError(`browser plugin: applied tools aren't watched: ${next.problem.value}`);
+      if (Option.isSome(next.problem)) {
+        yield* Effect.logError(`browser plugin: applied tools aren't watched: ${next.problem.value}`);
+      }
       yield* reload;
     }).pipe(Effect.repeat(Schedule.spaced("1500 millis")), Effect.forkScoped);
     yield* Deferred.await(read);
@@ -202,14 +223,18 @@ export default Plugin.define({
         Effect.andThen(Ref.get(lastSkill)),
       ));
 
-      if (Option.isSome(skill)) editor.add(skill.value);
+      if (Option.isSome(skill)) {
+        editor.add(skill.value);
+      }
     });
 
     // Finding the servers can't fail: what keeps one away is a reason the skill gives.
     yield* ctx.mcp.transform(editor => {
       const { present } = run(Effect.flatMap(Ref.get(settings), current => servers(office, current)));
 
-      for (const [name, command] of present) editor.set(name, { type: "local", command } satisfies Mcp.ServerConfig);
+      for (const [name, command] of present) {
+        editor.set(name, { type: "local", command } satisfies Mcp.ServerConfig);
+      }
     });
 
     yield* Deferred.succeed(registered, undefined);

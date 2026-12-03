@@ -5,7 +5,8 @@
 import { Effect } from "effect";
 
 import type { Lock } from "../../../lock-schema.ts";
-import { type Office, OfficeError } from "../../../office.ts";
+import { OfficeError } from "../../../office.ts";
+import type { Office } from "../../../office.ts";
 import { progress } from "../../../report/index.ts";
 import { claim, consentCommand } from "../../machine/record.ts";
 import { machineFolders } from "../../machine/paths.ts";
@@ -33,7 +34,9 @@ export function lockedDigest(pin: { digest: string | undefined }): string | unde
 export const miseRelease = Effect.fn("pinnedMise.miseRelease")(function* (version: string) {
   const release = yield* (yield* GitHubReleases).release("jdx/mise", `v${version}`);
 
-  if (release === undefined) return yield* new OfficeError({ message: `mise ${version}, the version this office runs, has no release on GitHub (jdx/mise v${version})` });
+  if (release === undefined) {
+    return yield* new OfficeError({ message: `mise ${version}, the version this office runs, has no release on GitHub (jdx/mise v${version})` });
+  }
 
   return { version, published: release.published_at ?? "at an unknown time", release };
 });
@@ -46,10 +49,12 @@ export const miseRelease = Effect.fn("pinnedMise.miseRelease")(function* (versio
  * recorded and the shared tools keep running `from`.
  */
 export const applyMise = Effect.fn("pinnedMise.applyMise")(function* (office: Office, from: string, pin: Lock["mise"]) {
-  const lines: string[] = [];
+  const lines: Array<string> = [];
 
   if ((yield* hostMise()).version !== pin.version) {
-    if ((yield* claim(office)).kind !== "ours") return yield* new OfficeError({ message: `mise ${pin.version} isn't installed, and office installs it in its host-tools only once you agree that it manages this machine; run ${consentCommand}, then office up --upgrade. The shared tools keep running mise ${from}` });
+    if ((yield* claim(office)).kind !== "ours") {
+      return yield* new OfficeError({ message: `mise ${pin.version} isn't installed, and office installs it in its host-tools only once you agree that it manages this machine; run ${consentCommand}, then office up --upgrade. The shared tools keep running mise ${from}` });
+    }
     const locked = lockedDigest(pin);
 
     yield* progress(`installing mise ${pin.version}`);
@@ -59,7 +64,9 @@ export const applyMise = Effect.fn("pinnedMise.applyMise")(function* (office: Of
 
   const applied = yield* readApplied(office);
 
-  if (applied !== undefined) yield* writeApplied(office, { ...applied.pins, mise: pin });
+  if (applied !== undefined) {
+    yield* writeApplied(office, { ...applied.pins, mise: pin });
+  }
 
   return lines;
 });

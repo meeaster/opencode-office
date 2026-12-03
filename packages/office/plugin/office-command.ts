@@ -14,7 +14,7 @@ export type Finished = { readonly stdout: string; readonly stderr: string; reado
 const errorCode = (error: unknown) => error instanceof Error && "code" in error ? error.code : undefined;
 
 /** Runs `office --office <office> <words>` in `office`; undefined when there is no `office` on PATH. Killed if interrupted. */
-export const runOffice = (office: string, words: readonly string[]) => Effect.callback<Finished | undefined, OfficeCommandError>(resume => {
+export const runOffice = (office: string, words: ReadonlyArray<string>) => Effect.callback<Finished | undefined, OfficeCommandError>(resume => {
   const child = spawn("office", ["--office", office, ...words], { cwd: office, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "";
   let stderr = "";

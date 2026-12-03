@@ -25,8 +25,11 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const key of ["PATH", "XDG_DATA_HOME"] as const) {
-    if (previous[key] === undefined) delete process.env[key];
-    else process.env[key] = previous[key];
+    if (previous[key] === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = previous[key];
+    }
   }
 
   rmSync(dir, { recursive: true, force: true });

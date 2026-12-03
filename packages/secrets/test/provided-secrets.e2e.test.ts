@@ -16,7 +16,7 @@ const marker = "zq7vkp3m";
 const sentinel = `dpk_${marker}-never-printed`;
 
 /** Every file under `folder` whose bytes hold `text`. */
-function holding(folder: string, text: string): string[] {
+function holding(folder: string, text: string): Array<string> {
   return readdirSync(folder, { recursive: true, encoding: "utf8" }).map(name => join(folder, name)).filter(path => {
     const info = statSync(path, { throwIfNoEntry: false });
 
@@ -33,11 +33,13 @@ async function provided(name: string) {
   const trace = join(f.home, "trace.jsonl");
 
   /** Runs office with `args`, `stdin` on its standard input, and checks its status (any, for undefined). */
-  const office = async (status: number | undefined, args: string[], stdin?: string) => {
+  const office = async (status: number | undefined, args: Array<string>, stdin?: string) => {
     const child = Bun.spawn([exe, "--office", f.dir, ...args], { cwd: f.dir, env: { ...f.env, OFFICE_TRACE: trace }, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr, code] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
 
-    if (status !== undefined) expect(code, stdout + stderr).toBe(status);
+    if (status !== undefined) {
+      expect(code, stdout + stderr).toBe(status);
+    }
     expect(stdout + stderr).not.toContain(marker);
 
     return { stdout, stderr, both: stdout + stderr };

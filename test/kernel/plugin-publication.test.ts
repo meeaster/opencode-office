@@ -5,7 +5,8 @@ import { join } from "node:path";
 
 import { Effect } from "effect";
 
-import { clonePluginStreamed, existingPluginDestination, type NoReplaceRename, PluginCheckoutProblem } from "../../src/git.ts";
+import { clonePluginStreamed, existingPluginDestination, PluginCheckoutProblem } from "../../src/git.ts";
+import type { NoReplaceRename } from "../../src/git.ts";
 import { git } from "../support/git.ts";
 import { renameNoReplace } from "../../src/lib/no-replace.ts";
 import { failureOf, run } from "../support/effect.ts";
@@ -36,7 +37,9 @@ function racing(matches: (from: string, to: string) => boolean, before: () => vo
   let raced = false;
 
   return (from: string, to: string) => Effect.suspend(() => {
-    if (raced || !matches(from, to)) return renameNoReplace(from, to);
+    if (raced || !matches(from, to)) {
+      return renameNoReplace(from, to);
+    }
     raced = true;
     before();
 
@@ -51,7 +54,9 @@ function failingOnce(failure: string | undefined) {
   let failed = false;
 
   return () => Effect.suspend(() => {
-    if (!failure || failed) return Effect.void;
+    if (!failure || failed) {
+      return Effect.void;
+    }
     failed = true;
 
     return Effect.fail(new PluginCheckoutProblem({ message: failure }));
@@ -125,7 +130,9 @@ const metadata = () => join(dir, ".git");
 function refill(fill: () => void) {
   const before = [lstatSync(dir).ino, lstatSync(metadata()).ino];
 
-  for (const name of readdirSync(metadata())) rmSync(join(metadata(), name), { recursive: true });
+  for (const name of readdirSync(metadata())) {
+    rmSync(join(metadata(), name), { recursive: true });
+  }
   fill();
   writeFileSync(join(metadata(), "owner-note"), "owner\n");
   expect([lstatSync(dir).ino, lstatSync(metadata()).ino]).toEqual(before);

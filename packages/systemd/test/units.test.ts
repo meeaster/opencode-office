@@ -8,15 +8,18 @@ import { Effect } from "effect";
 import type { AddContext, Entries } from "@office/sdk";
 
 import type { Office } from "../../../src/office.ts";
-import { parseEntries, problemLines, readEntries, type SetUp } from "../../../src/gather.ts";
+import { parseEntries, problemLines, readEntries } from "../../../src/gather.ts";
+import type { SetUp } from "../../../src/gather.ts";
 import { registryProblem, registryProviders } from "../../../test/support/registries.fixture.ts";
 import { collectReports } from "../../../test/support/check-report.ts";
 import { unitDir } from "../../../test/support/machine-folders.ts";
 import { fakeUserSystemd } from "../../../test/support/user-systemd.ts";
 import { failureOf as cliFailureOf, run as cliRun } from "../../../test/support/effect.ts";
 import type { UnitState } from "../../../src/features/systemd/user-systemd.ts";
-import { precheckUnits, readReceipts, reconcileUnits, removeUnits, type UnitInputs, type UnitPackage, unitStatus } from "../../../src/features/systemd/units.ts";
-import { systemd, type UnitFacts, type UserUnitOptions } from "../handles.ts";
+import { precheckUnits, readReceipts, reconcileUnits, removeUnits, unitStatus } from "../../../src/features/systemd/units.ts";
+import type { UnitInputs, UnitPackage } from "../../../src/features/systemd/units.ts";
+import { systemd } from "../handles.ts";
+import type { UnitFacts, UserUnitOptions } from "../handles.ts";
 import { readOffice } from "../../../test/support/office.ts";
 
 const quick = { attempts: 3, interval: 1 };
@@ -54,13 +57,15 @@ async function scratchOffice() {
 }
 
 /** Gather package declarations without loading separate fixture modules. */
-function inputs(root: string, declared: Record<string, UserUnitOptions[]>, packages: Partial<Record<string, Partial<UnitPackage>>> = {}): UnitInputs {
-  const setUp: SetUp[] = Object.entries(declared).map(([name, units]) => {
+function inputs(root: string, declared: Record<string, Array<UserUnitOptions>>, packages: Partial<Record<string, Partial<UnitPackage>>> = {}): UnitInputs {
+  const setUp: Array<SetUp> = Object.entries(declared).map(([name, units]) => {
     const folder = join(root, "packages", name);
     const registered: SetUp["registered"] = { additions: [], registries: new Map() };
     const ctx: AddContext = { add: (handle, value) => Effect.sync(() => { registered.additions.push({ id: handle.id, value }); }) };
 
-    for (const unit of units) Effect.runSync(systemd.userUnits.add(ctx, unit));
+    for (const unit of units) {
+      Effect.runSync(systemd.userUnits.add(ctx, unit));
+    }
 
     return { name, namespace: name, settings: {}, folder, root: folder, registered };
   });
@@ -71,7 +76,9 @@ function inputs(root: string, declared: Record<string, UserUnitOptions[]>, packa
   });
   const gathered = parseEntries(setUp);
 
-  if (gathered.problems.length) throw new Error(problemLines(gathered.problems).join("; "));
+  if (gathered.problems.length) {
+    throw new Error(problemLines(gathered.problems).join("; "));
+  }
 
   const entries: Entries = registry => readEntries(gathered.entries, registry);
   const names = new Set([...Object.keys(declared), ...Object.keys(packages)]);
@@ -223,7 +230,7 @@ test("launch inputs alone restart a rendered launcher unit, and a unit that does
     await run(reconcileUnits(office, declared, { upgrade: false, patience: quick }));
     const bytes = readFileSync(join(unitDir(), name), "utf8");
 
-    expect(bytes).toContain('cd -- \\"$$5\\"');
+    expect(bytes).toContain(String.raw`cd -- \"$$5\"`);
     expect(bytes).toContain(join(root, "packages/bridge"));
 
     write(join(root, "packages/bridge/dist/main.js"), "console.log(2)\n");
@@ -290,7 +297,9 @@ test("check takes up's look: the recorded fragment, no pending reload, and the s
 
     const ready = () => {
       // systemd replaces the process while the probe asks the old one.
-      if (replace) fake.units.set(name, { active: "active", enabled: "enabled", pid: 300, invocation: "run-300" });
+      if (replace) {
+        fake.units.set(name, { active: "active", enabled: "enabled", pid: 300, invocation: "run-300" });
+      }
 
       return true;
     };
@@ -377,7 +386,7 @@ test("declarations office can't use are named", async () => {
 });
 
 test("add normalizes restartWhenChanged, and adds the unit when its Effect runs", async () => {
-  const added: unknown[] = [];
+  const added: Array<unknown> = [];
   const ctx: AddContext = { add: (_handle, value) => Effect.sync(() => void added.push(value)) };
   const plain = systemd.userUnits.add(ctx, { id: "plain", file: "units/plain.service", restartWhenChanged: [greeter, "start.sh"] });
   const rendered = systemd.userUnits.add(ctx, { id: "rendered", render: () => "[Unit]\n" });
@@ -543,7 +552,9 @@ test("a drop-in or shadowing file that only the reload brings in stops the activ
   let latent: Partial<UnitState> | undefined;
 
   fake.reloaded.push(() => {
-    if (latent !== undefined) fake.overrides.set(name, latent);
+    if (latent !== undefined) {
+      fake.overrides.set(name, latent);
+    }
   });
 
   try {
@@ -618,7 +629,9 @@ test("a verified unit whose only change is systemd's stale view is pending on pl
   fake.reloaded.push(() => {
     fake.overrides.clear();
 
-    if (onReload !== undefined) fake.overrides.set(name, onReload);
+    if (onReload !== undefined) {
+      fake.overrides.set(name, onReload);
+    }
   });
 
   try {

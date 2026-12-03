@@ -1,7 +1,8 @@
 // office's help and usage errors, generated from the command declarations (effect/cli): plain text
 // fitted to the terminal, help on standard output and a usage error on standard error.
 import { Console, Context, Match, Option } from "effect";
-import { CliError, type CliOutput, type Command, Completions, type HelpDoc } from "effect/cli";
+import { CliError, Completions } from "effect/cli";
+import type { CliOutput, Command, HelpDoc } from "effect/cli";
 
 import { table, width, wrap } from "./help-layout.ts";
 
@@ -17,16 +18,20 @@ const builtIn = new Set(["help", "version", "completions"]);
 export const OfficeFlagUse = Context.Reference<"optional" | "required" | "unused">("office/OfficeFlagUse", { defaultValue: () => "optional" });
 
 /** `flags` as this command takes them: `--office` per its `OfficeFlagUse`. */
-function asTaken(flags: readonly HelpDoc.FlagDoc[], use: "optional" | "required" | "unused"): HelpDoc.FlagDoc[] {
+function asTaken(flags: ReadonlyArray<HelpDoc.FlagDoc>, use: "optional" | "required" | "unused"): Array<HelpDoc.FlagDoc> {
   return flags.flatMap(flag => {
-    if (flag.name !== "office" || use === "optional") return [flag];
+    if (flag.name !== "office" || use === "optional") {
+      return [flag];
+    }
 
     return use === "unused" ? [] : [{ ...flag, required: true, description: Option.some("the office's folder") }];
   });
 }
 
 function flagValue(flag: HelpDoc.FlagDoc): string {
-  if (flag.type === "boolean") return "";
+  if (flag.type === "boolean") {
+    return "";
+  }
 
   return flag.type.startsWith("<") ? ` ${flag.type}` : ` <${flag.type}>`;
 }
@@ -48,20 +53,24 @@ function argumentUsage(arg: { name: string; required: boolean; variadic: boolean
 }
 
 /** The commands under `descriptor` that run, each with its words from `prefix` and its arguments. */
-function commandRows(descriptor: Completions.CommandDescriptor, prefix: readonly string[]): { name: string; text: string }[] {
+function commandRows(descriptor: Completions.CommandDescriptor, prefix: ReadonlyArray<string>): Array<{ name: string; text: string }> {
   return descriptor.subcommands.flatMap(sub => {
     const path = [...prefix, sub.name];
 
-    if (sub.subcommands.length > 0) return commandRows(sub, path);
+    if (sub.subcommands.length > 0) {
+      return commandRows(sub, path);
+    }
 
     return [{ name: [...path, ...sub.arguments.map(argumentUsage)].join(" "), text: sub.description ?? "" }];
   });
 }
 
-function descriptorAt(root: Command.Command.Any, commandPath: readonly string[]): Completions.CommandDescriptor | undefined {
+function descriptorAt(root: Command.Command.Any, commandPath: ReadonlyArray<string>): Completions.CommandDescriptor | undefined {
   let descriptor: Completions.CommandDescriptor | undefined = Completions.fromCommand(root);
 
-  for (const name of commandPath.slice(1)) descriptor = descriptor?.subcommands.find(sub => sub.name === name);
+  for (const name of commandPath.slice(1)) {
+    descriptor = descriptor?.subcommands.find(sub => sub.name === name);
+  }
 
   return descriptor;
 }
@@ -76,15 +85,23 @@ export function helpText(root: Command.Command.Any, doc: HelpDoc.HelpDoc): strin
   const words = [...commandPath, ...(commands.length > 0 ? ["<command>"] : []), ...(doc.args ?? []).map(argumentUsage), ...(atRoot ? [] : flags.map(flagUsage))];
   const sections = [wrap(`usage: ${words.join(" ")}`, columns).join(`\n${" ".repeat(`usage: ${commandPath.join(" ")} `.length)}`)];
 
-  if (doc.description !== "") sections.push(wrap(doc.description, columns).join("\n"));
+  if (doc.description !== "") {
+    sections.push(wrap(doc.description, columns).join("\n"));
+  }
 
   const described = (doc.args ?? []).filter(arg => Option.isSome(arg.description));
 
-  if (described.length > 0) sections.push(["Arguments:", ...table(described.map(arg => ({ name: argumentUsage({ ...arg, required: true }), text: Option.getOrElse(arg.description, () => "") })), columns)].join("\n"));
+  if (described.length > 0) {
+    sections.push(["Arguments:", ...table(described.map(arg => ({ name: argumentUsage({ ...arg, required: true }), text: Option.getOrElse(arg.description, () => "") })), columns)].join("\n"));
+  }
 
-  if (commands.length > 0) sections.push(["Commands:", ...table(commands, columns)].join("\n"));
+  if (commands.length > 0) {
+    sections.push(["Commands:", ...table(commands, columns)].join("\n"));
+  }
 
-  if (flags.length > 0) sections.push(["Flags:", ...table(flags.map(flag => ({ name: flagName(flag), text: Option.getOrElse(flag.description, () => "") })), columns)].join("\n"));
+  if (flags.length > 0) {
+    sections.push(["Flags:", ...table(flags.map(flag => ({ name: flagName(flag), text: Option.getOrElse(flag.description, () => "") })), columns)].join("\n"));
+  }
 
   return sections.join("\n\n");
 }
@@ -103,7 +120,7 @@ const message = (error: CliError.CliError): string => Match.value(error).pipe(
 );
 
 /** A usage error: the parser's words for each problem, and where the command's help is. */
-export function usageErrorText(errors: readonly CliError.CliError[], commandPath: readonly string[], hint = ""): string {
+export function usageErrorText(errors: ReadonlyArray<CliError.CliError>, commandPath: ReadonlyArray<string>, hint = ""): string {
   return [...errors.map(error => `office: ${message(error)}`), `see ${commandPath.join(" ")} --help${hint}`].join("\n");
 }
 

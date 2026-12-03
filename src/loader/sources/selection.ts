@@ -1,8 +1,10 @@
 import { join, relative } from "node:path";
 import { Effect, FileSystem } from "effect";
 import { redactUrl } from "../../../sdk/redact-url.ts";
-import { type PackageKind, packageRoot, pulledFolder } from "../../bound-paths.ts";
-import { type Office, OfficeError, type PackageEntry } from "../../office.ts";
+import { packageRoot, pulledFolder } from "../../bound-paths.ts";
+import type { PackageKind } from "../../bound-paths.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office, PackageEntry } from "../../office.ts";
 import { builtinPackages } from "../../tool.ts";
 import { scope, sdkName } from "./manifest.ts";
 import { readRecord } from "./records.ts";
@@ -21,10 +23,10 @@ export function selectedNames(office: Pick<Office, "packages">): Set<string> {
 export type ResolvedPackage = { entry: PackageEntry; kind: PackageKind; dir: string };
 
 /** Why a package isn't installed, or its plugin isn't linked. */
-export type PackageProblem = { packages: string[]; message: string };
+export type PackageProblem = { packages: Array<string>; message: string };
 
 /** The packages an office has, and the entries of office.yaml that can't be one. */
-export type ResolvedPackages = { packages: ResolvedPackage[]; problems: PackageProblem[] };
+export type ResolvedPackages = { packages: Array<ResolvedPackage>; problems: Array<PackageProblem> };
 
 /** The folder of a built-in or remote package. */
 export function pulledDir(office: Pick<Office, "dir">, name: string): string {
@@ -39,7 +41,9 @@ function localDir(office: Pick<Office, "dir">, name: string): string {
 const folders = Effect.fnUntraced(function* (dir: string) {
   const fs = yield* FileSystem.FileSystem;
 
-  if (!(yield* fs.exists(dir))) return [];
+  if (!(yield* fs.exists(dir))) {
+    return [];
+  }
 
   return (yield* fs.readDirectoryEntries(dir)).filter((entry) => entry.type === "Directory" && !entry.name.startsWith(".")).map((entry) => entry.name);
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
@@ -57,24 +61,33 @@ export const localFolders = Effect.fn("selection.localFolders")(function* (offic
 /** Whether anything is at `path`, as existsSync answers: an error reading it reads as no. */
 const exists = (path: string) => FileSystem.FileSystem.use(fs => fs.exists(path)).pipe(Effect.orElseSucceed(() => false));
 
-const ownershipProblems = Effect.fnUntraced(function* (office: Pick<Office, "dir" | "packages">, builtins: string[], only?: string, live = false) {
-  const problems: PackageProblem[] = [];
+const ownershipProblems = Effect.fnUntraced(function* (office: Pick<Office, "dir" | "packages">, builtins: Array<string>, only?: string, live = false) {
+  const problems: Array<PackageProblem> = [];
 
   for (const name of selectedNames(office)) {
-    if (only !== undefined && name !== only) continue;
+    if (only !== undefined && name !== only) {
+      continue;
+    }
 
-    if (!builtins.includes(name)) continue;
+    if (!builtins.includes(name)) {
+      continue;
+    }
 
     const entry = office.packages.find(item => item.name === name);
     const local = localDir(office, name);
 
-    if (yield* exists(local)) problems.push({ packages: [name], message: `built-in package ${name} conflicts with local ${relative(office.dir, local)}; rename one before syncing` });
+    if (yield* exists(local)) {
+      problems.push({ packages: [name], message: `built-in package ${name} conflicts with local ${relative(office.dir, local)}; rename one before syncing` });
+    }
 
-    if (entry?.source) problems.push({ packages: [name], message: `built-in package ${name} conflicts with ${redactUrl(entry.source.repo)}@${entry.source.ref}:${entry.source.path}; rename one before syncing` });
-    else {
+    if (entry?.source) {
+      problems.push({ packages: [name], message: `built-in package ${name} conflicts with ${redactUrl(entry.source.repo)}@${entry.source.ref}:${entry.source.path}; rename one before syncing` });
+    } else {
       const installed = yield* readRecord(pulledDir(office, name));
 
-      if (installed && "repo" in installed) problems.push({ packages: [name], message: `built-in package ${name} conflicts with installed ${redactUrl(installed.repo)}@${installed.ref}:${installed.path}; move the existing copy before syncing` });
+      if (installed && "repo" in installed) {
+        problems.push({ packages: [name], message: `built-in package ${name} conflicts with installed ${redactUrl(installed.repo)}@${installed.ref}:${installed.path}; move the existing copy before syncing` });
+      }
 
       // A live load leaves such a copy to fail its own source check.
       if (!live && requiredPackages.includes(name) && name !== "office" && !installed && (yield* exists(pulledDir(office, name)))) {
@@ -89,7 +102,9 @@ const ownershipProblems = Effect.fnUntraced(function* (office: Pick<Office, "dir
 export const requirePackageOwnership = Effect.fn("selection.requirePackageOwnership")(function* (office: Office) {
   const collisions = yield* ownershipProblems(office, yield* builtinPackages());
 
-  if (collisions.length) return yield* new OfficeError({ message: collisions.map(problem => problem.message).join("\n") });
+  if (collisions.length) {
+    return yield* new OfficeError({ message: collisions.map(problem => problem.message).join("\n") });
+  }
 });
 
 /**
@@ -104,9 +119,11 @@ export const resolvePackages = Effect.fn("selection.resolvePackages")(function* 
   const problems = yield* ownershipProblems(office, builtins, only, live);
   const excluded = new Set(problems.flatMap(problem => problem.packages));
 
-  if (problems.length && !live) return { packages: [], problems } satisfies ResolvedPackages;
+  if (problems.length && !live) {
+    return { packages: [], problems } satisfies ResolvedPackages;
+  }
 
-  const packages: ResolvedPackage[] = requiredPackages.flatMap((name) => (only !== undefined && name !== only) || excluded.has(name) ? [] : [{
+  const packages: Array<ResolvedPackage> = requiredPackages.flatMap((name) => (only !== undefined && name !== only) || excluded.has(name) ? [] : [{
     entry: office.packages.find((entry) => entry.name === name) ?? { name, settings: {}, source: undefined },
     kind: "built-in",
     dir: pulledDir(office, name),
@@ -115,7 +132,9 @@ export const resolvePackages = Effect.fn("selection.resolvePackages")(function* 
   for (const entry of office.packages) {
     const problem = (message: string) => problems.push({ packages: [entry.name], message });
 
-    if ((only !== undefined && entry.name !== only) || requiredPackages.includes(entry.name) || excluded.has(entry.name)) continue;
+    if ((only !== undefined && entry.name !== only) || requiredPackages.includes(entry.name) || excluded.has(entry.name)) {
+      continue;
+    }
 
     // Its link would take the SDK's place in the package set.
     if (entry.name === sdkName) {

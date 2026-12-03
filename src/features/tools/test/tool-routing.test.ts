@@ -71,8 +71,11 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 
   for (const [key, value] of Object.entries(saved)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
+    if (value === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = value;
+    }
   }
 });
 
@@ -86,9 +89,11 @@ function installSfw(): void {
   const path = hostLayout(hostFolders(), "").sfw;
   const text = '#!/bin/sh\nexec "$@"\n';
   const recordPath = hostFolders().machineRecord;
-  const record: { files: { path: string }[] } | undefined = existsSync(recordPath) ? JSON.parse(readFileSync(recordPath, "utf8")) : undefined;
+  const record: { files: Array<{ path: string }> } | undefined = existsSync(recordPath) ? JSON.parse(readFileSync(recordPath, "utf8")) : undefined;
 
-  if (record === undefined) throw new Error("installSfw lists sfw in the machine record, which needs the office's consent first");
+  if (record === undefined) {
+    throw new Error("installSfw lists sfw in the machine record, which needs the office's consent first");
+  }
   write(path, text);
   chmodSync(path, 0o755);
   writeFileSync(hostFolders().machineRecord, JSON.stringify({ ...record, files: [...record.files.filter(file => file.path !== path), { kind: "file", path, package: null, sha256: createHash("sha256").update(text).digest("hex") }] }));
@@ -100,7 +105,7 @@ function answers(plan: Record<string, string>): void {
 }
 
 /** The mise calls that select, lock or install, without the version lookups. */
-function work(): string[] {
+function work(): Array<string> {
   return readFileSync(join(fake, "calls"), "utf8").split("\n").filter(line => /^(upgrade|lock|ls-remote|install|outdated) /.test(line));
 }
 
@@ -108,7 +113,7 @@ function requires(name: string, tool: string, minimum: string, bin: string): voi
   writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{setup: ctx => tools.require(ctx,{name:${JSON.stringify(tool)},minimum:${JSON.stringify(minimum)},bin:${JSON.stringify(bin)}})}`, 'import { tools } from "@office/tools";'), { dependencies: ["tools"] });
 }
 
-function select(...entries: string[]): void {
+function select(...entries: Array<string>): void {
   write(join(office, "office.yaml"), `name: t\nstate: ${join(dir, "state")}\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\nminimum_release_age: 3d\npackages: [${entries.map(entry => `{name: ${entry}}`).join(", ")}]\n`);
 }
 
@@ -126,7 +131,9 @@ async function seeded(): Promise<void> {
 function locked() {
   const read = lockSections(lockText()).tools;
 
-  if (!read.ok) throw read.error;
+  if (!read.ok) {
+    throw read.error;
+  }
 
   // The office package's tools stay as the fixture recorded them.
   return Object.fromEntries([...read.value].flatMap(([tool, entry]) => isOfficeTool(tool) ? [] : [[tool, entry.version]]));
@@ -330,8 +337,11 @@ test("the shared tools run only the mise the office pins, by its real path; anot
       write(join(office, "office.yaml"), yaml.replace("minimum_release_age: 3d\n", "minimum_release_age: 3d\ntools:\n  mise: 2026.11.99\n"));
       expect((await failureOf(officeMise(await readOffice(office)))).message).toContain(`${copy} reports ${defaultPins.mise.version}`);
     } finally {
-      if (xdg === undefined) delete process.env.XDG_DATA_HOME;
-      else process.env.XDG_DATA_HOME = xdg;
+      if (xdg === undefined) {
+        delete process.env.XDG_DATA_HOME;
+      } else {
+        process.env.XDG_DATA_HOME = xdg;
+      }
     }
 
     // With no managed install, the version on PATH can serve the pin.
@@ -359,7 +369,7 @@ async function upgradeOffice(bun: string): Promise<void> {
   git(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "start"], office);
 }
 
-const upgradeTools = (...args: string[]) => Bun.spawnSync([...officeCommand(), "upgrade-tools", ...args], { cwd: office, env: { ...process.env, XDG_DATA_HOME: dir } });
+const upgradeTools = (...args: Array<string>) => Bun.spawnSync([...officeCommand(), "upgrade-tools", ...args], { cwd: office, env: { ...process.env, XDG_DATA_HOME: dir } });
 
 const miseWarning = "mise WARN  aws-cli: no release dates; minimum_release_age not applied\n";
 

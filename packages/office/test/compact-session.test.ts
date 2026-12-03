@@ -8,7 +8,7 @@ import { compactSessionTool } from "../plugin/compact-session.ts";
 const caller = { sessionID: "ses_caller" } as Tool.Context;
 
 test("compact_session queues a compaction of the session that calls it, as a direct tool", async () => {
-  const requests: unknown[] = [];
+  const requests: Array<unknown> = [];
   const tool = compactSessionTool((input) => Effect.sync(() => { requests.push(input); }));
 
   expect(tool.options).toEqual({ codemode: false });

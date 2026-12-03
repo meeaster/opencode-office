@@ -10,7 +10,8 @@ import { isMap, isNode, isScalar, isSeq, parse, parseDocument, stringify } from 
 import { home as homeFolder } from "./lib/env.ts";
 import { OfficeError } from "./office-error.ts";
 import { decode } from "./parse.ts";
-import { OfficeConfig, type ResolvedTools, resolveTools, ScalarSetting, type SettingValue } from "./schema.ts";
+import { OfficeConfig, resolveTools, ScalarSetting } from "./schema.ts";
+import type { ResolvedTools, SettingValue } from "./schema.ts";
 
 export { OfficeError };
 
@@ -35,8 +36,8 @@ export type Office = {
   tools: ResolvedTools;
   /** Whether package downloads go through Socket Firewall: on unless sfw's `enabled` under `tools` is false. */
   socketFirewall: boolean;
-  plugins: { name: string; url: string; ref?: string }[];
-  packages: PackageEntry[];
+  plugins: Array<{ name: string; url: string; ref?: string }>;
+  packages: Array<PackageEntry>;
 };
 
 /** Walks up from `start` to the nearest folder holding office.yaml. */
@@ -45,9 +46,13 @@ export const findOffice = Effect.fn("office.findOffice")(function* (start: strin
 
   for (let dir = resolve(start); ; dir = dirname(dir)) {
     // Anything that can't be told, such as a file on the way, holds none.
-    if (yield* fs.exists(join(dir, "office.yaml")).pipe(Effect.orElseSucceed(() => false))) return dir;
+    if (yield* fs.exists(join(dir, "office.yaml")).pipe(Effect.orElseSucceed(() => false))) {
+      return dir;
+    }
 
-    if (dirname(dir) === dir) return yield* new OfficeError({ message: `no office.yaml in ${resolve(start)} or any folder above it` });
+    if (dirname(dir) === dir) {
+      return yield* new OfficeError({ message: `no office.yaml in ${resolve(start)} or any folder above it` });
+    }
   }
 });
 
@@ -58,11 +63,15 @@ function opencodeServer(config: OfficeConfig["opencode"], dir: string): Opencode
   const url = new URL(config.url);
   const containerUrl = new URL(url);
 
-  if (loopback.has(url.hostname)) containerUrl.hostname = "host.docker.internal";
+  if (loopback.has(url.hostname)) {
+    containerUrl.hostname = "host.docker.internal";
+  }
 
   const server: OpencodeServer = { url: url.origin, containerUrl: containerUrl.origin, directory: dir };
 
-  if (config.managed) server.managed = { envCommands: config.env_commands ?? {}, listenHost: config.listen_host };
+  if (config.managed) {
+    server.managed = { envCommands: config.env_commands ?? {}, listenHost: config.listen_host };
+  }
 
   return server;
 }
@@ -85,7 +94,7 @@ function parsedYaml(text: string, options?: { stringKeys?: boolean; logLevel?: "
   }
 }
 
-const indented = (lines: readonly string[]) => lines.map((line) => `  ${line}`).join("\n");
+const indented = (lines: ReadonlyArray<string>) => lines.map((line) => `  ${line}`).join("\n");
 
 /** Parse office.yaml once, validating the fields needed by this reader. */
 export function readOfficeFields<S extends Schema.ConstraintDecoder<unknown>>(dir: string, schema: S, logLevel: "warn" | "error" = "warn"): Effect.Effect<S["Type"], OfficeError, FileSystem.FileSystem> {
@@ -93,10 +102,14 @@ export function readOfficeFields<S extends Schema.ConstraintDecoder<unknown>>(di
     const text = yield* readText(join(dir, "office.yaml")).pipe(Effect.mapError((error) => new OfficeError({ message: `office.yaml: ${error.message}` })));
     const document = parsedYaml(text, { stringKeys: true, logLevel });
 
-    if (Result.isFailure(document)) return yield* new OfficeError({ message: `office.yaml: ${document.failure}` });
+    if (Result.isFailure(document)) {
+      return yield* new OfficeError({ message: `office.yaml: ${document.failure}` });
+    }
     const result = decode(schema, document.success);
 
-    if (Result.isFailure(result)) return yield* new OfficeError({ message: `office.yaml is not valid:\n${indented(result.failure)}` });
+    if (Result.isFailure(result)) {
+      return yield* new OfficeError({ message: `office.yaml is not valid:\n${indented(result.failure)}` });
+    }
 
     return result.success;
   }).pipe(Effect.withSpan("office.readOfficeFields"));
@@ -141,9 +154,13 @@ function setField(text: string, key: string, field: string, value: string): Resu
   const block = document.get(key, true);
   const line = `${field}: ${stringify(value).trimEnd()}`;
 
-  if (block === undefined) return Result.succeed(`${text}${text === "" || text.endsWith("\n") ? "" : "\n"}${key}:\n  ${line}\n`);
+  if (block === undefined) {
+    return Result.succeed(`${text}${text === "" || text.endsWith("\n") ? "" : "\n"}${key}:\n  ${line}\n`);
+  }
 
-  if (!isMap(block) || block.flow === true || block.items.length === 0) return Result.fail(`office.yaml: set ${key}.${field} by hand; ${key} isn't a block mapping`);
+  if (!isMap(block) || block.flow === true || block.items.length === 0) {
+    return Result.fail(`office.yaml: set ${key}.${field} by hand; ${key} isn't a block mapping`);
+  }
 
   const existing = block.get(field, true);
 
@@ -156,7 +173,9 @@ function setField(text: string, key: string, field: string, value: string): Resu
   const start = isNode(first.key) ? first.key.range?.[0] : undefined;
   const end = isNode(last.value) ? last.value.range?.[1] : isNode(last.key) ? last.key.range?.[1] : undefined;
 
-  if (start === undefined || end === undefined) return Result.fail(`office.yaml: set ${key}.${field} by hand`);
+  if (start === undefined || end === undefined) {
+    return Result.fail(`office.yaml: set ${key}.${field} by hand`);
+  }
 
   const indent = start - text.lastIndexOf("\n", start - 1) - 1;
   // After the line the last value ends on, so a comment there stays on its own line.
@@ -166,7 +185,7 @@ function setField(text: string, key: string, field: string, value: string): Resu
   return Result.succeed(`${text.slice(0, at)}\n${" ".repeat(indent)}${line}${text.slice(at)}`);
 }
 
-function where(path: (string | number)[]): string {
+function where(path: Array<string | number>): string {
   return path.join(".");
 }
 
@@ -175,7 +194,9 @@ function scalarText(value: string | number | boolean): string {
   const plain = stringify(value).trimEnd();
 
   // A number or true/false is never plain text equal to itself, and its JSON is the same YAML.
-  if (plain === value && !/[,[\]{}:#]/.test(plain)) return plain;
+  if (plain === value && !/[,[\]{}:#]/.test(plain)) {
+    return plain;
+  }
 
   return JSON.stringify(value);
 }
@@ -185,20 +206,26 @@ function scalarText(value: string | number | boolean): string {
  * `value`, quoted as YAML needs, keeping every other character as written. A block scalar's
  * header comment stays on its line.
  */
-export function withScalar(text: string, path: (string | number)[], value: string | number | boolean): Result.Result<string, string> {
+export function withScalar(text: string, path: Array<string | number>, value: string | number | boolean): Result.Result<string, string> {
   const node = parseDocument(text).getIn(path, true);
   const byHand = Result.fail(`office.yaml: set ${where(path)} to ${value} by hand`);
 
-  if (!isScalar(node) || node.range === undefined || node.range === null) return byHand;
+  if (!isScalar(node) || node.range === undefined || node.range === null) {
+    return byHand;
+  }
   const [start, end] = node.range;
 
-  if (node.type !== "BLOCK_LITERAL" && node.type !== "BLOCK_FOLDED") return Result.succeed(`${text.slice(0, start)}${scalarText(value)}${text.slice(end)}`);
+  if (node.type !== "BLOCK_LITERAL" && node.type !== "BLOCK_FOLDED") {
+    return Result.succeed(`${text.slice(0, start)}${scalarText(value)}${text.slice(end)}`);
+  }
 
   // A block scalar's range runs from its indicators, through the rest of its header line, to the end of its last line.
   const block = text.slice(start, end);
   const indicators = /^[|>](?:[1-9][+-]?|[+-][1-9]?)?/.exec(block)?.[0];
 
-  if (indicators === undefined) return byHand;
+  if (indicators === undefined) {
+    return byHand;
+  }
   const newline = block.indexOf("\n");
   const header = newline === -1 ? block : block.slice(0, newline).replace(/\r$/, "");
   // The header line's own ending, not the body's last, which can differ; none when the block ends the file unterminated.
@@ -211,7 +238,9 @@ export function withScalar(text: string, path: (string | number)[], value: strin
 function checkedEdit(text: string): Result.Result<OfficeConfig, string> {
   const parsed = parsedYaml(text);
 
-  if (Result.isFailure(parsed)) return Result.fail(`office.yaml would not parse: ${parsed.failure}`);
+  if (Result.isFailure(parsed)) {
+    return Result.fail(`office.yaml would not parse: ${parsed.failure}`);
+  }
   return Result.mapError(decode(OfficeConfig, parsed.success), (lines) => `office.yaml would not be valid:\n${indented(lines)}`);
 }
 
@@ -221,53 +250,81 @@ const isSettingPath = Schema.is(Schema.Array(Schema.Union([Schema.NonEmptyString
 const isScalarSetting = Schema.is(ScalarSetting);
 
 /** `root` with `value` at `path`, copying each collection on the way so an aliased one elsewhere keeps its value. */
-function withDecoded(root: unknown, path: readonly (string | number)[], value: unknown): Result.Result<unknown, string> {
-  if (path.length === 0) return Result.succeed(value);
+function withDecoded(root: unknown, path: ReadonlyArray<string | number>, value: unknown): Result.Result<unknown, string> {
+  if (path.length === 0) {
+    return Result.succeed(value);
+  }
   const [part, ...rest] = path;
 
-  if (Array.isArray(root)) return Result.all(root.map((item: unknown, index) => index === part ? withDecoded(item, rest, value) : Result.succeed(item)));
+  if (Array.isArray(root)) {
+    return Result.all(root.map((item: unknown, index) => index === part ? withDecoded(item, rest, value) : Result.succeed(item)));
+  }
 
-  if (root === null || typeof root !== "object") return Result.fail(`office.yaml: no setting at ${where([...path])}`);
+  if (root === null || typeof root !== "object") {
+    return Result.fail(`office.yaml: no setting at ${where([...path])}`);
+  }
 
   return Result.map(withDecoded(Reflect.get(root, part), rest, value), (changed) => ({ ...root, [part]: changed }));
 }
 
 /** office.yaml's text with the scalar at `path` in package `name`'s settings replaced, and the settings `validate` gave, or why nothing may be written. */
-function replacedSetting(text: string, name: string, path: readonly (string | number)[], value: string | number | boolean, validate: (entry: PackageEntry) => Result.Result<Record<string, SettingValue>, string[]>): Result.Result<{ text: string; settings: Record<string, SettingValue> }, string> {
+function replacedSetting(text: string, name: string, path: ReadonlyArray<string | number>, value: string | number | boolean, validate: (entry: PackageEntry) => Result.Result<Record<string, SettingValue>, Array<string>>): Result.Result<{ text: string; settings: Record<string, SettingValue> }, string> {
   const at = `packages.${name}.settings${path.map(part => `.${part}`).join("")}`;
 
   // A package's code calls this: its arguments are checked here, not trusted to their types.
-  if (!isSettingPath(path)) return Result.fail(`${at}: a setting path is one or more keys and list positions`);
+  if (!isSettingPath(path)) {
+    return Result.fail(`${at}: a setting path is one or more keys and list positions`);
+  }
 
-  if (!isScalarSetting(value)) return Result.fail(`${at}: the new value must be text, a number or true/false`);
+  if (!isScalarSetting(value)) {
+    return Result.fail(`${at}: the new value must be text, a number or true/false`);
+  }
   const packages = parseDocument(text).get("packages", true);
   const index = isSeq(packages) ? packages.items.findIndex(item => isMap(item) && item.get("name") === name) : -1;
 
-  if (index === -1) return Result.fail(`${at}: office.yaml has no entry for package ${name}`);
+  if (index === -1) {
+    return Result.fail(`${at}: office.yaml has no entry for package ${name}`);
+  }
   const target = ["packages", index, "settings", ...path];
 
-  if (!isScalar(parseDocument(text).getIn(target, true))) return Result.fail(`${at}: office.yaml has no setting there to replace`);
+  if (!isScalar(parseDocument(text).getIn(target, true))) {
+    return Result.fail(`${at}: office.yaml has no setting there to replace`);
+  }
   const before = parsedYaml(text);
   const candidate = withScalar(text, target, value);
 
-  if (Result.isFailure(candidate)) return Result.fail(candidate.failure);
+  if (Result.isFailure(candidate)) {
+    return Result.fail(candidate.failure);
+  }
   const expected = Result.isSuccess(before) ? withDecoded(before.success, target, value) : Result.succeed(undefined);
 
-  if (Result.isFailure(expected)) return Result.fail(expected.failure);
+  if (Result.isFailure(expected)) {
+    return Result.fail(expected.failure);
+  }
   const decoded = parsedYaml(candidate.success);
 
-  if (Result.isFailure(decoded)) return Result.fail(`office.yaml would not parse: ${decoded.failure}`);
+  if (Result.isFailure(decoded)) {
+    return Result.fail(`office.yaml would not parse: ${decoded.failure}`);
+  }
 
-  if (Result.isFailure(before)) return Result.fail(`office.yaml would not parse: ${before.failure}`);
+  if (Result.isFailure(before)) {
+    return Result.fail(`office.yaml would not parse: ${before.failure}`);
+  }
 
-  if (!isDeepStrictEqual(decoded.success, expected.success)) return Result.fail(`${at}: office.yaml would change more than that setting (is its value shared through an anchor?); edit it by hand`);
+  if (!isDeepStrictEqual(decoded.success, expected.success)) {
+    return Result.fail(`${at}: office.yaml would change more than that setting (is its value shared through an anchor?); edit it by hand`);
+  }
   const document = decode(OfficeConfig, decoded.success);
 
-  if (Result.isFailure(document)) return Result.fail(`office.yaml would not be valid:\n${indented(document.failure)}`);
+  if (Result.isFailure(document)) {
+    return Result.fail(`office.yaml would not be valid:\n${indented(document.failure)}`);
+  }
   const entry = document.success.packages.find(item => item.name === name);
   const settings = entry === undefined ? Result.fail([`office.yaml has no entry for package ${name}`]) : validate(entry);
 
-  if (Result.isFailure(settings)) return Result.fail(`${at}: the package's settings would not be valid:\n${indented(settings.failure)}`);
+  if (Result.isFailure(settings)) {
+    return Result.fail(`${at}: the package's settings would not be valid:\n${indented(settings.failure)}`);
+  }
 
   return Result.succeed({ text: candidate.success, settings: settings.success });
 }
@@ -280,12 +337,14 @@ function replacedSetting(text: string, name: string, path: readonly (string | nu
  * `validate` (the package's settings schema, given the edited entry) rejects the result. Returns
  * the settings `validate` gave.
  */
-export const replacePackageSetting = Effect.fn("office.replacePackageSetting")(function* (dir: string, name: string, path: readonly (string | number)[], value: string | number | boolean, validate: (entry: PackageEntry) => Result.Result<Record<string, SettingValue>, string[]>) {
+export const replacePackageSetting = Effect.fn("office.replacePackageSetting")(function* (dir: string, name: string, path: ReadonlyArray<string | number>, value: string | number | boolean, validate: (entry: PackageEntry) => Result.Result<Record<string, SettingValue>, Array<string>>) {
   const fs = yield* FileSystem.FileSystem;
   const file = join(dir, "office.yaml");
   const replaced = replacedSetting(yield* readText(file), name, path, value, validate);
 
-  if (Result.isFailure(replaced)) return yield* new OfficeError({ message: replaced.failure });
+  if (Result.isFailure(replaced)) {
+    return yield* new OfficeError({ message: replaced.failure });
+  }
   yield* fs.writeFileString(`${file}.new`, replaced.success.text);
   yield* fs.rename(`${file}.new`, file);
 
@@ -296,7 +355,7 @@ export const replacePackageSetting = Effect.fn("office.replacePackageSetting")(f
  * Sets fields in office.yaml (`[key, field]` → value), keeping every other line as written, and
  * returns the office re-read. A change that doesn't parse or that the schema rejects is never written.
  */
-export const updateConfig = Effect.fn("office.updateConfig")(function* (office: Office, values: [[string, string], string][]) {
+export const updateConfig = Effect.fn("office.updateConfig")(function* (office: Office, values: Array<[[string, string], string]>) {
   const fs = yield* FileSystem.FileSystem;
   const path = join(office.dir, "office.yaml");
   let text = yield* readText(path);
@@ -304,13 +363,17 @@ export const updateConfig = Effect.fn("office.updateConfig")(function* (office: 
   for (const [[key, field], value] of values) {
     const edited = setField(text, key, field, value);
 
-    if (Result.isFailure(edited)) return yield* new OfficeError({ message: edited.failure });
+    if (Result.isFailure(edited)) {
+      return yield* new OfficeError({ message: edited.failure });
+    }
     text = edited.success;
   }
 
   const checked = checkedEdit(text);
 
-  if (Result.isFailure(checked)) return yield* new OfficeError({ message: checked.failure });
+  if (Result.isFailure(checked)) {
+    return yield* new OfficeError({ message: checked.failure });
+  }
   yield* fs.writeFileString(`${path}.new`, text);
   yield* fs.rename(`${path}.new`, path);
 
@@ -339,7 +402,9 @@ export function machineData(office: Pick<Office, "state">, name: string): string
 export const readEnvFile = Effect.fn("office.readEnvFile")(function* (path: string) {
   const fs = yield* FileSystem.FileSystem;
 
-  if (!(yield* fs.exists(path).pipe(Effect.orElseSucceed(() => false)))) return {};
+  if (!(yield* fs.exists(path).pipe(Effect.orElseSucceed(() => false)))) {
+    return {};
+  }
 
   return Object.fromEntries(
     (yield* readText(path))

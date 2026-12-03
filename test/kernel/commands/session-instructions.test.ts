@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { Effect } from "effect";
 
-import { type Office } from "../../../src/office.ts";
+import type { Office } from "../../../src/office.ts";
 import { sessionInstructions } from "../../../src/commands/session-instructions.ts";
 import { httpClient } from "../../../src/lib/http.ts";
 import { failureOf, run } from "../../support/effect.ts";
@@ -18,9 +18,13 @@ test("reads only the requested session's stored entries, preserving custom keys 
     hostname: "127.0.0.1", port: 0,
     fetch(request) {
       // Office sends its own headers alone, no trace context.
-      if (request.headers.has("traceparent") || request.headers.has("b3")) return new Response(null, { status: 400 });
+      if (request.headers.has("traceparent") || request.headers.has("b3")) {
+        return new Response(null, { status: 400 });
+      }
 
-      if (request.method !== "GET" || request.headers.get("authorization") !== `Basic ${Buffer.from("opencode:fixture").toString("base64")}`) return new Response(null, { status: 403 });
+      if (request.method !== "GET" || request.headers.get("authorization") !== `Basic ${Buffer.from("opencode:fixture").toString("base64")}`) {
+        return new Response(null, { status: 403 });
+      }
 
       switch (new URL(request.url).pathname) {
         case "/api/experimental/session/ses_full/instructions/entries":

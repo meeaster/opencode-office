@@ -25,10 +25,14 @@ export const pluginEntrypoints = Effect.fn("opencode.pluginEntrypoints")(functio
       const specifier = name ? (candidate ? `${name}/${candidate}` : name) : join(directory, candidate || "index");
       const resolved = Result.try(() => Bun.resolveSync(specifier, directory));
 
-      if (Result.isFailure(resolved)) continue;
+      if (Result.isFailure(resolved)) {
+        continue;
+      }
       const path = relative(directory, resolved.success);
 
-      if (path && path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path)) files.add(path);
+      if (path && path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path)) {
+        files.add(path);
+      }
       break;
     }
   }

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
+import { createServer } from "node:net";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -42,7 +43,9 @@ async function read(office: string, name: string) {
   const inventory = await run(installedPackages(loaded, skip));
   const item = inventory.installed.find(candidate => candidate.entry.name === name);
 
-  if (item) return { loaded, result: { ok: true as const, value: item } };
+  if (item) {
+    return { loaded, result: { ok: true as const, value: item } };
+  }
 
   const errors = inventory.problems.filter(problem => problem.packages.includes(name)).map(problem => problem.message);
   const settings = inventory.invalidSettings.filter(problem => problem.packages.includes(name)).map(problem => problem.message);
@@ -91,7 +94,9 @@ test("an install ignores the source office's records, an update by full commit S
 
   const installed = (await read(office, "demo")).result;
 
-  if (!installed.ok) throw new Error(installed.errors.join("\n"));
+  if (!installed.ok) {
+    throw new Error(installed.errors.join("\n"));
+  }
 
   write(script, "echo edited\n");
 
@@ -106,7 +111,9 @@ test("an install ignores the source office's records, an update by full commit S
 
   const updated = await read(office, "demo");
 
-  if (!updated.result.ok) throw new Error(updated.result.errors.join("\n"));
+  if (!updated.result.ok) {
+    throw new Error(updated.result.errors.join("\n"));
+  }
 });
 
 test("a package plugin is linked while declared, and gives way to a plugins: entry of its name without git running through the link", async () => {

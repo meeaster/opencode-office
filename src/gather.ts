@@ -10,18 +10,23 @@ import { Effect, Result, Schema } from "effect";
 import type { Entries, RegistryRef, SettingValue } from "../sdk/index.ts";
 import { Settings as SecretsSettings } from "../packages/secrets/declared.ts";
 import { isEnvironment, secrets } from "../packages/secrets/handles.ts";
-import { type AssetPaths, contributedAssets } from "./features/opencode/assets.ts";
-import { machineCollection, project, type ProjectedPackage, recipeSystem } from "./features/mise-integration/projection.ts";
+import { contributedAssets } from "./features/opencode/assets.ts";
+import type { AssetPaths } from "./features/opencode/assets.ts";
+import { machineCollection, project, recipeSystem } from "./features/mise-integration/projection.ts";
+import type { ProjectedPackage } from "./features/mise-integration/projection.ts";
 import { toolProblems } from "./features/tools/admission.ts";
 import { packageDeliveryDir } from "./bound-paths.ts";
-import { declaredCommands, nameProblems, type NameProblem, type RegisteredCommand } from "./command-table.ts";
+import { declaredCommands, nameProblems } from "./command-table.ts";
+import type { NameProblem, RegisteredCommand } from "./command-table.ts";
 import type { Office } from "./office.ts";
 import { ServerVariable } from "./schema.ts";
-import { type InstalledPackage, installedPackages, type InstalledPackages, problemLine } from "./loader/definitions/inventory.ts";
+import { installedPackages, problemLine } from "./loader/definitions/inventory.ts";
+import type { InstalledPackage, InstalledPackages } from "./loader/definitions/inventory.ts";
 import { registerPackages } from "./loader/definitions/registration.ts";
 import { decodeEntry } from "./loader/definitions/settings.ts";
 import type { PackageProblem } from "./loader/sources/selection.ts";
-import { type PackageManifest, packageVariablePrefix, type RegistryHandle, settingProperties, settingVariable } from "./loader/sources/manifest-schema.ts";
+import { packageVariablePrefix, settingProperties, settingVariable } from "./loader/sources/manifest-schema.ts";
+import type { PackageManifest, RegistryHandle } from "./loader/sources/manifest-schema.ts";
 
 /** A loaded package with the claims from its setup, including its effective system recipe. */
 export type GatheredPackage = ProjectedPackage;
@@ -49,19 +54,19 @@ export type Gathered = {
   /** Every package that read, with its settings, whether or not its setup ran: for what needs definitions only. */
   inventory: InstalledPackages;
   /** The packages whose setup ran and whose entries parsed, each with its claims. */
-  packages: GatheredPackage[];
+  packages: Array<GatheredPackage>;
   /** The commands the definitions declare, whether or not setup ran. */
-  commands: DeclaredCommand[];
+  commands: Array<DeclaredCommand>;
   /** Names that break the command naming rule; each consumer decides which matter. */
-  names: NameProblem[];
+  names: Array<NameProblem>;
   /** What failed to load, set up or parse, and keys claimed twice, each with its owners. */
-  problems: GatherProblem[];
+  problems: Array<GatherProblem>;
   /** The problems the check before loading found; with any, nothing loaded. */
-  blocked?: PackageProblem[];
+  blocked?: Array<PackageProblem>;
   /** No problem and nothing unread: only then do registries say what every package registered. */
   complete: boolean;
   /** The folders under .office/ the definitions declare committed, sorted, whether or not setup ran. */
-  committed: string[];
+  committed: Array<string>;
   /** Reads a registry; throws when the gathering is incomplete. */
   entries: Entries;
   /**
@@ -76,7 +81,9 @@ export function publishedView(office: Office, gathered: Gathered): Gathered {
   function published<T extends InstalledPackage>(item: T): T {
     const dir = packageDeliveryDir(office.dir, item);
 
-    if (dir === item.dir) return item;
+    if (dir === item.dir) {
+      return item;
+    }
 
     return { ...item, dir };
   }
@@ -90,7 +97,7 @@ export function problemText(problem: GatherProblem) {
 }
 
 /** One line per distinct problem, in order. */
-export function problemLines(problems: readonly GatherProblem[]) {
+export function problemLines(problems: ReadonlyArray<GatherProblem>) {
   return [...new Set(problems.map(problemText))];
 }
 
@@ -104,7 +111,7 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
  */
 export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (office: Office, { skip = new Set<string>(), machine = false }: { skip?: ReadonlySet<string>; machine?: boolean } = {}) {
   const inventory = yield* installedPackages(office, skip, true);
-  const problems: GatherProblem[] = inventory.problems.map(({ packages, message }) => ({ packages, message }));
+  const problems: Array<GatherProblem> = inventory.problems.map(({ packages, message }) => ({ packages, message }));
   const settings = new Map(inventory.installed.map(item => [item.entry.name, item.settings]));
   const commands = [...inventory.definitions].flatMap(([owner, manifest]) => declaredCommands(manifest).map(command => ({ owner, command, settings: settings.get(owner) })));
   const committed = committedFolders(inventory.definitions);
@@ -116,7 +123,7 @@ export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (offi
   });
 
   const parsed = parseEntries(setUp, new Map(inventory.installed.map(item => [item.entry.name, item.manifest.secrets])), new Map(inventory.installed.map(item => [item.entry.name, Object.keys(settingProperties(item.manifest.settings)).map(setting => settingVariable(item.manifest.namespace, setting))])));
-  const packages: GatheredPackage[] = [];
+  const packages: Array<GatheredPackage> = [];
 
   problems.push(...parsed.problems, ...environmentProblems(parsed.entries, setUp, office));
 
@@ -124,18 +131,25 @@ export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (offi
   for (const item of inventory.installed) {
     const rows = parsed.rows.get(item.entry.name);
 
-    if (!rows) continue;
+    if (!rows) {
+      continue;
+    }
 
     const projected = yield* Effect.result(Effect.gen(function* () {
       const projection = yield* Effect.fromResult(project(item, rows.filter(row => machineCollection(row.id))));
 
-      if (machine && projection.claims.recipe) projection.system = yield* recipeSystem(item, projection.claims.recipe).pipe(Effect.mapError(message));
+      if (machine && projection.claims.recipe) {
+        projection.system = yield* recipeSystem(item, projection.claims.recipe).pipe(Effect.mapError(message));
+      }
 
       return projection;
     }));
 
-    if (Result.isSuccess(projected)) packages.push({ ...item, ...projected.success });
-    else problems.push({ packages: [item.entry.name], message: projected.failure });
+    if (Result.isSuccess(projected)) {
+      packages.push({ ...item, ...projected.success });
+    } else {
+      problems.push({ packages: [item.entry.name], message: projected.failure });
+    }
   }
 
   // Shared tools are checked across every package whose claims parsed, before anything uses them.
@@ -154,7 +168,9 @@ export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (offi
     names: nameProblems(commands),
     committed: committed.folders,
     entries: <T>(registry: RegistryRef<T>) => {
-      if (!complete) throw new Error(`cannot read ${registry.id}: the packages' registrations are incomplete: ${incomplete()}`);
+      if (!complete) {
+        throw new Error(`cannot read ${registry.id}: the packages' registrations are incomplete: ${incomplete()}`);
+      }
 
       return readEntries(added, registry);
     },
@@ -167,14 +183,17 @@ export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (offi
 /** The committed folders the definitions declare, sorted, and a problem naming both packages for each folder two of them declare. */
 function committedFolders(definitions: ReadonlyMap<string, Pick<PackageManifest, "committed">>) {
   const owners = new Map<string, string>();
-  const problems: GatherProblem[] = [];
+  const problems: Array<GatherProblem> = [];
 
   for (const [name, { committed }] of definitions) {
     for (const folder of committed) {
       const first = owners.get(folder);
 
-      if (first === undefined) owners.set(folder, name);
-      else problems.push({ packages: [first, name], named: true, message: `${folder} is declared committed by both package ${first} and package ${name}` });
+      if (first === undefined) {
+        owners.set(folder, name);
+      } else {
+        problems.push({ packages: [first, name], named: true, message: `${folder} is declared committed by both package ${first} and package ${name}` });
+      }
     }
   }
 
@@ -182,32 +201,46 @@ function committedFolders(definitions: ReadonlyMap<string, Pick<PackageManifest,
 }
 
 /** A registry's entries, sharing the frozen values. */
-export function readEntries<T>(entries: readonly Entry[], registry: RegistryRef<T>) {
+export function readEntries<T>(entries: ReadonlyArray<Entry>, registry: RegistryRef<T>) {
   // SAFETY: the id selects entries validated by the provider, whose handle supplies their type.
   return entries.flatMap(({ id, value, owner, namespace, settings, folder, root }) => id === registry.id ? [{ value: value as T, owner, namespace, settings: structuredClone(settings), folder, root }] : []);
 }
 
 /** The objects an entry's value holds, itself included, or why the value isn't plain data. */
 function entryData(value: unknown, objects = new Set<object>(), path = ""): Result.Result<Set<object>, string> {
-  if (typeof value === "number" && !Number.isFinite(value)) return Result.fail(`${path || "value"} must be finite`);
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    return Result.fail(`${path || "value"} must be finite`);
+  }
 
-  if (value === null || typeof value !== "object" || objects.has(value)) return Result.succeed(objects);
+  if (value === null || typeof value !== "object" || objects.has(value)) {
+    return Result.succeed(objects);
+  }
   const prototype = Object.getPrototypeOf(value);
 
-  if (prototype !== null && prototype !== Object.prototype && prototype !== Array.prototype) return Result.fail(`${path || "value"} must be a data object or array`);
+  if (prototype !== null && prototype !== Object.prototype && prototype !== Array.prototype) {
+    return Result.fail(`${path || "value"} must be a data object or array`);
+  }
   objects.add(value);
 
   for (const property of Reflect.ownKeys(value)) {
-    if (property === "length" && Array.isArray(value)) continue;
+    if (property === "length" && Array.isArray(value)) {
+      continue;
+    }
     const descriptor = Object.getOwnPropertyDescriptor(value, property);
     const field = path ? `${path}.${String(property)}` : String(property);
 
-    if (!descriptor || !Object.hasOwn(descriptor, "value")) return Result.fail(`${field} must be a data property`);
+    if (!descriptor || !Object.hasOwn(descriptor, "value")) {
+      return Result.fail(`${field} must be a data property`);
+    }
 
-    if (!descriptor.enumerable || typeof property === "symbol") return Result.fail(`${field} must be an enumerable string property`);
+    if (!descriptor.enumerable || typeof property === "symbol") {
+      return Result.fail(`${field} must be an enumerable string property`);
+    }
     const inner = entryData(descriptor.value, objects, field);
 
-    if (Result.isFailure(inner)) return inner;
+    if (Result.isFailure(inner)) {
+      return inner;
+    }
   }
 
   return Result.succeed(objects);
@@ -216,7 +249,9 @@ function entryData(value: unknown, objects = new Set<object>(), path = ""): Resu
 /** Freezes plain data `value` through, or says why it isn't plain data. */
 function frozen(value: unknown): Result.Result<void, string> {
   return Result.map(entryData(value), objects => {
-    for (const object of objects) Object.freeze(object);
+    for (const object of objects) {
+      Object.freeze(object);
+    }
   });
 }
 
@@ -236,13 +271,17 @@ function validateEntry({ provider, entry }: Candidate): Result.Result<void, stri
   // The schema checked the value its key reads.
   const handle: RegistryRef<unknown> = provider;
   const validated = Result.flatMap(frozen(entry.value), () => Result.flatMap(packageCode(() => decodeEntry(provider.schema, entry.value)), decoded => {
-    if (!decoded.ok) return Result.fail(decoded.error);
+    if (!decoded.ok) {
+      return Result.fail(decoded.error);
+    }
     entry.value = decoded.value;
 
     return frozen(entry.value);
   }));
 
-  if (Result.isSuccess(validated)) return validated;
+  if (Result.isSuccess(validated)) {
+    return validated;
+  }
   // An invalid entry may not have the fields its key needs.
   const key = Object.isFrozen(entry.value) ? Result.getOrUndefined(packageCode(() => handle.key?.(entry.value))) : undefined;
 
@@ -256,26 +295,34 @@ function validateEntry({ provider, entry }: Candidate): Result.Result<void, stri
  * named with its namespace and none of its settings' variables, from `variables`. A problem
  * names the package it belongs to; `rows` holds the entries of each package whose additions all passed.
  */
-export function parseEntries(setUp: SetUp[], declared: ReadonlyMap<string, PackageManifest["secrets"]> = new Map(), variables: ReadonlyMap<string, readonly string[]> = new Map()) {
+export function parseEntries(setUp: Array<SetUp>, declared: ReadonlyMap<string, PackageManifest["secrets"]> = new Map(), variables: ReadonlyMap<string, ReadonlyArray<string>> = new Map()) {
   const providers = new Map<string, RegistryHandle>();
-  const problems: GatherProblem[] = [];
-  const rows = new Map<string, Entry[]>();
-  const prepared = new Map<string, Candidate[]>();
+  const problems: Array<GatherProblem> = [];
+  const rows = new Map<string, Array<Entry>>();
+  const prepared = new Map<string, Array<Candidate>>();
 
-  for (const { registered } of setUp) for (const [id, handle] of registered.registries) providers.set(id, handle);
+  for (const { registered } of setUp) {
+    for (const [id, handle] of registered.registries) {
+      providers.set(id, handle);
+    }
+  }
 
-  const entries: Entry[] = [];
+  const entries: Array<Entry> = [];
 
   for (const { name, namespace, settings, folder, root, registered } of setUp) {
     const own = registered.additions.map(({ id, value }): Result.Result<Candidate, string> => {
       const provider = providers.get(id);
 
-      if (!provider) return Result.fail(`no provider registered ${id}`);
+      if (!provider) {
+        return Result.fail(`no provider registered ${id}`);
+      }
 
       if (id === secrets.id) {
         const refused = providedProblem(value, namespace, variables.get(name) ?? []);
 
-        if (refused !== undefined) return Result.fail(`${id}${refused}`);
+        if (refused !== undefined) {
+          return Result.fail(`${id}${refused}`);
+        }
       }
 
       return Result.mapBoth(entryData(value), { onFailure: failure => `${id}: ${failure}`, onSuccess: () => ({ provider, entry: { id, value, owner: name, namespace, settings, folder, root } }) });
@@ -286,8 +333,11 @@ export function parseEntries(setUp: SetUp[], declared: ReadonlyMap<string, Packa
       Result.succeed({ provider, entry: { id: secrets.id, value: { name: key, ...secret }, owner: name, namespace, settings, folder, root } }));
     const additions = Result.all([...own, ...fromField]);
 
-    if (Result.isFailure(additions)) problems.push({ packages: [name], message: additions.failure });
-    else prepared.set(name, additions.success);
+    if (Result.isFailure(additions)) {
+      problems.push({ packages: [name], message: additions.failure });
+    } else {
+      prepared.set(name, additions.success);
+    }
   }
 
   for (const [name, additions] of prepared) {
@@ -308,24 +358,34 @@ export function parseEntries(setUp: SetUp[], declared: ReadonlyMap<string, Packa
 }
 
 /** Why a package's own addition `value` to the secrets registry is refused, after the registry's id; none when it may add it. */
-function providedProblem(value: unknown, namespace: string, variables: readonly string[]): string | undefined {
-  if (value === null || typeof value !== "object") return undefined;
+function providedProblem(value: unknown, namespace: string, variables: ReadonlyArray<string>): string | undefined {
+  if (value === null || typeof value !== "object") {
+    return undefined;
+  }
 
-  if (Object.hasOwn(value, "generate")) return ": a generated secret comes only from a definition's secrets field";
+  if (Object.hasOwn(value, "generate")) {
+    return ": a generated secret comes only from a definition's secrets field";
+  }
   const name: unknown = Reflect.get(value, "name");
 
-  if (typeof name !== "string") return undefined;
+  if (typeof name !== "string") {
+    return undefined;
+  }
 
-  if (!name.startsWith(packageVariablePrefix(namespace))) return ` ${name}: must start with the package's namespace in capitals and _ for -, such as ${packageVariablePrefix(namespace)}`;
+  if (!name.startsWith(packageVariablePrefix(namespace))) {
+    return ` ${name}: must start with the package's namespace in capitals and _ for -, such as ${packageVariablePrefix(namespace)}`;
+  }
 
-  if (variables.includes(name)) return ` ${name}: is also the variable of one of the package's settings`;
+  if (variables.includes(name)) {
+    return ` ${name}: is also the variable of one of the package's settings`;
+  }
 }
 
 /**
  * The office's own secrets, the secrets package's `entries` setting, and those the `office` package
  * declares have one owner, `office`, and one store: a name both give is refused, naming both.
  */
-function officeOwnerProblems(entries: Entry[], setUp: SetUp[]): GatherProblem[] {
+function officeOwnerProblems(entries: Array<Entry>, setUp: Array<SetUp>): Array<GatherProblem> {
   const settings = setUp.find(item => item.name === secrets.id)?.settings.entries;
   const own = new Set(Array.isArray(settings) ? settings.flatMap(entry => entry !== null && typeof entry === "object" && !Array.isArray(entry) && typeof entry.name === "string" ? [entry.name] : []) : []);
 
@@ -342,38 +402,47 @@ const isServerVariable = Schema.is(ServerVariable);
  * from one file: each name must be one the server may take and not one `opencode.env_commands`
  * sets, and only one owner may declare it. The office's own entries are the secrets package's.
  */
-function environmentProblems(entries: Entry[], setUp: SetUp[], office: Pick<Office, "opencode">): GatherProblem[] {
+function environmentProblems(entries: Array<Entry>, setUp: Array<SetUp>, office: Pick<Office, "opencode">): Array<GatherProblem> {
   const settings = Schema.decodeUnknownResult(SecretsSettings)(setUp.find(item => item.name === secrets.id)?.settings ?? {});
   const own = Result.isSuccess(settings) ? settings.success.entries.flatMap(entry => isEnvironment(entry) ? [{ owner: "office", name: entry.name, by: secrets.id }] : []) : [];
   const declared = [...readEntries(entries, secrets).flatMap(({ owner, value }) => isEnvironment(value) ? [{ owner, name: value.name, by: owner }] : []), ...own];
   const commands = Object.keys(office.opencode.managed?.envCommands ?? {});
-  const problems: GatherProblem[] = [];
+  const problems: Array<GatherProblem> = [];
   const first = new Map<string, (typeof declared)[number]>();
 
   for (const secret of declared) {
     const earlier = first.get(secret.name);
 
-    if (!isServerVariable(secret.name)) problems.push({ packages: [secret.by], message: `secrets ${secret.name}: env: true, but the managed OpenCode server reserves ${secret.name} for its startup` });
-    else if (commands.includes(secret.name)) problems.push({ packages: [secret.by], message: `secrets ${secret.name}: env: true, but opencode.env_commands also sets ${secret.name}; remove one` });
+    if (!isServerVariable(secret.name)) {
+      problems.push({ packages: [secret.by], message: `secrets ${secret.name}: env: true, but the managed OpenCode server reserves ${secret.name} for its startup` });
+    } else if (commands.includes(secret.name)) {
+      problems.push({ packages: [secret.by], message: `secrets ${secret.name}: env: true, but opencode.env_commands also sets ${secret.name}; remove one` });
+    }
 
-    if (earlier === undefined) first.set(secret.name, secret);
+    if (earlier === undefined) {
+      first.set(secret.name, secret);
+    }
     // One owner's name twice is refused already, by its key or as the office's own.
-    else if (earlier.owner !== secret.owner) problems.push({ packages: [earlier.by, secret.by], named: true, message: `secrets ${secret.name} is declared env: true by both ${earlier.owner} and ${secret.owner}, which would set one server variable; rename one` });
+    else if (earlier.owner !== secret.owner) {
+      problems.push({ packages: [earlier.by, secret.by], named: true, message: `secrets ${secret.name} is declared env: true by both ${earlier.owner} and ${secret.owner}, which would set one server variable; rename one` });
+    }
   }
 
   return problems;
 }
 
 /** Two entries of one registry with the same key, each registry's `key` and `keyScope` deciding. */
-function keyProblems(entries: Entry[], providers: Map<string, RegistryHandle>): GatherProblem[] {
-  const problems: GatherProblem[] = [];
+function keyProblems(entries: Array<Entry>, providers: Map<string, RegistryHandle>): Array<GatherProblem> {
+  const problems: Array<GatherProblem> = [];
   const claimed = new Map<string, string>();
   const claimant = (owner: string) => `package ${owner}`;
 
   for (const { id, value, owner } of entries) {
     const provider: (RegistryRef<unknown> & { readonly keyScope?: "office" | "package" }) | undefined = providers.get(id) ?? (id === secrets.id ? secrets : undefined);
 
-    if (!provider?.key) continue;
+    if (!provider?.key) {
+      continue;
+    }
     let key: unknown;
 
     try {
@@ -392,9 +461,13 @@ function keyProblems(entries: Entry[], providers: Map<string, RegistryHandle>): 
     const first = claimed.get(at);
     const packages = [...new Set([first, owner])].filter((name): name is string => name !== undefined);
 
-    if (first === undefined) claimed.set(at, owner);
-    else if (first === owner) problems.push({ packages, named: true, message: `${id} ${key} added twice by ${claimant(owner)}` });
-    else problems.push({ packages, named: true, message: `${id} ${key} claimed by both ${claimant(first)} and ${claimant(owner)}` });
+    if (first === undefined) {
+      claimed.set(at, owner);
+    } else if (first === owner) {
+      problems.push({ packages, named: true, message: `${id} ${key} added twice by ${claimant(owner)}` });
+    } else {
+      problems.push({ packages, named: true, message: `${id} ${key} claimed by both ${claimant(first)} and ${claimant(owner)}` });
+    }
   }
 
   return problems;

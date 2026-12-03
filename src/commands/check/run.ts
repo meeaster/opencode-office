@@ -7,13 +7,18 @@ import { matchesServerUnit, requireServerConsent } from "../../features/opencode
 import { planServer, serverReport } from "../../features/opencode/host-server.ts";
 import { unitStatus } from "../../features/systemd/units.ts";
 import { officeCommands } from "../../features/tools/host-tools.ts";
-import { type Gathered, gatherPackages } from "../../gather.ts";
-import { type Office, OfficeError } from "../../office.ts";
-import { onTerminal, type Reporter, type Stage } from "../../report/index.ts";
+import { gatherPackages } from "../../gather.ts";
+import type { Gathered } from "../../gather.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
+import { onTerminal } from "../../report/index.ts";
+import type { Reporter, Stage } from "../../report/index.ts";
 import { commandOffice, exitStatus, inReader, OfficeFlag, VerboseFlag, withReporter } from "../invocation.ts";
-import { anyFailure, checkLine, context, messageOf, type Report } from "./context.ts";
+import { anyFailure, checkLine, context, messageOf } from "./context.ts";
+import type { Report } from "./context.ts";
 import { firewallChecks, officeToolChecks, officeToolLookup, shellCheck, toolsNotes } from "./host.ts";
-import { type Emit, inOrder } from "./ordered.ts";
+import { inOrder } from "./ordered.ts";
+import type { Emit } from "./ordered.ts";
 import { drift, packageChecks, panelChecks, withdrawnClones } from "./packages.ts";
 import { effectCheck, outsideSection, versionChecks } from "./repository.ts";
 import { runtime } from "./runtime.ts";
@@ -30,7 +35,7 @@ const concurrency = 4;
 export const check = Effect.fn("check.check")(function* (office: Office, stage?: Stage, verbose = false, gathered?: Gathered) {
   const counts = yield* Ref.make({ passed: 0, warnings: 0, failed: 0 });
   // The stage gets the checks' lines when the check moves to its next step, and at the end.
-  const queued = yield* Ref.make<readonly { kind: "warn" | "error" | "note"; text: string }[]>([]);
+  const queued = yield* Ref.make<ReadonlyArray<{ kind: "warn" | "error" | "note"; text: string }>>([]);
   const flush = stage === undefined ? Effect.void : Effect.flatMap(Ref.getAndSet(queued, []), lines => Effect.forEach(lines, ({ kind, text }) => stage[kind](text), { discard: true }));
   const detail = (text: string) => Effect.andThen(flush, stage?.detail(text) ?? Effect.void);
   // Every line goes to the console as it comes without a stage, `plain` where it reads differently there; a stage shows notes only when verbose.
@@ -57,7 +62,9 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
 
   yield* report(problems.length === 0, "office.yaml and folders", problems.length === 0 ? "in sync" : `${problems.length} problems`);
 
-  for (const problem of problems) yield* show("error", problem, `     - ${problem}`);
+  for (const problem of problems) {
+    yield* show("error", problem, `     - ${problem}`);
+  }
 
   // Each step's own output, performed in this order whichever finishes first.
   const step = <E, R>(body: (output: { report: Report; show: typeof show; detail: typeof detail; stage?: Pick<Stage, "detail"> }) => Effect.Effect<unknown, E, R>) => (emit: Emit) => Effect.asVoid(body({
@@ -75,7 +82,9 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
     step(output => Effect.flatMap(toolsNotes(office), notes => Effect.forEach(notes, note => output.report("warn", "tools", note), { discard: true }))),
     step(output => firewallChecks(office, output.report)),
     step(output => Effect.gen(function* () {
-      for (const line of yield* machineReport(office, yield* machineReconciliation, run.claims)) yield* output.report(line.ok, line.name, line.detail);
+      for (const line of yield* machineReport(office, yield* machineReconciliation, run.claims)) {
+        yield* output.report(line.ok, line.name, line.detail);
+      }
     })),
     step(output => office.opencode.managed === undefined ? Effect.void : anyFailure(Effect.gen(function* () {
       yield* requireServerConsent(office);
@@ -109,8 +118,11 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
   const { passed, warnings, failed } = yield* Ref.get(counts);
   const summary = `${passed} passed, ${warnings} warnings, ${failed} failed`;
 
-  if (failed) yield* stage?.fail(summary) ?? Effect.void;
-  else yield* stage?.done(summary) ?? Effect.void;
+  if (failed) {
+    yield* stage?.fail(summary) ?? Effect.void;
+  } else {
+    yield* stage?.done(summary) ?? Effect.void;
+  }
 
   return failed === 0;
 }, Effect.scoped);
@@ -121,11 +133,16 @@ export const checkStage = Effect.fnUntraced(function* (office: Office, reporter:
   const ok = yield* check(office, reporter.interactive ? stage : undefined, verbose, gathered);
 
   if (!reporter.interactive) {
-    if (ok) yield* stage.done("office check passed");
-    else yield* stage.fail("office check found problems");
+    if (ok) {
+      yield* stage.done("office check passed");
+    } else {
+      yield* stage.fail("office check found problems");
+    }
   }
 
-  if (!ok) return yield* new OfficeError({ message: "Fix the reported checks and run office check again" });
+  if (!ok) {
+    return yield* new OfficeError({ message: "Fix the reported checks and run office check again" });
+  }
 });
 
 export const checkCommand = Command.make("check", {}, () => inReader(Effect.gen(function* () {
@@ -137,7 +154,9 @@ export const checkCommand = Command.make("check", {}, () => inReader(Effect.gen(
       yield* checkStage(office, reporter, verbose);
       yield* reporter.finish([]);
     }), { verbose });
-  } else if (!(yield* check(office))) yield* exitStatus(1);
+  } else if (!(yield* check(office))) {
+    yield* exitStatus(1);
+  }
 }))).pipe(
   Command.withDescription("report drift from office.yaml and the tool, the running containers and opted-in managed OpenCode, the applied settings included; it writes nothing (office sync publishes them)"),
   Command.withShortDescription("report drift from office.yaml and the tool, the running services and managed OpenCode; writes nothing"),

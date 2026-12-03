@@ -6,7 +6,8 @@
 import { accessSync, constants } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 
-import { Cache, type Context, Effect, FileSystem, Option, type PlatformError, Result, Schema } from "effect";
+import { Cache, Effect, FileSystem, Option, Result, Schema } from "effect";
+import type { Context, PlatformError } from "effect";
 import { ChildProcess } from "effect/process";
 
 import { path as pathVariable } from "../../../lib/env.ts";
@@ -15,8 +16,10 @@ import { decode, openDecodeOptions, parseJson } from "../../../parse.ts";
 import { stream } from "../../../report/index.ts";
 import { machineFolders } from "../../machine/paths.ts";
 import { managedMisePath } from "../tools-root.ts";
-import { type Isolation, MiseFailed, type MiseOperations, type MiseServices, MiseUnreadable, miseWarnings, type PlannedTool, type Program, type ToolRegistry, type Variables } from "./data.ts";
-import { type Ran, runCommand } from "../process.ts";
+import { MiseFailed, MiseUnreadable, miseWarnings } from "./data.ts";
+import type { Isolation, MiseOperations, MiseServices, PlannedTool, Program, ToolRegistry, Variables } from "./data.ts";
+import { runCommand } from "../process.ts";
+import type { Ran } from "../process.ts";
 import { hostWrappers } from "../sfw.ts";
 
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -33,7 +36,9 @@ const succeeded = (ran: Ran) => ran.status === 0 ? Effect.succeed(ran) : Effect.
 function readJson<S extends Schema.ConstraintDecoder<unknown>>(schema: S, text: string, stderr = ""): Result.Result<S["Type"], MiseUnreadable> {
   const parsed = parseJson(text);
 
-  if (Result.isFailure(parsed)) return Result.fail(new MiseUnreadable({ json: false, issues: [parsed.failure], stderr }));
+  if (Result.isFailure(parsed)) {
+    return Result.fail(new MiseUnreadable({ json: false, issues: [parsed.failure], stderr }));
+  }
   const read = decode(schema, parsed.success, openDecodeOptions);
 
   return Result.isFailure(read) ? Result.fail(new MiseUnreadable({ json: true, issues: read.failure, stderr })) : Result.succeed(read.success);
@@ -45,16 +50,22 @@ const Registry = Schema.Array(Schema.Struct({ short: Schema.String, backends: Sc
 export function parseRegistry(json: string): Result.Result<ToolRegistry, string> {
   const read = readJson(Registry, json);
 
-  if (Result.isFailure(read)) return Result.fail(read.failure.json ? `mise registry --json: ${read.failure.issues.join("; ")}` : read.failure.issues.join("; "));
+  if (Result.isFailure(read)) {
+    return Result.fail(read.failure.json ? `mise registry --json: ${read.failure.issues.join("; ")}` : read.failure.issues.join("; "));
+  }
   const registry = new Map<string, string>();
 
   for (const { short, backends } of read.success) {
-    if (backends[0] !== undefined) registry.set(short, backends[0]);
+    if (backends[0] !== undefined) {
+      registry.set(short, backends[0]);
+    }
   }
 
   for (const { aliases = [], backends } of read.success) {
     for (const alias of aliases) {
-      if (backends[0] !== undefined && !registry.has(alias)) registry.set(alias, backends[0]);
+      if (backends[0] !== undefined && !registry.has(alias)) {
+        registry.set(alias, backends[0]);
+      }
     }
   }
 
@@ -79,9 +90,13 @@ function plannedInstalls({ stdout, stderr }: Ran): Result.Result<Map<string, str
   for (const line of stdout.split("\n")) {
     const match = /^Would install (\S+)@([^@\s]+)$/.exec(line.trim());
 
-    if (match === null) continue;
+    if (match === null) {
+      continue;
+    }
 
-    if (selected.has(match[1])) return Result.fail(new MiseUnreadable({ json: true, issues: [`mise planned ${match[1]} twice`], stderr }));
+    if (selected.has(match[1])) {
+      return Result.fail(new MiseUnreadable({ json: true, issues: [`mise planned ${match[1]} twice`], stderr }));
+    }
     selected.set(match[1], match[2]);
   }
 
@@ -89,7 +104,7 @@ function plannedInstalls({ stdout, stderr }: Ran): Result.Result<Map<string, str
 }
 
 /** The planning mise.toml: `age` for every tool, then each tool at `latest`, with its prereleases and its own age where it has them. */
-export function planningToml(age: string, tools: readonly PlannedTool[]): string {
+export function planningToml(age: string, tools: ReadonlyArray<PlannedTool>): string {
   const lines = tools.map(tool => {
     const options = [...(tool.prerelease === true ? ["prerelease = true"] : []), ...(tool.age === undefined ? [] : [`minimum_release_age = ${JSON.stringify(tool.age)}`])];
 
@@ -112,7 +127,9 @@ export function isolatedEnvironment(base: Environment, shims: string, { root, tr
   for (const [key, value] of Object.entries(base)) {
     // __MISE_ too: an activated shell's __MISE_DIFF makes mise strip the PATH entries it thinks it
     // added, the runtimes' folders among them.
-    if (value !== undefined && !key.startsWith("MISE_") && !key.startsWith("__MISE_")) env[key] = value;
+    if (value !== undefined && !key.startsWith("MISE_") && !key.startsWith("__MISE_")) {
+      env[key] = value;
+    }
   }
 
   const found = [...runtimes, ...(env.PATH ?? "").split(":").filter(dir => dir !== "" && dir !== shims && !runtimes.includes(dir))].join(":");
@@ -162,10 +179,10 @@ export const make = (services: Context.Context<MiseServices>): Effect.Effect<Mis
   const provided = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provideContext(effect, services);
 
   /** Runs `argv` to its end with its output kept: in `cwd`, with exactly `env`, or the caller's environment and `env` over it with `extendEnv`. */
-  const ran = (argv: readonly string[], options: { cwd?: string; env?: Environment; extendEnv?: boolean; timeout?: number }) => provided(runCommand(argv, options));
+  const ran = (argv: ReadonlyArray<string>, options: { cwd?: string; env?: Environment; extendEnv?: boolean; timeout?: number }) => provided(runCommand(argv, options));
 
   /** Runs `argv` with the caller's environment and `env` over it, its output to the running stage. */
-  const streamed = (argv: readonly string[], options: { cwd?: string; env?: Environment; timeout?: number }) => Effect.gen(function* () {
+  const streamed = (argv: ReadonlyArray<string>, options: { cwd?: string; env?: Environment; timeout?: number }) => Effect.gen(function* () {
     const base = yield* callerEnvironment;
     const [command = "", ...args] = argv;
     const result = yield* provided(stream(command, args, { cwd: options.cwd, timeout: options.timeout, env: { ...base, ...options.env } })).pipe(Effect.orDie);
@@ -202,15 +219,15 @@ export const make = (services: Context.Context<MiseServices>): Effect.Effect<Mis
   const version = (path: string) => oncePerFile(versions, path, readVersion);
 
   /** Runs mise without config from `/`; what it printed, trimmed, or undefined when it failed. */
-  const hostAnswer = (mise: string, args: readonly string[]) => ran([mise, ...args], { cwd: "/", timeout: 600_000, env: noConfig, extendEnv: true }).pipe(
+  const hostAnswer = (mise: string, args: ReadonlyArray<string>) => ran([mise, ...args], { cwd: "/", timeout: 600_000, env: noConfig, extendEnv: true }).pipe(
     Effect.map(result => result.status === 0 ? result.stdout.trim() : undefined),
   );
 
   /** Runs mise in `dir` with the caller's environment and `env` over it, never asking. */
-  const inFolder = (program: Program, dir: string, args: readonly string[], env: Environment = {}) => ran([...program.argv, ...args], { cwd: dir, env: { ...program.env, ...env, MISE_YES: "1" }, extendEnv: true });
+  const inFolder = (program: Program, dir: string, args: ReadonlyArray<string>, env: Environment = {}) => ran([...program.argv, ...args], { cwd: dir, env: { ...program.env, ...env, MISE_YES: "1" }, extendEnv: true });
 
   /** Runs an isolated mise; succeeds with what it printed. */
-  const isolated = (program: Program, isolation: Isolation, args: readonly string[], extra: Environment = {}) => Effect.gen(function* () {
+  const isolated = (program: Program, isolation: Isolation, args: ReadonlyArray<string>, extra: Environment = {}) => Effect.gen(function* () {
     const { miseShims } = yield* machineFolders;
     const env = { ...isolatedEnvironment(yield* callerEnvironment, miseShims, isolation), ...program.env, ...extra };
 
@@ -225,7 +242,7 @@ export const make = (services: Context.Context<MiseServices>): Effect.Effect<Mis
    * Runs `body` with an environment in which mise reads only `files`, in the order mise's global
    * conf.d holds their links. The scratch folder goes when it returns.
    */
-  const inScope = <A, E>(files: readonly string[], body: (env: Environment) => Effect.Effect<A, E>) => Effect.scoped(Effect.gen(function* () {
+  const inScope = <A, E>(files: ReadonlyArray<string>, body: (env: Environment) => Effect.Effect<A, E>) => Effect.scoped(Effect.gen(function* () {
     const env = yield* provided(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "office-system-" });
@@ -234,7 +251,9 @@ export const make = (services: Context.Context<MiseServices>): Effect.Effect<Mis
       yield* fs.makeDirectory(conf);
       yield* fs.makeDirectory(join(dir, "system"));
 
-      for (const [index, file] of files.entries()) yield* fs.symlink(file, join(conf, `${String(index).padStart(2, "0")}-${basename(file)}`));
+      for (const [index, file] of files.entries()) {
+        yield* fs.symlink(file, join(conf, `${String(index).padStart(2, "0")}-${basename(file)}`));
+      }
       const base = yield* callerEnvironment;
 
       return { ...Object.fromEntries(Object.entries(base).filter(([name]) => !foreignConfig.includes(name))), MISE_CONFIG_DIR: dir, MISE_SYSTEM_CONFIG_DIR: join(dir, "system") };
@@ -246,10 +265,14 @@ export const make = (services: Context.Context<MiseServices>): Effect.Effect<Mis
   const readRegistry = (mise: string) => Effect.gen(function* () {
     const result = yield* ran([mise, "registry", "--json"], { cwd: "/", timeout: 60_000, env: { MISE_NO_CONFIG: "1" }, extendEnv: true });
 
-    if (result.status !== 0) return yield* new OfficeError({ message: `${mise} registry --json failed: ${result.stderr.trim() || `exit status ${result.status}`}` });
+    if (result.status !== 0) {
+      return yield* new OfficeError({ message: `${mise} registry --json failed: ${result.stderr.trim() || `exit status ${result.status}`}` });
+    }
     const registry = parseRegistry(result.stdout);
 
-    if (Result.isFailure(registry)) return yield* new OfficeError({ message: registry.failure });
+    if (Result.isFailure(registry)) {
+      return yield* new OfficeError({ message: registry.failure });
+    }
 
     return registry.success;
   });
@@ -272,21 +295,31 @@ export const make = (services: Context.Context<MiseServices>): Effect.Effect<Mis
       const folders = yield* machineFolders;
       const managed = managedMisePath(folders);
 
-      if (yield* isExecutable(managed)) return managed;
+      if (yield* isExecutable(managed)) {
+        return managed;
+      }
       const skip = [resolve(hostWrappers(folders)), folders.miseShims];
       const pathDirs = (yield* pathVariable).split(":").filter(entry => isAbsolute(entry)).map(entry => resolve(entry)).sort();
       const dirs = new Set([join(folders.home, ".local/bin"), "/usr/local/bin", "/usr/bin", "/bin", ...pathDirs]);
       let script: string | undefined;
 
       for (const dir of dirs) {
-        if (skip.includes(dir)) continue;
+        if (skip.includes(dir)) {
+          continue;
+        }
         const path = join(dir, "mise");
 
-        if (!(yield* isExecutable(path))) continue;
+        if (!(yield* isExecutable(path))) {
+          continue;
+        }
 
-        if (yield* isNative(path)) return path;
+        if (yield* isNative(path)) {
+          return path;
+        }
 
-        if (script === undefined && (yield* version(path)) !== undefined) script = path;
+        if (script === undefined && (yield* version(path)) !== undefined) {
+          script = path;
+        }
       }
 
       return script;
@@ -332,7 +365,9 @@ export const make = (services: Context.Context<MiseServices>): Effect.Effect<Mis
     listsRelease: (program, isolation, tool, version) => Effect.gen(function* () {
       const result = yield* isolated(program, isolation, ["ls-remote", tool, version], { MISE_MINIMUM_RELEASE_AGE: "0d" });
 
-      if (result.status !== 0) return yield* failed(result);
+      if (result.status !== 0) {
+        return yield* failed(result);
+      }
 
       return { listed: result.stdout.split("\n").some(line => line.trim() === version), warnings: miseWarnings(result.stderr) };
     }),

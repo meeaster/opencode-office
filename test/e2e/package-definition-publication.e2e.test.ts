@@ -97,7 +97,9 @@ test("an overlapping or interrupted collector cannot republish an explicitly wit
     while (!output.includes("collection-paused")) {
       const chunk = await reader.read();
 
-      if (chunk.done) throw new Error(`collector exited before barrier: ${output}${await new Response(child.stderr).text()}`);
+      if (chunk.done) {
+        throw new Error(`collector exited before barrier: ${output}${await new Response(child.stderr).text()}`);
+      }
       output += Buffer.from(chunk.value).toString();
     }
 
@@ -115,7 +117,9 @@ test("an overlapping or interrupted collector cannot republish an explicitly wit
   for (let i = 0; ; i++) {
     try { process.kill(-killed.pid, 0); } catch { break; }
 
-    if (i === 250) throw new Error("the killed sync's processes did not exit");
+    if (i === 250) {
+      throw new Error("the killed sync's processes did not exit");
+    }
     await Bun.sleep(20);
   }
 

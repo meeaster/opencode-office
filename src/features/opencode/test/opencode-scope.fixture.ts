@@ -39,7 +39,7 @@ export function command(name: string) {
     }};`;
 }
 
-export function gitAt(dir: string, env: Record<string, string>, ...args: string[]) {
+export function gitAt(dir: string, env: Record<string, string>, ...args: Array<string>) {
   const res = Bun.spawnSync(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], { cwd: dir, env });
   expect(res.exitCode, res.stderr.toString()).toBe(0);
 
@@ -58,7 +58,9 @@ export function snapshot(dir: string) {
       if (info.isDirectory()) {
         entries[path] = `folder ${info.mode}`;
         walk(path);
-      } else entries[path] = `${info.mode} ${readFileSync(join(dir, path), "base64")}`;
+      } else {
+        entries[path] = `${info.mode} ${readFileSync(join(dir, path), "base64")}`;
+      }
     }
   };
 
@@ -104,7 +106,9 @@ export function scopeFixture() {
     mkdirSync(join(dir, "repos/sibling"), { recursive: true });
 
     // Two working repositories at the office's root, and a repository nested in one of them.
-    for (const checkout of [builder, repo, join(dir, "repos/sibling")]) expect(Bun.spawnSync(["git", "init", "-q", checkout], { env }).exitCode).toBe(0);
+    for (const checkout of [builder, repo, join(dir, "repos/sibling")]) {
+      expect(Bun.spawnSync(["git", "init", "-q", checkout], { env }).exitCode).toBe(0);
+    }
 
     const yaml = `name: sample\nstate: ${home}/office-state\nopencode: {mode: host, url: ${endpoint}}\n`;
     const select = (selection: string) => write(join(dir, "office.yaml"), yaml + selection);
@@ -119,7 +123,7 @@ export function scopeFixture() {
     write(join(builder, ".opencode/plugins/independent.js"), command("native-command"));
     write(join(repo, "opencode.json"), '{"commands":{"scope-setting":{"description":"direct-repo","template":"Repo"}}}');
 
-    const run = async (args: string[], status = 0, executable = office) => {
+    const run = async (args: Array<string>, status = 0, executable = office) => {
       const proc = Bun.spawn([executable, ...args], { cwd: dir, env: args.includes("inspect") ? { ...env, PATH: join(home, "empty") } : env, stdout: "pipe", stderr: "pipe" });
       const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
 
@@ -140,7 +144,9 @@ export type ScopeFixture = ReturnType<ReturnType<typeof scopeFixture>["fixture"]
 export function pluginRemote(f: ScopeFixture, files: Record<string, string>) {
   const remote = join(f.home, "remote");
 
-  for (const [name, text] of Object.entries(files)) write(join(remote, name), text);
+  for (const [name, text] of Object.entries(files)) {
+    write(join(remote, name), text);
+  }
   gitAt(remote, f.env, "init", "-q");
   gitAt(remote, f.env, "add", ".");
   gitAt(remote, f.env, "commit", "-qm", "plugin");

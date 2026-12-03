@@ -55,11 +55,11 @@ export class UserSystemd extends Context.Service<UserSystemd, {
    * Enables units (a name, or a unit file's path), starting them with `start`. The manager reloads
    * after it, unless `reload` is false, which leaves each unit needing a reload.
    */
-  readonly enable: (units: readonly string[], options?: { readonly start?: boolean; readonly reload?: boolean }) => Effect.Effect<void, OfficeError>;
+  readonly enable: (units: ReadonlyArray<string>, options?: { readonly start?: boolean; readonly reload?: boolean }) => Effect.Effect<void, OfficeError>;
   /** Stops and disables units; the manager reloads after it. */
-  readonly disable: (units: readonly string[]) => Effect.Effect<void, OfficeError>;
+  readonly disable: (units: ReadonlyArray<string>) => Effect.Effect<void, OfficeError>;
   readonly start: (unit: string) => Effect.Effect<void, OfficeError>;
-  readonly stop: (units: readonly string[]) => Effect.Effect<void, OfficeError>;
+  readonly stop: (units: ReadonlyArray<string>) => Effect.Effect<void, OfficeError>;
   readonly restart: (unit: string) => Effect.Effect<void, OfficeError>;
   /** Restarts a running unit; a stopped one stays stopped. */
   readonly tryRestart: (unit: string) => Effect.Effect<void, OfficeError>;
@@ -73,12 +73,14 @@ export class UserSystemd extends Context.Service<UserSystemd, {
 }>()("office/UserSystemd") {
   static readonly layer = Layer.effect(UserSystemd, Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const ran = (argv: readonly string[]) => runCommand(argv).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+    const ran = (argv: ReadonlyArray<string>) => runCommand(argv).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
-    const systemctl = Effect.fnUntraced(function* (args: readonly string[]) {
+    const systemctl = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
       const result = yield* ran(["systemctl", "--user", ...args]);
 
-      if (result.status !== 0) return yield* new OfficeError({ message: `systemctl --user ${args.join(" ")} failed: ${result.stderr.trim() || "see systemd's user journal"}` });
+      if (result.status !== 0) {
+        return yield* new OfficeError({ message: `systemctl --user ${args.join(" ")} failed: ${result.stderr.trim() || "see systemd's user journal"}` });
+      }
 
       return result.stdout;
     });
@@ -97,9 +99,13 @@ export class UserSystemd extends Context.Service<UserSystemd, {
         const next = read("NextElapseUSecRealtime");
         const last = read("LastTriggerUSec");
 
-        if (next !== "") schedule.next = next;
+        if (next !== "") {
+          schedule.next = next;
+        }
 
-        if (last !== "") schedule.last = last;
+        if (last !== "") {
+          schedule.last = last;
+        }
 
         return schedule;
       }),
@@ -109,21 +115,23 @@ export class UserSystemd extends Context.Service<UserSystemd, {
         for (const line of (yield* systemctl(["show-environment"])).split("\n")) {
           const at = line.indexOf("=");
 
-          if (at > 0 && !(line.slice(0, at) in entries)) entries[line.slice(0, at)] = line.slice(at + 1);
+          if (at > 0 && !(line.slice(0, at) in entries)) {
+            entries[line.slice(0, at)] = line.slice(at + 1);
+          }
         }
 
         return entries;
       }).pipe(Effect.withSpan("UserSystemd.environment")),
-      enable: Effect.fn("UserSystemd.enable")(function* (units: readonly string[], { start = false, reload = true }: { readonly start?: boolean; readonly reload?: boolean } = {}) {
+      enable: Effect.fn("UserSystemd.enable")(function* (units: ReadonlyArray<string>, { start = false, reload = true }: { readonly start?: boolean; readonly reload?: boolean } = {}) {
         yield* systemctl(["enable", ...(reload ? [] : ["--no-reload"]), ...(start ? ["--now"] : []), ...units]);
       }),
-      disable: Effect.fn("UserSystemd.disable")(function* (units: readonly string[]) {
+      disable: Effect.fn("UserSystemd.disable")(function* (units: ReadonlyArray<string>) {
         yield* systemctl(["disable", "--now", ...units]);
       }),
       start: Effect.fn("UserSystemd.start")(function* (unit: string) {
         yield* systemctl(["start", unit]);
       }),
-      stop: Effect.fn("UserSystemd.stop")(function* (units: readonly string[]) {
+      stop: Effect.fn("UserSystemd.stop")(function* (units: ReadonlyArray<string>) {
         yield* systemctl(["stop", ...units]);
       }),
       restart: Effect.fn("UserSystemd.restart")(function* (unit: string) {
@@ -136,7 +144,9 @@ export class UserSystemd extends Context.Service<UserSystemd, {
       queue: Effect.fn("UserSystemd.queue")(function* (unit: string, script: string) {
         const result = yield* ran(["systemd-run", "--user", "--collect", "--no-block", "--quiet", "--unit", unit, "/bin/sh", "-c", script]);
 
-        if (result.status !== 0) return yield* new OfficeError({ message: `systemd-run --user --unit ${unit} failed: ${result.stderr.trim() || "see systemd's user journal"}` });
+        if (result.status !== 0) {
+          return yield* new OfficeError({ message: `systemd-run --user --unit ${unit} failed: ${result.stderr.trim() || "see systemd's user journal"}` });
+        }
       }),
     });
   }));

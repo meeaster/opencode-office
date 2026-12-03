@@ -22,9 +22,13 @@ function identifierParts(identifier: string): [string, number, string] {
 function compareIdentifiers(a: string, b: string): number {
   const [aNumeric, bNumeric] = [/^\d+$/.test(a), /^\d+$/.test(b)];
 
-  if (aNumeric && bNumeric) return Number(a) - Number(b);
+  if (aNumeric && bNumeric) {
+    return Number(a) - Number(b);
+  }
 
-  if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
+  if (aNumeric !== bNumeric) {
+    return aNumeric ? -1 : 1;
+  }
 
   const [left, right] = [identifierParts(a), identifierParts(b)];
   const text = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
@@ -33,15 +37,19 @@ function compareIdentifiers(a: string, b: string): number {
 }
 
 /** Compares dotted identifiers part by part, a missing one first. */
-function compareParts(left: string[], right: string[]): number {
+function compareParts(left: Array<string>, right: Array<string>): number {
   for (let index = 0; index < Math.max(left.length, right.length); index++) {
     const [a, b] = [left[index], right[index]];
 
-    if (a === undefined || b === undefined) return a === b ? 0 : a === undefined ? -1 : 1;
+    if (a === undefined || b === undefined) {
+      return a === b ? 0 : a === undefined ? -1 : 1;
+    }
 
     const order = compareIdentifiers(a, b);
 
-    if (order !== 0) return Math.sign(order);
+    if (order !== 0) {
+      return Math.sign(order);
+    }
   }
 
   return 0;
@@ -57,13 +65,19 @@ function compareParts(left: string[], right: string[]): number {
 export function compareToolVersions(left: string, right: string): number | undefined {
   const [a, b] = [orderable.exec(left), orderable.exec(right)];
 
-  if (a === null || b === null) return undefined;
+  if (a === null || b === null) {
+    return undefined;
+  }
 
   const core = compareParts(a[1].split("."), b[1].split("."));
 
-  if (core !== 0) return core;
+  if (core !== 0) {
+    return core;
+  }
 
-  if (a[2] === undefined || b[2] === undefined) return a[2] === b[2] ? 0 : a[2] === undefined ? 1 : -1;
+  if (a[2] === undefined || b[2] === undefined) {
+    return a[2] === b[2] ? 0 : a[2] === undefined ? 1 : -1;
+  }
 
   return compareParts(a[2].split("."), b[2].split("."));
 }

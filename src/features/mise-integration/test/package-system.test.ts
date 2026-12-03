@@ -9,7 +9,8 @@ import { run as runEffect } from "../../../../test/support/effect.ts";
 import { installedPackages } from "../../../loader/definitions/inventory.ts";
 import { requiredPackages } from "../../../loader/sources/selection.ts";
 import { project } from "../projection.ts";
-import { mise, type Recipe } from "../../../../packages/mise-integration/handles.ts";
+import { mise } from "../../../../packages/mise-integration/handles.ts";
+import type { Recipe } from "../../../../packages/mise-integration/handles.ts";
 import { demo, dir, fragment, mode, notes, office, on, ready, recipe, systemOffice, write } from "./package-system.fixture.ts";
 import { readOffice } from "../../../../test/support/office.ts";
 
@@ -58,8 +59,11 @@ test("the machine's platform comes from os-release and the kernel, unless the va
 
   const detected = await runEffect(machinePlatform());
 
-  if (process.platform === "linux") expect(detected).toMatch(/^[a-z0-9]+-[0-9.]+-(?:amd64|arm64)(?:-wsl)?$/);
-  else expect(detected).toBeUndefined();
+  if (process.platform === "linux") {
+    expect(detected).toMatch(/^[a-z0-9]+-[0-9.]+-(?:amd64|arm64)(?:-wsl)?$/);
+  } else {
+    expect(detected).toBeUndefined();
+  }
 });
 
 test("a recipe applies only when office.yaml explicitly enables its setting", async () => {
@@ -68,7 +72,9 @@ test("a recipe applies only when office.yaml explicitly enables its setting", as
     const inventory = await runEffect(installedPackages(loaded, new Set(requiredPackages)));
     const item = inventory.installed.find(candidate => candidate.entry.name === "demo");
 
-    if (!item) throw new Error(inventory.problems.map(problem => problem.message).join("\n"));
+    if (!item) {
+      throw new Error(inventory.problems.map(problem => problem.message).join("\n"));
+    }
 
     return { loaded, item };
   };
@@ -89,7 +95,7 @@ test("a recipe applies only when office.yaml explicitly enables its setting", as
 });
 
 /** Syncs with each recipe override in turn and expects the sync to name `reason`. */
-async function refusesRecipes(cases: [Partial<Recipe>, string][]) {
+async function refusesRecipes(cases: Array<[Partial<Recipe>, string]>) {
   mode(on);
 
   for (const [overrides, reason] of cases) {

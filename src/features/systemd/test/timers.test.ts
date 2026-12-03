@@ -29,8 +29,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (savedUnits === undefined) delete process.env[unitDirVariable];
-  else process.env[unitDirVariable] = savedUnits;
+  if (savedUnits === undefined) {
+    delete process.env[unitDirVariable];
+  } else {
+    process.env[unitDirVariable] = savedUnits;
+  }
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -48,7 +51,7 @@ const unit = (file: string) => readFileSync(join(root, "units", file), "utf8");
 const stopped = (name: string) => fake.units.set(name, { active: "inactive", enabled: "enabled", pid: 0, invocation: "" });
 
 /** The files a "removed …" line names, sorted: they come in directory order. */
-const removed = (lines: readonly string[]) => lines.flatMap(line => line.startsWith("removed ") ? line.slice("removed ".length).split(", ") : [`not a removal: ${line}`]).sort();
+const removed = (lines: ReadonlyArray<string>) => lines.flatMap(line => line.startsWith("removed ") ? line.slice("removed ".length).split(", ") : [`not a removal: ${line}`]).sort();
 const daily = (id: string, run = ["notes", "digest"]) => ({ id, calendar: "*-*-* 06:00:00 UTC", run });
 
 test("set, change and clear one package's timers, with words that need escaping, leaving another package's alone", async () => {
@@ -188,9 +191,13 @@ test("ids and calendars must fit one safe unit name and line; a malformed list i
   const o = await office("o");
   const notes = hostTimers(o, "notes");
 
-  for (const id of ["", "-x", "a/b", "a@b", "a b", "a\nb", "x".repeat(260)]) await failureOf(notes.set([daily(id)]));
+  for (const id of ["", "-x", "a/b", "a@b", "a b", "a\nb", "x".repeat(260)]) {
+    await failureOf(notes.set([daily(id)]));
+  }
 
-  for (const calendar of ["", "daily\nOnCalendar=*", "100%", '"x"', " *-*-*", "a\\b"]) expect((await failureOf(notes.set([{ id: "x", calendar, run: ["x"] }]))).message).toContain("is not a calendar a timer unit can hold");
+  for (const calendar of ["", "daily\nOnCalendar=*", "100%", '"x"', " *-*-*", String.raw`a\b`]) {
+    expect((await failureOf(notes.set([{ id: "x", calendar, run: ["x"] }]))).message).toContain("is not a calendar a timer unit can hold");
+  }
   expect(units()).toEqual([]);
   // A valid schedule can expand to a long calendar: every minute listed is still one safe line.
   const minutes = Array.from({ length: 60 }, (_, minute) => String(minute).padStart(2, "0")).join(",");

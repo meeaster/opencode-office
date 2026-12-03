@@ -139,7 +139,9 @@ const Opencode = Schema.Struct({
     Schema.makeFilter((host) => host.listen_host === undefined || host.managed || { path: ["listen_host"], issue: "requires opencode.managed: true" }),
     Schema.makeFilter((host) => host.listen_host === undefined || new URL(host.url).hostname !== "[::1]" || { path: ["url"], issue: "an IPv4 listener needs an IPv4 loopback URL" }),
     Schema.makeFilter((host) => {
-      if (!host.managed) return true;
+      if (!host.managed) {
+        return true;
+      }
 
       const url = new URL(host.url);
 
@@ -159,7 +161,7 @@ export type PinnedTool = (typeof pinnedTools)[number];
 export const defaultReleaseAge = "3d";
 
 /** Check the YAML boundary before decoding a mapping's typed fields: one issue per unknown key, at the mapping. */
-function mappingKeys(message: string, allowed: readonly string[], explain: (key: string) => string) {
+function mappingKeys(message: string, allowed: ReadonlyArray<string>, explain: (key: string) => string) {
   return Schema.Record(Schema.String, Schema.Unknown)
     .annotate({ message })
     .check(Schema.makeFilter((value) => Object.keys(value).filter((key) => !allowed.includes(key)).map(explain)));
@@ -219,11 +221,17 @@ const isScalarSetting = Schema.is(ScalarSetting);
 
 /** YAML aliases may form cycles; only data that survives the applied settings snapshot's JSON belongs here. */
 export function jsonValue(value: unknown, ancestors = new Set<object>()): value is SettingValue {
-  if (value === null || isScalarSetting(value)) return true;
+  if (value === null || isScalarSetting(value)) {
+    return true;
+  }
 
-  if (typeof value !== "object" || ancestors.has(value)) return false;
+  if (typeof value !== "object" || ancestors.has(value)) {
+    return false;
+  }
 
-  if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) return false;
+  if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
+    return false;
+  }
 
   ancestors.add(value);
 
@@ -255,7 +263,9 @@ type PackageEntryValue = { name: string; settings: Settings; source: PackageSour
 function packageEntryValue({ name: packageName, settings, repo, path, ref, track: follows, minimum_release_age: releaseAge }: PackageInput): PackageEntryValue {
   const value: PackageEntryValue = { name: packageName, settings: settings ?? {}, source: repo !== undefined && path !== undefined && ref !== undefined ? { repo, path, ref, track: follows } : undefined };
 
-  if (releaseAge !== undefined) value.minimumReleaseAge = releaseAge;
+  if (releaseAge !== undefined) {
+    value.minimumReleaseAge = releaseAge;
+  }
 
   return value;
 }
@@ -269,10 +279,14 @@ function packageEntryFields({ name: packageName, settings, source, minimumReleas
     fields.path = source.path;
     fields.ref = source.ref;
 
-    if (source.track !== undefined) fields.track = source.track;
+    if (source.track !== undefined) {
+      fields.track = source.track;
+    }
   }
 
-  if (minimumReleaseAge !== undefined) fields.minimum_release_age = minimumReleaseAge;
+  if (minimumReleaseAge !== undefined) {
+    fields.minimum_release_age = minimumReleaseAge;
+  }
 
   return fields;
 }

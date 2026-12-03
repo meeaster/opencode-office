@@ -12,7 +12,8 @@ import { parse } from "yaml";
 
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
 import { effectPluginContext, mcpEditor, officePlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
-import { type AddressSettings, browserAddress } from "../executor-app/address.ts";
+import { browserAddress } from "../executor-app/address.ts";
+import type { AddressSettings } from "../executor-app/address.ts";
 import { run } from "../../../test/support/effect.ts";
 import { storeValue } from "../../secrets/store.ts";
 import { identity, useHostSops } from "../../secrets/test/sops.fixture.ts";
@@ -22,15 +23,15 @@ const scratch = mkdtempSync(join(tmpdir(), "design-address-"));
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const cases: { name: string; settings: AddressSettings; address: string }[] = [
-  { name: "the doop MCP server alone, the default", settings: { port: 41441, url: "", executor_app: false, oauth: true }, address: "http://localhost:41441" },
-  { name: "Executor with sign-in, the default for the app", settings: { port: 41461, url: "", executor_app: true, oauth: true }, address: "http://doop.localhost:41461" },
-  { name: "Executor with the agent key only", settings: { port: 41461, url: "", executor_app: true, oauth: false }, address: "http://localhost:41461" },
-  { name: "an explicit url, which always wins", settings: { port: 41461, url: "https://doop.example.ts.net/", executor_app: true, oauth: true }, address: "https://doop.example.ts.net" },
+const cases: Array<{ name: string; settings: AddressSettings; address: string }> = [
+  { name: "the doop MCP server alone, the default", settings: { port: 41_441, url: "", executor_app: false, oauth: true }, address: "http://localhost:41441" },
+  { name: "Executor with sign-in, the default for the app", settings: { port: 41_461, url: "", executor_app: true, oauth: true }, address: "http://doop.localhost:41461" },
+  { name: "Executor with the agent key only", settings: { port: 41_461, url: "", executor_app: true, oauth: false }, address: "http://localhost:41461" },
+  { name: "an explicit url, which always wins", settings: { port: 41_461, url: "https://doop.example.ts.net/", executor_app: true, oauth: true }, address: "https://doop.example.ts.net" },
   { name: "settings given as text in office.yaml", settings: { port: "41462", url: "", executor_app: "true", oauth: "true" }, address: "http://doop.localhost:41462" },
 ];
 
-type Compose = { services: { doop: { command: string[]; networks: { default: { aliases: string[] } } } } };
+type Compose = { services: { doop: { command: Array<string>; networks: { default: { aliases: Array<string> } } } } };
 
 const compose: Compose = parse(readFileSync(join(packageDir, "compose.yaml"), "utf8"));
 
@@ -97,7 +98,7 @@ test("before its settings are applied the plugin registers neither skill nor ser
   }));
 
   const registeredNames = () => {
-    const names: string[] = [];
+    const names: Array<string> = [];
 
     skill?.(skillEditor(() => names.push("skill")));
     mcp?.(mcpEditor(name => names.push(name)));
@@ -107,7 +108,7 @@ test("before its settings are applied the plugin registers neither skill nor ser
 
   try {
     expect(registeredNames()).toEqual([]);
-    await run(writeAppliedSnapshot(office, { design: { port: 41441, url: "", executor_app: false, oauth: false }, other: {} }));
+    await run(writeAppliedSnapshot(office, { design: { port: 41_441, url: "", executor_app: false, oauth: false }, other: {} }));
     const domains = await Effect.runPromise(Effect.all([Queue.take(reloads), Queue.take(reloads)]).pipe(Effect.timeout("3 seconds")));
 
     expect(domains.sort()).toEqual(["mcp", "skill"]);
@@ -120,7 +121,7 @@ test("before its settings are applied the plugin registers neither skill nor ser
 test("the outer plugin ignores the nested office's key and uses its own, and a stored or replaced key reloads the servers", async () => {
   const outer = join(scratch, "outer");
   const nested = join(outer, "nested");
-  const plugin = await officePlugin<Plugin.Plugin>("design", outer, { design: { port: 41441, url: "", executor_app: false, oauth: false } });
+  const plugin = await officePlugin<Plugin.Plugin>("design", outer, { design: { port: 41_441, url: "", executor_app: false, oauth: false } });
   const reloads = Effect.runSync(Queue.unbounded<void>());
   let transform: ((editor: MCPEditor) => void) | undefined;
 
@@ -138,10 +139,12 @@ test("the outer plugin ignores the nested office's key and uses its own, and a s
   }));
 
   const credentials = () => {
-    const found: string[] = [];
+    const found: Array<string> = [];
 
     transform?.(mcpEditor((name, server) => {
-      if (name === "doop" && server.type === "remote" && server.headers?.Authorization) found.push(server.headers.Authorization);
+      if (name === "doop" && server.type === "remote" && server.headers?.Authorization) {
+        found.push(server.headers.Authorization);
+      }
     }));
 
     return found;

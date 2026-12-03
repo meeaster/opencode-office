@@ -38,9 +38,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function hex(value: unknown, where: string): Hex {
-  if (value === undefined) throw new Error(`${where} is missing`);
+  if (value === undefined) {
+    throw new Error(`${where} is missing`);
+  }
 
-  if (typeof value !== "string" || !/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)) throw new Error(`${where} must be a colour such as #1d1c1a, not ${JSON.stringify(value)}`);
+  if (typeof value !== "string" || !/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)) {
+    throw new Error(`${where} must be a colour such as #1d1c1a, not ${JSON.stringify(value)}`);
+  }
 
   const digits = value.slice(1).toLowerCase();
 
@@ -48,7 +52,9 @@ function hex(value: unknown, where: string): Hex {
 }
 
 function palette(variant: unknown, where: string): Palette {
-  if (!isRecord(variant)) throw new Error(`${where} must be an object with a palette`);
+  if (!isRecord(variant)) {
+    throw new Error(`${where} must be an object with a palette`);
+  }
 
   if (!isRecord(variant.palette)) {
     throw new Error(variant.seeds === undefined ? `${where}.palette is missing` : `${where} gives seeds, which this site can't use; give ${where}.palette with ${required.join(", ")}`);
@@ -63,7 +69,9 @@ function palette(variant: unknown, where: string): Palette {
   // the palette. OpenCode also allows CSS variables and translucent colours there, which the site
   // can't resolve, so those fail like any other value that isn't a plain colour.
   for (const role of syntaxRoles) {
-    if (overrides[`syntax-${role}`] !== undefined) syntax[role] = hex(overrides[`syntax-${role}`], `${where}.overrides.syntax-${role}`);
+    if (overrides[`syntax-${role}`] !== undefined) {
+      syntax[role] = hex(overrides[`syntax-${role}`], `${where}.overrides.syntax-${role}`);
+    }
   }
 
   return {
@@ -87,13 +95,21 @@ function palette(variant: unknown, where: string): Palette {
  * without `.json`, which the theme's own id must match, since the picker and saved choices use it.
  */
 export function parseTheme(data: unknown, id: string): Theme {
-  if (!isRecord(data)) throw new Error("it must hold a JSON object");
+  if (!isRecord(data)) {
+    throw new Error("it must hold a JSON object");
+  }
 
-  if (data.id !== id) throw new Error(`its id is ${JSON.stringify(data.id)}, but the file name gives ${JSON.stringify(id)}; they must match`);
+  if (data.id !== id) {
+    throw new Error(`its id is ${JSON.stringify(data.id)}, but the file name gives ${JSON.stringify(id)}; they must match`);
+  }
 
-  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(id)) throw new Error("its id must be lowercase letters, digits and single dashes");
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(id)) {
+    throw new Error("its id must be lowercase letters, digits and single dashes");
+  }
 
-  if (typeof data.name !== "string" || data.name.trim() === "") throw new Error("its name must be a non-empty string");
+  if (typeof data.name !== "string" || data.name.trim() === "") {
+    throw new Error("its name must be a non-empty string");
+  }
 
   return { id, name: data.name.trim(), light: palette(data.light, "light"), dark: palette(data.dark, "dark") };
 }
@@ -140,13 +156,15 @@ export function contrast(a: Hex, b: Hex): number {
  * reach the WCAG AA ratio for body text (4.5) against every background, so text stays readable
  * whatever a theme's palette holds.
  */
-function readable(colour: Hex, backgrounds: Hex[], dark: boolean): Hex {
+function readable(colour: Hex, backgrounds: Array<Hex>, dark: boolean): Hex {
   const extreme = dark ? "#ffffff" : "#000000";
 
   for (let amount = 0; amount <= 1; amount += 0.02) {
     const candidate = mix(colour, extreme, amount);
 
-    if (backgrounds.every((background) => contrast(candidate, background) >= 4.5)) return candidate;
+    if (backgrounds.every((background) => contrast(candidate, background) >= 4.5)) {
+      return candidate;
+    }
   }
 
   return extreme;
@@ -157,12 +175,14 @@ function readable(colour: Hex, backgrounds: Hex[], dark: boolean): Hex {
  * so neighbouring cards differ, topped up with blends of them when a palette has fewer than
  * `toneCount` distinct ones.
  */
-function tones(colours: Palette): Hex[] {
+function tones(colours: Palette): Array<Hex> {
   const candidates = [colours.primary, colours.accent, colours.success, colours.warning, colours.info, colours.error, colours.interactive, colours.diffAdd, colours.diffDelete];
-  const taken: Hex[] = [];
+  const taken: Array<Hex> = [];
 
   for (const candidate of candidates) {
-    if (candidate === undefined || taken.length === toneCount) continue;
+    if (candidate === undefined || taken.length === toneCount) {
+      continue;
+    }
 
     const close = taken.some((tone) => {
       const a = rgb(tone);
@@ -171,13 +191,17 @@ function tones(colours: Palette): Hex[] {
       return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 40;
     });
 
-    if (!close) taken.push(candidate);
+    if (!close) {
+      taken.push(candidate);
+    }
   }
 
   const distinct = taken.length;
 
   // Halfway between two neighbouring tones gives one more that differs from both.
-  for (let i = 0; taken.length < toneCount; i += 1) taken.push(mix(taken[i % distinct] ?? colours.primary, taken[(i + 1) % distinct] ?? colours.primary, 0.5));
+  for (let i = 0; taken.length < toneCount; i += 1) {
+    taken.push(mix(taken[i % distinct] ?? colours.primary, taken[(i + 1) % distinct] ?? colours.primary, 0.5));
+  }
 
   return taken;
 }
@@ -260,11 +284,13 @@ export function themeCss(theme: Theme): string {
  */
 export function coverTones(name: string): [number, number] {
   // FNV-1a, with the high bits folded in, since its low bits mix poorly for similar names.
-  let hash = 0x811c9dc5;
+  let hash = 0x81_1c_9d_c5;
 
-  for (const character of name) hash = Math.imul(hash ^ character.charCodeAt(0), 0x01000193);
+  for (const character of name) {
+    hash = Math.imul(hash ^ character.charCodeAt(0), 0x01_00_01_93);
+  }
 
-  hash = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b);
+  hash = Math.imul(hash ^ (hash >>> 16), 0x85_eb_ca_6b);
   hash = (hash ^ (hash >>> 13)) >>> 0;
 
   const first = hash % toneCount;

@@ -2,7 +2,8 @@
 // values office up generates, on the package's behalf; a package adds the secrets its owner provides
 // with `secrets.add` in its setup.
 import { Schema } from "effect";
-import { type AddContext, Registry } from "@office/sdk";
+import { Registry } from "@office/sdk";
+import type { AddContext } from "@office/sdk";
 
 const Name = Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]*$/));
 

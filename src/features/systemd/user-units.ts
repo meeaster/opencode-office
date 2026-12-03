@@ -14,7 +14,8 @@ import { Effect, FileSystem } from "effect";
 
 import { OfficeError } from "../../office.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
-import { type UnitState, UserSystemd } from "./user-systemd.ts";
+import { UserSystemd } from "./user-systemd.ts";
+import type { UnitState } from "./user-systemd.ts";
 
 export function unitSha256(content: string | Uint8Array): string {
   return createHash("sha256").update(content).digest("hex");
@@ -37,13 +38,21 @@ export const ownershipProblem = Effect.fn("userUnits.ownershipProblem")(function
   const path = join(dir, name);
   const info = yield* lstatAt(path);
 
-  if (info !== undefined && recorded === undefined) return `${path} exists and office didn't write it; office leaves it alone`;
+  if (info !== undefined && recorded === undefined) {
+    return `${path} exists and office didn't write it; office leaves it alone`;
+  }
 
-  if (info !== undefined && (info.type !== "File" || unitSha256(yield* fs.readFile(path)) !== recorded)) return `${path} changed since office wrote it; office leaves it alone`;
+  if (info !== undefined && (info.type !== "File" || unitSha256(yield* fs.readFile(path)) !== recorded)) {
+    return `${path} changed since office wrote it; office leaves it alone`;
+  }
 
-  if (state.fragment !== "" && state.fragment !== path) return `${name} is loaded from ${state.fragment}, not ${path}; office leaves it alone`;
+  if (state.fragment !== "" && state.fragment !== path) {
+    return `${name} is loaded from ${state.fragment}, not ${path}; office leaves it alone`;
+  }
 
-  if (state.dropIns !== "" && !(yield* dropInsGone(state))) return `${name} has drop-ins (${state.dropIns}); remove them before office manages it`;
+  if (state.dropIns !== "" && !(yield* dropInsGone(state))) {
+    return `${name} has drop-ins (${state.dropIns}); remove them before office manages it`;
+  }
 
   return undefined;
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
@@ -53,10 +62,14 @@ export const ownershipProblem = Effect.fn("userUnits.ownershipProblem")(function
  * is on disk any more, so the reload that comes before any activation drops them.
  */
 const dropInsGone = Effect.fnUntraced(function* (state: UnitState) {
-  if (!state.stale) return false;
+  if (!state.stale) {
+    return false;
+  }
 
   for (const path of state.dropIns.split(" ")) {
-    if (!isAbsolute(path) || (yield* lstatAt(path)) !== undefined) return false;
+    if (!isAbsolute(path) || (yield* lstatAt(path)) !== undefined) {
+      return false;
+    }
   }
 
   return true;
@@ -81,7 +94,9 @@ export const activationProblem = Effect.fn("userUnits.activationProblem")(functi
 export function installProblem(text: string): string | undefined {
   const found = /^[ \t]*(Also|Alias)[ \t]*=/m.exec(text)?.[1];
 
-  if (found !== undefined) return `its [Install] ${found}= would enable or link units beyond its own; office installs only the one unit`;
+  if (found !== undefined) {
+    return `its [Install] ${found}= would enable or link units beyond its own; office installs only the one unit`;
+  }
 }
 
 /** Whether the recorded file is on disk; `ownershipProblem` has already said it is the recorded bytes when it is. */
@@ -99,8 +114,11 @@ export const writeUnit = Effect.fn("userUnits.writeUnit")(function* (dir: string
   yield* atomicWrite(join(dir, name), text, 0o644);
   yield* record(unitSha256(text));
 
-  if (enable) yield* enableUnit(name);
-  else yield* UserSystemd.use(systemd => systemd.reload);
+  if (enable) {
+    yield* enableUnit(name);
+  } else {
+    yield* UserSystemd.use(systemd => systemd.reload);
+  }
 });
 
 /** Enables a unit, then reloads the manager once, so it isn't left needing a reload. */
@@ -119,22 +137,32 @@ export const enableUnit = Effect.fn("userUnits.enableUnit")(function* (name: str
 const removeEnablementLinks = Effect.fnUntraced(function* (dir: string, name: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = join(dir, name);
-  const links: string[] = [];
+  const links: Array<string> = [];
 
-  if ((yield* lstatAt(dir))?.type !== "Directory") return false;
+  if ((yield* lstatAt(dir))?.type !== "Directory") {
+    return false;
+  }
 
   for (const folder of yield* fs.readDirectoryEntries(dir)) {
-    if (folder.type !== "Directory" || !/\.(wants|requires|upholds)$/.test(folder.name)) continue;
+    if (folder.type !== "Directory" || !/\.(wants|requires|upholds)$/.test(folder.name)) {
+      continue;
+    }
     const link = join(dir, folder.name, name);
     const info = yield* lstatAt(link);
 
-    if (info === undefined) continue;
+    if (info === undefined) {
+      continue;
+    }
 
-    if (info.type !== "SymbolicLink" || (yield* fs.readLink(link)) !== path) return yield* new OfficeError({ message: `${path} is gone, but ${link} isn't the link systemctl enable made for it; office keeps its record. Remove the link yourself, then retry` });
+    if (info.type !== "SymbolicLink" || (yield* fs.readLink(link)) !== path) {
+      return yield* new OfficeError({ message: `${path} is gone, but ${link} isn't the link systemctl enable made for it; office keeps its record. Remove the link yourself, then retry` });
+    }
     links.push(link);
   }
 
-  for (const link of links) yield* fs.remove(link);
+  for (const link of links) {
+    yield* fs.remove(link);
+  }
 
   return links.length > 0;
 });
@@ -151,9 +179,13 @@ export const removeUnit = Effect.fn("userUnits.removeUnit")(function* (dir: stri
   if (!(yield* unitPresent(dir, name))) {
     const state = yield* systemd.state(name);
 
-    if (running(state) || state.fragment === join(dir, name)) return yield* new OfficeError({ message: `${join(dir, name)} is gone, but systemd still has ${name} ${running(state) ? `running as PID ${state.pid}` : "loaded"}; office keeps its record. Stop it and run systemctl --user daemon-reload, then retry` });
+    if (running(state) || state.fragment === join(dir, name)) {
+      return yield* new OfficeError({ message: `${join(dir, name)} is gone, but systemd still has ${name} ${running(state) ? `running as PID ${state.pid}` : "loaded"}; office keeps its record. Stop it and run systemctl --user daemon-reload, then retry` });
+    }
 
-    if (yield* removeEnablementLinks(dir, name)) yield* systemd.reload;
+    if (yield* removeEnablementLinks(dir, name)) {
+      yield* systemd.reload;
+    }
 
     return;
   }

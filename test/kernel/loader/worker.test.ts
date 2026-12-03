@@ -42,8 +42,11 @@ test("from source a worker runs the checkout's CLI, or the absolute OFFICE_EVALU
     process.env.OFFICE_EVALUATOR = missing;
     expect(await failureOf(evaluator)).toMatchObject({ _tag: "OfficeError", message: `OFFICE_EVALUATOR is ${missing}, which doesn't exist` });
   } finally {
-    if (saved === undefined) delete process.env.OFFICE_EVALUATOR;
-    else process.env.OFFICE_EVALUATOR = saved;
+    if (saved === undefined) {
+      delete process.env.OFFICE_EVALUATOR;
+    } else {
+      process.env.OFFICE_EVALUATOR = saved;
+    }
   }
 });
 
@@ -77,14 +80,18 @@ test("worker transport forwards SIGINT and removes its handlers when its scope c
   const parent = Bun.spawn([process.execPath, "--no-install", "-e", program], { cwd: root, stdout: "pipe", stderr: "inherit" });
 
   try {
-    for (let attempt = 0; attempt < 150 && !existsSync(ready); attempt++) await Bun.sleep(20);
+    for (let attempt = 0; attempt < 150 && !existsSync(ready); attempt++) {
+      await Bun.sleep(20);
+    }
 
     expect(existsSync(ready)).toBe(true);
     parent.kill("SIGINT");
     expect(await parent.exited).toBe(0);
     expect(await new Response(parent.stdout).text()).toBe("worker status 37\nextra signal handlers 0\n");
   } finally {
-    if (parent.exitCode === null) parent.kill();
+    if (parent.exitCode === null) {
+      parent.kill();
+    }
     rmSync(dir, { recursive: true, force: true });
   }
 });

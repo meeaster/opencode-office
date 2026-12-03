@@ -17,15 +17,19 @@ import { redactUrl } from "../../sdk/redact-url.ts";
 import { publishPackages } from "../loader/publication/publish.ts";
 import { fullSyncStep } from "../loader/lifecycle/full-sync.ts";
 import { clonePluginStreamed, existingPluginDestination, isClone, PluginCheckoutProblem, pluginCheckoutVerified, refreshCloneStreamed, verifiedHead } from "../git.ts";
-import { type Clone, clones } from "../layout.ts";
+import { clones } from "../layout.ts";
+import type { Clone } from "../layout.ts";
 import { cloneTarget, placeLink, requirePluginDestination, stagingFolder } from "../features/opencode/delivery.ts";
 import { cloneFolder, entry as entryAt, pluginFolder } from "../features/opencode/ownership.ts";
-import { type Office, OfficeError } from "../office.ts";
-import { silentStage, type Stage } from "../report/index.ts";
+import { OfficeError } from "../office.ts";
+import type { Office } from "../office.ts";
+import { silentStage } from "../report/index.ts";
+import type { Stage } from "../report/index.ts";
 import { requirePackageOwnership } from "../loader/sources/selection.ts";
 import { toolFiles, toolPath, writeToolFile } from "../tool.ts";
 import { requireKnownLockKeys } from "../versions.ts";
-import { changeText, failure, isFailure, type Change } from "../lib/change.ts";
+import { changeText, failure, isFailure } from "../lib/change.ts";
+import type { Change } from "../lib/change.ts";
 import { excludePlumbing } from "../exclude-plumbing.ts";
 import { releaseMachine } from "./compose.ts";
 import { commandOffice, exitStatus, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
@@ -33,7 +37,9 @@ import { commandOffice, exitStatus, OfficeFlag, VerboseFlag, withReporter } from
 function fill(text: string, values: Record<string, string>): string {
   let result = text;
 
-  for (const [key, value] of Object.entries(values)) result = result.replaceAll(`__${key}__`, value);
+  for (const [key, value] of Object.entries(values)) {
+    result = result.replaceAll(`__${key}__`, value);
+  }
 
   return result;
 }
@@ -64,13 +70,15 @@ const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
  */
 export const copyTemplate = Effect.fn("sync.copyTemplate")(function* (from: string, to: string, values: Record<string, string>, include: (path: string) => boolean = () => true) {
   const fs = yield* FileSystem.FileSystem;
-  const written: string[] = [];
+  const written: Array<string> = [];
 
   for (const file of yield* toolFiles(from)) {
     const path = fill(file, values);
     const target = join(to, path);
 
-    if ((yield* exists(target)) || !include(path)) continue;
+    if ((yield* exists(target)) || !include(path)) {
+      continue;
+    }
 
     // Decoded keeping a byte-order mark, as readFileSync's "utf8" did: the copy is the template's text.
     const text = utf8.decode(yield* fs.readFile(toolPath(`${from}/${file}`)).pipe(Effect.mapError(error => new OfficeError({ message: error.message }))));
@@ -90,14 +98,16 @@ const requirePluginCheckout = Effect.fnUntraced(function* (office: Office, dir: 
   yield* requirePluginDestination(office);
 
   // Refused without quoting raw Git URLs or credentials.
-  if (!(yield* pluginCheckoutVerified(dir, url))) return yield* new PluginCheckoutProblem({ message: "cannot verify plugin checkout origin and directory; left unchanged" });
+  if (!(yield* pluginCheckoutVerified(dir, url))) {
+    return yield* new PluginCheckoutProblem({ message: "cannot verify plugin checkout origin and directory; left unchanged" });
+  }
 });
 
 type LinkClaim = {
   /** Office's link to this clone was already there. */
   linked: boolean;
   /** The link made for a present checkout. */
-  notes: string[];
+  notes: Array<string>;
 };
 
 /**
@@ -112,14 +122,20 @@ const claimPluginLink = Effect.fnUntraced(function* (office: Office, clone: Clon
     // A present, verified checkout is linked before fetching: a fetch that fails (offline, auth)
     // must not leave it unlinked, and OpenCode then keeps loading it. A first clone is linked after
     // publication instead (linkClone).
-    if (!(yield* isClone(clone.dir)) || !(yield* verifiedCheckout(office, clone.dir, clone.url))) return { linked: false, notes: [] } satisfies LinkClaim;
+    if (!(yield* isClone(clone.dir)) || !(yield* verifiedCheckout(office, clone.dir, clone.url))) {
+      return { linked: false, notes: [] } satisfies LinkClaim;
+    }
 
     return { linked: true, notes: yield* linkPresent(office, clone) } satisfies LinkClaim;
   }
 
-  if (existing.office && !existing.copied && existing.target === cloneTarget(clone.name)) return { linked: true, notes: [] } satisfies LinkClaim;
+  if (existing.office && !existing.copied && existing.target === cloneTarget(clone.name)) {
+    return { linked: true, notes: [] } satisfies LinkClaim;
+  }
 
-  if (existing.office) return yield* new PluginCheckoutProblem({ message: `${at} holds a package's plugin; a package and a plugins: entry can't share a name, so rename one of them` });
+  if (existing.office) {
+    return yield* new PluginCheckoutProblem({ message: `${at} holds a package's plugin; a package and a plugins: entry can't share a name, so rename one of them` });
+  }
 
   return yield* new PluginCheckoutProblem({ message: `${at} is the office's own, kept; move it aside or rename the plugins: entry` });
 });
@@ -151,9 +167,13 @@ const linkClone = Effect.fnUntraced(function* (office: Office, clone: Clone, rem
   const target = cloneTarget(clone.name);
   const existing = yield* entryAt(office, clone.name);
 
-  if (existing && !(existing.office && !existing.copied && existing.target === target)) return yield* new PluginCheckoutProblem({ message: `${at} changed during delivery; kept, and the clone is not linked` });
+  if (existing && !(existing.office && !existing.copied && existing.target === target)) {
+    return yield* new PluginCheckoutProblem({ message: `${at} changed during delivery; kept, and the clone is not linked` });
+  }
 
-  if (existing && !remake) return [];
+  if (existing && !remake) {
+    return [];
+  }
   yield* placeLink(office, join(office.dir, at), target, existing ? target : undefined);
 
   return [`${existing ? "relinked" : "linked"} ${at}`];
@@ -164,13 +184,17 @@ const syncPlugin = Effect.fnUntraced(function* (office: Office, clone: Clone, pr
 
   yield* requirePluginDestination(office);
 
-  if ((yield* isClone(clone.dir)) !== present) return yield* new OfficeError({ message: "plugin checkout changed; retry sync" });
+  if ((yield* isClone(clone.dir)) !== present) {
+    return yield* new OfficeError({ message: "plugin checkout changed; retry sync" });
+  }
   const verify = () => requirePluginCheckout(office, clone.dir, clone.url);
 
   const result = yield* Effect.gen(function* () {
     if (!present) {
       // Even an empty folder is the owner's: publication would replace it and its metadata.
-      if (yield* lstatIfAny(clone.dir)) return yield* new PluginCheckoutProblem({ message: existingPluginDestination });
+      if (yield* lstatIfAny(clone.dir)) {
+        return yield* new PluginCheckoutProblem({ message: existingPluginDestination });
+      }
 
       // Staging shares the filesystem of .office/plugins/, so publication is one rename.
       const staging = join(office.dir, stagingFolder);
@@ -186,7 +210,9 @@ const syncPlugin = Effect.fnUntraced(function* (office: Office, clone: Clone, pr
 
     // A checkout with no commit (such as one a failed clone left) would be filled in place, where
     // OpenCode already looks. Refuse it before fetching rather than adopt it.
-    if (!(yield* verifiedHead(clone.dir))) return yield* new PluginCheckoutProblem({ message: `existing plugin checkout has no commit; left unchanged. Move it aside so office sync can clone a fresh copy, then sync again. If an interrupted first sync left it, see "Recovering an interrupted first clone" in docs/opencode-sources.md` });
+    if (!(yield* verifiedHead(clone.dir))) {
+      return yield* new PluginCheckoutProblem({ message: `existing plugin checkout has no commit; left unchanged. Move it aside so office sync can clone a fresh copy, then sync again. If an interrupted first sync left it, see "Recovering an interrupted first clone" in docs/opencode-sources.md` });
+    }
 
     return yield* refreshCloneStreamed(clone.ref, clone.dir, {}, verify);
   }).pipe(
@@ -204,24 +230,26 @@ const syncPlugin = Effect.fnUntraced(function* (office: Office, clone: Clone, pr
  */
 const syncClones = Effect.fnUntraced(function* (office: Office, stage: Stage, verbose: boolean) {
   const work = clones(office);
-  const lines: Change[][] = work.map(() => []);
+  const lines: Array<Array<Change>> = work.map(() => []);
 
   // A clone's result shows as its part; other changes it makes show as notes.
-  const noted = (index: number, notes: string[]) => {
+  const noted = (index: number, notes: Array<string>) => {
     lines[index].push(...notes);
 
     return Effect.forEach(notes, note => stage.note(note), { discard: true });
   };
 
-  if (work.length === 0) return { changes: [], parts: 0 };
+  if (work.length === 0) {
+    return { changes: [], parts: 0 };
+  }
 
   yield* stage.detail(`cloning and updating ${work.length} ${work.length === 1 ? "source" : "sources"}, up to ${fetchSlots} at a time (${cloneSlots} new clones)`);
   yield* stage.expect(work.length);
 
   type Job = Effect.Effect<void, never, FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner>;
 
-  const updates: Job[] = [];
-  const missing: Job[] = [];
+  const updates: Array<Job> = [];
+  const missing: Array<Job> = [];
 
   for (const [index, clone] of work.entries()) {
     const where = relative(office.dir, clone.dir);
@@ -237,7 +265,9 @@ const syncClones = Effect.fnUntraced(function* (office: Office, stage: Stage, ve
     yield* Effect.gen(function* () {
       yield* requirePluginDestination(office);
 
-      if ((yield* lstatIfAny(clone.dir))?.type === "SymbolicLink") return yield* new OfficeError({ message: "existing symlink kept; move it aside yourself before cloning here" });
+      if ((yield* lstatIfAny(clone.dir))?.type === "SymbolicLink") {
+        return yield* new OfficeError({ message: "existing symlink kept; move it aside yourself before cloning here" });
+      }
       const claim = yield* claimPluginLink(office, clone);
 
       yield* noted(index, claim.notes);
@@ -253,7 +283,9 @@ const syncClones = Effect.fnUntraced(function* (office: Office, stage: Stage, ve
 
           yield* part.done(result);
 
-          if (result !== "current") lines[index].push(`${result} ${clone.kind} ${where}`);
+          if (result !== "current") {
+            lines[index].push(`${result} ${clone.kind} ${where}`);
+          }
           yield* noted(index, notes);
         }).pipe(anyFailure, Effect.catch(error => part.fail(failed(messageOf(error)))));
       }));
@@ -265,7 +297,9 @@ const syncClones = Effect.fnUntraced(function* (office: Office, stage: Stage, ve
     for (;;) {
       const job = (slot < cloneSlots ? missing.shift() : undefined) ?? updates.shift();
 
-      if (!job) return;
+      if (!job) {
+        return;
+      }
       yield* job;
     }
   }), { concurrency: fetchSlots, discard: true });
@@ -274,7 +308,7 @@ const syncClones = Effect.fnUntraced(function* (office: Office, stage: Stage, ve
 });
 
 /** One line for a stage's result from sync's lines: what it cloned and updated, and how many other changes. */
-export function summarize(changes: Change[]): string {
+export function summarize(changes: Array<Change>): string {
   const count = (pattern: RegExp) => changes.filter((line) => !isFailure(line) && pattern.test(line)).length;
   const failed = changes.filter(isFailure).length;
   const cloned = count(/^cloned plugin /);
@@ -305,11 +339,11 @@ type SyncOptions = {
  */
 export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = "all", stage = silentStage, verbose = false }: SyncOptions = {}) {
   const office = loaded;
-  const reported: Change[] = [];
+  const reported: Array<Change> = [];
 
   // Every line reported except the clones', which their parts already showed.
   const changes = {
-    push: (...lines: Change[]) => Effect.forEach(lines, line => {
+    push: (...lines: Array<Change>) => Effect.forEach(lines, line => {
       reported.push(line);
 
       return isFailure(line) ? stage.error(line.failure) : stage.note(line);
@@ -333,7 +367,9 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
   // whole. A package's sync function that threw stops the sync here.
   const applied = yield* syncPackages(office, changes, false);
 
-  if (applied.stopped) return reported;
+  if (applied.stopped) {
+    return reported;
+  }
 
   const cloned = yield* syncClones(office, stage, verbose);
 
@@ -344,7 +380,9 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
     const set = applied.set;
 
     reported.push(...yield* fullSyncStep(office, set, stage, cloned.parts, verbose));
-  } else yield* stage.note("no package's full-sync work ran: this sync didn't apply the package set whole without a failure");
+  } else {
+    yield* stage.note("no package's full-sync work ran: this sync didn't apply the package set whole without a failure");
+  }
 
   if (applied.committed) {
     const committed = applied.committed;
@@ -362,7 +400,7 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
  * update` both apply packages this way. A rejected candidate applies nothing. Each change goes to
  * `changes`. Succeeds with whether a package's sync function stopped the sync, and, when the set was applied whole, the committed folders.
  */
-const syncPackages = Effect.fnUntraced(function* (office: Office, changes: { push: (...lines: Change[]) => Effect.Effect<void> }, exclude = true) {
+const syncPackages = Effect.fnUntraced(function* (office: Office, changes: { push: (...lines: Array<Change>) => Effect.Effect<void> }, exclude = true) {
   yield* requirePluginDestination(office);
   const result = yield* publishPackages(office, exclude);
 
@@ -374,7 +412,7 @@ const syncPackages = Effect.fnUntraced(function* (office: Office, changes: { pus
 });
 
 /** A sync stage's end: its summary, or a failure when any change failed. */
-export const finishSync = Effect.fnUntraced(function* (stage: Stage, changes: Change[]) {
+export const finishSync = Effect.fnUntraced(function* (stage: Stage, changes: Array<Change>) {
   const summary = summarize(changes);
 
   if (changes.some(isFailure)) {
@@ -400,11 +438,17 @@ export const syncCommand = Command.make(
     if (release) {
       const changes = yield* releaseMachine(office);
 
-      for (const line of changes) yield* Console.log(changeText(line));
+      for (const line of changes) {
+        yield* Console.log(changeText(line));
+      }
 
-      if (changes.length === 0) yield* Console.log("already in sync");
+      if (changes.length === 0) {
+        yield* Console.log("already in sync");
+      }
 
-      if (changes.some(isFailure)) yield* exitStatus(1);
+      if (changes.some(isFailure)) {
+        yield* exitStatus(1);
+      }
 
       return;
     }

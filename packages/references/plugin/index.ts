@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { Effect, Result, Schema } from "effect";
 import { Plugin } from "@opencode/plugin/effect";
 import { officeRootOf } from "@office/sdk/applied-settings";
-import { parseResolved, type Resolved, resolvedPath } from "../resolved.ts";
+import { parseResolved, resolvedPath } from "../resolved.ts";
+import type { Resolved } from "../resolved.ts";
 
 class ReferencesFileError extends Schema.TaggedError<ReferencesFileError>()("ReferencesFileError", {
   path: Schema.String,

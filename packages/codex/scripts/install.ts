@@ -22,23 +22,31 @@ type Env = Record<string, string | undefined>;
 
 /** The installer's text from its download, refusing anything but a shell script, such as an HTML error page. */
 export function installerText(url: string, status: number, body: string): string {
-  if (status !== 200) throw new Error(`${url} answered ${status}`);
+  if (status !== 200) {
+    throw new Error(`${url} answered ${status}`);
+  }
 
-  if (!body.startsWith("#!")) throw new Error(`${url} didn't answer with a shell script`);
+  if (!body.startsWith("#!")) {
+    throw new Error(`${url} didn't answer with a shell script`);
+  }
 
   return body;
 }
 
 /** How the downloaded installer runs: with sh, as its first line asks, and no --release. */
-export function installerCommand(file: string): string[] {
+export function installerCommand(file: string): Array<string> {
   return ["sh", file];
 }
 
 /** The folder the installer puts the launcher in, spelled as it spells it: CODEX_INSTALL_DIR, else ~/.local/bin. */
 export function installDir(env: Env): string {
-  if (env.CODEX_INSTALL_DIR) return env.CODEX_INSTALL_DIR;
+  if (env.CODEX_INSTALL_DIR) {
+    return env.CODEX_INSTALL_DIR;
+  }
 
-  if (!env.HOME) throw new Error("HOME isn't set");
+  if (!env.HOME) {
+    throw new Error("HOME isn't set");
+  }
 
   return `${env.HOME}/.local/bin`;
 }
@@ -71,7 +79,9 @@ export function installerEnvironment(env: Env, hasCodex: (dir: string) => boolea
 export function pathNotice(env: Env): string | undefined {
   const dir = installDir(env);
 
-  if ((env.PATH ?? "").split(":").includes(dir)) return undefined;
+  if ((env.PATH ?? "").split(":").includes(dir)) {
+    return undefined;
+  }
 
   return `${dir} isn't on your PATH: add it in your shell's startup file to run codex by name (office didn't edit any)`;
 }
@@ -104,7 +114,9 @@ if (import.meta.main) {
 
     const notice = pathNotice(process.env);
 
-    if (notice !== undefined) console.log(notice);
+    if (notice !== undefined) {
+      console.log(notice);
+    }
   } catch (error) {
     console.error(`Codex wasn't installed: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);

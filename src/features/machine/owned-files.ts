@@ -1,23 +1,27 @@
 import { dirname } from "node:path";
-import { Effect, FileSystem, type PlatformError, Result } from "effect";
+import { Effect, FileSystem, Result } from "effect";
+import type { PlatformError } from "effect";
 
 import type { GatheredPackage } from "../../gather.ts";
-import { failure, type Change } from "../../lib/change.ts";
+import { failure } from "../../lib/change.ts";
+import type { Change } from "../../lib/change.ts";
 import { sha256 } from "../../lib/hash.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import type { ChildProcessSpawner } from "effect/process";
 import { machineFolders } from "./paths.ts";
-import { claim, holdingRecord, type LinkFile, type MachineFile, type MachineRecord, ownedElsewhere, type RealFile, writeMachine } from "./record.ts";
+import { claim, holdingRecord, ownedElsewhere, writeMachine } from "./record.ts";
+import type { LinkFile, MachineFile, MachineRecord, RealFile } from "./record.ts";
 
 /** A link, a file sync writes, or a file it leaves as recorded for another command to install. */
 export type WantedFile = { file: LinkFile; what: string; made: string } | { file: RealFile; what: string; made: string; text: string | undefined };
 
 /** The packages a run gathered, with the selected ones it couldn't read. */
-export type MachinePackages = { unread: ReadonlySet<string>; packages: GatheredPackage[] };
+export type MachinePackages = { unread: ReadonlySet<string>; packages: Array<GatheredPackage> };
 
 export type PlanContext = MachinePackages & { office: Office; record: MachineRecord };
 
-export type WantedFiles = { wanted: WantedFile[]; problems: string[] };
+export type WantedFiles = { wanted: Array<WantedFile>; problems: Array<string> };
 
 /** One line of `office check` about the machine. */
 export type MachineLine = { ok: boolean | "warn"; name: string; detail: string };
@@ -36,8 +40,8 @@ export type Reconciliation = ReleaseHooks & {
   removalReason(office: Office, file: MachineFile): MachineEffect<string>;
   prepareFolders(): MachineEffect<void>;
   syncWithoutConsent(office: Office): MachineEffect<string>;
-  afterPlacement(office: Office, lines: readonly Change[], files: readonly MachineFile[]): MachineEffect<string | undefined>;
-  initialReport(): MachineEffect<MachineLine[]>;
+  afterPlacement(office: Office, lines: ReadonlyArray<Change>, files: ReadonlyArray<MachineFile>): MachineEffect<string | undefined>;
+  initialReport(): MachineEffect<Array<MachineLine>>;
   reportWithoutConsent(): MachineEffect<MachineLine>;
   reportDeferredFile(office: Office, file: MachineFile, mode: "record-only" | "wanted"): MachineEffect<MachineLine | undefined>;
   missingDeferredFile(office: Office, file: MachineFile): MachineEffect<string | undefined>;
@@ -52,10 +56,14 @@ export const fileState = Effect.fn("machine.fileState")(function* (file: Machine
   const fs = yield* FileSystem.FileSystem;
   const info = yield* Effect.result(fs.lstat(file.path));
 
-  if (Result.isFailure(info)) return "missing" satisfies FileState;
+  if (Result.isFailure(info)) {
+    return "missing" satisfies FileState;
+  }
 
   if (file.kind === "link") {
-    if (info.success.type !== "SymbolicLink" || (yield* fs.readLink(file.path)) !== file.target) return "changed" satisfies FileState;
+    if (info.success.type !== "SymbolicLink" || (yield* fs.readLink(file.path)) !== file.target) {
+      return "changed" satisfies FileState;
+    }
 
     return (Result.isSuccess(yield* Effect.result(fs.stat(file.path))) ? "present" : "dangling") satisfies FileState;
   }
@@ -81,15 +89,23 @@ export const removeFile = Effect.fn("machine.removeFile")(function* (file: Machi
   const fs = yield* FileSystem.FileSystem;
   const state = yield* fileState(file);
 
-  if (state === "changed") return { removed: false, line: failure(`FAILED to remove ${file.path}: it changed since office wrote it, so it stays; delete it yourself`) } satisfies Removal;
+  if (state === "changed") {
+    return { removed: false, line: failure(`FAILED to remove ${file.path}: it changed since office wrote it, so it stays; delete it yourself`) } satisfies Removal;
+  }
 
   const managed = yield* Effect.result(removeManagedFile(file, state === "missing"));
 
-  if (Result.isFailure(managed)) return { removed: false, line: failure(`FAILED to remove ${file.path}: ${managed.failure.message}`) } satisfies Removal;
+  if (Result.isFailure(managed)) {
+    return { removed: false, line: failure(`FAILED to remove ${file.path}: ${managed.failure.message}`) } satisfies Removal;
+  }
 
-  if (managed.success) return { removed: true, line: `removed ${file.path}, ${why}` } satisfies Removal;
+  if (managed.success) {
+    return { removed: true, line: `removed ${file.path}, ${why}` } satisfies Removal;
+  }
 
-  if (state === "missing") return { removed: true, line: undefined } satisfies Removal;
+  if (state === "missing") {
+    return { removed: true, line: undefined } satisfies Removal;
+  }
 
   yield* fs.remove(file.path);
 
@@ -99,15 +115,19 @@ export const removeFile = Effect.fn("machine.removeFile")(function* (file: Machi
 /** Removes every file the record lists and the record itself, ending this office's management of the machine. */
 const release = Effect.fnUntraced(function* (record: MachineRecord, why: string, hooks: ReleaseHooks) {
   const fs = yield* FileSystem.FileSystem;
-  const lines: Change[] = [];
-  const kept: MachineFile[] = [];
+  const lines: Array<Change> = [];
+  const kept: Array<MachineFile> = [];
 
   for (const file of record.files) {
     const result = yield* removeFile(file, why, hooks.removeManagedFile);
 
-    if (result.line !== undefined) lines.push(result.line);
+    if (result.line !== undefined) {
+      lines.push(result.line);
+    }
 
-    if (!result.removed) kept.push(file);
+    if (!result.removed) {
+      kept.push(file);
+    }
   }
 
   yield* hooks.removeEmptyFolders();
@@ -128,9 +148,13 @@ const release = Effect.fnUntraced(function* (record: MachineRecord, why: string,
 export const releaseMachine = Effect.fn("machine.releaseMachine")(function* (office: Office, hooks: ReleaseHooks) {
   const current = yield* claim(office);
 
-  if (current.kind === "free") return [`office ${office.name} doesn't manage this machine; nothing to remove`];
+  if (current.kind === "free") {
+    return [`office ${office.name} doesn't manage this machine; nothing to remove`];
+  }
 
-  if (current.kind === "other") return [failure(`FAILED: ${ownedElsewhere(current.record, (yield* machineFolders).machineRecord)}`)];
+  if (current.kind === "other") {
+    return [failure(`FAILED: ${ownedElsewhere(current.record, (yield* machineFolders).machineRecord)}`)];
+  }
 
   return yield* release(current.record, "as office sync --release-machine asked", hooks);
 }, holdingRecord, Effect.catchTag("PlatformError", platformFailure));
@@ -144,11 +168,15 @@ const make = Effect.fnUntraced(function* (wanted: WantedFile) {
 
   yield* fs.makeDirectory(dirname(wanted.file.path), { recursive: true });
 
-  if (wanted.file.kind === "link") return yield* fs.symlink(wanted.file.target, wanted.file.path);
+  if (wanted.file.kind === "link") {
+    return yield* fs.symlink(wanted.file.target, wanted.file.path);
+  }
 
   const text = "text" in wanted ? wanted.text : undefined;
 
-  if (text === undefined) return;
+  if (text === undefined) {
+    return;
+  }
 
   yield* fs.writeFileString(wanted.file.path, text);
   yield* fs.chmod(wanted.file.path, text.startsWith("#!") ? 0o755 : 0o644);
@@ -156,7 +184,9 @@ const make = Effect.fnUntraced(function* (wanted: WantedFile) {
 
 /** Whether a recorded file is the wanted one, as it is on disk. */
 function same(recorded: MachineFile, wanted: MachineFile): boolean {
-  if (recorded.kind === "link") return wanted.kind === "link" && recorded.target === wanted.target;
+  if (recorded.kind === "link") {
+    return wanted.kind === "link" && recorded.target === wanted.target;
+  }
 
   return wanted.kind === "file" && recorded.sha256 === wanted.sha256;
 }
@@ -164,7 +194,9 @@ function same(recorded: MachineFile, wanted: MachineFile): boolean {
 /** Whether an earlier receipt at this path still matches the wanted file on disk. */
 export const stillRecorded = Effect.fn("machine.stillRecorded")(function* (record: MachineRecord, file: MachineFile) {
   for (const prior of record.files) {
-    if (prior.path === file.path && same(prior, file) && (yield* fileState(prior)) === "present") return true;
+    if (prior.path === file.path && same(prior, file) && (yield* fileState(prior)) === "present") {
+      return true;
+    }
   }
 
   return false;
@@ -179,10 +211,14 @@ const place = Effect.fnUntraced(function* (wanted: WantedFile, recorded: Machine
   const { file, what } = wanted;
   const verb = file.kind === "link" ? "link" : "write";
 
-  if ("text" in wanted && wanted.text === undefined) return { line: undefined, file: recorded } satisfies Placement;
+  if ("text" in wanted && wanted.text === undefined) {
+    return { line: undefined, file: recorded } satisfies Placement;
+  }
 
   if (recorded === undefined) {
-    if (yield* occupied(file.path)) return { line: failure(`FAILED to ${verb} ${what}: ${file.path} exists and ${recordPath} doesn't list it, so office leaves it; move it away and run office sync`), file: undefined } satisfies Placement;
+    if (yield* occupied(file.path)) {
+      return { line: failure(`FAILED to ${verb} ${what}: ${file.path} exists and ${recordPath} doesn't list it, so office leaves it; move it away and run office sync`), file: undefined } satisfies Placement;
+    }
 
     yield* make(wanted);
 
@@ -191,11 +227,17 @@ const place = Effect.fnUntraced(function* (wanted: WantedFile, recorded: Machine
 
   const state = yield* fileState(recorded);
 
-  if (state === "changed") return { line: failure(`FAILED to ${verb} ${what}: ${file.path} changed since office wrote it, so office leaves it; delete it and run office sync`), file: recorded } satisfies Placement;
+  if (state === "changed") {
+    return { line: failure(`FAILED to ${verb} ${what}: ${file.path} changed since office wrote it, so office leaves it; delete it and run office sync`), file: recorded } satisfies Placement;
+  }
 
-  if (state === "present" && same(recorded, file)) return { line: undefined, file } satisfies Placement;
+  if (state === "present" && same(recorded, file)) {
+    return { line: undefined, file } satisfies Placement;
+  }
 
-  if (state !== "missing") yield* fs.remove(file.path);
+  if (state !== "missing") {
+    yield* fs.remove(file.path);
+  }
 
   yield* make(wanted);
 
@@ -215,15 +257,21 @@ export const syncMachine = Effect.fn("machine.syncMachine")(function* (office: O
 
   const recordPath = (yield* machineFolders).machineRecord;
 
-  if (current.kind === "other") return [failure(`FAILED to link this office's tools on the machine: ${ownedElsewhere(current.record, recordPath)}`)];
+  if (current.kind === "other") {
+    return [failure(`FAILED to link this office's tools on the machine: ${ownedElsewhere(current.record, recordPath)}`)];
+  }
 
-  if (current.kind === "free") return [yield* hooks.syncWithoutConsent(office)];
+  if (current.kind === "free") {
+    return [yield* hooks.syncWithoutConsent(office)];
+  }
 
-  if (packages === undefined) return yield* Effect.die(new Error("linking a host office's machine files needs its gathered packages"));
+  if (packages === undefined) {
+    return yield* Effect.die(new Error("linking a host office's machine files needs its gathered packages"));
+  }
   const { record, movedFrom } = current;
   const { wanted, problems } = yield* hooks.plan({ office, record, packages: packages.packages, unread: packages.unread });
-  const lines: Change[] = [...(movedFrom === undefined ? [] : [`office ${office.name} moved from ${movedFrom}; ${recordPath} now names ${office.dir}`]), ...problems.map((problem) => failure(`FAILED ${problem}`))];
-  const files: MachineFile[] = [];
+  const lines: Array<Change> = [...(movedFrom === undefined ? [] : [`office ${office.name} moved from ${movedFrom}; ${recordPath} now names ${office.dir}`]), ...problems.map((problem) => failure(`FAILED ${problem}`))];
+  const files: Array<MachineFile> = [];
 
   for (const file of record.files) {
     if (yield* hooks.currentManagedFile(office, file)) {
@@ -232,13 +280,19 @@ export const syncMachine = Effect.fn("machine.syncMachine")(function* (office: O
       continue;
     }
 
-    if (wanted.some((entry) => entry.file.path === file.path)) continue;
+    if (wanted.some((entry) => entry.file.path === file.path)) {
+      continue;
+    }
 
     const result = yield* removeFile(file, yield* hooks.removalReason(office, file), hooks.removeManagedFile);
 
-    if (result.line !== undefined) lines.push(result.line);
+    if (result.line !== undefined) {
+      lines.push(result.line);
+    }
 
-    if (!result.removed) files.push(file);
+    if (!result.removed) {
+      files.push(file);
+    }
   }
 
   yield* hooks.removeEmptyFolders();
@@ -247,18 +301,26 @@ export const syncMachine = Effect.fn("machine.syncMachine")(function* (office: O
   for (const entry of wanted) {
     const result = yield* place(entry, record.files.find((file) => file.path === entry.file.path), recordPath);
 
-    if (result.line !== undefined) lines.push(result.line);
+    if (result.line !== undefined) {
+      lines.push(result.line);
+    }
 
-    if (result.file !== undefined) files.push(result.file);
+    if (result.file !== undefined) {
+      files.push(result.file);
+    }
   }
 
   const notice = yield* hooks.afterPlacement(office, lines, files);
 
-  if (notice !== undefined) lines.push(notice);
+  if (notice !== undefined) {
+    lines.push(notice);
+  }
 
   const next: MachineRecord = { ...record, office: { name: office.name, dir: office.dir }, files };
 
-  if (JSON.stringify(next) !== JSON.stringify(record)) yield* writeMachine(next);
+  if (JSON.stringify(next) !== JSON.stringify(record)) {
+    yield* writeMachine(next);
+  }
 
   return lines;
 }, holdingRecord, Effect.catchTag("PlatformError", platformFailure));
@@ -273,9 +335,13 @@ export const machineReport = Effect.fn("machine.machineReport")(function* (offic
   const lines = yield* hooks.initialReport();
   const recordPath = (yield* machineFolders).machineRecord;
 
-  if (current.kind === "other") return [...lines, { ok: false, name: "machine", detail: ownedElsewhere(current.record, recordPath) } satisfies MachineLine];
+  if (current.kind === "other") {
+    return [...lines, { ok: false, name: "machine", detail: ownedElsewhere(current.record, recordPath) } satisfies MachineLine];
+  }
 
-  if (current.kind === "free") return [...lines, yield* hooks.reportWithoutConsent()];
+  if (current.kind === "free") {
+    return [...lines, yield* hooks.reportWithoutConsent()];
+  }
 
   const { record, movedFrom } = current;
 
@@ -288,7 +354,9 @@ export const machineReport = Effect.fn("machine.machineReport")(function* (offic
   // Without every package's claims, nothing says which files the office wants now.
   if (packages === undefined) {
     for (const file of record.files) {
-      if (yield* hooks.currentManagedFile(office, file)) continue;
+      if (yield* hooks.currentManagedFile(office, file)) {
+        continue;
+      }
 
       lines.push((yield* hooks.reportDeferredFile(office, file, "record-only")) ?? recordedLine(file, yield* fileState(file)));
     }
@@ -301,7 +369,9 @@ export const machineReport = Effect.fn("machine.machineReport")(function* (offic
   lines.push(...problems.map((problem) => ({ ok: false, name: "machine", detail: problem })));
 
   for (const file of record.files) {
-    if (yield* hooks.currentManagedFile(office, file)) continue;
+    if (yield* hooks.currentManagedFile(office, file)) {
+      continue;
+    }
 
     const want = wanted.find((entry) => entry.file.path === file.path);
 
@@ -309,7 +379,9 @@ export const machineReport = Effect.fn("machine.machineReport")(function* (offic
   }
 
   for (const entry of wanted) {
-    if (record.files.some((file) => file.path === entry.file.path)) continue;
+    if (record.files.some((file) => file.path === entry.file.path)) {
+      continue;
+    }
 
     const { file } = entry;
     const missing = (yield* hooks.missingDeferredFile(office, file)) ?? (file.kind === "link" ? `not linked yet; office sync links ${entry.what}` : `not written yet; office sync writes ${entry.what}`);

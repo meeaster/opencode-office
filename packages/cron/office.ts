@@ -1,5 +1,6 @@
 import { Effect, Result, Schema } from "effect";
-import { type CommandInputs, type Lifecycle, Package, PackageError, type Problem } from "@office/sdk";
+import { Package, PackageError } from "@office/sdk";
+import type { CommandInputs, Lifecycle, Problem } from "@office/sdk";
 import { effectiveJobs, timerUnit } from "./effective.ts";
 import { cron } from "./handles.ts";
 import { JobName, ScriptPath } from "./rules.ts";
@@ -60,7 +61,9 @@ export default Package.define({
         const [id] = inputs.args;
         const job = (yield* current(inputs)).find(each => each.id === id);
 
-        if (job === undefined) return yield* new PackageError({ message: `cron ${id}: not enabled for this office; see office cron list` });
+        if (job === undefined) {
+          return yield* new PackageError({ message: `cron ${id}: not enabled for this office; see office cron list` });
+        }
 
         const code = yield* runJob(inputs.office, job);
 
@@ -75,21 +78,28 @@ export default Package.define({
     const { office, host } = inputs;
     const wanted = new Map((yield* current(inputs)).map(job => [job.id, job]));
     const installed = new Map((yield* host.timers.status()).map(timer => [timer.id, timer]));
-    const problems: Problem[] = [];
+    const problems: Array<Problem> = [];
 
     for (const [id, job] of wanted) {
       const timer = installed.get(id);
       const unit = `${timerUnit(office, id)}.timer`;
 
-      if (timer === undefined || timer.files === "service") problems.push({ level: "failed", message: `${unit} is missing (run office up)` });
-      else if (timer.files === "timer") problems.push({ level: "failed", message: `${timerUnit(office, id)}.service is missing (run office up)` });
-      else if (!timer.active) problems.push({ level: "failed", message: `${unit} is inactive (run office up)` });
-      else if (timer.calendar !== job.calendar || !timer.persistent) problems.push({ level: "failed", message: `${unit}: its installed schedule differs from ${job.calendar} (run office up)` });
+      if (timer === undefined || timer.files === "service") {
+        problems.push({ level: "failed", message: `${unit} is missing (run office up)` });
+      } else if (timer.files === "timer") {
+        problems.push({ level: "failed", message: `${timerUnit(office, id)}.service is missing (run office up)` });
+      } else if (!timer.active) {
+        problems.push({ level: "failed", message: `${unit} is inactive (run office up)` });
+      } else if (timer.calendar !== job.calendar || !timer.persistent) {
+        problems.push({ level: "failed", message: `${unit}: its installed schedule differs from ${job.calendar} (run office up)` });
+      }
     }
 
     // Each unit file of a job no longer applying, as it is installed: a pair, or a lone timer or service.
     for (const [id, timer] of installed) {
-      if (wanted.has(id)) continue;
+      if (wanted.has(id)) {
+        continue;
+      }
 
       for (const suffix of timer.files === "pair" ? ["timer", "service"] : [timer.files]) {
         problems.push({ level: "failed", message: `${timerUnit(office, id)}.${suffix} is no longer wanted: no job ${id} applies (office up removes it)` });

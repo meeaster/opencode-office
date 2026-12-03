@@ -2,7 +2,8 @@
 // one, since it acts on the calling session. The compaction is queued, so it runs once the
 // current reply ends rather than in the middle of it.
 import { Effect } from "effect";
-import { type Plugin, Tool } from "@opencode/plugin/effect";
+import { Tool } from "@opencode/plugin/effect";
+import type { Plugin } from "@opencode/plugin/effect";
 
 type Compact = Plugin.Context["session"]["compact"];
 

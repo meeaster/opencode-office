@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { estimate, ledgerOf, loadModelsDev, modelsDevPrices, type Price, pricesFor, rebuildAvoided, withLedger } from "../plugin/cost.ts";
+import { estimate, ledgerOf, loadModelsDev, modelsDevPrices, pricesFor, rebuildAvoided, withLedger } from "../plugin/cost.ts";
+import type { Price } from "../plugin/cost.ts";
 import { formatMoney } from "../plugin/rpc.ts";
 
 const api = JSON.stringify({
@@ -27,11 +28,11 @@ test("models.dev's prices are read per provider and model, with context tiers, a
 
 test("a request's cost and the rebuild it avoided follow the tier its context reached", () => {
   const prices = modelsDevPrices(api).get("anthropic/claude-opus-5-5")!;
-  const small = { input: 1_000, output: 100, reasoning: 100, cache: { read: 100_000, write: 1_000 } };
-  const large = { ...small, cache: { read: 300_000, write: 1_000 } };
+  const small = { input: 1000, output: 100, reasoning: 100, cache: { read: 100_000, write: 1000 } };
+  const large = { ...small, cache: { read: 300_000, write: 1000 } };
 
-  expect(estimate(prices, small)).toBeCloseTo((1_000 * 5 + 200 * 25 + 100_000 * 0.5 + 1_000 * 6.25) / 1e6, 12);
-  expect(estimate(prices, large)).toBeCloseTo((1_000 * 10 + 200 * 50 + 300_000 * 1 + 1_000 * 12.5) / 1e6, 12);
+  expect(estimate(prices, small)).toBeCloseTo((1000 * 5 + 200 * 25 + 100_000 * 0.5 + 1000 * 6.25) / 1e6, 12);
+  expect(estimate(prices, large)).toBeCloseTo((1000 * 10 + 200 * 50 + 300_000 * 1 + 1000 * 12.5) / 1e6, 12);
   expect(rebuildAvoided(prices, small)).toBeCloseTo((100_000 * 5.75) / 1e6, 12);
   expect(rebuildAvoided(prices, large)).toBeCloseTo((300_000 * 11.5) / 1e6, 12);
   expect(estimate([], small)).toBe(0);

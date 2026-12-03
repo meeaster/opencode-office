@@ -6,7 +6,8 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../support/git.ts";
-import { definitionFixture, type DefinitionFixture } from "../support/package-definition.fixture.ts";
+import { definitionFixture } from "../support/package-definition.fixture.ts";
+import type { DefinitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 
 const { root, marker, write, read, commit, fixture } = definitionFixture({ second: false, initialize: false });
@@ -34,7 +35,9 @@ function rig(f: DefinitionFixture) {
 const removing = (name: string, extra = "") => definitionText(`{${extra}
   down: inputs => Effect.sync(() => { rmSync(join(inputs.office.dir, "${name}-marker")); return ["removed its marker", "entries: " + typeof inputs.entries]; })}`, fs);
 
-const markers = (f: DefinitionFixture, ...names: string[]) => { for (const name of names) write(join(f.dir, `${name}-marker`), ""); };
+const markers = (f: DefinitionFixture, ...names: Array<string>) => { for (const name of names) {
+  write(join(f.dir, `${name}-marker`), "");
+} };
 
 const exists = (f: DefinitionFixture, name: string) => existsSync(join(f.dir, `${name}-marker`));
 

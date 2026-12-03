@@ -13,7 +13,8 @@ import cron from "../../../packages/cron/office.ts";
 import { gatherPackages } from "../../../src/gather.ts";
 import { hostEnvironment } from "../../../src/features/machine/host-env.ts";
 import { officeInfo } from "../../../src/lifecycle-inputs.ts";
-import { machineData, type Office } from "../../../src/office.ts";
+import { machineData } from "../../../src/office.ts";
+import type { Office } from "../../../src/office.ts";
 import { shellQuote } from "../../../src/features/tools/sfw.ts";
 import { recordRequiredFixtures } from "../../support/test-builtin-record.ts";
 import { opencodeUpgradeJob } from "../../../src/commands/opencode-upgrade.ts";
@@ -29,7 +30,9 @@ beforeEach(() => {
   server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     fetch(request) {
-      if (new URL(request.url).pathname !== "/api/info" || request.headers.get("authorization") !== `Basic ${btoa("opencode:fixture-password")}`) return new Response(null, { status: 401 });
+      if (new URL(request.url).pathname !== "/api/info" || request.headers.get("authorization") !== `Basic ${btoa("opencode:fixture-password")}`) {
+        return new Response(null, { status: 401 });
+      }
 
       return new Response(readFileSync(join(root, "info.json"), "utf8"), { headers: { "content-type": "application/json" } });
     },
@@ -72,7 +75,9 @@ function fixture(): void {
 
   mkdirSync(join(pkg, "scripts"), { recursive: true });
 
-  for (const file of ["office.ts", "floors.ts", "package.json"]) copyFileSync(toolPath(`packages/office/${file}`), join(pkg, file));
+  for (const file of ["office.ts", "floors.ts", "package.json"]) {
+    copyFileSync(toolPath(`packages/office/${file}`), join(pkg, file));
+  }
   cpSync(toolPath("packages/office/scripts"), join(pkg, "scripts"), { recursive: true });
   // This fixture copies the real Office definition but doesn't run package sync: give it the
   // packages it imports, linked as a package set links them.
@@ -172,7 +177,7 @@ async function cronJobs() {
   return run(effectiveJobs(officeInfo(office), gathered.entries(cronRegistry.jobs), settings));
 }
 
-function calls(): string[] {
+function calls(): Array<string> {
   const path = join(root, "calls");
 
   return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n") : [];
@@ -268,7 +273,9 @@ test.skipIf(process.platform !== "linux")("overlapping manual runs share one OS 
   const first = result();
 
   try {
-    for (let i = 0; i < 80 && !existsSync(join(root, "open-entered")); i++) await Bun.sleep(50);
+    for (let i = 0; i < 80 && !existsSync(join(root, "open-entered")); i++) {
+      await Bun.sleep(50);
+    }
 
     expect(existsSync(join(root, "open-entered"))).toBe(true);
     expect(await result()).toMatchObject({ code: 0, out: expect.stringContaining("already running") });

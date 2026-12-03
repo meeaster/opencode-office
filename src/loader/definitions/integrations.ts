@@ -21,7 +21,7 @@ export type OptionalIntegration = { provider: string; module: string };
 type Selection = { selected: ReadonlySet<string>; unread: ReadonlySet<string> };
 
 /** An integration that can't run, or whose module is malformed: names the provider and module. */
-function isFunction(value: unknown): value is (...args: unknown[]) => unknown {
+function isFunction(value: unknown): value is (...args: Array<unknown>) => unknown {
   return typeof value === "function";
 }
 
@@ -39,13 +39,17 @@ function failure({ provider, module }: OptionalIntegration, what: string, cause:
  * but didn't load, whatever the consumer's settings would add: that is the provider's failure, not
  * its absence. Nothing is imported here.
  */
-export function selectedIntegrations(integrations: readonly OptionalIntegration[], selection: Selection): OptionalIntegration[] {
+export function selectedIntegrations(integrations: ReadonlyArray<OptionalIntegration>, selection: Selection): Array<OptionalIntegration> {
   return integrations.filter(integration => {
     const { provider } = integration;
 
-    if (!selection.selected.has(provider)) return false;
+    if (!selection.selected.has(provider)) {
+      return false;
+    }
 
-    if (selection.unread.has(provider)) throw problem(integration, `package ${provider} is selected but didn't load, so this integration can't run; fix package ${provider}`);
+    if (selection.unread.has(provider)) {
+      throw problem(integration, `package ${provider} is selected but didn't load, so this integration can't run; fix package ${provider}`);
+    }
 
     return true;
   });
@@ -56,8 +60,10 @@ export function selectedIntegrations(integrations: readonly OptionalIntegration[
  * its setup, which names the integration when it fails. Fails for a module that doesn't load or
  * isn't made with `Package.integration`.
  */
-export const loadIntegrations = Effect.fn("integrations.loadIntegrations")(function* (name: string, folder: string, active: readonly OptionalIntegration[]) {
-  if (active.length) yield* registerSdk;
+export const loadIntegrations = Effect.fn("integrations.loadIntegrations")(function* (name: string, folder: string, active: ReadonlyArray<OptionalIntegration>) {
+  if (active.length) {
+    yield* registerSdk;
+  }
 
   return yield* Effect.forEach(active, integration => Effect.try({
     // Bun loads external TypeScript synchronously, as a definition is.
@@ -65,12 +71,16 @@ export const loadIntegrations = Effect.fn("integrations.loadIntegrations")(funct
     catch: error => failure(integration, "its module failed to load", error),
   }).pipe(Effect.flatMap(exported => {
     const malformed = "its default export must be the result of Package.integration from @office/sdk, with a setup function";
-    if (!markedIntegration(exported)) return Effect.fail(problem(integration, malformed));
+    if (!markedIntegration(exported)) {
+      return Effect.fail(problem(integration, malformed));
+    }
     const loaded = exported;
 
     // Read once: a getter could give a different function, or throw, on a second read.
     return Effect.try({ try: (): unknown => "setup" in loaded ? loaded.setup : undefined, catch: error => failure(integration, "its setup failed", error) }).pipe(Effect.flatMap(setup => {
-      if (!isFunction(setup)) return Effect.fail(problem(integration, malformed));
+      if (!isFunction(setup)) {
+        return Effect.fail(problem(integration, malformed));
+      }
       const run = integrationSetup(name, integration.provider, loaded, setup);
 
       return Effect.succeed<Integration>({ setup: ctx => run(ctx).pipe(Effect.mapError(error => failure(integration, "its setup failed", error))) });

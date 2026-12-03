@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { effectCheck, versionChecks } from "../../../../src/commands/check/repository.ts";
-import { type Office } from "../../../../src/office.ts";
+import type { Office } from "../../../../src/office.ts";
 import { effectVersion } from "../../../../src/tool.ts";
 import { defaultPins, writeLock } from "../../../../src/versions.ts";
 import { writeApplied } from "../../../../src/features/tools/runtime-pins.ts";

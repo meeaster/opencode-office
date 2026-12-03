@@ -4,12 +4,15 @@
 import { Effect, Result, Schema, Stream } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
 
-import { type ExclusionUpdate, type Host, type OfficeInfo, PackageError, type PackageServices, type SyncInputs, type UpInputs } from "../sdk/index.ts";
+import { PackageError } from "../sdk/index.ts";
+import type { ExclusionUpdate, Host, OfficeInfo, PackageServices, SyncInputs, UpInputs } from "../sdk/index.ts";
 import type { Called } from "./loader/sources/manifest-schema.ts";
 import { executorAccess } from "./features/executor/executor.ts";
 import { updateExcluded } from "./exclude-plumbing.ts";
 import type { Gathered } from "./gather.ts";
-import { machineData, type Office, OfficeError } from "./office.ts";
+import type { OfficeError } from "./office.ts";
+import { machineData } from "./office.ts";
+import type { Office } from "./office.ts";
 import { hostTimers } from "./features/systemd/timers.ts";
 import type { UserSystemd } from "./features/systemd/user-systemd.ts";
 import { officeCommand } from "./tool.ts";
@@ -60,7 +63,7 @@ export const exclusionUpdate = Effect.fn("lifecycleInputs.exclusionUpdate")(func
 const isReturnedLines = Schema.is(Schema.UndefinedOr(Schema.Array(Schema.String)));
 
 /** A package function's lines, each under the package's name, or the problem naming the package. */
-export type PackageLines = { ok: true; lines: string[] } | { ok: false; problem: string };
+export type PackageLines = { ok: true; lines: Array<string> } | { ok: false; problem: string };
 
 type Phase = "sync" | "up" | "down";
 
@@ -76,9 +79,13 @@ export const packageLines = Effect.fn("lifecycleInputs.packageLines")(function* 
   // Building the function's inputs is part of calling it, so a throw there is its failure too.
   const returned = yield* Effect.result(Effect.suspend(() => call() ?? Effect.void).pipe(Effect.catchDefect(defect => Effect.fail(defect))));
 
-  if (Result.isFailure(returned)) return failed(name, phase, returned.failure);
+  if (Result.isFailure(returned)) {
+    return failed(name, phase, returned.failure);
+  }
 
-  if (!isReturnedLines(returned.success)) return { ok: false, problem: `package ${name}: its ${phase} returned something other than a list of lines` } satisfies PackageLines;
+  if (!isReturnedLines(returned.success)) {
+    return { ok: false, problem: `package ${name}: its ${phase} returned something other than a list of lines` } satisfies PackageLines;
+  }
 
   return { ok: true, lines: (returned.success ?? []).map(line => `package ${name}: ${line}`) } satisfies PackageLines;
 });
@@ -96,13 +103,17 @@ const runHook = Effect.fnUntraced(function* (office: Office, gathered: Pick<Gath
 
   const updateExcluded = yield* exclusionUpdate(office);
 
-  if (run.phase === "sync") return yield* packageLines(name, run.phase, () => manifest.sync?.({ ...inputs(), exclude: run.exclude, updateExcluded }));
+  if (run.phase === "sync") {
+    return yield* packageLines(name, run.phase, () => manifest.sync?.({ ...inputs(), exclude: run.exclude, updateExcluded }));
+  }
 
   yield* run.starting(name);
   // Reading the access was part of calling the package's up, so a failure is its problem too.
   const executor = yield* Effect.result(executorAccess(office).pipe(Effect.catchDefect(defect => Effect.fail(defect))));
 
-  if (Result.isFailure(executor)) return failed(name, run.phase, executor.failure);
+  if (Result.isFailure(executor)) {
+    return failed(name, run.phase, executor.failure);
+  }
 
   const host = yield* packageHost(office, name);
 

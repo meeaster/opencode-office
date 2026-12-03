@@ -149,9 +149,11 @@ test("the built-in browser package leaves agent-browser's own Chromium alone by 
 
   expect(fragmentText).not.toContain('[tasks."browser:install"]');
   expect(fragmentText).toContain('office_package_browser = "{{ config_source | canonicalize | dirname }}/../../.office/packages/browser"\n');
-  expect(fragmentText).toContain('run = "bash \\"{{ vars.office_package_browser }}/scripts/google-chrome-apt-source.sh\\""');
+  expect(fragmentText).toContain(String.raw`run = "bash \"{{ vars.office_package_browser }}/scripts/google-chrome-apt-source.sh\""`);
 
-  for (const name of ["google-chrome-stable", "libnss3-tools", "fonts-noto-color-emoji", "fonts-noto-cjk", "unattended-upgrades"]) expect(fragmentText).toContain(`"apt:${name}" = "latest"`);
+  for (const name of ["google-chrome-stable", "libnss3-tools", "fonts-noto-color-emoji", "fonts-noto-cjk", "unattended-upgrades"]) {
+    expect(fragmentText).toContain(`"apt:${name}" = "latest"`);
+  }
 
   expect(fragmentText).toContain('"origin=Google LLC,label=Google,codename=stable,site=dl.google.com";');
   expect(readFileSync(hostFolders().envFile, "utf8")).toContain("export AGENT_BROWSER_EXECUTABLE_PATH='/usr/bin/google-chrome-stable'\n");

@@ -4,17 +4,21 @@
 // (`PackageServices`, which the CLI provides once), and fails with an Error whose message is the
 // package's. A definition's inputs are what office builds for it; its setup fails when it built an
 // Effect of its context and never ran it.
-import { Context, type Duration, Effect, FileSystem, Path, Schema, Tracer } from "effect";
+import { Context, Effect, FileSystem, Path, Schema, Tracer } from "effect";
+import type { Duration } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { CheckInputs, CommandInputs, Definition, DownInputs, FullSyncInputs, IntegrationContext, PackageServices, Run, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
-import { type Called, EffectSettings, MalformedSettings } from "../sources/manifest-schema.ts";
+import { EffectSettings, MalformedSettings } from "../sources/manifest-schema.ts";
+import type { Called } from "../sources/manifest-schema.ts";
 import { ActiveTrace } from "../../lib/trace.ts";
 import { Unrun } from "./unrun.ts";
 
 type Settings = SettingsSchema["Type"];
 
 function messageOf(error: unknown): string {
-  if (error instanceof Object && "message" in error && typeof error.message === "string") return error.message;
+  if (error instanceof Object && "message" in error && typeof error.message === "string") {
+    return error.message;
+  }
 
   return String(error);
 }
@@ -33,9 +37,13 @@ const forceKillAfter: Duration.Input = "2 seconds";
 
 /** `command` with the default grace before SIGKILL wherever it names none. */
 function graced(command: ChildProcess.Command): ChildProcess.Command {
-  if (ChildProcess.isPipedCommand(command)) return ChildProcess.pipeTo(graced(command.left), graced(command.right), command.options);
+  if (ChildProcess.isPipedCommand(command)) {
+    return ChildProcess.pipeTo(graced(command.left), graced(command.right), command.options);
+  }
 
-  if (command.options.forceKillAfter !== undefined) return command;
+  if (command.options.forceKillAfter !== undefined) {
+    return command;
+  }
 
   return ChildProcess.make(command.command, command.args, { ...command.options, forceKillAfter });
 }
@@ -58,7 +66,9 @@ function ran(call: () => unknown): Called {
   return Effect.suspend(() => {
     const returned = call();
 
-    if (!isEffect(returned)) return Effect.fail(new Error("it returned something other than an Effect"));
+    if (!isEffect(returned)) {
+      return Effect.fail(new Error("it returned something other than an Effect"));
+    }
 
     return returned.pipe(Effect.updateContext(packageServices));
   }).pipe(Effect.catchDefect(defect => Effect.fail(defect)), Effect.mapError(asError));
@@ -92,17 +102,23 @@ function trackedSetup(subject: string, run: (unrun: Unrun) => unknown): Called<v
 
 /** What a definition declares as its settings: its struct, or what stands for a value that isn't one. */
 function declaredSettings(settings: SettingsSchema | undefined) {
-  if (settings === undefined) return undefined;
+  if (settings === undefined) {
+    return undefined;
+  }
 
   return Schema.isSchema(settings) && settings.fields instanceof Object ? new EffectSettings(settings) : new MalformedSettings("must be a Schema.Struct from effect");
 }
 
 /** The items a `fullSync` succeeded with, each `run` returning a Called; anything else is left for full sync to reject. */
 function calledItems(items: unknown, name: string): unknown {
-  if (!Array.isArray(items)) return items;
+  if (!Array.isArray(items)) {
+    return items;
+  }
 
   return items.map((each: unknown) => {
-    if (!(each instanceof Object) || !("run" in each)) return each;
+    if (!(each instanceof Object) || !("run" in each)) {
+      return each;
+    }
     const { run } = each;
     const item = "item" in each ? String(each.item) : "";
 
@@ -111,7 +127,7 @@ function calledItems(items: unknown, name: string): unknown {
 }
 
 /** A field's value when it is a function: its declared type, or any function for a value read without one. */
-type Callable<F> = unknown extends F ? (...args: never[]) => unknown : Extract<F, (...args: never[]) => unknown>;
+type Callable<F> = unknown extends F ? (...args: Array<never>) => unknown : Extract<F, (...args: Array<never>) => unknown>;
 
 function isCallable<F>(value: F): value is F & Callable<F> {
   return typeof value === "function";
@@ -123,15 +139,19 @@ function fn<F>(value: F, wrap: (run: Callable<F>) => unknown): unknown {
 }
 
 function commandsOf(commands: unknown, wrap: (route: string, command: object) => unknown): unknown {
-  if (!(commands instanceof Object) || Array.isArray(commands)) return commands;
+  if (!(commands instanceof Object) || Array.isArray(commands)) {
+    return commands;
+  }
 
   return Object.fromEntries(Object.entries(commands).map(([route, command]: [string, unknown]) => [route, command instanceof Object ? wrap(route, command) : command]));
 }
 
 /** A command of package `name` under `route`, each of its handlers, `result` and `run`, given to `wrap` with its span. */
-function wrapCommand(name: string, route: string, command: object, wrap: (handler: (...args: never[]) => unknown) => (inputs: CommandInputs) => Called): object {
+function wrapCommand(name: string, route: string, command: object, wrap: (handler: (...args: Array<never>) => unknown) => (inputs: CommandInputs) => Called): object {
   const handlers = Object.fromEntries((["result", "run"] as const).flatMap(handler => {
-    if (!(handler in command)) return [];
+    if (!(handler in command)) {
+      return [];
+    }
     const span = Effect.withSpan(`package.${name}.command`, { attributes: { command: route, handler } });
 
     return [[handler, fn(Reflect.get(command, handler), run => (inputs: CommandInputs) => wrap(run)(inputs).pipe(span))]];
@@ -163,7 +183,7 @@ export function effectDefinition(name: string, definition: Definition<SettingsSc
 }
 
 /** An integration's `setup`, read once, as the loader runs it for package `name`: its context tracks what it builds, as a package's setup's does. */
-export function integrationSetup(name: string, provider: string, integration: object, setup: (...args: never[]) => unknown) {
+export function integrationSetup(name: string, provider: string, integration: object, setup: (...args: Array<never>) => unknown) {
   const span = Effect.withSpan(`package.${name}.integration.setup`, { attributes: { provider } });
 
   return (ctx: IntegrationContext<Settings>): Effect.Effect<void, unknown, PackageServices> => {

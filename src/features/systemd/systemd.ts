@@ -11,12 +11,14 @@ export const requireLocalUnit = Effect.fn("systemd.requireLocalUnit")(function* 
   const { fragment } = yield* UserSystemd.use(systemd => systemd.state(file));
   const { systemdUser } = yield* machineFolders;
 
-  if (fragment !== "" && fragment !== join(systemdUser, file)) return yield* new OfficeError({ message: `${file} is loaded from ${fragment}; office leaves it alone` });
+  if (fragment !== "" && fragment !== join(systemdUser, file)) {
+    return yield* new OfficeError({ message: `${file} is loaded from ${fragment}; office leaves it alone` });
+  }
 });
 
 // systemd splits these lines on spaces and expands % specifiers, and ExecStart also $ variables.
 export function quoted(text: string): string {
-  return `"${text.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\r", "\\r").replaceAll("\n", "\\n").replaceAll("%", "%%")}"`;
+  return `"${text.replaceAll("\\", String.raw`\\`).replaceAll('"', String.raw`\"`).replaceAll("\r", String.raw`\r`).replaceAll("\n", String.raw`\n`).replaceAll("%", "%%")}"`;
 }
 
 export function argument(text: string): string {

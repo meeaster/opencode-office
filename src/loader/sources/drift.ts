@@ -1,12 +1,13 @@
 import { Effect } from "effect";
 import { OfficeError } from "../../office.ts";
 import { readRecord, sourceDifferences, sourceFile } from "./copies.ts";
-import { describeRecord, embeddedPackage, localEdits, type PackageRecord, readOnlyNote, unrunnableCommands } from "./records.ts";
+import { describeRecord, embeddedPackage, localEdits, readOnlyNote, unrunnableCommands } from "./records.ts";
+import type { PackageRecord } from "./records.ts";
 import type { ResolvedPackage } from "./selection.ts";
 
 /** Checks a package's copy: whether its files are the ones office sync put there. */
 export const sourceDrift = Effect.fn("drift.sourceDrift")(function* ({ dir, entry, kind }: ResolvedPackage) {
-  const copyNotes: string[] = [];
+  const copyNotes: Array<string> = [];
   let ok = true;
 
   if (kind !== "local") {
@@ -27,7 +28,7 @@ export const sourceDrift = Effect.fn("drift.sourceDrift")(function* ({ dir, entr
  * Whether a pulled-in package's files are the copy office sync put there, and for a built-in one,
  * this executable's copy. Each note is added to `notes`; succeeds with whether the copy is as it should be.
  */
-const pulledCopy = Effect.fnUntraced(function* (dir: string, record: PackageRecord | undefined, kind: "built-in" | "remote", name: string, notes: string[]) {
+const pulledCopy = Effect.fnUntraced(function* (dir: string, record: PackageRecord | undefined, kind: "built-in" | "remote", name: string, notes: Array<string>) {
   if (record === undefined) {
     notes.push(`no readable ${sourceFile} (office sync replaces the copy)`);
 

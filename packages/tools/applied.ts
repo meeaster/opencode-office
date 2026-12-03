@@ -82,16 +82,22 @@ function parseRecord(text: string, path: string): Result.Result<AppliedRecord, A
   const notRecord = (why = "") => Result.fail(new AppliedToolsError({ path, message: `${path} isn't the applied tools record${why}` }));
   const document = decodeJson(text);
 
-  if (Result.isFailure(document)) return notRecord(": it isn't JSON");
+  if (Result.isFailure(document)) {
+    return notRecord(": it isn't JSON");
+  }
   const record = decodeRecord(document.success);
 
-  if (Result.isFailure(record)) return notRecord();
+  if (Result.isFailure(record)) {
+    return notRecord();
+  }
   const tools: { [name: string]: AppliedTool } = {};
 
   for (const [name, value] of Object.entries(record.success.tools)) {
     const tool = decodeTool(value);
 
-    if (Result.isFailure(tool)) return notRecord(`: tool ${name} isn't one`);
+    if (Result.isFailure(tool)) {
+      return notRecord(`: tool ${name} isn't one`);
+    }
     tools[name] = tool.success;
   }
 
@@ -103,9 +109,13 @@ export const readRecord = Effect.fn("AppliedTools.readRecord")(function* (tools:
   const link = currentLink(tools);
   const current = yield* reading(link, () => lstatSync(link, { throwIfNoEntry: false }));
 
-  if (current === undefined) return { tools: {}, highest: {} };
+  if (current === undefined) {
+    return { tools: {}, highest: {} };
+  }
 
-  if (!current.isSymbolicLink()) return yield* new AppliedToolsError({ path: link, message: `${link} isn't the link office switches between its tool generations; move it aside` });
+  if (!current.isSymbolicLink()) {
+    return yield* new AppliedToolsError({ path: link, message: `${link} isn't the link office switches between its tool generations; move it aside` });
+  }
   const path = activeRecord(tools);
 
   return yield* Effect.fromResult(parseRecord(yield* reading(path, () => readFileSync(path, "utf8")), path));
@@ -118,11 +128,15 @@ export type Drift = { bin: string; path: string; recorded: string } & ({ state: 
 export const driftOf = Effect.fn("AppliedTools.driftOf")(function* (tools: string, bin: string, executable: AppliedExecutable): Effect.fn.Return<Option.Option<Drift>, AppliedToolsError> {
   const at = { bin, path: executable.path, recorded: executable.sha256 };
 
-  if (!(yield* Effect.sync(() => existsSync(executable.path)))) return Option.some({ ...at, state: "missing" });
+  if (!(yield* Effect.sync(() => existsSync(executable.path)))) {
+    return Option.some({ ...at, state: "missing" });
+  }
   const real = yield* reading(executable.path, () => realpathSync(executable.path));
   const way = relative(yield* reading(tools, () => realpathSync(tools)), real);
 
-  if (way === "" || way === ".." || way.startsWith(`..${sep}`) || way.startsWith(sep)) return Option.some({ ...at, state: "outside" });
+  if (way === "" || way === ".." || way.startsWith(`..${sep}`) || way.startsWith(sep)) {
+    return Option.some({ ...at, state: "outside" });
+  }
   // node:crypto, not effect/crypto's Digest: Digest runs on crypto.subtle, which is asynchronous,
   // and a plugin's transform runs this with Effect.runSync.
   const found = `sha256:${createHash("sha256").update(yield* reading(real, () => readFileSync(real))).digest("hex")}`;
@@ -165,12 +179,18 @@ export const resolveIn = Effect.fn("AppliedTools.resolveIn")(function* (record: 
   const tool = name === undefined ? undefined : record.tools[name];
   const executable = tool?.bin[wanted.bin];
 
-  if (name === undefined || tool === undefined || executable === undefined) return { status: "missing" };
+  if (name === undefined || tool === undefined || executable === undefined) {
+    return { status: "missing" };
+  }
 
-  if ((compareToolVersions(tool.version, wanted.minimum) ?? -1) < 0) return { status: "upgrade-pending", version: tool.version };
+  if ((compareToolVersions(tool.version, wanted.minimum) ?? -1) < 0) {
+    return { status: "upgrade-pending", version: tool.version };
+  }
   const drift = yield* driftOf(tools, wanted.bin, executable);
 
-  if (Option.isSome(drift)) return { status: "drifted", version: tool.version, identity: tool.identity, message: driftMessage(name, tool.version, drift.value, tools) };
+  if (Option.isSome(drift)) {
+    return { status: "drifted", version: tool.version, identity: tool.identity, message: driftMessage(name, tool.version, drift.value, tools) };
+  }
 
   return { status: "ready", version: tool.version, identity: tool.identity, path: executable.path };
 });
@@ -183,19 +203,29 @@ export const readLocation = Effect.fn("AppliedTools.readLocation")(function* (of
   for (const part of [join(root, ".office"), join(root, ".office/runtime")]) {
     const info = yield* reading(part, () => lstatSync(part, { throwIfNoEntry: false }));
 
-    if (info === undefined) return Option.none();
+    if (info === undefined) {
+      return Option.none();
+    }
 
-    if (!info.isDirectory()) return yield* new AppliedToolsError({ path: part, message: `${part} is a link or not a folder, so the office's applied tools aren't read through it; move it aside and run office sync` });
+    if (!info.isDirectory()) {
+      return yield* new AppliedToolsError({ path: part, message: `${part} is a link or not a folder, so the office's applied tools aren't read through it; move it aside and run office sync` });
+    }
   }
 
   const info = yield* reading(path, () => lstatSync(path, { throwIfNoEntry: false }));
 
-  if (info === undefined) return Option.none();
+  if (info === undefined) {
+    return Option.none();
+  }
 
-  if (!info.isFile()) return yield* new AppliedToolsError({ path, message: `${path} is a link or not a regular file; move it aside and run office sync` });
+  if (!info.isFile()) {
+    return yield* new AppliedToolsError({ path, message: `${path} is a link or not a regular file; move it aside and run office sync` });
+  }
   const location = decodeLocation(yield* reading(path, () => readFileSync(path, "utf8")));
 
-  if (Result.isFailure(location)) return yield* new AppliedToolsError({ path, message: `${path} isn't where the office's tools are; run office sync` });
+  if (Result.isFailure(location)) {
+    return yield* new AppliedToolsError({ path, message: `${path} isn't where the office's tools are; run office sync` });
+  }
 
   return Option.some(location.success);
 });
@@ -210,7 +240,9 @@ export const readLocation = Effect.fn("AppliedTools.readLocation")(function* (of
 export const resolveTool = Effect.fn("AppliedTools.resolveTool")(function* (officeRoot: string, wanted: Wanted): Effect.fn.Return<Resolved, AppliedToolsError> {
   const location = yield* readLocation(officeRoot);
 
-  if (Option.isNone(location)) return { status: "missing" };
+  if (Option.isNone(location)) {
+    return { status: "missing" };
+  }
 
   return yield* resolveIn(yield* readRecord(location.value.tools), wanted, location.value.tools);
 });

@@ -4,7 +4,8 @@
 // leave files as mise would; one neither answers succeeds doing nothing, or dies when it must answer.
 import { Clock, Effect, Layer } from "effect";
 
-import { type BootstrapResource, type Isolation, Mise, MiseFailed, type MiseOperations, type OutdatedRow, type Program } from "../../src/features/tools/mise/mise.ts";
+import { Mise, MiseFailed } from "../../src/features/tools/mise/mise.ts";
+import type { BootstrapResource, Isolation, MiseOperations, OutdatedRow, Program } from "../../src/features/tools/mise/mise.ts";
 import { ageMs } from "../../src/features/tools/releases.ts";
 import { defaultPins } from "../../src/versions.ts";
 import { officeRegistry } from "./test-package.ts";
@@ -20,15 +21,15 @@ export type FakeMiseWorld = {
   /** mise's registry: each short name or alias, with its backend. */
   registry?: Record<string, string>;
   /** The releases mise lists for each tool, any order. */
-  releases?: Record<string, readonly FakeRelease[]>;
+  releases?: Record<string, ReadonlyArray<FakeRelease>>;
   /** The host's installs: each tool's versions, with the path of each of their commands. */
   installed?: Record<string, Record<string, Record<string, string>>>;
   /** What `which` resolves each command to under the caller's config. */
   resolved?: Record<string, string>;
   /** The warnings mise prints on selection runs (`listsRelease`, `plan`). */
-  warnings?: readonly string[];
+  warnings?: ReadonlyArray<string>;
   /** What a bootstrap plan answers. */
-  bootstrap?: { resources: readonly BootstrapResource[]; unchanged: number };
+  bootstrap?: { resources: ReadonlyArray<BootstrapResource>; unchanged: number };
 };
 
 /** The registry fixture offices read: the office package's tools, bun, and aws-cli by its aliases. */
@@ -40,20 +41,22 @@ export function pinnedWorld(path: string): FakeMiseWorld {
 }
 
 /** An operation office asked, with its arguments. */
-export type MiseCall = { operation: keyof MiseOperations; args: readonly unknown[]; isolation?: Isolation };
+export type MiseCall = { operation: keyof MiseOperations; args: ReadonlyArray<unknown>; isolation?: Isolation };
 
 /** A failure as mise reports it: `stderr`, exit `status`. */
 export const miseFailure = (stderr: string, status = 1, stdout = "") => new MiseFailed({ status, stdout, stderr });
 
 /** The isolation an isolated operation ran with. */
 export function isolationOf(call: MiseCall): Isolation {
-  if (call.isolation === undefined) throw new Error(`mise ${call.operation} ran without an isolation`);
+  if (call.isolation === undefined) {
+    throw new Error(`mise ${call.operation} ran without an isolation`);
+  }
 
   return call.isolation;
 }
 
 export function fakeMise(world: FakeMiseWorld = {}, answers: Partial<MiseOperations> = {}) {
-  const calls: MiseCall[] = [];
+  const calls: Array<MiseCall> = [];
 
   /** The newest of `tool`'s releases at least `age` old now. */
   const newest = (tool: string, age: string) => Effect.map(Clock.currentTimeMillis, now => (world.releases?.[tool] ?? [])
@@ -81,7 +84,9 @@ export function fakeMise(world: FakeMiseWorld = {}, answers: Partial<MiseOperati
         const [tool, version] = [pin.slice(0, at), pin.slice(at + 1)];
         const latest = yield* newest(tool, age);
 
-        if (latest !== undefined) rows[tool] = { requested: version, current: world.installed?.[tool]?.[version] === undefined ? null : version, latest };
+        if (latest !== undefined) {
+          rows[tool] = { requested: version, current: world.installed?.[tool]?.[version] === undefined ? null : version, latest };
+        }
       }
 
       return { rows, unchecked: [] };
@@ -89,7 +94,9 @@ export function fakeMise(world: FakeMiseWorld = {}, answers: Partial<MiseOperati
     latest: (_mise, _dir, spec, age = "0d") => Effect.gen(function* () {
       const at = spec.lastIndexOf("@");
 
-      if (at > 0) return world.releases?.[spec.slice(0, at)]?.some(release => release.version === spec.slice(at + 1)) ? spec.slice(at + 1) : yield* miseFailure(`mise ERROR no version of ${spec}`);
+      if (at > 0) {
+        return world.releases?.[spec.slice(0, at)]?.some(release => release.version === spec.slice(at + 1)) ? spec.slice(at + 1) : yield* miseFailure(`mise ERROR no version of ${spec}`);
+      }
 
       return (yield* newest(spec, age)) ?? (yield* miseFailure(`mise ERROR no release of ${spec}`));
     }),
@@ -102,7 +109,9 @@ export function fakeMise(world: FakeMiseWorld = {}, answers: Partial<MiseOperati
       for (const tool of tools) {
         const version = yield* newest(tool.name, tool.age ?? age);
 
-        if (version !== undefined) installs.set(tool.name, version);
+        if (version !== undefined) {
+          installs.set(tool.name, version);
+        }
       }
 
       return { installs, warnings: world.warnings ?? [] };
@@ -118,13 +127,13 @@ export function fakeMise(world: FakeMiseWorld = {}, answers: Partial<MiseOperati
 
   const operations: MiseOperations = { ...defaults, ...answers };
 
-  const recorded = <A extends readonly unknown[], B, E>(operation: keyof MiseOperations, answer: (...args: A) => Effect.Effect<B, E>) => (...args: A) => Effect.suspend(() => {
+  const recorded = <A extends ReadonlyArray<unknown>, B, E>(operation: keyof MiseOperations, answer: (...args: A) => Effect.Effect<B, E>) => (...args: A) => Effect.suspend(() => {
     calls.push({ operation, args });
 
     return answer(...args);
   });
 
-  const isolated = <A extends readonly [Program, Isolation, ...unknown[]], B, E>(operation: keyof MiseOperations, answer: (...args: A) => Effect.Effect<B, E>) => (...args: A) => Effect.suspend(() => {
+  const isolated = <A extends readonly [Program, Isolation, ...Array<unknown>], B, E>(operation: keyof MiseOperations, answer: (...args: A) => Effect.Effect<B, E>) => (...args: A) => Effect.suspend(() => {
     calls.push({ operation, args, isolation: args[1] });
 
     return answer(...args);

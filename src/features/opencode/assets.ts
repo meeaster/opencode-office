@@ -38,9 +38,13 @@ export const validateAssets = Effect.fn("opencode.validateAssets")(function* (ro
 export function contributedAssets(entries: Entries): Map<string, AssetPaths> {
   const assets = new Map<string, AssetPaths>();
 
-  for (const { owner, value } of entries(opencode.plugins)) assets.set(owner, { server: value.directory });
+  for (const { owner, value } of entries(opencode.plugins)) {
+    assets.set(owner, { server: value.directory });
+  }
 
-  for (const { owner, value } of entries(opencode.panels)) assets.set(owner, { ...assets.get(owner), panel: value.file });
+  for (const { owner, value } of entries(opencode.panels)) {
+    assets.set(owner, { ...assets.get(owner), panel: value.file });
+  }
 
   return assets;
 }

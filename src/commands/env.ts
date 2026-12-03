@@ -11,7 +11,9 @@ import { missingFlag, OfficeFlag, write } from "./invocation.ts";
 const hostServiceCommand = Command.make("host-service", { name: Argument.String("name") }, ({ name }) => Effect.gen(function* () {
   const office = yield* OfficeFlag;
 
-  if (Option.isNone(office)) return yield* missingFlag(["office", "env", "host-service"], "office");
+  if (Option.isNone(office)) {
+    return yield* missingFlag(["office", "env", "host-service"], "office");
+  }
 
   if (!isAbsolute(office.value)) {
     return yield* Effect.fail(new CliError.ShowHelp({

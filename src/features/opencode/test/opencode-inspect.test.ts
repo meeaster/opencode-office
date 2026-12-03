@@ -39,7 +39,9 @@ test("inspect lists a desktop panel only by this office's own record, and a bund
   write(bundle, "module.exports = {}");
   const where = await run(onApp(locate()));
 
-  if (where.kind !== "app") throw new Error("the app machine variables should locate a local app machine");
+  if (where.kind !== "app") {
+    throw new Error("the app machine variables should locate a local app machine");
+  }
   await run(installPanel(where.machine, { name: "sample", dir: office }, { name: "common", bundle }));
   const desktop = async () => (await run(onApp(inspect(office, undefined)))).filter(line => line.startsWith("desktop: "));
   // No sync recorded the package declaring it, so it is only retained.

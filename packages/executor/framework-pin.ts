@@ -10,13 +10,21 @@ function propertyOffset(source: string, start: number, key: string): number | un
   for (let token = tokens.exec(source); token !== null; token = tokens.exec(source)) {
     const [text, string, colon] = token;
 
-    if (text === "}" && depth === 0) return offset;
+    if (text === "}" && depth === 0) {
+      return offset;
+    }
 
-    if (text === "{" || text === "[") depth++;
+    if (text === "{" || text === "[") {
+      depth++;
+    }
 
-    if (text === "}" || text === "]") depth--;
+    if (text === "}" || text === "]") {
+      depth--;
+    }
 
-    if (depth === 0 && colon !== undefined && JSON.parse(string) === key) offset = tokens.lastIndex;
+    if (depth === 0 && colon !== undefined && JSON.parse(string) === key) {
+      offset = tokens.lastIndex;
+    }
   }
 
   return undefined;
@@ -40,7 +48,9 @@ export function withFramework(source: string, version: string, path: string): Re
   value.lastIndex = offset ?? 0;
   const token = offset === undefined ? null : value.exec(source);
 
-  if (token === null) return Result.fail(`${path} must declare dependencies.apps as a version string`);
+  if (token === null) {
+    return Result.fail(`${path} must declare dependencies.apps as a version string`);
+  }
 
   const previous: string = JSON.parse(token[0]);
   const text = previous === version ? source : source.slice(0, token.index) + JSON.stringify(version) + source.slice(value.lastIndex);

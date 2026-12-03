@@ -17,7 +17,9 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const settings = definition.settings;
 
-if (settings === undefined) throw new Error("the design package declares its settings");
+if (settings === undefined) {
+  throw new Error("the design package declares its settings");
+}
 const declared = settings;
 
 test("opencode_mcp is left out unless office.yaml gives it, so the plugin's default applies", () => {
@@ -36,22 +38,28 @@ const registered = { dispose: Effect.void };
  */
 async function plugin(routes: Routes, name: string, { key = "dpk_stored-key", recipientFile }: { key?: string; recipientFile?: string } = {}) {
   const office = join(scratch, name);
-  const loaded = await officePlugin<Plugin.Plugin>("design", office, { design: { port: 41441, url: "", oauth: false, ...routes } });
-  const servers: string[] = [];
-  const keys: string[] = [];
+  const loaded = await officePlugin<Plugin.Plugin>("design", office, { design: { port: 41_441, url: "", oauth: false, ...routes } });
+  const servers: Array<string> = [];
+  const keys: Array<string> = [];
   let skill = "";
 
   const { state } = await useHostSops(office);
 
-  if (recipientFile !== undefined) sopsConfig(office, recipient(join(state, recipientFile)));
-  if (key !== "") await run(storeValue(office, "secrets/provided/design.enc.json", "DOOP_AGENT_KEY", Redacted.make(key), { sops: "sops", identity: identity() }));
+  if (recipientFile !== undefined) {
+    sopsConfig(office, recipient(join(state, recipientFile)));
+  }
+  if (key !== "") {
+    await run(storeValue(office, "secrets/provided/design.enc.json", "DOOP_AGENT_KEY", Redacted.make(key), { sops: "sops", identity: identity() }));
+  }
 
   const close = await startPlugin(loaded, effectPluginContext({
     skill: { transform: add => Effect.sync(() => (add(skillEditor(info => { skill = info.content; })), registered)), reload: () => Effect.void },
     mcp: {
       transform: edit => Effect.sync(() => (edit(mcpEditor((name, server) => {
         servers.push(name);
-        if (server.type === "remote" && server.headers?.Authorization) keys.push(server.headers.Authorization);
+        if (server.type === "remote" && server.headers?.Authorization) {
+          keys.push(server.headers.Authorization);
+        }
       })), registered)),
       reload: () => Effect.void,
     },
@@ -101,9 +109,9 @@ test("neither route: no server even with a stored key, and the skill names no to
 });
 
 /** The providers the package's setup requires with `settings`, as office.yaml gives them, and what it adds to the secrets registry. */
-async function setUp(given: Partial<Routes>): Promise<{ requires: string[]; secrets: unknown[] }> {
-  const requires: string[] = [];
-  const added: unknown[] = [];
+async function setUp(given: Partial<Routes>): Promise<{ requires: Array<string>; secrets: Array<unknown> }> {
+  const requires: Array<string> = [];
+  const added: Array<unknown> = [];
 
   await run(definition.setup?.({
     settings: Schema.decodeUnknownSync(declared)(given),

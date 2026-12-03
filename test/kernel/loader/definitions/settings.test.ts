@@ -34,7 +34,9 @@ async function read(office: string, name: string) {
   const inventory = await run(installedPackages(loaded, skip));
   const item = inventory.installed.find(candidate => candidate.entry.name === name);
 
-  if (item) return { loaded, result: { ok: true as const, value: item } };
+  if (item) {
+    return { loaded, result: { ok: true as const, value: item } };
+  }
 
   const errors = inventory.problems.filter(problem => problem.packages.includes(name)).map(problem => problem.message);
   const settings = inventory.invalidSettings.filter(problem => problem.packages.includes(name)).map(problem => problem.message);
@@ -70,7 +72,9 @@ test("settings are one Schema.Struct, decoded with its defaults applied: types, 
 
   const { loaded, result } = await read(dir, "demo");
 
-  if (!result.ok) throw new Error(result.errors.join("\n"));
+  if (!result.ok) {
+    throw new Error(result.errors.join("\n"));
+  }
 
   await run(publishAppliedSettings(loaded, [result.value]));
   expect(await run(readAppliedSettings(dir, "demo"))).toEqual({ port: 4600, enabled: true, roles: { review: ["fast", "deep"] } });

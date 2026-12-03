@@ -7,7 +7,9 @@ const pattern = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/;
 export function parseDuration(text: string): number | undefined {
   const match = pattern.exec(text);
 
-  if (!match || text === "") return undefined;
+  if (!match || text === "") {
+    return undefined;
+  }
   const [hours, minutes, seconds] = match.slice(1).map(part => Number(part ?? 0));
   const millis = ((hours * 60 + minutes) * 60 + seconds) * 1000;
 

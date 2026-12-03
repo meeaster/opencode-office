@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { Effect } from "effect";
+import type { Effect } from "effect";
 import { executorAccess } from "../executor.ts";
 import { failureOf, run } from "../../../../test/support/effect.ts";
 import { readOffice } from "../../../../test/support/office.ts";
@@ -18,12 +18,12 @@ const password = "pw_fixture_secret";
 type Seen = { method: string; path: string; authorization: string | null; body: string };
 
 let dir: string;
-let seen: Seen[];
+let seen: Array<Seen>;
 let server: ReturnType<typeof Bun.serve>;
 let port: string | undefined;
 /** Where /moved and the connection submit redirect to, when set. */
 let redirectTo: string | undefined;
-let links: Record<string, { requirement: string; account: { id: string; label: string } }[]>;
+let links: Record<string, Array<{ requirement: string; account: { id: string; label: string } }>>;
 
 const apps = [
   { id: "app_a", slug: "assistant", requirements: { accounts: { opencode: { scope: "app" } } } },
@@ -48,17 +48,27 @@ beforeEach(() => {
 
       seen.push({ method: request.method, path: pathname, authorization: request.headers.get("authorization"), body });
 
-      if (pathname === "/api/context") return Response.json({ organization: "org_1" });
+      if (pathname === "/api/context") {
+        return Response.json({ organization: "org_1" });
+      }
 
-      if (pathname === `${base}/apps`) return Response.json(apps);
+      if (pathname === `${base}/apps`) {
+        return Response.json(apps);
+      }
 
-      if (redirectTo !== undefined && (pathname === "/moved" || pathname.endsWith("/submit"))) return Response.redirect(`${redirectTo}${pathname}`, 307);
+      if (redirectTo !== undefined && (pathname === "/moved" || pathname.endsWith("/submit"))) {
+        return Response.redirect(`${redirectTo}${pathname}`, 307);
+      }
 
-      if (pathname === "/echo") return new Response(`denied for ${request.headers.get("authorization")}`, { status: 401 });
+      if (pathname === "/echo") {
+        return new Response(`denied for ${request.headers.get("authorization")}`, { status: 401 });
+      }
 
       const linked = /^\/api\/organizations\/org_1\/apps\/(\w+)\/accounts\/app$/.exec(pathname);
 
-      if (linked) return Response.json(links[linked[1]] ?? []);
+      if (linked) {
+        return Response.json(links[linked[1]] ?? []);
+      }
 
       const put = /^\/api\/organizations\/org_1\/apps\/(\w+)\/accounts\/app\/opencode\/(\w+)$/.exec(pathname);
 
@@ -68,10 +78,14 @@ beforeEach(() => {
         return new Response("");
       }
 
-      if (pathname.endsWith("/accounts/app/opencode/connections")) return Response.json({ id: "conn_1" });
+      if (pathname.endsWith("/accounts/app/opencode/connections")) {
+        return Response.json({ id: "conn_1" });
+      }
 
       if (pathname === `${base}/connections/conn_1/submit`) {
-        if (JSON.parse(body).fields.password !== password) return new Response(`bad form ${body}`, { status: 400 });
+        if (JSON.parse(body).fields.password !== password) {
+          return new Response(`bad form ${body}`, { status: 400 });
+        }
 
         return Response.json({ id: "acct_new" });
       }
@@ -87,8 +101,11 @@ beforeEach(() => {
 
 afterEach(() => {
   server.stop(true);
-  if (port === undefined) delete process.env.EXECUTOR_PORT;
-  else process.env.EXECUTOR_PORT = port;
+  if (port === undefined) {
+    delete process.env.EXECUTOR_PORT;
+  } else {
+    process.env.EXECUTOR_PORT = port;
+  }
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -101,7 +118,9 @@ const ran = <A, E>(effect: Effect.Effect<A, E> | undefined) => effect === undefi
 async function withState(files: Record<string, string>) {
   mkdirSync(join(dir, "custom-state"), { recursive: true });
 
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, "custom-state", name), text);
+  for (const [name, text] of Object.entries(files)) {
+    writeFileSync(join(dir, "custom-state", name), text);
+  }
 
   return readOffice(dir);
 }
@@ -135,7 +154,7 @@ test("a failed request names the method, path and status, never the token, and c
 });
 
 test("a redirect is refused, so neither the token nor the OpenCode password reaches its target", async () => {
-  const elsewhere: string[] = [];
+  const elsewhere: Array<string> = [];
   const target = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: request => {
     elsewhere.push(request.url);
 

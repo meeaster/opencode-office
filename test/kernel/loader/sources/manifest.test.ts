@@ -29,7 +29,7 @@ function folder(name: string, files: Record<string, string>) {
 
 const valid = definitionText('{}');
 
-type Json = { exports?: Record<string, string>; private?: boolean; description?: string; office?: { definition: string; dependencies?: string[]; integrations?: Record<string, string> } };
+type Json = { exports?: Record<string, string>; private?: boolean; description?: string; office?: { definition: string; dependencies?: Array<string>; integrations?: Record<string, string> } };
 
 const json = (name: string, definition: string, extra: Json = {}) => JSON.stringify({ name: `@office/${name}`, office: { definition }, ...extra });
 
@@ -75,7 +75,7 @@ test("a package.json that can't name the definition says what is wrong, naming t
 
 test("office.integrations maps each optional provider to a file inside the package, distinct from the package, the SDK and its required dependencies", async () => {
   const outside = folder("integrations-outside", { "skills.ts": valid });
-  const office = (integrations: Record<string, string>, dependencies: string[] = []) => ({ office: { definition: "./office.ts", dependencies, integrations } });
+  const office = (integrations: Record<string, string>, dependencies: Array<string> = []) => ({ office: { definition: "./office.ts", dependencies, integrations } });
   const mapped = folder("mapped", { "package.json": json("mapped", "./office.ts", office({ "@office/skills": "./adapters/../skills.ts" })), "office.ts": valid, "skills.ts": valid });
 
   expect(await run(readPackageJson(mapped, "mapped"))).toMatchObject(Result.succeed({ dependencies: [], integrations: new Map([["skills", "skills.ts"]]) }));

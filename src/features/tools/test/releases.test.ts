@@ -7,7 +7,7 @@ import { fakeGitHubReleases, githubRelease } from "../../../../test/support/gith
 import type { Release } from "../github-releases.ts";
 import { newestRelease, pinFor, selectToolRelease } from "../releases.ts";
 
-function release(tag: string, published: string, names: string[]): Release {
+function release(tag: string, published: string, names: Array<string>): Release {
   return {
     tag_name: tag,
     target_commitish: "main",

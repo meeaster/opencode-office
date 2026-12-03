@@ -27,7 +27,9 @@ test("sync functions run after every setup in loading order and print their line
 
   writePackage(join(provider, "office.ts"), definition('Effect.succeed([{level: "warning", message: "watch out"}])'), { exports: { "./items": "./items.ts" } });
 
-  for (const name of ["early", "late"]) writePackage(join(f.dir, `packages/${name}/office.ts`), definitionText(`{setup: c => items.add(c, {name: "${name}"})}`, 'import {items} from "@office/provider/items";'), { dependencies: ["provider"] });
+  for (const name of ["early", "late"]) {
+    writePackage(join(f.dir, `packages/${name}/office.ts`), definitionText(`{setup: c => items.add(c, {name: "${name}"})}`, 'import {items} from "@office/provider/items";'), { dependencies: ["provider"] });
+  }
   f.select("  - name: early\n  - name: provider\n  - name: late\n");
 
   const synced = f.cli(0, "sync");
@@ -105,7 +107,7 @@ test("no sync function runs on a rejected candidate or with a package unfetched,
   git(["init", "-qb", "main", repo]);
   writePackage(join(repo, "remote/office.ts"), definitionText("{}"), { name: "remote" });
   const pinned = commit(repo);
-  writePackage(join(dir, "packages/marker/office.ts"), probed("marker", "[]", ', check: () => Effect.sync(() => { appendFileSync(process.env.PROBE, "checked\\n"); return []; })'));
+  writePackage(join(dir, "packages/marker/office.ts"), probed("marker", "[]", String.raw`, check: () => Effect.sync(() => { appendFileSync(process.env.PROBE, "checked\n"); return []; })`));
   select(`  - {name: remote, repo: ${repo}, path: remote, ref: ${pinned}}\n  - name: marker\n`);
   cli(0, "sync");
   rmSync(path);

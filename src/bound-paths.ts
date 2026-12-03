@@ -16,7 +16,9 @@ let bound: { dir: string; folder: string; unavailable: ReadonlySet<string>; stag
 
 /** Binds this process to the package set in `folder`, whose sync rejected the `unavailable` packages. */
 export function bindPaths(dir: string, folder: string, unavailable: ReadonlySet<string>, stagedLocals: boolean) {
-  if (bound && (bound.dir !== dir || bound.folder !== folder)) throw new Error("cannot change package set in an evaluating process");
+  if (bound && (bound.dir !== dir || bound.folder !== folder)) {
+    throw new Error("cannot change package set in an evaluating process");
+  }
   bound = { dir, folder, unavailable, stagedLocals };
 }
 
@@ -55,7 +57,9 @@ export function definitionRoot(dir: string, item: PackagePath) {
 export const linkProblem = Effect.fn("boundPaths.linkProblem")(function* (dir: string, item: PackagePath) {
   const set = bound;
 
-  if (set?.dir !== dir) return undefined;
+  if (set?.dir !== dir) {
+    return undefined;
+  }
   const source = set.stagedLocals && item.kind === "local" ? join(set.folder, "local", item.entry.name) : item.dir;
 
   return yield* setLinkProblem(set.folder, item.entry.name, source);
@@ -66,10 +70,14 @@ const setLinkProblem = Effect.fnUntraced(function* (folder: string, name: string
   const fs = yield* FileSystem.FileSystem;
   const link = join(packageLinks(folder), name);
 
-  if (!(yield* fs.lstat(link).pipe(Effect.as(true), Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false))))) return "selected since the last sync; run office sync";
+  if (!(yield* fs.lstat(link).pipe(Effect.as(true), Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false))))) {
+    return "selected since the last sync; run office sync";
+  }
 
   // A dangling link or a missing folder is a wrong link too.
-  if (yield* Effect.all([fs.realPath(link), fs.realPath(source)]).pipe(Effect.map(([a, b]) => a === b), Effect.orElseSucceed(() => false))) return undefined;
+  if (yield* Effect.all([fs.realPath(link), fs.realPath(source)]).pipe(Effect.map(([a, b]) => a === b), Effect.orElseSucceed(() => false))) {
+    return undefined;
+  }
 
   return "the package set links it to a different folder; run office sync";
 });

@@ -2,7 +2,8 @@
 // server's launch passes in OPENCODE_CONFIG_CONTENT. The owner's own config file wins a key.
 import { join } from "node:path";
 import { Effect, FileSystem } from "effect";
-import { type Entry, PackageError } from "@office/sdk";
+import { PackageError } from "@office/sdk";
+import type { Entry } from "@office/sdk";
 import type { ConfigEntry } from "./handles.ts";
 
 /** The merged document in the opencode package's machine folder; there only while some entry is kept. */
@@ -15,14 +16,20 @@ type Document = { readonly [key: string]: unknown };
 const isObject = (value: unknown): value is Document => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Whether `document` sets something `path` would override: a value at it or beneath it, or a non-object above it. */
-function sets(document: unknown, path: readonly string[]): boolean {
+function sets(document: unknown, path: ReadonlyArray<string>): boolean {
   let at = document;
 
   for (const part of path) {
-    if (!isObject(at)) return false;
-    if (!Object.hasOwn(at, part)) return false;
+    if (!isObject(at)) {
+      return false;
+    }
+    if (!Object.hasOwn(at, part)) {
+      return false;
+    }
     at = at[part];
-    if (!isObject(at)) return true;
+    if (!isObject(at)) {
+      return true;
+    }
   }
 
   return true;
@@ -31,12 +38,14 @@ function sets(document: unknown, path: readonly string[]): boolean {
 /** The owner's config files that exist in the office's `.opencode/`, parsed. */
 const ownerDocuments = Effect.fnUntraced(function* (dir: string) {
   const fs = yield* FileSystem.FileSystem;
-  const documents: { file: string; document: unknown }[] = [];
+  const documents: Array<{ file: string; document: unknown }> = [];
 
   for (const file of ownerFiles) {
     const text = yield* fs.readFileString(join(dir, file)).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
 
-    if (text === undefined) continue;
+    if (text === undefined) {
+      continue;
+    }
     const document = yield* Effect.try({ try: (): unknown => Bun.JSONC.parse(text), catch: () => new PackageError({ message: `${file} isn't valid JSONC; fix it before office sync` }) });
 
     documents.push({ file, document });
@@ -51,17 +60,22 @@ export type LeftOut = { readonly entry: Entry<ConfigEntry>; readonly file: strin
  * The document the entries make, without those the owner's own file sets, and the ones left out.
  * Two entries where one key lies inside the other fail, naming both.
  */
-export const mergedConfig = Effect.fnUntraced(function* (dir: string, entries: readonly Entry<ConfigEntry>[]) {
-  if (entries.length === 0) return { text: undefined, leftOut: [] as LeftOut[] };
+export const mergedConfig = Effect.fnUntraced(function* (dir: string, entries: ReadonlyArray<Entry<ConfigEntry>>) {
+  if (entries.length === 0) {
+    return { text: undefined, leftOut: [] as Array<LeftOut> };
+  }
   const owners = yield* ownerDocuments(dir);
-  const leftOut: LeftOut[] = [];
-  const kept: Entry<ConfigEntry>[] = [];
+  const leftOut: Array<LeftOut> = [];
+  const kept: Array<Entry<ConfigEntry>> = [];
 
   for (const entry of entries) {
     const owner = owners.find(({ document }) => sets(document, entry.value.key.split(".")));
 
-    if (owner === undefined) kept.push(entry);
-    else leftOut.push({ entry, file: owner.file });
+    if (owner === undefined) {
+      kept.push(entry);
+    } else {
+      leftOut.push({ entry, file: owner.file });
+    }
   }
 
   for (const [index, entry] of entries.entries()) {
@@ -82,7 +96,9 @@ export const mergedConfig = Effect.fnUntraced(function* (dir: string, entries: r
     const path = value.key.split(".");
     let at = document;
 
-    for (const part of path.slice(0, -1)) at = (at[part] ??= node()) as Record<string, unknown>;
+    for (const part of path.slice(0, -1)) {
+      at = (at[part] ??= node()) as Record<string, unknown>;
+    }
     at[path.at(-1)!] = "path" in value ? join(dir, value.path) : value.value;
   }
 
@@ -101,8 +117,12 @@ export const writeConfig = Effect.fnUntraced(function* (machineData: string, tex
   const fs = yield* FileSystem.FileSystem;
   const file = serverConfigFile(machineData);
 
-  if (text === undefined) return yield* fs.remove(file, { force: true });
-  if ((yield* writtenConfig(machineData)) === text) return;
+  if (text === undefined) {
+    return yield* fs.remove(file, { force: true });
+  }
+  if ((yield* writtenConfig(machineData)) === text) {
+    return;
+  }
 
   yield* fs.makeDirectory(machineData, { recursive: true });
   yield* fs.writeFileString(`${file}.tmp`, text, { mode: 0o600 });

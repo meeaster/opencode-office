@@ -10,7 +10,7 @@ import { hostBinDirs, profileEnvironment } from "./host-profile.ts";
 import { argument, quoted } from "./systemd.ts";
 
 /** What a package script's launch lines take from this machine: the launcher, its PATH and the verified environment. */
-export type LaunchProfile = { readonly command: string; readonly path: string; readonly profile: readonly string[] };
+export type LaunchProfile = { readonly command: string; readonly path: string; readonly profile: ReadonlyArray<string> };
 
 /** This machine's launch profile, read once before a unit renders, so rendering reads nothing. */
 export const launchProfile = Effect.fn("packageLaunch.launchProfile")(function* () {
@@ -32,7 +32,9 @@ export const launchProfile = Effect.fn("packageLaunch.launchProfile")(function* 
     "MISE_NOT_FOUND_AUTO_INSTALL=0",
   ];
 
-  if (codex !== defaultCodex) environment.push(`CODEX_HOME=${codex}`);
+  if (codex !== defaultCodex) {
+    environment.push(`CODEX_HOME=${codex}`);
+  }
 
   return { command, path: [...new Set([dirname(command), ...binDirs])].join(":"), profile: environment } satisfies LaunchProfile;
 });

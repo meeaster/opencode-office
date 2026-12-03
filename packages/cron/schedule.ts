@@ -13,7 +13,7 @@ const macros = new Map(Object.entries({
 }));
 
 /** The characters a schedule may hold, on one line, so it can't add a line to generated input. */
-export const scheduleCharacters = "^[\\w@?*,/ \\t-]+$";
+export const scheduleCharacters = String.raw`^[\w@?*,/ \t-]+$`;
 
 /**
  * A five-field expression or a macro read in UTC, or undefined when it isn't a schedule. Cron also
@@ -22,7 +22,9 @@ export const scheduleCharacters = "^[\\w@?*,/ \\t-]+$";
 export function parseSchedule(expression: string): Cron.Cron | undefined {
   const fields = macros.get(expression) ?? expression;
 
-  if (!new RegExp(scheduleCharacters).test(expression) || fields.trim().split(/\s+/).length !== 5) return undefined;
+  if (!new RegExp(scheduleCharacters).test(expression) || fields.trim().split(/\s+/).length !== 5) {
+    return undefined;
+  }
 
   return Result.getOrUndefined(Cron.parse(fields, "UTC"));
 }

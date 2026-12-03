@@ -8,7 +8,8 @@ import type { CheckInputs, Entries, OfficeInfo, SyncInputs } from "@office/sdk";
 import { failureOf, run } from "../../../test/support/effect.ts";
 import { readEntries } from "../../../src/gather.ts";
 import definition from "../office.ts";
-import { type ConfigEntry, opencode } from "../handles.ts";
+import { opencode } from "../handles.ts";
+import type { ConfigEntry } from "../handles.ts";
 
 let root: string;
 
@@ -22,7 +23,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 const machineData = () => join(root, "state/data/opencode");
 const written = () => join(machineData(), "config.json");
 
-const entriesOf = (...added: [owner: string, entry: ConfigEntry][]): Entries => registry =>
+const entriesOf = (...added: Array<[owner: string, entry: ConfigEntry]>): Entries => registry =>
   readEntries(added.map(([owner, value]) => ({ id: opencode.config.id, value, owner, namespace: owner, settings: {}, folder: "", root: "" })), registry);
 
 const office = (mode: OfficeInfo["mode"] = "managed-host"): OfficeInfo => ({ dir: join(root, "office"), name: "test", mode, launcher: "office" });

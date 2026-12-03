@@ -5,11 +5,13 @@
 export const entryPattern = /^(\s*)("[^"]+"|[A-Za-z0-9_.:@/-]+)(\s*=\s*(?:\{[^}]*?\bversion\s*=\s*)?")([^"]+)(".*)$/;
 
 /** The pins in a mise.toml's [tools] table, with the line each is on. */
-export function toolPins(text: string): { index: number; tool: string; version: string }[] {
+export function toolPins(text: string): Array<{ index: number; tool: string; version: string }> {
   let inTools = false;
 
   return text.split("\n").flatMap((line, index) => {
-    if (/^\s*\[/.test(line)) inTools = /^\s*\[tools\]\s*(#.*)?$/.test(line);
+    if (/^\s*\[/.test(line)) {
+      inTools = /^\s*\[tools\]\s*(#.*)?$/.test(line);
+    }
 
     const match = inTools ? entryPattern.exec(line) : null;
 

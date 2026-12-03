@@ -6,7 +6,8 @@ import { redactUrl } from "@office/sdk/redact-url";
 import { entryAt, exists, realPathOf } from "./files.ts";
 import { checkoutFolder, short } from "./git.ts";
 import { skills } from "./handles.ts";
-import { isGit, type SkillSettings, skillId } from "./settings.ts";
+import { isGit, skillId } from "./settings.ts";
+import type { SkillSettings } from "./settings.ts";
 
 /** Where enabled skills are delivered, from the office root. */
 export const linkFolder = ".agents/skills";
@@ -21,19 +22,24 @@ const portable = (path: string) => path.split(sep).join("/");
 
 export const catalog = Effect.fn("skills.catalog")(function* (office: string, settings: SkillSettings, entries: Entries, toolPostinstallFailed?: (owner: string) => boolean) {
   const fs = yield* FileSystem.FileSystem;
-  const offers: Offer[] = [];
-  const notes: string[] = [];
-  const unavailable: string[] = [];
-  const problems: string[] = [];
+  const offers: Array<Offer> = [];
+  const notes: Array<string> = [];
+  const unavailable: Array<string> = [];
+  const problems: Array<string> = [];
 
   const fromFolder = Effect.fnUntraced(function* (folder: string, source: string, copy: boolean) {
     const dir = join(office, folder);
 
     for (const name of (yield* fs.readDirectory(dir)).sort()) {
-      if (!(yield* exists(join(dir, name, "SKILL.md")))) continue;
+      if (!(yield* exists(join(dir, name, "SKILL.md")))) {
+        continue;
+      }
 
-      if (skillId.test(name)) offers.push({ id: name, source, bundle: posix.join(folder, name), within: folder, git: false, copy });
-      else notes.push(`${posix.join(folder, name)} isn't offered: a skill ID is lowercase letters and digits, joined by single dashes`);
+      if (skillId.test(name)) {
+        offers.push({ id: name, source, bundle: posix.join(folder, name), within: folder, git: false, copy });
+      } else {
+        notes.push(`${posix.join(folder, name)} isn't offered: a skill ID is lowercase letters and digits, joined by single dashes`);
+      }
     }
   });
 
@@ -52,9 +58,13 @@ export const catalog = Effect.fn("skills.catalog")(function* (office: string, se
 
       const info = yield* entryAt(dir);
 
-      if (info === undefined) unavailable.push(`missing ${label}`);
-      else if (info.type !== "Directory" || (yield* fs.realPath(dir)) !== join(yield* fs.realPath(office), folder)) problems.push(`${label} must be a real folder inside the office, without symlinks`);
-      else yield* fromFolder(folder, label, true);
+      if (info === undefined) {
+        unavailable.push(`missing ${label}`);
+      } else if (info.type !== "Directory" || (yield* fs.realPath(dir)) !== join(yield* fs.realPath(office), folder)) {
+        problems.push(`${label} must be a real folder inside the office, without symlinks`);
+      } else {
+        yield* fromFolder(folder, label, true);
+      }
       continue;
     }
 
@@ -68,7 +78,9 @@ export const catalog = Effect.fn("skills.catalog")(function* (office: string, se
       const within = checkoutFolder(source.repo, source.ref);
       const label = `${redactUrl(source.repo)} at ${short(source.ref)}`;
 
-      for (const skill of source.skills) offers.push({ id: skill.name, source: label, bundle: posix.join(within, skill.path), within, git: true, copy: true });
+      for (const skill of source.skills) {
+        offers.push({ id: skill.name, source: label, bundle: posix.join(within, skill.path), within, git: true, copy: true });
+      }
 
       continue;
     }
@@ -107,13 +119,19 @@ export const bundleProblem = Effect.fn("skills.bundleProblem")(function* (office
   const shown = offer.git ? posix.relative(offer.within, offer.bundle) : offer.bundle;
   const within = yield* realPathOf(join(office, offer.within));
 
-  if (offer.git && within === undefined) return `${label}: its checkout ${offer.within} isn't there; office sync fetches it`;
+  if (offer.git && within === undefined) {
+    return `${label}: its checkout ${offer.within} isn't there; office sync fetches it`;
+  }
   const bundle = yield* realPathOf(join(office, offer.bundle));
   const marker = yield* realPathOf(join(office, offer.bundle, "SKILL.md"));
 
-  if (bundle === undefined || marker === undefined || (yield* fs.stat(marker)).type !== "File") return `${label}: ${shown} has no SKILL.md file${offer.git ? " at that commit" : ""}`;
+  if (bundle === undefined || marker === undefined || (yield* fs.stat(marker)).type !== "File") {
+    return `${label}: ${shown} has no SKILL.md file${offer.git ? " at that commit" : ""}`;
+  }
 
-  if (within === undefined || !inside(within, bundle) || !inside(bundle, marker)) return `${label}: ${shown} leads outside its source`;
+  if (within === undefined || !inside(within, bundle) || !inside(bundle, marker)) {
+    return `${label}: ${shown} leads outside its source`;
+  }
 
   return undefined;
 });
@@ -123,23 +141,29 @@ export const bundleProblem = Effect.fn("skills.bundleProblem")(function* (office
  * enabled ID no source offers. While a package's offered folder is unavailable, any unoffered
  * ID may come from it, so it is deferred rather than a problem.
  */
-export function selection(settings: SkillSettings, offers: readonly Offer[], deferring: boolean) {
+export function selection(settings: SkillSettings, offers: ReadonlyArray<Offer>, deferring: boolean) {
   const byId = Map.groupBy(offers, offer => offer.id);
-  const problems: string[] = [];
+  const problems: Array<string> = [];
 
   for (const [id, same] of byId) {
-    if (same.length > 1) problems.push(`skill ${id} is offered by more than one source: ${same.map(offer => offer.source).join(" and ")}`);
+    if (same.length > 1) {
+      problems.push(`skill ${id} is offered by more than one source: ${same.map(offer => offer.source).join(" and ")}`);
+    }
   }
 
   const enabled = new Map<string, Offer>();
-  const deferred: string[] = [];
+  const deferred: Array<string> = [];
 
   for (const id of settings.enabled) {
     const offer = byId.get(id)?.[0];
 
-    if (offer !== undefined) enabled.set(id, offer);
-    else if (deferring) deferred.push(id);
-    else problems.push(`skill ${id} is enabled, but no source offers it`);
+    if (offer !== undefined) {
+      enabled.set(id, offer);
+    } else if (deferring) {
+      deferred.push(id);
+    } else {
+      problems.push(`skill ${id} is enabled, but no source offers it`);
+    }
   }
 
   return { enabled, problems, deferred };

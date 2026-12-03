@@ -31,7 +31,9 @@ test("fixture tools refuse a redirected state directory or executable before cha
 test("isolated paths", () => {
   const owned = process.env.OFFICE_TEST_ROOT + "/";
 
-  for (const path of [homedir(), hostFolders().miseShims, hostToolsRoot(hostFolders()), Bun.which("mise")]) expect(path?.startsWith(owned)).toBe(true);
+  for (const path of [homedir(), hostFolders().miseShims, hostToolsRoot(hostFolders()), Bun.which("mise")]) {
+    expect(path?.startsWith(owned)).toBe(true);
+  }
   expect(process.env.SOPS_AGE_KEY_FILE).toBeUndefined();
   mkdirSync(hostFolders().miseShims, { recursive: true });
   writeFileSync(join(hostFolders().miseShims, "node"), "fixture shim", { flag: "wx" });
@@ -48,7 +50,9 @@ test("a launcher started from a populated host uses a fresh HOME, shim tree and 
   symlinkSync(sentinel, join(shims, "node"));
   symlinkSync(process.execPath, join(parent, "bun"));
   // The secrets tests' prerequisites, which bin/test requires.
-  for (const name of ["sops", "age", "age-keygen"]) symlinkSync(Bun.which(name) ?? name, join(parent, name));
+  for (const name of ["sops", "age", "age-keygen"]) {
+    symlinkSync(Bun.which(name) ?? name, join(parent, name));
+  }
 
   const result = Bun.spawnSync([toolPath("bin/test"), import.meta.path, "-t", "^isolated paths$"], {
     env: { HOME: parent, TMPDIR: parent, PATH: `${parent}:/usr/bin:/bin`, MISE_DATA_DIR: parent, XDG_DATA_HOME: parent, SOPS_AGE_KEY_FILE: sentinel },

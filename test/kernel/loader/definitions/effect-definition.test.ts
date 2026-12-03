@@ -57,7 +57,7 @@ async function inventory() {
 /** Every package set up, then every entry parsed against its registry. */
 async function gather() {
   const office = await readOffice(dir);
-  const failures: string[] = [];
+  const failures: Array<string> = [];
   const setUp = await run(registerPackages(office, await inventory(), (name, cause) => failures.push(`${name}: ${cause instanceof Error ? cause.message : String(cause)}`)));
 
   return { failures, setUp, parsed: parseEntries(setUp) };
@@ -67,7 +67,9 @@ async function gather() {
 async function manifest() {
   const [item] = (await inventory()).installed;
 
-  if (!item) throw new Error("no package read");
+  if (!item) {
+    throw new Error("no package read");
+  }
 
   return item;
 }
@@ -267,9 +269,9 @@ test("lifecycle functions run as Effects with the platform services, and get eac
   select({ notes: "{label: edited}" });
   const { manifest: definition, settings: decoded } = await manifest();
   const inputs = { office: { ...office, dir }, machineData, entries, settings: decoded };
-  const excluded: string[] = [];
+  const excluded: Array<string> = [];
   const timers = { set: () => Effect.succeed(["set tick"]), clear: () => Effect.succeed(["cleared"]), status: () => Effect.succeed([]) };
-  const updateExcluded = (change: { add?: readonly string[] }) => Effect.succeed((change.add ?? []).map(path => `excluded ${path}`));
+  const updateExcluded = (change: { add?: ReadonlyArray<string> }) => Effect.succeed((change.add ?? []).map(path => `excluded ${path}`));
   const request = () => Effect.fail(new ExecutorRequestError({ message: "GET /api/missing: HTTP 404", status: 404 }));
   const executor = { request, opencode: { url: "", directory: "" }, linkOpenCode: () => Effect.die("unused") };
 
@@ -287,7 +289,7 @@ test("lifecycle functions run as Effects with the platform services, and get eac
   // Executor's error status reaches the package on its typed error.
   expect(await run(definition.check?.({ ...inputs, host: { timers }, executor }) ?? Effect.void)).toEqual([{ level: "warning", message: "0 timers; Executor answered 404" }]);
 
-  const output: string[] = [];
+  const output: Array<string> = [];
   const items = Schema.decodeUnknownSync(Items)(await run(definition.fullSync?.({ office: inputs.office, machineData, settings: decoded, verbose: true }) ?? Effect.succeed([])));
 
   expect(items.map(item => item.item)).toEqual(["notes/one", "notes/two"]);
@@ -358,10 +360,10 @@ test("a command's result and run are Effects: a typed failure, or any failure wi
   expect(await failureOf(dispatchCommand({ dir }, ["notes", "list"]))).toMatchObject({ _tag: "OfficeError", message: "no sources; add one to office.yaml" });
   expect(await failureOf(dispatchCommand({ dir }, ["notes", "plain"]))).toMatchObject({ _tag: "OfficeError", message: "plain failure" });
 
-  const printed: string[] = [];
+  const printed: Array<string> = [];
   const log = console.log;
 
-  console.log = (...parts: string[]) => printed.push(parts.join(" "));
+  console.log = (...parts: Array<string>) => printed.push(parts.join(" "));
 
   try {
     expect(await run(dispatchCommand({ dir }, ["notes", "relabel", "second"]))).toEqual({ found: true });

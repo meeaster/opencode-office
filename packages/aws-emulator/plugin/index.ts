@@ -42,7 +42,9 @@ const readSkill = Effect.fn("aws-emulator.readSkill")(function* (path: string, s
   const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new SkillFileError({ path, message: errorMessage(error) }) });
   const header = frontMatter.exec(text);
 
-  if (header === null) return yield* new SkillFileError({ path, message: `${path} has no front matter` });
+  if (header === null) {
+    return yield* new SkillFileError({ path, message: `${path} has no front matter` });
+  }
   const meta = yield* Effect.try({ try: () => Bun.YAML.parse(header[1]), catch: error => new SkillFileError({ path, message: `${path}: ${errorMessage(error)}` }) }).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Header)),
     Effect.mapError(() => new SkillFileError({ path, message: `${path} has no description` })),
@@ -100,7 +102,9 @@ export default Plugin.define({
           Effect.andThen(Ref.get(last)),
         )));
 
-      if (Option.isSome(skill)) editor.add(skill.value);
+      if (Option.isSome(skill)) {
+        editor.add(skill.value);
+      }
     });
 
     yield* Deferred.succeed(registered, undefined);

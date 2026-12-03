@@ -1,11 +1,14 @@
 import { basename, join, relative } from "node:path";
-import { Effect, FileSystem, type PlatformError, Result } from "effect";
+import { Effect, FileSystem, Result } from "effect";
+import type { PlatformError } from "effect";
 
 import type { GatheredPackage } from "../../gather.ts";
 import { miseConfigOverride } from "../../lib/env.ts";
 import { sha256 } from "../../lib/hash.ts";
-import { type Office, OfficeError } from "../../office.ts";
-import { type PlanContext, stillRecorded, type WantedFile } from "../machine/owned-files.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
+import { stillRecorded } from "../machine/owned-files.ts";
+import type { PlanContext, WantedFile } from "../machine/owned-files.ts";
 import { machineFolders } from "../machine/paths.ts";
 import type { LinkFile, MachineFile } from "../machine/record.ts";
 import { heldKeys } from "../tools/admission.ts";
@@ -28,7 +31,9 @@ export const globalConfD = Effect.fn("mise.globalConfD")(function* () {
  * package's fragment (its setup), then machine.toml, so the owner's choices win.
  */
 export function linkName(office: Office, file: string): string {
-  if (file === join(office.dir, machineFile)) return `office-${office.name}-2-machine.toml`;
+  if (file === join(office.dir, machineFile)) {
+    return `office-${office.name}-2-machine.toml`;
+  }
 
   return `office-${office.name}-1-${basename(file, ".toml")}.toml`;
 }
@@ -40,7 +45,7 @@ function owner(file: MachineFile): string {
 /** The links the office wants in the global conf.d: one per machine-wide file, each package's fragment and machine.toml. */
 const wantedLinks = Effect.fnUntraced(function* (office: Office) {
   const confD = yield* globalConfD();
-  const links: WantedFile[] = [];
+  const links: Array<WantedFile> = [];
 
   for (const target of yield* machineFiles(office)) {
     const file: LinkFile = { kind: "link", path: join(confD, linkName(office, target)), package: (yield* fragmentOwner(target)) ?? null, target };
@@ -56,28 +61,36 @@ const wantedLinks = Effect.fnUntraced(function* (office: Office) {
  * of it without them (ownerProjection), so mise's global config activates none of their desired
  * versions; only office's applied tools run them.
  */
-const ownerFile = Effect.fnUntraced(function* (office: Office, entry: WantedFile, packages: readonly GatheredPackage[]) {
+const ownerFile = Effect.fnUntraced(function* (office: Office, entry: WantedFile, packages: ReadonlyArray<GatheredPackage>) {
   const fs = yield* FileSystem.FileSystem;
 
-  if (entry.file.kind !== "link" || entry.file.target !== join(office.dir, machineFile)) return entry;
+  if (entry.file.kind !== "link" || entry.file.target !== join(office.dir, machineFile)) {
+    return entry;
+  }
   const held = yield* heldKeys(office, packages);
 
-  if (held.size === 0) return entry;
+  if (held.size === 0) {
+    return entry;
+  }
   const projected = ownerProjection(yield* fs.readFileString(entry.file.target), held);
 
-  if (Result.isFailure(projected)) return yield* new OfficeError({ message: projected.failure });
+  if (Result.isFailure(projected)) {
+    return yield* new OfficeError({ message: projected.failure });
+  }
   const text = projected.success;
 
   return { file: { kind: "file", path: entry.file.path, package: null, sha256: sha256(text) }, what: `${machineFile} without the shared tools office installs (${[...held].join(", ")})`, made: ", so its other tools apply in every folder on this machine", text } satisfies WantedFile;
 });
 
 export const wantedMiseFiles = Effect.fn("mise.wantedMiseFiles")(function* ({ office, record, packages, unread }: PlanContext) {
-  const wanted: WantedFile[] = [];
+  const wanted: Array<WantedFile> = [];
 
   for (const entry of yield* wantedLinks(office)) {
     const { file } = entry;
 
-    if (file.package !== null && unread.has(file.package) && !(yield* stillRecorded(record, file))) continue;
+    if (file.package !== null && unread.has(file.package) && !(yield* stillRecorded(record, file))) {
+      continue;
+    }
 
     wanted.push(yield* ownerFile(office, entry, packages));
   }
@@ -92,5 +105,7 @@ export const prepareConfD = Effect.fn("mise.prepareConfD")(function* () {
 }, Effect.catchTag("PlatformError", platformFailure));
 
 export function miseRemovalReason(file: MachineFile): string | undefined {
-  if (file.package !== null) return `as ${owner(file)} no longer has a fragment`;
+  if (file.package !== null) {
+    return `as ${owner(file)} no longer has a fragment`;
+  }
 }

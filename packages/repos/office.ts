@@ -6,25 +6,31 @@
 import { join } from "node:path";
 import { Effect, Result } from "effect";
 import { opencode } from "@office/opencode";
-import { Package, PackageError, type Problem } from "@office/sdk";
+import { Package, PackageError } from "@office/sdk";
+import type { Problem } from "@office/sdk";
 import { inspect, originProblem, syncCheckout } from "./checkouts.ts";
-import { checkoutPath, checkoutRoot, type Entry, settingsSchema, uniqueEntries } from "./settings.ts";
+import { checkoutPath, checkoutRoot, settingsSchema, uniqueEntries } from "./settings.ts";
+import type { Entry } from "./settings.ts";
 
 /** What `check` reports of one entry: a missing checkout, or one sync wouldn't fetch. */
 const entryProblems = Effect.fnUntraced(function* (office: string, entry: Entry) {
   const here = yield* inspect(office, entry.name, entry.url !== undefined);
   const where = checkoutPath(entry.name);
 
-  if (here.kind === "missing") return [{ level: "warning", message: entry.url === undefined ? `${where} is missing; it is local only, so sync doesn't create it` : `${where} is missing; office sync clones it` } satisfies Problem];
+  if (here.kind === "missing") {
+    return [{ level: "warning", message: entry.url === undefined ? `${where} is missing; it is local only, so sync doesn't create it` : `${where} is missing; office sync clones it` } satisfies Problem];
+  }
 
-  if (entry.url === undefined) return here.kind === "other" ? [{ level: "warning", message: `${where} ${here.problem}` } satisfies Problem] : [];
+  if (entry.url === undefined) {
+    return here.kind === "other" ? [{ level: "warning", message: `${where} ${here.problem}` } satisfies Problem] : [];
+  }
   const problem = here.kind === "other" ? here.problem : yield* originProblem(office, join(office, checkoutRoot, entry.name), entry.url);
 
   return problem === undefined ? [] : [{ level: "failed", message: `${where} ${problem}; sync won't fetch it` } satisfies Problem];
 });
 
 /** The entries, or the one named twice as the failure. */
-function listed(entries: readonly Entry[]) {
+function listed(entries: ReadonlyArray<Entry>) {
   return Effect.fromResult(uniqueEntries(entries)).pipe(Effect.mapError(message => new PackageError({ message })));
 }
 

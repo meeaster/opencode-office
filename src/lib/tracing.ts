@@ -4,24 +4,30 @@ import { Cause, Clock, Effect, Exit, Layer, Option, Tracer } from "effect";
 import * as OtlpExporter from "effect/observability/OtlpExporter";
 import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 import * as OtlpTracer from "effect/observability/OtlpTracer";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import type { ChildProcessSpawner } from "effect/process";
+import { ChildProcess } from "effect/process";
 import { redactUrl } from "../../sdk/redact-url.ts";
 import { OfficeError } from "../office.ts";
 import { build } from "../tool.ts";
 import { traceParent, traceParentVariable } from "./env.ts";
-import { ActiveTrace, runAttributes, signalDeath, type TraceTarget } from "./trace.ts";
+import { ActiveTrace, runAttributes, signalDeath } from "./trace.ts";
+import type { TraceTarget } from "./trace.ts";
 
 /** Which of a command's processes this is: the one the user started, or a worker it started. */
-export function processRole(argv: readonly string[]): "first" | "reader" | "admission" | "access" {
-  if (argv[0] === "--package-reader") return "reader";
+export function processRole(argv: ReadonlyArray<string>): "first" | "reader" | "admission" | "access" {
+  if (argv[0] === "--package-reader") {
+    return "reader";
+  }
 
-  if (argv[0] === "--package-admission") return "admission";
+  if (argv[0] === "--package-admission") {
+    return "admission";
+  }
 
   return argv[0] === "--package-access" ? "access" : "first";
 }
 
 /** The word that says what the process does (`sync`, `--full-sync`, a package command), never its arguments. */
-export function processCommand(argv: readonly string[]): string {
+export function processCommand(argv: ReadonlyArray<string>): string {
   const rest = argv[0] === "--package-reader" ? argv.slice(2) : argv[0]?.startsWith("--package-") ? [] : argv;
   const words = rest[0] === "--office" ? rest.slice(2) : rest;
 
@@ -49,9 +55,13 @@ const reason = (error: unknown) => ({
 
 /** How an ended span came out, with the failure's tag and message for a failure. */
 export function outcome(exit: Exit.Exit<unknown, unknown>) {
-  if (Exit.isSuccess(exit)) return { status: "ok" as const };
+  if (Exit.isSuccess(exit)) {
+    return { status: "ok" as const };
+  }
 
-  if (Cause.hasInterruptsOnly(exit.cause)) return { status: "interrupted" as const };
+  if (Cause.hasInterruptsOnly(exit.cause)) {
+    return { status: "interrupted" as const };
+  }
   const first = exit.cause.reasons.find(each => Cause.isFailReason(each) || Cause.isDieReason(each));
 
   return { status: "failed" as const, error: first === undefined ? undefined : reason(Cause.isFailReason(first) ? first.error : Cause.isDieReason(first) ? first.defect : undefined) };
@@ -89,10 +99,14 @@ function tracking(inner: Tracer.Tracer, ended: (span: Tracer.Span, status: Ended
 
       open.add(span);
       span.end = (endTime, exit) => {
-        if (!open.delete(span)) return;
+        if (!open.delete(span)) {
+          return;
+        }
         end(endTime, exit);
 
-        if (span.status._tag === "Ended") ended(span, span.status);
+        if (span.status._tag === "Ended") {
+          ended(span, span.status);
+        }
       };
 
       return span;
@@ -114,10 +128,14 @@ function tracking(inner: Tracer.Tracer, ended: (span: Tracer.Span, status: Ended
  * another program; a command given an exact environment keeps it.
  */
 export function underSpan(command: ChildProcess.Command, span: Tracer.Span): ChildProcess.Command {
-  if (command._tag === "PipedCommand") return command;
+  if (command._tag === "PipedCommand") {
+    return command;
+  }
   const { env, extendEnv } = command.options;
 
-  if (env !== undefined && extendEnv !== true) return command;
+  if (env !== undefined && extendEnv !== true) {
+    return command;
+  }
 
   return ChildProcess.make(command.command, command.args, { ...command.options, env: { ...env, [traceParentVariable]: `00-${span.traceId}-${span.spanId}-01` }, extendEnv: true });
 }

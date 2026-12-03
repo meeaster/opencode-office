@@ -36,17 +36,27 @@ export const readSecret = Effect.fn("secrets.readSecret")(function* (officeRoot:
   const path = join(resolve(officeRoot), file);
   const text = yield* Effect.sync(() => Result.try(() => existsSync(path) ? readFileSync(path, "utf8") : undefined));
 
-  if (Result.isFailure(text)) return { state: "locked", reason: `${file} can't be read` } satisfies SecretState;
+  if (Result.isFailure(text)) {
+    return { state: "locked", reason: `${file} can't be read` } satisfies SecretState;
+  }
 
-  if (text.success === undefined) return { state: "missing" } satisfies SecretState;
+  if (text.success === undefined) {
+    return { state: "missing" } satisfies SecretState;
+  }
   const stored = Schema.decodeUnknownResult(Stored)(text.success);
 
-  if (Result.isFailure(stored) || !Object.hasOwn(stored.success, "sops")) return { state: "locked", reason: `${file} isn't a SOPS JSON file` } satisfies SecretState;
+  if (Result.isFailure(stored) || !Object.hasOwn(stored.success, "sops")) {
+    return { state: "locked", reason: `${file} isn't a SOPS JSON file` } satisfies SecretState;
+  }
 
-  if (ref.name === "sops" || !Object.hasOwn(stored.success, ref.name)) return { state: "missing" } satisfies SecretState;
+  if (ref.name === "sops" || !Object.hasOwn(stored.success, ref.name)) {
+    return { state: "missing" } satisfies SecretState;
+  }
   const sops = yield* resolveTool(officeRoot, { name: "sops", minimum: floors.sops, bin: "sops" }).pipe(Effect.result);
 
-  if (Result.isFailure(sops) || sops.success.status !== "ready") return { state: "locked", reason: "the office's sops isn't ready here; office up applies it" } satisfies SecretState;
+  if (Result.isFailure(sops) || sops.success.status !== "ready") {
+    return { state: "locked", reason: "the office's sops isn't ready here; office up applies it" } satisfies SecretState;
+  }
   const value = yield* extract(sops.success.path, path, ref.name);
 
   return Result.match(value, {
@@ -78,7 +88,9 @@ function folderEvents(folder: string, wanted: (name: string | null) => boolean):
     Effect.try({
       try: () => {
         const watcher = watch(folder, (_event, name) => {
-          if (wanted(name)) Queue.offerUnsafe(queue, undefined);
+          if (wanted(name)) {
+            Queue.offerUnsafe(queue, undefined);
+          }
         });
 
         watcher.on("error", error => Queue.failCauseUnsafe(queue, Cause.fail(new SecretWatchError({ path: folder, message: `the watch of ${folder} failed: ${error.message}` }))));
@@ -97,8 +109,10 @@ function folderEvents(folder: string, wanted: (name: string | null) => boolean):
  * don't exist yet: each is waited for in its parent, whose own first element checks again, so a
  * folder made while the watch moves down isn't missed.
  */
-function following(parent: string, missing: readonly string[], name: string): Stream.Stream<void, SecretWatchError> {
-  if (missing.length === 0) return folderEvents(parent, changed => changed === null || changed === name);
+function following(parent: string, missing: ReadonlyArray<string>, name: string): Stream.Stream<void, SecretWatchError> {
+  if (missing.length === 0) {
+    return folderEvents(parent, changed => changed === null || changed === name);
+  }
   const [next, ...rest] = missing;
   const child = join(parent, next);
 

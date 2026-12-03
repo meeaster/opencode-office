@@ -28,7 +28,9 @@ test("malformed settings leave commands readable and are rejected when validatin
     commands: { hello: { summary: "Say hello", result: () => "hello" } },
   });
 
-  if (Result.isFailure(read)) throw new Error(read.failure.join("\n"));
+  if (Result.isFailure(read)) {
+    throw new Error(read.failure.join("\n"));
+  }
 
   expect(read.success.commands.hello?.result).toBeFunction();
   expect(read.success.settings).toBeInstanceOf(MalformedSettings);

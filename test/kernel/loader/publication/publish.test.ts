@@ -40,7 +40,7 @@ function commit(repo: string) {
   return git(["rev-parse", "HEAD"], repo);
 }
 
-function select(...packages: { name: string; repo: string; path: string; ref: string }[]) {
+function select(...packages: Array<{ name: string; repo: string; path: string; ref: string }>) {
   const entries = packages.map(entry => `  - ${JSON.stringify(entry)}\n`).join("");
 
   writeFileSync(join(dir, "office.yaml"), `name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n${entries ? `packages:\n${entries}` : ""}`);
@@ -82,7 +82,7 @@ function movedRef() {
 }
 
 /** Publishes with each stale lock entry for notes in turn and expects the staged commit to replace it. */
-async function replacesStale({ second, source, copy, first }: ReturnType<typeof movedRef>, stales: Partial<LockedPackage>[]) {
+async function replacesStale({ second, source, copy, first }: ReturnType<typeof movedRef>, stales: Array<Partial<LockedPackage>>) {
   for (const stale of stales) {
     rmSync(copy, { recursive: true, force: true });
     await setPackages({ notes: { ...source, ...stale, commit: first } });
@@ -151,7 +151,9 @@ test("a rejected candidate holds back a consumer whose published copy depended o
   const repo = repository();
   const names = ["consumer", "provider", "peer"];
 
-  for (const name of names) writePackage(join(repo, name, "office.ts"), definitionText("{}"), { dependencies: name === "consumer" ? ["provider"] : [] });
+  for (const name of names) {
+    writePackage(join(repo, name, "office.ts"), definitionText("{}"), { dependencies: name === "consumer" ? ["provider"] : [] });
+  }
   commit(repo);
   select(...names.map(name => ({ name, repo, path: name, ref: "main" })));
   await publish();

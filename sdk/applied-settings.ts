@@ -6,7 +6,8 @@
 // `@office/sdk/applied-settings`. OpenCode gives a plugin a Scope and no platform services, so its
 // file work is Node's, inside named Effects that need no services. Node won't strip types under
 // node_modules, so a plain Node reader bundles it or runs `office settings get`.
-import { existsSync, lstatSync, readFileSync, realpathSync, watch, type WatchEventType } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, watch } from "node:fs";
+import type { WatchEventType } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { Cause, Effect, Option, Queue, Result, Schema, Stream } from "effect";
 
@@ -83,7 +84,9 @@ function isObject(value: unknown): value is { [key: string]: unknown } {
  */
 export function canonicalJson(value: Schema.Json, indent?: number): string {
   return JSON.stringify(value, (_key, item: unknown) => {
-    if (typeof item === "number" && !Number.isFinite(item)) throw new RangeError("a number JSON can't hold");
+    if (typeof item === "number" && !Number.isFinite(item)) {
+      throw new RangeError("a number JSON can't hold");
+    }
 
     return isObject(item) ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item;
   }, indent);
@@ -100,18 +103,26 @@ export function parseAppliedSnapshot(text: string, path: string): Result.Result<
   // The parser's message quotes the text, which holds other packages' settings: it isn't repeated.
   const json = decodeJson(text);
 
-  if (Result.isFailure(json)) return malformed("it isn't JSON");
+  if (Result.isFailure(json)) {
+    return malformed("it isn't JSON");
+  }
   const document = decodeDocument(json.success);
 
-  if (Result.isFailure(document)) return malformed(`it must be an object with a "packages" object`);
+  if (Result.isFailure(document)) {
+    return malformed(`it must be an object with a "packages" object`);
+  }
   const packages = new Map<string, AppliedSettings>();
 
   for (const [name, settings] of Object.entries(document.success.packages)) {
-    if (!isEntry(settings)) return malformed(`package ${name}'s settings must be an object`);
+    if (!isEntry(settings)) {
+      return malformed(`package ${name}'s settings must be an object`);
+    }
     // Parsed JSON can only fail as JSON by a number too large for it, such as 1e999.
     const entry = decodeEntry(settings);
 
-    if (Result.isFailure(entry)) return malformed(`package ${name}'s settings hold a number too large for JSON`);
+    if (Result.isFailure(entry)) {
+      return malformed(`package ${name}'s settings hold a number too large for JSON`);
+    }
     packages.set(name, entry.success);
   }
 
@@ -141,7 +152,9 @@ export const readAppliedSettings = Effect.fn("AppliedSettings.readAppliedSetting
   const { path, packages } = yield* readSnapshot(officeRoot);
   const settings = packages.get(packageName);
 
-  if (settings === undefined) return yield* new AppliedSettingsError({ problem: "missing-package", path, message: `${path} has no settings for package ${packageName}: the office's last complete sync didn't select it` });
+  if (settings === undefined) {
+    return yield* new AppliedSettingsError({ problem: "missing-package", path, message: `${path} has no settings for package ${packageName}: the office's last complete sync didn't select it` });
+  }
 
   return settings;
 });
@@ -166,7 +179,9 @@ export const officeRootOf = Effect.fn("AppliedSettings.officeRootOf")(function* 
   const start = yield* Effect.try({ try: () => realpathSync(packageDir), catch: error => new PackageFolderError({ path: packageDir, message: `${packageDir} can't be resolved: ${errorMessage(error)}` }) });
   const office = yield* officeRootAt(start);
 
-  if (Option.isNone(office)) return yield* new PackageFolderError({ path: start, message: `no office.yaml above ${start}` });
+  if (Option.isNone(office)) {
+    return yield* new PackageFolderError({ path: start, message: `no office.yaml above ${start}` });
+  }
 
   return office.value;
 });
@@ -187,7 +202,9 @@ export const packageFolderOf = Effect.fn("AppliedSettings.packageFolderOf")(func
   const inside = relative(local, real);
   const folder = inside === "" || (!inside.startsWith("..") && !isAbsolute(inside)) ? local : join(office, ".office/packages", packageName);
 
-  if (!lstatSync(folder, { throwIfNoEntry: false })?.isDirectory()) return yield* new PackageFolderError({ path: folder, message: `package ${packageName}'s folder ${folder} isn't there; run office sync` });
+  if (!lstatSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
+    return yield* new PackageFolderError({ path: folder, message: `package ${packageName}'s folder ${folder} isn't there; run office sync` });
+  }
 
   return folder;
 });
@@ -195,9 +212,13 @@ export const packageFolderOf = Effect.fn("AppliedSettings.packageFolderOf")(func
 /** The office containing a caller's location, retaining the path through any linked checkout. */
 export const officeRootAt = Effect.fn("AppliedSettings.officeRootAt")(function* (location: string) {
   for (let dir = resolve(location); ; dir = dirname(dir)) {
-    if (existsSync(join(dir, "office.yaml"))) return Option.some(dir);
+    if (existsSync(join(dir, "office.yaml"))) {
+      return Option.some(dir);
+    }
 
-    if (dirname(dir) === dir) return Option.none<string>();
+    if (dirname(dir) === dir) {
+      return Option.none<string>();
+    }
   }
 });
 
@@ -212,7 +233,9 @@ function folderEvents(folder: string, purpose: string, wanted: (event: WatchEven
       Effect.try({
         try: () => {
           const watcher = watch(folder, (event, name) => {
-            if (wanted(event, name)) Queue.offerUnsafe(queue, undefined);
+            if (wanted(event, name)) {
+              Queue.offerUnsafe(queue, undefined);
+            }
           });
 
           watcher.on("error", error => Queue.failCauseUnsafe(queue, Cause.fail(new AppliedSettingsWatchError({ path: folder, message: `the watch of ${folder} for ${purpose} failed: ${error.message}` }))));
@@ -275,7 +298,9 @@ export function watchAppliedSettings(officeRoot: string, packageName: string): S
     return folderEvents(folder, `package ${packageName}'s applied settings`, (_event, name) => name === null || name === basename(appliedSettingsPath)).pipe(
       Stream.mapEffect(() => read),
       Stream.mapAccum((): string | undefined => undefined, (last, result): readonly [string | undefined, ReadonlyArray<Result.Result<AppliedSettings, AppliedSettingsError>>] => {
-        if (Result.isFailure(result)) return [last, [result]];
+        if (Result.isFailure(result)) {
+          return [last, [result]];
+        }
         const text = canonicalJson(result.success);
 
         return text === last ? [last, []] : [text, [result]];

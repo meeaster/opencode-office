@@ -9,7 +9,8 @@ import { publicationLease } from "../../src/checkout-lease.ts";
 import type { Lock } from "../../src/lock-schema.ts";
 import { OfficeError } from "../../src/office.ts";
 import * as versions from "../../src/versions.ts";
-import { defaultPins, type Sections } from "../../src/versions.ts";
+import { defaultPins } from "../../src/versions.ts";
+import type { Sections } from "../../src/versions.ts";
 import { failureOf, run } from "../support/effect.ts";
 import { holdLease } from "../support/lease.ts";
 

@@ -4,7 +4,9 @@ import { Effect } from "effect";
 // BSD flock locks an open file description. The last close (including after a
 // process death) releases it; inherited descriptors share the lock.
 function load() {
-  if (process.platform !== "linux" && process.platform !== "darwin") throw new Error("Office file leases require flock on Linux or macOS");
+  if (process.platform !== "linux" && process.platform !== "darwin") {
+    throw new Error("Office file leases require flock on Linux or macOS");
+  }
   const path = process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6";
 
   return dlopen(path, { flock: { args: ["i32", "i32"], returns: "i32" } });

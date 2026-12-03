@@ -8,10 +8,12 @@ import { run } from "../../../test/support/effect.ts";
 import { readOffice } from "../../../test/support/office.ts";
 import { recordSharedTools } from "../../../test/support/sync.fixture.ts";
 
-const scratch: string[] = [];
+const scratch: Array<string> = [];
 
 afterEach(() => {
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of scratch.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 function office(settings: string) {

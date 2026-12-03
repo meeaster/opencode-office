@@ -13,18 +13,20 @@ import { Toml } from "effect/encoding";
 
 import type { SettingValue } from "../../../sdk/index.ts";
 import type { PackageProblem } from "../../loader/sources/selection.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 import { machineFile, withoutTools } from "../mise-integration/delivery.ts";
 import type { ProjectedPackage } from "../mise-integration/projection.ts";
 import { compareToolVersions } from "./versions.ts";
-import { canonicalTool, officeRegistry, type RegistryRead, type ToolRegistry } from "./registry.ts";
+import { canonicalTool, officeRegistry } from "./registry.ts";
+import type { RegistryRead, ToolRegistry } from "./registry.ts";
 
 /** A package that requires a tool, the name it requires it by, and the minimum it requires. */
 export type Consumer = { package: string; name: string; minimum: string };
 
 /** A tool the applicable requirements ask for, by its backend-qualified name: its floor, who asks, and every executable they name. */
-export type Demand = { name: string; floor: string; consumers: Consumer[]; bin: string[] };
+export type Demand = { name: string; floor: string; consumers: Array<Consumer>; bin: Array<string> };
 
 /** The owner's exact choice of a required tool in machine.toml, under the key it is written with. */
 type Hold = { key: string; version: string };
@@ -35,19 +37,19 @@ type ToolProblem = PackageProblem & { named: true };
  * What admission establishes: the demands by tool, those mise installs (`managed`: the ones no
  * package provides), the owner's holds by tool, and every problem.
  */
-export type Admission = { demands: Map<string, Demand>; managed: Demand[]; holds: Map<string, Hold>; problems: ToolProblem[] };
+export type Admission = { demands: Map<string, Demand>; managed: Array<Demand>; holds: Map<string, Hold>; problems: Array<ToolProblem> };
 
 /** A tool one package installs itself, at the exact version its setting holds. */
-type Provided = { name: string; package: string; version: SettingValue | undefined; setting: string; bin: readonly string[] };
+type Provided = { name: string; package: string; version: SettingValue | undefined; setting: string; bin: ReadonlyArray<string> };
 
 // One exact version as mise writes one: no range, prefix (`prefix:`), `latest`, `lts` or ref.
 const exactVersion = /^v?\d[0-9A-Za-z._+-]*$/;
 
-function byName(packages: readonly ProjectedPackage[]): ProjectedPackage[] {
+function byName(packages: ReadonlyArray<ProjectedPackage>): Array<ProjectedPackage> {
   return packages.toSorted((a, b) => a.entry.name.localeCompare(b.entry.name));
 }
 
-function packagesNamed(names: readonly string[]): string {
+function packagesNamed(names: ReadonlyArray<string>): string {
   return `package ${[...new Set(names)].join(" and package ")}`;
 }
 
@@ -62,11 +64,11 @@ export function consumersThat(demand: Demand, singular: string, plural: string):
 }
 
 /** The consumers whose minimum `version` is below. */
-function below(demand: Demand, version: string): Consumer[] {
+function below(demand: Demand, version: string): Array<Consumer> {
   return demand.consumers.filter(consumer => (compareToolVersions(version, consumer.minimum) ?? -1) < 0);
 }
 
-function lowConsumers(consumers: readonly Consumer[]): string {
+function lowConsumers(consumers: ReadonlyArray<Consumer>): string {
   return consumers.map(consumer => `${consumer.minimum} package ${consumer.package} needs`).join(", ");
 }
 
@@ -87,14 +89,20 @@ const ownerTools = Effect.fnUntraced(function* (office: Office) {
   const path = join(office.dir, machineFile);
   const bytes = yield* fs.readFile(path).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)), Effect.mapError(error => new OfficeError({ message: error.message })));
 
-  if (bytes === undefined) return undefined;
+  if (bytes === undefined) {
+    return undefined;
+  }
   const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
   const document = Toml.parse(text);
 
-  if (Result.isFailure(document)) return yield* new OfficeError({ message: document.failure.message });
+  if (Result.isFailure(document)) {
+    return yield* new OfficeError({ message: document.failure.message });
+  }
   const read = decode(MachineTools, document.success, openDecodeOptions);
 
-  if (Result.isFailure(read)) return yield* new OfficeError({ message: "its [tools] isn't a table" });
+  if (Result.isFailure(read)) {
+    return yield* new OfficeError({ message: "its [tools] isn't a table" });
+  }
 
   return { text, tools: read.success.tools };
 });
@@ -108,16 +116,18 @@ function parts(version: string): number {
  * Everything admission establishes about the packages' `@office/tools` claims. `registry` reads
  * mise's registry; it is called only when a short name must be resolved.
  */
-export const admitTools = Effect.fn("admission.admitTools")(function* (office: Office, packages: readonly ProjectedPackage[], registry: RegistryRead = officeRegistry(office)) {
-  const problems: ToolProblem[] = [];
-  const provided: Provided[] = byName(packages).flatMap(item => item.claims.provided.map(provision => ({ name: provision.name, package: item.entry.name, version: item.settings[provision.versionSetting], setting: provision.versionSetting, bin: provision.bin })));
+export const admitTools = Effect.fn("admission.admitTools")(function* (office: Office, packages: ReadonlyArray<ProjectedPackage>, registry: RegistryRead = officeRegistry(office)) {
+  const problems: Array<ToolProblem> = [];
+  const provided: Array<Provided> = byName(packages).flatMap(item => item.claims.provided.map(provision => ({ name: provision.name, package: item.entry.name, version: item.settings[provision.versionSetting], setting: provision.versionSetting, bin: provision.bin })));
   const providedNames = new Set(provided.map(provider => provider.name));
   const demands = new Map<string, Demand>();
   let known: Result.Result<ToolRegistry, OfficeError> | undefined;
 
   /** A required tool's canonical name, undefined when mise's registry doesn't name it, or the registry's failure. */
   const lookup = (name: string) => Effect.gen(function* () {
-    if (providedNames.has(name) || name.includes(":")) return Result.succeed<string | undefined>(name);
+    if (providedNames.has(name) || name.includes(":")) {
+      return Result.succeed<string | undefined>(name);
+    }
 
     known ??= yield* Effect.result(registry);
 
@@ -147,7 +157,9 @@ export const admitTools = Effect.fn("admission.admitTools")(function* (office: O
       demand.consumers.push(consumer);
       demand.bin = [...new Set([...demand.bin, ...requirement.bin])];
 
-      if ((compareToolVersions(requirement.minimum, demand.floor) ?? 0) > 0) demand.floor = requirement.minimum;
+      if ((compareToolVersions(requirement.minimum, demand.floor) ?? 0) > 0) {
+        demand.floor = requirement.minimum;
+      }
     }
   }
 
@@ -162,10 +174,14 @@ export const admitTools = Effect.fn("admission.admitTools")(function* (office: O
 
     const low = demand === undefined ? [] : below(demand, provider.version);
 
-    if (low.length) problems.push({ packages: [provider.package, ...low.map(consumer => consumer.package)], named: true, message: `package ${provider.package} provides tool ${provider.name} ${provider.version} (its setting ${provider.setting}), below the ${lowConsumers(low)}` });
+    if (low.length) {
+      problems.push({ packages: [provider.package, ...low.map(consumer => consumer.package)], named: true, message: `package ${provider.package} provides tool ${provider.name} ${provider.version} (its setting ${provider.setting}), below the ${lowConsumers(low)}` });
+    }
     const unoffered = demand === undefined ? [] : demand.bin.filter(bin => !provider.bin.includes(bin));
 
-    if (demand !== undefined && unoffered.length) problems.push({ packages: [provider.package, ...demand.consumers.map(consumer => consumer.package)], named: true, message: `${consumersThat(demand, "requires", "require")} executable ${unoffered.join(", ")} of tool ${provider.name}, which package ${provider.package} provides without it (it stages ${provider.bin.join(", ")})` });
+    if (demand !== undefined && unoffered.length) {
+      problems.push({ packages: [provider.package, ...demand.consumers.map(consumer => consumer.package)], named: true, message: `${consumersThat(demand, "requires", "require")} executable ${unoffered.join(", ")} of tool ${provider.name}, which package ${provider.package} provides without it (it stages ${provider.bin.join(", ")})` });
+    }
   }
 
   const holds = new Map<string, Hold>();
@@ -190,7 +206,9 @@ export const admitTools = Effect.fn("admission.admitTools")(function* (office: O
 
     const demand = looked.success === undefined ? undefined : demands.get(looked.success);
 
-    if (demand === undefined || providedNames.has(demand.name)) continue;
+    if (demand === undefined || providedNames.has(demand.name)) {
+      continue;
+    }
 
     const consumers = demand.consumers.map(consumer => consumer.package);
     const held = decode(HeldEntry, value, openDecodeOptions);
@@ -222,14 +240,16 @@ export const admitTools = Effect.fn("admission.admitTools")(function* (office: O
     holds.set(demand.name, { key, version: held.success });
     const low = below(demand, held.success);
 
-    if (low.length) problems.push({ packages: low.map(consumer => consumer.package), named: true, message: `${machineFile} pins tool ${key} ${held.success}, below the ${lowConsumers(low)}; raise or remove the pin there` });
+    if (low.length) {
+      problems.push({ packages: low.map(consumer => consumer.package), named: true, message: `${machineFile} pins tool ${key} ${held.success}, below the ${lowConsumers(low)}; raise or remove the pin there` });
+    }
   }
 
   if (owner !== undefined && holds.size && withoutTools(owner.text, new Set([...holds.values()].map(hold => hold.key))) === undefined) {
     problems.push({ packages: managed.flatMap(demand => demand.consumers.map(consumer => consumer.package)), named: true, message: `${machineFile} holds tool ${[...holds.values()].map(hold => hold.key).join(", ")} in a form office can't leave out of what mise loads; write each as key = "version" under [tools]` });
   }
 
-  const exposed = new Map<string, { tool: string; packages: string[] }>();
+  const exposed = new Map<string, { tool: string; packages: Array<string> }>();
 
   const claimants = [
     ...[...demands.values()].map(demand => ({ tool: demand.name, packages: demand.consumers.map(consumer => consumer.package), bin: demand.bin })),
@@ -240,8 +260,11 @@ export const admitTools = Effect.fn("admission.admitTools")(function* (office: O
     for (const bin of claimant.bin) {
       const first = exposed.get(bin);
 
-      if (first === undefined) exposed.set(bin, claimant);
-      else if (first.tool !== claimant.tool) problems.push({ packages: [...new Set([...first.packages, ...claimant.packages])], named: true, message: `executable ${bin} is claimed by tool ${first.tool} (${packagesNamed(first.packages)}) and tool ${claimant.tool} (${packagesNamed(claimant.packages)})` });
+      if (first === undefined) {
+        exposed.set(bin, claimant);
+      } else if (first.tool !== claimant.tool) {
+        problems.push({ packages: [...new Set([...first.packages, ...claimant.packages])], named: true, message: `executable ${bin} is claimed by tool ${first.tool} (${packagesNamed(first.packages)}) and tool ${claimant.tool} (${packagesNamed(claimant.packages)})` });
+      }
     }
   }
 
@@ -249,11 +272,11 @@ export const admitTools = Effect.fn("admission.admitTools")(function* (office: O
 });
 
 /** The keys of the owner's machine.toml entries that hold shared tools the packages require. */
-export const heldKeys = Effect.fn("admission.heldKeys")(function* (office: Office, packages: readonly ProjectedPackage[]) {
+export const heldKeys = Effect.fn("admission.heldKeys")(function* (office: Office, packages: ReadonlyArray<ProjectedPackage>) {
   return new Set([...(yield* admitTools(office, packages)).holds.values()].map(hold => hold.key));
 });
 
 /** Every problem across the packages' `@office/tools` claims, each naming everyone involved. */
-export const toolProblems = Effect.fn("admission.toolProblems")(function* (office: Office, packages: readonly ProjectedPackage[], registry: RegistryRead = officeRegistry(office)) {
+export const toolProblems = Effect.fn("admission.toolProblems")(function* (office: Office, packages: ReadonlyArray<ProjectedPackage>, registry: RegistryRead = officeRegistry(office)) {
   return (yield* admitTools(office, packages, registry)).problems;
 });

@@ -5,7 +5,8 @@ import { Command } from "effect/cli";
 
 import { gatherPackages } from "../gather.ts";
 import { runReader } from "../loader/installed/reader.ts";
-import { type Office, OfficeError } from "../office.ts";
+import { OfficeError } from "../office.ts";
+import type { Office } from "../office.ts";
 import type { Stage } from "../report/index.ts";
 import { checkStage } from "./check/run.ts";
 import { up } from "./compose.ts";
@@ -19,7 +20,9 @@ import { finishSync, sync } from "./sync.ts";
  * Without the package there is nothing to update.
  */
 const refreshSkills = Effect.fnUntraced(function* (office: Office, stage: Stage) {
-  if (!office.packages.some(entry => entry.name === "skills")) return yield* stage.done("the skills package isn't selected");
+  if (!office.packages.some(entry => entry.name === "skills")) {
+    return yield* stage.done("the skills package isn't selected");
+  }
 
   yield* stage.detail("office skills update");
   const status = yield* runReader(office.dir, ["skills", "update"]);
@@ -57,7 +60,9 @@ export const refreshCommand = Command.make("refresh", {}, () => Effect.gen(funct
     yield* finishSync(stage, yield* sync(synced, { stage, verbose }));
     const status = yield* runReader(office.dir, ["--finish-refresh", office.dir, verbose ? "verbose" : ""]);
 
-    if (status !== 0) return yield* new OfficeError({ message: "refresh did not complete with the installed package set" });
+    if (status !== 0) {
+      return yield* new OfficeError({ message: "refresh did not complete with the installed package set" });
+    }
   }), { verbose });
 })).pipe(
   Command.withDescription("update tracked package pins and the office.lock commits of untracked package refs, run office skills update when the skills package is selected, run a full sync, start services with ordinary up, then check office health"),

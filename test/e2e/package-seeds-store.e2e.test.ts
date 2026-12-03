@@ -41,7 +41,9 @@ test("the official packages lay down their declared seeds with full receipts, of
   expect(Object.keys(expected)).toHaveLength(6);
   expect(receipts(dir)).toEqual(expected);
 
-  for (const [path, bytes] of Object.entries(files)) expect(readFileSync(join(dir, path), "latin1")).toBe(bytes);
+  for (const [path, bytes] of Object.entries(files)) {
+    expect(readFileSync(join(dir, path), "latin1")).toBe(bytes);
+  }
   expect(read(join(dir, "office.lock"))).not.toContain("seeds:");
   expect(existsSync(join(dir, "plain.md"))).toBe(false);
 
@@ -89,7 +91,11 @@ test("a clone's first sync keeps the committed receipts and store, an edited fil
   expect(tree(join(clone, ".office/seeds"))).toEqual(committed);
   expect(receipts(clone)).toEqual(receipts(dir));
 
-  for (const [name, bytes] of Object.entries(committed)) if (/^[0-9a-f]{64}$/.test(name)) expect(sha256(Buffer.from(bytes, "latin1"))).toBe(name);
+  for (const [name, bytes] of Object.entries(committed)) {
+    if (/^[0-9a-f]{64}$/.test(name)) {
+      expect(sha256(Buffer.from(bytes, "latin1"))).toBe(name);
+    }
+  }
   expect(read(join(clone, "notes/edited.md"))).toBe("the owner's edit\n");
   expect(existsSync(join(clone, "notes/deleted.md"))).toBe(false);
 

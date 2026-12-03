@@ -2,7 +2,8 @@
 // office pushes to it. Settings here are office.yaml's as written, not yet checked, so a mirror is
 // read only when its name and url are strings; `push: true` asks for read-write.
 import { Result, Schema } from "effect";
-import { type AccessSource, Package } from "@office/sdk";
+import { Package } from "@office/sdk";
+import type { AccessSource } from "@office/sdk";
 
 const Remote = Schema.Struct({ name: Schema.String, url: Schema.String, push: Schema.optionalKey(Schema.Unknown) });
 
@@ -14,6 +15,6 @@ export default Package.access(settings => {
 
   return mirrors.flatMap(mirror => Result.match(decodeRemote(mirror), {
     onFailure: () => [],
-    onSuccess: ({ name, url, push }): AccessSource[] => [{ name, url, access: push === true ? "read-write" : "read" }],
+    onSuccess: ({ name, url, push }): Array<AccessSource> => [{ name, url, access: push === true ? "read-write" : "read" }],
   }));
 });

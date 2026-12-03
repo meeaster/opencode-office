@@ -11,8 +11,10 @@ import { releaseMachine } from "../../../commands/compose.ts";
 import { failureOf, run as runEffect } from "../../../../test/support/effect.ts";
 import { systemPlatformVariable } from "../../../lib/env.ts";
 import { offerRestart, systemStep, verifySystems } from "../system-setup.ts";
-import { Effect, type Layer } from "effect";
-import { type BootstrapResource, type Mise, MiseUnreadable } from "../../tools/mise/mise.ts";
+import { Effect } from "effect";
+import type { Layer } from "effect";
+import { MiseUnreadable } from "../../tools/mise/mise.ts";
+import type { BootstrapResource, Mise } from "../../tools/mise/mise.ts";
 import type { GatheredPackage } from "../../../gather.ts";
 import type { Office } from "../../../office.ts";
 import { fakeMise, miseFailure } from "../../../../test/support/mise.ts";
@@ -23,7 +25,7 @@ let dir: string;
 
 let office: string;
 
-let printed: string[];
+let printed: Array<string>;
 
 let logged: ReturnType<typeof spyOn>;
 
@@ -71,7 +73,9 @@ function makeOffice({ demo = true, machine = "" } = {}): void {
 }
 
 async function prepare(consent = true) {
-  if (consent) await runEffect(grantConsent(await readOffice(office), ""));
+  if (consent) {
+    await runEffect(grantConsent(await readOffice(office), ""));
+  }
 
   await runEffect(sync(await readOffice(office)));
 
@@ -82,7 +86,7 @@ async function prepare(consent = true) {
 
 const plan = (actions: Record<string, string>) => ({ resources: Object.entries(actions).map(([name, action]) => ({ kind: "package", name, action, current: action === "noop" ? "installed" : "missing" })), unchanged: Object.values(actions).filter((action) => action === "noop").length });
 
-type Plan = { resources: readonly BootstrapResource[]; unchanged: number };
+type Plan = { resources: ReadonlyArray<BootstrapResource>; unchanged: number };
 
 /** What the demo package's prepare script answers to --check: its exit status and what it prints. */
 type Check = { status: number; stdout?: string; stderr?: string };
@@ -118,7 +122,7 @@ const ok = (stdout = ""): Check => ({ status: 0, stdout });
 const pendingCheck: Check = { status: 100, stdout: "add Google's repository\n" };
 
 /** `systemStep` on `mise`'s machine. */
-const step = (loaded: Office, installed: GatheredPackage[], options: Parameters<typeof systemStep>[2], mise: { layer: Layer.Layer<Mise> }) => systemStep(loaded, installed, options).pipe(Effect.provide(mise.layer));
+const step = (loaded: Office, installed: Array<GatheredPackage>, options: Parameters<typeof systemStep>[2], mise: { layer: Layer.Layer<Mise> }) => systemStep(loaded, installed, options).pipe(Effect.provide(mise.layer));
 
 // These tests share one synced office: none changes it but for the ready path, which each removes.
 describe("in a synced office whose demo system recipe is on", () => {
@@ -239,7 +243,7 @@ test("a fresh machine: setup lists what is pending, applies it in the office's s
   const { loaded, installed } = await prepare();
   // The apply installs what the ready path stands for.
   const applying = machine({ check: pendingCheck, plan: plan({ "apt:demo-browser": "create", "apt:libclang-dev": "create" }) }, { check: ok(), plan: plan({ "apt:demo-browser": "noop", "apt:libclang-dev": "noop" }) }, () => write(ready(), ""));
-  const questions: string[] = [];
+  const questions: Array<string> = [];
 
   expect(await runEffect(step(loaded, installed, { mise: "/opt/mise", ask: (text) => (questions.push(text), Effect.succeed("yes")) }, applying))).toBe("applied");
   expect(printed[0]).toBe(`System setup: the office's packages and machine.toml declare system packages and files this machine lacks:\n  - package demo: add Google's repository\n  - package apt:demo-browser: create (now missing)\n  - package apt:libclang-dev: create (now missing)`);
@@ -283,7 +287,7 @@ test("setup leaves the machine alone without consent, or with nothing declared",
 
 test("a stale managed server is offered a restart: accepted outside it restarts, inside it queues, declined or unattended it keeps serving", async () => {
   const stale = { unit: "office-t-opencode.service", pid: 42, inside: false };
-  const restarted: number[] = [];
+  const restarted: Array<number> = [];
   const ops = (inside: boolean) => ({ stale: () => Effect.succeed({ ...stale, inside }), restart: (server: typeof stale) => Effect.sync(() => (restarted.push(server.pid), 43)) });
 
   expect(await runEffect(offerRestart(() => Effect.die(new Error("asked")), { stale: () => Effect.succeed(undefined), restart: () => Effect.die(new Error("restarted")) }))).toBeUndefined();
@@ -297,7 +301,7 @@ test("a stale managed server is offered a restart: accepted outside it restarts,
   expect(restarted).toEqual([42]);
   expect(printed.at(-1)).toBe("OpenCode: restarted; PID 43 serves with the current settings");
 
-  const questions: string[] = [];
+  const questions: Array<string> = [];
 
   expect(await runEffect(offerRestart((text) => (questions.push(text), Effect.succeed("yes")), ops(true)))).toBe("queue");
   expect(restarted).toEqual([42]);

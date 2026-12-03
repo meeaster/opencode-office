@@ -1,8 +1,10 @@
 import { basename, join } from "node:path";
 import { Effect, FileSystem, Result } from "effect";
 import { parse } from "yaml";
-import { failure, isFailure, type Change } from "../../lib/change.ts";
-import { loadOffice, type Office, OfficeError } from "../../office.ts";
+import { failure, isFailure } from "../../lib/change.ts";
+import type { Change } from "../../lib/change.ts";
+import { loadOffice, OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { OfficeConfig } from "../../schema.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 import { packageDeliveryDir } from "../../bound-paths.ts";
@@ -12,11 +14,13 @@ import { selectionText } from "../installed/reader.ts";
 import { installedRoot, installedSelection } from "../installed/paths.ts";
 import { readRecord, sourceDifferences } from "../sources/copies.ts";
 import { importEdges, readPackageJson, sdkName } from "../sources/manifest.ts";
-import { type ResolvedPackage, resolvePackages } from "../sources/selection.ts";
+import { resolvePackages } from "../sources/selection.ts";
+import type { ResolvedPackage } from "../sources/selection.ts";
 import { evaluator, runEvaluator } from "../worker.ts";
 import { candidatePackageLock } from "./candidate-lock.ts";
 import { checkDestinations } from "./install.ts";
-import { type Admission, Outcome } from "./protocol.ts";
+import { Outcome } from "./protocol.ts";
+import type { Admission } from "./protocol.ts";
 import { copyVerbatim, prepareSources } from "./stage.ts";
 
 /**
@@ -24,15 +28,17 @@ import { copyVerbatim, prepareSources } from "./stage.ts";
  * untracked Git packages to other commits (`commits`); either way office.lock's `packages:`
  * section is published with the package set.
  */
-export const publishPackages = Effect.fn("publication.publishPackages")(function* (office: Office, exclude: boolean, update?: { yaml: (text: string) => Result.Result<string, string>; apply: boolean; names: string[]; commits?: ReadonlyMap<string, string> }) {
+export const publishPackages = Effect.fn("publication.publishPackages")(function* (office: Office, exclude: boolean, update?: { yaml: (text: string) => Result.Result<string, string>; apply: boolean; names: Array<string>; commits?: ReadonlyMap<string, string> }) {
   const fs = yield* FileSystem.FileSystem;
-  const lines: Change[] = [];
+  const lines: Array<Change> = [];
   const selection = yield* resolvePackages(office);
 
-  if (selection.problems.length) return asOutcome({ published: false, lines: selection.problems.map(p => failure(`FAILED ${p.message}`)) });
+  if (selection.problems.length) {
+    return asOutcome({ published: false, lines: selection.problems.map(p => failure(`FAILED ${p.message}`)) });
+  }
   const previous = installedRoot(office.dir);
   const old = selection.packages.map(item => ({ ...item }));
-  const coupled = (names: string[]) => update && update.names.length > 1 ? coupledFailures(names, update.names, [old, selection.packages]) : Effect.succeed(names);
+  const coupled = (names: Array<string>) => update && update.names.length > 1 ? coupledFailures(names, update.names, [old, selection.packages]) : Effect.succeed(names);
 
   return yield* anyFailure(Effect.scoped(Effect.gen(function* () {
     yield* checkDestinations(office.dir);
@@ -40,28 +46,40 @@ export const publishPackages = Effect.fn("publication.publishPackages")(function
     const lock = yield* readLockText(office.dir);
     const reserved = lockSections(lock).packages;
 
-    if (!reserved.ok) return yield* reserved.error;
+    if (!reserved.ok) {
+      return yield* reserved.error;
+    }
     yield* fs.makeDirectory(join(previous, "tmp"), { recursive: true });
     const folder = yield* fs.makeTempDirectoryScoped({ directory: join(previous, "tmp"), prefix: "package-stage-" });
     const transaction = { dir: office.dir, folder, original, lock, installed: yield* installedSelection(office.dir) };
     const yaml = update ? update.yaml(transaction.original) : Result.succeed(transaction.original);
 
-    if (Result.isFailure(yaml)) return yield* new OfficeError({ message: yaml.failure });
+    if (Result.isFailure(yaml)) {
+      return yield* new OfficeError({ message: yaml.failure });
+    }
     const config = decode(OfficeConfig, parse(yaml.success, { stringKeys: true }));
 
-    if (Result.isFailure(config)) return yield* new OfficeError({ message: config.failure[0] });
+    if (Result.isFailure(config)) {
+      return yield* new OfficeError({ message: config.failure[0] });
+    }
     const desired = yield* loadOffice(office.dir, config.success);
 
-    if (!Bun.deepEquals(desired, office)) return yield* new OfficeError({ message: "office.yaml changed while resolving packages; retry" });
+    if (!Bun.deepEquals(desired, office)) {
+      return yield* new OfficeError({ message: "office.yaml changed while resolving packages; retry" });
+    }
     const locked = reserved.value;
     const { validate, rejected } = yield* prepareSources(office, selection, folder, previous, locked, update?.commits ?? new Map(), lines);
 
-    if (update && rejected.length) return asOutcome({ published: false, lines, rejected: yield* coupled(rejected) });
+    if (update && rejected.length) {
+      return asOutcome({ published: false, lines, rejected: yield* coupled(rejected) });
+    }
     const packages = yield* candidatePackageLock(selection.packages, join(folder, "packages"), rejected, locked);
 
     const { compiled } = yield* evaluator;
     const evaluation = yield* Effect.forEach(selection.packages, item => Effect.gen(function* () {
-      if (compiled || item.kind !== "local" || !(yield* fs.exists(item.dir))) return item;
+      if (compiled || item.kind !== "local" || !(yield* fs.exists(item.dir))) {
+        return item;
+      }
       const dir = join(transaction.folder, "local", item.entry.name);
 
       // Source Bun follows symlinks to load pnpm's dependencies. Give local modules a real
@@ -85,14 +103,20 @@ export const publishPackages = Effect.fn("publication.publishPackages")(function
     yield* fs.writeFileString(join(folder, "input"), JSON.stringify(request));
     const code = yield* runEvaluator(["--package-admission", folder]);
 
-    if (code !== 0) return yield* new OfficeError({ message: `package evaluator exited ${code}` });
+    if (code !== 0) {
+      return yield* new OfficeError({ message: `package evaluator exited ${code}` });
+    }
     const outcome = decode(Outcome, JSON.parse(yield* fs.readFileString(join(folder, "output"))), openDecodeOptions);
 
-    if (Result.isFailure(outcome)) return yield* new OfficeError({ message: outcome.failure[0] });
+    if (Result.isFailure(outcome)) {
+      return yield* new OfficeError({ message: outcome.failure[0] });
+    }
     const result = outcome.success;
     lines.push(...result.lines);
 
-    if (result.published) lines.push(...packageLockChanges(locked, packages));
+    if (result.published) {
+      lines.push(...packageLockChanges(locked, packages));
+    }
 
     return asOutcome({ ...result, rejected: result.rejected && (yield* coupled(result.rejected)), lines: result.published ? lines : lines.filter(isFailure) });
   }))).pipe(Effect.catch(error => Effect.succeed(asOutcome({ published: false, lines: [failure(`FAILED ${error instanceof Error ? error.message : String(error)}; run office sync again`)] }))));
@@ -115,7 +139,9 @@ const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 export const packageLockProblems = Effect.fn("publication.packageLockProblems")(function* (office: Office) {
   const read = yield* Effect.result(anyFailure(readLockSection(office.dir, "packages")).pipe(Effect.mapError(error => error instanceof Error ? error.message : String(error))));
 
-  if (Result.isFailure(read)) return [read.failure];
+  if (Result.isFailure(read)) {
+    return [read.failure];
+  }
   const lock = read.success;
   const remote = (yield* resolvePackages(office, undefined, true)).packages.filter(({ kind, entry }) => kind === "remote" && entry.source !== undefined);
   // A Git entry a conflict leaves out is still selected: its lock entry isn't stale.
@@ -124,7 +150,9 @@ export const packageLockProblems = Effect.fn("publication.packageLockProblems")(
   const problems = [...stale];
 
   for (const { entry, dir } of remote) {
-    if (entry.source === undefined) continue;
+    if (entry.source === undefined) {
+      continue;
+    }
     const locked = lock.get(entry.name);
     const { ref } = entry.source;
 
@@ -157,16 +185,20 @@ export const packageLockProblems = Effect.fn("publication.packageLockProblems")(
  * optional providers the view selects, whether or not their copies are present. Fails when a
  * package.json can't be read.
  */
-const declaredDependencies = Effect.fnUntraced(function* (packages: ResolvedPackage[]) {
+const declaredDependencies = Effect.fnUntraced(function* (packages: Array<ResolvedPackage>) {
   const fs = yield* FileSystem.FileSystem;
   const graph = new Map<string, Set<string>>();
   const selected = new Set(packages.map(pkg => pkg.entry.name));
 
   for (const pkg of packages) {
-    if (!(yield* fs.exists(pkg.dir))) continue;
+    if (!(yield* fs.exists(pkg.dir))) {
+      continue;
+    }
     const read = yield* readPackageJson(pkg.dir, pkg.entry.name);
 
-    if (Result.isFailure(read)) return yield* new OfficeError({ message: read.failure.join("; ") });
+    if (Result.isFailure(read)) {
+      return yield* new OfficeError({ message: read.failure.join("; ") });
+    }
     // @office/sdk is no package, so it couples nothing.
     graph.set(pkg.entry.name, new Set(importEdges(read.success, selected).filter(name => name !== sdkName)));
   }
@@ -179,14 +211,20 @@ const declaredDependencies = Effect.fnUntraced(function* (packages: ResolvedPack
  * depends on a rejected one, or that a rejected one depends on, in either view's import edges
  * (selected optional providers included). An unreadable package.json is not evidence of independence: all are held back.
  */
-const coupledFailures = (rejected: string[], pending: string[], views: ResolvedPackage[][]) => anyFailure(Effect.gen(function* () {
+const coupledFailures = (rejected: Array<string>, pending: Array<string>, views: Array<Array<ResolvedPackage>>) => anyFailure(Effect.gen(function* () {
   const graphs = yield* Effect.forEach(views, view => declaredDependencies(view));
   const failed = new Set(rejected.filter(name => pending.includes(name)));
 
   const reachable = (from: string) => {
     const seen = new Set([from]);
 
-    for (const name of seen) for (const graph of graphs) for (const dependency of graph.get(name) ?? []) seen.add(dependency);
+    for (const name of seen) {
+      for (const graph of graphs) {
+        for (const dependency of graph.get(name) ?? []) {
+          seen.add(dependency);
+        }
+      }
+    }
 
     return seen;
   };
@@ -194,7 +232,11 @@ const coupledFailures = (rejected: string[], pending: string[], views: ResolvedP
   const paths = new Map(pending.map(name => [name, reachable(name)]));
 
   for (const name of failed) {
-    for (const [peer, imports] of paths) if (imports.has(name) || paths.get(name)?.has(peer)) failed.add(peer);
+    for (const [peer, imports] of paths) {
+      if (imports.has(name) || paths.get(name)?.has(peer)) {
+        failed.add(peer);
+      }
+    }
   }
 
   return [...failed];

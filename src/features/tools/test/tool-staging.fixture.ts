@@ -56,7 +56,7 @@ export function requires(name: string, tool: string, minimum: string, bin: strin
 export const old = "2026-01-01T00:00:00Z";
 
 /** A package that provides `tool` with its own task `stage`, listing `listed` versions (published `published`) with the digest of what the fake task stages. */
-export function provides(name: string, tool: string, version: string, listed: readonly string[], published: Record<string, string | undefined> = {}): void {
+export function provides(name: string, tool: string, version: string, listed: ReadonlyArray<string>, published: Record<string, string | undefined> = {}): void {
   // JSON leaves out a publication time given as undefined.
   const bin = tool.split("/").at(-1) ?? tool;
   const releases = listed.map(release => ({ version: release, published: release in published ? published[release] : old, digests: { [bin]: sha(script(tool, release)) } }));
@@ -66,7 +66,7 @@ export function provides(name: string, tool: string, version: string, listed: re
   toolPackage(name, `tools.provide(ctx,{name:${JSON.stringify(tool)},versionSetting:"version",install:mise.task("stage"),releases:function(){if (this !== undefined) throw Error("unexpected receiver"); return ${JSON.stringify(releases)}},bin:${JSON.stringify(bin)}})`, settingsSchema({ version }), 'import { tools } from "@office/tools";\nimport { mise } from "@office/mise-integration";');
 }
 
-export function select(...entries: string[]): void {
+export function select(...entries: Array<string>): void {
   write(join(office, "office.yaml"), `name: t\nstate: ${join(dir, "state")}\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\nminimum_release_age: 3d\npackages: [${entries.map(entry => `{name: ${entry}}`).join(", ")}]\n`);
 }
 
@@ -82,7 +82,7 @@ export async function seeded(): Promise<void> {
 export function lock(tools: Record<string, LockedTool>): Promise<void> {
   return run(editLock(office, sections => {
     // The office package's own tools stay recorded beside the ones the test sets.
-    const kept: [string, LockedTool][] = officeTools.map(({ tool, version }) => [tool, sections.tools.get(tool) ?? { version }]);
+    const kept: Array<[string, LockedTool]> = officeTools.map(({ tool, version }) => [tool, sections.tools.get(tool) ?? { version }]);
 
     sections.tools = new Map([...kept, ...Object.entries(tools)]);
   }));
@@ -94,7 +94,7 @@ export function lock(tools: Record<string, LockedTool>): Promise<void> {
  * package's fake task: it writes the tool's script into the staging folder (altered for a tool in
  * `wrong`), or fails for a tool in `failing`. `answers` replace any operation.
  */
-export function fakeMise({ broken = {}, failing = [], foreign = false, wrong = [] }: { broken?: Record<string, string>; failing?: readonly string[]; foreign?: boolean; wrong?: readonly string[] } = {}, answers: Partial<MiseOperations> = {}) {
+export function fakeMise({ broken = {}, failing = [], foreign = false, wrong = [] }: { broken?: Record<string, string>; failing?: ReadonlyArray<string>; foreign?: boolean; wrong?: ReadonlyArray<string> } = {}, answers: Partial<MiseOperations> = {}) {
   const installed = (isolation: Isolation, spec: string) => {
     const at = spec.lastIndexOf("@");
 
@@ -115,7 +115,9 @@ export function fakeMise({ broken = {}, failing = [], foreign = false, wrong = [
     toolExecutable: (_program, isolation, spec, name) => Effect.gen(function* () {
       const path = join(installed(isolation, spec), "bin", name);
 
-      if (!existsSync(path)) yield* executable(path, script(spec, name));
+      if (!existsSync(path)) {
+        yield* executable(path, script(spec, name));
+      }
 
       return path;
     }),
@@ -123,7 +125,9 @@ export function fakeMise({ broken = {}, failing = [], foreign = false, wrong = [
     runTask: (_program, isolation, task) => Effect.gen(function* () {
       const { OFFICE_TOOL_NAME: tool = "", OFFICE_TOOL_VERSION: version = "", OFFICE_STAGE_DIR: stage = "" } = isolation.variables ?? {};
 
-      if (failing.includes(tool)) return yield* miseFailure(`task ${task} failed`);
+      if (failing.includes(tool)) {
+        return yield* miseFailure(`task ${task} failed`);
+      }
       yield* executable(join(stage, tool.split("/").at(-1) ?? ""), `${script(tool, version)}${wrong.includes(tool) ? "echo altered\n" : ""}`);
     }),
     ...answers,

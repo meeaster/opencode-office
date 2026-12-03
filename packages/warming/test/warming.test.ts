@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
-import { Clock, DateTime, Effect, Option, type Scope } from "effect";
+import { Clock, DateTime, Effect, Option } from "effect";
+import type { Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { parseDuration } from "../duration.ts";
-import { ledgerOf, type Price, withLedger } from "../plugin/cost.ts";
-import { dayKey, makeWarming, type Message, type Settings, type Tokens, type WarmingEvent } from "../plugin/warming.ts";
+import { ledgerOf, withLedger } from "../plugin/cost.ts";
+import type { Price } from "../plugin/cost.ts";
+import { dayKey, makeWarming } from "../plugin/warming.ts";
+import type { Message, Settings, Tokens, WarmingEvent } from "../plugin/warming.ts";
 
 const warm: Tokens = { input: 4, output: 4, cache: { read: 14_000, write: 35 } };
 const cold: Tokens = { input: 4, output: 4, cache: { read: 0, write: 14_000 } };
@@ -25,10 +28,10 @@ const defaults: Settings = { cacheTTL: "5m", window: "30m", models: { "claude-ag
 /** Runs `body` against a warming instance on TestClock, with sessions the test fills in. */
 function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void, unknown, Scope.Scope>) {
   return Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-    const sessions = new Map<string, { parentID?: string; model?: { providerID: string; id: string }; reverting?: boolean; archived?: boolean; metadata?: unknown; messages: Message[] }>();
-    const events: WarmingEvent[] = [];
-    const pings: string[] = [];
-    const changes: string[] = [];
+    const sessions = new Map<string, { parentID?: string; model?: { providerID: string; id: string }; reverting?: boolean; archived?: boolean; metadata?: unknown; messages: Array<Message> }>();
+    const events: Array<WarmingEvent> = [];
+    const pings: Array<string> = [];
+    const changes: Array<string> = [];
     let current = settings;
     let duringRead: Effect.Effect<void, unknown> = Effect.void;
     const stored = new Map<string, unknown>();
@@ -82,7 +85,9 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
         const messages = sessions.get(id)!.messages;
 
         yield* warming.started(id);
-        if (trigger !== undefined || messages.at(-1)?.type !== "synthetic") messages.push(trigger ?? { type: "user" });
+        if (trigger !== undefined || messages.at(-1)?.type !== "synthetic") {
+          messages.push(trigger ?? { type: "user" });
+        }
         messages.push(stamped(message));
         yield* warming.idle(id);
         messages.push({ type: "idle" });
@@ -110,9 +115,9 @@ type Warming = Effect.Success<ReturnType<typeof makeWarming>>;
 interface Harness {
   readonly warming: Warming;
   readonly instance: () => Effect.Effect<Warming, never, Scope.Scope>;
-  readonly events: WarmingEvent[];
-  readonly pings: string[];
-  readonly changes: string[];
+  readonly events: Array<WarmingEvent>;
+  readonly pings: Array<string>;
+  readonly changes: Array<string>;
   readonly metadata: (id: string) => unknown;
   /** Today's totals as stored. */
   readonly today: () => unknown;
@@ -125,8 +130,8 @@ interface Harness {
   readonly turn: (id: string, message: Message, trigger?: Message) => Effect.Effect<void>;
   readonly ownerTurn: (id: string, message: Message, on?: Warming) => Effect.Effect<void>;
   readonly after: (duration: string) => Effect.Effect<void>;
-  readonly stops: () => string[];
-  readonly arms: () => WarmingEvent[];
+  readonly stops: () => Array<string>;
+  readonly arms: () => Array<WarmingEvent>;
 }
 
 test("durations read hours, minutes and seconds, and only positive ones", () => {
@@ -134,7 +139,9 @@ test("durations read hours, minutes and seconds, and only positive ones", () => 
   expect(parseDuration("30m")).toBe(1_800_000);
   expect(parseDuration("1h")).toBe(3_600_000);
   expect(parseDuration("60s")).toBe(60_000);
-  for (const text of ["", "0s", "5", "1m1h", "4 minutes", "-1m"]) expect(parseDuration(text)).toBeUndefined();
+  for (const text of ["", "0s", "5", "1m1h", "4 minutes", "-1m"]) {
+    expect(parseDuration(text)).toBeUndefined();
+  }
 });
 
 test("arms only main sessions on listed models, and pings 30s before the cache expires", () => run(defaults, h => Effect.gen(function* () {
@@ -339,7 +346,7 @@ test("archiving a session stops its pending ping until the owner prompts again",
 })));
 
 test("nothing is warmed before settings are applied", () => Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-  const pings: string[] = [];
+  const pings: Array<string> = [];
   const warming = yield* makeWarming({
     settings: Effect.succeed(Option.none()),
     log: () => Effect.void,
@@ -700,7 +707,7 @@ test("the rebuild avoided is read from the prompt's first request, not a later o
 
 test("prices that can't be read count as none: the gap still settles and the next ping still arms", () => Effect.runPromise(Effect.scoped(Effect.gen(function* () {
   let metadata: unknown;
-  const messages: Message[] = [];
+  const messages: Array<Message> = [];
   const stamp = (message: Message): Effect.Effect<Message> => Effect.map(Clock.currentTimeMillis, now => ({ ...message, time: { created: DateTime.makeUnsafe(now) } }));
   const warming = yield* makeWarming({
     settings: Effect.succeed(Option.some(defaults)),

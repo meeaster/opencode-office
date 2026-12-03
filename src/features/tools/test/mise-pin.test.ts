@@ -72,7 +72,7 @@ function host({ version = applied, published = bumped, served = fileOf(published
     version: path => Effect.sync(() => /^echo (\S+)$/m.exec(readFileSync(path, "utf8"))?.[1]),
   });
   const github = fakeGitHubReleases({ releases: { "jdx/mise": [githubRelease(`v${published}`, "2026-11-29T00:00:00Z", { assets: { [miseAsset(published)]: digestOf(fileOf(published)) } })] } });
-  const urls: string[] = [];
+  const urls: Array<string> = [];
   const http = Layer.succeed(HttpClient.HttpClient, HttpClient.make(request => Effect.sync(() => {
     urls.push(request.url);
 
@@ -97,7 +97,7 @@ test("with a mise bump pending, the shared tools run the applied mise; a host mi
 
 test("office check reports a pending mise bump as a warning naming office up --upgrade, and nothing once it is applied", async () => {
   const office = await bumpedOffice();
-  const lines: string[] = [];
+  const lines: Array<string> = [];
   const report = (ok: boolean | "warn", name: string, detail: string) => Effect.sync(() => { lines.push(checkLine(ok, name, detail)); });
 
   await run(versionChecks(office, report));
@@ -143,7 +143,7 @@ test.skipIf(hostPlatform() !== "linux-x64")("a release file office.lock doesn't 
 test.skipIf(hostPlatform() !== "linux-x64")("a pin moved back below the applied mise is pending the same way, and up --upgrade installs the older one checked against office.lock, then applies it; a file office.lock doesn't record leaves the newer one applied", async () => {
   const office = await pinnedOffice(applied, bumped);
   const lowered = { version: applied, digest: digestOf(fileOf(applied)) };
-  const lines: string[] = [];
+  const lines: Array<string> = [];
   const report = (ok: boolean | "warn", name: string, detail: string) => Effect.sync(() => { lines.push(checkLine(ok, name, detail)); });
 
   await run(versionChecks(office, report));

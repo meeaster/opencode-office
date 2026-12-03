@@ -2,7 +2,8 @@
 // `tracing.ts` installs the tracer).
 import { basename } from "node:path";
 import { Context, Effect, Layer } from "effect";
-import { type ChildProcess, ChildProcessSpawner } from "effect/process";
+import { ChildProcessSpawner } from "effect/process";
+import type { ChildProcess } from "effect/process";
 import { redactUrl } from "../../sdk/redact-url.ts";
 
 export type TraceTarget = { readonly kind: "file"; readonly path: string } | { readonly kind: "otlp"; readonly url: string };
@@ -32,6 +33,6 @@ export const signalDeath = { endSpans: (): void => {} };
 export const flushTrace = Effect.flatMap(ActiveTrace, active => active?.flush ?? Effect.void);
 
 /** What a span says about a program it runs: its name and first two arguments, a URL's credentials and a redacted word hidden; never the rest or its environment. */
-export function runAttributes(command: string, args: readonly unknown[]): Record<string, string> {
+export function runAttributes(command: string, args: ReadonlyArray<unknown>): Record<string, string> {
   return { "process.command": basename(command), "process.args": args.slice(0, 2).map(word => typeof word === "string" ? redactUrl(word) : "<redacted>").join(" ") };
 }

@@ -4,10 +4,12 @@
 // frame never lands in the middle of another write.
 import { styleText } from "node:util";
 
-import { Effect, type FileSystem, Fiber, Match, Option, type Path, type Scope, Semaphore, Terminal } from "effect";
+import { Effect, Fiber, Match, Option, Semaphore, Terminal } from "effect";
+import type { FileSystem, Path, Scope } from "effect";
 
 import { term } from "../lib/env.ts";
-import { type Answer, elapsed, partFailure, type NextStep, type Part, type Question, type Reporter, type Stage } from "./reporter.ts";
+import { elapsed, partFailure } from "./reporter.ts";
+import type { Answer, NextStep, Part, Question, Reporter, Stage } from "./reporter.ts";
 
 /** Lines of output the live log shows while it runs. */
 const logLimit = 3;
@@ -37,7 +39,9 @@ function fit(columns: number, line: string, reserve = 4): string {
 
   const text = line.replaceAll("\t", "    ");
 
-  if (Bun.stringWidth(text) <= width) return text;
+  if (Bun.stringWidth(text) <= width) {
+    return text;
+  }
 
   let used = 0;
   let end = 0;
@@ -45,7 +49,9 @@ function fit(columns: number, line: string, reserve = 4): string {
   for (const { segment, index } of graphemes.segment(text)) {
     used += Bun.stringWidth(segment);
 
-    if (used >= width) break;
+    if (used >= width) {
+      break;
+    }
     end = index + segment.length;
   }
 
@@ -59,14 +65,16 @@ function wrap(columns: number, text: string): string {
   return text
     .split("\n")
     .map((paragraph) => {
-      const lines: string[] = [];
+      const lines: Array<string> = [];
       let line = "";
 
       for (const word of paragraph.split(" ")) {
         if (line !== "" && line.length + 1 + word.length > width) {
           lines.push(line);
           line = word;
-        } else line = line === "" ? word : `${line} ${word}`;
+        } else {
+          line = line === "" ? word : `${line} ${word}`;
+        }
       }
 
       return [...lines, line].join("\n");
@@ -83,10 +91,12 @@ const styled = /\u001b\[[0-9;]*m/y;
  */
 function wrapStyled(text: string, width: number): string {
   return text.split("\n").map((line) => {
-    if (Bun.stringWidth(line) <= width) return line;
+    if (Bun.stringWidth(line) <= width) {
+      return line;
+    }
 
-    const open: string[] = [];
-    const done: string[] = [];
+    const open: Array<string> = [];
+    const done: Array<string> = [];
     let out = "";
     let used = 0;
     // Where the last space in `out` is, and the width written after it.
@@ -104,8 +114,11 @@ function wrapStyled(text: string, width: number): string {
         out += code[0];
         index += code[0].length;
 
-        if (code[0] === "\u001b[0m" || /\[(22|39|49)m$/.test(code[0])) open.length = 0;
-        else open.push(code[0]);
+        if (code[0] === "\u001b[0m" || /\[(22|39|49)m$/.test(code[0])) {
+          open.length = 0;
+        } else {
+          open.push(code[0]);
+        }
         continue;
       }
 
@@ -130,7 +143,9 @@ function wrapStyled(text: string, width: number): string {
       if (segment === " ") {
         space = out.length;
         afterSpace = 0;
-      } else afterSpace += cells;
+      } else {
+        afterSpace += cells;
+      }
 
       out += segment;
       used += cells;
@@ -261,7 +276,9 @@ class TerminalReporter implements Reporter {
   stage(name: string) {
     return this.screen.locked(Effect.gen({ self: this }, function* () {
       const stage: TerminalStage = new TerminalStage(this.screen, name, () => {
-        if (this.active === stage) this.active = undefined;
+        if (this.active === stage) {
+          this.active = undefined;
+        }
       });
 
       this.active = stage;
@@ -302,7 +319,9 @@ class TerminalReporter implements Reporter {
         return yield* Effect.interrupt;
       }
 
-      if (resume !== undefined) yield* screen.locked(resume);
+      if (resume !== undefined) {
+        yield* screen.locked(resume);
+      }
 
       // SAFETY: confirm answered a boolean and select and text a string, as Answer<Q> maps each kind.
       return answer.value as Answer<Q>;
@@ -313,7 +332,7 @@ class TerminalReporter implements Reporter {
     return this.screen.locked(Effect.suspend(() => this.screen.info(wrap(this.screen.columns, text))));
   }
 
-  finish(steps: NextStep[]) {
+  finish(steps: Array<NextStep>) {
     const { screen } = this;
 
     return screen.locked(Effect.gen({ self: this }, function* () {
@@ -325,9 +344,13 @@ class TerminalReporter implements Reporter {
         const fits = step.items.every((item) => !item.value || width + 2 + item.value.length <= columns - 8);
 
         const line = (item: (typeof step.items)[number]) => {
-          if (!item.value) return wrap(columns, item.label);
+          if (!item.value) {
+            return wrap(columns, item.label);
+          }
 
-          if (item.label === "") return `  ${styleText("cyan", item.value)}`;
+          if (item.label === "") {
+            return `  ${styleText("cyan", item.value)}`;
+          }
 
           return fits ? `${item.label.padEnd(width)}  ${styleText("cyan", item.value)}` : `${wrap(columns, item.label)}\n  ${styleText("cyan", item.value)}`;
         };
@@ -387,7 +410,9 @@ class StatusLine {
       const previous = this.seconds;
       this.seconds = seconds;
 
-      if (this.drawn !== this.text) return this.draw();
+      if (this.drawn !== this.text) {
+        return this.draw();
+      }
 
       return this.screen.write(`\r${this.glyph()}${seconds === previous ? "" : this.clock(seconds)}`);
     });
@@ -424,7 +449,7 @@ class StatusLine {
 
 /** Cursor rests just below the visible rows. The heading above them is never part of a repaint. */
 class LiveLog {
-  private readonly lines: string[] = [];
+  private readonly lines: Array<string> = [];
   private rows = 0;
   private timer: Fiber.Fiber<void> | undefined;
 
@@ -438,7 +463,9 @@ class LiveLog {
     return Effect.gen({ self: this }, function* () {
       this.lines.push(line);
 
-      if (this.lines.length > logLimit) this.lines.shift();
+      if (this.lines.length > logLimit) {
+        this.lines.shift();
+      }
       this.timer ??= yield* this.screen.later(100, this.paint());
     });
   }
@@ -470,14 +497,14 @@ class TerminalStage implements Stage {
   private lazy: Fiber.Fiber<void> | undefined;
   private message: string;
   /** Notes, warnings and errors, shown when the stage ends or something pauses it. */
-  private readonly pending: { kind: "note" | "warn" | "error"; text: string }[] = [];
-  private readonly tail: string[] = [];
-  private readonly running: string[] = [];
+  private readonly pending: Array<{ kind: "note" | "warn" | "error"; text: string }> = [];
+  private readonly tail: Array<string> = [];
+  private readonly running: Array<string> = [];
   private total = 0;
   private finishedParts = 0;
-  private readonly completedLines: string[] = [];
+  private readonly completedLines: Array<string> = [];
   /** Output of parts that failed, shown on their own when the stage fails. */
-  private readonly failedParts: string[] = [];
+  private readonly failedParts: Array<string> = [];
   /** Whether the stage's header line has been written above its part lines. */
   private headed = false;
   private finished = false;
@@ -505,7 +532,9 @@ class TerminalStage implements Stage {
     return Effect.gen({ self: this }, function* () {
       this.lazy = undefined;
 
-      if (this.finished || this.spin !== undefined || this.log !== undefined) return;
+      if (this.finished || this.spin !== undefined || this.log !== undefined) {
+        return;
+      }
 
       this.spin = new StatusLine(this.screen, this.spinnerText());
       yield* this.spin.start();
@@ -520,7 +549,9 @@ class TerminalStage implements Stage {
   private spinnerText(): string {
     const columns = this.screen.columns;
 
-    if (this.running.length === 0) return fit(columns, this.message, 12);
+    if (this.running.length === 0) {
+      return fit(columns, this.message, 12);
+    }
 
     const verbs = new Set(this.running.map((entry) => entry.split(" ")[0]));
     const names = verbs.size === 1 ? `${[...verbs][0]} ${this.running.map((entry) => entry.slice(entry.indexOf(" ") + 1)).join(", ")}` : this.running.join(", ");
@@ -552,7 +583,9 @@ class TerminalStage implements Stage {
   /** Switch from quiet progress to the current step's subprocess output. */
   private logView() {
     return Effect.gen({ self: this }, function* () {
-      if (this.log !== undefined) return this.log;
+      if (this.log !== undefined) {
+        return this.log;
+      }
       yield* this.stopLazy();
       yield* this.clearSpin();
       const log = new LiveLog(this.screen);
@@ -569,15 +602,20 @@ class TerminalStage implements Stage {
     return Effect.gen({ self: this }, function* () {
       yield* this.clearLog();
 
-      if (this.spin) yield* this.spin.above(line);
-      else yield* this.screen.write(`${line}\n`);
+      if (this.spin) {
+        yield* this.spin.above(line);
+      } else {
+        yield* this.screen.write(`${line}\n`);
+      }
     });
   }
 
   /** The stage's name above its part lines, once. */
   private header() {
     return Effect.suspend(() => {
-      if (this.headed) return Effect.void;
+      if (this.headed) {
+        return Effect.void;
+      }
       this.headed = true;
 
       return this.above(`${gray(this.screen.symbols.bar)}\n${styleText("green", this.screen.symbols.step)}  ${this.name}`);
@@ -590,14 +628,20 @@ class TerminalStage implements Stage {
 
   private flush() {
     return Effect.gen({ self: this }, function* () {
-      if (this.completedLines.length > 0) yield* this.screen.write(`${this.completedLines.splice(0).join("\n")}\n`);
+      if (this.completedLines.length > 0) {
+        yield* this.screen.write(`${this.completedLines.splice(0).join("\n")}\n`);
+      }
 
       for (const { kind, text } of this.pending.splice(0)) {
         const wrapped = wrap(this.screen.columns, text);
 
-        if (kind === "note") yield* this.screen.info(wrapped);
-        else if (kind === "warn") yield* this.screen.warning(wrapped);
-        else yield* this.screen.error(wrapped);
+        if (kind === "note") {
+          yield* this.screen.info(wrapped);
+        } else if (kind === "warn") {
+          yield* this.screen.warning(wrapped);
+        } else {
+          yield* this.screen.error(wrapped);
+        }
       }
     });
   }
@@ -616,7 +660,9 @@ class TerminalStage implements Stage {
       return Effect.gen({ self: this }, function* () {
         this.paused += performance.now() - at;
 
-        if (!this.finished) yield* this.start();
+        if (!this.finished) {
+          yield* this.start();
+        }
       });
     });
   }
@@ -638,13 +684,17 @@ class TerminalStage implements Stage {
 
   detail(text: string) {
     return this.locked(() => Effect.gen({ self: this }, function* () {
-      if (text === this.detailText) return;
+      if (text === this.detailText) {
+        return;
+      }
       this.message = `${this.name}: ${text}`;
 
       if (this.log !== undefined) {
         yield* this.clearLog();
         yield* this.start();
-      } else this.refresh();
+      } else {
+        this.refresh();
+      }
 
       this.detailText = text;
     }));
@@ -654,9 +704,13 @@ class TerminalStage implements Stage {
     return this.locked(() => Effect.gen({ self: this }, function* () {
       this.tail.push(line);
 
-      if (this.tail.length > 20) this.tail.shift();
+      if (this.tail.length > 20) {
+        this.tail.shift();
+      }
 
-      if (!this.finished) yield* (yield* this.logView()).message(line);
+      if (!this.finished) {
+        yield* (yield* this.logView()).message(line);
+      }
     }));
   }
 
@@ -669,7 +723,7 @@ class TerminalStage implements Stage {
 
   part(name: string, doing: string): Effect.Effect<Part> {
     const entry = `${doing} ${name}`;
-    const own: string[] = [];
+    const own: Array<string> = [];
     let partStarted = 0;
 
     const end = () => {
@@ -682,7 +736,9 @@ class TerminalStage implements Stage {
       output: (line) => Effect.sync(() => {
         own.push(line);
 
-        if (own.length > 10) own.shift();
+        if (own.length > 10) {
+          own.shift();
+        }
       }),
       done: (summary) => this.locked(() => Effect.sync(() => {
         end();
@@ -771,7 +827,9 @@ class TerminalStage implements Stage {
       yield* this.clearSpin();
       yield* this.screen.error(wrap(this.screen.columns, line));
 
-      if (evidence.length > 0) yield* this.screen.message(evidence.map((entry) => dim(fit(this.screen.columns, entry, 6))).join("\n"));
+      if (evidence.length > 0) {
+        yield* this.screen.message(evidence.map((entry) => dim(fit(this.screen.columns, entry, 6))).join("\n"));
+      }
 
       yield* this.flush();
     }));

@@ -6,9 +6,11 @@ import { Effect, FileSystem } from "effect";
 
 import { managedMisePath } from "./tools-root.ts";
 import { machineFolders } from "../machine/paths.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { defaultPins } from "../../versions.ts";
-import { Mise, type ToolRegistry } from "./mise/mise.ts";
+import { Mise } from "./mise/mise.ts";
+import type { ToolRegistry } from "./mise/mise.ts";
 import { readApplied } from "./runtime-pins.ts";
 
 export type { ToolRegistry } from "./mise/mise.ts";
@@ -56,7 +58,9 @@ export const hostMise = Effect.fnUntraced(function* () {
 const toolsMise = Effect.fnUntraced(function* (pin: { version: string; applied: boolean }) {
   const { executable, path, version } = yield* hostMise();
 
-  if (path !== undefined && version === pin.version) return { path, version } satisfies AttestedMise;
+  if (path !== undefined && version === pin.version) {
+    return { path, version } satisfies AttestedMise;
+  }
   const found = path === undefined ? "there is no mise on PATH or in office's host tools" : `${path} reports ${version ?? "no version"}`;
   const managed = executable === managedMisePath(yield* machineFolders);
 

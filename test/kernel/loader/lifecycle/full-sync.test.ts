@@ -17,10 +17,12 @@ test("full sync refuses work when the office selection differs from the installe
     writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{name: skills}]\n");
     mkdirSync(join(dir, ".office"));
     writeFileSync(join(dir, ".office/selection.json"), "[]");
-    const messages: string[] = [];
+    const messages: Array<string> = [];
 
     await run(runFullSync(await readOffice(dir), false, event => Effect.sync(() => {
-      if (event.type === "problem") messages.push(event.text);
+      if (event.type === "problem") {
+        messages.push(event.text);
+      }
     })));
     expect(messages).toEqual(["office.yaml's packages changed after this sync applied its package set, so no package's full-sync work ran; run office sync again"]);
   } finally {
@@ -37,7 +39,9 @@ test("full sync starts no worker when another sync has installed a set under the
     writeFileSync(selectionFile(dir), "[]");
     const applied = await run(installedSelection(dir));
 
-    if (applied === undefined) throw new Error("missing fixture selection");
+    if (applied === undefined) {
+      throw new Error("missing fixture selection");
+    }
     const incoming = join(dir, ".office/selection.new");
     writeFileSync(incoming, "[]");
     renameSync(incoming, selectionFile(dir));
@@ -60,7 +64,9 @@ test("a full sync starts no reader for a set without full-sync work while office
     writeFileSync(selectionFile(dir), selectionText(office));
     const applied = await run(installedSelection(dir));
 
-    if (applied === undefined) throw new Error("missing fixture selection");
+    if (applied === undefined) {
+      throw new Error("missing fixture selection");
+    }
     // A reader would fail here: no package of the selection is installed.
     expect(await run(fullSyncStep(office, { selection: applied, fullSync: false }, silentStage, 0))).toEqual([]);
 

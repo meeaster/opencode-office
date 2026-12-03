@@ -9,7 +9,9 @@ export default Package.define({
   }),
   // true is an explicit request: without skills selected, fail rather than leave the offer out.
   setup: ctx => Effect.gen(function* () {
-    if (ctx.settings.skills === true) yield* ctx.providers.require("skills", "skills: true");
+    if (ctx.settings.skills === true) {
+      yield* ctx.providers.require("skills", "skills: true");
+    }
   }),
   commands: {
     "review-kit show": { summary: "Print the checklist title", result: ({ settings }) => Effect.succeed(settings.title) },

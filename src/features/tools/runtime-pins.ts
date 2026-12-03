@@ -3,14 +3,18 @@ import { join } from "node:path";
 import { Effect, FileSystem, Result, Schema } from "effect";
 
 
-import { type HostPlatform, Lock } from "../../lock-schema.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { Lock } from "../../lock-schema.ts";
+import type { HostPlatform } from "../../lock-schema.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { decode } from "../../parse.ts";
-import { type PinnedTool, pinnedTools, Version } from "../../schema.ts";
-import { compareVersions, defaultPins, lockFile, type Pin, readLock } from "../../versions.ts";
+import { pinnedTools, Version } from "../../schema.ts";
+import type { PinnedTool } from "../../schema.ts";
+import { compareVersions, defaultPins, lockFile, readLock } from "../../versions.ts";
+import type { Pin } from "../../versions.ts";
 
 /** The tools `office up` applies: Executor, and sfw while Socket Firewall is on, which `office up` installs on the machine. */
-export function toolsFor(office: Office): PinnedTool[] {
+export function toolsFor(office: Office): Array<PinnedTool> {
   return office.socketFirewall ? ["executor", "sfw"] : ["executor"];
 }
 
@@ -31,7 +35,9 @@ export function hostPlatform(platform = process.platform, arch = process.arch): 
  * the tool's defaults. Fails, naming `office pin`, when the lock is missing or doesn't match.
  */
 export const wantedPins = Effect.fn("runtimePins.wantedPins")(function* (office: Office) {
-  if (!office.tools.pinsVersions) return defaultPins;
+  if (!office.tools.pinsVersions) {
+    return defaultPins;
+  }
 
   const lock = yield* readLock(office.dir);
 
@@ -69,12 +75,16 @@ export const readApplied = Effect.fn("runtimePins.readApplied")(function* (offic
   const path = appliedPath(office);
   const text = yield* fs.readFileString(path).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
 
-  if (text === undefined) return undefined;
+  if (text === undefined) {
+    return undefined;
+  }
 
   const data: unknown = yield* Effect.try({ try: () => JSON.parse(text), catch: () => new OfficeError({ message: `${path} is not valid: it is not JSON` }) });
   const result = decode(Applied, data);
 
-  if (Result.isFailure(result)) return yield* new OfficeError({ message: `${path} is not valid: ${result.failure.join("; ")}` });
+  if (Result.isFailure(result)) {
+    return yield* new OfficeError({ message: `${path} is not valid: ${result.failure.join("; ")}` });
+  }
 
   return result.success;
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
@@ -95,7 +105,7 @@ export const writeApplied = Effect.fn("runtimePins.writeApplied")(function* (off
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** The tools whose applied pin differs from the wanted one, among those `office up --upgrade` moves: what `office up` applies, and the mise the shared tools run. */
-export function changes(office: Office, from: Lock, to: Lock): { tool: PinnedTool; from: string; to: string }[] {
+export function changes(office: Office, from: Lock, to: Lock): Array<{ tool: PinnedTool; from: string; to: string }> {
   return [...toolsFor(office), "mise" as const].flatMap((tool) => (from[tool].version === to[tool].version && from[tool].digest === to[tool].digest ? [] : [{ tool, from: from[tool].version, to: to[tool].version }]));
 }
 

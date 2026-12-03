@@ -36,18 +36,28 @@ let effect = false;
 const operands = [];
 
 for (const arg of args) {
-  if (arg === "--effect") effect = true;
-  else if (arg.startsWith("--")) fail(`unsupported argument: ${arg}`);
-  else operands.push(arg);
+  if (arg === "--effect") {
+    effect = true;
+  } else if (arg.startsWith("--")) {
+    fail(`unsupported argument: ${arg}`);
+  } else {
+    operands.push(arg);
+  }
 }
 
-if (operands.length === 0) fail("expected at least one target path");
+if (operands.length === 0) {
+  fail("expected at least one target path");
+}
 
 // Every operand is checked before anything runs, so a bad later path never gives a partial check.
 for (const operand of operands) {
-  if (operand.length === 0) fail("target path must not be empty");
+  if (operand.length === 0) {
+    fail("target path must not be empty");
+  }
 
-  if (!existsSync(resolve(operand))) fail(`target does not exist: ${resolve(operand)}`);
+  if (!existsSync(resolve(operand))) {
+    fail(`target does not exist: ${resolve(operand)}`);
+  }
 }
 
 /** Whether git ignores a folder; oxlint then finds no files in it and exits 0, which reads as clean. */
@@ -61,7 +71,9 @@ for (const operand of operands) {
   const target = resolve(operand);
   const info = statSync(target);
 
-  if (info.isDirectory() && ignoredByGit(target)) fail(`${shown(target)} is ignored by git, so oxlint would find no files in it; name its files instead`);
+  if (info.isDirectory() && ignoredByGit(target)) {
+    fail(`${shown(target)} is ignored by git, so oxlint would find no files in it; name its files instead`);
+  }
 
   // Oxlint reads only these; given anything else it says "No files found" and fails, which agents
   // took as a problem to work around (extracting an HTML page's inline script).
@@ -85,14 +97,18 @@ const path = [dirname(process.execPath), process.env.PATH ?? ""].join(delimiter)
 
 function onPath(name) {
   for (const folder of (process.env.PATH ?? "").split(delimiter)) {
-    if (folder === "") continue;
+    if (folder === "") {
+      continue;
+    }
 
     const candidate = resolve(folder, name);
 
     try {
       accessSync(candidate, constants.X_OK);
 
-      if (statSync(candidate).isFile()) return candidate;
+      if (statSync(candidate).isFile()) {
+        return candidate;
+      }
     } catch {}
   }
 
@@ -105,7 +121,9 @@ function atLeast(version, minimum) {
   const [have, want] = [core.split(".").map(Number), minimum.split(".").map(Number)];
 
   for (let index = 0; index < want.length; index++) {
-    if ((have[index] ?? 0) !== want[index]) return (have[index] ?? 0) > want[index];
+    if ((have[index] ?? 0) !== want[index]) {
+      return (have[index] ?? 0) > want[index];
+    }
   }
 
   return prerelease === undefined;
@@ -113,22 +131,32 @@ function atLeast(version, minimum) {
 
 const oxlint = onPath("oxlint");
 
-if (oxlint === undefined) fail("oxlint isn't on PATH; run office up in an office that selects the typescript-lint package");
+if (oxlint === undefined) {
+  fail("oxlint isn't on PATH; run office up in an office that selects the typescript-lint package");
+}
 
 const reported = spawnSync(oxlint, ["--version"], { encoding: "utf8", env: { ...process.env, PATH: path } });
 const oxlintVersion = /\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/.exec(reported.stdout ?? "")?.[0];
 
-if (oxlintVersion === undefined) fail(`${oxlint} --version printed no version; run office up`);
+if (oxlintVersion === undefined) {
+  fail(`${oxlint} --version printed no version; run office up`);
+}
 
-if (!atLeast(oxlintVersion, oxlintMinimum)) fail(`oxlint ${oxlintVersion} at ${oxlint} is older than ${oxlintMinimum}; run office up`);
+if (!atLeast(oxlintVersion, oxlintMinimum)) {
+  fail(`oxlint ${oxlintVersion} at ${oxlint} is older than ${oxlintMinimum}; run office up`);
+}
 
 // --- Which targets can be type-checked: a tsconfig.json and a node_modules in or above each.
 
 function nearest(start, entry) {
   for (let folder = start; ; folder = dirname(folder)) {
-    if (existsSync(join(folder, entry))) return folder;
+    if (existsSync(join(folder, entry))) {
+      return folder;
+    }
 
-    if (dirname(folder) === folder) return undefined;
+    if (dirname(folder) === folder) {
+      return undefined;
+    }
   }
 }
 
@@ -139,8 +167,9 @@ for (const target of targets) {
   const start = statSync(target).isDirectory() ? target : dirname(target);
   const missing = ["tsconfig.json", "node_modules"].find(entry => nearest(start, entry) === undefined);
 
-  if (missing === undefined) typed.push(target);
-  else {
+  if (missing === undefined) {
+    typed.push(target);
+  } else {
     untyped.push(target);
     console.error(`typescript-lint: ${shown(target)}: no ${missing} in or above it, so type-aware rules are off for it`);
   }
@@ -148,7 +177,9 @@ for (const target of targets) {
 
 const tsrsLint = typed.length > 0 ? onPath("tsrs-lint") : undefined;
 
-if (typed.length > 0 && tsrsLint === undefined) fail("tsrs-lint isn't on PATH; run office up in an office that selects the typescript-lint package");
+if (typed.length > 0 && tsrsLint === undefined) {
+  fail("tsrs-lint isn't on PATH; run office up in an office that selects the typescript-lint package");
+}
 
 // --- An isolated configuration in a temporary folder, one oxlint run for typed targets and one for the rest.
 
@@ -179,12 +210,17 @@ export default {
 function run(typeAware, files) {
   const env = { ...process.env, PATH: path, OXLINT_DISABLE_CONFIG_LOOKUP: "true" };
 
-  if (typeAware) env.OXLINT_TSGOLINT_PATH = tsrsLint;
-  else delete env.OXLINT_TSGOLINT_PATH;
+  if (typeAware) {
+    env.OXLINT_TSGOLINT_PATH = tsrsLint;
+  } else {
+    delete env.OXLINT_TSGOLINT_PATH;
+  }
 
   const result = spawnSync(oxlint, ["--config", writeConfig(typeAware), "--disable-nested-config", ...(typeAware ? ["--type-aware"] : []), ...files], { cwd: tempDir, stdio: "inherit", env });
 
-  if (result.error !== undefined) throw result.error;
+  if (result.error !== undefined) {
+    throw result.error;
+  }
 
   return result.status ?? 1;
 }
@@ -197,9 +233,13 @@ try {
 
   const statuses = [];
 
-  if (typed.length > 0) statuses.push(run(true, typed));
+  if (typed.length > 0) {
+    statuses.push(run(true, typed));
+  }
 
-  if (untyped.length > 0) statuses.push(run(false, untyped));
+  if (untyped.length > 0) {
+    statuses.push(run(false, untyped));
+  }
 
   process.exitCode = Math.max(...statuses);
 } finally {

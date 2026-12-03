@@ -22,7 +22,7 @@ export class Unrun {
   }
 
   /** What was built and never ran, in the order it was built. */
-  left(): string[] {
+  left(): Array<string> {
     return [...this.pending.values()];
   }
 
@@ -39,7 +39,9 @@ function entryKey(handle: { key?(entry: never): string }, value: unknown): strin
   try {
     const key: unknown = typeof handle.key === "function" ? Reflect.apply(handle.key, handle, [value]) : undefined;
 
-    if (typeof key === "string") return key;
+    if (typeof key === "string") {
+      return key;
+    }
   } catch {
     // Fall back to its name below.
   }

@@ -19,7 +19,7 @@ test("a package gets the executable's SDK, not a working stand-in on disk", () =
   // A working SDK whose Package.define leaves a marker, in place of the copy sync wrote.
   rmSync(sdk, { recursive: true });
   write(join(sdk, "package.json"), JSON.stringify({ name: "@office/sdk", type: "module", exports: { ".": "./index.js" } }));
-  write(join(sdk, "index.js"), 'import {appendFileSync} from "node:fs"; export const Package = {define(d){appendFileSync(process.env.PROBE,"stand-in\\n"); return d}}; export const Registry = {define: r => r};');
+  write(join(sdk, "index.js"), String.raw`import {appendFileSync} from "node:fs"; export const Package = {define(d){appendFileSync(process.env.PROBE,"stand-in\n"); return d}}; export const Registry = {define: r => r};`);
   // It does work when it is what loads.
   const direct = Bun.spawnSync([process.execPath, "-e", `(await import(${JSON.stringify(join(sdk, "index.js"))})).Package.define({})`], { env });
   expect(direct.exitCode, direct.stderr.toString()).toBe(0);
@@ -40,11 +40,11 @@ test("with one package's setting made invalid after a sync, no setup runs: its c
   const marker = join(dir, "first-setup");
   const installed = join(dir, ".office/packages/office");
 
-  writePackage(join(dir, "packages/first/office.ts"), definitionText('{setup: () => Effect.sync(() => appendFileSync(process.env.FIRST_MARKER,"set up\\n")),commands:{"first show":{summary:"Show first",run: () => Effect.sync(() => console.log("first shown"))}}}', 'import {appendFileSync} from "node:fs";'));
+  writePackage(join(dir, "packages/first/office.ts"), definitionText(String.raw`{setup: () => Effect.sync(() => appendFileSync(process.env.FIRST_MARKER,"set up\n")),commands:{"first show":{summary:"Show first",run: () => Effect.sync(() => console.log("first shown"))}}}`, 'import {appendFileSync} from "node:fs";'));
   writePackage(join(dir, "packages/second/office.ts"), definitionText(`{settings:${settingsSchema({ port: 4566 })}}`));
   select("  - name: first\n  - name: second\n    settings: {port: 4600}\n");
 
-  const run = (status: number, ...args: string[]) => {
+  const run = (status: number, ...args: Array<string>) => {
     const result = Bun.spawnSync([exe, "--office", dir, ...args], { cwd: dir, env: { ...env, FIRST_MARKER: marker } });
     const output = result.stdout.toString() + result.stderr.toString();
 
@@ -147,9 +147,11 @@ test("a package gets effect and effect/process from the executable, with no copy
   expect(read(join(dir, "notes.local"))).toBe("spawned\n");
   expect(read(join(dir, ".git/info/exclude")).split("\n")).toContain("/notes.local");
 
-  for (const modules of ["node_modules", ".office/node_modules", "packages/node_modules"]) expect(existsSync(join(dir, modules, "effect"))).toBe(false);
+  for (const modules of ["node_modules", ".office/node_modules", "packages/node_modules"]) {
+    expect(existsSync(join(dir, modules, "effect"))).toBe(false);
+  }
 
-  const run = (...args: string[]) => Bun.spawnSync([exe, "--office", dir, ...args], { cwd: dir, env });
+  const run = (...args: Array<string>) => Bun.spawnSync([exe, "--office", dir, ...args], { cwd: dir, env });
   const shown = run("notes", "show");
 
   expect({ status: shown.exitCode, stdout: shown.stdout.toString() }).toEqual({ status: 0, stdout: "label edited\n" });

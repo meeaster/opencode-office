@@ -2,7 +2,8 @@
 // package code. Delivery ownership is tracked separately.
 import { join } from "node:path";
 import { Effect, Result, Schema } from "effect";
-import { OfficeError, type Office } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { decode, parseJson } from "../../parse.ts";
 import { keysAre, Name } from "../../schema.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
@@ -24,13 +25,17 @@ const storePath = Effect.fnUntraced(function* (office: Office) {
   for (const parent of [".office", ".office/resolved"]) {
     const type = yield* typeAt(join(office.dir, parent));
 
-    if (type !== undefined && type !== "Directory") return yield* new OfficeError({ message: "cannot read OpenCode registrations through a redirected .office directory" });
+    if (type !== undefined && type !== "Directory") {
+      return yield* new OfficeError({ message: "cannot read OpenCode registrations through a redirected .office directory" });
+    }
   }
 
   const path = join(office.dir, file);
   const type = yield* typeAt(path);
 
-  if (type !== undefined && type !== "File") return yield* new OfficeError({ message: `${file} is not a regular file` });
+  if (type !== undefined && type !== "File") {
+    return yield* new OfficeError({ message: `${file} is not a regular file` });
+  }
 
   return { path, present: type !== undefined };
 });
@@ -39,11 +44,15 @@ const storePath = Effect.fnUntraced(function* (office: Office) {
 export const readDeclarations = Effect.fn("opencode.readDeclarations")(function* (office: Office) {
   const { path, present } = yield* storePath(office);
 
-  if (!present) return new Map<string, Declaration>();
+  if (!present) {
+    return new Map<string, Declaration>();
+  }
   const text = yield* readText(path).pipe(Effect.orElseSucceed(() => undefined));
   const read = decode(Declarations, text === undefined ? undefined : Result.getOrUndefined(parseJson(text)));
 
-  if (Result.isFailure(read)) return yield* new OfficeError({ message: "invalid recorded OpenCode registration; run office sync --packages" });
+  if (Result.isFailure(read)) {
+    return yield* new OfficeError({ message: "invalid recorded OpenCode registration; run office sync --packages" });
+  }
 
   return new Map(Object.entries(read.success));
 }, officeFailure);
@@ -55,5 +64,7 @@ export const writeDeclarations = Effect.fn("opencode.writeDeclarations")(functio
 
   const current = present ? yield* readText(path) : undefined;
 
-  if (current !== text && (present || collected.size > 0)) yield* atomicWrite(path, text, 0o644);
+  if (current !== text && (present || collected.size > 0)) {
+    yield* atomicWrite(path, text, 0o644);
+  }
 }, officeFailure);

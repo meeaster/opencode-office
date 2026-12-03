@@ -6,7 +6,9 @@ import definition from "../office.ts";
 
 const declared = definition.settings;
 
-if (declared === undefined) throw new Error("the design package declares its settings");
+if (declared === undefined) {
+  throw new Error("the design package declares its settings");
+}
 
 // `office apps deploy` replaces executor-app/package.ts with one generated from the office's
 // resolved settings; the app is type-checked against the copy in the package, so it must hold the

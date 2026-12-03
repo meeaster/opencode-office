@@ -1,6 +1,7 @@
 import { Clock, DateTime, Effect, FiberMap, Option, Semaphore } from "effect";
 import { margin, parseDuration } from "../duration.ts";
-import { estimate, type Ledger, type ModelRef, type Price, rebuildAvoided, type Totals, totalsOf, type Usage } from "./cost.ts";
+import { estimate, rebuildAvoided, totalsOf } from "./cost.ts";
+import type { Ledger, ModelRef, Price, Totals, Usage } from "./cost.ts";
 import type { WarmingStatus } from "./rpc.ts";
 
 export interface Settings {
@@ -73,7 +74,9 @@ const timingOf = (cacheTTL: number | undefined, window: number | undefined): Tim
 
 /** The timing for `model` (`provider/model`) in milliseconds, or undefined when it isn't listed. */
 export function timingFor(settings: Settings, model: string): Timing | undefined {
-  if (!Object.hasOwn(settings.models, model)) return undefined;
+  if (!Object.hasOwn(settings.models, model)) {
+    return undefined;
+  }
   const own = settings.models[model];
 
   return timingOf(parseDuration(own.cacheTTL ?? settings.cacheTTL), parseDuration(own.window ?? settings.window));
@@ -88,7 +91,9 @@ function lastTurn(all: ReadonlyArray<Message>): { trigger?: Message; reply?: Mes
   const messages = all.slice(0, end + 1);
   const reply = messages.at(-1);
 
-  if (reply?.type !== "assistant") return {};
+  if (reply?.type !== "assistant") {
+    return {};
+  }
   const trigger = messages.findLast(message => message.type !== "assistant" && message.type !== "idle");
 
   return { trigger, reply };
@@ -190,8 +195,12 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
 
   /** What a request cost: as recorded, else estimated from its tokens and the model's prices. */
   const costOf = Effect.fnUntraced(function* (message: Message) {
-    if (message.cost !== undefined && message.cost > 0) return message.cost;
-    if (!message.tokens || !message.model) return 0;
+    if (message.cost !== undefined && message.cost > 0) {
+      return message.cost;
+    }
+    if (!message.tokens || !message.model) {
+      return 0;
+    }
     const prices = yield* pricesOf(message.model);
 
     return prices === undefined ? 0 : estimate(prices, message.tokens);
@@ -211,8 +220,12 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     let spent = 0;
     let settled = false;
 
-    for (const reply of replies) spent += yield* costOf(reply);
-    if (spent === 0) return;
+    for (const reply of replies) {
+      spent += yield* costOf(reply);
+    }
+    if (spent === 0) {
+      return;
+    }
     yield* record(sessionID, ledger => {
       settled = ledger.gap === undefined;
 
@@ -227,12 +240,16 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     let settled: { readonly pings: number; readonly spent: number; readonly avoided: number } | undefined;
 
     yield* record(sessionID, ({ gap, ...ledger }) => {
-      if (gap === undefined) return ledger;
+      if (gap === undefined) {
+        return ledger;
+      }
       settled = { pings: gap.pings, spent: gap.spent, avoided: avoidedFor(gap) };
 
       return { ...ledger, net: ledger.net + settled.avoided - gap.spent };
     });
-    if (settled === undefined) return;
+    if (settled === undefined) {
+      return;
+    }
     const net = settled.avoided - settled.spent;
 
     yield* addToday({ net });
@@ -247,7 +264,9 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     const gap = info.ledger.gap;
     const settings = yield* options.settings;
 
-    if (gap === undefined || Option.isNone(settings)) return;
+    if (gap === undefined || Option.isNone(settings)) {
+      return;
+    }
     const model = first.model ?? info.model;
     const ttl = (model ? timingFor(settings.value, `${model.providerID}/${model.id}`) : undefined)?.cacheTTL ?? parseDuration(settings.value.cacheTTL) ?? 0;
     // Prices are looked up only when the gap outlived the cache.
@@ -265,7 +284,9 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     const pending = scheduled.delete(sessionID);
 
     yield* FiberMap.remove(timers, sessionID);
-    if (pending) yield* changed(sessionID);
+    if (pending) {
+      yield* changed(sessionID);
+    }
 
     return pending;
   });
@@ -275,8 +296,12 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     stopped.set(sessionID, reason);
     pinging.delete(sessionID);
     // A deleted session has no metadata left to settle in.
-    if (reason !== "deleted") yield* settleByStop(sessionID);
-    if (warming.delete(sessionID) || reason === "window") yield* log({ type: "stop", sessionID, reason });
+    if (reason !== "deleted") {
+      yield* settleByStop(sessionID);
+    }
+    if (warming.delete(sessionID) || reason === "window") {
+      yield* log({ type: "stop", sessionID, reason });
+    }
     yield* changed(sessionID);
   });
 
@@ -289,9 +314,15 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     const start = windows.get(sessionID);
 
     // Settings may have changed, or the computer slept, since the timer was armed.
-    if (current === undefined || start === undefined) return yield* changed(sessionID);
-    if (now > start + current.window) return yield* stop(sessionID, "window");
-    if (now >= expiresAt) return yield* log({ type: "expired", sessionID, interval: current.interval }).pipe(Effect.andThen(changed(sessionID)));
+    if (current === undefined || start === undefined) {
+      return yield* changed(sessionID);
+    }
+    if (now > start + current.window) {
+      return yield* stop(sessionID, "window");
+    }
+    if (now >= expiresAt) {
+      return yield* log({ type: "expired", sessionID, interval: current.interval }).pipe(Effect.andThen(changed(sessionID)));
+    }
     pinging.add(sessionID);
     yield* log({ type: "ping", sessionID });
     yield* changed(sessionID);
@@ -303,24 +334,36 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
   const arm = Effect.fnUntraced(function* (sessionID: string, info: SessionInfo, reply: Message | undefined) {
     const start = windows.get(sessionID);
 
-    if (info.parentID !== undefined || isOff(sessionID, info) || start === undefined || stopped.has(sessionID) || !reply?.model || !reply.time || info.reverting) return;
+    if (info.parentID !== undefined || isOff(sessionID, info) || start === undefined || stopped.has(sessionID) || !reply?.model || !reply.time || info.reverting) {
+      return;
+    }
     const model = `${reply.model.providerID}/${reply.model.id}`;
 
     // The owner switched models during the turn: a ping would run on the new one.
-    if (info.model && `${info.model.providerID}/${info.model.id}` !== model) return;
+    if (info.model && `${info.model.providerID}/${info.model.id}` !== model) {
+      return;
+    }
     const current = yield* timing(model);
 
-    if (current === undefined) return;
+    if (current === undefined) {
+      return;
+    }
     const now = yield* Clock.currentTimeMillis;
     // The cache lives from when the last request was sent, not from the turn's end.
     const lastRequest = DateTime.toEpochMillis(reply.time.created);
     const at = lastRequest + current.interval;
 
     // A ping that would land after the window isn't sent.
-    if (at > start + current.window) return yield* stop(sessionID, "window");
-    if (at < now) return yield* log({ type: "expired", sessionID, interval: current.interval });
+    if (at > start + current.window) {
+      return yield* stop(sessionID, "window");
+    }
+    if (at < now) {
+      return yield* log({ type: "expired", sessionID, interval: current.interval });
+    }
     // Checked again after the reads above: the owner may have turned warming off, or a turn started, meanwhile.
-    if (isOff(sessionID, info) || running.has(sessionID) || pinging.has(sessionID)) return;
+    if (isOff(sessionID, info) || running.has(sessionID) || pinging.has(sessionID)) {
+      return;
+    }
     warming.add(sessionID);
     scheduled.set(sessionID, { at, timing: current, windowEndsAt: start + current.window });
     yield* FiberMap.run(timers, sessionID, Effect.sleep(at - now).pipe(
@@ -338,13 +381,19 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     const promptedAt = prompted.get(sessionID);
     const start = windows.get(sessionID);
     // A session whose owner hasn't prompted since the plugin loaded isn't warmed.
-    if (!wasPing && (start === undefined || stopped.has(sessionID))) return;
+    if (!wasPing && (start === undefined || stopped.has(sessionID))) {
+      return;
+    }
     const info = yield* sessions.info(sessionID);
 
-    if (info.parentID !== undefined) return;
+    if (info.parentID !== undefined) {
+      return;
+    }
     const messages = yield* sessions.messages(sessionID);
 
-    if (wasPing || joinedPing) yield* spend(sessionID, pingReplies(messages));
+    if (wasPing || joinedPing) {
+      yield* spend(sessionID, pingReplies(messages));
+    }
     const first = promptedAt === undefined ? undefined : firstRequest(messages);
 
     // A turn that ended before the prompt's first request leaves the gap to the next turn's end.
@@ -353,13 +402,17 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
       yield* settleByPrompt(sessionID, info, promptedAt, first);
     }
     // A prompt from a plugin or automation runs the prompt hook but leaves the session archived.
-    if (info.archived) return yield* stop(sessionID, "archived");
+    if (info.archived) {
+      return yield* stop(sessionID, "archived");
+    }
     const { trigger, reply } = lastTurn(messages);
 
     // Only a turn the ping started, and that nothing joined, shows whether the ping read the cache.
     if (wasPing && isPing(trigger)) {
       yield* log({ type: "pinged", sessionID, tokens: reply?.tokens });
-      if (reply?.tokens && reply.tokens.cache.write > reply.tokens.cache.read) return yield* stop(sessionID, "miss");
+      if (reply?.tokens && reply.tokens.cache.write > reply.tokens.cache.read) {
+        return yield* stop(sessionID, "miss");
+      }
     }
     yield* arm(sessionID, info, reply);
   }, (effect, sessionID) => effect.pipe(
@@ -370,7 +423,9 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
   const timingNow = Effect.fnUntraced(function* (model: SessionInfo["model"]) {
     const settings = yield* options.settings;
 
-    if (Option.isNone(settings)) return { models: [], fallback: undefined, current: undefined };
+    if (Option.isNone(settings)) {
+      return { models: [], fallback: undefined, current: undefined };
+    }
     const current = model ? timingFor(settings.value, `${model.providerID}/${model.id}`) : undefined;
 
     return { models: Object.keys(settings.value.models), fallback: current ?? timingOf(parseDuration(settings.value.cacheTTL), parseDuration(settings.value.window)), current };
@@ -381,7 +436,9 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     const was = running.has(sessionID);
 
     running.add(sessionID);
-    if (!(yield* cancel(sessionID)) && !was) yield* changed(sessionID);
+    if (!(yield* cancel(sessionID)) && !was) {
+      yield* changed(sessionID);
+    }
   });
 
   return {
@@ -392,10 +449,16 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
 
       windows.set(sessionID, now);
       stopped.delete(sessionID);
-      if (pinging.delete(sessionID)) joined.add(sessionID);
-      if (!prompted.has(sessionID)) prompted.set(sessionID, now);
+      if (pinging.delete(sessionID)) {
+        joined.add(sessionID);
+      }
+      if (!prompted.has(sessionID)) {
+        prompted.set(sessionID, now);
+      }
       // Its execution, when one starts, marks the turn running.
-      if (!(yield* cancel(sessionID))) yield* changed(sessionID);
+      if (!(yield* cancel(sessionID))) {
+        yield* changed(sessionID);
+      }
     }),
     /** An execution or model request starting. */
     started,
@@ -424,7 +487,9 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
       if (!on) {
         warming.delete(sessionID);
         // After the owner's prompt, their turn's end settles the gap.
-        if (!prompted.has(sessionID)) yield* settleByStop(sessionID);
+        if (!prompted.has(sessionID)) {
+          yield* settleByStop(sessionID);
+        }
       }
       yield* log({ type: "set", sessionID, on, cancelled });
       if (on && !running.has(sessionID) && !pinging.has(sessionID)) {
@@ -450,11 +515,21 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
       const windowEndsAt = start !== undefined && current !== undefined ? start + current.window : undefined;
       const base = { models, cacheTTL: fallback?.cacheTTL ?? 0, interval: fallback?.interval ?? 0, ...(windowEndsAt === undefined ? {} : { windowEndsAt }), session: { pings, spent, net }, today };
 
-      if (info.parentID !== undefined) return { ...base, state: "idle", subagent: true };
-      if (isOff(sessionID, info)) return { ...base, state: "off" };
-      if (running.has(sessionID) || pinging.has(sessionID)) return { ...base, state: "running" };
-      if (pending) return { ...base, state: "scheduled", cacheTTL: pending.timing.cacheTTL, interval: pending.timing.interval, nextPingAt: pending.at, windowEndsAt: pending.windowEndsAt };
-      if (reason !== undefined && reason !== "deleted") return { ...base, state: "paused", pausedBecause: reason };
+      if (info.parentID !== undefined) {
+        return { ...base, state: "idle", subagent: true };
+      }
+      if (isOff(sessionID, info)) {
+        return { ...base, state: "off" };
+      }
+      if (running.has(sessionID) || pinging.has(sessionID)) {
+        return { ...base, state: "running" };
+      }
+      if (pending) {
+        return { ...base, state: "scheduled", cacheTTL: pending.timing.cacheTTL, interval: pending.timing.interval, nextPingAt: pending.at, windowEndsAt: pending.windowEndsAt };
+      }
+      if (reason !== undefined && reason !== "deleted") {
+        return { ...base, state: "paused", pausedBecause: reason };
+      }
 
       return { ...base, state: "idle" };
     }),

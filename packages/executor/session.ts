@@ -30,7 +30,9 @@ export type AppManifest = typeof AppManifest.Type;
 export function appDescription(manifest: AppManifest): string | undefined {
   const text = manifest.description;
 
-  if (text !== undefined && text.trim()) return text.trim();
+  if (text !== undefined && text.trim()) {
+    return text.trim();
+  }
 
   return manifest.executor?.title;
 }
@@ -58,7 +60,9 @@ const description = (dir: string) => Effect.map(readText(join(dir, "package.json
 const rootApps = Effect.fn("executor.rootApps")(function* (officeDir: string) {
   const dir = join(officeDir, rootFolder);
 
-  if (!existsSync(dir)) return [];
+  if (!existsSync(dir)) {
+    return [];
+  }
 
   return yield* Effect.try({
     try: () => readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory() && existsSync(join(dir, entry.name, "package.json"))).map(entry => entry.name).sort(),
@@ -67,19 +71,25 @@ const rootApps = Effect.fn("executor.rootApps")(function* (officeDir: string) {
 });
 
 /** What the last sync recorded: each well-formed app, or none when the record is missing or unreadable. */
-const readContributed = (officeDir: string) => Effect.map(readText(join(officeDir, contributedFile)), text => Option.getOrElse(Option.flatMap(text, decodeRecord), (): readonly unknown[] => []).filter(Schema.is(Contributed)));
+const readContributed = (officeDir: string) => Effect.map(readText(join(officeDir, contributedFile)), text => Option.getOrElse(Option.flatMap(text, decodeRecord), (): ReadonlyArray<unknown> => []).filter(Schema.is(Contributed)));
 
 const line = (name: string, text: string | undefined) => (text === undefined ? `- ${name}` : `- ${name}: ${text}`);
 
 /** The session's section on Executor apps, or "" when the office has none. */
-export const sessionText = Effect.fn("executor.sessionText")(function* (officeDir: string, catalogApps: readonly string[]) {
+export const sessionText = Effect.fn("executor.sessionText")(function* (officeDir: string, catalogApps: ReadonlyArray<string>) {
   const lines = new Map(catalogApps.map(slug => [slug, `- \`${slug}\` (catalog)`]));
 
-  for (const slug of yield* rootApps(officeDir)) lines.set(slug, line(`\`${rootFolder}/${slug}/\``, yield* description(join(officeDir, rootFolder, slug))));
+  for (const slug of yield* rootApps(officeDir)) {
+    lines.set(slug, line(`\`${rootFolder}/${slug}/\``, yield* description(join(officeDir, rootFolder, slug))));
+  }
 
-  for (const app of yield* readContributed(officeDir)) lines.set(app.slug, line(`\`${app.slug}\` (package ${app.owner})`, app.description));
+  for (const app of yield* readContributed(officeDir)) {
+    lines.set(app.slug, line(`\`${app.slug}\` (package ${app.owner})`, app.description));
+  }
 
-  if (lines.size === 0) return "";
+  if (lines.size === 0) {
+    return "";
+  }
 
   return [
     "# Executor apps",

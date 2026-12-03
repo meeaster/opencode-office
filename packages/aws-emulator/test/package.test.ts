@@ -22,7 +22,7 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const composeText = readFileSync(join(packageDir, "compose.yaml"), "utf8");
 
-type Compose = { services: { floci: { environment: Record<string, string>; networks: { default: { aliases: string[] } } } } };
+type Compose = { services: { floci: { environment: Record<string, string>; networks: { default: { aliases: Array<string> } } } } };
 
 const compose: Compose = parse(composeText);
 
@@ -30,21 +30,27 @@ const compose: Compose = parse(composeText);
 const manifest = parseManifest("aws-emulator", { ...definition, settings: definition.settings && new EffectSettings(definition.settings) });
 
 test("office accepts the manifest and the compose file", () => {
-  if (Result.isFailure(manifest)) throw new Error(manifest.failure.join("\n"));
+  if (Result.isFailure(manifest)) {
+    throw new Error(manifest.failure.join("\n"));
+  }
 
   expect(manifest.success.namespace).toBe("floci");
   expect(composeProblems(manifest.success.namespace, composeText)).toEqual([]);
 });
 
 test("the spawns label is the namespace Floci labels what it starts with, so office down removes it", () => {
-  if (Result.isFailure(manifest)) throw new Error(manifest.failure.join("\n"));
+  if (Result.isFailure(manifest)) {
+    throw new Error(manifest.failure.join("\n"));
+  }
 
   expect(manifest.success.spawns?.label).toBe(`floci_namespace=${compose.services.floci.environment.FLOCI_DOCKER_RESOURCE_NAMESPACE}`);
   expect(spawnsLabel(manifest.success.spawns?.label ?? "", "personal")).toBe("floci_namespace=office-personal-floci");
 });
 
 test("the compose file uses only the package's settings and the office's name", () => {
-  if (Result.isFailure(manifest)) throw new Error(manifest.failure.join("\n"));
+  if (Result.isFailure(manifest)) {
+    throw new Error(manifest.failure.join("\n"));
+  }
 
   const { namespace, settings } = manifest.success;
   const used = new Set([...composeText.matchAll(/\$\{([A-Z0-9_]+)/g)].map((match) => match[1]));
@@ -89,7 +95,7 @@ async function started(office: string, packages: Parameters<typeof officePlugin>
 /** The skill as the plugin registers it, delivered to an office that applied these settings. */
 async function registeredSkill(settings: Settings, office: string) {
   const plugin = await officePlugin<Plugin.Plugin>("aws-emulator", office, { "aws-emulator": settings });
-  const added: Skill.Info[] = [];
+  const added: Array<Skill.Info> = [];
   const close = await startPlugin(plugin, effectPluginContext({
     skill: { transform: callback => Effect.sync(() => (callback(skillEditor(skill => { added.push(skill); })), registered)), reload: () => Effect.void },
   }));
@@ -118,9 +124,9 @@ test("the plugin registers the floci skill with this office's addresses", async 
 });
 
 test("other ports give the endpoint Floci advertises and the console's own port, and kept state names its storage mode", async () => {
-  const [skill] = await registeredSkill({ port: 14566, ui_port: 14500, storage: "hybrid" }, join(scratch, "ports"));
+  const [skill] = await registeredSkill({ port: 14_566, ui_port: 14_500, storage: "hybrid" }, join(scratch, "ports"));
 
-  expect(skill.content).toContain(`- Endpoint: ${composeEndpoint(14566)}\n`);
+  expect(skill.content).toContain(`- Endpoint: ${composeEndpoint(14_566)}\n`);
   expect(skill.content).toContain("- Console: http://floci.localhost:14500\n");
   expect(skill.content).toContain("storage mode hybrid");
 });
@@ -134,13 +140,13 @@ test("Floci advertises the endpoint name, which its service answers to on the co
 test("the skill reloads when sync applies new settings for the package, not for another package or the same ones", async () => {
   const office = join(scratch, "watch");
   const settings = { port: 4566, ui_port: 4500, storage: "memory" };
-  const session = await started(office, { "aws-emulator": settings, design: { port: 41441 } });
+  const session = await started(office, { "aws-emulator": settings, design: { port: 41_441 } });
 
   try {
     // As sync publishes: a whole new file renamed over the old one. Had another package's change
     // or the same values reloaded, that reload would come first, with the old port.
-    await run(writeAppliedSnapshot(office, { "aws-emulator": settings, design: { port: 41442 } }));
-    await run(writeAppliedSnapshot(office, { "aws-emulator": { ...settings, port: 4600 }, design: { port: 41442 } }));
+    await run(writeAppliedSnapshot(office, { "aws-emulator": settings, design: { port: 41_442 } }));
+    await run(writeAppliedSnapshot(office, { "aws-emulator": { ...settings, port: 4600 }, design: { port: 41_442 } }));
     expect(await session.reloaded()).toContain("- Endpoint: http://localhost.floci.io:4600\n");
     expect(session.pending()).toBe(0);
   } finally {

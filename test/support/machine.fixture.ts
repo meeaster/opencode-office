@@ -15,7 +15,9 @@ export function machineFixture({ scratchHome = false } = {}) {
   const fixture = { dir: "", office: "", confD: "" };
   const variables = [machineRecordVariable, miseConfigVariable, machineDirVariable];
 
-  if (scratchHome) variables.push("HOME", "ZDOTDIR", "OFFICE_ENV_FILE", "XDG_DATA_HOME");
+  if (scratchHome) {
+    variables.push("HOME", "ZDOTDIR", "OFFICE_ENV_FILE", "XDG_DATA_HOME");
+  }
 
   const saved = new Map(variables.map(name => [name, process.env[name]]));
 
@@ -39,8 +41,11 @@ export function machineFixture({ scratchHome = false } = {}) {
     rmSync(fixture.dir, { recursive: true, force: true });
 
     for (const [name, value] of saved) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
     }
   });
 
@@ -73,7 +78,7 @@ export function makeOffice(at: string, { name = "t", opencode = host, packages =
 }
 
 /** An office with an optional demo host block and no demo tools. */
-export function makeEnvironmentOffice(office: string, { firewall = true, path = [], env = {}, tools = "" }: { firewall?: boolean; path?: string[]; env?: Record<string, unknown>; tools?: string } = {}): void {
+export function makeEnvironmentOffice(office: string, { firewall = true, path = [], env = {}, tools = "" }: { firewall?: boolean; path?: Array<string>; env?: Record<string, unknown>; tools?: string } = {}): void {
   write(join(office, "office.yaml"), `name: t\nopencode:\n  mode: host\n  url: http://127.0.0.1:49999\n${firewall ? tools : `tools:\n${tools.replace(/^tools:\n/, "")}  sfw: { enabled: false }\n`}packages:\n  - name: demo\n`);
   writePackage(join(office, "packages/demo/office.ts"), definitionText(JSON.stringify({ host: { path, env } })));
   write(join(office, "office.lock"), sharedToolsLock());

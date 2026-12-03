@@ -7,9 +7,9 @@ import { displayLines } from "../../../src/report/reporter.ts";
 import { failureOf, run } from "../../support/effect.ts";
 
 function plain(verbose = false) {
-  const out: string[] = [];
-  const err: string[] = [];
-  const into = (lines: string[]) => (line: string) => Effect.sync(() => {
+  const out: Array<string> = [];
+  const err: Array<string> = [];
+  const into = (lines: Array<string>) => (line: string) => Effect.sync(() => {
     lines.push(line);
   });
 
@@ -63,7 +63,9 @@ test("the plain renderer keeps subprocess output back unless the stage or part f
   await run(Effect.gen(function* () {
     const stage = yield* reporter.stage("Services", { key: "services" });
 
-    for (let index = 1; index <= 15; index++) yield* stage.output(`line ${index}`);
+    for (let index = 1; index <= 15; index++) {
+      yield* stage.output(`line ${index}`);
+    }
 
     expect(out).toEqual([]);
     yield* stage.fail("docker compose failed");
@@ -122,11 +124,11 @@ test("display lines split progress meters on carriage returns and drop escape co
 });
 
 test("stream gives each line to its callback as the command runs and returns the whole output", async () => {
-  const lines: string[] = [];
+  const lines: Array<string> = [];
   const line = (text: string) => Effect.sync(() => {
     lines.push(text);
   });
-  const result = await run(stream("sh", ["-c", "printf 'one\\rtwo\\rthree\\n'; printf 'err\\n' >&2; printf 'tail'"], { line }));
+  const result = await run(stream("sh", ["-c", String.raw`printf 'one\rtwo\rthree\n'; printf 'err\n' >&2; printf 'tail'`], { line }));
 
   expect(result.status).toBe(0);
   // A meter's updates (carriage returns) at most once a second; whole lines always.
@@ -194,7 +196,9 @@ test("SIGTERM to a reported command stops the children it started, says it was i
   while (!/child \d+\n/.test(seen)) {
     const { value, done } = await reader.read();
 
-    if (done) break;
+    if (done) {
+      break;
+    }
     seen += value;
   }
 

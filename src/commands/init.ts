@@ -27,7 +27,9 @@ export const init = Effect.fn("init.init")(function* (target: string, name: stri
   const officeName = name ?? basename(dir).toLowerCase().replace(/[^a-z0-9-]+/g, "-");
   const present = yield* fs.exists(dir).pipe(Effect.orElseSucceed(() => false));
 
-  if (present && (yield* fs.readDirectory(dir).pipe(Effect.mapError(error => new OfficeError({ message: error.message })))).length > 0) return yield* new OfficeError({ message: `${dir} is not empty` });
+  if (present && (yield* fs.readDirectory(dir).pipe(Effect.mapError(error => new OfficeError({ message: error.message })))).length > 0) {
+    return yield* new OfficeError({ message: `${dir} is not empty` });
+  }
 
   yield* copyTemplate("template/office", dir, {
     OFFICE: officeName,
@@ -44,7 +46,9 @@ export const init = Effect.fn("init.init")(function* (target: string, name: stri
   const failures = changes.filter(isFailure).map(changeText);
 
   // main whatever git's default branch is on this machine.
-  if (!(yield* fs.exists(resolve(dir, ".git")).pipe(Effect.orElseSucceed(() => false)))) yield* git(["init", "--quiet", "--initial-branch=main", dir]);
+  if (!(yield* fs.exists(resolve(dir, ".git")).pipe(Effect.orElseSucceed(() => false)))) {
+    yield* git(["init", "--quiet", "--initial-branch=main", dir]);
+  }
 
   if (failures.length) {
     // The first sync's tools install through mise, which setup installs on a host that has none.
@@ -70,7 +74,9 @@ export const initCommand = Command.make(
   ({ dir, name }) => Effect.gen(function* () {
     const { dir: created, changes } = yield* init(dir, Option.getOrUndefined(name));
 
-    for (const line of changes) yield* Console.log(line);
+    for (const line of changes) {
+      yield* Console.log(line);
+    }
 
     yield* Console.log(`created the office in ${created}`);
     yield* Console.log(nextSteps(created));

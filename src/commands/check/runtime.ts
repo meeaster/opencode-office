@@ -5,15 +5,17 @@ import { join } from "node:path";
 
 import { executorImage, toolsFor } from "../../features/tools/runtime-pins.ts";
 import { executorPort } from "../../lib/env.ts";
-import { executorEnvFile, type Office, readEnvFile } from "../../office.ts";
+import { executorEnvFile, readEnvFile } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import type { Stage } from "../../report/index.ts";
 import { compose, runningPins } from "../compose.ts";
 import { keyOrganization } from "../executor.ts";
-import { anyFailure, type Context, messageOf, type Report } from "./context.ts";
+import { anyFailure, messageOf } from "./context.ts";
+import type { Context, Report } from "./context.ts";
 import type { OfficeToolLookup } from "./host.ts";
 import { accessChecks, gitChecks } from "./repository.ts";
 import { getJson, rootSession, settle } from "./server.ts";
-import { servicesRunning } from "./services.ts";
+import type { servicesRunning } from "./services.ts";
 
 const Info = Schema.Struct({ version: Schema.String });
 
@@ -44,7 +46,9 @@ export const runtime = Effect.fn("check.runtime")(function* (office: Office, rep
 
   yield* report(health === 200, "Executor", health === 200 ? "ready" : `not ready (${health})`);
 
-  if (health === 200) yield* executorKey(office, report);
+  if (health === 200) {
+    yield* executorKey(office, report);
+  }
 
   const password = (yield* readEnvFile(join(office.state, "secrets.env"))).OPENCODE_PASSWORD;
   const auth = { authorization: `Basic ${Base64.encode(`opencode:${password}`)}` };

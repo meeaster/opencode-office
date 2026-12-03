@@ -17,7 +17,8 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync,
 import { basename, dirname, join, relative } from "node:path";
 import { renderBlocks } from "./blocks.ts";
 import { safeLinks } from "./links.ts";
-import { coverTones, parseTheme, themeCss, type Theme } from "./theme.ts";
+import { coverTones, parseTheme, themeCss } from "./theme.ts";
+import type { Theme } from "./theme.ts";
 
 /**
  * An artifact to publish. `markdown` names the Markdown file rendered as its index.html, when it
@@ -46,9 +47,13 @@ function officeRootOf(dir: string): string {
   const start = realpathSync(dir);
 
   for (let at = start; ; at = dirname(at)) {
-    if (existsSync(join(at, "office.yaml"))) return at;
+    if (existsSync(join(at, "office.yaml"))) {
+      return at;
+    }
 
-    if (dirname(at) === at) throw new Error(`no office.yaml above ${start}`);
+    if (dirname(at) === at) {
+      throw new Error(`no office.yaml above ${start}`);
+    }
   }
 }
 
@@ -94,7 +99,9 @@ function firstParagraph(markdown: string): string | undefined {
     .map((block) => block.trim())
     .find((block) => /^[\p{L}\p{N}*_`[]/u.test(block));
 
-  if (paragraph === undefined) return undefined;
+  if (paragraph === undefined) {
+    return undefined;
+  }
 
   const line = paragraph.replaceAll(/\s+/g, " ");
 
@@ -128,7 +135,9 @@ function viewable(name: string): Artifact | undefined {
   const markdown = readdirSync(dir).filter((file) => file.endsWith(".md")).sort();
   const page = markdown.includes("index.md") ? "index.md" : markdown[0];
 
-  if (page === undefined) return undefined;
+  if (page === undefined) {
+    return undefined;
+  }
 
   const source = readFileSync(join(dir, page), "utf8");
   const heading = /^#\s+(.+?)\s*#*\s*$/m.exec(source)?.[1];
@@ -145,14 +154,18 @@ function viewable(name: string): Artifact | undefined {
 function siteSettings() {
   const read = spawnSync("office", ["settings", "get", packageName, "--office", office], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
-  if (read.error !== undefined) fail(`office settings get can't run: ${read.error.message}; put office on PATH`);
+  if (read.error !== undefined) {
+    fail(`office settings get can't run: ${read.error.message}; put office on PATH`);
+  }
 
   if (read.status !== 0) {
     const message = read.stderr.trim().replace(/^office: /, "");
 
     // A snapshot that isn't there yet, or has no entry for the package: `office settings get`'s two
     // messages for an office no sync has applied the package in.
-    if (!message.startsWith("no applied settings at ") && !message.includes(` has no settings for package ${packageName}:`)) fail(message || `office settings get exited with status ${read.status}`);
+    if (!message.startsWith("no applied settings at ") && !message.includes(` has no settings for package ${packageName}:`)) {
+      fail(message || `office settings get exited with status ${read.status}`);
+    }
     console.error(`${message}; building with the renderer's defaults`);
 
     return { source: "the renderer's defaults", url: undefined, title: "Artifacts", theme: "paper" };
@@ -164,7 +177,9 @@ function siteSettings() {
   const field = (key: string) => {
     const value = settings[key];
 
-    if (value !== undefined && typeof value !== "string") fail(`${source}: ${key} must be a string; run office sync to publish them again`);
+    if (value !== undefined && typeof value !== "string") {
+      fail(`${source}: ${key} must be a string; run office sync to publish them again`);
+    }
 
     return value;
   };
@@ -175,8 +190,10 @@ function siteSettings() {
 }
 
 /** The themes in a folder, each file `<id>.json`; `label` names the folder in errors. */
-function readThemes(dir: string, label: string): Theme[] {
-  if (!existsSync(dir)) return [];
+function readThemes(dir: string, label: string): Array<Theme> {
+  if (!existsSync(dir)) {
+    return [];
+  }
 
   return readdirSync(dir)
     .filter((file) => file.endsWith(".json"))
@@ -325,11 +342,13 @@ function card(artifact: Artifact): string {
         </li>`;
 }
 
-const found: Artifact[] = [];
+const found: Array<Artifact> = [];
 
 for (const entry of existsSync(artifacts) ? readdirSync(artifacts, { withFileTypes: true }) : []) {
   // artifacts/themes/ holds the office's own themes, not an artifact.
-  if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "themes") continue;
+  if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "themes") {
+    continue;
+  }
 
   const artifact = viewable(entry.name);
 
@@ -341,7 +360,9 @@ for (const entry of existsSync(artifacts) ? readdirSync(artifacts, { withFileTyp
 
   cpSync(join(artifacts, entry.name), join(output, entry.name), { recursive: true });
 
-  if (artifact.markdown !== undefined) writeFileSync(join(output, entry.name, "index.html"), renderMarkdown(artifact, artifact.markdown));
+  if (artifact.markdown !== undefined) {
+    writeFileSync(join(output, entry.name, "index.html"), renderMarkdown(artifact, artifact.markdown));
+  }
 
   found.push(artifact);
 }
@@ -410,4 +431,6 @@ copyFileSync(existsSync(join(artifacts, "style.css")) ? join(artifacts, "style.c
 
 console.log(`built ${found.length} artifact${found.length === 1 ? "" : "s"} into ${output}`);
 
-for (const artifact of found) console.log(`  ${site.url === undefined ? "" : `${site.url}/`}${artifact.name}/`);
+for (const artifact of found) {
+  console.log(`  ${site.url === undefined ? "" : `${site.url}/`}${artifact.name}/`);
+}

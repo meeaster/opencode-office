@@ -13,11 +13,11 @@ import { effectPluginContext, importPlugin, startPlugin } from "../../../test/su
 test("the plugin follows the applied settings and pings an idle main session with a described synthetic message", async () => {
   const office = realpathSync(mkdtempSync(join(tmpdir(), "warming-")));
   const hooks = new Map<string, (event: { sessionID: string }) => Effect.Effect<void>>();
-  const synthetic: unknown[] = [];
+  const synthetic: Array<unknown> = [];
   const events = Effect.runSync(Queue.unbounded<{ type: string; data: { sessionID: string; reason?: string } }>());
   const registration = { dispose: Effect.void };
   const updates: Array<{ sessionID: string; metadata: unknown }> = [];
-  const announced: unknown[] = [];
+  const announced: Array<unknown> = [];
   const stored = new Map<string, unknown>();
   let rpc: Record<string, (input: unknown) => Effect.Effect<unknown>> = {};
   const delivered = join(office, ".opencode/plugins/warming");

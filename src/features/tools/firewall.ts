@@ -2,16 +2,22 @@ import { basename } from "node:path";
 
 import { Effect, FileSystem, Result } from "effect";
 
-import { type Change, isFailure } from "../../lib/change.ts";
+import { isFailure } from "../../lib/change.ts";
+import type { Change } from "../../lib/change.ts";
 import { sha256 } from "../../lib/hash.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import type { Lock } from "../../lock-schema.ts";
 import { defaultPins } from "../../versions.ts";
 import { hostPlatform, readApplied, wantedPins } from "./runtime-pins.ts";
-import { fileState, type MachineLine, occupied, type WantedFile, type WantedFiles } from "../machine/owned-files.ts";
-import { machineFolders, type MachineFolders } from "../machine/paths.ts";
-import { claim, consentCommand, holdingRecord, type MachineFile, replaceReceipt } from "../machine/record.ts";
-import { Mise, type Program } from "./mise/mise.ts";
+import { fileState, occupied } from "../machine/owned-files.ts";
+import type { MachineLine, WantedFile, WantedFiles } from "../machine/owned-files.ts";
+import { machineFolders } from "../machine/paths.ts";
+import type { MachineFolders } from "../machine/paths.ts";
+import { claim, consentCommand, holdingRecord, replaceReceipt } from "../machine/record.ts";
+import type { MachineFile } from "../machine/record.ts";
+import { Mise } from "./mise/mise.ts";
+import type { Program } from "./mise/mise.ts";
 import { platformAsset } from "./releases.ts";
 import { hostLayout, hostWrappers, wrapperFiles } from "./sfw.ts";
 import { behindSfw, behindSfwVariable, path as pathVariable } from "../../lib/env.ts";
@@ -22,7 +28,9 @@ import { runCommand } from "./process.ts";
 const appliedSfw = Effect.fnUntraced(function* (office: Office) {
   const applied = (yield* readApplied(office))?.pins.sfw;
 
-  if (applied !== undefined) return applied;
+  if (applied !== undefined) {
+    return applied;
+  }
 
   return yield* wantedPins(office).pipe(Effect.map(pins => pins.sfw), Effect.orElseSucceed(() => defaultPins.sfw));
 });
@@ -35,10 +43,12 @@ function sfwDigest(pin: Lock["sfw"]): string | undefined {
 }
 
 export const wantedFirewall = Effect.fn("firewall.wantedFirewall")(function* (office: Office) {
-  const wanted: WantedFile[] = [];
-  const problems: string[] = [];
+  const wanted: Array<WantedFile> = [];
+  const problems: Array<string> = [];
 
-  if (!office.socketFirewall) return { wanted, problems } satisfies WantedFiles;
+  if (!office.socketFirewall) {
+    return { wanted, problems } satisfies WantedFiles;
+  }
 
   const folders = yield* machineFolders;
   const mise = yield* (yield* Mise).executable;
@@ -47,12 +57,19 @@ export const wantedFirewall = Effect.fn("firewall.wantedFirewall")(function* (of
 
   wanted.push({ file: { kind: "file", path: files.script.path, package: null, sha256: sha256(files.script.text) }, what: "the Socket Firewall wrapper script", made: "", text: files.script.text });
 
-  for (const link of files.links) wanted.push({ file: { kind: "link", path: link.path, package: null, target: link.target }, what: `the Socket Firewall wrapper for ${basename(link.path)}`, made: "" });
+  for (const link of files.links) {
+    wanted.push({ file: { kind: "link", path: link.path, package: null, target: link.target }, what: `the Socket Firewall wrapper for ${basename(link.path)}`, made: "" });
+  }
 
-  if (mise !== undefined) wanted.push({ file: { kind: "file", path: files.mise.path, package: null, sha256: sha256(files.mise.text) }, what: `the mise wrapper, which runs ${mise}'s installs through Socket Firewall`, made: "", text: files.mise.text });
-  else problems.push(`no mise program found on PATH or in office's host-tools, so ${files.mise.path} isn't written and mise installs don't go through Socket Firewall; install mise (office setup --install-deps) and run office sync`);
+  if (mise !== undefined) {
+    wanted.push({ file: { kind: "file", path: files.mise.path, package: null, sha256: sha256(files.mise.text) }, what: `the mise wrapper, which runs ${mise}'s installs through Socket Firewall`, made: "", text: files.mise.text });
+  } else {
+    problems.push(`no mise program found on PATH or in office's host-tools, so ${files.mise.path} isn't written and mise installs don't go through Socket Firewall; install mise (office setup --install-deps) and run office sync`);
+  }
 
-  if (digest !== undefined) wanted.push({ file: { kind: "file", path: hostLayout(folders, "").sfw, package: null, sha256: digest }, what: "Socket Firewall", made: "", text: undefined });
+  if (digest !== undefined) {
+    wanted.push({ file: { kind: "file", path: hostLayout(folders, "").sfw, package: null, sha256: digest }, what: "Socket Firewall", made: "", text: undefined });
+  }
 
   return { wanted, problems } satisfies WantedFiles;
 });
@@ -61,16 +78,22 @@ export const wantedFirewall = Effect.fn("firewall.wantedFirewall")(function* (of
 export const miseInstallCommand = Effect.fn("firewall.miseInstallCommand")(function* (office: Office, mise: string) {
   const direct: Program = { argv: [mise] };
 
-  if (!office.socketFirewall) return direct;
+  if (!office.socketFirewall) {
+    return direct;
+  }
   const current = yield* claim(office);
   const folders = yield* machineFolders;
   const sfw = hostLayout(folders, "").sfw;
   const installed = current.kind === "ours" ? current.record.files.find(file => file.path === sfw) : undefined;
   const state = installed === undefined ? "missing" : yield* fileState(installed);
 
-  if (state === "missing") return direct;
+  if (state === "missing") {
+    return direct;
+  }
 
-  if (state !== "present") return yield* new OfficeError({ message: `Socket Firewall at ${sfw} changed since office installed it; restore it before running mise installs` });
+  if (state !== "present") {
+    return yield* new OfficeError({ message: `Socket Firewall at ${sfw} changed since office installed it; restore it before running mise installs` });
+  }
   const path = yield* pathVariable;
   const behind = { [behindSfwVariable]: "1" };
   const screened = path === "" ? behind : { ...behind, PATH: path.split(":").filter(dir => dir !== hostWrappers(folders)).join(":") };
@@ -90,17 +113,21 @@ export const removeEmptyFirewallFolders = Effect.fn("firewall.removeEmptyFirewal
     const entries = yield* fs.readDirectory(folder).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
 
     // Empty, as just read: the recursive removal is rmdir's.
-    if (entries !== undefined && entries.length === 0) yield* fs.remove(folder, { recursive: true });
+    if (entries !== undefined && entries.length === 0) {
+      yield* fs.remove(folder, { recursive: true });
+    }
   }
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 export const firewallRemovalReason = Effect.fn("firewall.firewallRemovalReason")(function* (office: Office, file: MachineFile) {
-  if (file.path.startsWith(`${hostLayout(yield* machineFolders, "").root}/`)) return office.socketFirewall ? "as office no longer writes it" : "as office.yaml turns Socket Firewall off";
+  if (file.path.startsWith(`${hostLayout(yield* machineFolders, "").root}/`)) {
+    return office.socketFirewall ? "as office no longer writes it" : "as office.yaml turns Socket Firewall off";
+  }
 
   return undefined;
 });
 
-export const firstFirewallInstallNotice = Effect.fn("firewall.firstFirewallInstallNotice")(function* (office: Office, lines: readonly Change[], files: readonly MachineFile[]) {
+export const firstFirewallInstallNotice = Effect.fn("firewall.firstFirewallInstallNotice")(function* (office: Office, lines: ReadonlyArray<Change>, files: ReadonlyArray<MachineFile>) {
   const folders = yield* machineFolders;
 
   if (office.socketFirewall && lines.some((line) => !isFailure(line) && line.startsWith(`wrote ${hostLayout(folders, "").script}`)) && !files.some(isSfw(folders))) {
@@ -111,25 +138,35 @@ export const firstFirewallInstallNotice = Effect.fn("firewall.firstFirewallInsta
 });
 
 export const missingSfw = Effect.fn("firewall.missingSfw")(function* (office: Office, file: MachineFile) {
-  if (isSfw(yield* machineFolders)(file)) return `not installed; office up installs sfw ${(yield* appliedSfw(office)).version}, and until then the wrappers refuse to run downloads`;
+  if (isSfw(yield* machineFolders)(file)) {
+    return `not installed; office up installs sfw ${(yield* appliedSfw(office)).version}, and until then the wrappers refuse to run downloads`;
+  }
 
   return undefined;
 });
 
 /** sfw's line: the version installed against the one office up applied and the one office.yaml pins. */
 export const sfwLine = Effect.fn("firewall.sfwLine")(function* (office: Office, file: MachineFile, mode: "record-only" | "wanted") {
-  if (!isSfw(yield* machineFolders)(file) || (mode === "record-only" && !office.socketFirewall)) return undefined;
+  if (!isSfw(yield* machineFolders)(file) || (mode === "record-only" && !office.socketFirewall)) {
+    return undefined;
+  }
 
   const state = yield* fileState(file);
   const name = `machine ${file.path}`;
   const applied = yield* appliedSfw(office);
   const installed = file.kind === "file" && file.sha256 === sfwDigest(applied) ? applied.version : undefined;
 
-  if (state === "changed") return { ok: false, name, detail: "changed since office installed it; office leaves it: delete it, then office up" } satisfies MachineLine;
+  if (state === "changed") {
+    return { ok: false, name, detail: "changed since office installed it; office leaves it: delete it, then office up" } satisfies MachineLine;
+  }
 
-  if (state !== "present") return { ok: false, name, detail: `missing, so the wrappers refuse to run downloads; office up installs sfw ${applied.version}` } satisfies MachineLine;
+  if (state !== "present") {
+    return { ok: false, name, detail: `missing, so the wrappers refuse to run downloads; office up installs sfw ${applied.version}` } satisfies MachineLine;
+  }
 
-  if (installed === undefined) return { ok: false, name, detail: `Socket Firewall, but not the sfw ${applied.version} office applies; office up installs it` } satisfies MachineLine;
+  if (installed === undefined) {
+    return { ok: false, name, detail: `Socket Firewall, but not the sfw ${applied.version} office applies; office up installs it` } satisfies MachineLine;
+  }
 
   const wanted = yield* Effect.result(wantedPins(office));
   const pending = Result.isFailure(wanted) ? `; ${wanted.failure.message}` : wanted.success.sfw.version !== applied.version ? `; office.yaml pins ${wanted.success.sfw.version}, which office up --upgrade installs` : "";
@@ -143,17 +180,23 @@ export const sfwLine = Effect.fn("firewall.sfwLine")(function* (office: Office, 
  * Socket Firewall off; an installed copy at the same digest stays. Returns one line per change.
  */
 export const installSfw = Effect.fn("firewall.installSfw")(function* (office: Office, pin: Lock["sfw"]) {
-  if (!office.socketFirewall) return [];
+  if (!office.socketFirewall) {
+    return [];
+  }
 
   const current = yield* claim(office);
 
-  if (current.kind !== "ours") return [`office: Socket Firewall isn't installed: office writes outside its folder only once you agree; run ${consentCommand}, then office sync and office up`];
+  if (current.kind !== "ours") {
+    return [`office: Socket Firewall isn't installed: office writes outside its folder only once you agree; run ${consentCommand}, then office sync and office up`];
+  }
 
   const platform = hostPlatform();
   const digest = sfwDigest(pin);
   const url = platform === undefined ? undefined : platformAsset("sfw", pin.version, platform);
 
-  if (platform === undefined || digest === undefined || url === undefined) return yield* new OfficeError({ message: `office installs Socket Firewall on Linux and macOS, x64 and arm64, not ${process.platform}-${process.arch}; give sfw enabled: false under tools in office.yaml` });
+  if (platform === undefined || digest === undefined || url === undefined) {
+    return yield* new OfficeError({ message: `office installs Socket Firewall on Linux and macOS, x64 and arm64, not ${process.platform}-${process.arch}; give sfw enabled: false under tools in office.yaml` });
+  }
 
   const folders = yield* machineFolders;
   const path = hostLayout(folders, "").sfw;
@@ -161,9 +204,13 @@ export const installSfw = Effect.fn("firewall.installSfw")(function* (office: Of
   const recorded = record.files.find((file) => file.path === path);
   const state = recorded === undefined ? undefined : yield* fileState(recorded);
 
-  if (recorded !== undefined && state === "present" && recorded.kind === "file" && recorded.sha256 === digest) return [];
+  if (recorded !== undefined && state === "present" && recorded.kind === "file" && recorded.sha256 === digest) {
+    return [];
+  }
 
-  if (recorded === undefined ? yield* occupied(path) : state === "changed") return yield* new OfficeError({ message: `${path} ${recorded === undefined ? `exists and ${folders.machineRecord} doesn't list it` : "changed since office installed it"}, so office leaves it; move it away and run office up` });
+  if (recorded === undefined ? yield* occupied(path) : state === "changed") {
+    return yield* new OfficeError({ message: `${path} ${recorded === undefined ? `exists and ${folders.machineRecord} doesn't list it` : "changed since office installed it"}, so office leaves it; move it away and run office up` });
+  }
 
   yield* downloadFile(url, path, {
     what: `sfw ${pin.version}`,
@@ -172,7 +219,9 @@ export const installSfw = Effect.fn("firewall.installSfw")(function* (office: Of
     check: (staged) => Effect.gen(function* () {
       const reported = yield* runCommand([staged, "--version"], { timeout: 30_000 });
 
-      if (reported.status !== 0 || !reported.stdout.includes(`version ${pin.version}`)) return yield* new OfficeError({ message: `the downloaded sfw doesn't report version ${pin.version}; nothing was installed` });
+      if (reported.status !== 0 || !reported.stdout.includes(`version ${pin.version}`)) {
+        return yield* new OfficeError({ message: `the downloaded sfw doesn't report version ${pin.version}; nothing was installed` });
+      }
     }),
   });
 

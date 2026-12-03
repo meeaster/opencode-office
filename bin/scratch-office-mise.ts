@@ -22,7 +22,9 @@ const pinned = {
 await Effect.runPromise(Effect.gen(function* () {
   const release = miseAsset(version) === name ? pinned : yield* (yield* GitHubReleases).release("jdx/mise", `v${version}`);
 
-  if (!release) return yield* new OfficeError({ message: `mise ${version} release not found` });
+  if (!release) {
+    return yield* new OfficeError({ message: `mise ${version} release not found` });
+  }
   const candidate = { version, published: release.published_at ?? "", release };
 
   yield* installMise(candidate);

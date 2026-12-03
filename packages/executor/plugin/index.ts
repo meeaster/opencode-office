@@ -51,7 +51,9 @@ export default Plugin.define({
     yield* ctx.session.hook("prompt", ({ sessionID }) => Effect.gen(function* () {
       const now = yield* current;
 
-      if (now.state === "unread") return;
+      if (now.state === "unread") {
+        return;
+      }
       const text = now.state === "withdrawn" ? "" : yield* sessionText(office, now.settings.catalog_apps);
       const wanted = text === "" ? undefined : text;
 

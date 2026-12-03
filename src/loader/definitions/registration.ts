@@ -1,10 +1,12 @@
 import { Effect, Result, Schema } from "effect";
-import { PackageError, type SettingValue, type SetupContext } from "../../../sdk/index.ts";
+import { PackageError } from "../../../sdk/index.ts";
+import type { SettingValue, SetupContext } from "../../../sdk/index.ts";
 import { definitionRoot, packageDeliveryDir } from "../../bound-paths.ts";
 import type { Office } from "../../office.ts";
 import type { PackageManifest } from "../sources/manifest-schema.ts";
 import type { RegistryHandle } from "../sources/manifest-schema.ts";
-import { type Integration, loadIntegrations, selectedIntegrations } from "./integrations.ts";
+import { loadIntegrations, selectedIntegrations } from "./integrations.ts";
+import type { Integration } from "./integrations.ts";
 import type { InstalledPackages } from "./inventory.ts";
 
 
@@ -12,16 +14,18 @@ export type Registered = {
   /** The registries this package provides, by ID. */
   registries: Map<string, RegistryHandle>;
   /** What it added to any registry, not yet validated. */
-  additions: { id: string; value: unknown }[];
+  additions: Array<{ id: string; value: unknown }>;
 };
 
 type SetUp = { name: string; namespace: string; settings: Record<string, SettingValue>; folder: string; root: string; registered: Registered };
 
 /** With any invalid settings or a blocked inventory, no setup runs. A package whose setup fails is `onProblem`'s, with what it failed with, and isn't set up. */
 export const registerPackages = Effect.fn("registration.registerPackages")(function* (office: Pick<Office, "dir">, inventory: InstalledPackages, onProblem: (name: string, cause: unknown) => void) {
-  if (inventory.blocked || inventory.invalidSettings.length) return [];
+  if (inventory.blocked || inventory.invalidSettings.length) {
+    return [];
+  }
 
-  const setUp: SetUp[] = [];
+  const setUp: Array<SetUp> = [];
 
   for (const item of inventory.installed) {
     const name = item.entry.name;
@@ -33,8 +37,11 @@ export const registerPackages = Effect.fn("registration.registerPackages")(funct
       return yield* registerPackage({ name, manifest: item.manifest, settings: item.settings, integrations, selected: inventory.selected });
     }).pipe(Effect.result);
 
-    if (Result.isSuccess(registered)) setUp.push({ name, namespace: item.manifest.namespace, settings: item.settings, folder, root: packageDeliveryDir(office.dir, item), registered: registered.success });
-    else yield* Effect.sync(() => onProblem(name, registered.failure));
+    if (Result.isSuccess(registered)) {
+      setUp.push({ name, namespace: item.manifest.namespace, settings: item.settings, folder, root: packageDeliveryDir(office.dir, item), registered: registered.success });
+    } else {
+      yield* Effect.sync(() => onProblem(name, registered.failure));
+    }
   }
 
   return setUp;
@@ -46,7 +53,7 @@ type SetupInput = {
   /** The validated settings with defaults applied, as `ctx.settings`. */
   settings: Record<string, SettingValue>;
   /** Its integrations whose provider is selected, whose setups run after its own, adding as this package. */
-  integrations: readonly Integration[];
+  integrations: ReadonlyArray<Integration>;
   /** The packages the office selects, the required built-ins included, for `ctx.providers.selected`. */
   selected: ReadonlySet<string>;
 };
@@ -60,7 +67,9 @@ const registerPackage = Effect.fnUntraced(function* ({ name, manifest, settings,
   const additions: Registered["additions"] = [];
 
   function isSelected(provider: string, method: "selected" | "require"): boolean {
-    if (typeof provider !== "string" || provider.startsWith("@")) throw new Error(`providers.${method}: name a package as office.yaml does, such as executor, not ${JSON.stringify(provider)}`);
+    if (typeof provider !== "string" || provider.startsWith("@")) {
+      throw new Error(`providers.${method}: name a package as office.yaml does, such as executor, not ${JSON.stringify(provider)}`);
+    }
 
     return selected.has(provider);
   }
@@ -70,10 +79,14 @@ const registerPackage = Effect.fnUntraced(function* ({ name, manifest, settings,
     registry: (handle: RegistryHandle) => Effect.suspend(() => {
       const { id } = handle;
 
-      if ((id !== name && !(id.startsWith(`${name}.`) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id.slice(name.length + 1)))) || registries.has(id)) return Effect.fail(new PackageError({ message: `invalid or duplicate registry ${id}` }));
+      if ((id !== name && !(id.startsWith(`${name}.`) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id.slice(name.length + 1)))) || registries.has(id)) {
+        return Effect.fail(new PackageError({ message: `invalid or duplicate registry ${id}` }));
+      }
 
       // Gathering decodes the registry's entries with its schema.
-      if (!Schema.isSchema(handle.schema)) return Effect.fail(new PackageError({ message: `registry ${id}: its schema must be a Schema from effect` }));
+      if (!Schema.isSchema(handle.schema)) {
+        return Effect.fail(new PackageError({ message: `registry ${id}: its schema must be a Schema from effect` }));
+      }
       registries.set(id, handle);
 
       return Effect.void;
@@ -87,9 +100,13 @@ const registerPackage = Effect.fnUntraced(function* ({ name, manifest, settings,
     },
   };
 
-  if (manifest.setup) yield* manifest.setup(ctx);
+  if (manifest.setup) {
+    yield* manifest.setup(ctx);
+  }
 
-  for (const integration of integrations) yield* integration.setup({ settings: structuredClone(settings), add: ctx.add });
+  for (const integration of integrations) {
+    yield* integration.setup({ settings: structuredClone(settings), add: ctx.add });
+  }
 
   return { registries, additions } satisfies Registered;
 });

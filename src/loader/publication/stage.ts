@@ -1,9 +1,11 @@
 import { cpSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, FileSystem } from "effect";
-import { failure, isFailure, type Change } from "../../lib/change.ts";
+import { failure, isFailure } from "../../lib/change.ts";
+import type { Change } from "../../lib/change.ts";
 import { renameNoReplace } from "../../lib/no-replace.ts";
-import { type Office, OfficeError, type PackageEntry } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office, PackageEntry } from "../../office.ts";
 import type { PackageLock } from "../../lock-schema.ts";
 import { materializePackage, readRecord, sourceDifferences, verifiedCommit } from "../sources/copies.ts";
 import type { ResolvedPackages } from "../sources/selection.ts";
@@ -35,7 +37,9 @@ const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, u
 function boundCommit(lock: PackageLock, entry: PackageEntry): string | undefined {
   const locked = lock.get(entry.name);
 
-  if (locked && entry.source && !sourceDifferences(locked, entry.source).length && verifiedCommit(locked.ref, locked.commit)) return locked.commit;
+  if (locked && entry.source && !sourceDifferences(locked, entry.source).length && verifiedCommit(locked.ref, locked.commit)) {
+    return locked.commit;
+  }
 }
 
 /**
@@ -43,22 +47,26 @@ function boundCommit(lock: PackageLock, entry: PackageEntry): string | undefined
  * lease: a package that fails is rejected with its FAILED line, and the rest still stage. Copies
  * deselected packages' folders to `withdrawals`, for their panels' files.
  */
-export const prepareSources = Effect.fn("publication.prepareSources")(function* (office: Office, selection: ResolvedPackages, folder: string, previous: string, lock: PackageLock, commits: ReadonlyMap<string, string>, lines: Change[]) {
+export const prepareSources = Effect.fn("publication.prepareSources")(function* (office: Office, selection: ResolvedPackages, folder: string, previous: string, lock: PackageLock, commits: ReadonlyMap<string, string>, lines: Array<Change>) {
   const fs = yield* FileSystem.FileSystem;
   const packages = join(folder, "packages");
   yield* fs.makeDirectory(packages);
-  const validate: string[] = [];
-  const rejected: string[] = [];
+  const validate: Array<string> = [];
+  const rejected: Array<string> = [];
 
   yield* Effect.scoped(Effect.gen(function* () {
     yield* applicationLease(office.dir);
 
     for (const item of selection.packages) {
-      if (item.kind === "local") continue;
+      if (item.kind === "local") {
+        continue;
+      }
       const old = join(previous, "packages", item.entry.name);
       const dir = join(packages, item.entry.name);
 
-      if ((yield* lstatIfAny(old))?.type === "SymbolicLink") return yield* new OfficeError({ message: `cannot materialize redirected package ${old}` });
+      if ((yield* lstatIfAny(old))?.type === "SymbolicLink") {
+        return yield* new OfficeError({ message: `cannot materialize redirected package ${old}` });
+      }
 
       const locked = boundCommit(lock, item.entry);
       const bound = commits.get(item.entry.name) ?? locked;
@@ -96,7 +104,9 @@ export const prepareSources = Effect.fn("publication.prepareSources")(function* 
         rejected.push(item.entry.name);
         lines.push(failure(`FAILED package ${item.entry.name}: ${error instanceof Error ? error.message : String(error)}`));
 
-        if (!copiedPrevious) yield* fs.remove(dir, { force: true, recursive: true });
+        if (!copiedPrevious) {
+          yield* fs.remove(dir, { force: true, recursive: true });
+        }
       })));
 
       item.dir = dir;
@@ -110,13 +120,19 @@ export const prepareSources = Effect.fn("publication.prepareSources")(function* 
     for (const source of ["withdrawals", "packages"]) {
       const parent = join(previous, source);
 
-      if (!(yield* fs.exists(parent))) continue;
+      if (!(yield* fs.exists(parent))) {
+        continue;
+      }
 
       for (const entry of yield* fs.readDirectoryEntries(parent)) {
-        if (entry.type !== "Directory" || selected.has(entry.name)) continue;
+        if (entry.type !== "Directory" || selected.has(entry.name)) {
+          continue;
+        }
         const old = join(parent, entry.name);
 
-        if (source === "packages" && (yield* readRecord(old)) === undefined) continue;
+        if (source === "packages" && (yield* readRecord(old)) === undefined) {
+          continue;
+        }
         yield* copyVerbatim(old, join(withdrawals, entry.name));
       }
     }

@@ -1,10 +1,11 @@
 // The managed OpenCode server's secrets: a flat SOPS file whose values `sops exec-env` gives the server.
 import { Effect, Schema } from "effect";
 import { PackageError } from "@office/sdk";
-import { decrypt, parsed, type Tools } from "./store.ts";
+import { decrypt, parsed } from "./store.ts";
+import type { Tools } from "./store.ts";
 
 /** The names a server variable may not take: the office's reserved names, and those its environment commands set. */
-export type ServerRules = { readonly allowed: (name: string) => boolean; readonly taken: readonly string[] };
+export type ServerRules = { readonly allowed: (name: string) => boolean; readonly taken: ReadonlyArray<string> };
 
 const Values = Schema.Record(Schema.String, Schema.String.check(Schema.isPattern(/^[^\0]*$/)));
 

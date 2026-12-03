@@ -10,7 +10,7 @@ export type Ran = { status: number; stdout: string; stderr: string };
  * terminal reaches it too; past `timeout` milliseconds it is stopped. A command that doesn't start
  * reads as status 1 with the reason as its standard error.
  */
-export const runCommand = Effect.fnUntraced(function* (argv: readonly string[], { cwd, env, extendEnv = false, timeout }: { cwd?: string; env?: Readonly<Record<string, string | undefined>>; extendEnv?: boolean; timeout?: number } = {}) {
+export const runCommand = Effect.fnUntraced(function* (argv: ReadonlyArray<string>, { cwd, env, extendEnv = false, timeout }: { cwd?: string; env?: Readonly<Record<string, string | undefined>>; extendEnv?: boolean; timeout?: number } = {}) {
   const [command = "", ...args] = argv;
 
   const ran = Effect.scoped(Effect.gen(function* () {

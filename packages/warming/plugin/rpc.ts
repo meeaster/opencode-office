@@ -5,7 +5,7 @@ type Schema<Value> = {
   readonly "~standard": {
     readonly version: 1;
     readonly vendor: "office-warming";
-    readonly validate: (value: unknown) => { readonly value: Value } | { readonly issues: readonly { readonly message: string }[] };
+    readonly validate: (value: unknown) => { readonly value: Value } | { readonly issues: ReadonlyArray<{ readonly message: string }> };
     readonly types?: { readonly input: Value; readonly output: Value };
   };
 };
@@ -55,7 +55,9 @@ const cents = (amount: number) => (Math.abs(amount) < 0.01 ? "<$0.01" : "$" + Ma
 
 /** An amount of USD as the tooltip shows it: `$0.38`, and under a cent `<$0.01`; signed, `+$1.52` or `−$0.20`. */
 export function formatMoney(amount: number, signed = false): string {
-  if (!signed || amount === 0) return amount === 0 ? "$0.00" : cents(amount);
+  if (!signed || amount === 0) {
+    return amount === 0 ? "$0.00" : cents(amount);
+  }
 
   return `${amount > 0 ? "+" : "−"}${cents(amount)}`;
 }
@@ -65,7 +67,7 @@ export type WarmingState = "scheduled" | "running" | "paused" | "off" | "idle";
 export interface WarmingStatus {
   readonly state: WarmingState;
   /** The models warming covers, as provider/model. */
-  readonly models: readonly string[];
+  readonly models: ReadonlyArray<string>;
   /** How long the provider keeps the cache, in milliseconds, for the session's model. */
   readonly cacheTTL: number;
   /** Milliseconds from a turn's last request to its ping: 30s short of `cacheTTL`. */

@@ -20,13 +20,17 @@ export default Package.define({
     act: Schema.Boolean.annotate({ description: "Whether the office installs act, which runs GitHub Actions workflows locally in Docker; on by default, false for an office without Docker. Needs a Docker daemon the office doesn't manage; office check warns when docker info fails" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   }),
   setup: ctx => Effect.gen(function* () {
-    if (ctx.settings.executor_app) yield* ctx.providers.require("executor", "executor_app");
+    if (ctx.settings.executor_app) {
+      yield* ctx.providers.require("executor", "executor_app");
+    }
     yield* opencode.plugins.add(ctx, { directory: "plugin" });
     yield* tools.require(ctx, { name: "actionlint", minimum: "1.7.12", bin: "actionlint" });
     // actionlint checks run: scripts with it.
     yield* tools.require(ctx, { name: "shellcheck", minimum: "0.11.0", bin: "shellcheck" });
     yield* tools.require(ctx, { name: "zizmor", minimum: "1.33.1", bin: "zizmor" });
-    if (ctx.settings.act) yield* tools.require(ctx, { name: "act", minimum: "0.2.99", bin: "act" });
+    if (ctx.settings.act) {
+      yield* tools.require(ctx, { name: "act", minimum: "0.2.99", bin: "act" });
+    }
     if (ctx.settings.opencode_mcp) {
       yield* secrets.add(ctx, {
         name: "GITHUB_TOKEN",

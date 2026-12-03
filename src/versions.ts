@@ -6,10 +6,12 @@ import { parse, stringify } from "yaml";
 
 import { checkoutLease, publicationLease } from "./checkout-lease.ts";
 import { atomicWrite } from "./lib/atomic-write.ts";
-import { Lock, type LockedPackage, type PackageLock, parsePackageLock, parseToolLock, type ToolLock } from "./lock-schema.ts";
+import { Lock, parsePackageLock, parseToolLock } from "./lock-schema.ts";
+import type { LockedPackage, PackageLock, ToolLock } from "./lock-schema.ts";
 import { OfficeError } from "./office.ts";
 import { decode } from "./parse.ts";
-import { type PinnedTool, pinnedTools } from "./schema.ts";
+import { pinnedTools } from "./schema.ts";
+import type { PinnedTool } from "./schema.ts";
 
 export type Pin = Lock[PinnedTool];
 
@@ -40,9 +42,13 @@ export function compareVersions(left: string, right: string): number {
   const [rightCore = "", rightPre] = splitPrerelease(right);
   const core = compareParts(leftCore.split("."), rightCore.split("."));
 
-  if (core !== 0) return core;
+  if (core !== 0) {
+    return core;
+  }
 
-  if (leftPre === undefined || rightPre === undefined) return leftPre === rightPre ? 0 : leftPre === undefined ? 1 : -1;
+  if (leftPre === undefined || rightPre === undefined) {
+    return leftPre === rightPre ? 0 : leftPre === undefined ? 1 : -1;
+  }
 
   return compareParts(leftPre.split("."), rightPre.split("."));
 }
@@ -53,15 +59,19 @@ function splitPrerelease(value: string): [string, string | undefined] {
   return dash === -1 ? [value, undefined] : [value.slice(0, dash), value.slice(dash + 1)];
 }
 
-function compareParts(left: string[], right: string[]): number {
+function compareParts(left: Array<string>, right: Array<string>): number {
   for (let index = 0; index < Math.max(left.length, right.length); index++) {
     const [a, b] = [left[index], right[index]];
 
-    if (a === undefined || b === undefined) return a === b ? 0 : a === undefined ? -1 : 1;
+    if (a === undefined || b === undefined) {
+      return a === b ? 0 : a === undefined ? -1 : 1;
+    }
 
     const order = /^\d+$/.test(a) && /^\d+$/.test(b) ? Number(a) - Number(b) : a.localeCompare(b);
 
-    if (order !== 0) return Math.sign(order);
+    if (order !== 0) {
+      return Math.sign(order);
+    }
   }
 
   return 0;
@@ -69,7 +79,7 @@ function compareParts(left: string[], right: string[]): number {
 
 export const lockFile = "office.lock";
 
-function invalidLock(fix: string, errors: string[]): OfficeError {
+function invalidLock(fix: string, errors: Array<string>): OfficeError {
   return new OfficeError({ message: `${lockFile} is not valid (${fix}):\n${errors.map((line) => `  ${line}`).join("\n")}` });
 }
 
@@ -110,7 +120,7 @@ const isMapping = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
 /** office.lock's text (null: no office.lock) read into its sections, parsing the YAML once. */
 export function lockSections(text: string | null): ReadSections {
   const document: unknown = text === null ? {} : parse(text) ?? {};
-  const fail = (key: keyof Sections, errors: string[]) => ({ ok: false as const, error: invalidLock(fixes[key], errors) });
+  const fail = (key: keyof Sections, errors: Array<string>) => ({ ok: false as const, error: invalidLock(fixes[key], errors) });
 
   if (!isMapping(document)) {
     return { runtime: fail("runtime", ["the file: must be a mapping"]), packages: fail("packages", ["the file: must be a mapping"]), tools: fail("tools", ["the file: must be a mapping"]) };
@@ -143,7 +153,9 @@ export function lockSections(text: string | null): ReadSections {
 export const requireKnownLockKeys = Effect.fn("versions.requireKnownLockKeys")(function* (dir: string) {
   const { unknown } = lockSections(yield* readLockText(dir));
 
-  if (unknown) return yield* unknown;
+  if (unknown) {
+    return yield* unknown;
+  }
 });
 
 /** One section of office.lock in the office at `dir`; fails, naming its remedy, when it can't be read. */
@@ -151,7 +163,9 @@ export function readLockSection<Key extends keyof Sections>(dir: string, key: Ke
   return Effect.gen(function* () {
     const read: SectionReads[Key] = lockSections(yield* readLockText(dir))[key];
 
-    if (!read.ok) return yield* read.error;
+    if (!read.ok) {
+      return yield* read.error;
+    }
 
     return read.value;
   });
@@ -175,11 +189,11 @@ const toolsHeader = [
   "# selection installs nothing; machine.toml's exact pins are held.",
 ];
 
-function byKey<T>(entries: Iterable<[string, T]>): [string, T][] {
+function byKey<T>(entries: Iterable<[string, T]>): Array<[string, T]> {
   return [...entries].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
 }
 
-function sortedPackages(packages: PackageLock): [string, LockedPackage][] {
+function sortedPackages(packages: PackageLock): Array<[string, LockedPackage]> {
   return byKey(packages).map(([name, { repo, path, ref, commit }]) => [name, { repo, path, ref, commit }]);
 }
 
@@ -195,7 +209,9 @@ function renderLock({ runtime: pins, packages, tools }: Sections): string | null
     ...pinnedTools.flatMap((tool) => {
       const pin = pins[tool];
 
-      if (pin === undefined) return [];
+      if (pin === undefined) {
+        return [];
+      }
       const { version: pinned, digest, platforms } = pin;
 
       return [`${tool}:`, `  version: ${pinned}`, `  digest: ${digest}`, ...(platforms === undefined ? [] : ["  platforms:", ...Object.entries(platforms).map(([platform, value]) => `    ${platform}: ${value}`)])];
@@ -207,7 +223,9 @@ function renderLock({ runtime: pins, packages, tools }: Sections): string | null
   const desired = tools.size === 0 ? [] : [...toolsHeader, stringify({ tools: Object.fromEntries(byKey(tools)) }, { lineWidth: 0 }).trimEnd()];
   const parts = [runtime, section, desired].filter((part) => part.length > 0);
 
-  if (parts.length === 0) return null;
+  if (parts.length === 0) {
+    return null;
+  }
 
   return [...parts.flatMap((part, index) => (index === 0 ? part : ["", ...part])), ""].join("\n");
 }
@@ -232,13 +250,17 @@ export function editLock<T, E = never, R = never>(
     const read = lockSections(yield* readLockText(dir));
 
     // A key office doesn't know would be lost by any rewrite, so no edit replaces the file around it.
-    if (read.unknown) return yield* read.unknown;
+    if (read.unknown) {
+      return yield* read.unknown;
+    }
 
     // An unreadable section is refused, or starts empty when `edit` replaces it.
     for (const key of ["runtime", "packages", "tools"] as const) {
       const section = read[key];
 
-      if (key !== replacing && !section.ok) return yield* section.error;
+      if (key !== replacing && !section.ok) {
+        return yield* section.error;
+      }
     }
 
     const sections: Sections = {
@@ -255,8 +277,9 @@ export function editLock<T, E = never, R = never>(
     if (after !== before || (replacing !== undefined && !read[replacing].ok)) {
       const path = join(dir, lockFile);
 
-      if (after === null) yield* fs.remove(path, { force: true }).pipe(Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
-      else {
+      if (after === null) {
+        yield* fs.remove(path, { force: true }).pipe(Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
+      } else {
         const mode = yield* fs.stat(path).pipe(Effect.map(info => info.mode), Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(0o644)), Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
         yield* atomicWrite(path, after, mode & 0o777);
@@ -270,15 +293,19 @@ export function editLock<T, E = never, R = never>(
 }
 
 /** One line per package whose office.lock entry a publication adds, moves or removes. */
-export function packageLockChanges(before: PackageLock, after: PackageLock): string[] {
+export function packageLockChanges(before: PackageLock, after: PackageLock): Array<string> {
   const names = [...new Set([...before.keys(), ...after.keys()])].sort();
 
   return names.flatMap((name) => {
     const [from, to] = [before.get(name), after.get(name)];
 
-    if (to === undefined) return [`${lockFile}: removed ${name}`];
+    if (to === undefined) {
+      return [`${lockFile}: removed ${name}`];
+    }
 
-    if (from !== undefined && packageSectionKey(new Map([[name, from]])) === packageSectionKey(new Map([[name, to]]))) return [];
+    if (from !== undefined && packageSectionKey(new Map([[name, from]])) === packageSectionKey(new Map([[name, to]]))) {
+      return [];
+    }
 
     return [`${lockFile}: locked ${name} at ${to.commit.slice(0, 12)}`];
   });

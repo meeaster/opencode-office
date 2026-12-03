@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 
 import type { BunServices } from "@effect/platform-bun/BunServices";
 import { Effect, Result, Schema } from "effect";
-import { type CommandInputs, type Entries, type Host, PackageError, type SyncInputs } from "@office/sdk";
+import { PackageError } from "@office/sdk";
+import type { CommandInputs, Entries, Host, SyncInputs } from "@office/sdk";
 import { readEntries } from "../../../src/gather.ts";
 import { schemaSettings } from "../../../src/loader/definitions/settings.ts";
 import { EffectSettings, parseManifest } from "../../../src/loader/sources/manifest-schema.ts";
@@ -16,7 +17,8 @@ import { checkoutFolder, ensureCheckout, resolveTrack } from "../git.ts";
 import { skills } from "../handles.ts";
 import { receiptFile } from "../links.ts";
 import definition from "../office.ts";
-import { type SkillSettings, settingsSchema } from "../settings.ts";
+import { settingsSchema } from "../settings.ts";
+import type { SkillSettings } from "../settings.ts";
 
 /** The settings as the package gets them, defaults applied. */
 type Given = SkillSettings;
@@ -39,7 +41,7 @@ function write(path: string, text = "---\nname: x\ndescription: d\n---\n") {
   writeFileSync(path, text);
 }
 
-function git(args: string[], cwd: string) {
+function git(args: Array<string>, cwd: string) {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
@@ -53,14 +55,19 @@ function commit(name: string, files: Record<string, string | null>, tag?: string
   }
 
   for (const [file, text] of Object.entries(files)) {
-    if (text === null) rmSync(join(repo, file), { recursive: true });
-    else write(join(repo, file), text);
+    if (text === null) {
+      rmSync(join(repo, file), { recursive: true });
+    } else {
+      write(join(repo, file), text);
+    }
   }
 
   git(["add", "-A"], repo);
   git(["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "c", "--allow-empty"], repo);
 
-  if (tag) git(["tag", tag], repo);
+  if (tag) {
+    git(["tag", tag], repo);
+  }
 
   return git(["rev-parse", "HEAD"], repo);
 }
@@ -68,7 +75,7 @@ function commit(name: string, files: Record<string, string | null>, tag?: string
 type Offered = { owner: string; root: string; directory: string };
 
 /** Entries holding the skill offers `offered`, whatever else is asked for. */
-function entriesOf(offered: Offered[] = []): Entries {
+function entriesOf(offered: Array<Offered> = []): Entries {
   const rows = offered.map(({ owner, root: at, directory }) => ({ id: skills.id, value: { directory }, owner, namespace: owner, settings: {}, folder: at, root: at }));
 
   return registry => readEntries(rows, registry);
@@ -76,10 +83,10 @@ function entriesOf(offered: Offered[] = []): Entries {
 
 const office_ = () => ({ dir: office, name: "test", mode: "host" as const, launcher: "office" });
 
-type ExclusionChange = { add?: readonly string[]; remove?: readonly string[] };
+type ExclusionChange = { add?: ReadonlyArray<string>; remove?: ReadonlyArray<string> };
 
 /** Every immediate exclusion change asked for, in order. */
-let updates: ExclusionChange[];
+let updates: Array<ExclusionChange>;
 
 beforeEach(() => {
   updates = [];
@@ -91,8 +98,8 @@ const updateExcluded = (change: ExclusionChange) => Effect.sync(() => {
   return (change.remove ?? []).map(path => `stopped excluding /${path}`);
 });
 
-function syncInputs(settings: Given, offered: Offered[] = []) {
-  const excluded: string[] = [];
+function syncInputs(settings: Given, offered: Array<Offered> = []) {
+  const excluded: Array<string> = [];
   const inputs: SyncInputs<Given> = { office: office_(), machineData: join(office, "state/data/skills"), entries: entriesOf(offered), settings, exclude: paths => Effect.sync(() => void excluded.push(...paths)), updateExcluded };
 
   return { inputs, excluded };
@@ -100,10 +107,12 @@ function syncInputs(settings: Given, offered: Offered[] = []) {
 
 const noChange: CommandInputs<Given>["replaceSetting"] = () => Effect.fail(new PackageError({ message: "no settings change expected" }));
 
-function command(name: string, settings: Given, offered: Offered[] = [], replaceSetting = noChange) {
+function command(name: string, settings: Given, offered: Array<Offered> = [], replaceSetting = noChange) {
   const found = definition.commands?.[name];
 
-  if (found === undefined) throw new Error(`no command ${name}`);
+  if (found === undefined) {
+    throw new Error(`no command ${name}`);
+  }
   const inputs: CommandInputs<Given> = { office: office_(), machineData: join(office, "state/data/skills"), entries: entriesOf(offered), settings, args: [], replaceSetting, updateExcluded };
 
   return { found, inputs };
@@ -111,18 +120,22 @@ function command(name: string, settings: Given, offered: Offered[] = [], replace
 
 /** Runs `skills update` with `inputs`. */
 function update({ found, inputs }: ReturnType<typeof command>) {
-  if (!found.run) throw new Error("skills update runs with the terminal");
+  if (!found.run) {
+    throw new Error("skills update runs with the terminal");
+  }
 
   return found.run(inputs);
 }
 
-async function list(settings: Given, offered: Offered[] = []) {
+async function list(settings: Given, offered: Array<Offered> = []) {
   const err = spyOn(console, "error").mockImplementation(() => undefined);
 
   try {
     const { found, inputs } = command("skills list", settings, offered);
 
-    if (!found.result) throw new Error("skills list returns its text");
+    if (!found.result) {
+      throw new Error("skills list returns its text");
+    }
 
     return { out: await run(found.result(inputs)), err: err.mock.calls.map(call => String(call[0])) };
   } finally {
@@ -130,15 +143,17 @@ async function list(settings: Given, offered: Offered[] = []) {
   }
 }
 
-function syncEffect(settings: Given, offered: Offered[] = []) {
+function syncEffect(settings: Given, offered: Array<Offered> = []) {
   const { inputs } = syncInputs(settings, offered);
 
-  if (!definition.sync) throw new Error("skills has a sync");
+  if (!definition.sync) {
+    throw new Error("skills has a sync");
+  }
 
   return definition.sync(inputs);
 }
 
-async function sync(settings: Given, offered: Offered[] = []) {
+async function sync(settings: Given, offered: Array<Offered> = []) {
   const { inputs, excluded } = syncInputs(settings, offered);
 
   return { lines: (await run(definition.sync?.(inputs) ?? Effect.succeed([]))) ?? [], excluded };
@@ -174,7 +189,7 @@ test("skills.add takes a package-relative skill directory or an office-relative 
   expect(registryProblem(skills, {})).toBe("package demo: skills: directory or folder: give exactly one");
 
   // The add is an Effect: the entry is added when it runs.
-  const added: unknown[] = [];
+  const added: Array<unknown> = [];
   const adding = skills.add({ add: (_handle, value) => Effect.sync(() => void added.push(value)) }, { directory: "skills/review" });
 
   expect(added).toEqual([]);
@@ -185,7 +200,9 @@ test("skills.add takes a package-relative skill directory or an office-relative 
 test("settings default to no sources and nothing enabled; a wrong source reads only its own kind's problems, a Git one by its repo", () => {
   const manifest = parseManifest("skills", { settings: new EffectSettings(settingsSchema) });
 
-  if (Result.isFailure(manifest)) throw new Error(manifest.failure.join("; "));
+  if (Result.isFailure(manifest)) {
+    throw new Error(manifest.failure.join("; "));
+  }
   const decode = (settings: Record<string, unknown>) => schemaSettings({ entry: { name: "skills", settings: JSON.parse(JSON.stringify(settings)), source: undefined } }, manifest.success, "office.ts");
   const at = "packages.skills.settings";
 
@@ -351,7 +368,7 @@ test("update moves a tracked pin and copies at once; a candidate missing a skill
   const fixed = { repo, ref: first, skills: [{ name: "fixed", path: "review" }] };
   const tracked = (ref: string) => ({ repo, ref, track: "main", skills: [{ name: "review", path: "review" }, { name: "lint", path: "lint" }] });
   let settings: Given = { sources: [tracked(first), fixed], enabled: ["review"] };
-  const edits: [readonly (string | number)[], string | number | boolean][] = [];
+  const edits: Array<[ReadonlyArray<string | number>, string | number | boolean]> = [];
 
   const replaceSetting: CommandInputs<Given>["replaceSetting"] = (path, value) => Effect.sync(() => {
     edits.push([path, value]);
@@ -432,7 +449,9 @@ test("update checks the whole candidate, link conflicts included, before its pin
 });
 
 test("a refused sync releases the exclusion of each recorded link the owner replaced, with a folder, a file or another link, and of no other", async () => {
-  for (const id of ["alpha", "beta", "gamma", "delta"]) write(join(office, `skills/${id}/SKILL.md`));
+  for (const id of ["alpha", "beta", "gamma", "delta"]) {
+    write(join(office, `skills/${id}/SKILL.md`));
+  }
   const settings = { sources: [{ folder: "skills" }], enabled: ["alpha", "beta", "gamma", "delta"] };
 
   await sync(settings);
@@ -516,7 +535,7 @@ test("an update whose track or checkout fails still releases only the exclusion 
 });
 
 /** Every path under `dir` with its kind, size and modification time. */
-function tree(dir: string): string[] {
+function tree(dir: string): Array<string> {
   return execFileSync("find", [dir, "-printf", "%y %p %s %T@\n"], { encoding: "utf8" }).split("\n").sort();
 }
 

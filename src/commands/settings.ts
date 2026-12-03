@@ -14,7 +14,9 @@ const get = Command.make(
   ({ name }) => Effect.gen(function* () {
     const office = yield* OfficeFlag;
 
-    if (Option.isNone(office)) return yield* missingFlag(["office", "settings", "get"], "office");
+    if (Option.isNone(office)) {
+      return yield* missingFlag(["office", "settings", "get"], "office");
+    }
     const settings = yield* readAppliedSettings(office.value, name).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
 
     yield* write(`${canonicalJson(settings, 2)}\n`);

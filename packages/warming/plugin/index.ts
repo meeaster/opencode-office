@@ -4,9 +4,11 @@ import { fileURLToPath } from "node:url";
 import { Deferred, Duration, Effect, Option, Ref, Result, Schema, Stream } from "effect";
 import { Plugin } from "@opencode/plugin/effect";
 import { officeRootOf, packageFolderOf, watchAppliedSettingsAs } from "@office/sdk/applied-settings";
-import { ledgerOf, type ListedModel, loadModelsDev, type Price, pricesFor, withLedger } from "./cost.ts";
+import { ledgerOf, loadModelsDev, pricesFor, withLedger } from "./cost.ts";
+import type { ListedModel, Price } from "./cost.ts";
 import { WarmingRpc } from "./rpc.ts";
-import { makeWarming, pingText, type Message, type Settings, type WarmingEvent } from "./warming.ts";
+import { makeWarming, pingText } from "./warming.ts";
+import type { Message, Settings, WarmingEvent } from "./warming.ts";
 
 const Timing = Schema.Struct({ cacheTTL: Schema.optionalKey(Schema.String), window: Schema.optionalKey(Schema.String) });
 
@@ -24,7 +26,9 @@ const day = 24 * 60 * 60 * 1000;
 async function fetchModelsDev(): Promise<string> {
   const response = await fetch(modelsDev, { signal: AbortSignal.timeout(30_000) });
 
-  if (!response.ok) throw new Error(`${modelsDev} answered ${response.status}`);
+  if (!response.ok) {
+    throw new Error(`${modelsDev} answered ${response.status}`);
+  }
 
   return response.text();
 }

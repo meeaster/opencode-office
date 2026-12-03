@@ -23,7 +23,9 @@ const readSkill = Effect.fn("artifact-share.readSkill")(function* (path: string)
   const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new ArtifactShareFileError({ path, message: errorMessage(error) }) });
   const header = frontMatter.exec(text);
 
-  if (header === null) return yield* new ArtifactShareFileError({ path, message: `${path} has no front matter` });
+  if (header === null) {
+    return yield* new ArtifactShareFileError({ path, message: `${path} has no front matter` });
+  }
   // Bun's parser, not effect/encoding's Yaml, which drops a folded description's final newline.
   const meta = yield* Effect.try({ try: () => Bun.YAML.parse(header[1]), catch: error => new ArtifactShareFileError({ path, message: `${path}: ${errorMessage(error)}` }) }).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Header)),
@@ -53,7 +55,9 @@ export default Plugin.define({
         Effect.andThen(Ref.get(last)),
       ));
 
-      if (Option.isSome(skill)) editor.add(skill.value);
+      if (Option.isSome(skill)) {
+        editor.add(skill.value);
+      }
     });
   }),
 });

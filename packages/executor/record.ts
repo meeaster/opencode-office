@@ -6,20 +6,23 @@ import { Effect, FileSystem, Option } from "effect";
 import type { Entry } from "@office/sdk";
 import type { App } from "./handles.ts";
 import { contributedFolder, readManifest } from "./inventory.ts";
-import { appDescription, type Contributed, contributedFile } from "./session.ts";
+import { appDescription, contributedFile } from "./session.ts";
+import type { Contributed } from "./session.ts";
 
 /**
  * Records the contributed apps as this sync gathered them, leaving out any outside its package or
  * without package.json, which deploy names instead; succeeds with nothing to print.
  */
-export const recordContributed = Effect.fn("executor.recordContributed")(function* (officeDir: string, entries: readonly Entry<App>[]) {
+export const recordContributed = Effect.fn("executor.recordContributed")(function* (officeDir: string, entries: ReadonlyArray<Entry<App>>) {
   const fs = yield* FileSystem.FileSystem;
-  const apps: Contributed[] = [];
+  const apps: Array<Contributed> = [];
 
   for (const entry of entries) {
     const folder = yield* Effect.option(contributedFolder(officeDir, entry));
 
-    if (Option.isNone(folder)) continue;
+    if (Option.isNone(folder)) {
+      continue;
+    }
     // An unfinished manifest should not take a session's text away.
     const text = yield* readManifest(folder.value.dir).pipe(Effect.map(appDescription), Effect.orElseSucceed(() => undefined));
 

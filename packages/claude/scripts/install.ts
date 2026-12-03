@@ -15,15 +15,19 @@ export const installerUrl = "https://claude.ai/install.sh";
 
 /** The installer's text from its download, refusing anything but a shell script, such as an HTML error page. */
 export function installerText(url: string, status: number, body: string): string {
-  if (status !== 200) throw new Error(`${url} answered ${status}`);
+  if (status !== 200) {
+    throw new Error(`${url} answered ${status}`);
+  }
 
-  if (!body.startsWith("#!")) throw new Error(`${url} didn't answer with a shell script`);
+  if (!body.startsWith("#!")) {
+    throw new Error(`${url} didn't answer with a shell script`);
+  }
 
   return body;
 }
 
 /** How the downloaded installer runs: with bash, as its first line asks, and no target. */
-export function installerCommand(file: string): string[] {
+export function installerCommand(file: string): Array<string> {
   return ["bash", file];
 }
 

@@ -4,7 +4,8 @@ import { listSpawned, planSweep, sweepIsEmpty } from "../../features/compose/pac
 import { appliedServices, appliedSpawns, parseCompose } from "../../features/compose/services.ts";
 import type { Office } from "../../office.ts";
 import { compose } from "../compose.ts";
-import { anyFailure, type Report } from "./context.ts";
+import { anyFailure } from "./context.ts";
+import type { Report } from "./context.ts";
 
 /** The office's services that are running. */
 export const servicesRunning = Effect.fn("check.servicesRunning")(function* (office: Office) {
@@ -18,21 +19,28 @@ export const servicesRunning = Effect.fn("check.servicesRunning")(function* (off
 export const spawnChecks = Effect.fn("check.spawnChecks")(function* (office: Office, report: Report, runningServices: ReturnType<typeof servicesRunning>) {
   const labels = yield* appliedSpawns(office);
 
-  if (labels.size === 0) return;
+  if (labels.size === 0) {
+    return;
+  }
 
-  const running = yield* anyFailure(runningServices).pipe(Effect.orElseSucceed((): string[] => []));
+  const running = yield* anyFailure(runningServices).pipe(Effect.orElseSucceed((): Array<string> => []));
   const applied = yield* appliedServices(office);
 
   for (const [name, label] of labels) {
     const read = parseCompose(applied.get(name) ?? "");
 
-    if (Result.isSuccess(read) && Object.keys(read.success.services).some((service) => running.includes(service))) continue;
+    if (Result.isSuccess(read) && Object.keys(read.success.services).some((service) => running.includes(service))) {
+      continue;
+    }
 
     const { found, errors } = yield* listSpawned([label]);
     const sweep = planSweep([label], found);
     const left = [...(sweep.containers.length > 0 ? [`containers ${sweep.containers.join(", ")}`] : []), ...(sweep.networks.length > 0 ? [`networks ${sweep.networks.join(", ")}`] : [])];
 
-    if (errors.length > 0) yield* report("warn", `package ${name}: spawned resources`, errors.join("; "));
-    else if (!sweepIsEmpty(sweep)) yield* report("warn", `package ${name}: spawned resources`, `its services are stopped, but ${left.join(" and ")} labelled ${label} remain; office down removes them`);
+    if (errors.length > 0) {
+      yield* report("warn", `package ${name}: spawned resources`, errors.join("; "));
+    } else if (!sweepIsEmpty(sweep)) {
+      yield* report("warn", `package ${name}: spawned resources`, `its services are stopped, but ${left.join(" and ")} labelled ${label} remain; office down removes them`);
+    }
   }
 });

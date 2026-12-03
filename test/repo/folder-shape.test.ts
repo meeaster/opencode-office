@@ -13,19 +13,25 @@ function checkCeilings(
   violations: Map<string, number>,
   ceilings: ReadonlyMap<string, number>,
   describe: (path: string, count: number) => string,
-): string[] {
-  const problems: string[] = [];
+): Array<string> {
+  const problems: Array<string> = [];
 
   for (const [path, count] of violations) {
     const ceiling = ceilings.get(path);
 
-    if (ceiling === undefined) problems.push(describe(path, count));
-    else if (count > ceiling) problems.push(`${describe(path, count)} (exception ceiling: ${ceiling})`);
-    else if (count < ceiling) problems.push(`${path}: lower the exception ceiling from ${ceiling} to ${count}`);
+    if (ceiling === undefined) {
+      problems.push(describe(path, count));
+    } else if (count > ceiling) {
+      problems.push(`${describe(path, count)} (exception ceiling: ${ceiling})`);
+    } else if (count < ceiling) {
+      problems.push(`${path}: lower the exception ceiling from ${ceiling} to ${count}`);
+    }
   }
 
   for (const path of ceilings.keys()) {
-    if (!violations.has(path)) problems.push(`${path}: remove the stale exception`);
+    if (!violations.has(path)) {
+      problems.push(`${path}: remove the stale exception`);
+    }
   }
 
   return problems;
@@ -42,16 +48,22 @@ test("source folders stay small and keep related files together", () => {
     for (const entry of readdirSync(toolPath(folder), { withFileTypes: true })) {
       const path = `${folder}/${entry.name}`;
 
-      if (entry.isDirectory() && !/^src\/features\/[^/]+\/test$/.test(path)) subfolders.add(entry.name);
+      if (entry.isDirectory() && !/^src\/features\/[^/]+\/test$/.test(path)) {
+        subfolders.add(entry.name);
+      }
 
       if (entry.isFile() && entry.name.endsWith(".ts") && !/\.(test|fixture)\.ts$/.test(entry.name)) {
         stems.add(entry.name.slice(0, -3));
       }
     }
 
-    if (stems.size > breadthWarning) console.warn(`${folder}: ${stems.size} production .ts files (warn above ${breadthWarning})`);
+    if (stems.size > breadthWarning) {
+      console.warn(`${folder}: ${stems.size} production .ts files (warn above ${breadthWarning})`);
+    }
 
-    if (stems.size > breadthLimit) broadFolders.set(folder, stems.size);
+    if (stems.size > breadthLimit) {
+      broadFolders.set(folder, stems.size);
+    }
 
     const prefixes = new Map<string, number>();
 
@@ -66,10 +78,14 @@ test("source folders stay small and keep related files together", () => {
     for (const [prefix, count] of prefixes) {
       const minimum = stems.has(prefix) || subfolders.has(prefix) ? 2 : 3;
 
-      if (count >= minimum) prefixFamilies.set(`${folder}/${prefix}`, count);
+      if (count >= minimum) {
+        prefixFamilies.set(`${folder}/${prefix}`, count);
+      }
     }
 
-    for (const name of subfolders) inspect(`${folder}/${name}`);
+    for (const name of subfolders) {
+      inspect(`${folder}/${name}`);
+    }
   }
 
   inspect("src");
@@ -83,5 +99,7 @@ test("source folders stay small and keep related files together", () => {
     }),
   ];
 
-  if (problems.length > 0) throw new Error(problems.sort().join("\n"));
+  if (problems.length > 0) {
+    throw new Error(problems.sort().join("\n"));
+  }
 });

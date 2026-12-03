@@ -30,7 +30,9 @@ export async function failureOf<A, E>(effect: Effect.Effect<A, E, CliServices>):
   const exit = await runExit(effect);
   const error = Exit.findErrorOption(exit);
 
-  if (Option.isNone(error)) throw new Error(Exit.isSuccess(exit) ? "the effect succeeded" : "the effect died", { cause: exit });
+  if (Option.isNone(error)) {
+    throw new Error(Exit.isSuccess(exit) ? "the effect succeeded" : "the effect died", { cause: exit });
+  }
 
   return error.value;
 }

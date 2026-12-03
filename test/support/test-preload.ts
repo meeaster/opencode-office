@@ -4,7 +4,9 @@ import { join } from "node:path";
 
 const root = process.env.OFFICE_TEST_ROOT;
 
-if (!root || tmpdir() !== root || homedir() !== join(root, "home")) throw new Error("Use ./bin/test [bun test arguments] so HOME is isolated before Bun starts");
+if (!root || tmpdir() !== root || homedir() !== join(root, "home")) {
+  throw new Error("Use ./bin/test [bun test arguments] so HOME is isolated before Bun starts");
+}
 
 const scratch = mkdtempSync(join(root, "worker-"));
 

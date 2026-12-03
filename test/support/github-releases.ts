@@ -3,7 +3,8 @@
 // at each request, so a test can change it between runs.
 import { Effect, Layer } from "effect";
 
-import { GitHubReleases, type Release } from "../../src/features/tools/github-releases.ts";
+import { GitHubReleases } from "../../src/features/tools/github-releases.ts";
+import type { Release } from "../../src/features/tools/github-releases.ts";
 import { OfficeError } from "../../src/office.ts";
 
 /** What GitHub or the registry can fail with instead of answering. */
@@ -11,7 +12,7 @@ export type Failure = "rate limited" | "not found" | "offline";
 
 export type FakeWorld = {
   /** Each repository's releases, newest first as GitHub lists them. */
-  releases?: Record<string, readonly Release[]>;
+  releases?: Record<string, ReadonlyArray<Release>>;
   /** Each image tag's digest, keyed `image:version`. */
   images?: Record<string, string>;
   /** A repository or image that fails instead of answering. */
@@ -32,13 +33,15 @@ export function githubRelease(tag: string, published: string | null, { assets = 
 
 /** The failure the live layer reports for `failure` of a request for `what` on `host`. */
 function failed(failure: Exclude<Failure, "not found">, host: string, what: string): OfficeError {
-  if (failure === "offline") return new OfficeError({ message: `couldn't reach ${host}: Unable to connect. Is the computer able to access the url?` });
+  if (failure === "offline") {
+    return new OfficeError({ message: `couldn't reach ${host}: Unable to connect. Is the computer able to access the url?` });
+  }
 
   return new OfficeError({ message: host === "ghcr.io" ? "ghcr.io refused an anonymous token (HTTP 429)" : `GitHub refused the request for ${what} (HTTP 403, probably its rate limit for requests without a login)` });
 }
 
 export function fakeGitHubReleases(world: FakeWorld = {}) {
-  const asked: string[] = [];
+  const asked: Array<string> = [];
 
   /** The failure `key` is set to fail with, as the live layer words it; "not found" is each method's own answer. */
   const refused = (key: string, host: string, what: string) => {
@@ -54,9 +57,13 @@ export function fakeGitHubReleases(world: FakeWorld = {}) {
       const failure = refused(repo, "api.github.com", `${repo}'s releases`);
       const listed = world.releases?.[repo];
 
-      if (failure !== undefined) return Effect.fail(failure);
+      if (failure !== undefined) {
+        return Effect.fail(failure);
+      }
 
-      if (listed === undefined || world.failing?.[repo] === "not found") return Effect.fail(new OfficeError({ message: `GitHub has no repository ${repo}` }));
+      if (listed === undefined || world.failing?.[repo] === "not found") {
+        return Effect.fail(new OfficeError({ message: `GitHub has no repository ${repo}` }));
+      }
 
       return Effect.succeed(listed.slice(0, pages * 100));
     }),
@@ -65,7 +72,9 @@ export function fakeGitHubReleases(world: FakeWorld = {}) {
 
       const failure = refused(repo, "api.github.com", `${repo}'s release ${tag}`);
 
-      if (failure !== undefined) return Effect.fail(failure);
+      if (failure !== undefined) {
+        return Effect.fail(failure);
+      }
 
       return Effect.succeed(world.failing?.[repo] === "not found" ? undefined : world.releases?.[repo]?.find((release) => release.tag_name === tag));
     }),
@@ -74,7 +83,9 @@ export function fakeGitHubReleases(world: FakeWorld = {}) {
 
       const failure = refused(image, "ghcr.io", `${image}:${version}`);
 
-      if (failure !== undefined) return Effect.fail(failure);
+      if (failure !== undefined) {
+        return Effect.fail(failure);
+      }
 
       return Effect.succeed(world.failing?.[image] === "not found" ? undefined : world.images?.[`${image}:${version}`]);
     }),

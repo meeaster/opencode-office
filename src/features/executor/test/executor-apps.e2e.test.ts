@@ -12,7 +12,8 @@ import { storeValue } from "../../../../packages/secrets/store.ts";
 import { identity, useHostSops } from "../../../../packages/secrets/test/sops.fixture.ts";
 import { run } from "../../../../test/support/effect.ts";
 import { fakeExecutor } from "../../../../packages/executor/test/fake-executor.ts";
-import { definitionFixture, type DefinitionFixture } from "../../../../test/support/package-definition.fixture.ts";
+import { definitionFixture } from "../../../../test/support/package-definition.fixture.ts";
+import type { DefinitionFixture } from "../../../../test/support/package-definition.fixture.ts";
 import { effectPluginContext, importPlugin, mcpEditor, startPlugin } from "../../../../test/support/plugin-office.fixture.ts";
 import { rig } from "../../../../test/support/office-up.fixture.ts";
 import { toolPath } from "../../../tool.ts";
@@ -26,7 +27,7 @@ beforeAll(() => { executor = fakeExecutor(); });
 afterAll(() => executor.stop());
 
 /** The office's CLI, with the office's key, run while this process serves the stand-in Executor. */
-async function cli(f: DefinitionFixture, status: number, ...args: string[]) {
+async function cli(f: DefinitionFixture, status: number, ...args: Array<string>) {
   write(join(f.dir, "state/office-executor.env"), "EXECUTOR_TOKEN=fixture\n");
   const env = { ...f.env, EXECUTOR_PORT: new URL(executor.url).port, XDG_CACHE_HOME: join(f.home, "cache") };
   const child = Bun.spawn([exe, "--office", f.dir, ...args], { cwd: f.dir, env, stdout: "pipe", stderr: "pipe" });
@@ -171,13 +172,13 @@ test("up reconciles without a write or a type-check when nothing changed; withou
 });
 
 /** The MCP servers the office's installed design plugin registers, with a Doop agent key stored. */
-async function doopServers(f: DefinitionFixture): Promise<string[]> {
+async function doopServers(f: DefinitionFixture): Promise<Array<string>> {
   // The office's applied SOPS is the host's, so the plugin decrypts the key.
   await useHostSops(f.dir);
   await run(storeValue(f.dir, "secrets/provided/design.enc.json", "DOOP_AGENT_KEY", Redacted.make("dpk_fixture_key"), { sops: "sops", identity: identity() }));
   // Sync replaces the installed package, so import the current files.
   const plugin = await importPlugin<Plugin.Plugin>(join(realpathSync(join(f.dir, ".opencode/plugins/design")), "index.js"));
-  const servers: string[] = [];
+  const servers: Array<string> = [];
   const registered = { dispose: Effect.void };
 
   const close = await startPlugin(plugin, effectPluginContext({

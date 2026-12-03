@@ -9,7 +9,8 @@ import { ChildProcess } from "effect/process";
 
 import { git } from "../../git.ts";
 import { officeTool } from "../tools/host-tools.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 
 const config = ".pre-commit-config.yaml";
 
@@ -40,18 +41,26 @@ const setting = (office: Office, key: string) => git(["config", "--get", key], o
 export const hookState = Effect.fn("machine.hookState")(function* (office: Office) {
   const fs = yield* FileSystem.FileSystem;
 
-  if (!(yield* isRepository(office))) return { kind: "no-repository" as const };
+  if (!(yield* isRepository(office))) {
+    return { kind: "no-repository" as const };
+  }
 
-  if (!(yield* exists(join(office.dir, config)))) return { kind: "no-config" as const };
+  if (!(yield* exists(join(office.dir, config)))) {
+    return { kind: "no-config" as const };
+  }
 
   const hooksPath = yield* setting(office, "core.hooksPath");
 
-  if (hooksPath !== undefined) return { kind: "hooks-path" as const, path: hooksPath };
+  if (hooksPath !== undefined) {
+    return { kind: "hooks-path" as const, path: hooksPath };
+  }
 
   const relative = yield* git(["rev-parse", "--git-path", "hooks/pre-commit"], office.dir);
   const path = isAbsolute(relative) ? relative : join(office.dir, relative);
 
-  if (!(yield* exists(path))) return { kind: "missing" as const, path };
+  if (!(yield* exists(path))) {
+    return { kind: "missing" as const, path };
+  }
 
   const text = yield* fs.readFileString(path).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
 
@@ -82,11 +91,15 @@ export function hookNote(state: HookState): HookNote {
 export const installHook = Effect.fn("machine.installHook")(function* (office: Office) {
   const state = yield* hookState(office);
 
-  if (state.kind !== "missing") return state.kind === "hooks-path" || state.kind === "own" ? `pre-commit hook: ${hookNote(state).detail}` : undefined;
+  if (state.kind !== "missing") {
+    return state.kind === "hooks-path" || state.kind === "own" ? `pre-commit hook: ${hookNote(state).detail}` : undefined;
+  }
 
   const preCommit = yield* officeTool(office, "pre-commit");
 
-  if (preCommit === undefined) return `pre-commit hook: not installed, as pre-commit isn't installed yet; office setup installs both`;
+  if (preCommit === undefined) {
+    return `pre-commit hook: not installed, as pre-commit isn't installed yet; office setup installs both`;
+  }
 
   // Not detached, so a Ctrl+C in the terminal reaches it too; its output is not shown.
   const status = yield* Effect.scoped(Effect.gen(function* () {
@@ -95,7 +108,9 @@ export const installHook = Effect.fn("machine.installHook")(function* (office: O
     return Number(yield* child.exitCode);
   })).pipe(Effect.timeout(120_000), Effect.orElseSucceed(() => 1));
 
-  if (status !== 0) return `pre-commit hook: pre-commit install failed in ${office.dir}; run it there yourself`;
+  if (status !== 0) {
+    return `pre-commit hook: pre-commit install failed in ${office.dir}; run it there yourself`;
+  }
 
   return `pre-commit hook: installed in ${state.path} with pre-commit ${preCommit.version}, so commits run the hooks in ${config}`;
 });

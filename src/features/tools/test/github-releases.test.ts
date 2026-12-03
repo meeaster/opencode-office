@@ -9,23 +9,28 @@ import { join } from "node:path";
 import { ConfigProvider, Effect, Layer } from "effect";
 
 import type { OfficeError } from "../../../office.ts";
-import { GitHubReleases, type Release } from "../github-releases.ts";
+import { GitHubReleases } from "../github-releases.ts";
+import type { Release } from "../github-releases.ts";
 import { githubRelease } from "../../../../test/support/github-releases.ts";
 import { failureOf, run } from "../../../../test/support/effect.ts";
 
-const servers: { stop: (force: boolean) => void }[] = [];
+const servers: Array<{ stop: (force: boolean) => void }> = [];
 let dir = "";
 
 afterEach(() => {
-  for (const server of servers.splice(0)) server.stop(true);
+  for (const server of servers.splice(0)) {
+    server.stop(true);
+  }
 
-  if (dir !== "") rmSync(dir, { recursive: true, force: true });
+  if (dir !== "") {
+    rmSync(dir, { recursive: true, force: true });
+  }
   dir = "";
 });
 
 /** A local GitHub answering `fetch`, and the requests it got. */
 function github(fetch: (request: Request) => Response) {
-  const requests: { url: URL; headers: Record<string, string> }[] = [];
+  const requests: Array<{ url: URL; headers: Record<string, string> }> = [];
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => {
     requests.push({ url: new URL(request.url), headers: Object.fromEntries(request.headers) });
 
@@ -42,7 +47,7 @@ function live<A, E>(api: string, use: (github: GitHubReleases["Service"]) => Eff
   return GitHubReleases.use(use).pipe(Effect.provide(Layer.fresh(GitHubReleases.layer)), Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { OFFICE_GITHUB_API_URL: api } })));
 }
 
-const tags = (listed: readonly Release[]) => listed.map((release) => release.tag_name);
+const tags = (listed: ReadonlyArray<Release>) => listed.map((release) => release.tag_name);
 
 test("lists a repository's releases without a login and follows next links for as many pages as asked", async () => {
   const api = github((request) => {
@@ -65,7 +70,7 @@ test("lists a repository's releases without a login and follows next links for a
 test("revalidates every cached release page and still finds a changed release behind an unchanged first page", async () => {
   let later = "v1.0.0";
   let unavailable = false;
-  const responses: number[] = [];
+  const responses: Array<number> = [];
 
   const api = github((request) => {
     const first = new URL(request.url).pathname === "/repos/test/office/releases";
@@ -75,11 +80,15 @@ test("revalidates every cached release page and still finds a changed release be
 
     responses.push(status);
 
-    if (status !== 200) return new Response(null, { status });
+    if (status !== 200) {
+      return new Response(null, { status });
+    }
 
     const headers = new Headers({ etag });
 
-    if (first) headers.set("link", `<${new URL("/second", request.url)}>; rel="next"`);
+    if (first) {
+      headers.set("link", `<${new URL("/second", request.url)}>; rel="next"`);
+    }
 
     return Response.json([githubRelease(tag, "2026-11-01T00:00:00Z")], { headers });
   });

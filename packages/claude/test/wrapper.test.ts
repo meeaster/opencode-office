@@ -35,7 +35,7 @@ function fakeNative(folder: string): string {
   return path;
 }
 
-function launch(path: string[], args: string[], env: Record<string, string> = {}, cwd = root) {
+function launch(path: Array<string>, args: Array<string>, env: Record<string, string> = {}, cwd = root) {
   return spawnSync("claude", args, {
     cwd,
     encoding: "utf8",
@@ -133,7 +133,7 @@ test("launcher resolves mise shims and falls back to native when the shim is sta
 
 test("the plugin's SessionStart hook prints the office package's session scope", () => {
   const office = join(root, ".office/packages/office");
-  const hooks = JSON.parse(readFileSync(join(plugin, "hooks/hooks.json"), "utf8")).hooks.SessionStart[0].hooks as { command: string }[];
+  const hooks = JSON.parse(readFileSync(join(plugin, "hooks/hooks.json"), "utf8")).hooks.SessionStart[0].hooks as Array<{ command: string }>;
 
   cpSync(join(source, "../office/session-scope.txt"), join(office, "session-scope.txt"));
 

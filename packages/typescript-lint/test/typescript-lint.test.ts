@@ -101,7 +101,7 @@ beforeAll(() => {
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-function lint(args: string[], path = [tools, process.env.PATH].join(delimiter)) {
+function lint(args: Array<string>, path = [tools, process.env.PATH].join(delimiter)) {
   const result = spawnSync("node", [launcher, ...args], { cwd: fixtures, encoding: "utf8", env: { ...process.env, ...quiet, PATH: path, TMPDIR: temp } });
 
   expect(readdirSync(temp)).toEqual([]);
@@ -127,8 +127,8 @@ test("the plugin registers the installed SKILL.md, and keeps the last good skill
   const path = join(office, ".office/packages/typescript-lint/skills/typescript-lint/SKILL.md");
   const text = readFileSync(path, "utf8");
   const transforms: Array<() => void> = [];
-  const skills: Skill.Info[] = [];
-  const logs: string[] = [];
+  const skills: Array<Skill.Info> = [];
+  const logs: Array<string> = [];
   const logger = Logger.make(({ message }) => { logs.push(String(message)); });
 
   await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
@@ -228,7 +228,9 @@ test("the target's own oxlint configuration is ignored", () => {
   expect(output).toContain("own/main.js");
   expect(output).toContain("own/nested/inner.js");
 
-  for (const rule of ["eqeqeq", "no-console", "curly"]) expect(output.split(`eslint(${rule})`)).toHaveLength(3);
+  for (const rule of ["eqeqeq", "no-console", "curly"]) {
+    expect(output.split(`eslint(${rule})`)).toHaveLength(3);
+  }
 });
 
 test("a file that isn't JavaScript or TypeScript is skipped, and nothing left succeeds", () => {

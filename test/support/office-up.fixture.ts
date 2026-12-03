@@ -45,7 +45,7 @@ export function mode(f: DefinitionFixture, write: Write, line: string): void {
 }
 
 /** The calls since the last look, and a fresh log. */
-export function take(f: DefinitionFixture): string[] {
+export function take(f: DefinitionFixture): Array<string> {
   const path = join(f.home, "calls");
   const lines = existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [];
 
@@ -55,7 +55,7 @@ export function take(f: DefinitionFixture): string[] {
 }
 
 /** The index of the first call matching `pattern`, failing the test without one. */
-export function at(lines: string[], pattern: RegExp): number {
+export function at(lines: Array<string>, pattern: RegExp): number {
   const index = lines.findIndex(line => pattern.test(line));
 
   expect(index, `${pattern} in\n${lines.join("\n")}`).toBeGreaterThanOrEqual(0);
@@ -64,7 +64,7 @@ export function at(lines: string[], pattern: RegExp): number {
 }
 
 /** The unit files in the fixture's user unit folder, sorted. */
-export function units(f: DefinitionFixture): string[] {
+export function units(f: DefinitionFixture): Array<string> {
   return existsSync(join(f.home, "units")) ? readdirSync(join(f.home, "units")).sort() : [];
 }
 

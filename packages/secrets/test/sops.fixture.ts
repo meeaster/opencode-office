@@ -51,7 +51,9 @@ export async function sopsOffice(name = "office-secrets-"): Promise<{ dir: strin
 export function sopsDecrypt(dir: string, file: string): unknown {
   const result = Bun.spawnSync(["sops", "decrypt", "--output-type", "json", file], { cwd: dir, env: { ...process.env, SOPS_AGE_KEY_FILE: identity() } });
 
-  if (result.exitCode !== 0) throw new Error(`sops decrypt ${file}: ${result.stderr.toString()}`);
+  if (result.exitCode !== 0) {
+    throw new Error(`sops decrypt ${file}: ${result.stderr.toString()}`);
+  }
 
   return JSON.parse(result.stdout.toString());
 }

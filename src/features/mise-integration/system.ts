@@ -11,11 +11,13 @@
 // lists as `ready`. Turning it off removes it from the fragment
 // and the environment file; what it installed stays on the machine, as mise removes no packages.
 import { join, relative } from "node:path";
-import { Effect, FileSystem, Option, type PlatformError, Result } from "effect";
+import { Effect, FileSystem, Option, Result } from "effect";
+import type { PlatformError } from "effect";
 
 import { packageDeliveryDir } from "../../bound-paths.ts";
 import { systemPlatform, wslDistroNamed } from "../../lib/env.ts";
-import { type Office, OfficeError, type PackageEntry } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office, PackageEntry } from "../../office.ts";
 import type { ResolvedPackage } from "../../loader/sources/selection.ts";
 import type { SystemBlock } from "../../loader/sources/manifest-schema.ts";
 
@@ -47,16 +49,22 @@ const exists = (path: string) => FileSystem.FileSystem.pipe(Effect.flatMap(fs =>
 export const machinePlatform = Effect.fn("mise.machinePlatform")(function* () {
   const override = yield* systemPlatform;
 
-  if (Option.isSome(override)) return override.value === "" ? undefined : override.value;
+  if (Option.isSome(override)) {
+    return override.value === "" ? undefined : override.value;
+  }
 
-  if (process.platform !== "linux") return undefined;
+  if (process.platform !== "linux") {
+    return undefined;
+  }
 
   const release = yield* readText("/etc/os-release");
   const id = osRelease(release, "ID");
   const version = osRelease(release, "VERSION_ID");
   const arch = process.arch === "x64" ? "amd64" : process.arch === "arm64" ? "arm64" : undefined;
 
-  if (id === undefined || version === undefined || arch === undefined) return undefined;
+  if (id === undefined || version === undefined || arch === undefined) {
+    return undefined;
+  }
 
   const wsl = /microsoft/i.test(yield* readText("/proc/sys/kernel/osrelease")) || (yield* wslDistroNamed);
 
@@ -74,12 +82,16 @@ export type SystemState = { applies: true } | { applies: false; reason: string; 
 export const systemState = Effect.fn("mise.systemState")(function* (_office: Office, item: WithSystem) {
   const system = item.system;
 
-  if (system === undefined) return undefined;
+  if (system === undefined) {
+    return undefined;
+  }
 
   // Only the office's own `true` opts in, whatever the schema resolved.
   const opted = item.entry.settings?.[system.setting] === true;
 
-  if (!opted) return { applies: false as const, reason: `its ${system.setting} setting is off`, opted };
+  if (!opted) {
+    return { applies: false as const, reason: `its ${system.setting} setting is off`, opted };
+  }
 
   const machine = yield* machinePlatform();
 
@@ -107,22 +119,31 @@ const bootstrapText = Effect.fnUntraced(function* (item: Pick<ResolvedPackage, "
   const fs = yield* FileSystem.FileSystem;
   const path = join(item.dir, file);
 
-  if (!(yield* exists(path))) return Result.fail([`${file}, the system recipe's bootstrap file, is missing from the package`]);
+  if (!(yield* exists(path))) {
+    return Result.fail([`${file}, the system recipe's bootstrap file, is missing from the package`]);
+  }
 
   const lines = (yield* fs.readFileString(path)).replace(/\s+$/, "").split("\n");
   const first = lines.findIndex((line) => /^\s*\[/.test(line));
   const before = first === -1 ? lines : lines.slice(0, first);
-  const errors: string[] = [];
+  const errors: Array<string> = [];
 
-  if (before.some((line) => line.trim() !== "" && !line.trim().startsWith("#"))) errors.push(`${file}: a key comes before the first table; it may hold only [bootstrap.…] tables`);
+  if (before.some((line) => line.trim() !== "" && !line.trim().startsWith("#"))) {
+    errors.push(`${file}: a key comes before the first table; it may hold only [bootstrap.…] tables`);
+  }
 
   for (const line of lines) {
     const table = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?/.exec(line)?.[1];
 
-    if (table === undefined) continue;
+    if (table === undefined) {
+      continue;
+    }
 
-    if (!table.startsWith("bootstrap.")) errors.push(`${file}: [${table}] isn't a [bootstrap.…] table`);
-    else if (/^bootstrap\.hooks(?:\.|$)/.test(table)) errors.push(`${file}: [${table}]: hooks are sync's, from the system recipe's prepare script`);
+    if (!table.startsWith("bootstrap.")) {
+      errors.push(`${file}: [${table}] isn't a [bootstrap.…] table`);
+    } else if (/^bootstrap\.hooks(?:\.|$)/.test(table)) {
+      errors.push(`${file}: [${table}]: hooks are sync's, from the system recipe's prepare script`);
+    }
   }
 
   return errors.length > 0 ? Result.fail(errors) : Result.succeed(lines.join("\n"));
@@ -136,11 +157,15 @@ const bootstrapText = Effect.fnUntraced(function* (item: Pick<ResolvedPackage, "
 export const systemSection = Effect.fn("mise.systemSection")(function* (office: Office, item: WithSystem) {
   const system = item.system;
 
-  if (system === undefined || !(yield* systemApplies(office, item))) return Result.succeed(undefined);
+  if (system === undefined || !(yield* systemApplies(office, item))) {
+    return Result.succeed(undefined);
+  }
 
   const tables = yield* bootstrapText(item, system.bootstrap);
 
-  if (Result.isFailure(tables)) return Result.fail(tables.failure);
+  if (Result.isFailure(tables)) {
+    return Result.fail(tables.failure);
+  }
 
   // mise renders a bootstrap hook without the declaring file's config_source, but renders [vars]
   // with it, so a var carries the package's folder to the hook.
@@ -175,21 +200,31 @@ export const systemVariables = Effect.fn("mise.systemVariables")(function* (offi
 });
 
 /** What `office check` says of a package's system recipe, and whether it is set up where it applies. */
-export type SystemReport = { ok: boolean; notes: string[] };
+export type SystemReport = { ok: boolean; notes: Array<string> };
 
 export const systemNotes = Effect.fn("mise.systemNotes")(function* (office: Office, item: WithSystem) {
   const system = item.system;
   const state = yield* systemState(office, item);
 
-  if (system === undefined || state === undefined) return { ok: true, notes: [] };
+  if (system === undefined || state === undefined) {
+    return { ok: true, notes: [] };
+  }
 
-  if (!state.applies) return { ok: true, notes: state.opted ? [`${system.description} isn't set up: ${state.reason}`] : [] };
+  if (!state.applies) {
+    return { ok: true, notes: state.opted ? [`${system.description} isn't set up: ${state.reason}`] : [] };
+  }
 
-  const missing: string[] = [];
+  const missing: Array<string> = [];
 
-  for (const path of system.ready) if (!(yield* exists(path))) missing.push(path);
+  for (const path of system.ready) {
+    if (!(yield* exists(path))) {
+      missing.push(path);
+    }
+  }
 
-  if (missing.length === 0) return { ok: true, notes: [`${system.description} is set up on this machine`] };
+  if (missing.length === 0) {
+    return { ok: true, notes: [`${system.description} is set up on this machine`] };
+  }
 
   return { ok: false, notes: [`${system.description} isn't set up on this machine yet (missing ${missing.join(", ")}): run ${systemApplyCommand} in a terminal, which offers to apply it (mise asks for sudo)`] };
 });

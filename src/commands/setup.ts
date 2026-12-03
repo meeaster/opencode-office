@@ -12,13 +12,16 @@ import { machineFolders } from "../features/machine/paths.ts";
 import { hostLayout } from "../features/tools/sfw.ts";
 import { sourceLine } from "../features/machine/host-env.ts";
 import { globalConfD } from "../features/mise-integration/machine-files.ts";
-import { planServer, queueStaleRestart, restartStaleServer, type ServerPlan, serverUnit, staleServer } from "../features/opencode/host-server.ts";
+import { planServer, queueStaleRestart, restartStaleServer, serverUnit, staleServer } from "../features/opencode/host-server.ts";
+import type { ServerPlan } from "../features/opencode/host-server.ts";
 import { hostIdentity, hostTool, onboardHostTools, requireOfficeTool, secretsTools } from "../features/tools/host-tools.ts";
 import { gatherPackages, problemText } from "../gather.ts";
 import { claim, consentCommand, grantConsent, ownedElsewhere } from "../features/machine/record.ts";
 import { writeServerUnit } from "../features/opencode/server-units.ts";
-import { executorEnvFile, type Office, OfficeError, readEnvFile, updateConfig } from "../office.ts";
-import { type Ask, type NextStep, type Reporter, say, terminalAsk } from "../report/index.ts";
+import { executorEnvFile, OfficeError, readEnvFile, updateConfig } from "../office.ts";
+import type { Office } from "../office.ts";
+import { say, terminalAsk } from "../report/index.ts";
+import type { Ask, NextStep, Reporter } from "../report/index.ts";
 import { decrypt, encrypt, initializeIdentity } from "../../packages/secrets/store.ts";
 import { prepareSecrets } from "../../packages/secrets/owner.ts";
 import { emailPattern } from "../schema.ts";
@@ -49,14 +52,16 @@ const exists = (path: string) => Effect.gen(function* () {
 }).pipe(Effect.orElseSucceed(() => false));
 
 /** Fails unless `tool` runs on the host with `args` and exits 0. */
-const requireTool = Effect.fnUntraced(function* (tool: string, args: readonly string[] = ["--version"]) {
+const requireTool = Effect.fnUntraced(function* (tool: string, args: ReadonlyArray<string> = ["--version"]) {
   const status = yield* Effect.scoped(Effect.gen(function* () {
     const child = yield* ChildProcess.make(tool, args, { stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: false });
 
     return Number(yield* child.exitCode);
   })).pipe(Effect.orElseSucceed(() => 1));
 
-  if (status !== 0) return yield* new OfficeError({ message: `install/enable ${tool} on the host first; see README.md prerequisites. No Node/npm runtime is needed` });
+  if (status !== 0) {
+    return yield* new OfficeError({ message: `install/enable ${tool} on the host first; see README.md prerequisites. No Node/npm runtime is needed` });
+  }
 });
 
 /** With consent only: this machine's age identity, created if missing, and a .sops.yaml naming it if the office has none. */
@@ -66,12 +71,16 @@ const ageIdentity = Effect.fnUntraced(function* (office: Office) {
 
   yield* say(`Public age recipient: ${recipient}`);
 
-  if (sopsConfig === "preserved") yield* say("Existing .sops.yaml preserved. An authorized host must enroll this public recipient and run sops updatekeys on every selected encrypted file.");
+  if (sopsConfig === "preserved") {
+    yield* say("Existing .sops.yaml preserved. An authorized host must enroll this public recipient and run sops updatekeys on every selected encrypted file.");
+  }
 });
 
 /** A question setup can't go on without: on a terminal a prompt, otherwise setup stops, naming the options. */
 const question = Effect.fnUntraced(function* (ask: Ask | undefined, text: string) {
-  if (ask === undefined) return yield* new OfficeError({ message: `${text} Rerun interactively or supply the documented setup options; no prompt was opened` });
+  if (ask === undefined) {
+    return yield* new OfficeError({ message: `${text} Rerun interactively or supply the documented setup options; no prompt was opened` });
+  }
 
   return yield* ask(text);
 });
@@ -118,7 +127,9 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
   // Secrets: the age identity and the Executor owner secret.
   stage = yield* reporter.stage("Secrets", { key: "secrets" });
 
-  if (options.generateAgeKey) yield* ageIdentity(tooled);
+  if (options.generateAgeKey) {
+    yield* ageIdentity(tooled);
+  }
 
   // An office with a token needs no new secrets configuration. Bootstrap does need portable
   // owner persistence; opt in without replacing unrelated YAML or any existing source.
@@ -128,7 +139,9 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
     if (!(yield* exists(join(office.dir, ".sops.yaml")))) {
       const answer = options.generateAgeKey ? "yes" : yield* question(ask, "Executor bootstrap needs SOPS/age. Generate a host age identity and public .sops.yaml? [yes/no]");
 
-      if (answer !== "yes") return yield* new OfficeError({ message: "setup paused; configure .sops.yaml with authorized age recipients, then rerun (or use --generate-age-key to consent)" });
+      if (answer !== "yes") {
+        return yield* new OfficeError({ message: "setup paused; configure .sops.yaml with authorized age recipients, then rerun (or use --generate-age-key to consent)" });
+      }
 
       yield* stage.detail("generating the age identity");
       yield* ageIdentity(tooled);
@@ -146,7 +159,9 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
     // Prove both recipient encryption and this host's identity before starting any service.
     const probe = yield* fromPackage(encrypt(secured.dir, ownerFile, Redacted.make('{"readiness":"office setup"}'), yield* requireOfficeTool(secured, "sops")));
 
-    if (!(yield* sopsDecrypts(secured, probe))) return yield* new OfficeError({ message: `SOPS recovery is not ready for ${ownerFile}; enroll this host's public age recipient on an authorized host first` });
+    if (!(yield* sopsDecrypts(secured, probe))) {
+      return yield* new OfficeError({ message: `SOPS recovery is not ready for ${ownerFile}; enroll this host's public age recipient on an authorized host first` });
+    }
   } else if (ownerFile !== undefined) {
     yield* stage.detail(`decrypting ${ownerFile}`);
     yield* fromPackage(decrypt(secured.dir, ownerFile, yield* secretsTools(secured)));
@@ -206,20 +221,26 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
 
   const hook = yield* installHook(configured);
 
-  if (hook !== undefined) yield* stage.note(hook);
+  if (hook !== undefined) {
+    yield* stage.note(hook);
+  }
 
   yield* stage.done(summarize(changes));
 
   const status = yield* runReader(configured.dir, ["--finish-setup", configured.dir, shell ? "shell" : "", options.ownerEmail ?? "", options.verbose ? "verbose" : ""]);
 
-  if (status !== 0) return yield* new OfficeError({ message: "setup did not complete with the installed package set" });
+  if (status !== 0) {
+    return yield* new OfficeError({ message: "setup did not complete with the installed package set" });
+  }
 });
 
 /** The repositories selected packages declare; a declaration that fails stops setup before anything is cloned. */
 const packageAccess = Effect.fnUntraced(function* (office: Office) {
   const { sources, problems } = yield* declaredAccess(office);
 
-  if (problems.length) return yield* new OfficeError({ message: `these packages' access declarations failed, so nothing was cloned:\n${problems.map((line) => `  - ${line}`).join("\n")}\nFix them or office.yaml, then rerun office setup` });
+  if (problems.length) {
+    return yield* new OfficeError({ message: `these packages' access declarations failed, so nothing was cloned:\n${problems.map((line) => `  - ${line}`).join("\n")}\nFix them or office.yaml, then rerun office setup` });
+  }
 
   return sources;
 });
@@ -232,7 +253,9 @@ const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, sh
   const ask = yield* terminalAsk;
   const gathered = yield* gatherPackages(office, { machine: true });
 
-  if (!gathered.complete) return yield* new OfficeError({ message: `packages didn't load: ${gathered.problems.map(problemText).join("; ") || [...gathered.unread].join(", ")}; fix them, run office sync, then rerun office setup` });
+  if (!gathered.complete) {
+    return yield* new OfficeError({ message: `packages didn't load: ${gathered.problems.map(problemText).join("; ") || [...gathered.unread].join(", ")}; fix them, run office sync, then rerun office setup` });
+  }
   const hasToken = (yield* readEnvFile(executorEnvFile(office))).EXECUTOR_TOKEN;
   const ownerFile = office.secrets?.executor_owner;
 
@@ -250,7 +273,9 @@ const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, sh
   let email = ownerEmail;
 
   if (!hasToken && ownerFile !== undefined && !(yield* exists(join(office.dir, ownerFile))) && email === undefined) {
-    if (!reporter.interactive) return yield* new OfficeError({ message: "Executor owner email: Rerun interactively or supply the documented setup options; no prompt was opened" });
+    if (!reporter.interactive) {
+      return yield* new OfficeError({ message: "Executor owner email: Rerun interactively or supply the documented setup options; no prompt was opened" });
+    }
 
     email = yield* reporter.ask({ kind: "text", message: "Executor owner email (it signs you in to the dashboard)", validate: (value) => (value.includes("@") ? undefined : "An email address, like you@example.com") });
   }
@@ -265,7 +290,9 @@ const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, sh
 
   const verified = yield* verifySystems(office, gathered.packages);
 
-  for (const line of verified.lines) yield* stage.note(`System check: ${line}`);
+  for (const line of verified.lines) {
+    yield* stage.note(`System check: ${line}`);
+  }
 
   const managed = office.opencode.managed !== undefined;
   const plan = managed ? yield* planServer(office) : undefined;
@@ -275,7 +302,9 @@ const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, sh
     restart: stale => writeServerUnit(office, plan, { upgrade: true }).pipe(Effect.andThen(restartStaleServer(office, plan, stale))),
   });
 
-  if (restart === "queue" && plan !== undefined) yield* Ref.set(queued, plan);
+  if (restart === "queue" && plan !== undefined) {
+    yield* Ref.set(queued, plan);
+  }
 
   // office check prints its own report; it gets the terminal as it is.
   const checked = yield* stage.inherit("office check", check(office, undefined, false, gathered));
@@ -313,7 +342,9 @@ export function finishSetupReader(office: Office, shell: boolean, ownerEmail: st
     const finished = yield* Effect.exit(withReporter("setup", office, reporter => finishSetup(office, shell, ownerEmail, reporter, queued), { verbose }));
     const plan = yield* Ref.get(queued);
 
-    if (plan !== undefined) yield* queuedRestart(office, plan);
+    if (plan !== undefined) {
+      yield* queuedRestart(office, plan);
+    }
 
     return yield* finished;
   });
@@ -321,7 +352,7 @@ export function finishSetupReader(office: Office, shell: boolean, ownerEmail: st
 
 /** What setup says when everything checked out: what only the user can do next. */
 const nextSteps = Effect.fnUntraced(function* (office: Office, shell: boolean) {
-  const steps: NextStep[] = [
+  const steps: Array<NextStep> = [
     {
       title: "Next steps",
       items: [
@@ -423,8 +454,9 @@ const commitIdentity = Effect.fnUntraced(function* (office: Office, ask: Ask | u
     const [hostName, hostEmail] = [yield* globalGit("user.name"), yield* globalGit("user.email")];
     const answer = hostName !== undefined && hostEmail !== undefined ? yield* ask(`Commit as ${hostName} <${hostEmail}> (this host's git identity) in this office's jobs? It is saved to office.yaml. [yes/no/other]`) : "other";
 
-    if (answer === "yes") [name, email] = [hostName, hostEmail];
-    else if (answer === "other") {
+    if (answer === "yes") {
+      [name, email] = [hostName, hostEmail];
+    } else if (answer === "other") {
       name = (yield* ask("Commit name for this office (blank to skip):")) || undefined;
       email = name === undefined ? undefined : (yield* ask("Commit email:")) || undefined;
     }

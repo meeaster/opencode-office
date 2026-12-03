@@ -26,7 +26,9 @@ export function copyExample(f: DefinitionFixture) {
 
 /** The modules evaluated since the last call, in order; clears the record. */
 export function evaluated(f: DefinitionFixture) {
-  if (!existsSync(f.probe)) return [];
+  if (!existsSync(f.probe)) {
+    return [];
+  }
   const lines = readFileSync(f.probe, "utf8").split("\n").filter(Boolean);
 
   rmSync(f.probe);
@@ -35,7 +37,7 @@ export function evaluated(f: DefinitionFixture) {
 }
 
 /** A package command's standard output from the executable `exe`, parsed as JSON; the command must succeed. */
-export function json(exe: string, f: DefinitionFixture, ...args: string[]) {
+export function json(exe: string, f: DefinitionFixture, ...args: Array<string>) {
   const result = Bun.spawnSync([exe, "--office", f.dir, ...args], { cwd: f.dir, env: f.env });
 
   expect(result.exitCode, result.stderr.toString()).toBe(0);

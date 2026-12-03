@@ -153,7 +153,9 @@ test("sync writes the SDK's own source beside the package links: types for edito
 
   expect(files).toEqual(readdirSync(toolPath("sdk")).sort());
 
-  for (const file of files) expect(readFileSync(join(written, file), "utf8")).toBe(readFileSync(toolPath(`sdk/${file}`), "utf8"));
+  for (const file of files) {
+    expect(readFileSync(join(written, file), "utf8")).toBe(readFileSync(toolPath(`sdk/${file}`), "utf8"));
+  }
 
   expect(JSON.parse(readFileSync(join(written, "package.json"), "utf8"))).toMatchObject({ name: "@office/sdk", exports: { ".": { types: "./index.ts", default: "./disk.js" } } });
   // Loaded by ordinary resolution instead of the executable's redirect, it says so.

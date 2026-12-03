@@ -72,12 +72,14 @@ const publish = async (body: string) => {
   expect((await run(publishPackages(await readOffice(dir), false))).published).toBe(true);
 };
 
-for (const [signal, status] of [["SIGTERM", 143], ["SIGINT", 130], ["SIGHUP", 129]] as const) test(`${signal} to the first process while a package command runs in its reader stops what the command started`, async () => {
-  const helper = hangingCommand(dir);
+for (const [signal, status] of [["SIGTERM", 143], ["SIGINT", 130], ["SIGHUP", 129]] as const) {
+  test(`${signal} to the first process while a package command runs in its reader stops what the command started`, async () => {
+    const helper = hangingCommand(dir);
 
-  await publish(`{ commands: { hold: { summary: "Holds", run: () => ${holding(helper.script)} } } }`);
-  expect(await terminated(helper, `runReader(office.dir, ["hold"])`, signal)).toBe(`${status}\n`);
-});
+    await publish(`{ commands: { hold: { summary: "Holds", run: () => ${holding(helper.script)} } } }`);
+    expect(await terminated(helper, `runReader(office.dir, ["hold"])`, signal)).toBe(`${status}\n`);
+  });
+}
 
 test("SIGTERM to the first process while packages' down runs in its reader stops what down started", async () => {
   const helper = hangingCommand(dir);

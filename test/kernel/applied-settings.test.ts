@@ -3,7 +3,8 @@ import { chmodSync, realpathSync, existsSync, mkdirSync, mkdtempSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Exit, Option, Queue, Result, Schema, Stream } from "effect";
-import { type AppliedSettings, AppliedSettingsError, AppliedSettingsWatchError, appliedSettingsFile, canonicalJson, officeRootAt, officeRootOf, packageFolderOf, PackageFolderError, parseAppliedSnapshot, readAppliedSettings, readAppliedSettingsAs, readAppliedSnapshot, watchAppliedSettings, watchAppliedSettingsAs, watchPackageFolder } from "../../sdk/applied-settings.ts";
+import { AppliedSettingsError, AppliedSettingsWatchError, appliedSettingsFile, canonicalJson, officeRootAt, officeRootOf, packageFolderOf, PackageFolderError, parseAppliedSnapshot, readAppliedSettings, readAppliedSettingsAs, readAppliedSnapshot, watchAppliedSettings, watchAppliedSettingsAs, watchPackageFolder } from "../../sdk/applied-settings.ts";
+import type { AppliedSettings } from "../../sdk/applied-settings.ts";
 import { publishAppliedSettings, writeAppliedSnapshot } from "../../src/applied-settings.ts";
 import { run, runExit, failureOf } from "../support/effect.ts";
 
@@ -24,7 +25,9 @@ const snapshot = (office: string) => join(office, ".office/runtime/settings.json
 async function failure<A, E>(effect: Effect.Effect<A, E>): Promise<E> {
   const error = Exit.findErrorOption(await runExit(effect));
 
-  if (Option.isNone(error)) throw new Error("the effect succeeded");
+  if (Option.isNone(error)) {
+    throw new Error("the effect succeeded");
+  }
 
   return error.value;
 }
@@ -153,7 +156,9 @@ test("settings compare by value, and the same values always give the same bytes"
 test("a snapshot reached through a link is neither read nor written, whichever office it leads to", async () => {
   const [a, b] = [join(dir, "a"), join(dir, "b")];
 
-  for (const office of [a, b]) mkdirSync(office);
+  for (const office of [a, b]) {
+    mkdirSync(office);
+  }
   await run(writeAppliedSnapshot(b, { demo: { from: "b" } }));
   const before = readFileSync(snapshot(b), "utf8");
 
@@ -318,7 +323,9 @@ test("a watch that starts before its package is applied starts with the failure,
     yield* publishAppliedSettings({ dir }, [entry("demo", { port: 3 }), entry("other", {})]);
     let element = yield* next(seen);
 
-    while (Result.isFailure(element)) element = yield* next(seen);
+    while (Result.isFailure(element)) {
+      element = yield* next(seen);
+    }
     expect(element.success).toEqual({ port: 3 });
   })));
 });
@@ -379,7 +386,9 @@ test("a typed watch decodes each element with the package's schema; a mismatch i
     yield* publishAppliedSettings({ dir }, [entry("demo", { port: 2 }), entry("other", {})]);
     let element = yield* next(seen);
 
-    while (Result.isFailure(element)) element = yield* next(seen);
+    while (Result.isFailure(element)) {
+      element = yield* next(seen);
+    }
     expect(element.success).toEqual({ port: 2 });
   })));
 });
@@ -394,7 +403,9 @@ test("a package folder watch emits each replacement of its folder by rename, and
     rmSync(join(parent, `${name}.old`), { recursive: true });
   };
 
-  for (const name of ["demo", "other"]) mkdirSync(join(parent, name), { recursive: true });
+  for (const name of ["demo", "other"]) {
+    mkdirSync(join(parent, name), { recursive: true });
+  }
 
   await run(Effect.scoped(Effect.gen(function* () {
     const replaced = yield* Queue.unbounded<void>();

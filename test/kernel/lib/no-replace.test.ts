@@ -25,7 +25,9 @@ test("a no-replace rename keeps an empty folder or a file already at the target,
   const file = join(dir, "file");
   writeFileSync(file, "owner");
 
-  for (const target of [folder, file]) expect(await failureOf(renameNoReplace(from, target))).toMatchObject({ _tag: "RenameError", code: "EEXIST" });
+  for (const target of [folder, file]) {
+    expect(await failureOf(renameNoReplace(from, target))).toMatchObject({ _tag: "RenameError", code: "EEXIST" });
+  }
   expect(statSync(folder)).toMatchObject({ ino, mode });
   expect(readdirSync(folder)).toEqual([]);
   expect(await failureOf(renameNoReplace(join(dir, "missing"), join(dir, "free")))).toMatchObject({ _tag: "RenameError", code: "ENOENT" });

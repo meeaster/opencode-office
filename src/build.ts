@@ -35,7 +35,9 @@ export const compile = Effect.fn("build.compile")(function* (outfile: string, ve
 
   for (const name of yield* builtinPackages()) {
     for (const file of yield* toolFiles(`packages/${name}`)) {
-      if (!shippedFile(file)) continue;
+      if (!shippedFile(file)) {
+        continue;
+      }
       yield* fs.makeDirectory(dirname(join(staged, name, file)), { recursive: true });
       yield* fs.copyFile(join(root, "packages", name, file), join(staged, name, file));
     }
@@ -59,7 +61,9 @@ export const compile = Effect.fn("build.compile")(function* (outfile: string, ve
     define: { OFFICE_COMMIT: JSON.stringify(commit), OFFICE_VERSION: JSON.stringify(version) },
   }));
 
-  if (!result.success) return yield* Effect.die(new AggregateError(result.logs, "bun build failed"));
+  if (!result.success) {
+    return yield* Effect.die(new AggregateError(result.logs, "bun build failed"));
+  }
 }, Effect.scoped);
 
 if (import.meta.main) {

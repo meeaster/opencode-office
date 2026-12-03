@@ -11,15 +11,18 @@
 // mise.toml (the office's, a working repository's) wins over all of them in its folder, as project
 // config wins over global. mise does load `mise/config.toml` and `mise.toml` in place below
 // `.office/`, so `config` and `mise` are reserved package names, as is `machine`.
-import { failure, type Change } from "../../lib/change.ts";
+import { failure } from "../../lib/change.ts";
+import type { Change } from "../../lib/change.ts";
 import { accessSync, constants } from "node:fs";
 import { join, relative } from "node:path";
 
-import { Effect, FileSystem, type PlatformError, Result, Schema } from "effect";
+import { Effect, FileSystem, Result, Schema } from "effect";
+import type { PlatformError } from "effect";
 import { Toml } from "effect/encoding";
 
 import { packageDeliveryDir } from "../../bound-paths.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { shellQuote } from "../tools/sfw.ts";
 import { projectionPath } from "../tools/applied.ts";
@@ -35,15 +38,17 @@ const fragmentsFolder = ".office/mise";
 export const machineFile = "machine.toml";
 
 /** One TOML key path as written at the start of `text` (bare, "basic" and 'literal' keys joined by dots), and what follows it; undefined when it starts with none. */
-function keyPath(text: string): { path: string[]; rest: string } | undefined {
-  const path: string[] = [];
+function keyPath(text: string): { path: Array<string>; rest: string } | undefined {
+  const path: Array<string> = [];
   let rest = text;
 
   for (;;) {
     rest = rest.trimStart();
     const match = /^"(?:[^"\\]|\\.)*"/.exec(rest) ?? /^'[^']*'/.exec(rest) ?? /^[A-Za-z0-9_-]+/.exec(rest);
 
-    if (match === null) return undefined;
+    if (match === null) {
+      return undefined;
+    }
     const raw = match[0];
     let key: string | undefined = raw;
 
@@ -51,15 +56,21 @@ function keyPath(text: string): { path: string[]; rest: string } | undefined {
     if (!/^[A-Za-z0-9_-]/.test(raw)) {
       const parsed = Toml.parse(`${raw} = 0`);
 
-      if (Result.isFailure(parsed)) return undefined;
+      if (Result.isFailure(parsed)) {
+        return undefined;
+      }
       key = Object.keys(parsed.success)[0];
     }
 
-    if (key === undefined) return undefined;
+    if (key === undefined) {
+      return undefined;
+    }
     path.push(key);
     rest = rest.slice(raw.length).trimStart();
 
-    if (!rest.startsWith(".")) return { path, rest };
+    if (!rest.startsWith(".")) {
+      return { path, rest };
+    }
     rest = rest.slice(1);
   }
 }
@@ -71,10 +82,14 @@ const ToolsDocument = looseStruct({ tools: Schema.optionalKey(Schema.Record(Sche
 function parsedWithout(text: string, keys: ReadonlySet<string>) {
   const parsed = Toml.parse(text);
 
-  if (Result.isFailure(parsed)) return undefined;
+  if (Result.isFailure(parsed)) {
+    return undefined;
+  }
   const read = decode(ToolsDocument, parsed.success);
 
-  if (Result.isFailure(read)) return undefined;
+  if (Result.isFailure(read)) {
+    return undefined;
+  }
   const { tools, ...rest } = read.success;
   const kept = Object.entries(tools ?? {}).filter(([key]) => !keys.has(key));
 
@@ -88,7 +103,7 @@ function parsedWithout(text: string, keys: ReadonlySet<string>) {
  * undefined when it doesn't, such as for an entry whose text office can't place.
  */
 export function withoutTools(text: string, keys: ReadonlySet<string>): string | undefined {
-  let table: string[] = [];
+  let table: Array<string> = [];
   let dropping = false;
 
   const kept = text.split("\n").filter(line => {
@@ -109,7 +124,9 @@ export function withoutTools(text: string, keys: ReadonlySet<string>): string | 
       return true;
     }
 
-    if (dropping) return false;
+    if (dropping) {
+      return false;
+    }
     const entry = keyPath(line);
     const full = entry !== undefined && entry.rest.startsWith("=") ? [...table, ...entry.path] : [];
 
@@ -132,7 +149,9 @@ export function withoutTools(text: string, keys: ReadonlySet<string>): string | 
 export function ownerProjection(text: string, held: ReadonlySet<string>): Result.Result<string, string> {
   const kept = withoutTools(text, held);
 
-  if (kept === undefined) return Result.fail(`${machineFile}'s entries for ${[...held].join(", ")} can't be taken out of what mise loads; write each as key = "version" under [tools]`);
+  if (kept === undefined) {
+    return Result.fail(`${machineFile}'s entries for ${[...held].join(", ")} can't be taken out of what mise loads; write each as key = "version" under [tools]`);
+  }
 
   return Result.succeed([`# office: ${machineFile} as mise loads it, without the shared tools the office's packages require (${[...held].join(", ")}), which office installs from office.lock. Written by office sync from ${machineFile}; edit that file instead.`, kept].join("\n"));
 }
@@ -146,7 +165,7 @@ function fragmentPath(office: Office, name: string): string {
 // package's fragment from one the office wrote itself.
 const marker = /^# The mise setup of package ([a-z0-9][a-z0-9-]*)\./;
 
-function header(name: string): string[] {
+function header(name: string): Array<string> {
   return [
     `# The mise setup of package ${name}. office sync writes this file and rewrites it on every sync, so`,
     "# change nothing here. mise loads it through a global conf.d link, which office sync places, so",
@@ -197,10 +216,14 @@ function afterInstall(item: ProjectedPackage): string {
 const installed = (path: string, executable: boolean) => Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
 
-  if ((yield* fs.stat(path)).type !== "File") return false;
+  if ((yield* fs.stat(path)).type !== "File") {
+    return false;
+  }
 
   // FileSystem's access checks no execute permission.
-  if (executable) yield* Effect.try(() => accessSync(path, constants.X_OK));
+  if (executable) {
+    yield* Effect.try(() => accessSync(path, constants.X_OK));
+  }
 
   return true;
 }).pipe(Effect.orElseSucceed(() => false));
@@ -214,7 +237,9 @@ const installed = (path: string, executable: boolean) => Effect.gen(function* ()
 function hostSection(office: Office, item: ProjectedPackage): string | undefined {
   const install = item.claims.install;
 
-  if (install === undefined) return undefined;
+  if (install === undefined) {
+    return undefined;
+  }
 
   const script = relative(office.dir, join(packageDeliveryDir(office.dir, item), install.script));
   const creates = install.ready.replace(/^~\//, "$HOME/");
@@ -237,7 +262,9 @@ function hostSection(office: Office, item: ProjectedPackage): string | undefined
 const fragmentSection = Effect.fnUntraced(function* (office: Office, item: ProjectedPackage) {
   const system = yield* systemSection(office, item);
 
-  if (Result.isFailure(system)) return Result.fail(system.failure);
+  if (Result.isFailure(system)) {
+    return Result.fail(system.failure);
+  }
 
   const tasks = item.claims.tasks.map(task => {
     const path = relative(office.dir, join(packageDeliveryDir(office.dir, item), task.script));
@@ -267,14 +294,20 @@ const packageFragments = Effect.fnUntraced(function* (office: Office) {
   const folder = join(office.dir, fragmentsFolder);
   const found = new Map<string, string>();
 
-  if (!(yield* exists(folder))) return found;
+  if (!(yield* exists(folder))) {
+    return found;
+  }
 
   for (const file of (yield* fs.readDirectory(folder)).sort()) {
-    if (!file.endsWith(".toml")) continue;
+    if (!file.endsWith(".toml")) {
+      continue;
+    }
 
     const owner = fragmentPackage(yield* fs.readFileString(join(folder, file)));
 
-    if (owner !== undefined) found.set(join(folder, file), owner);
+    if (owner !== undefined) {
+      found.set(join(folder, file), owner);
+    }
   }
 
   return found;
@@ -288,29 +321,39 @@ const removeEmptyFolders = Effect.fnUntraced(function* (office: Office) {
     const path = join(office.dir, folder);
 
     // FileSystem has no rmdir: a folder goes only with recursive, so it is removed only when found empty.
-    if ((yield* exists(path)) && (yield* fs.readDirectory(path)).length === 0) yield* fs.remove(path, { recursive: true });
+    if ((yield* exists(path)) && (yield* fs.readDirectory(path)).length === 0) {
+      yield* fs.remove(path, { recursive: true });
+    }
   }
 });
 
 /** What changed in a package's setup, from `before` (the fragment's old text) to now, one line each. */
 const sectionChanges = Effect.fnUntraced(function* (office: Office, item: ProjectedPackage, before: string, where: string) {
   const name = item.entry.name;
-  const lines: string[] = [];
+  const lines: Array<string> = [];
   const host = hostSection(office, item);
   const install = item.claims.install?.description ?? "its host install";
 
-  if (host === undefined && before.includes(hostMarker(item))) lines.push(`removed package ${name}'s install of ${install} from ${where}: its setup no longer selects the install`);
-  else if (host !== undefined && !before.includes(host.trim())) lines.push(`wrote package ${name}'s install of ${install} to ${where}: mise install installs it once, through the link (or mise run ${installTask(item)})`);
+  if (host === undefined && before.includes(hostMarker(item))) {
+    lines.push(`removed package ${name}'s install of ${install} from ${where}: its setup no longer selects the install`);
+  } else if (host !== undefined && !before.includes(host.trim())) {
+    lines.push(`wrote package ${name}'s install of ${install} to ${where}: mise install installs it once, through the link (or mise run ${installTask(item)})`);
+  }
 
   const system = item.system;
   const state = yield* systemState(office, item);
   const part = yield* systemSection(office, item);
   const wanted = Result.isSuccess(part) ? part.success : undefined;
 
-  if (system === undefined || state === undefined) return lines;
+  if (system === undefined || state === undefined) {
+    return lines;
+  }
 
-  if (wanted === undefined && before.includes(systemMarker(item))) lines.push(`removed package ${name}'s system setup, ${system.description}, from ${where}: ${state.applies ? "it no longer applies" : state.reason}; what it installed stays on the machine`);
-  else if (wanted !== undefined && !before.includes(wanted.trim())) lines.push(`wrote package ${name}'s system setup, ${system.description}, to ${where}: ${systemApplyCommand} offers to apply it on this machine (mise asks for sudo); nothing else does`);
+  if (wanted === undefined && before.includes(systemMarker(item))) {
+    lines.push(`removed package ${name}'s system setup, ${system.description}, from ${where}: ${state.applies ? "it no longer applies" : state.reason}; what it installed stays on the machine`);
+  } else if (wanted !== undefined && !before.includes(wanted.trim())) {
+    lines.push(`wrote package ${name}'s system setup, ${system.description}, to ${where}: ${systemApplyCommand} offers to apply it on this machine (mise asks for sudo); nothing else does`);
+  }
 
   return lines;
 });
@@ -320,9 +363,9 @@ const sectionChanges = Effect.fnUntraced(function* (office: Office, item: Projec
  * fragment of a package with none or that office.yaml no longer lists. `declared` names every
  * package office.yaml lists, so a package that fails to read keeps its fragment.
  */
-const syncFragments = Effect.fnUntraced(function* (office: Office, installed: ProjectedPackage[], declared: string[]) {
+const syncFragments = Effect.fnUntraced(function* (office: Office, installed: Array<ProjectedPackage>, declared: Array<string>) {
   const fs = yield* FileSystem.FileSystem;
-  const changes: Change[] = [];
+  const changes: Array<Change> = [];
 
   for (const item of installed) {
     const name = item.entry.name;
@@ -346,7 +389,9 @@ const syncFragments = Effect.fnUntraced(function* (office: Office, installed: Pr
     const section = composed.success;
 
     if (section === undefined) {
-      if (current === undefined) continue;
+      if (current === undefined) {
+        continue;
+      }
 
       yield* fs.remove(path);
       changes.push(...yield* sectionChanges(office, item, current, where), `deleted ${where}, as package ${name} has no mise setup here`);
@@ -356,7 +401,9 @@ const syncFragments = Effect.fnUntraced(function* (office: Office, installed: Pr
 
     const text = fragmentText(name, section);
 
-    if (text === current) continue;
+    if (text === current) {
+      continue;
+    }
 
     yield* fs.makeDirectory(join(office.dir, fragmentsFolder), { recursive: true });
     yield* fs.writeFileString(path, text);
@@ -367,7 +414,9 @@ const syncFragments = Effect.fnUntraced(function* (office: Office, installed: Pr
   }
 
   for (const [path, owner] of yield* packageFragments(office)) {
-    if (declared.includes(owner)) continue;
+    if (declared.includes(owner)) {
+      continue;
+    }
 
     yield* fs.remove(path);
     changes.push(`deleted ${relative(office.dir, path)}, the mise setup of package ${owner}, which office.yaml no longer lists`);
@@ -382,24 +431,28 @@ const syncFragments = Effect.fnUntraced(function* (office: Office, installed: Pr
  * Writes the packages' setup to their fragments. `declared` names every package office.yaml lists.
  * Returns one line per change; a refusal starts with FAILED.
  */
-export const syncTools = Effect.fn("mise.syncTools")(function* (office: Office, installed: ProjectedPackage[], declared: string[]) {
+export const syncTools = Effect.fn("mise.syncTools")(function* (office: Office, installed: Array<ProjectedPackage>, declared: Array<string>) {
   return yield* syncFragments(office, installed, declared);
 }, Effect.catchTag("PlatformError", platformFailure));
 
 /** Notes for a package's line in `office check`, and whether its setup is as it should be. */
-type FragmentReport = { ok: boolean; notes: string[] };
+type FragmentReport = { ok: boolean; notes: Array<string> };
 
 /** The host install's notes: whether what it creates exists. */
 const hostNotes = Effect.fnUntraced(function* (item: ProjectedPackage) {
   const install = item.claims.install;
 
-  if (install === undefined) return { ok: true, notes: [] } satisfies FragmentReport;
+  if (install === undefined) {
+    return { ok: true, notes: [] } satisfies FragmentReport;
+  }
   const what = install.description;
 
   // $HOME first, as the hook's test reads it.
   const path = install.ready.replace(/^~\//, `${(yield* machineFolders).home}/`);
 
-  if (yield* installed(path, install.executable)) return { ok: true, notes: [`${what} installed in ${install.ready}; ${afterInstall(item)}`] } satisfies FragmentReport;
+  if (yield* installed(path, install.executable)) {
+    return { ok: true, notes: [`${what} installed in ${install.ready}; ${afterInstall(item)}`] } satisfies FragmentReport;
+  }
 
   const wrong = install.executable ? "not an executable file" : "not a regular file";
   const state = (yield* exists(path)) ? `is ${wrong} in ${install.ready}` : `is missing from ${install.ready}`;
@@ -413,15 +466,23 @@ const setupNotes = Effect.fnUntraced(function* (office: Office, item: ProjectedP
   const path = fragmentPath(office, item.entry.name);
   const where = relative(office.dir, path);
 
-  if (!(yield* exists(path))) return section === undefined ? { ok: true, notes: [] } satisfies FragmentReport : { ok: false, notes: [`${where} doesn't exist, so the package's host install or system setup is missing; office sync writes it`] } satisfies FragmentReport;
+  if (!(yield* exists(path))) {
+    return section === undefined ? { ok: true, notes: [] } satisfies FragmentReport : { ok: false, notes: [`${where} doesn't exist, so the package's host install or system setup is missing; office sync writes it`] } satisfies FragmentReport;
+  }
 
   const text = yield* fs.readFileString(path);
 
-  if (fragmentPackage(text) !== item.entry.name) return { ok: false, notes: [`${where} is not the fragment office sync writes for this package; rename it`] } satisfies FragmentReport;
+  if (fragmentPackage(text) !== item.entry.name) {
+    return { ok: false, notes: [`${where} is not the fragment office sync writes for this package; rename it`] } satisfies FragmentReport;
+  }
 
-  if (section === undefined) return { ok: false, notes: [`${where} is left from a mise setup the package no longer has here; office sync deletes it`] } satisfies FragmentReport;
+  if (section === undefined) {
+    return { ok: false, notes: [`${where} is left from a mise setup the package no longer has here; office sync deletes it`] } satisfies FragmentReport;
+  }
 
-  if (text !== fragmentText(item.entry.name, section)) return { ok: false, notes: [`${where} lacks or differs from the package's host install or system setup; office sync rewrites it`] } satisfies FragmentReport;
+  if (text !== fragmentText(item.entry.name, section)) {
+    return { ok: false, notes: [`${where} lacks or differs from the package's host install or system setup; office sync rewrites it`] } satisfies FragmentReport;
+  }
 
   return { ok: true, notes: [`mise setup in ${where}`] } satisfies FragmentReport;
 });
@@ -435,7 +496,7 @@ export const fragmentNotes = Effect.fn("mise.fragmentNotes")(function* (office: 
 }, Effect.catchTag("PlatformError", platformFailure));
 
 /** Fragments of packages office.yaml no longer lists, for `office check`. */
-export const orphanFragments = Effect.fn("mise.orphanFragments")(function* (office: Office, declared: string[]) {
+export const orphanFragments = Effect.fn("mise.orphanFragments")(function* (office: Office, declared: Array<string>) {
   return [...yield* packageFragments(office)].flatMap(([path, owner]) => (declared.includes(owner) ? [] : [`${relative(office.dir, path)} holds the mise setup of package ${owner}, which office.yaml no longer lists (office sync deletes it)`]));
 }, Effect.catchTag("PlatformError", platformFailure));
 
@@ -461,7 +522,9 @@ export const strayFragments = Effect.fn("mise.strayFragments")(function* (office
   const fs = yield* FileSystem.FileSystem;
   const folder = join(office.dir, fragmentsFolder);
 
-  if (!(yield* exists(folder))) return [];
+  if (!(yield* exists(folder))) {
+    return [];
+  }
 
   const ours = yield* packageFragments(office);
 

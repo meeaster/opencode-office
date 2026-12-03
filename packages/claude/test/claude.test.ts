@@ -142,7 +142,9 @@ test("check warns, with the line to add, while the office's mise.toml doesn't pu
   const missing = { level: "warning" as const, message: `claude in a terminal here runs without the office's settings and session hooks; to run the package's launcher, add to the [env] of the office's mise.toml: ${launcherLine}` };
   const former = { level: "warning" as const, message: "mise.toml's _.path names {{ config_root }}/.office/claude/bin, which office no longer writes; remove it, and the .office/claude/ folder" };
   const problems = async (toml?: string) => {
-    if (toml !== undefined) write(join(office, "mise.toml"), toml);
+    if (toml !== undefined) {
+      write(join(office, "mise.toml"), toml);
+    }
 
     return run(claude.check!(checkInputs(office)));
   };

@@ -1,13 +1,16 @@
 import { join } from "node:path";
-import { Effect, FileSystem, Result } from "effect";
+import type { FileSystem } from "effect";
+import { Effect, Result } from "effect";
 import type { OptionalIntegration } from "./integrations.ts";
-import { type PackageJson, readPackageJson } from "../sources/manifest.ts";
+import { readPackageJson } from "../sources/manifest.ts";
+import type { PackageJson } from "../sources/manifest.ts";
 import { markedDefinition } from "../../../sdk/mark.ts";
 import { effectDefinition } from "./effect-definition.ts";
 import { registerSdk } from "./sdk.ts";
-import { type PackageManifest, parseManifest } from "../sources/manifest-schema.ts";
+import { parseManifest } from "../sources/manifest-schema.ts";
+import type { PackageManifest } from "../sources/manifest-schema.ts";
 
-type Definition = { manifest: PackageManifest; file: string; integrations: OptionalIntegration[] };
+type Definition = { manifest: PackageManifest; file: string; integrations: Array<OptionalIntegration> };
 
 /**
  * Read one definition: the file the package's package.json names in `office.definition`, loaded
@@ -17,18 +20,22 @@ type Definition = { manifest: PackageManifest; file: string; integrations: Optio
  * Its optional integrations are listed from package.json; no integration module is imported here.
  */
 export const readDefinition = Effect.fn("definitions.readDefinition")(function* (dir: string, name: string, where: string, { verifyCopy, checked, root = dir }: { verifyCopy?: Effect.Effect<unknown, { readonly message: string }, FileSystem.FileSystem>; checked?: PackageJson; root?: string } = {}) {
-  const failed = (file: string, error: { readonly message: string }): Result.Result<Definition, string[]> => Result.fail([`${file}: ${error.message}`]);
+  const failed = (file: string, error: { readonly message: string }): Result.Result<Definition, Array<string>> => Result.fail([`${file}: ${error.message}`]);
 
   // A pulled-in copy is checked against its record first, its package.json included.
   if (verifyCopy) {
     const verified = yield* Effect.result(verifyCopy);
 
-    if (Result.isFailure(verified)) return failed(where, verified.failure);
+    if (Result.isFailure(verified)) {
+      return failed(where, verified.failure);
+    }
   }
 
   const json = checked ? Result.succeed(checked) : yield* readPackageJson(dir, name);
 
-  if (Result.isFailure(json)) return Result.fail(json.failure.map(error => `${where}: ${error}`));
+  if (Result.isFailure(json)) {
+    return Result.fail(json.failure.map(error => `${where}: ${error}`));
+  }
   const { definition } = json.success;
   const file = `${where}/${definition}`;
   const path = join(root, definition);
@@ -38,15 +45,23 @@ export const readDefinition = Effect.fn("definitions.readDefinition")(function* 
   // that throws while it loads is the definition's problem.
   const loaded = yield* Effect.try({ try: (): unknown => require(path).default, catch: error => error instanceof Error ? error : new Error(String(error)) }).pipe(Effect.result);
 
-  if (Result.isFailure(loaded)) return failed(file, loaded.failure);
+  if (Result.isFailure(loaded)) {
+    return failed(file, loaded.failure);
+  }
   const document = loaded.success;
 
-  if (!markedDefinition(document)) return Result.fail([`${file}: the definition must be the result of Package.define from @office/sdk`]);
+  if (!markedDefinition(document)) {
+    return Result.fail([`${file}: the definition must be the result of Package.define from @office/sdk`]);
+  }
   const result = yield* Effect.try({ try: () => parseManifest(name, effectDefinition(name, document)), catch: error => error instanceof Error ? error : new Error(String(error)) }).pipe(Effect.result);
 
-  if (Result.isFailure(result)) return failed(file, result.failure);
+  if (Result.isFailure(result)) {
+    return failed(file, result.failure);
+  }
 
-  if (Result.isFailure(result.success)) return Result.fail(result.success.failure.map((error) => `${file}: ${error}`));
+  if (Result.isFailure(result.success)) {
+    return Result.fail(result.success.failure.map((error) => `${file}: ${error}`));
+  }
 
   return Result.succeed({ manifest: result.success.success, file, integrations: [...json.success.integrations].map(([provider, module]) => ({ provider, module })) });
 });

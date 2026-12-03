@@ -13,13 +13,13 @@ const installed = (dir: string) => lstatSync(join(dir, ".office/packages/office"
 
 /** A definition declaring `jobs` to the cron registry (handles match by id, so it needs no import). */
 const handle = 'const cron = { jobs: Registry.define({id:"cron.jobs",schema:Schema.Struct({})}) };';
-const declaring = (jobs: object[], extra = "") => definitionText(`{setup: c => Effect.gen(function* () {for (const job of ${JSON.stringify(jobs)}) yield* cron.jobs.add(c, job); ${extra}})}`, handle);
+const declaring = (jobs: Array<object>, extra = "") => definitionText(`{setup: c => Effect.gen(function* () {for (const job of ${JSON.stringify(jobs)}) yield* cron.jobs.add(c, job); ${extra}})}`, handle);
 
 /** office.yaml's cron entry, keeping the office's two default jobs off unless asked. */
 const cronEntry = (settings = "") => `  - name: cron\n    settings: {overrides: {package.references.update: {enabled: false}, package.office.upgrade-tools: {enabled: false}}${settings}}\n`;
 
 /** Like `declaring`, printing to standard output as the module loads and while its setup runs, awaited parts included. */
-const noisy = (jobs: object[]) => definitionText(
+const noisy = (jobs: Array<object>) => definitionText(
   `{setup: c => Effect.gen(function* () {for (const job of ${JSON.stringify(jobs)}) yield* cron.jobs.add(c, job); console.log("setup log"); process.stdout.write("setup write\\n"); yield* Effect.promise(() => Promise.resolve()); console.info("setup later");})}`,
   `${handle}\nconsole.log("module log");`,
 );
@@ -30,7 +30,7 @@ test("jobs from packages and the office's settings: listed without a sync and ru
   const noise = "module log\nsetup log\nsetup write\nsetup later\n";
 
   // A caller reads cron list's standard output as data: what packages print while loading goes to standard error.
-  const streams = (...args: string[]) => {
+  const streams = (...args: Array<string>) => {
     const result = Bun.spawnSync([exe, "--office", dir, ...args], { cwd: root, env });
 
     expect(result.exitCode, result.stderr.toString()).toBe(0);
@@ -59,7 +59,9 @@ test("jobs from packages and the office's settings: listed without a sync and ru
   expect(read(join(dir, "heartbeat-ran"))).toBe(`${dir}\n`);
   expect(read(join(dir, "launcher"))).toBe(exe);
 
-  for (const id of ["package.office.upgrade-tools", "package.report.nope", "office.nope"]) expect(cli(1, "cron", "run", id)).toContain(`cron ${id}: not enabled for this office`);
+  for (const id of ["package.office.upgrade-tools", "package.report.nope", "office.nope"]) {
+    expect(cli(1, "cron", "run", id)).toContain(`cron ${id}: not enabled for this office`);
+  }
   expect(cli(1, "cron", "run")).toContain("usage: office cron run <job-id>");
 
   // With no job that applies, the list is empty, also with a package printing as it loads.
@@ -74,7 +76,9 @@ test("jobs from packages and the office's settings: listed without a sync and ru
   for (const old of [`${current}cron: {heartbeat: {schedule: '@hourly', script: scripts/heartbeat.sh}}\n`, current.replace("  - name: report\n", "  - name: report\n    cron: {digest: {enabled: false}}\n")]) {
     write(config, old);
 
-    for (const command of [["sync"], ["check"], ["cron", "list"]]) expect(cli(1, ...command)).toMatch(/office\.yaml is not valid:\n {2}(packages\[\d+\]\.)?cron: must be a mapping of/);
+    for (const command of [["sync"], ["check"], ["cron", "list"]]) {
+      expect(cli(1, ...command)).toMatch(/office\.yaml is not valid:\n {2}(packages\[\d+\]\.)?cron: must be a mapping of/);
+    }
   }
 }, 60_000);
 
@@ -148,15 +152,19 @@ test("a broken package stops a named run, of a package's job and of the office's
   write(join(a, "document"), "advanced A");
   const advanced = commit(a);
 
-  for (const id of [job, "office.mine"]) expect(cli(1, "cron", "run", id)).toContain("broken docs");
+  for (const id of [job, "office.mine"]) {
+    expect(cli(1, "cron", "run", id)).toContain("broken docs");
+  }
   expect(existsSync(join(dir, "mine-ran"))).toBe(false);
   expect(git(["rev-parse", "HEAD"], checkout)).not.toBe(advanced);
 
   // A definition that imports but whose setup throws, after writing a marker that shows it ran, stops them too.
-  writePackage(module, definitionText('{setup: () => Effect.sync(() => appendFileSync(process.env.PROBE, "set up\\n")).pipe(Effect.andThen(Effect.fail(new PackageError({message: "docs setup broken"}))))}', 'import {appendFileSync} from "node:fs";'));
+  writePackage(module, definitionText(String.raw`{setup: () => Effect.sync(() => appendFileSync(process.env.PROBE, "set up\n")).pipe(Effect.andThen(Effect.fail(new PackageError({message: "docs setup broken"}))))}`, 'import {appendFileSync} from "node:fs";'));
   rmSync(probe, { force: true });
 
-  for (const id of [job, "office.mine"]) expect(cli(1, "cron", "run", id)).toContain("package docs: docs setup broken");
+  for (const id of [job, "office.mine"]) {
+    expect(cli(1, "cron", "run", id)).toContain("package docs: docs setup broken");
+  }
   expect(read(probe)).toBe("set up\nset up\n");
   expect(existsSync(join(dir, "mine-ran"))).toBe(false);
   expect(git(["rev-parse", "HEAD"], checkout)).not.toBe(advanced);

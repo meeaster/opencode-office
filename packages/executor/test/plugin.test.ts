@@ -11,10 +11,12 @@ import { bundlePlugin } from "../../../src/tool.ts";
 import { run } from "../../../test/support/effect.ts";
 import { effectPluginContext, importPlugin, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 
-const scratch: string[] = [];
+const scratch: Array<string> = [];
 
 afterEach(() => {
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of scratch.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 function write(path: string, text: string) {
@@ -33,8 +35,8 @@ test("the plugin attaches the office's Executor apps as the executor entry, from
   await run(writeAppliedSnapshot(office, { executor: { catalog_apps: ["github"] } }));
 
   const plugin = await importPlugin<Plugin.Plugin>(join(office, ".opencode/plugins/executor/index.js"));
-  const prompts: ((event: SessionPrompt) => Effect.Effect<void>)[] = [];
-  const changes: [string, string | undefined][] = [];
+  const prompts: Array<(event: SessionPrompt) => Effect.Effect<void>> = [];
+  const changes: Array<[string, string | undefined]> = [];
   const registered = { dispose: Effect.void };
   // SAFETY: The plugin's prompt hook reads only the session ID.
   const prompt = (sessionID: string) => Effect.runPromise(prompts[0]({ sessionID } as SessionPrompt));

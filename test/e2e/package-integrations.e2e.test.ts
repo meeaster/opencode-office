@@ -106,7 +106,9 @@ test("a consumer works alone, with its provider selected adding nothing, adding,
     expect(json(exe, f, "chatgpt-routing", "direct")).toEqual(["gmail", "calendar"]);
     expect(evaluated(f)).toEqual([]);
 
-    if (!synced) f.cli(0, "sync", "--packages");
+    if (!synced) {
+      f.cli(0, "sync", "--packages");
+    }
   }
 
   expect(runtime(f)).toEqual({ direct: ["gmail", "calendar"], app: null });

@@ -6,7 +6,8 @@
 // `office up` runs the versions it last applied (the state folder's applied.json) and says what
 // office.yaml has moved to since; `office up --upgrade` applies those, after backing up what the
 // upgrade migrates. Neither ever runs an older Executor than the office has run.
-import { Cause, Clock, Console, Effect, Exit, FileSystem, Option, type PlatformError, Schedule, Stream } from "effect";
+import { Cause, Clock, Console, Effect, Exit, FileSystem, Option, Schedule, Stream } from "effect";
+import type { PlatformError } from "effect";
 import { Command, Flag } from "effect/cli";
 import * as HttpClient from "effect/http/HttpClient";
 import { ChildProcess } from "effect/process";
@@ -19,9 +20,11 @@ import { releaseMachine as releaseOwnedMachine } from "../features/machine/owned
 import { machineReconciliation } from "../features/machine/plan.ts";
 import { progress, say, streamChecked, warn } from "../report/index.ts";
 import { displayLines } from "../report/reporter.ts";
-import { type Gathered, gatherPackages, problemLines } from "../gather.ts";
+import { gatherPackages, problemLines } from "../gather.ts";
+import type { Gathered } from "../gather.ts";
 import { runPackageHooks } from "../lifecycle-inputs.ts";
-import { type Office, OfficeError, readEnvFile } from "../office.ts";
+import { OfficeError, readEnvFile } from "../office.ts";
+import type { Office } from "../office.ts";
 import { markServerStopped, planServer, serverIncumbent, startServer } from "../features/opencode/host-server.ts";
 import { claim } from "../features/machine/record.ts";
 import { globalConfD } from "../features/mise-integration/machine-files.ts";
@@ -29,7 +32,8 @@ import { installSfw, miseInstallCommand } from "../features/tools/firewall.ts";
 import { applyMise } from "../features/tools/mise/pinned.ts";
 import { removeUnwantedServer, requireServerConsent, stopRecordedServer, writeServerUnit } from "../features/opencode/server-units.ts";
 import { machineFiles } from "../features/mise-integration/delivery.ts";
-import { appliedSpawns, packageComposeFile, serviceFiles, serviceSettings, type UpgradedServices } from "../features/compose/services.ts";
+import { appliedSpawns, packageComposeFile, serviceFiles, serviceSettings } from "../features/compose/services.ts";
+import type { UpgradedServices } from "../features/compose/services.ts";
 import { preparePackageServices } from "../features/compose/package-services.ts";
 import { sweepSpawned } from "../features/compose/package-spawns.ts";
 import { precheckUnits, reconcileUnits, removeUnits } from "../features/systemd/units.ts";
@@ -61,7 +65,9 @@ const platformFailure = (error: PlatformError.PlatformError) => new OfficeError(
 export const runningPins = Effect.fn("compose.runningPins")(function* (office: Office) {
   const applied = yield* readApplied(office);
 
-  if (applied !== undefined) return applied.pins;
+  if (applied !== undefined) {
+    return applied.pins;
+  }
 
   return yield* anyFailure(wantedPins(office)).pipe(Effect.orElseSucceed(() => defaultPins));
 });
@@ -91,7 +97,7 @@ type ComposeOptions = { capture?: boolean; pins?: Lock };
  * group, so Ctrl+C reaches it as it does office. A failure reads as execFileSync's did: the command,
  * then what it printed on stderr.
  */
-export const compose = Effect.fn("compose.compose")(function* (office: Office, args: string[], { capture = false, pins }: ComposeOptions = {}) {
+export const compose = Effect.fn("compose.compose")(function* (office: Office, args: Array<string>, { capture = false, pins }: ComposeOptions = {}) {
   const env = yield* environment(office, pins ?? (yield* runningPins(office)));
   const argv = yield* composeArguments(office, args);
 
@@ -108,7 +114,9 @@ export const compose = Effect.fn("compose.compose")(function* (office: Office, a
     return { status: Number(status), stdout, stderr };
   })).pipe(Effect.mapError(platformFailure));
 
-  if (result.status !== 0) return yield* new OfficeError({ message: `Command failed: docker ${argv.join(" ")}${result.stderr === "" ? "" : `\n${result.stderr}`}` });
+  if (result.status !== 0) {
+    return yield* new OfficeError({ message: `Command failed: docker ${argv.join(" ")}${result.stderr === "" ? "" : `\n${result.stderr}`}` });
+  }
 
   return result.stdout.trim();
 });
@@ -117,7 +125,7 @@ export const compose = Effect.fn("compose.compose")(function* (office: Office, a
  * `docker compose` for the office without blocking, its output to the running stage (Compose's
  * progress goes to a taskLog on a terminal, and is kept back without one unless it fails).
  */
-const composeStreamed = Effect.fnUntraced(function* (office: Office, args: string[], { pins }: Omit<ComposeOptions, "capture"> = {}) {
+const composeStreamed = Effect.fnUntraced(function* (office: Office, args: Array<string>, { pins }: Omit<ComposeOptions, "capture"> = {}) {
   const env = yield* environment(office, pins ?? (yield* runningPins(office)));
   const argv = yield* composeArguments(office, args);
 
@@ -126,15 +134,19 @@ const composeStreamed = Effect.fnUntraced(function* (office: Office, args: strin
 });
 
 /** The `docker compose` arguments for the office: its project and files, in the order Compose merges them, then `args`. */
-export const composeArguments = Effect.fn("compose.composeArguments")(function* (office: Office, args: string[]) {
+export const composeArguments = Effect.fn("compose.composeArguments")(function* (office: Office, args: Array<string>) {
   const fs = yield* FileSystem.FileSystem;
   const files = ["-f", yield* unpackedCompose()];
 
   // After the tool's file, so they can't change executor, and before the office's own, which can
   // override a package's service.
-  for (const file of yield* serviceFiles(office)) files.push("-f", file);
+  for (const file of yield* serviceFiles(office)) {
+    files.push("-f", file);
+  }
 
-  if (yield* fs.exists(join(office.dir, "compose.yaml")).pipe(Effect.orElseSucceed(() => false))) files.push("-f", join(office.dir, "compose.yaml"));
+  if (yield* fs.exists(join(office.dir, "compose.yaml")).pipe(Effect.orElseSucceed(() => false))) {
+    files.push("-f", join(office.dir, "compose.yaml"));
+  }
 
   return ["compose", "-p", `office-${office.name}`, ...files, ...args];
 });
@@ -153,7 +165,9 @@ const prepareState = Effect.fnUntraced(function* (office: Office) {
 const offerExecutorAddress = Effect.fnUntraced(function* (office: Office) {
   const key = yield* anyFailure(connection(office)).pipe(Effect.orElseSucceed(() => undefined));
 
-  if (key === undefined) return yield* say("no Executor token yet, so sessions can't reach the office-executor MCP server; see README.md", "office: ");
+  if (key === undefined) {
+    return yield* say("no Executor token yet, so sessions can't reach the office-executor MCP server; see README.md", "office: ");
+  }
 
   yield* writeExecutorAddress(office);
 });
@@ -168,13 +182,15 @@ const removeExecutorAddress = Effect.fnUntraced(function* (office: Office) {
  * Runs `mise install` in `dir`, through sfw where it applies, its output to the running stage; a
  * failure must not keep the office from starting, so it is a warning with mise's last lines.
  */
-const miseInstall = Effect.fnUntraced(function* (office: Office, dir: string, trust: string[] = []) {
+const miseInstall = Effect.fnUntraced(function* (office: Office, dir: string, trust: Array<string> = []) {
   yield* progress(`installing tools with mise in ${dir}`);
 
   yield* anyFailure(Effect.gen(function* () {
     const service = yield* Mise;
 
-    for (const config of trust) yield* service.trust(yield* hostTool("mise"), config);
+    for (const config of trust) {
+      yield* service.trust(yield* hostTool("mise"), config);
+    }
 
     yield* service.installConfig(yield* miseInstallCommand(office, yield* hostTool("mise")), dir);
   })).pipe(Effect.catch(error => {
@@ -195,9 +211,13 @@ const installTools = Effect.fnUntraced(function* (office: Office) {
   const fs = yield* FileSystem.FileSystem;
   const config = join(office.dir, "mise.toml");
 
-  if (yield* fs.exists(config).pipe(Effect.orElseSucceed(() => false))) yield* miseInstall(office, office.dir, [config]);
+  if (yield* fs.exists(config).pipe(Effect.orElseSucceed(() => false))) {
+    yield* miseInstall(office, office.dir, [config]);
+  }
 
-  if ((yield* machineFiles(office)).length === 0) return;
+  if ((yield* machineFiles(office)).length === 0) {
+    return;
+  }
 
   if ((yield* claim(office)).kind !== "ours") {
     const confD = yield* globalConfD();
@@ -209,7 +229,7 @@ const installTools = Effect.fnUntraced(function* (office: Office) {
 });
 
 /** Runs docker without blocking, its output (such as BuildKit's plain progress) to the running stage. */
-const docker = (args: string[]) => streamChecked("docker", args);
+const docker = (args: Array<string>) => streamChecked("docker", args);
 
 /** The image that runs the backups of Docker volumes. */
 const backupImage = "debian:13-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2";
@@ -227,7 +247,9 @@ const backUpVolume = Effect.fnUntraced(function* (dir: string, volume: string, f
 /** The Docker CLI doesn't distinguish a missing volume from denied access by exit code.
  * Require its exact name before mounting it for backup; never turn lookup failure into a skip. */
 const requireBackupVolume = Effect.fnUntraced(function* (volume: string) {
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(volume)) return yield* new OfficeError({ message: "package volume backup requires a resolved Docker volume name" });
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(volume)) {
+    return yield* new OfficeError({ message: "package volume backup requires a resolved Docker volume name" });
+  }
 
   // Undefined when docker didn't start or didn't finish within 30 seconds.
   const result = yield* Effect.scoped(Effect.gen(function* () {
@@ -237,7 +259,9 @@ const requireBackupVolume = Effect.fnUntraced(function* (volume: string) {
     return { status: Number(status), stdout };
   })).pipe(Effect.timeoutOption("30 seconds"), Effect.map(Option.getOrUndefined), Effect.orElseSucceed(() => undefined));
 
-  if (result?.status === 0 && result.stdout.replace(/\r?\n$/, "") === volume) return;
+  if (result?.status === 0 && result.stdout.replace(/\r?\n$/, "") === volume) {
+    return;
+  }
 
   const status = result === undefined ? "did not complete" : result.status === 0 ? "unexpected name" : `exit ${result.status}`;
 
@@ -249,13 +273,15 @@ const requireBackupVolume = Effect.fnUntraced(function* (volume: string) {
  * volumes its applied file declares. If any cannot be verified, keep the applied definition.
  * Succeeds with where each went.
  */
-const backUpPackages = Effect.fnUntraced(function* (office: Office, upgraded: UpgradedServices[]) {
+const backUpPackages = Effect.fnUntraced(function* (office: Office, upgraded: Array<UpgradedServices>) {
   const fs = yield* FileSystem.FileSystem;
   const dir = join(office.state, "backups");
-  const written: string[] = [];
+  const written: Array<string> = [];
 
   for (const item of upgraded) {
-    if (item.services.length > 0) yield* composeStreamed(office, ["stop", ...item.services]);
+    if (item.services.length > 0) {
+      yield* composeStreamed(office, ["stop", ...item.services]);
+    }
 
     for (const volume of item.volumes) {
       yield* requireBackupVolume(volume);
@@ -275,7 +301,7 @@ const backUpPackages = Effect.fnUntraced(function* (office: Office, upgraded: Up
 const backUp = Effect.fnUntraced(function* (office: Office, tools: Set<string>, from: Lock) {
   const fs = yield* FileSystem.FileSystem;
   const dir = join(office.state, "backups");
-  const written: string[] = [];
+  const written: Array<string> = [];
 
   yield* fs.makeDirectory(dir, { recursive: true }).pipe(Effect.mapError(platformFailure));
 
@@ -315,7 +341,9 @@ const waitForExecutor = Effect.gen(function* () {
 const choosePins = Effect.fnUntraced(function* (office: Office, upgrade: boolean) {
   const applied = yield* readApplied(office);
 
-  if (applied === undefined) return { pins: yield* wantedPins(office), moved: [] };
+  if (applied === undefined) {
+    return { pins: yield* wantedPins(office), moved: [] };
+  }
 
   if (!upgrade) {
     yield* anyFailure(Effect.gen(function* () {
@@ -339,9 +367,13 @@ const choosePins = Effect.fnUntraced(function* (office: Office, upgrade: boolean
 
 /** Says what the shared tools' step said; a failure stops up, naming each line that failed. */
 const sharedToolsOutcome = Effect.fnUntraced(function* ({ lines, failures }: ToolOutcome) {
-  for (const line of lines) yield* say(line, "office: ");
+  for (const line of lines) {
+    yield* say(line, "office: ");
+  }
 
-  if (failures.length > 0) return yield* new OfficeError({ message: `the packages' shared tools stopped office up: ${failures.join("; ")}` });
+  if (failures.length > 0) {
+    return yield* new OfficeError({ message: `the packages' shared tools stopped office up: ${failures.join("; ")}` });
+  }
 });
 
 /**
@@ -352,10 +384,14 @@ const sharedToolsOutcome = Effect.fnUntraced(function* ({ lines, failures }: Too
 export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade = false, gathered }: { upgrade?: boolean; gathered?: Gathered } = {}) {
   const packages = gathered ?? (yield* gatherPackages(office));
 
-  if (!packages.complete) return yield* new OfficeError({ message: `packages didn't load, so nothing was started: ${problemLines(packages.problems).join("; ") || `not loaded: ${[...packages.unread].join(", ")}`}; fix them and run office sync, then office up` });
+  if (!packages.complete) {
+    return yield* new OfficeError({ message: `packages didn't load, so nothing was started: ${problemLines(packages.problems).join("; ") || `not loaded: ${[...packages.unread].join(", ")}`}; fix them and run office sync, then office up` });
+  }
   const managed = office.opencode.managed !== undefined;
 
-  if (managed) yield* requireServerConsent(office);
+  if (managed) {
+    yield* requireServerConsent(office);
+  }
 
   yield* progress("checking secrets, state and versions");
   yield* fromPackage(prepareSecrets(office.dir, office.secrets?.executor_owner, secretsTools(office), emailPattern));
@@ -390,13 +426,21 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
     const mise = moved.find((move) => move.tool === "mise");
 
     // Before anything stops: a mise that can't be installed leaves the office running as it was.
-    if (mise !== undefined) for (const line of yield* applyMise(office, mise.from, pins.mise)) yield* say(line, "office: ");
-
-    if (moved.length > 0 && from !== undefined) {
-      for (const path of yield* backUp(office, new Set(moved.map((move) => move.tool)), from)) yield* say(`backed up to ${path}`, "office: ");
+    if (mise !== undefined) {
+      for (const line of yield* applyMise(office, mise.from, pins.mise)) {
+        yield* say(line, "office: ");
+      }
     }
 
-    for (const path of yield* backUpPackages(office, services.upgraded)) yield* say(`backed up to ${path}`, "office: ");
+    if (moved.length > 0 && from !== undefined) {
+      for (const path of yield* backUp(office, new Set(moved.map((move) => move.tool)), from)) {
+        yield* say(`backed up to ${path}`, "office: ");
+      }
+    }
+
+    for (const path of yield* backUpPackages(office, services.upgraded)) {
+      yield* say(`backed up to ${path}`, "office: ");
+    }
   }
 
   // What the services of a package that stops created themselves goes with them, as on office down.
@@ -411,7 +455,9 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
   // Before the tools, so their installs go through it.
   yield* progress("installing Socket Firewall");
 
-  for (const line of yield* installSfw(office, pins.sfw)) yield* say(line);
+  for (const line of yield* installSfw(office, pins.sfw)) {
+    yield* say(line);
+  }
 
   // The packages' shared tools: plain up installs what is missing and holds the rest; --upgrade
   // stages every change first. A refusal or failed stage switches nothing and stops up here,
@@ -421,7 +467,9 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
   yield* progress("installing the packages' shared tools");
   const tools = yield* reconcileTools(office, packages, { upgrade });
 
-  if (tools.failures.length > 0) yield* writeApplied(office, pins);
+  if (tools.failures.length > 0) {
+    yield* writeApplied(office, pins);
+  }
   yield* sharedToolsOutcome(tools);
 
   yield* installTools(office);
@@ -431,11 +479,17 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
   yield* writeApplied(office, pins);
   const units = yield* reconcileUnits(office, packages, { upgrade });
 
-  for (const line of units.lines) yield* say(line, "office: ");
+  for (const line of units.lines) {
+    yield* say(line, "office: ");
+  }
 
-  for (const line of units.pending) yield* say(`pending: ${line}`, "office: ");
+  for (const line of units.pending) {
+    yield* say(`pending: ${line}`, "office: ");
+  }
 
-  if (units.failed.length > 0) return yield* new OfficeError({ message: `packages' user units: ${units.failed.join("; ")}; office up stopped there, before ${managed ? "the managed OpenCode server and " : ""}the packages' up functions` });
+  if (units.failed.length > 0) {
+    return yield* new OfficeError({ message: `packages' user units: ${units.failed.join("; ")}; office up stopped there, before ${managed ? "the managed OpenCode server and " : ""}the packages' up functions` });
+  }
 
   if (managed) {
     yield* progress("starting the managed OpenCode server");
@@ -469,7 +523,9 @@ export const startExecutor = Effect.fn("compose.startExecutor")(function* (offic
   yield* composeStreamed(office, ["up", "-d", "executor"], { pins });
   yield* progress("waiting for Executor to answer");
 
-  if (!(yield* waitForExecutor)) return yield* new OfficeError({ message: "Executor didn't become ready; fix its startup and rerun office setup" });
+  if (!(yield* waitForExecutor)) {
+    return yield* new OfficeError({ message: "Executor didn't become ready; fix its startup and rerun office setup" });
+  }
 });
 
 /** Removes every file the office wrote on this machine, and its consent; succeeds with what changed. */
@@ -486,7 +542,9 @@ export const releaseMachine = Effect.fn("compose.releaseMachine")(function* (off
 export const down = Effect.fn("compose.down")(function* (office: Office) {
   // Whatever stops removing the units, the managed server still stops.
   const removed = yield* Effect.exit(Effect.gen(function* () {
-    for (const line of yield* removeUnits(office)) yield* say(line, "office: ");
+    for (const line of yield* removeUnits(office)) {
+      yield* say(line, "office: ");
+    }
   }));
 
   yield* markServerStopped(office);

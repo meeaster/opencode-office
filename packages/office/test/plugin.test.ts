@@ -33,15 +33,15 @@ afterEach(async () => {
 const skill = (id: string, path: string) => ({ id, name: id, description: id, path, content: "" }) as Skill.Info;
 
 /** The office plugin started with fake domains that apply skill transforms in registration order, as OpenCode does. */
-async function started(settings: { ignore_claude_synced_skills: boolean; ignore_skill_folders: string[] }) {
+async function started(settings: { ignore_claude_synced_skills: boolean; ignore_skill_folders: Array<string> }) {
   const plugin = await officePlugin<Plugin.Plugin>("office", office, { office: settings });
-  const transforms: ((editor: SkillEditor) => void)[] = [];
-  const registrations: (() => void)[] = [];
-  const reloads: (() => void)[] = [];
-  const mcpReloads: (() => void)[] = [];
-  const prompts: ((event: SessionHooks["prompt"]) => Effect.Effect<void>)[] = [];
-  const puts: { key: string; value: unknown }[] = [];
-  const tools: Tool.Info[] = [];
+  const transforms: Array<(editor: SkillEditor) => void> = [];
+  const registrations: Array<() => void> = [];
+  const reloads: Array<() => void> = [];
+  const mcpReloads: Array<() => void> = [];
+  const prompts: Array<(event: SessionHooks["prompt"]) => Effect.Effect<void>> = [];
+  const puts: Array<{ key: string; value: unknown }> = [];
+  const tools: Array<Tool.Info> = [];
   const servers = new Map<string, Mcp.ServerConfig>();
   let mcp: ((editor: MCPEditor) => void) | undefined;
   // SAFETY: The fixture creates an absolute directory, the only location field the plugin uses.
@@ -57,12 +57,14 @@ async function started(settings: { ignore_claude_synced_skills: boolean; ignore_
       update: () => {},
     };
 
-    for (const transform of [...transforms]) transform(editor);
+    for (const transform of [...transforms]) {
+      transform(editor);
+    }
 
     return skills;
   };
 
-  const next = (waiting: (() => void)[]) => new Promise<void>(resolve => waiting.push(resolve));
+  const next = (waiting: Array<() => void>) => new Promise<void>(resolve => waiting.push(resolve));
 
   close = await startPlugin(plugin, effectPluginContext({
     location,

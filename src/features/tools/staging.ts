@@ -25,9 +25,11 @@ import { Effect, FileSystem, Result } from "effect";
 import type { Release } from "../../../packages/tools/handles.ts";
 import { OfficeError } from "../../office.ts";
 import { releaseAgeVariables } from "./sfw.ts";
-import { type AppliedExecutable, ownedFolder, projectionPath, toolsState } from "./applied.ts";
+import { ownedFolder, projectionPath, toolsState } from "./applied.ts";
+import type { AppliedExecutable } from "./applied.ts";
 import { fileSha256 } from "./download.ts";
-import { type Isolation, lastLines, Mise, type MiseFailed } from "./mise/mise.ts";
+import { lastLines, Mise } from "./mise/mise.ts";
+import type { Isolation, MiseFailed } from "./mise/mise.ts";
 import type { SelectionInputs } from "./selection.ts";
 
 /** A staged release: its identity (each executable's SHA-256 as staged), and each executable's path and SHA-256. */
@@ -72,7 +74,9 @@ function toolFolder(tool: string): string {
 
 /** A version as a folder name; a failure for one that would be a path. */
 function versionFolder(tool: string, version: string): Result.Result<string, OfficeError> {
-  if (version === "" || version.includes("/") || version.includes("\\") || /^\.+$/.test(version)) return Result.fail(failure(`tool ${tool}'s version ${JSON.stringify(version)} can't name a folder`));
+  if (version === "" || version.includes("/") || version.includes("\\") || /^\.+$/.test(version)) {
+    return Result.fail(failure(`tool ${tool}'s version ${JSON.stringify(version)} can't name a folder`));
+  }
 
   return Result.succeed(version);
 }
@@ -90,7 +94,7 @@ function identityOf(bin: Readonly<Record<string, AppliedExecutable>>): string {
 }
 
 /** A mise-managed tool to stage: its backend-qualified name, exact version, its executables and its consumers' age. */
-export type ManagedRelease = { tool: string; version: string; bin: readonly string[]; age: string };
+export type ManagedRelease = { tool: string; version: string; bin: ReadonlyArray<string>; age: string };
 
 /**
  * Installs `release` fresh with mise into a new data folder of its own in the office's tool state,
@@ -117,7 +121,9 @@ export const stageManaged = Effect.fn("staging.stageManaged")(function* (office:
     const real = yield* fs.realPath(data);
 
     const contained = Effect.fnUntraced(function* (path: string, what: string) {
-      if (!(yield* present(path)) || !inside(real, yield* fs.realPath(path))) return yield* failure(`tool ${spec}: mise names ${path} for ${what}, which isn't inside its fresh install in ${data}`);
+      if (!(yield* present(path)) || !inside(real, yield* fs.realPath(path))) {
+        return yield* failure(`tool ${spec}: mise names ${path} for ${what}, which isn't inside its fresh install in ${data}`);
+      }
 
       return path;
     });
@@ -130,7 +136,9 @@ export const stageManaged = Effect.fn("staging.stageManaged")(function* (office:
     for (const name of release.bin) {
       const path = yield* contained(yield* attempt(service.toolExecutable(mise, isolation, spec, name), `finding executable ${name} of tool ${spec}`), `executable ${name}`);
 
-      if (!(yield* executable(path))) return yield* failure(`tool ${spec} has no executable ${name} at ${path}`);
+      if (!(yield* executable(path))) {
+        return yield* failure(`tool ${spec} has no executable ${name} at ${path}`);
+      }
       bin[name] = { path, sha256: yield* sha256(path) };
     }
 
@@ -146,7 +154,7 @@ const taskSource = Effect.fnUntraced(function* (source: string | undefined) {
 });
 
 /** A provided tool to stage: its name, exact version, executables, the package folder whose task stages it, the task, and the provider's releases. */
-export type ProvidedRelease = { tool: string; version: string; bin: readonly string[]; folder: string; task: string; releases: readonly Pick<Release, "version" | "digests">[] };
+export type ProvidedRelease = { tool: string; version: string; bin: ReadonlyArray<string>; folder: string; task: string; releases: ReadonlyArray<Pick<Release, "version" | "digests">> };
 
 /** Where a provided tool's version is kept once staged. */
 function providedFolder(office: { state: string }, tool: string, version: string): Result.Result<string, OfficeError> {
@@ -154,17 +162,23 @@ function providedFolder(office: { state: string }, tool: string, version: string
 }
 
 /** Each executable in `folder` against the release's digest; the first that doesn't match, or undefined. */
-const mismatch = Effect.fnUntraced(function* (folder: string, release: Pick<Release, "digests">, bin: readonly string[]) {
+const mismatch = Effect.fnUntraced(function* (folder: string, release: Pick<Release, "digests">, bin: ReadonlyArray<string>) {
   for (const name of bin) {
     const path = join(folder, name);
     const wanted = release.digests[name];
 
-    if (wanted === undefined) return `the release list states no digest for executable ${name}`;
+    if (wanted === undefined) {
+      return `the release list states no digest for executable ${name}`;
+    }
 
-    if ((yield* lstatIfAny(path))?.type !== "File" || !(yield* executable(path))) return `it left no executable ${name}, as a regular file`;
+    if ((yield* lstatIfAny(path))?.type !== "File" || !(yield* executable(path))) {
+      return `it left no executable ${name}, as a regular file`;
+    }
     const actual = yield* sha256(path);
 
-    if (actual !== wanted) return `executable ${name} is ${actual}, not the ${wanted} its release list states`;
+    if (actual !== wanted) {
+      return `executable ${name} is ${actual}, not the ${wanted} its release list states`;
+    }
   }
 
   return undefined;
@@ -184,12 +198,18 @@ export const providedDestination = Effect.fn("staging.providedDestination")(func
   for (let path = target; inside(tools, path); path = dirname(path)) {
     const info = yield* lstatIfAny(path);
 
-    if (info !== undefined && info.type !== "Directory") return `tool ${spec}: ${path} is a link or not a folder, so office doesn't stage there; move it aside`;
+    if (info !== undefined && info.type !== "Directory") {
+      return `tool ${spec}: ${path} is a link or not a folder, so office doesn't stage there; move it aside`;
+    }
 
-    if (path === tools) break;
+    if (path === tools) {
+      break;
+    }
   }
 
-  if ((yield* present(target)) && (listed === undefined || (yield* mismatch(target, listed, release.bin)) !== undefined)) return `tool ${spec}: ${target} is there already and isn't this release's staged output, so office doesn't replace it; move it aside`;
+  if ((yield* present(target)) && (listed === undefined || (yield* mismatch(target, listed, release.bin)) !== undefined)) {
+    return `tool ${spec}: ${target} is there already and isn't this release's staged output, so office doesn't replace it; move it aside`;
+  }
 
   return undefined;
 }, Effect.catchTag("PlatformError", error => Effect.fail(failure(error.message))));
@@ -205,21 +225,29 @@ export const stageProvided = Effect.fn("staging.stageProvided")(function* (offic
   const spec = `${release.tool}@${release.version}`;
   const listed = release.releases.find(item => item.version === release.version);
 
-  if (listed === undefined) return yield* failure(`tool ${spec} isn't among the releases its provider lists`);
+  if (listed === undefined) {
+    return yield* failure(`tool ${spec} isn't among the releases its provider lists`);
+  }
   const refusal = yield* providedDestination(office, release);
 
-  if (refusal !== undefined) return yield* failure(refusal);
+  if (refusal !== undefined) {
+    return yield* failure(refusal);
+  }
   const target = yield* Effect.fromResult(providedFolder(office, release.tool, release.version));
 
   const staged = Effect.fnUntraced(function* (folder: string) {
     const bin: Record<string, AppliedExecutable> = {};
 
-    for (const name of release.bin) bin[name] = { path: join(folder, name), sha256: yield* sha256(join(folder, name)) };
+    for (const name of release.bin) {
+      bin[name] = { path: join(folder, name), sha256: yield* sha256(join(folder, name)) };
+    }
 
     return { version: release.version, identity: release.bin.map(name => `${name} ${listed.digests[name]}`).join(", "), bin } satisfies Staged;
   });
 
-  if (yield* present(target)) return yield* staged(target);
+  if (yield* present(target)) {
+    return yield* staged(target);
+  }
   const parent = yield* owned(join(yield* owned(join(yield* owned(toolsState(office)), "provided")), toolFolder(release.tool)));
   const output = yield* fs.makeTempDirectory({ directory: parent, prefix: `.stage-${release.version}-` });
 
@@ -232,12 +260,16 @@ export const stageProvided = Effect.fn("staging.stageProvided")(function* (offic
     const service = yield* Mise;
     const owner = yield* taskSource(yield* attempt(service.taskSource(mise, isolation, release.task), `finding task ${release.task} of tool ${spec}'s package`));
 
-    if (owner === undefined || !owner.startsWith(`${source}/`)) return yield* failure(`tool ${spec}: task ${release.task} isn't its package's own (mise finds it in ${owner ?? "no file"}, not under ${source})`);
+    if (owner === undefined || !owner.startsWith(`${source}/`)) {
+      return yield* failure(`tool ${spec}: task ${release.task} isn't its package's own (mise finds it in ${owner ?? "no file"}, not under ${source})`);
+    }
 
     yield* attempt(service.runTask(mise, isolation, release.task), `staging tool ${spec} with its package's task ${release.task}`);
     const wrong = yield* mismatch(output, listed, release.bin);
 
-    if (wrong !== undefined) return yield* failure(`tool ${spec} didn't stage: ${wrong}`);
+    if (wrong !== undefined) {
+      return yield* failure(`tool ${spec} didn't stage: ${wrong}`);
+    }
     yield* fs.rename(output, target);
 
     return yield* staged(target);

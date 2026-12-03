@@ -11,7 +11,7 @@ const outside = mkdtempSync(join(tmpdir(), "office-cli-"));
 
 afterAll(() => rmSync(outside, { recursive: true, force: true }));
 
-function cli(...args: string[]) {
+function cli(...args: Array<string>) {
   const result = Bun.spawnSync([...officeCommand(), ...args], { cwd: outside });
 
   return { status: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
@@ -20,7 +20,7 @@ function cli(...args: string[]) {
 type Declared = (typeof office.subcommands)[number]["commands"][number];
 
 /** Each command that runs, by its words, and whether help lists it. */
-function leaves(command: Declared, prefix: string[]): { words: string; listed: boolean }[] {
+function leaves(command: Declared, prefix: Array<string>): Array<{ words: string; listed: boolean }> {
   const words = [...prefix, command.name];
   const subcommands = command.subcommands.flatMap(group => group.commands);
 
@@ -35,8 +35,11 @@ test("help lists every command office declares but the job's own, and a command'
   expect(help.stdout).toStartWith("usage: office <command>");
 
   for (const { words, listed } of commands) {
-    if (listed) expect(help.stdout).toMatch(new RegExp(`^ {2}${words}( |$)`, "m"));
-    else expect(help.stdout).not.toContain(words);
+    if (listed) {
+      expect(help.stdout).toMatch(new RegExp(`^ {2}${words}( |$)`, "m"));
+    } else {
+      expect(help.stdout).not.toContain(words);
+    }
   }
 
   expect(cli()).toEqual(help);

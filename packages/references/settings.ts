@@ -36,13 +36,15 @@ function wording(issue: SchemaIssue.Issue): string {
   const [{ path = [], message }] = formatter(issue).issues;
   const [index, field] = path.map(part => (typeof part === "object" ? part.key : part));
 
-  if (typeof index !== "number") return `entries ${message}`;
+  if (typeof index !== "number") {
+    return `entries ${message}`;
+  }
 
   return field === undefined ? `entries[${index}]: ${message}` : `entries[${index}]: ${String(field)} ${message}`;
 }
 
 /** The entries of office.yaml's unchecked settings, in its order, or the first problem, naming the entry. */
-export function readEntries(settings: { readonly entries?: unknown }): Result.Result<readonly Repository[], string> {
+export function readEntries(settings: { readonly entries?: unknown }): Result.Result<ReadonlyArray<Repository>, string> {
   const decoded = Schema.decodeUnknownResult(Entries)(settings.entries ?? [], { onExcessProperty: "error" });
 
   return Result.isFailure(decoded) ? Result.fail(wording(decoded.failure.issue)) : Result.succeed(decoded.success);

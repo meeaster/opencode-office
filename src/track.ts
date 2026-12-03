@@ -3,7 +3,8 @@
 // and no release API is involved; `office packages update` records the full commit SHA it returns.
 import { Effect } from "effect";
 
-import { highestTag, type RemoteTag } from "../sdk/git-tags.ts";
+import { highestTag } from "../sdk/git-tags.ts";
+import type { RemoteTag } from "../sdk/git-tags.ts";
 import { redactUrl } from "../sdk/redact-url.ts";
 import { runGit } from "./git.ts";
 import { OfficeError } from "./office.ts";
@@ -17,13 +18,15 @@ function isTagPattern(track: string): boolean {
   return track.includes("*");
 }
 
-const lsRemote = Effect.fnUntraced(function* (repo: string, args: string[], patterns: string[] = []) {
+const lsRemote = Effect.fnUntraced(function* (repo: string, args: Array<string>, patterns: Array<string> = []) {
   // These lines are data, not progress messages: a repository can list thousands of tags.
   const result = yield* runGit(["ls-remote", ...args, repo, ...patterns]).pipe(Effect.catchTag("OfficeError", error => Effect.succeed({ status: 1, stdout: "", stderr: error.message })));
 
-  if (result.status !== 0) return yield* new CommandFailed(["git", "ls-remote", ...args, redactUrl(repo), ...patterns], { ...result, stderr: redactUrl(result.stderr) });
+  if (result.status !== 0) {
+    return yield* new CommandFailed(["git", "ls-remote", ...args, redactUrl(repo), ...patterns], { ...result, stderr: redactUrl(result.stderr) });
+  }
 
-  return result.stdout.split("\n").flatMap((line): RemoteTag[] => {
+  return result.stdout.split("\n").flatMap((line): Array<RemoteTag> => {
     const [commit, name] = line.split("\t");
 
     return commit !== undefined && name !== undefined && /^[0-9a-f]{40,64}$/.test(commit) ? [{ name, commit }] : [];
@@ -38,7 +41,9 @@ const remoteTags = Effect.fnUntraced(function* (repo: string) {
     const peeled = name.endsWith("^{}");
     const tag = name.replace(/^refs\/tags\//, "").replace(/\^\{\}$/, "");
 
-    if (peeled || !tags.has(tag)) tags.set(tag, commit);
+    if (peeled || !tags.has(tag)) {
+      tags.set(tag, commit);
+    }
   }
 
   return [...tags].map(([name, commit]): RemoteTag => ({ name, commit }));
@@ -52,7 +57,9 @@ export const resolveTrack = Effect.fn("track.resolveTrack")(function* (repo: str
   if (!isTagPattern(track)) {
     const branch = (yield* lsRemote(repo, ["--heads"])).find((ref) => ref.name === `refs/heads/${track}`);
 
-    if (branch === undefined) return yield* new OfficeError({ message: `${redactUrl(repo)} has no branch ${track}` });
+    if (branch === undefined) {
+      return yield* new OfficeError({ message: `${redactUrl(repo)} has no branch ${track}` });
+    }
 
     return { commit: branch.commit, via: `branch ${track}` } satisfies Resolved;
   }
@@ -60,7 +67,9 @@ export const resolveTrack = Effect.fn("track.resolveTrack")(function* (repo: str
   const tags = yield* remoteTags(repo);
   const found = highestTag(track, tags);
 
-  if (found === undefined) return yield* new OfficeError({ message: `no stable SemVer tag of ${redactUrl(repo)} matches ${track} (of ${tags.length} ${tags.length === 1 ? "tag" : "tags"}; prereleases don't count)` });
+  if (found === undefined) {
+    return yield* new OfficeError({ message: `no stable SemVer tag of ${redactUrl(repo)} matches ${track} (of ${tags.length} ${tags.length === 1 ? "tag" : "tags"}; prereleases don't count)` });
+  }
 
   return { commit: found.tag.commit, via: `tag ${found.tag.name}, the highest of ${found.matched} stable ${found.matched === 1 ? "tag" : "tags"} matching ${track}` } satisfies Resolved;
 });
@@ -76,7 +85,7 @@ export const resolveRef = Effect.fn("track.resolveRef")(function* (repo: string,
   const kind = qualified?.[1] === "tags" ? "tag" : qualified?.[1] === "heads" ? "branch" : undefined;
   const name = qualified?.[2] ?? ref;
 
-  const candidates: { full: string; via: string }[] = ref.startsWith("refs/") && kind === undefined
+  const candidates: Array<{ full: string; via: string }> = ref.startsWith("refs/") && kind === undefined
     ? [{ full: ref, via: ref }]
     : [...(kind !== "branch" ? [{ full: `refs/tags/${name}`, via: `tag ${name}` }] : []), ...(kind !== "tag" ? [{ full: `refs/heads/${name}`, via: `branch ${name}` }] : [])];
 
@@ -86,7 +95,9 @@ export const resolveRef = Effect.fn("track.resolveRef")(function* (repo: string,
   for (const { full, via } of candidates) {
     const commit = find(`${full}^{}`) ?? find(full);
 
-    if (commit !== undefined) return { commit, via } satisfies Resolved;
+    if (commit !== undefined) {
+      return { commit, via } satisfies Resolved;
+    }
   }
 
   return yield* new OfficeError({ message: `${redactUrl(repo)} has no ${kind ?? (ref.startsWith("refs/") ? "ref" : "tag or branch")} ${name}` });

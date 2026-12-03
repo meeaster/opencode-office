@@ -20,7 +20,9 @@ export default Package.define({
     yield* opencode.plugins.add(ctx, { directory: "plugin" });
     yield* tools.require(ctx, { name: "aws-cli", minimum: "2.40.4", bin: "aws" });
 
-    if (!ctx.settings.source_reference) return;
+    if (!ctx.settings.source_reference) {
+      return;
+    }
 
     yield* references.add(ctx, {
       name: "floci", url: flociSource, ref: "main",

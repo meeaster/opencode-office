@@ -4,26 +4,31 @@ import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 
 import { floors } from "../../packages/office/floors.ts";
-import { activate, type AppliedExecutable, type AppliedTool } from "../../src/features/tools/applied.ts";
+import { activate } from "../../src/features/tools/applied.ts";
+import type { AppliedExecutable, AppliedTool } from "../../src/features/tools/applied.ts";
 import { defaultPins } from "../../src/versions.ts";
 import { run } from "./effect.ts";
 
 export type PackageOptions = {
   /** The name the office selects it under; defaults to the folder's name. */
   name?: string;
-  dependencies?: string[];
+  dependencies?: Array<string>;
   exports?: unknown;
 };
 
 /** The package.json of a package selected as `name` whose definition is `definition`. */
-type PackageJson = { name: string; exports?: unknown; office: { definition: string; dependencies?: string[] } };
+type PackageJson = { name: string; exports?: unknown; office: { definition: string; dependencies?: Array<string> } };
 
 export function packageJsonText(name: string, definition = "office.ts", { dependencies, exports }: Omit<PackageOptions, "name"> = {}) {
   const json: PackageJson = { name: `@office/${name}`, office: { definition: `./${definition}` } };
 
-  if (exports !== undefined) json.exports = exports;
+  if (exports !== undefined) {
+    json.exports = exports;
+  }
 
-  if (dependencies) json.office.dependencies = dependencies.map(dep => `@office/${dep}`);
+  if (dependencies) {
+    json.office.dependencies = dependencies.map(dep => `@office/${dep}`);
+  }
 
   return `${JSON.stringify(json, null, 2)}\n`;
 }
@@ -72,7 +77,7 @@ export type TestSeed = { destination: string; source: string } | { destination: 
  * A definition that declares `seeds` in its setup, through a handle with the seeds registry's id
  * (handles match by id), so a package run from source needs no `@office/seeds` import.
  */
-export function seedingDefinition(seeds: TestSeed[]) {
+export function seedingDefinition(seeds: Array<TestSeed>) {
   return definitionText(`{ setup: ctx => Effect.forEach(${JSON.stringify(seeds)}, seed => seeds.add(ctx, seed), { discard: true }) }`, 'const seeds = Registry.define({ id: "seeds", schema: Schema.Struct({}) });');
 }
 
@@ -119,7 +124,7 @@ export function isOfficeTool(name: string): boolean {
  * so an office's sync finds them served and asks mise
  * nothing; `more` adds lines such as `  core:bun: { version: 1.4.4 }`.
  */
-export function sharedToolsLock(...more: string[]): string {
+export function sharedToolsLock(...more: Array<string>): string {
   return ["tools:", ...officeTools.map(({ tool, version }) => `  ${tool}: { version: ${version} }`), ...more, ""].join("\n");
 }
 
@@ -134,29 +139,38 @@ export const builtinTools = [
  * The applied record of `state` with the office package's tools, and `more`, active at their floors, as stand-in executables in `state` with their SHA-256.
  * With `real`, SOPS and age are the host's, which `bin/test` puts on PATH: each stand-in runs it.
  */
-export async function applyOfficeTools(state: string, more: readonly (typeof officeTools)[number][] = [], { real = false }: { real?: boolean } = {}): Promise<void> {
+export async function applyOfficeTools(state: string, more: ReadonlyArray<(typeof officeTools)[number]> = [], { real = false }: { real?: boolean } = {}): Promise<void> {
   const folder = join(state, "tools/fixture");
   const tools = new Map<string, AppliedTool>();
 
   const root = process.env.OFFICE_TEST_ROOT;
 
-  if (!root || !state.startsWith(root + sep)) throw new Error(`not a test state directory: ${state}`);
+  if (!root || !state.startsWith(root + sep)) {
+    throw new Error(`not a test state directory: ${state}`);
+  }
   let parent = root;
 
   for (const part of relative(root, folder).split(sep)) {
-    if (part === "..") throw new Error(`not a test state directory: ${state}`);
+    if (part === "..") {
+      throw new Error(`not a test state directory: ${state}`);
+    }
     parent = join(parent, part);
     const existing = lstatSync(parent, { throwIfNoEntry: false });
 
-    if (!existing) mkdirSync(parent);
-    else if (!existing.isDirectory()) throw new Error(`not a test directory: ${parent}`);
+    if (!existing) {
+      mkdirSync(parent);
+    } else if (!existing.isDirectory()) {
+      throw new Error(`not a test directory: ${parent}`);
+    }
   }
 
   for (const { short, tool, version, bin } of [...officeTools, ...more]) {
     const executables = bin.map((name): [string, AppliedExecutable] => {
       const host = real && ["sops", "age"].includes(short) ? Bun.which(name) : null;
 
-      if (real && ["sops", "age"].includes(short) && host === null) throw new Error(`${name} isn't on the tests' PATH: bin/test exposes the host's`);
+      if (real && ["sops", "age"].includes(short) && host === null) {
+        throw new Error(`${name} isn't on the tests' PATH: bin/test exposes the host's`);
+      }
       const text = host === null ? `#!/bin/sh\necho "${name} ${version}"\n` : `#!/bin/sh\nexec '${host}' "$@"\n`;
 
       writeFileSync(join(folder, name), text, { mode: 0o755, flag: "wx" });

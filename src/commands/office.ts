@@ -72,7 +72,7 @@ const output = Layer.mergeAll(CliConfig.layer({ builtIns: [GlobalFlag.Help, Vers
  * `reader`'s set. The parser prints a usage error itself: it exits 2 for an unknown command and 1
  * otherwise; the command's own failure is left to the caller.
  */
-export function runCommand(args: readonly string[], reader: Reader | undefined) {
+export function runCommand(args: ReadonlyArray<string>, reader: Reader | undefined) {
   return Command.runWith(office, { version: "" })(args).pipe(
     Effect.provideService(Invocation, { reader, args }),
     Effect.provide(output),
@@ -81,6 +81,6 @@ export function runCommand(args: readonly string[], reader: Reader | undefined) 
 }
 
 /** What the parser would say about `words` as an unknown command, then `hint`. */
-export function unknownCommandText(words: readonly string[], hint: string): string {
+export function unknownCommandText(words: ReadonlyArray<string>, hint: string): string {
   return usageErrorText([new CliError.UnknownSubcommand({ subcommand: words.join(" "), parent: ["office"], suggestions: [] })], ["office"], hint);
 }

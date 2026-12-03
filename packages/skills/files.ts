@@ -1,10 +1,13 @@
-import { Effect, FileSystem, type PlatformError, Predicate } from "effect";
+import { Effect, FileSystem, Predicate } from "effect";
+import type { PlatformError } from "effect";
 
 /** Whether a failed stat found nothing at the path: none there, or a folder on the way is a file. */
 function nothingThere(error: PlatformError.PlatformError): boolean {
   const { reason } = error;
 
-  if (Predicate.isTagged(reason, "NotFound")) return true;
+  if (Predicate.isTagged(reason, "NotFound")) {
+    return true;
+  }
 
   return Predicate.isTagged(reason, "BadResource") && reason.cause instanceof Error && "code" in reason.cause && reason.cause.code === "ENOTDIR";
 }
@@ -30,7 +33,9 @@ export const realPathOf = Effect.fnUntraced(function* (path: string) {
 export const linkAt = Effect.fnUntraced(function* (path: string) {
   const info = yield* entryAt(path);
 
-  if (info === undefined) return undefined;
+  if (info === undefined) {
+    return undefined;
+  }
 
   return info.type === "SymbolicLink" ? yield* (yield* FileSystem.FileSystem).readLink(path) : false;
 });

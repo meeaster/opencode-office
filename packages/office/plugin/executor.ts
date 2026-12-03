@@ -34,7 +34,9 @@ const readAddress = Effect.fn("office.executorAddress")(function* (office: strin
 const readKey = Effect.fn("office.executorKey")(function* (office: string) {
   const finished = yield* runOffice(office, ["executor", "token"]);
 
-  if (finished === undefined) return { problem: "no office on PATH to ask for the Executor key" };
+  if (finished === undefined) {
+    return { problem: "no office on PATH to ask for the Executor key" };
+  }
 
   if (finished.status !== 0 || finished.stdout === "") {
     return { problem: `office executor token failed: ${finished.stderr.trim().split("\n")[0] || `exit status ${finished.status}`}` };
@@ -46,7 +48,9 @@ const readKey = Effect.fn("office.executorKey")(function* (office: string) {
 const readConnection = Effect.fnUntraced(function* (office: string) {
   const url = yield* readAddress(office);
 
-  if (url === undefined) return { connection: Option.none(), problem: "no Executor address yet; office up writes .opencode/office-executor.url", waiting: true } satisfies Read;
+  if (url === undefined) {
+    return { connection: Option.none(), problem: "no Executor address yet; office up writes .opencode/office-executor.url", waiting: true } satisfies Read;
+  }
   const read = yield* readKey(office);
 
   return read.key === undefined
@@ -63,7 +67,9 @@ function folderEvents(folder: string, wanted: (name: string | null) => boolean):
     Effect.try({
       try: () => {
         const watcher = watch(folder, (_event, name) => {
-          if (wanted(name)) Queue.offerUnsafe(queue, undefined);
+          if (wanted(name)) {
+            Queue.offerUnsafe(queue, undefined);
+          }
         });
 
         watcher.on("error", error => Queue.failCauseUnsafe(queue, Cause.fail(new ExecutorFileError({ path: folder, message: `the watch of ${folder} failed: ${error.message}` }))));
@@ -116,7 +122,9 @@ export const serveExecutor = Effect.fn("office.serveExecutor")(function* (mcp: M
       yield* next.waiting ? Effect.logInfo(message) : Effect.logError(message);
     }
 
-    if (!same(last.connection, next.connection) && (yield* Ref.get(served))) yield* mcp.reload();
+    if (!same(last.connection, next.connection) && (yield* Ref.get(served))) {
+      yield* mcp.reload();
+    }
   });
 
   yield* Stream.fromQueue(changes).pipe(

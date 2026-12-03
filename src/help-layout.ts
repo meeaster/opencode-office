@@ -5,28 +5,32 @@ export function width(): number {
 }
 
 /** `text` in lines of at most `columns`, broken between words. */
-export function wrap(text: string, columns: number): string[] {
-  const lines: string[] = [];
+export function wrap(text: string, columns: number): Array<string> {
+  const lines: Array<string> = [];
   let line = "";
 
   for (const word of text.split(/\s+/).filter(Boolean)) {
     if (line !== "" && line.length + 1 + word.length > columns) {
       lines.push(line);
       line = word;
-    } else line = line === "" ? word : `${line} ${word}`;
+    } else {
+      line = line === "" ? word : `${line} ${word}`;
+    }
   }
 
   return [...lines, line];
 }
 
 /** Two columns: each name, then its description wrapped beside it, or under it when the name is long. */
-export function table(rows: readonly { name: string; text: string }[], columns: number): string[] {
+export function table(rows: ReadonlyArray<{ name: string; text: string }>, columns: number): Array<string> {
   const left = Math.min(32, Math.max(...rows.map(row => row.name.length)) + 2);
 
   return rows.flatMap(({ name, text }) => {
     const lines = wrap(text, Math.max(30, columns - left - 2));
 
-    if (name.length + 2 > left) return [`  ${name}`, ...lines.map(line => `  ${" ".repeat(left)}${line}`)];
+    if (name.length + 2 > left) {
+      return [`  ${name}`, ...lines.map(line => `  ${" ".repeat(left)}${line}`)];
+    }
 
     return lines.map((line, index) => `  ${(index === 0 ? name : "").padEnd(left)}${line}`);
   });

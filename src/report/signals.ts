@@ -7,16 +7,18 @@ import { flushTrace } from "../lib/trace.ts";
 /** The signals a command answers: Ctrl+C, a termination request, and a closed terminal. */
 export type Signal = "SIGINT" | "SIGTERM" | "SIGHUP";
 
-const answered: readonly Signal[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+const answered: ReadonlyArray<Signal> = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 // The open `untilSignal`s, innermost last: only the innermost answers, so a reader's dispatch
 // leaves a signal to the report running inside it, which says it was interrupted.
-const open: Deferred.Deferred<Signal>[] = [];
+const open: Array<Deferred.Deferred<Signal>> = [];
 
 const listeners = new Map(answered.map(signal => [signal, () => {
   const innermost = open.at(-1);
 
-  if (innermost) Deferred.doneUnsafe(innermost, Exit.succeed(signal));
+  if (innermost) {
+    Deferred.doneUnsafe(innermost, Exit.succeed(signal));
+  }
 }]));
 
 /**
@@ -30,24 +32,36 @@ const signals = Effect.gen(function* () {
 
   yield* Effect.acquireRelease(
     Effect.sync(() => {
-      if (open.push(fired) === 1) for (const [signal, listener] of listeners) process.on(signal, listener);
+      if (open.push(fired) === 1) {
+        for (const [signal, listener] of listeners) {
+          process.on(signal, listener);
+        }
+      }
     }),
     () => Effect.sync(() => {
       open.splice(open.indexOf(fired), 1);
 
-      if (open.length === 0) for (const [signal, listener] of listeners) process.off(signal, listener);
+      if (open.length === 0) {
+        for (const [signal, listener] of listeners) {
+          process.off(signal, listener);
+        }
+      }
     }),
   );
 
   const end = (signal: Signal) => Effect.gen(function* () {
     yield* flushTrace;
 
-    if (signal === "SIGINT") return yield* Effect.sync(() => process.exit(130));
+    if (signal === "SIGINT") {
+      return yield* Effect.sync(() => process.exit(130));
+    }
 
     yield* Effect.sync(() => {
       const listener = listeners.get(signal);
 
-      if (listener) process.off(signal, listener);
+      if (listener) {
+        process.off(signal, listener);
+      }
       process.kill(process.pid, signal);
     });
     // Only if something else still answers the signal.
@@ -78,7 +92,9 @@ export const untilSignal = <A, E, R>(body: Effect.Effect<A, E, R>, interrupted: 
     return yield* end(signal);
   });
 
-  if ("signal" in raced) return yield* stop(raced.signal);
+  if ("signal" in raced) {
+    return yield* stop(raced.signal);
+  }
 
   return { exit: raced.exit, stop };
 });

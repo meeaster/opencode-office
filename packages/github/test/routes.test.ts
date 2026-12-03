@@ -18,7 +18,9 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const settings = definition.settings;
 
-if (settings === undefined) throw new Error("the github package declares its settings");
+if (settings === undefined) {
+  throw new Error("the github package declares its settings");
+}
 const declared = settings;
 
 type Routes = { opencode_mcp?: boolean; executor_app?: boolean; readonly?: boolean; act?: boolean };
@@ -43,14 +45,18 @@ const store = (office: string, value: string) => run(storeValue(office, "secrets
 async function start(routes: Routes, name: string, { token = "github_pat_stored", recipientFile }: { token?: string; recipientFile?: string } = {}) {
   const office = join(scratch, name);
   const loaded = await officePlugin<Plugin.Plugin>("github", office, { github: applied(routes) });
-  const transforms: ((editor: MCPEditor) => void)[] = [];
+  const transforms: Array<(editor: MCPEditor) => void> = [];
   let skill = "";
   let reloaded = Promise.withResolvers<void>();
 
   const { state } = await useHostSops(office);
 
-  if (recipientFile !== undefined) sopsConfig(office, recipient(join(state, recipientFile)));
-  if (token !== "") await store(office, token);
+  if (recipientFile !== undefined) {
+    sopsConfig(office, recipient(join(state, recipientFile)));
+  }
+  if (token !== "") {
+    await store(office, token);
+  }
 
   const close = await startPlugin(loaded, effectPluginContext({
     skill: { transform: add => Effect.sync(() => (add(skillEditor(info => { skill = info.content; })), registered)), reload: () => Effect.void },
@@ -63,7 +69,9 @@ async function start(routes: Routes, name: string, { token = "github_pat_stored"
   const servers = () => {
     const found = new Map<string, Mcp.ServerConfig>();
 
-    for (const edit of transforms) edit(mcpEditor((name, server) => { found.set(name, server); }));
+    for (const edit of transforms) {
+      edit(mcpEditor((name, server) => { found.set(name, server); }));
+    }
 
     return found;
   };
@@ -163,15 +171,19 @@ test("with act off, the skill drops its act section", async () => {
 });
 
 /** The providers setup requires with `given`, as office.yaml gives them, and what it and the executor adapter add to each registry. */
-async function setUp(given: Routes): Promise<{ requires: string[]; secrets: unknown[]; apps: unknown[]; tools: string[] }> {
-  const requires: string[] = [];
-  const added: { secrets: unknown[]; apps: unknown[]; tools: string[] } = { secrets: [], apps: [], tools: [] };
+async function setUp(given: Routes): Promise<{ requires: Array<string>; secrets: Array<unknown>; apps: Array<unknown>; tools: Array<string> }> {
+  const requires: Array<string> = [];
+  const added: { secrets: Array<unknown>; apps: Array<unknown>; tools: Array<string> } = { secrets: [], apps: [], tools: [] };
   const inputs = {
     settings: applied(given),
     registry: () => Effect.void,
     add: (registry: { id: string }, value: unknown) => Effect.sync(() => {
-      if (registry.id === "secrets") added.secrets.push(value);
-      if (registry.id === "executor.apps") added.apps.push(value);
+      if (registry.id === "secrets") {
+        added.secrets.push(value);
+      }
+      if (registry.id === "executor.apps") {
+        added.apps.push(value);
+      }
       if (registry.id === "tools.requirements") {
         const tool = value as { name: string; minimum: string };
 
@@ -228,8 +240,11 @@ test("with act on, office check runs docker info and warns naming Docker only wh
       return { problems, calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [] };
     } finally {
       process.env.PATH = previous.PATH;
-      if (previous.FAKE_DOCKER_STATUS === undefined) delete process.env.FAKE_DOCKER_STATUS;
-      else process.env.FAKE_DOCKER_STATUS = previous.FAKE_DOCKER_STATUS;
+      if (previous.FAKE_DOCKER_STATUS === undefined) {
+        delete process.env.FAKE_DOCKER_STATUS;
+      } else {
+        process.env.FAKE_DOCKER_STATUS = previous.FAKE_DOCKER_STATUS;
+      }
     }
   };
 
@@ -241,6 +256,10 @@ test("with act on, office check runs docker info and warns naming Docker only wh
 test("the token's pattern takes the prefixes GitHub's MCP server accepts and refuses anything else", () => {
   const pattern = new RegExp(tokenPattern);
 
-  for (const value of ["github_pat_11ABC", "ghp_abc", "gho_abc", "ghu_abc", "ghs_abc", "0123456789abcdef0123456789abcdef01234567"]) expect(pattern.test(value)).toBe(true);
-  for (const value of ["ghr_abc", "dpk_abc", "Bearer ghp_abc", "token"]) expect(pattern.test(value)).toBe(false);
+  for (const value of ["github_pat_11ABC", "ghp_abc", "gho_abc", "ghu_abc", "ghs_abc", "0123456789abcdef0123456789abcdef01234567"]) {
+    expect(pattern.test(value)).toBe(true);
+  }
+  for (const value of ["ghr_abc", "dpk_abc", "Bearer ghp_abc", "token"]) {
+    expect(pattern.test(value)).toBe(false);
+  }
 });

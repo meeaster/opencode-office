@@ -5,20 +5,24 @@ import type { GatheredPackage } from "../../gather.ts";
 import { envFileVariable, machineDirVariable, machineEnvironment, sourcedEnvFile, zdotdir } from "../../lib/env.ts";
 import { sha256 } from "../../lib/hash.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { managedAgentEnvironment } from "../../schema.ts";
 import { projectionPath } from "../tools/applied.ts";
 import { conflictMessage, packageVariables, variableConflicts } from "./package-variables.ts";
-import { dropFromPath, type Environment, hostWrappers, marker, releaseAgeVariables, shellQuote } from "../tools/sfw.ts";
+import { dropFromPath, hostWrappers, marker, releaseAgeVariables, shellQuote } from "../tools/sfw.ts";
+import type { Environment } from "../tools/sfw.ts";
 import type { PlanContext, WantedFile } from "./owned-files.ts";
 import { machineFolders } from "./paths.ts";
 
 /** What a package adds to the environment file, with absolute folders. */
-export type PackageEnvironment = { name: string; path: string[]; variables: [string, string][] };
+export type PackageEnvironment = { name: string; path: Array<string>; variables: Array<[string, string]> };
 
 /** A declared folder as an absolute path: `~/…` in the home folder, `/…` as it is, anything else in the package. */
 function folder(item: InstalledPackage, entry: string, homeFolder: string): string {
-  if (entry.startsWith("~/")) return join(homeFolder, entry.slice(2));
+  if (entry.startsWith("~/")) {
+    return join(homeFolder, entry.slice(2));
+  }
 
   return entry.startsWith("/") ? entry : resolve(item.dir, entry);
 }
@@ -31,7 +35,7 @@ const packageEnvironment = Effect.fnUntraced(function* (office: Office, item: Ga
 });
 
 /** The environment file's content, and a problem per variable two packages both set. */
-export type HostEnvironment = { environment: Environment; problems: string[]; contributions: PackageEnvironment[] };
+export type HostEnvironment = { environment: Environment; problems: Array<string>; contributions: Array<PackageEnvironment> };
 
 /**
  * The host's environment: the wrappers first while the firewall is on, the applied shared tools'
@@ -40,13 +44,15 @@ export type HostEnvironment = { environment: Environment; problems: string[]; co
  * Admission refuses two packages setting one variable; one a package that can't be read still
  * sets (its recorded contribution) is left out, named in `problems`.
  */
-export const hostEnvironment = Effect.fn("machine.hostEnvironment")(function* (office: Office, installed: GatheredPackage[], retained: PackageEnvironment[] = []) {
+export const hostEnvironment = Effect.fn("machine.hostEnvironment")(function* (office: Office, installed: Array<GatheredPackage>, retained: Array<PackageEnvironment> = []) {
   const folders = yield* machineFolders;
   const homeFolder = folders.home;
   const envFile = folders.envFile;
   const current = new Map<string, PackageEnvironment>();
 
-  for (const item of installed) current.set(item.entry.name, yield* packageEnvironment(office, item, homeFolder));
+  for (const item of installed) {
+    current.set(item.entry.name, yield* packageEnvironment(office, item, homeFolder));
+  }
 
   const prior = new Map(retained.map(item => [item.name, item]));
   const ordered = new Set(["office", ...office.packages.map(item => item.name), ...current.keys()]);
@@ -54,16 +60,26 @@ export const hostEnvironment = Effect.fn("machine.hostEnvironment")(function* (o
   const conflicts = variableConflicts(declared);
   const conflicting = new Set(conflicts.map(conflict => conflict.name));
   const problems = conflicts.map(conflict => `${conflictMessage(conflict)}, so ${envFile} sets neither; remove it from one`);
-  const variables: [string, string][] = releaseAgeVariables(office.tools.minimumReleaseAge);
+  const variables: Array<[string, string]> = releaseAgeVariables(office.tools.minimumReleaseAge);
   // The shared tools applied on this machine come before mise's shims, so a desired pin is never what runs.
   const path = [...(office.socketFirewall ? [hostWrappers(folders)] : []), projectionPath(office), folders.miseShims, folders.opencodeBin];
 
-  if (office.opencode.managed !== undefined) variables.push(...Object.entries(managedAgentEnvironment));
+  if (office.opencode.managed !== undefined) {
+    variables.push(...Object.entries(managedAgentEnvironment));
+  }
 
   for (const item of declared) {
-    for (const entry of item.path) if (!path.includes(entry)) path.push(entry);
+    for (const entry of item.path) {
+      if (!path.includes(entry)) {
+        path.push(entry);
+      }
+    }
 
-    for (const [name, value] of item.variables) if (!conflicting.has(name)) variables.push([name, value]);
+    for (const [name, value] of item.variables) {
+      if (!conflicting.has(name)) {
+        variables.push([name, value]);
+      }
+    }
   }
 
   const contributions = declared.flatMap(item => {
@@ -84,7 +100,7 @@ export const sourceLine = Effect.fn("machine.sourceLine")(function* () {
 });
 
 /** The shell startup files office looks in, in the home folder (zsh's in $ZDOTDIR when set). */
-function startupFiles(folder: string, zdotdir: string): string[] {
+function startupFiles(folder: string, zdotdir: string): Array<string> {
   const zsh = zdotdir || folder;
 
   return [...[".zshenv", ".zprofile", ".zshrc", ".zlogin"].map((name) => join(zsh, name)), ...[".bashrc", ".bash_profile", ".profile"].map((name) => join(folder, name))];
@@ -96,7 +112,7 @@ function expand(path: string, folder: string): string {
 }
 
 /** Whether a line, not a comment, names the environment file in any of the `forms` a startup file would. */
-function namesEnvFile(line: string, forms: readonly string[]): boolean {
+function namesEnvFile(line: string, forms: ReadonlyArray<string>): boolean {
   const code = line.replace(/(^|\s)#.*$/, "");
 
   return forms.some((form) => code.includes(form));
@@ -116,17 +132,23 @@ export const sourcedBy = Effect.fn("machine.sourcedBy")(function* () {
   const isFile = (path: string) => fs.stat(path).pipe(Effect.map(info => info.type === "File"), Effect.orElseSucceed(() => false));
 
   for (const startup of startupFiles(folder, yield* zdotdir)) {
-    if (!(yield* fs.exists(startup).pipe(Effect.orElseSucceed(() => false)))) continue;
+    if (!(yield* fs.exists(startup).pipe(Effect.orElseSucceed(() => false)))) {
+      continue;
+    }
 
     const lines = (yield* fs.readFileString(startup)).split("\n");
 
-    if (lines.some(names)) return startup;
+    if (lines.some(names)) {
+      return startup;
+    }
 
     for (const line of lines) {
       const included = /^\s*(?:source|\.)\s+(\S+)/.exec(line)?.[1];
       const path = included === undefined ? undefined : expand(included, folder);
 
-      if (path !== undefined && path.startsWith("/") && (yield* isFile(path)) && (yield* fs.readFileString(path)).split("\n").some(names)) return `${path}, which ${startup} sources`;
+      if (path !== undefined && path.startsWith("/") && (yield* isFile(path)) && (yield* fs.readFileString(path)).split("\n").some(names)) {
+        return `${path}, which ${startup} sources`;
+      }
     }
   }
 

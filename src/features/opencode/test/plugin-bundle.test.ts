@@ -87,7 +87,9 @@ test("bundling runs none of the package's code: a macro is refused, and its bunf
   write(join(folder, "macro.ts"), leaves);
   write(join(folder, "preload.ts"), leaves);
 
-  for (const at of [folder, dirname(folder), office]) write(join(at, "bunfig.toml"), 'preload = ["./preload.ts"]\n[build]\nplugins = ["./preload.ts"]\n');
+  for (const at of [folder, dirname(folder), office]) {
+    write(join(at, "bunfig.toml"), 'preload = ["./preload.ts"]\n[build]\nplugins = ["./preload.ts"]\n');
+  }
   const refused = await failureOf(bundlePackagePlugin(office, "a", folder));
 
   expect(refused.message).toContain("Macros are disabled");
@@ -113,7 +115,9 @@ test("a bundle's record stays current until an input changes, and a delivered fi
   const { files, record } = await run(bundlePackagePlugin(office, "a", folder));
   const delivered = join(office, ".opencode/plugins/a");
 
-  for (const [file, text] of files) write(join(delivered, file), text);
+  for (const [file, text] of files) {
+    write(join(delivered, file), text);
+  }
   expect(await run(recordCurrent(office, folder, record))).toBe(true);
   expect(await run(deliveredDifferences(delivered, record.files))).toEqual([]);
 

@@ -31,23 +31,35 @@ const configured = Effect.fnUntraced(function* (root: string, path: string, orig
 
   // An apparent package name, path component or hostname can itself be a credential.
   // Use values for private comparisons only. The config path, field and index are the origin.
-  if (npm) return { origin, description: "configured package or ID", identity: `npm:${npm[1]}` } satisfies Source;
+  if (npm) {
+    return { origin, description: "configured package or ID", identity: `npm:${npm[1]}` } satisfies Source;
+  }
 
-  if (/^-?[\w.*-]+$/.test(spec) && (spec.startsWith("-") || spec.includes("*"))) return { origin, description: "plugin control" } satisfies Source;
+  if (/^-?[\w.*-]+$/.test(spec) && (spec.startsWith("-") || spec.includes("*"))) {
+    return { origin, description: "plugin control" } satisfies Source;
+  }
 
-  if (/^(?:git\+)?(?:https?|ssh):\/\//i.test(spec)) return { origin, description: "configured remote source" } satisfies Source;
+  if (/^(?:git\+)?(?:https?|ssh):\/\//i.test(spec)) {
+    return { origin, description: "configured remote source" } satisfies Source;
+  }
 
   // A file URL that doesn't convert isn't an inspectable local file.
   const local = spec.startsWith("./") || spec.startsWith("../") || isAbsolute(spec) ? resolve(dirname(path), spec)
     : spec.startsWith("file://") ? Result.getOrUndefined(Result.try(() => fileURLToPath(spec))) : undefined;
 
-  if (!local || /[?#{}\p{Cc}]/u.test(spec)) return { origin, description: "configured source (details withheld)" } satisfies Source;
+  if (!local || /[?#{}\p{Cc}]/u.test(spec)) {
+    return { origin, description: "configured source (details withheld)" } satisfies Source;
+  }
 
-  if (!within(root, local)) return { origin, description: "configured external path (not inspected)" } satisfies Source;
+  if (!within(root, local)) {
+    return { origin, description: "configured external path (not inspected)" } satisfies Source;
+  }
 
   const info = yield* statOption(local);
 
-  if (info?.type !== "Directory") return { origin, description: `configured local path (${info ? "not a plugin directory" : "missing"})` } satisfies Source;
+  if (info?.type !== "Directory") {
+    return { origin, description: `configured local path (${info ? "not a plugin directory" : "missing"})` } satisfies Source;
+  }
 
   return { origin, description: "configured local directory", identity: yield* fs.realPath(local) } satisfies Source;
 });
@@ -61,19 +73,27 @@ const statOption = (path: string) => Effect.flatMap(FileSystem.FileSystem, (fs) 
 export const configSources = Effect.fn("opencode.configSources")(function* (root: string, path: string, origin: string) {
   const fs = yield* FileSystem.FileSystem;
 
-  if ((yield* typeAt(path)) === undefined) return [];
+  if ((yield* typeAt(path)) === undefined) {
+    return [];
+  }
 
   const read = Effect.gen(function* () {
-    if (!within(root, yield* fs.realPath(path)) || (yield* fs.stat(path)).type !== "File") return [{ origin, description: "native config (not inspected)" }];
+    if (!within(root, yield* fs.realPath(path)) || (yield* fs.stat(path)).type !== "File") {
+      return [{ origin, description: "native config (not inspected)" }];
+    }
 
     const declared = decode(Declaration, Bun.JSONC.parse(yield* fs.readFileString(path)), openDecodeOptions);
 
-    if (Result.isFailure(declared)) return undefined;
+    if (Result.isFailure(declared)) {
+      return undefined;
+    }
 
-    const sources: Source[] = [{ origin, description: "native config" }];
+    const sources: Array<Source> = [{ origin, description: "native config" }];
 
     for (const field of ["plugin", "plugins"] as const) {
-      for (const [index, spec] of declared.success[field].entries()) sources.push(yield* configured(root, path, `${origin}#${field}[${index}]`, spec));
+      for (const [index, spec] of declared.success[field].entries()) {
+        sources.push(yield* configured(root, path, `${origin}#${field}[${index}]`, spec));
+      }
     }
 
     return sources;
@@ -90,34 +110,45 @@ export const configSources = Effect.fn("opencode.configSources")(function* (root
 export const projectDirectories = Effect.fn("opencode.projectDirectories")(function* (root: string, folder: string) {
   const fs = yield* FileSystem.FileSystem;
 
-  if ((yield* statOption(folder))?.type !== "Directory") return yield* new OfficeError({ message: "inspect requires an existing folder" });
+  if ((yield* statOption(folder))?.type !== "Directory") {
+    return yield* new OfficeError({ message: "inspect requires an existing folder" });
+  }
 
   const current = yield* fs.realPath(folder);
 
-  if (!within(root, current)) return yield* new OfficeError({ message: "inspect folder must be inside the selected office" });
+  if (!within(root, current)) {
+    return yield* new OfficeError({ message: "inspect folder must be inside the selected office" });
+  }
 
   const dirs = [current];
 
-  while (dirs[0] !== root) dirs.unshift(dirname(dirs[0]));
+  while (dirs[0] !== root) {
+    dirs.unshift(dirname(dirs[0]));
+  }
 
   return dirs;
 });
 
 export const conventionSources = Effect.fn("opencode.conventionSources")(function* (root: string, dir: string) {
   const fs = yield* FileSystem.FileSystem;
-  const sources: { path: string; identity?: string }[] = [];
+  const sources: Array<{ path: string; identity?: string }> = [];
 
   for (const name of ["plugin", "plugins"]) {
     const folder = join(dir, ".opencode", name);
 
-    if (!(yield* exists(folder)) || !within(root, yield* fs.realPath(folder)) || (yield* fs.stat(folder)).type !== "Directory") continue;
+    if (!(yield* exists(folder)) || !within(root, yield* fs.realPath(folder)) || (yield* fs.stat(folder)).type !== "Directory") {
+      continue;
+    }
 
     for (const entry of (yield* fs.readDirectory(folder)).sort()) {
       const path = join(folder, entry);
       const info = yield* statOption(path);
 
-      if (info?.type === "Directory" || (info?.type === "File" && /\.(js|ts)$/.test(entry))) sources.push({ path, identity: yield* fs.realPath(path) });
-      else if (!info && (yield* typeAt(path)) === "SymbolicLink") sources.push({ path });
+      if (info?.type === "Directory" || (info?.type === "File" && /\.(js|ts)$/.test(entry))) {
+        sources.push({ path, identity: yield* fs.realPath(path) });
+      } else if (!info && (yield* typeAt(path)) === "SymbolicLink") {
+        sources.push({ path });
+      }
     }
   }
 

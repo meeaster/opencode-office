@@ -5,10 +5,12 @@ import { dirname, join } from "node:path";
 
 import { chooseVersion, debugApp, officeSettings, serverVersion } from "../skills/opencode-plugin/scripts/desktop.ts";
 
-const scratch: string[] = [];
+const scratch: Array<string> = [];
 
 afterEach(() => {
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of scratch.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 function temporary() {

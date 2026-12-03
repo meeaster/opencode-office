@@ -4,12 +4,14 @@ import { join } from "node:path";
 
 import { machineFolders } from "../../features/machine/paths.ts";
 import { sourceLine, sourcedBy } from "../../features/machine/host-env.ts";
-import { type OfficeCommand, officeCommands, officeTool, officeToolNamed, type OfficeTool, required } from "../../features/tools/host-tools.ts";
+import { officeCommands, officeTool, officeToolNamed, required } from "../../features/tools/host-tools.ts";
+import type { OfficeCommand, OfficeTool } from "../../features/tools/host-tools.ts";
 import { claim } from "../../features/machine/record.ts";
 import { hostWrappers, wrappedCommands } from "../../features/tools/sfw.ts";
 import { machineFile } from "../../features/mise-integration/delivery.ts";
 import { toolPins } from "../../features/mise-integration/mise-toml.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 import type { Report } from "./context.ts";
 
@@ -35,7 +37,7 @@ export type OfficeToolLookup = Effect.Success<ReturnType<typeof officeToolLookup
  */
 export const officeToolChecks = Effect.fn("check.officeToolChecks")(function* (office: Office, report: Report, lookup: OfficeToolLookup) {
   const install = "office up installs it (office setup --install-deps, until then)";
-  const found: string[] = [];
+  const found: Array<string> = [];
   const reads = yield* Effect.forEach(officeCommands, command => Effect.map(lookup(command), read => ({ command, read })), { concurrency: officeCommands.length });
 
   for (const { command, read } of reads) {
@@ -59,18 +61,22 @@ export const officeToolChecks = Effect.fn("check.officeToolChecks")(function* (o
     yield* report(tool === undefined && required.includes(command) ? false : "warn", `office tool ${command}`, detail);
   }
 
-  if (found.length > 0) yield* report(true, "office tools", `${found.join(", ")}: the versions office up applied`);
+  if (found.length > 0) {
+    yield* report(true, "office tools", `${found.join(", ")}: the versions office up applied`);
+  }
 
   const fs = yield* FileSystem.FileSystem;
   const files = ["mise.toml", machineFile];
-  const duplicates: string[] = [];
+  const duplicates: Array<string> = [];
 
   for (const file of files) {
     const path = join(office.dir, file);
     const text = (yield* fs.exists(path).pipe(Effect.orElseSucceed(() => false))) ? yield* fs.readFileString(path).pipe(Effect.mapError(error => new OfficeError({ message: error.message }))) : undefined;
     const pins = text === undefined ? [] : toolPins(text).filter((pin) => officeToolNamed(pin.tool) !== undefined);
 
-    if (pins.length > 0) duplicates.push(`${file} pins ${pins.map((pin) => `${pin.tool} ${pin.version}`).join(" and ")}`);
+    if (pins.length > 0) {
+      duplicates.push(`${file} pins ${pins.map((pin) => `${pin.tool} ${pin.version}`).join(" and ")}`);
+    }
   }
 
   if (duplicates.length > 0) {
@@ -93,23 +99,31 @@ const MiseSettings = Schema.Struct({ settings: Schema.Struct({ minimum_release_a
  */
 export const toolsNotes = Effect.fn("check.toolsNotes")(function* (office: Office) {
   const { tools } = office;
-  const notes: string[] = [];
+  const notes: Array<string> = [];
 
   for (const name of ["machine.toml", "mise.toml"]) {
     const text = yield* readIfAny(join(office.dir, name));
 
-    if (text === undefined) continue;
+    if (text === undefined) {
+      continue;
+    }
     const parsed = Toml.parse(text);
 
-    if (Result.isFailure(parsed)) continue;
+    if (Result.isFailure(parsed)) {
+      continue;
+    }
     const read = decode(MiseSettings, parsed.success, openDecodeOptions);
     const setting = Result.isSuccess(read) ? read.success.settings.minimum_release_age : undefined;
 
-    if (setting === undefined || setting === tools.minimumReleaseAge) continue;
+    if (setting === undefined || setting === tools.minimumReleaseAge) {
+      continue;
+    }
 
     const same = hours(setting);
 
-    if (same !== undefined && same === hours(tools.minimumReleaseAge)) continue;
+    if (same !== undefined && same === hours(tools.minimumReleaseAge)) {
+      continue;
+    }
 
     notes.push(`${name} sets minimum_release_age = "${setting}" under [settings], but the office's environment sets MISE_MINIMUM_RELEASE_AGE=${tools.minimumReleaseAge} (minimum_release_age in office.yaml), which wins wherever it is loaded; remove the setting or change the office's age`);
   }
@@ -148,7 +162,9 @@ export const firewallChecks = Effect.fn("check.firewallChecks")(function* (offic
 export const shellCheck = Effect.fn("check.shellCheck")(function* (report: Report) {
   const where = yield* sourcedBy();
 
-  if (where !== undefined) return yield* report(true, "shell environment", `sourced from ${where}`);
+  if (where !== undefined) {
+    return yield* report(true, "shell environment", `sourced from ${where}`);
+  }
   const envFile = (yield* machineFolders).envFile;
   const line = yield* sourceLine();
 

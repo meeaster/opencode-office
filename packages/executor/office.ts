@@ -1,10 +1,12 @@
 import { Console, Effect } from "effect";
 import { opencode } from "@office/opencode";
-import { type Entries, type ExecutorAccess, Package, PackageError, type Problem } from "@office/sdk";
+import { Package, PackageError } from "@office/sdk";
+import type { Entries, ExecutorAccess, Problem } from "@office/sdk";
 
 import { executor } from "./handles.ts";
 import { adoptCatalog } from "./catalog.ts";
-import { deploy, frameworkProblems, type Reporting } from "./deploy.ts";
+import { deploy, frameworkProblems } from "./deploy.ts";
+import type { Reporting } from "./deploy.ts";
 import { appFolders } from "./inventory.ts";
 import { ready } from "./ready.ts";
 import { recordContributed } from "./record.ts";
@@ -33,7 +35,9 @@ export default Package.define({
       run: inputs => Effect.gen(function* () {
         const { settings, args } = inputs;
 
-        if (args.length > 1 || (args.length === 1 && args[0] !== "--verbose")) return yield* usage("apps deploy [--verbose]");
+        if (args.length > 1 || (args.length === 1 && args[0] !== "--verbose")) {
+          return yield* usage("apps deploy [--verbose]");
+        }
 
         const access = yield* required(inputs.executor);
 
@@ -46,7 +50,9 @@ export default Package.define({
       run: inputs => Effect.gen(function* () {
         const { office, settings, args } = inputs;
 
-        if (args.length !== 1) return yield* usage("apps adopt <catalog-id>");
+        if (args.length !== 1) {
+          return yield* usage("apps adopt <catalog-id>");
+        }
 
         const access = yield* required(inputs.executor);
 
@@ -62,7 +68,7 @@ export default Package.define({
   up: inputs => Effect.gen(function* () {
     const folders = yield* inventory(inputs);
     const access = yield* required(inputs.executor);
-    const lines: string[] = [];
+    const lines: Array<string> = [];
 
     yield* ready(access);
     lines.push(yield* deploy(access, folders, inputs.settings.catalog_apps, { line: text => Effect.sync(() => { lines.push(text); }), progress: () => Effect.void, verbose: false }));
@@ -71,13 +77,15 @@ export default Package.define({
   }),
   check: inputs => Effect.gen(function* () {
     // Without a token there is nothing to compare: office check reports the missing token itself.
-    if (inputs.executor === undefined) return [];
+    if (inputs.executor === undefined) {
+      return [];
+    }
     const access = inputs.executor;
 
     return yield* inventory(inputs).pipe(
       Effect.flatMap(folders => frameworkProblems(access, folders, inputs.settings.catalog_apps)),
-      Effect.map(({ version, problems }): Problem[] => problems.length === 0 ? [] : [{ level: "failed", message: `Executor serves apps@${version}: ${problems.join("; ")}; run office apps deploy` }]),
-      Effect.catch(error => Effect.succeed<Problem[]>([{ level: "failed", message: `Executor apps: ${error.message}` }])),
+      Effect.map(({ version, problems }): Array<Problem> => problems.length === 0 ? [] : [{ level: "failed", message: `Executor serves apps@${version}: ${problems.join("; ")}; run office apps deploy` }]),
+      Effect.catch(error => Effect.succeed<Array<Problem>>([{ level: "failed", message: `Executor apps: ${error.message}` }])),
     );
   }),
 });

@@ -15,7 +15,8 @@ import { dirname, join, resolve } from "node:path";
 import { Effect, FileSystem, Result, Schema } from "effect";
 
 import type { Timer, TimerState } from "../../../sdk/index.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { argument, quoted, requireLocalUnit } from "./systemd.ts";
 import { UserSystemd } from "./user-systemd.ts";
@@ -29,7 +30,7 @@ import { hostWrappers } from "../tools/sfw.ts";
 import { hostBinDirs, profileEnvironment, systemBinDirs } from "./host-profile.ts";
 
 /** A timer to write: its unit name without the suffix, OnCalendar value, a description, and the `office` arguments its service runs. */
-export type UnitTimer = { unit: string; calendar: string; description: string; args: readonly string[] };
+export type UnitTimer = { unit: string; calendar: string; description: string; args: ReadonlyArray<string> };
 
 /** Who a unit belongs to: a package by name. */
 export type TimerOwner = { package: string };
@@ -56,7 +57,9 @@ const calendarText = /^[A-Za-z0-9*,:./~+_-]+(?: [A-Za-z0-9*,:./~+_-]+)*$/;
 function ownerOf(rest: string, second: string | undefined): FoundOwner {
   const explicit = second === undefined ? undefined : /^# Owner: package (.*)$/.exec(second)?.[1];
 
-  if (explicit !== undefined) return packageName.test(explicit) && rest.startsWith(`${explicit}-`) && rest.length > explicit.length + 1 ? { package: explicit } : { unknown: true };
+  if (explicit !== undefined) {
+    return packageName.test(explicit) && rest.startsWith(`${explicit}-`) && rest.length > explicit.length + 1 ? { package: explicit } : { unknown: true };
+  }
   const dash = rest.indexOf("-");
 
   return dash <= 0 || dash === rest.length - 1 ? { unknown: true } : { package: rest.slice(0, dash) };
@@ -73,16 +76,22 @@ const markedUnits = Effect.fnUntraced(function* (office: Pick<Office, "name">, s
   const fs = yield* FileSystem.FileSystem;
   const dir = (yield* machineFolders).systemdUser;
 
-  if (!(yield* fs.exists(dir))) return [];
-  const found: { file: string; owner: FoundOwner }[] = [];
+  if (!(yield* fs.exists(dir))) {
+    return [];
+  }
+  const found: Array<{ file: string; owner: FoundOwner }> = [];
 
   for (const name of (yield* fs.readDirectory(dir)).sort()) {
     const suffix = /\.(service|timer)$/.exec(name);
 
-    if (!name.startsWith(start) || !suffix || (yield* fs.lstat(join(dir, name))).type !== "File") continue;
+    if (!name.startsWith(start) || !suffix || (yield* fs.lstat(join(dir, name))).type !== "File") {
+      continue;
+    }
     const text = utf8.decode(yield* fs.readFile(join(dir, name)));
 
-    if (text.startsWith(`${marker} for the ${office.name} office. `)) found.push({ file: name, owner: ownerOf(name.slice(prefix(office).length, suffix.index), text.split("\n")[1]) });
+    if (text.startsWith(`${marker} for the ${office.name} office. `)) {
+      found.push({ file: name, owner: ownerOf(name.slice(prefix(office).length, suffix.index), text.split("\n")[1]) });
+    }
   }
 
   return found;
@@ -104,7 +113,9 @@ const hostTimerEnvironment = Effect.fnUntraced(function* (office: Office) {
   const [local, shims, opencode, bun] = hostBinDirs(folders);
   const dirs = [projectionPath(office), shims, opencode, ...packageDirs, dirname(officeCommand()), local, bun, ...systemBinDirs];
 
-  if (office.socketFirewall) dirs.unshift(hostWrappers(folders));
+  if (office.socketFirewall) {
+    dirs.unshift(hostWrappers(folders));
+  }
   const port = yield* executorPort;
 
   const environment = [
@@ -120,7 +131,9 @@ const hostTimerEnvironment = Effect.fnUntraced(function* (office: Office) {
 
   const appOverrides = new Set<string>([appConfigDirVariable, appPanelsDirVariable]);
 
-  for (const [key, value] of yield* variablesNamed(key => appOverrides.has(key) || (key.endsWith("_PORT") && key !== "EXECUTOR_PORT"))) environment.push(`${key}=${value}`);
+  for (const [key, value] of yield* variablesNamed(key => appOverrides.has(key) || (key.endsWith("_PORT") && key !== "EXECUTOR_PORT"))) {
+    environment.push(`${key}=${value}`);
+  }
 
   return environment;
 });
@@ -130,7 +143,9 @@ const hostTimerEnvironment = Effect.fnUntraced(function* (office: Office) {
  * from, or GIT_CONFIG_GLOBAL's file), then the office's identity. Undefined without an identity.
  */
 const serviceGitConfig = Effect.fnUntraced(function* (office: Office) {
-  if (office.git?.name === undefined || office.git.email === undefined) return undefined;
+  if (office.git?.name === undefined || office.git.email === undefined) {
+    return undefined;
+  }
 
   const fs = yield* FileSystem.FileSystem;
   const path = join(office.state, "cron-gitconfig");
@@ -138,17 +153,21 @@ const serviceGitConfig = Effect.fnUntraced(function* (office: Office) {
   const global = yield* gitConfigGlobal;
   const own = global === undefined ? [join(folders.xdg.CONFIG, "git/config"), join(folders.home, ".gitconfig")] : [global];
 
-  const set = Effect.fnUntraced(function* (...args: string[]) {
+  const set = Effect.fnUntraced(function* (...args: Array<string>) {
     const result = yield* runGit(["config", "--file", path, ...args]).pipe(Effect.catchTag("OfficeError", error => Effect.succeed({ status: 1, stdout: "", stderr: error.message })));
 
-    if (result.status !== 0) return yield* new OfficeError({ message: `git config --file ${path} ${args.join(" ")} failed: ${result.stderr.trim()}` });
+    if (result.status !== 0) {
+      return yield* new OfficeError({ message: `git config --file ${path} ${args.join(" ")} failed: ${result.stderr.trim()}` });
+    }
   });
 
   yield* fs.makeDirectory(office.state, { recursive: true });
   yield* fs.remove(path, { force: true });
 
   // Git skips an included file that doesn't exist.
-  for (const file of own) yield* set("--add", "include.path", file);
+  for (const file of own) {
+    yield* set("--add", "include.path", file);
+  }
 
   yield* set("user.name", office.git.name);
   yield* set("user.email", office.git.email);
@@ -158,56 +177,80 @@ const serviceGitConfig = Effect.fnUntraced(function* (office: Office) {
 
 /** The unit name of a package's timer, refused when the name can't be one safe unit of that package. */
 const packageTimerUnit = Effect.fnUntraced(function* (office: Pick<Office, "name">, name: string, id: string) {
-  if (!packageName.test(name)) return yield* new OfficeError({ message: `${JSON.stringify(name)} is not a package name` });
+  if (!packageName.test(name)) {
+    return yield* new OfficeError({ message: `${JSON.stringify(name)} is not a package name` });
+  }
 
-  if (!timerId.test(id)) return yield* new OfficeError({ message: `package ${name}: timer id ${JSON.stringify(id)} must be letters, digits, dots, dashes and underscores, starting with a letter or digit` });
+  if (!timerId.test(id)) {
+    return yield* new OfficeError({ message: `package ${name}: timer id ${JSON.stringify(id)} must be letters, digits, dots, dashes and underscores, starting with a letter or digit` });
+  }
   const unit = `${prefix(office)}${name}-${id}`;
 
-  if (`${unit}.service`.length > 255) return yield* new OfficeError({ message: `package ${name}: timer ${id}: systemd unit name is too long; shorten the office or package name` });
+  if (`${unit}.service`.length > 255) {
+    return yield* new OfficeError({ message: `package ${name}: timer ${id}: systemd unit name is too long; shorten the office or package name` });
+  }
 
   return unit;
 });
 
-const requireTimers = Effect.fnUntraced(function* (office: Pick<Office, "name">, owner: TimerOwner, wanted: readonly UnitTimer[]) {
+const requireTimers = Effect.fnUntraced(function* (office: Pick<Office, "name">, owner: TimerOwner, wanted: ReadonlyArray<UnitTimer>) {
   const units = new Set<string>();
 
   for (const timer of wanted) {
     const rest = timer.unit.slice(prefix(office).length);
     const fits = timer.unit.startsWith(prefix(office)) && rest.startsWith(`${owner.package}-`);
 
-    if (!fits) return yield* new OfficeError({ message: `${timer.unit} is not a unit name of ${owner.package}` });
+    if (!fits) {
+      return yield* new OfficeError({ message: `${timer.unit} is not a unit name of ${owner.package}` });
+    }
 
-    if (units.has(timer.unit)) return yield* new OfficeError({ message: `${timer.unit} is wanted twice` });
+    if (units.has(timer.unit)) {
+      return yield* new OfficeError({ message: `${timer.unit} is wanted twice` });
+    }
     units.add(timer.unit);
 
-    if (!calendarText.test(timer.calendar)) return yield* new OfficeError({ message: `${timer.unit}: ${JSON.stringify(timer.calendar)} is not a calendar a timer unit can hold` });
+    if (!calendarText.test(timer.calendar)) {
+      return yield* new OfficeError({ message: `${timer.unit}: ${JSON.stringify(timer.calendar)} is not a calendar a timer unit can hold` });
+    }
 
-    if (timer.description.includes("\n") || timer.args.some(word => word.includes("\0"))) return yield* new OfficeError({ message: `${timer.unit}: its description or words can't be written to a unit` });
+    if (timer.description.includes("\n") || timer.args.some(word => word.includes("\0"))) {
+      return yield* new OfficeError({ message: `${timer.unit}: its description or words can't be written to a unit` });
+    }
   }
 });
 
 /** Stops and removes generated unit files; returns the line saying so, or none. */
-const stopUnits = Effect.fnUntraced(function* (files: readonly string[]) {
+const stopUnits = Effect.fnUntraced(function* (files: ReadonlyArray<string>) {
   const fs = yield* FileSystem.FileSystem;
   const systemd = yield* UserSystemd;
   const dir = (yield* machineFolders).systemdUser;
   const timers = files.filter((file) => file.endsWith(".timer"));
   const services = files.filter((file) => file.endsWith(".service"));
 
-  for (const file of files) yield* requireLocalUnit(file);
+  for (const file of files) {
+    yield* requireLocalUnit(file);
+  }
 
-  if (timers.length > 0) yield* systemd.disable(timers);
+  if (timers.length > 0) {
+    yield* systemd.disable(timers);
+  }
 
-  if (services.length > 0) yield* systemd.stop(services);
+  if (services.length > 0) {
+    yield* systemd.stop(services);
+  }
 
-  for (const file of files) yield* fs.remove(join(dir, file));
+  for (const file of files) {
+    yield* fs.remove(join(dir, file));
+  }
 
   return files.length > 0 ? [`removed ${files.join(", ")}`] : [];
 });
 
 /** Stops and removes `files`, then reloads systemd; returns the lines to print. Nothing to remove needs no systemd. */
-const removeUnits = Effect.fnUntraced(function* (files: readonly string[]) {
-  if (files.length === 0) return [];
+const removeUnits = Effect.fnUntraced(function* (files: ReadonlyArray<string>) {
+  if (files.length === 0) {
+    return [];
+  }
   const lines = yield* stopUnits(files);
 
   yield* UserSystemd.use(systemd => systemd.reload);
@@ -219,7 +262,7 @@ const removeUnits = Effect.fnUntraced(function* (files: readonly string[]) {
  * Makes `owner`'s timers equal `wanted`: removes its generated units not among them, writes the
  * wanted ones and starts them. Returns the lines to print.
  */
-const writeTimers = Effect.fnUntraced(function* (office: Office, owner: TimerOwner, wanted: readonly UnitTimer[]) {
+const writeTimers = Effect.fnUntraced(function* (office: Office, owner: TimerOwner, wanted: ReadonlyArray<UnitTimer>) {
   yield* requireTimers(office, owner, wanted);
   const fs = yield* FileSystem.FileSystem;
   const dir = (yield* machineFolders).systemdUser;
@@ -229,12 +272,16 @@ const writeTimers = Effect.fnUntraced(function* (office: Office, owner: TimerOwn
   for (const name of keep) {
     const there = yield* fs.lstat(join(dir, name)).pipe(Effect.as(true), Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)));
 
-    if (!own.includes(name) && there) return yield* new OfficeError({ message: `${join(dir, name)} is not an office-generated ${owner.package} unit; office leaves it alone` });
+    if (!own.includes(name) && there) {
+      return yield* new OfficeError({ message: `${join(dir, name)} is not an office-generated ${owner.package} unit; office leaves it alone` });
+    }
 
     yield* requireLocalUnit(name);
   }
 
-  if (wanted.length === 0) return yield* removeUnits(own);
+  if (wanted.length === 0) {
+    return yield* removeUnits(own);
+  }
   const lines = yield* stopUnits(own.filter((file) => !keep.includes(file)));
   const gitConfig = yield* serviceGitConfig(office);
   const environment = yield* hostTimerEnvironment(office);
@@ -288,7 +335,9 @@ const timerStatus = Effect.fnUntraced(function* (office: Pick<Office, "name">, o
   const start = ownerStart(office, owner);
   const files = yield* ownedUnits(office, owner);
 
-  for (const file of files) yield* requireLocalUnit(file);
+  for (const file of files) {
+    yield* requireLocalUnit(file);
+  }
   const names = [...new Set(files.map(file => file.slice(0, file.lastIndexOf("."))))].sort();
 
   return yield* Effect.forEach(names, Effect.fnUntraced(function* (name) {
@@ -296,7 +345,9 @@ const timerStatus = Effect.fnUntraced(function* (office: Pick<Office, "name">, o
     const timer = files.includes(`${name}.timer`);
     const service = files.includes(`${name}.service`);
 
-    if (!timer) return { id, files: "service", active: false, calendar: "", persistent: false } satisfies TimerState;
+    if (!timer) {
+      return { id, files: "service", active: false, calendar: "", persistent: false } satisfies TimerState;
+    }
     const text = utf8.decode(yield* fs.readFile(join(dir, `${name}.timer`)));
     const { active, next, last } = yield* UserSystemd.use(systemd => systemd.timer(`${name}.timer`));
 
@@ -308,9 +359,13 @@ const timerStatus = Effect.fnUntraced(function* (office: Pick<Office, "name">, o
       persistent: /^Persistent=true$/m.test(text),
     };
 
-    if (next !== undefined) state.next = next;
+    if (next !== undefined) {
+      state.next = next;
+    }
 
-    if (last !== undefined) state.last = last;
+    if (last !== undefined) {
+      state.last = last;
+    }
 
     return state;
   }));
@@ -324,11 +379,13 @@ export function hostTimers(office: Office, name: string) {
   const owner = { package: name };
 
   return {
-    set: Effect.fn("timers.set")(function* (timers: readonly Timer[]) {
+    set: Effect.fn("timers.set")(function* (timers: ReadonlyArray<Timer>) {
       // A package's code is plain JavaScript at run time, whatever its types said.
       const parsed = decode(PackageTimers, timers);
 
-      if (Result.isFailure(parsed)) return yield* new OfficeError({ message: `package ${name}: host.timers.set takes a list of { id, calendar, run }` });
+      if (Result.isFailure(parsed)) {
+        return yield* new OfficeError({ message: `package ${name}: host.timers.set takes a list of { id, calendar, run }` });
+      }
       const wanted = yield* Effect.forEach(parsed.success, timer => packageTimerUnit(office, name, timer.id).pipe(Effect.map(unit => ({ unit, calendar: timer.calendar, description: timer.id, args: timer.run }))));
 
       return yield* writeTimers(office, owner, wanted);

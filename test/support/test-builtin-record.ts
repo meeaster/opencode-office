@@ -9,11 +9,15 @@ export function fixtureFileHashes(dir: string) {
   const files: Record<string, string> = {};
 
   for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile()) continue;
+    if (!entry.isFile()) {
+      continue;
+    }
     const path = join(entry.parentPath, entry.name);
     const name = relative(dir, path);
 
-    if (name !== ".source.json") files[name] = createHash("sha256").update(readFileSync(path)).digest("hex");
+    if (name !== ".source.json") {
+      files[name] = createHash("sha256").update(readFileSync(path)).digest("hex");
+    }
   }
 
   return files;
@@ -25,7 +29,9 @@ export function recordRequiredFixtures(officePackage: string) {
     const dir = join(dirname(officePackage), name);
     mkdirSync(dir, { recursive: true });
 
-    if (dir !== officePackage && !existsSync(join(dir, "package.json"))) writePackage(join(dir, "office.ts"), definitionText("{}"));
+    if (dir !== officePackage && !existsSync(join(dir, "package.json"))) {
+      writePackage(join(dir, "office.ts"), definitionText("{}"));
+    }
     writeFileSync(join(dir, sourceFile), JSON.stringify({ office: "fixture", commit: "fixture", files: fixtureFileHashes(dir) }));
   }
 }
@@ -34,6 +40,8 @@ export function recordRequiredFixtures(officePackage: string) {
 export function recordRequiredBuiltins(office: string) {
   const officePackage = join(office, ".office/packages/office");
 
-  if (!existsSync(join(officePackage, "package.json"))) writePackage(join(officePackage, "office.ts"), definitionText("{}"));
+  if (!existsSync(join(officePackage, "package.json"))) {
+    writePackage(join(officePackage, "office.ts"), definitionText("{}"));
+  }
   recordRequiredFixtures(officePackage);
 }

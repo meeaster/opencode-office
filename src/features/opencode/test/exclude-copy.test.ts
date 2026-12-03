@@ -40,7 +40,7 @@ test("a link's path and then its folder are excluded, the link set aside while G
   const path = ".agents/skills/demo";
 
   linkedSkill(path);
-  const asked: string[] = [];
+  const asked: Array<string> = [];
 
   const lines = await run(excludeCopy(office, path, at => Effect.sync(() => {
     asked.push(at);

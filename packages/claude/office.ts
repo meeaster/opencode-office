@@ -3,7 +3,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { join } from "node:path";
 import { cron } from "@office/cron";
 import { mise } from "@office/mise-integration";
-import { Package, PackageError, type Problem } from "@office/sdk";
+import { Package, PackageError } from "@office/sdk";
+import type { Problem } from "@office/sdk";
 import { tools } from "@office/tools";
 
 const text = <E>(stream: Stream.Stream<Uint8Array, E>) => Stream.mkString(Stream.decodeText(stream));
@@ -37,7 +38,7 @@ const MisePath = Schema.Struct({
 const miseFolders = Effect.fn("claude.miseFolders")(function* (dir: string) {
   const text = yield* FileSystem.FileSystem.use(fs => fs.readFileString(join(dir, "mise.toml"))).pipe(Effect.orElseSucceed(() => ""));
   const document = yield* Effect.try(() => Bun.TOML.parse(text)).pipe(Effect.orElseSucceed(() => undefined));
-  const path = Option.match(Schema.decodeUnknownOption(MisePath)(document), { onNone: (): unknown[] => [], onSome: ({ env }) => [env._.path].flat() });
+  const path = Option.match(Schema.decodeUnknownOption(MisePath)(document), { onNone: (): Array<unknown> => [], onSome: ({ env }) => [env._.path].flat() });
   const folders = path.filter(item => typeof item === "string");
 
   return folders.map(folder => folder.replaceAll(/\{\{\s*config_root\s*\}\}/g, "{{ config_root }}").replaceAll(dir, "{{ config_root }}"));
@@ -50,11 +51,15 @@ const miseFolders = Effect.fn("claude.miseFolders")(function* (dir: string) {
  */
 const launcherPath = Effect.fn("claude.launcherPath")(function* (dir: string) {
   const folders = yield* miseFolders(dir);
-  const problems: Problem[] = [];
+  const problems: Array<Problem> = [];
 
-  if (folders.includes(formerFolder)) problems.push({ level: "warning", message: `mise.toml's _.path names ${formerFolder}, which office no longer writes; remove it, and the .office/claude/ folder` });
+  if (folders.includes(formerFolder)) {
+    problems.push({ level: "warning", message: `mise.toml's _.path names ${formerFolder}, which office no longer writes; remove it, and the .office/claude/ folder` });
+  }
 
-  if (!folders.includes(launcherFolder)) problems.push({ level: "warning", message: `claude in a terminal here runs without the office's settings and session hooks; to run the package's launcher, add to the [env] of the office's mise.toml: _.path = ["${launcherFolder}"]` });
+  if (!folders.includes(launcherFolder)) {
+    problems.push({ level: "warning", message: `claude in a terminal here runs without the office's settings and session hooks; to run the package's launcher, add to the [env] of the office's mise.toml: _.path = ["${launcherFolder}"]` });
+  }
 
   return problems;
 });

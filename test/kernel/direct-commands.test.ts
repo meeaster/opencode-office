@@ -11,7 +11,8 @@ import { opencode } from "../../packages/opencode/handles.ts";
 import { contributedAssets } from "../../src/features/opencode/assets.ts";
 import { commandHelp, dispatchCommand } from "../../src/direct-commands.ts";
 import { runPackageHooks } from "../../src/lifecycle-inputs.ts";
-import { gatherPackages, parseEntries, readEntries, type SetUp } from "../../src/gather.ts";
+import { gatherPackages, parseEntries, readEntries } from "../../src/gather.ts";
+import type { SetUp } from "../../src/gather.ts";
 import { definitionGate } from "../../src/loader/definitions/inventory.ts";
 import type { Registered } from "../../src/loader/definitions/registration.ts";
 import type { ResolvedPackage } from "../../src/loader/sources/selection.ts";
@@ -47,15 +48,17 @@ function office(packages: Record<string, { body: string; prelude?: string; setti
   write(join(dir, "office.yaml"), `name: paper\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n${Object.entries(packages).map(([name, { settings }]) => `  - name: ${name}\n${settings ? `    settings: ${settings}\n` : ""}`).join("")}`);
   recordRequiredBuiltins(dir);
 
-  for (const [name, { body, prelude }] of Object.entries(packages)) writePackage(join(dir, "packages", name, "office.ts"), definitionText(body, prelude));
+  for (const [name, { body, prelude }] of Object.entries(packages)) {
+    writePackage(join(dir, "packages", name, "office.ts"), definitionText(body, prelude));
+  }
 }
 
 /** What the package commands printed. */
-async function printed(words: string[]) {
-  const lines: string[] = [];
+async function printed(words: Array<string>) {
+  const lines: Array<string> = [];
   const log = console.log;
 
-  console.log = (...parts: string[]) => lines.push(parts.join(" "));
+  console.log = (...parts: Array<string>) => lines.push(parts.join(" "));
 
   try {
     expect(await run(dispatchCommand({ dir }, words))).toEqual({ found: true });
@@ -389,7 +392,7 @@ const registered = (part: Partial<Registered>): Registered => ({ registries: new
 const provider = (...handles: Parameters<typeof registryProviders>) => registered({ registries: registryProviders(...handles) });
 const Named = Schema.Struct({ name: Schema.String });
 const setUp = (name: string, part: Registered, contributor: Pick<SetUp, "namespace" | "settings"> = { namespace: name, settings: {} }): SetUp => ({ name, ...contributor, folder: `/set/${name}`, root: `/packages/${name}`, registered: part });
-const add = (id: string, ...values: object[]) => registered({ additions: values.map(value => ({ id, value })) });
+const add = (id: string, ...values: Array<object>) => registered({ additions: values.map(value => ({ id, value })) });
 const messages = (load: ReturnType<typeof parseEntries>) => load.problems.map(problem => [problem.packages, problem.message]);
 
 test("each package's secrets field fills the secrets registry as that package, with its generated secrets", () => {
@@ -407,7 +410,7 @@ test("each package's secrets field fills the secrets registry as that package, w
 
 test("a package adds the secrets its owner provides, named with its namespace and no setting's variable; a generated one only through its secrets field", () => {
   const key = { name: "DOOP_AGENT_KEY", label: "Doop agent key", pattern: "^dpk_" };
-  const doop = (...values: object[]) => setUp("design", add(secrets.id, ...values), { namespace: "doop", settings: {} });
+  const doop = (...values: Array<object>) => setUp("design", add(secrets.id, ...values), { namespace: "doop", settings: {} });
   const declared = new Map<string, Record<string, Secret>>([["design", { DOOP_DB_PASSWORD: { generate: "hex", bytes: 32 } }]]);
   const variables = new Map([["design", ["DOOP_PORT"]]]);
   const load = parseEntries([setUp("secrets", provider(secrets)), doop(key)], declared, variables);
@@ -425,7 +428,7 @@ test("a package adds the secrets its owner provides, named with its namespace an
 });
 
 test("the office package's provided secrets and the office's own entries share one owner, office; a name both give is refused, naming both", () => {
-  const secretsPackage = (names: string[]) => setUp("secrets", provider(secrets), { namespace: "secrets", settings: { entries: names.map(name => ({ name, label: name })) } });
+  const secretsPackage = (names: Array<string>) => setUp("secrets", provider(secrets), { namespace: "secrets", settings: { entries: names.map(name => ({ name, label: name })) } });
   const officePackage = setUp("office", add(secrets.id, { name: "OFFICE_TOKEN", label: "Token" }), { namespace: "office", settings: {} });
   const load = parseEntries([secretsPackage(["ROUTER_PASSWORD"]), officePackage]);
 
@@ -569,5 +572,5 @@ test("a package registers at most one OpenCode server directory and one panel; t
   expect(messages(load)).toEqual([[["beta"], "opencode.plugins server directory added twice by package beta"]]);
   expect(contributedAssets(entries => readEntries(load.entries, entries))).toEqual(new Map([["alpha", { server: "plugin" }], ["beta", { server: "other", panel: "gui/panel.cjs" }]]));
   expect(messages(parseEntries([setUp("opencode", owned), setUp("gamma", add(opencode.plugins.id, { directory: "../outside" }))]))).toEqual([[["gamma"], expect.stringContaining("opencode.plugins server directory: directory: Expected a string matching the RegExp")]]);
-  expect(messages(parseEntries([setUp("opencode", owned), setUp("gamma", add(opencode.panels.id, { file: "gui/panel.js" }))]))).toEqual([[["gamma"], 'opencode.panels desktop panel: file: Expected a string matching the RegExp \\.cjs$']]);
+  expect(messages(parseEntries([setUp("opencode", owned), setUp("gamma", add(opencode.panels.id, { file: "gui/panel.js" }))]))).toEqual([[["gamma"], String.raw`opencode.panels desktop panel: file: Expected a string matching the RegExp \.cjs$`]]);
 });

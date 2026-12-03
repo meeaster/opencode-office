@@ -18,10 +18,10 @@ import * as Schema from "effect/Schema";
 import { markAccess, markDefinition, markIntegration } from "./mark.ts";
 
 /** A value an office.yaml setting can hold: what YAML and JSON share. */
-export type SettingValue = null | boolean | number | string | SettingValue[] | { [key: string]: SettingValue };
+export type SettingValue = null | boolean | number | string | Array<SettingValue> | { [key: string]: SettingValue };
 
 /** A JSON value as a definition writes it, readonly so a literal fits. */
-export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue };
+export type JsonValue = null | boolean | number | string | ReadonlyArray<JsonValue> | { readonly [key: string]: JsonValue };
 
 /** The platform services every function a package gives office may use; office provides them. */
 export type PackageServices = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner;
@@ -122,7 +122,7 @@ export type OfficeInfo = {
 };
 
 /** A timer a package wants: `run` is the words after `office --office <dir>` its service runs. */
-export type Timer = { id: string; calendar: string; run: readonly string[] };
+export type Timer = { id: string; calendar: string; run: ReadonlyArray<string> };
 
 /**
  * One of a package's installed timers: which of its two unit files are there, what the timer file
@@ -138,11 +138,11 @@ export type Host = {
    */
   timers: {
     /** Makes its timers equal the list: removes the others, writes and starts these. Succeeds with the lines to print. */
-    set(timers: readonly Timer[]): Effect.Effect<readonly string[], PackageError>;
+    set(timers: ReadonlyArray<Timer>): Effect.Effect<ReadonlyArray<string>, PackageError>;
     /** Removes all of its timers. Succeeds with the lines to print. */
-    clear(): Effect.Effect<readonly string[], PackageError>;
+    clear(): Effect.Effect<ReadonlyArray<string>, PackageError>;
     /** What is installed for it, wanted or not, including a service left without its timer. Fails when systemd loaded one of its units from another file. */
-    status(): Effect.Effect<readonly TimerState[], PackageError>;
+    status(): Effect.Effect<ReadonlyArray<TimerState>, PackageError>;
   };
 };
 
@@ -186,7 +186,7 @@ export type ExecutorInputs = {
 };
 
 /** Returns a registry's entries, each with its owner and folder. The frozen values are shared. */
-export type Entries = <Value>(registry: RegistryRef<Value>) => readonly Entry<Value>[];
+export type Entries = <Value>(registry: RegistryRef<Value>) => ReadonlyArray<Entry<Value>>;
 
 /**
  * A package's own folder on this machine, `<state>/data/<package>/` in the office's state folder,
@@ -213,7 +213,7 @@ export type ExclusionUpdate = {
    * stays. Use a trailing slash in `add` to verify Git ignores a directory before it exists.
    * Fails if an addition cannot be kept out of Git. Succeeds with one line per change.
    */
-  updateExcluded(change: { add?: readonly string[]; remove?: readonly string[] }): Effect.Effect<readonly string[], PackageError>;
+  updateExcluded(change: { add?: ReadonlyArray<string>; remove?: ReadonlyArray<string> }): Effect.Effect<ReadonlyArray<string>, PackageError>;
 };
 
 /** What a package's `sync` gets: also `exclude`, to keep what it placed for this machine out of commits. */
@@ -223,7 +223,7 @@ export type SyncInputs<Settings = Readonly<Record<string, SettingValue>>> = Life
    * out: sync names each one, literally, in the office's Git exclude block. Each call adds to this
    * sync's list; a path missing from it next sync stops being excluded.
    */
-  exclude(paths: readonly string[]): Effect.Effect<void, PackageError>;
+  exclude(paths: ReadonlyArray<string>): Effect.Effect<void, PackageError>;
 } & ExclusionUpdate;
 
 /** How one item of a package's full-sync work ended: done, with an optional summary, or failed with the reason sync names. */
@@ -268,7 +268,7 @@ export type AccessSource = {
  * files, and decodes the settings it reads itself: they are office.yaml's, not yet decoded with
  * the schema. It is pure: it returns the list, not an Effect.
  */
-export type Access = (settings: Readonly<Record<string, SettingValue>>) => readonly AccessSource[];
+export type Access = (settings: Readonly<Record<string, SettingValue>>) => ReadonlyArray<AccessSource>;
 
 /** What a package's `check` gets: also the host helpers, to read its timers. */
 export type CheckInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & ExecutorInputs & { readonly host: Host };
@@ -299,14 +299,14 @@ export type Problem = { level: "warning" | "failed"; message: string };
  * office.yaml has them now, and the words after the command's name, exactly as typed.
  */
 export type CommandInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & ExecutorInputs & {
-  readonly args: readonly string[];
+  readonly args: ReadonlyArray<string>;
   /**
    * Replaces one scalar that already exists in this package's own settings in office.yaml, such as
    * `["sources", 0, "ref"]`, keeping every other character of the file. Fails, writing nothing,
    * for a path outside its settings or to no scalar, or when office.yaml or the package's settings
    * schema would reject the result. Succeeds with the settings as they now read.
    */
-  replaceSetting(path: readonly (string | number)[], value: string | number | boolean): Effect.Effect<Settings, PackageError>;
+  replaceSetting(path: ReadonlyArray<string | number>, value: string | number | boolean): Effect.Effect<Settings, PackageError>;
 } & ExclusionUpdate;
 
 /**
@@ -326,7 +326,7 @@ export type Command<Settings = Readonly<Record<string, SettingValue>>> = {
   summary: string;
   /** What follows the name in help, such as `<path>`; the command parses its own `args`. */
   usage?: string;
-  aliases?: readonly string[];
+  aliases?: ReadonlyArray<string>;
 } & (
   | { result(inputs: CommandInputs<Settings>): Run<ResultText>; run?: never }
   | { run(inputs: CommandInputs<Settings>): Run<void>; result?: never }
@@ -384,29 +384,29 @@ export type Definition<S extends SettingsSchema = NoSettings> = {
    * Runs at each sync that switches and applies the package set with every selected package loaded,
    * after every `setup`, in the order packages load. Succeeds with the lines to print. A failure stops the sync.
    */
-  sync?(inputs: SyncInputs<S["Type"]>): Run<readonly string[] | void>;
+  sync?(inputs: SyncInputs<S["Type"]>): Run<ReadonlyArray<string> | void>;
   /**
    * Runs only at a full `office sync` (and the sync `office setup` and `office refresh` run), after
    * that same sync admitted and applied the package set with every selected package loaded; never
    * at `office sync --packages` or `office packages update`. Succeeds with its items, which run
    * alongside other packages' work: one item's failure is reported and the rest go on.
    */
-  fullSync?(inputs: FullSyncInputs<S["Type"]>): Run<readonly SyncItem[]>;
+  fullSync?(inputs: FullSyncInputs<S["Type"]>): Run<ReadonlyArray<SyncItem>>;
   /** Runs at `office check` with every selected package loaded, and only reports: it must not write. */
-  check?(inputs: CheckInputs<S["Type"]>): Run<readonly Problem[]>;
+  check?(inputs: CheckInputs<S["Type"]>): Run<ReadonlyArray<Problem>>;
   /**
    * Runs at the end of `office up`, after the office's own work, with every selected package loaded,
    * in the order packages load. Succeeds with the lines to print. A failure stops the later ones.
    */
-  up?(inputs: UpInputs<S["Type"]>): Run<readonly string[] | void>;
+  up?(inputs: UpInputs<S["Type"]>): Run<ReadonlyArray<string> | void>;
   /**
    * Runs at the start of `office down`, in a shutdown process of its own, with no `setup` run and no
    * registry to read: it undoes what the package itself installed. Succeeds with the lines to print.
    * The office's own shutdown runs after it in the `office down` process, whatever happens here.
    */
-  down?(inputs: DownInputs<S["Type"]>): Run<readonly string[] | void>;
+  down?(inputs: DownInputs<S["Type"]>): Run<ReadonlyArray<string> | void>;
   /** Folders directly under `.office/` that are committed, such as `.office/notes/`: sync leaves each out of its exclude block. */
-  committed?: readonly string[];
+  committed?: ReadonlyArray<string>;
   /** What its services, volumes and variables are named after, when that isn't its name. */
   namespace?: string;
   secrets?: { readonly [variable: string]: Secret };
@@ -416,7 +416,7 @@ export type Definition<S extends SettingsSchema = NoSettings> = {
    * the package; and variables, each a value or `{ value, when }`, where `when: "managed-host"`
    * sets it only while office manages the OpenCode server. No two packages may set one variable.
    */
-  host?: { path?: readonly string[]; env?: { readonly [variable: string]: HostValue | { value: HostValue; when?: OfficeInfo["mode"] } } };
+  host?: { path?: ReadonlyArray<string>; env?: { readonly [variable: string]: HostValue | { value: HostValue; when?: OfficeInfo["mode"] } } };
   spawns?: { label: string };
 };
 

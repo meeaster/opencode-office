@@ -5,7 +5,8 @@ import { join } from "node:path";
 
 import { Effect } from "effect";
 
-import { type AppMachine, installPanel, locate, panelState, type Probe, register, withPlugin } from "../desktop.ts";
+import { installPanel, locate, panelState, register, withPlugin } from "../desktop.ts";
+import type { AppMachine, Probe } from "../desktop.ts";
 import { OfficeError } from "../../../office.ts";
 import { run } from "../../../../test/support/effect.ts";
 
@@ -20,7 +21,7 @@ afterEach(() => {
 });
 
 /** A machine with the given files and commands; any other command fails. */
-function probe({ env = {}, files = {}, commands = {} }: { env?: Record<string, string>; files?: Record<string, string>; commands?: Record<string, (args: string[]) => string> }): Probe {
+function probe({ env = {}, files = {}, commands = {} }: { env?: Record<string, string>; files?: Record<string, string>; commands?: Record<string, (args: Array<string>) => string> }): Probe {
   return {
     env,
     home: "/home/someone",
@@ -42,13 +43,15 @@ const wslKernel = { "/proc/version": "Linux version 6.18.58.1-microsoft-standard
 
 const windowsCommands = {
   "/mnt/c/Windows/System32/cmd.exe": () => "C:\\Users\\Some One|C:\\Users\\Some One\\AppData\\Local\r\n",
-  wslpath: ([, path = ""]: string[]) => `/mnt/c/${path.slice(3).replaceAll("\\", "/")}\n`,
+  wslpath: ([, path = ""]: Array<string>) => `/mnt/c/${path.slice(3).replaceAll("\\", "/")}\n`,
 };
 
 test("in WSL, Windows' folders come through cmd.exe off the PATH and wslpath, and the panel URL is Windows'", async () => {
   const where = await run(locate(probe({ files: wslKernel, commands: windowsCommands })));
 
-  if (where.kind !== "app") throw new Error(`expected an app machine, got ${where.kind}`);
+  if (where.kind !== "app") {
+    throw new Error(`expected an app machine, got ${where.kind}`);
+  }
 
   expect(where.machine.configDir).toBe("/mnt/c/Users/Some One/.config/opencode");
   expect(where.machine.panelsDir).toBe("/mnt/c/Users/Some One/AppData/Local/office/gui");

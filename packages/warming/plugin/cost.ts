@@ -36,7 +36,9 @@ function priceAt(prices: ReadonlyArray<Price>, usage: Usage): Price | undefined 
 export function estimate(prices: ReadonlyArray<Price>, usage: Usage): number {
   const price = priceAt(prices, usage);
 
-  if (price === undefined) return 0;
+  if (price === undefined) {
+    return 0;
+  }
 
   return (usage.input * price.input + ((usage.output ?? 0) + (usage.reasoning ?? 0)) * price.output + usage.cache.read * price.cache.read + usage.cache.write * price.cache.write) / 1_000_000;
 }
@@ -61,7 +63,9 @@ const claudeAliases: ReadonlyMap<string, string> = new Map([
 
 /** The models.dev key a session's model is priced as. */
 export function priceKey(model: ModelRef): string {
-  if (model.providerID === "claude-agent") return claudeAliases.get(model.id) ?? `anthropic/${model.id}`;
+  if (model.providerID === "claude-agent") {
+    return claudeAliases.get(model.id) ?? `anthropic/${model.id}`;
+  }
 
   return `${model.providerID}/${model.id}`;
 }
@@ -74,7 +78,9 @@ function priceOf(entry: { readonly [key: string]: unknown }, tier?: Price["tier"
   const input = num(entry.input);
   const output = num(entry.output);
 
-  if (input === undefined || output === undefined) return undefined;
+  if (input === undefined || output === undefined) {
+    return undefined;
+  }
 
   // A model without cache prices pays the input price, as the projects package counts it.
   return { ...(tier ? { tier } : {}), input, output, cache: { read: num(entry.cache_read) ?? input, write: num(entry.cache_write) ?? input } };
@@ -85,16 +91,26 @@ export function modelsDevPrices(json: string): ReadonlyMap<string, ReadonlyArray
   const parsed: unknown = JSON.parse(json);
   const prices = new Map<string, ReadonlyArray<Price>>();
 
-  if (!isRecord(parsed)) return prices;
+  if (!isRecord(parsed)) {
+    return prices;
+  }
   for (const [provider, entry] of Object.entries(parsed)) {
-    if (!isRecord(entry) || !isRecord(entry.models)) continue;
+    if (!isRecord(entry) || !isRecord(entry.models)) {
+      continue;
+    }
     for (const [id, model] of Object.entries(entry.models)) {
-      if (!isRecord(model) || !isRecord(model.cost)) continue;
+      if (!isRecord(model) || !isRecord(model.cost)) {
+        continue;
+      }
       const base = priceOf(model.cost);
 
-      if (base === undefined) continue;
+      if (base === undefined) {
+        continue;
+      }
       const tiers = (Array.isArray(model.cost.tiers) ? model.cost.tiers : []).flatMap(tier => {
-        if (!isRecord(tier) || !isRecord(tier.tier) || tier.tier.type !== "context" || num(tier.tier.size) === undefined) return [];
+        if (!isRecord(tier) || !isRecord(tier.tier) || tier.tier.type !== "context" || num(tier.tier.size) === undefined) {
+          return [];
+        }
         const price = priceOf(tier, { type: "context", size: tier.tier.size as number });
 
         return price ? [price] : [];
@@ -126,7 +142,9 @@ export async function loadModelsDev(file: string, fetchApi: () => Promise<string
   if (saved !== undefined && now - saved < day) {
     const cached = fromDisk();
 
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) {
+      return cached;
+    }
   }
   try {
     const api = await fetchApi();
@@ -139,7 +157,9 @@ export async function loadModelsDev(file: string, fetchApi: () => Promise<string
   } catch (error) {
     const stale = saved === undefined ? undefined : fromDisk();
 
-    if (stale !== undefined) return stale;
+    if (stale !== undefined) {
+      return stale;
+    }
     throw error;
   }
 }
@@ -157,7 +177,9 @@ export const pricesFor = <E1, E2>(model: ModelRef, listed: Effect.Effect<Readonl
   const own = (yield* listed).find(info => info.providerID === model.providerID && info.id === model.id)?.cost ?? [];
 
   // OpenCode stores a cache price the provider doesn't list as 0; it counts as the input price, as models.dev's does.
-  if (own.some(price => price.input > 0 || price.output > 0)) return own.map(price => ({ ...price, cache: { read: price.cache.read || price.input, write: price.cache.write || price.input } }));
+  if (own.some(price => price.input > 0 || price.output > 0)) {
+    return own.map(price => ({ ...price, cache: { read: price.cache.read || price.input, write: price.cache.write || price.input } }));
+  }
 
   return (yield* modelsDev).get(priceKey(model));
 });
@@ -200,7 +222,9 @@ export function ledgerOf(metadata: unknown, sessionID: string): Ledger {
   const warming = isRecord(metadata) && isRecord(metadata.warming) ? metadata.warming : {};
   const off = warming.off === true;
 
-  if (warming.session !== undefined && warming.session !== sessionID) return { off, ...noTotals };
+  if (warming.session !== undefined && warming.session !== sessionID) {
+    return { off, ...noTotals };
+  }
   const gap = isRecord(warming.gap) && num(warming.gap.start) !== undefined ? { start: warming.gap.start as number, pings: count(warming.gap.pings), spent: count(warming.gap.spent) } : undefined;
 
   return { off, ...totalsOf(warming), ...(gap ? { gap } : {}) };

@@ -37,13 +37,15 @@ export const checkDestinations = Effect.fn("publication.checkDestinations")(func
     const parent = join(root, child);
 
     if (yield* checkPath(parent, "folder")) {
-      for (const name of yield* fs.readDirectory(parent)) yield* checkPath(join(parent, name), "folder");
+      for (const name of yield* fs.readDirectory(parent)) {
+        yield* checkPath(join(parent, name), "folder");
+      }
     }
   }
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Git's paths of `paths` it tracks in `dir`'s index, with how `git ls-files` ended. */
-const trackedPaths = (dir: string, paths: string[]) => runGit(["ls-files", "-z", "--", ...paths], dir).pipe(
+const trackedPaths = (dir: string, paths: Array<string>) => runGit(["ls-files", "-z", "--", ...paths], dir).pipe(
   Effect.map(({ status, stdout, stderr }) => ({ status, stdout, problem: stderr.trim() })),
   Effect.catchTag("OfficeError", error => Effect.succeed({ status: 1, stdout: "", problem: error.message })),
 );
@@ -85,9 +87,13 @@ export const installPackages = Effect.fn("publication.installPackages")(function
     const before = lockSections(lock).packages;
     const now = lockSections(yield* readLockText(dir));
 
-    if (now.unknown) return yield* now.unknown;
+    if (now.unknown) {
+      return yield* now.unknown;
+    }
 
-    if (!before.ok) return yield* before.error;
+    if (!before.ok) {
+      return yield* before.error;
+    }
     const key = packageSectionKey(before.value);
 
     if (utf8.decode(yield* fs.readFile(yaml)) !== original || !now.packages.ok || packageSectionKey(now.packages.value) !== key || (yield* installedSelection(dir)) !== prior) {
@@ -97,7 +103,11 @@ export const installPackages = Effect.fn("publication.installPackages")(function
     const pinsChanged = packageSectionKey(packages) !== key;
 
     if (pinsChanged || editTools) {
-      for (const section of [now.runtime, now.tools]) if (!section.ok) return yield* section.error;
+      for (const section of [now.runtime, now.tools]) {
+        if (!section.ok) {
+          return yield* section.error;
+        }
+      }
     }
 
     const installed = join(root, "packages");
@@ -113,7 +123,9 @@ export const installPackages = Effect.fn("publication.installPackages")(function
     const names = new Set(incoming);
 
     for (const name of old) {
-      if (!names.has(name) && (yield* readRecord(join(installed, name)))) names.add(name);
+      if (!names.has(name) && (yield* readRecord(join(installed, name)))) {
+        names.add(name);
+      }
     }
 
     // Once the first copy moves, the set is half replaced until the last move: a signal waits for it.
@@ -121,13 +133,19 @@ export const installPackages = Effect.fn("publication.installPackages")(function
       for (const name of names) {
         const destination = join(installed, name);
 
-        if (old.has(name)) yield* fs.rename(destination, join(retired, "packages", name));
+        if (old.has(name)) {
+          yield* fs.rename(destination, join(retired, "packages", name));
+        }
 
-        if (incoming.has(name)) yield* fs.rename(join(staged, name), destination);
+        if (incoming.has(name)) {
+          yield* fs.rename(join(staged, name), destination);
+        }
       }
 
       // Hooks keep their admitted module paths during application, including any lazy imports.
-      for (const name of incoming) yield* fs.symlink(relative(staged, join(installed, name)), join(staged, name));
+      for (const name of incoming) {
+        yield* fs.symlink(relative(staged, join(installed, name)), join(staged, name));
+      }
 
       for (const [source, target, type] of layout) {
         const destination = join(root, target);
@@ -148,11 +166,15 @@ export const installPackages = Effect.fn("publication.installPackages")(function
         yield* atomicWrite(yaml, updated, mode);
       }
 
-      if (pinsChanged || editTools) yield* editLock(dir, sections => {
-        sections.packages = packages;
+      if (pinsChanged || editTools) {
+        yield* editLock(dir, sections => {
+          sections.packages = packages;
 
-        if (editTools) sections.tools = editTools(sections.tools);
-      }, { leased: true });
+          if (editTools) {
+            sections.tools = editTools(sections.tools);
+          }
+        }, { leased: true });
+      }
     }));
   }));
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

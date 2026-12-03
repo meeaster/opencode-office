@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { installBrowse, type Machine, parseManifest, targetFor } from "../scripts/install-browse.ts";
+import { installBrowse, parseManifest, targetFor } from "../scripts/install-browse.ts";
+import type { Machine } from "../scripts/install-browse.ts";
 
 let dir: string;
 
@@ -46,7 +47,9 @@ function release(sha256?: string) {
     fetch: (request) => {
       const path = new URL(request.url).pathname;
 
-      if (path === "/release/browse/cli/stable.json") return Response.json(manifest);
+      if (path === "/release/browse/cli/stable.json") {
+        return Response.json(manifest);
+      }
 
       return path === url ? new Response(bytes) : new Response("not found", { status: 404 });
     },

@@ -251,7 +251,7 @@ test("a claude on PATH in an office that doesn't select the claude package gets 
   const empty = join(dir, "empty bin");
   const tools = join(dir, "tool bin");
   const claude = join(tools, "claude");
-  const note = (names: string[], path: string) => run(claudeNote(names.map(name => ({ name })), path));
+  const note = (names: Array<string>, path: string) => run(claudeNote(names.map(name => ({ name })), path));
 
   mkdirSync(empty);
   mkdirSync(tools);

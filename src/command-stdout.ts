@@ -21,7 +21,9 @@ function sameFile(fd: number, other: number) {
 }
 
 function load() {
-  if (process.platform !== "linux" && process.platform !== "darwin") throw new Error("Package commands redirect file descriptors only on Linux or macOS");
+  if (process.platform !== "linux" && process.platform !== "darwin") {
+    throw new Error("Package commands redirect file descriptors only on Linux or macOS");
+  }
   const path = process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6";
 
   return dlopen(path, {
@@ -33,7 +35,9 @@ function load() {
 }
 
 function checked(result: number, what: string) {
-  if (result < 0) throw new Error(`office couldn't ${what} for a package command`);
+  if (result < 0) {
+    throw new Error(`office couldn't ${what} for a package command`);
+  }
 
   return result;
 }
@@ -69,20 +73,28 @@ export const divertStdout = Effect.sync((): Effect.Effect<void> => {
 
     try {
       // An offset that doesn't move (/dev/null's) tells nothing, and there is nothing to keep apart.
-      if (Number(lseek(1, at + 1, 0)) === at + 1) shared = before.filter(fd => offset(fd) === at + 1);
+      if (Number(lseek(1, at + 1, 0)) === at + 1) {
+        shared = before.filter(fd => offset(fd) === at + 1);
+      }
     } finally {
       checked(Number(lseek(1, at, 0)), "restore standard output's offset");
     }
   }
 
-  if (shared.includes(2)) return Effect.void;
+  if (shared.includes(2)) {
+    return Effect.void;
+  }
   const targets = [1, ...shared];
   const saved = checked(dup(1), "keep standard output");
 
-  for (const fd of targets) checked(dup2(2, fd), "redirect standard output");
+  for (const fd of targets) {
+    checked(dup2(2, fd), "redirect standard output");
+  }
 
   return Effect.sync(() => {
-    for (const fd of targets) checked(dup2(saved, fd), "restore standard output");
+    for (const fd of targets) {
+      checked(dup2(saved, fd), "restore standard output");
+    }
     close(saved);
   });
 });

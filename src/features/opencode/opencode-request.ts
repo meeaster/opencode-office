@@ -6,7 +6,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
-import { type Office, OfficeError, readEnvFile } from "../../office.ts";
+import { OfficeError, readEnvFile } from "../../office.ts";
+import type { Office } from "../../office.ts";
 
 /** A JSON body to send, and how long to wait for the answer (10 seconds unless set). */
 export type OpenCodeRequestOptions = { body?: unknown; timeoutMs?: number };
@@ -20,7 +21,9 @@ export const requestOpenCode = Effect.fn("opencode.request")(function* (office: 
   const secrets = join(office.state, "secrets.env");
   const password = (yield* readEnvFile(secrets)).OPENCODE_PASSWORD;
 
-  if (!password) return yield* new OfficeError({ message: `no OPENCODE_PASSWORD in ${secrets}` });
+  if (!password) {
+    return yield* new OfficeError({ message: `no OPENCODE_PASSWORD in ${secrets}` });
+  }
 
   const authorization = Redacted.make(`Basic ${Base64.encode(`opencode:${password}`)}`);
   const url = new URL(path, server);
@@ -40,7 +43,9 @@ export const requestOpenCode = Effect.fn("opencode.request")(function* (office: 
     }),
   );
 
-  if (answer.status === 401 || answer.status === 403) return yield* new OfficeError({ message: `OpenCode at ${server} refused the office's password from secrets.env` });
+  if (answer.status === 401 || answer.status === 403) {
+    return yield* new OfficeError({ message: `OpenCode at ${server} refused the office's password from secrets.env` });
+  }
 
   return answer satisfies OpenCodeAnswer;
 });

@@ -23,7 +23,7 @@ test("the references package records the references it resolved, in the gatherin
   // Keep the built-in's real Git URL in its checkout. Git transports it over a local mirror.
   write(join(home, ".gitconfig"), `[url "${upstream}"]\n\tinsteadOf = ${floci}\n`);
 
-  const configure = (packages: string[], owner = "z-owner") => write(yaml, `name: refs
+  const configure = (packages: Array<string>, owner = "z-owner") => write(yaml, `name: refs
 opencode: { mode: host, url: http://127.0.0.1:49374 }
 packages: [${[`{name: references, settings: {entries: [{name: ${owner}, url: ${wanted}}, {name: a-owner, url: ${wanted}}]}}`, ...packages].join(", ")}]
 `);
@@ -233,7 +233,9 @@ test.skipIf(process.getuid?.() === 0)("a failed materialization matches only the
     expect(f.newer(0, "--help")).toContain("package references: rejected by the last sync; run office sync");
     expect(f.newer(1, "references", "list")).toContain("package references: rejected by the last sync; run office sync");
   } finally {
-    for (const name of ["aws-emulator", "references"]) rmSync(join(folder, name, "unreadable"), { force: true });
+    for (const name of ["aws-emulator", "references"]) {
+      rmSync(join(folder, name, "unreadable"), { force: true });
+    }
   }
 
   f.cli(0, "sync", "--packages");

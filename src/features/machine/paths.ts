@@ -2,7 +2,8 @@ import { isAbsolute, join, resolve } from "node:path";
 
 import { Effect, Schema } from "effect";
 
-import { machineDirVariable, type MachineEnvironment, machineEnvironment, machineRecordVariable, unitDirVariable } from "../../lib/env.ts";
+import { machineDirVariable, machineEnvironment, machineRecordVariable, unitDirVariable } from "../../lib/env.ts";
+import type { MachineEnvironment } from "../../lib/env.ts";
 
 const xdgDefaults = { CONFIG: ".config", DATA: ".local/share", STATE: ".local/state", CACHE: ".cache" };
 

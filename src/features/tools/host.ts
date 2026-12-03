@@ -25,17 +25,22 @@ import { hostLayout, hostWrappers } from "./sfw.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";
 import { fileState } from "../machine/owned-files.ts";
-import { type Office, OfficeError } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { lockFile } from "../../versions.ts";
-import { type Application, applyTools, checkTools, stagingNeeded } from "./apply.ts";
-import { Mise, type MiseOperations } from "./mise/mise.ts";
-import { type AttestedMise, miseRegistry, officeMise } from "./registry.ts";
-import { planTools, type SelectionInputs, selectTools, type ToolSelection, unmetTools } from "./selection.ts";
+import { applyTools, checkTools, stagingNeeded } from "./apply.ts";
+import type { Application } from "./apply.ts";
+import { Mise } from "./mise/mise.ts";
+import type { MiseOperations } from "./mise/mise.ts";
+import { miseRegistry, officeMise } from "./registry.ts";
+import type { AttestedMise } from "./registry.ts";
+import { planTools, selectTools, unmetTools } from "./selection.ts";
+import type { SelectionInputs, ToolSelection } from "./selection.ts";
 
 /** The runtimes an isolated mise run needs from the host, such as npm tools' node and pnpm. */
 const runtimeCommands = ["node", "pnpm"];
 
-function onPath(path: string, skip: readonly string[], command: string): string | undefined {
+function onPath(path: string, skip: ReadonlyArray<string>, command: string): string | undefined {
   return Bun.which(command, { PATH: path.split(":").filter(dir => dir !== "" && !skip.includes(dir)).join(":") }) ?? undefined;
 }
 
@@ -56,7 +61,7 @@ export const runtimeFolders = Effect.fn("host.runtimeFolders")(function* (office
 });
 
 /** What an operation on the shared tools runs: its one mise, attested, and the command and inputs it gives selection and staging. */
-export type ToolsRun = { mise: AttestedMise; inputs: SelectionInputs; runtimes: string[] };
+export type ToolsRun = { mise: AttestedMise; inputs: SelectionInputs; runtimes: Array<string> };
 
 /** Why an operation on the shared tools runs no mise: the office's Socket Firewall can't run it. */
 export class FirewallMissing extends Schema.TaggedError<FirewallMissing>()("FirewallMissing", { reason: Schema.String }) {}
@@ -70,11 +75,15 @@ export const firewalledMise = Effect.fn("host.firewalledMise")(function* (office
   const mise = attested ?? (yield* officeMise(office));
   const { sfw } = hostLayout(yield* machineFolders, mise.path);
 
-  if (!office.tools.socketFirewall) return yield* new FirewallMissing({ reason: `Socket Firewall is off for this office (sfw enabled: false in office.yaml), and office selects and installs shared tools only behind it; turn it on, then run office up` });
+  if (!office.tools.socketFirewall) {
+    return yield* new FirewallMissing({ reason: `Socket Firewall is off for this office (sfw enabled: false in office.yaml), and office selects and installs shared tools only behind it; turn it on, then run office up` });
+  }
   const current = yield* claim(office);
   const installed = current.kind === "ours" ? current.record.files.find(file => file.path === sfw) : undefined;
 
-  if (installed === undefined || (yield* fileState(installed)) !== "present") return yield* new FirewallMissing({ reason: `Socket Firewall at ${sfw} isn't the copy office installed (missing, changed or not in the machine record), and office selects and installs shared tools only behind it; run office up, which installs it` });
+  if (installed === undefined || (yield* fileState(installed)) !== "present") {
+    return yield* new FirewallMissing({ reason: `Socket Firewall at ${sfw} isn't the copy office installed (missing, changed or not in the machine record), and office selects and installs shared tools only behind it; run office up, which installs it` });
+  }
   const runtimes = yield* runtimeFolders(office, mise.path);
 
   return { mise, runtimes, inputs: { registry: miseRegistry(mise.path), runtimes, mise: { argv: [sfw, mise.path] } } } satisfies ToolsRun;
@@ -87,7 +96,7 @@ export function attestation({ mise, runtimes }: Pick<ToolsRun, "mise" | "runtime
 
 /** `mise`, calling `ran` whenever it runs an isolated mise, which planning and staging do. */
 function counting(mise: MiseOperations, ran: () => void): MiseOperations {
-  const counted = <A extends unknown[], B, E>(operation: (...args: A) => Effect.Effect<B, E>) => (...args: A) => Effect.suspend(() => {
+  const counted = <A extends Array<unknown>, B, E>(operation: (...args: A) => Effect.Effect<B, E>) => (...args: A) => Effect.suspend(() => {
     ran();
 
     return operation(...args);
@@ -97,18 +106,22 @@ function counting(mise: MiseOperations, ran: () => void): MiseOperations {
 }
 
 /** Plans a desired release for each tool whose recorded one no longer serves it. */
-export const planUnmet = Effect.fn("host.planUnmet")(function* (office: Office, packages: readonly GatheredPackage[]) {
+export const planUnmet = Effect.fn("host.planUnmet")(function* (office: Office, packages: ReadonlyArray<GatheredPackage>) {
   const mise = yield* Effect.cached(officeMise(office));
   const unmet = yield* unmetTools(office, packages, Effect.flatMap(mise, found => miseRegistry(found.path)));
 
-  if (unmet.length === 0) return { lines: [], failures: [] } satisfies ToolSelection;
+  if (unmet.length === 0) {
+    return { lines: [], failures: [] } satisfies ToolSelection;
+  }
   const firewalled = yield* firewalledMise(office, yield* mise).pipe(Effect.catchTag("FirewallMissing", Effect.succeed));
 
   if (firewalled instanceof FirewallMissing) {
     const { reason } = firewalled;
     const recorded = unmet.filter(tool => tool.recorded !== undefined);
 
-    if (recorded.length > 0) return { lines: [], failures: recorded.map(tool => `${lockFile} records tool ${tool.name} ${tool.recorded}, which no longer serves its packages, and no other is selected: ${reason}, then office sync`) } satisfies ToolSelection;
+    if (recorded.length > 0) {
+      return { lines: [], failures: recorded.map(tool => `${lockFile} records tool ${tool.name} ${tool.recorded}, which no longer serves its packages, and no other is selected: ${reason}, then office sync`) } satisfies ToolSelection;
+    }
 
     return { lines: [`not selecting releases of tool ${unmet.map(tool => tool.name).join(", ")} yet: ${reason}`], failures: [] } satisfies ToolSelection;
   }

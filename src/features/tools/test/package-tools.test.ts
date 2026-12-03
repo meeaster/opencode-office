@@ -55,7 +55,9 @@ async function notes(name = "demo") {
   const { config, installed } = await loaded();
   const item = installed.find((candidate) => candidate.entry.name === name);
 
-  if (item === undefined) throw new Error(`${name} isn't installed`);
+  if (item === undefined) {
+    throw new Error(`${name} isn't installed`);
+  }
 
   return run(fragmentNotes(config, item));
 }
@@ -193,7 +195,7 @@ test("an install with executable: false creates a regular file: the hook tests -
     const text = readFileSync(fragment(), "utf8");
 
     expect(text).toContain("# Demo, in ~/.local/share/demo/init.zsh: installed by mise install on this office's machine when it is missing; mise run demo:install repairs or updates it.\n");
-    expect(text).toContain('postinstall = "test -f \\"$HOME/.local/share/demo/init.zsh\\" || PATH=');
+    expect(text).toContain(String.raw`postinstall = "test -f \"$HOME/.local/share/demo/init.zsh\" || PATH=`);
     expect((await notes()).ok).toBe(false);
 
     // A folder in its place is no regular file, as test -f says too.

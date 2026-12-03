@@ -4,12 +4,13 @@ import { expect, test } from "bun:test";
 import { parse } from "yaml";
 
 import { decode } from "../../src/parse.ts";
-import { OfficeConfig, pinnedTools, type ResolvedTools, resolveTools } from "../../src/schema.ts";
+import { OfficeConfig, pinnedTools, resolveTools } from "../../src/schema.ts";
+import type { ResolvedTools } from "../../src/schema.ts";
 
 const host = "opencode:\n  mode: host\n  url: http://127.0.0.1:49374\n";
 
 /** The schema's errors for an office.yaml named t with `rest` after its name, and a host server unless `rest` names its own. */
-function errors(rest: string): string[] {
+function errors(rest: string): Array<string> {
   const result = decode(OfficeConfig, parse(`name: t\n${/^opencode:/m.test(rest) ? "" : host}${rest}`));
 
   return Result.isSuccess(result) ? [] : result.failure;
@@ -19,7 +20,9 @@ test("opencode names the server on this machine, which every office.yaml has", (
   expect(errors(host)).toEqual([]);
   expect(Result.isSuccess(decode(OfficeConfig, parse("name: t\n")))).toBe(false);
 
-  for (const container of ["opencode: container\n", "opencode:\n"]) expect(errors(container)).toEqual(["opencode: must be { mode: host, url: <the server's URL> }"]);
+  for (const container of ["opencode: container\n", "opencode:\n"]) {
+    expect(errors(container)).toEqual(["opencode: must be { mode: host, url: <the server's URL> }"]);
+  }
   expect(errors("opencode: { mode: container }\n")).toEqual(["opencode.mode: must be host", "opencode.url: Missing key"]);
   expect(errors("opencode: { mode: host }\n")).toEqual(["opencode.url: Missing key"]);
   expect(errors("opencode: { mode: host, url: nope }\n")).toEqual(["opencode.url: must be a URL such as http://127.0.0.1:49374"]);
@@ -51,7 +54,9 @@ test("server commands and encrypted secrets need a managed server", () => {
 function tools(rest: string) {
   const result = decode(OfficeConfig, parse(`name: t\n${host}${rest}`));
 
-  if (Result.isFailure(result)) throw new Error(result.failure.join("\n"));
+  if (Result.isFailure(result)) {
+    throw new Error(result.failure.join("\n"));
+  }
 
   return resolveTools(result.success);
 }

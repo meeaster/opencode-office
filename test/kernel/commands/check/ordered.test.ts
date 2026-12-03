@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import { Cause, Deferred, Effect, Exit, Fiber, Ref } from "effect";
 
-import { type Emit, inOrder } from "../../../../src/commands/check/ordered.ts";
+import { inOrder } from "../../../../src/commands/check/ordered.ts";
+import type { Emit } from "../../../../src/commands/check/ordered.ts";
 import { run, runExit } from "../../../support/effect.ts";
 
 const logged = Effect.gen(function* () {
-  const log = yield* Ref.make<readonly string[]>([]);
+  const log = yield* Ref.make<ReadonlyArray<string>>([]);
 
   return { log, say: (emit: Emit, line: string) => emit(Ref.update(log, lines => [...lines, line])) };
 });

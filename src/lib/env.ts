@@ -6,7 +6,8 @@
 // that is checked fails with an OfficeError naming its variable. A child that must inherit the
 // environment is still given `process.env` whole; only reads of one variable come here.
 import { homedir } from "node:os";
-import { Config, ConfigProvider, Effect, Option, type Redacted } from "effect";
+import { Config, ConfigProvider, Effect, Option } from "effect";
+import type { Redacted } from "effect";
 
 import { OfficeError } from "../office-error.ts";
 import type { TraceTarget } from "./trace.ts";
@@ -60,7 +61,9 @@ export const machineEnvironment: Effect.Effect<MachineEnvironment> = Effect.gen(
   for (const name of machineVariables) {
     const value = yield* optional(name);
 
-    if (value !== undefined) env[name] = value;
+    if (value !== undefined) {
+      env[name] = value;
+    }
   }
 
   return { ...env, HOME: env.HOME ?? (yield* Effect.sync(homedir)) };
@@ -173,7 +176,9 @@ export const evaluatorVariable = "OFFICE_EVALUATOR";
 
 /** The `evaluatorVariable` executable, an absolute path, when set. */
 export const evaluatorExecutable: Effect.Effect<string | undefined, OfficeError> = Effect.flatMap(optional(evaluatorVariable), value => {
-  if (value === undefined || value.startsWith("/")) return Effect.succeed(value);
+  if (value === undefined || value.startsWith("/")) {
+    return Effect.succeed(value);
+  }
 
   return Effect.fail(new OfficeError({ message: `${evaluatorVariable} is ${JSON.stringify(value)}, not an absolute path` }));
 });
@@ -182,13 +187,15 @@ export const evaluatorExecutable: Effect.Effect<string | undefined, OfficeError>
  * The variables of `names` that are set, unset or empty ones left out: for a child that gets these
  * as they are and nothing else of the caller's. Any text is a value.
  */
-export const passedOn = (names: readonly string[]): Effect.Effect<Record<string, string>> => Effect.gen(function* () {
+export const passedOn = (names: ReadonlyArray<string>): Effect.Effect<Record<string, string>> => Effect.gen(function* () {
   const set: Record<string, string> = {};
 
   for (const name of names) {
     const value = yield* optional(name);
 
-    if (value !== undefined) set[name] = value;
+    if (value !== undefined) {
+      set[name] = value;
+    }
   }
 
   return set;
@@ -199,21 +206,25 @@ export const passedOn = (names: readonly string[]): Effect.Effect<Record<string,
  * gets a family of them, such as every `_PORT`. Config can't list names (its environment provider
  * splits them at `_`), so this reads `process.env`.
  */
-export const variablesNamed = (keep: (name: string) => boolean): Effect.Effect<[string, string][]> =>
-  Effect.sync(() => Object.entries(process.env).flatMap(([name, value]): [string, string][] => value !== undefined && keep(name) ? [[name, value]] : []).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+export const variablesNamed = (keep: (name: string) => boolean): Effect.Effect<Array<[string, string]>> =>
+  Effect.sync(() => Object.entries(process.env).flatMap(([name, value]): Array<[string, string]> => value !== undefined && keep(name) ? [[name, value]] : []).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
 
 // Checked settings.
 
 /** The port the office's Executor publishes on loopback: EXECUTOR_PORT, 41440 when unset. */
 export const executorPort: Effect.Effect<string, OfficeError> = Effect.flatMap(optional("EXECUTOR_PORT"), value => {
-  if (value === undefined) return Effect.succeed("41440");
+  if (value === undefined) {
+    return Effect.succeed("41440");
+  }
 
-  return /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 65535 ? Effect.succeed(value) : Effect.fail(new OfficeError({ message: `EXECUTOR_PORT is ${JSON.stringify(value)}, not a port number from 1 to 65535` }));
+  return /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 65_535 ? Effect.succeed(value) : Effect.fail(new OfficeError({ message: `EXECUTOR_PORT is ${JSON.stringify(value)}, not a port number from 1 to 65535` }));
 });
 
 /** GitHub's API, or a server that answers it in its place (a mirror, a test's): OFFICE_GITHUB_API_URL, an http(s) URL, without a trailing slash. */
 export const githubApi: Effect.Effect<string, OfficeError> = Effect.flatMap(optional("OFFICE_GITHUB_API_URL"), value => {
-  if (value === undefined) return Effect.succeed("https://api.github.com");
+  if (value === undefined) {
+    return Effect.succeed("https://api.github.com");
+  }
 
   return /^https?:\/\//i.test(value) && URL.canParse(value) ? Effect.succeed(value.replace(/\/+$/, "")) : Effect.fail(new OfficeError({ message: `OFFICE_GITHUB_API_URL is ${JSON.stringify(value)}, not an http:// or https:// URL` }));
 });
@@ -235,14 +246,18 @@ export const traceRequested = Effect.sync(() => traceVariable in process.env);
 
 /** Where OFFICE_TRACE's `value` sends spans, or undefined when it names neither. */
 export function traceTarget(value: string): TraceTarget | undefined {
-  if (/^https?:\/\//i.test(value)) return URL.canParse(value) ? { kind: "otlp", url: value.replace(/\/+$/, "") } : undefined;
+  if (/^https?:\/\//i.test(value)) {
+    return URL.canParse(value) ? { kind: "otlp", url: value.replace(/\/+$/, "") } : undefined;
+  }
 
   return value.startsWith("/") ? { kind: "file", path: value } : undefined;
 }
 
 /** Where OFFICE_TRACE sends spans, none when it is empty. */
 export const trace: Effect.Effect<Option.Option<TraceTarget>, OfficeError> = Effect.flatMap(fresh(traceVariable), value => {
-  if (value === undefined) return Effect.succeed(Option.none());
+  if (value === undefined) {
+    return Effect.succeed(Option.none());
+  }
   const target = traceTarget(value);
 
   return target === undefined ? Effect.fail(new OfficeError({ message: "OFFICE_TRACE is neither an absolute file path nor an http:// or https:// URL" })) : Effect.succeed(Option.some(target));

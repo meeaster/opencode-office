@@ -44,7 +44,9 @@ test("skills commands show the redacted source URL while Git fetches the origina
   expect(updated).toContain(`${label}: pinned ${one.slice(0, 12)} → ${two}`);
   expect(failed).toContain(`could not list ${label}'s refs`);
 
-  for (const output of [synced, listed, updated, failed]) expect(output).not.toContain("fixture-user:fixture-pass");
+  for (const output of [synced, listed, updated, failed]) {
+    expect(output).not.toContain("fixture-user:fixture-pass");
+  }
 });
 
 test("plain sync keeps pins, offline once fetched; update moves tracked branch and tag pins with a review line, relinks, and changes only those scalars", () => {

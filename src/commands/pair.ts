@@ -7,7 +7,8 @@ import { Command, Flag } from "effect/cli";
 
 import { commandOffice, inReader, OfficeFlag } from "./invocation.ts";
 
-import { type Office, OfficeError } from "../office.ts";
+import { OfficeError } from "../office.ts";
+import type { Office } from "../office.ts";
 import { requestOpenCode } from "../features/opencode/opencode-request.ts";
 import { openDecodeOptions } from "../parse.ts";
 
@@ -16,7 +17,9 @@ const Pairing = Schema.fromJsonString(Schema.Struct({ code: Schema.String, expir
 export const pair = Effect.fn("pair.link")(function* (office: Office, origin: string | undefined) {
   const answer = yield* requestOpenCode(office, "POST", "/api/pair");
 
-  if (!answer.ok) return yield* new OfficeError({ message: `OpenCode at ${answer.server} answered HTTP ${answer.status} to a pairing request` });
+  if (!answer.ok) {
+    return yield* new OfficeError({ message: `OpenCode at ${answer.server} answered HTTP ${answer.status} to a pairing request` });
+  }
 
   const pairing = yield* Schema.decodeUnknownEffect(Pairing)(answer.body, openDecodeOptions).pipe(
     Effect.mapError(() => new OfficeError({ message: `OpenCode at ${answer.server} answered a pairing request in an unexpected shape` })),

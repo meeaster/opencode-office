@@ -23,22 +23,23 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-for (const [signal, status] of [["SIGTERM", 143], ["SIGINT", 130]] as const) test(`${signal} to a sync whose reader runs full-sync work stops what that work started`, async () => {
-  const helper = hangingCommand(dir);
+for (const [signal, status] of [["SIGTERM", 143], ["SIGINT", 130]] as const) {
+  test(`${signal} to a sync whose reader runs full-sync work stops what that work started`, async () => {
+    const helper = hangingCommand(dir);
 
-  writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: holder\n");
-  writePackage(join(dir, "packages/holder/office.ts"), definitionText(`{
+    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: holder\n");
+    writePackage(join(dir, "packages/holder/office.ts"), definitionText(`{
     fullSync: () => Effect.succeed([{ item: "hold", run: () => Effect.scoped(Effect.gen(function* () {
       const child = yield* ChildProcess.make(${JSON.stringify(helper.script)}, [], { stdin: "ignore" });
       yield* child.exitCode;
       return { ok: true };
     })) }]),
   }`));
-  expect((await run(publishPackages(await readOffice(dir), false))).published).toBe(true);
-  const applied = await run(installedSelection(dir));
+    expect((await run(publishPackages(await readOffice(dir), false))).published).toBe(true);
+    const applied = await run(installedSelection(dir));
 
-  // The first process: sync's step that starts the reader and waits for it.
-  const program = `
+    // The first process: sync's step that starts the reader and waits for it.
+    const program = `
     import * as BunServices from "@effect/platform-bun/BunServices";
     import { Effect } from "effect";
     import { currentOffice } from "./src/office.ts";
@@ -48,19 +49,20 @@ for (const [signal, status] of [["SIGTERM", 143], ["SIGINT", 130]] as const) tes
     const lines = await Effect.runPromise(step.pipe(Effect.provide(BunServices.layer)));
     console.log(JSON.stringify(lines));
   `;
-  const first = Bun.spawn([process.execPath, "--no-install", "-e", program], { cwd: root, stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+    const first = Bun.spawn([process.execPath, "--no-install", "-e", program], { cwd: root, stdin: "ignore", stdout: "pipe", stderr: "inherit" });
 
-  try {
-    const [script, sleeper] = await helper.started;
+    try {
+      const [script, sleeper] = await helper.started;
 
-    expect([alive(script), alive(sleeper)]).toEqual([true, true]);
-    first.kill(signal);
-    expect(await first.exited).toBe(0);
-    expect(await new Response(first.stdout).text()).toContain(`packages' full-sync work stopped (exit ${status})`);
-    expect(await helper.exitedWithin(3000)).toBe(true);
-    expect([alive(script), alive(sleeper)]).toEqual([false, false]);
-  } finally {
-    first.kill("SIGKILL");
-    await helper.cleanup();
-  }
-});
+      expect([alive(script), alive(sleeper)]).toEqual([true, true]);
+      first.kill(signal);
+      expect(await first.exited).toBe(0);
+      expect(await new Response(first.stdout).text()).toContain(`packages' full-sync work stopped (exit ${status})`);
+      expect(await helper.exitedWithin(3000)).toBe(true);
+      expect([alive(script), alive(sleeper)]).toEqual([false, false]);
+    } finally {
+      first.kill("SIGKILL");
+      await helper.cleanup();
+    }
+  });
+}

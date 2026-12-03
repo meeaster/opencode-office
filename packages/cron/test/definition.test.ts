@@ -4,11 +4,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { Effect } from "effect";
-import { type Entries, type Host, PackageError, type Run, type Timer, type TimerState } from "@office/sdk";
+import { PackageError } from "@office/sdk";
+import type { Entries, Host, Run, Timer, TimerState } from "@office/sdk";
 import { readEntries } from "../../../src/gather.ts";
 import { run } from "../../../test/support/effect.ts";
 import definition from "../office.ts";
-import { cron, type Job } from "../handles.ts";
+import { cron } from "../handles.ts";
+import type { Job } from "../handles.ts";
 
 type Settings = NonNullable<typeof definition.settings>["Type"];
 
@@ -33,8 +35,8 @@ function write(relative: string, text: string): void {
 type Mode = "host" | "managed-host";
 
 /** A host whose timers are a list: `set` records what it was given, `status` returns `installed`. */
-function fakeHost(installed: TimerState[] = []) {
-  const calls: (readonly Timer[] | "clear")[] = [];
+function fakeHost(installed: Array<TimerState> = []) {
+  const calls: Array<ReadonlyArray<Timer> | "clear"> = [];
 
   const host: Host = { timers: {
     set: timers => Effect.sync(() => {
@@ -54,7 +56,7 @@ function fakeHost(installed: TimerState[] = []) {
 }
 
 /** The inputs of package demo's jobs in an office of `mode`, with `settings` for the cron package. */
-function inputs(mode: Mode, list: Job[], settings: Settings = {}, args: string[] = []) {
+function inputs(mode: Mode, list: Array<Job>, settings: Settings = {}, args: Array<string> = []) {
   const rows = list.map(value => ({ id: cron.jobs.id, value, owner: "demo", namespace: "demo", settings: {}, folder: join(root, "packages/demo"), root: join(root, "packages/demo") }));
   const entries: Entries = registry => readEntries(rows, registry);
   const refuse = () => Effect.die("not in these tests");
@@ -67,12 +69,14 @@ const digest: Job = { name: "digest", schedule: "15 6 * * *", script: "digest.sh
 const managedOnly: Job = { name: "box", schedule: "@hourly", script: "digest.sh", when: "managed-host" };
 
 /** The lines a run command printed. */
-async function command(name: string, given: ReturnType<typeof inputs>): Promise<string[]> {
+async function command(name: string, given: ReturnType<typeof inputs>): Promise<Array<string>> {
   const out = spyOn(console, "log").mockImplementation(() => undefined);
   const handler = definition.commands?.[name]?.run;
 
   try {
-    if (handler === undefined) throw new Error(`no command ${name}`);
+    if (handler === undefined) {
+      throw new Error(`no command ${name}`);
+    }
     await run(handler(given));
 
     return out.mock.calls.map(call => String(call[0]));
@@ -85,17 +89,23 @@ async function command(name: string, given: ReturnType<typeof inputs>): Promise<
 async function text(name: string, given: ReturnType<typeof inputs>): Promise<string> {
   const result = definition.commands?.[name]?.result;
 
-  if (result === undefined) throw new Error(`no result command ${name}`);
+  if (result === undefined) {
+    throw new Error(`no result command ${name}`);
+  }
   const returned = await run(result(given));
 
-  if (typeof returned !== "string") throw new Error(`${name} returned exact text`);
+  if (typeof returned !== "string") {
+    throw new Error(`${name} returned exact text`);
+  }
 
   return returned;
 }
 
 /** The message of the PackageError `effect` fails with. */
 async function failure(effect: Run<unknown> | undefined): Promise<string> {
-  if (effect === undefined) throw new Error("no such function");
+  if (effect === undefined) {
+    throw new Error("no such function");
+  }
   const error = await run(Effect.flip(effect));
 
   expect(error).toBeInstanceOf(PackageError);
@@ -122,7 +132,7 @@ test("sync checks every job and returns nothing; a missing script fails naming t
 test("check names a timer missing, inactive, with another schedule or no longer wanted, and reports nothing when they match", async () => {
   write("packages/demo/digest.sh", "true");
   const timer = (id: string, change: Partial<TimerState> = {}): TimerState => ({ id, files: "pair", active: true, calendar: "*-*-* 06:15:00 UTC", persistent: true, ...change });
-  const checked = (installed: TimerState[], settings: Settings = {}) => run(definition.check!({ ...inputs("host", [digest], settings), host: fakeHost(installed).host }));
+  const checked = (installed: Array<TimerState>, settings: Settings = {}) => run(definition.check!({ ...inputs("host", [digest], settings), host: fakeHost(installed).host }));
 
   expect(await checked([timer("package.demo.digest")])).toEqual([]);
   expect(await checked([])).toEqual([{ level: "failed", message: "office-test-cron-package.demo.digest.timer is missing (run office up)" }]);

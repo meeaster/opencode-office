@@ -21,14 +21,16 @@ const ResolvedFile = Schema.fromJsonString(Schema.Struct({ references: Schema.Ar
 const claimant = (owner: string) => (owner === "office.yaml" ? "office.yaml" : `package ${owner}`);
 
 /** The settings' entries, then the registry's, or the first name given twice, said. */
-export function combine(own: readonly Repository[], added: readonly Entry<Repository>[]): Result.Result<readonly Resolved[], string> {
-  const rows: Resolved[] = [...own.map(entry => ({ ...entry, owner: "office.yaml" })), ...added.map(({ value, owner }) => ({ ...value, owner }))];
+export function combine(own: ReadonlyArray<Repository>, added: ReadonlyArray<Entry<Repository>>): Result.Result<ReadonlyArray<Resolved>, string> {
+  const rows: Array<Resolved> = [...own.map(entry => ({ ...entry, owner: "office.yaml" })), ...added.map(({ value, owner }) => ({ ...value, owner }))];
   const seen = new Map<string, string>();
 
   for (const { name, owner } of rows) {
     const first = seen.get(name);
 
-    if (first !== undefined) return Result.fail(first === owner ? `reference ${name} is listed twice by ${claimant(owner)}` : `reference ${name} claimed by both ${claimant(first)} and ${claimant(owner)}`);
+    if (first !== undefined) {
+      return Result.fail(first === owner ? `reference ${name} is listed twice by ${claimant(owner)}` : `reference ${name} claimed by both ${claimant(first)} and ${claimant(owner)}`);
+    }
     seen.set(name, owner);
   }
 
@@ -36,6 +38,6 @@ export function combine(own: readonly Repository[], added: readonly Entry<Reposi
 }
 
 /** The list in the file's text, or why it doesn't read. */
-export function parseResolved(text: string): Result.Result<readonly Resolved[], string> {
+export function parseResolved(text: string): Result.Result<ReadonlyArray<Resolved>, string> {
   return Result.mapBoth(Schema.decodeUnknownResult(ResolvedFile)(text), { onFailure: error => `${resolvedPath}: ${error.message}`, onSuccess: file => file.references });
 }

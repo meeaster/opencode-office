@@ -14,10 +14,12 @@ import { recordSharedTools } from "../../../test/support/sync.fixture.ts";
 import { leftovers } from "../leftovers.ts";
 import definition from "../office.ts";
 
-const scratch: string[] = [];
+const scratch: Array<string> = [];
 
 afterEach(() => {
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of scratch.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 function temporary() {
@@ -28,7 +30,7 @@ function temporary() {
   return dir;
 }
 
-const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const git = (cwd: string, ...args: Array<string>) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 const check = (dir: string) => run(definition.check!({
   office: { dir, name: "test", mode: "managed-host", launcher: "office" },
@@ -120,14 +122,16 @@ test("check asks a repository for its default branch only when a worktree could 
   git(many, "worktree", "add", "--quiet", "-b", "one", join(dir, "worktrees/many-one"));
   git(many, "worktree", "add", "--quiet", "-b", "two", join(dir, "worktrees/many-two"));
 
-  const lookups: string[] = [];
+  const lookups: Array<string> = [];
   const warnings = await run(Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
     return yield* leftovers(dir).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, {
       ...spawner,
       spawn: command => {
-        if (command._tag === "StandardCommand" && command.args.includes("refs/remotes/origin/HEAD")) lookups.push(String(command.options.cwd));
+        if (command._tag === "StandardCommand" && command.args.includes("refs/remotes/origin/HEAD")) {
+          lookups.push(String(command.options.cwd));
+        }
 
         return spawner.spawn(command);
       },

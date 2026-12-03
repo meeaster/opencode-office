@@ -40,7 +40,7 @@ test("plain apply installs what is missing, verified against office.lock, and a 
 
   // Each installs fresh, into a new data folder of its own, with a throwaway package store.
   expect(installs.map(({ isolation, tool, version }) => [tool, version, isolation.variables?.MISE_LOCKED, isolation.variables?.MISE_NPM_PACKAGE_MANAGER, isolation.variables?.pnpm_config_minimum_release_age])).toEqual([["core:bun", "1.4.4", undefined, undefined, "4320"], [openspec, "2.1.1", undefined, "pnpm", "4320"]]);
-  expect(installs.map(({ isolation }) => isolation.data)).toEqual([expect.stringMatching(new RegExp(`^${join(dir, "state/tools/managed/core%3Abun/1.4.4-")}`.replaceAll(".", "\\."))), expect.stringMatching(new RegExp(`^${join(dir, "state/tools/managed/npm%3A%40fission-ai%2Fopenspec/2.1.1-")}`.replaceAll(".", "\\.")))]);
+  expect(installs.map(({ isolation }) => isolation.data)).toEqual([expect.stringMatching(new RegExp(`^${join(dir, "state/tools/managed/core%3Abun/1.4.4-")}`.replaceAll(".", String.raw`\.`))), expect.stringMatching(new RegExp(`^${join(dir, "state/tools/managed/npm%3A%40fission-ai%2Fopenspec/2.1.1-")}`.replaceAll(".", String.raw`\.`)))]);
   expect(installs.every(({ isolation }) => isolation.variables?.pnpm_config_store_dir?.startsWith(isolation.root))).toBe(true);
   expect(installs.every(({ isolation, program }) => JSON.stringify(program) === JSON.stringify({ argv: ["sfw", "mise"] }) && !isolation.dir.startsWith(office) && isolation.trusted === isolation.dir && dirname(isolation.dir) === isolation.root && isolation.ceiling === undefined)).toBe(true);
 
@@ -119,7 +119,9 @@ test("an applied executable that changed, went missing or resolves outside the t
   expect((await apply(fakeMise())).failures).toEqual([]);
   const ready = resolveBun();
 
-  if (ready.status !== "ready") throw new Error(`bun isn't ready: ${ready.status}`);
+  if (ready.status !== "ready") {
+    throw new Error(`bun isn't ready: ${ready.status}`);
+  }
   const { path, identity } = ready;
   const tools = toolsState(await readOffice(office));
   const recorded = sha(script("core:bun", "1.4.4"));

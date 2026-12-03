@@ -7,7 +7,7 @@ import { Effect } from "effect";
 
 import { describeIgnoredSkills, expandFolder, ignoredFolders, ignoredSkills, inFolders as inFoldersEffect, skillsIn } from "../plugin/ignored-skills.ts";
 
-const inFolders = (folders: string[], path: string) => Effect.runSync(inFoldersEffect(folders, path));
+const inFolders = (folders: Array<string>, path: string) => Effect.runSync(inFoldersEffect(folders, path));
 
 let dir: string;
 let home: string;

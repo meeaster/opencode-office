@@ -4,11 +4,14 @@
 import { Effect } from "effect";
 
 import * as compose from "./services.ts";
-import { ensureGenerated, generatedFile, type Secret } from "../../../packages/secrets/generated.ts";
+import { ensureGenerated, generatedFile } from "../../../packages/secrets/generated.ts";
+import type { Secret } from "../../../packages/secrets/generated.ts";
 import { isGenerated, secrets } from "../../../packages/secrets/handles.ts";
-import { type Gathered, gatherPackages } from "../../gather.ts";
+import { gatherPackages } from "../../gather.ts";
+import type { Gathered } from "../../gather.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
-import { machineData, type Office } from "../../office.ts";
+import { machineData } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import { say } from "../../report/index.ts";
 import { fromPackage } from "../../office-error.ts";
 
@@ -21,7 +24,7 @@ function source(item: InstalledPackage): compose.ComposeSource {
   return { name: item.entry.name, namespace: item.manifest.namespace, dir: item.dir, settings: item.settings, spawnLabel: item.manifest.spawns?.label };
 }
 
-export function sharedNamespaces(installed: InstalledPackage[]) {
+export function sharedNamespaces(installed: Array<InstalledPackage>) {
   return compose.sharedNamespaces(installed.map(source));
 }
 
@@ -42,7 +45,9 @@ export const preparePackageServices = Effect.fn("packageServices.preparePackageS
   const declared = new Map<string, Record<string, Secret>>();
 
   for (const { owner, value } of packages.complete ? packages.entries(secrets) : []) {
-    if (!isGenerated(value)) continue;
+    if (!isGenerated(value)) {
+      continue;
+    }
     const { name, ...secret } = value;
 
     declared.set(owner, { ...declared.get(owner), [name]: secret });
@@ -59,12 +64,18 @@ export const preparePackageServices = Effect.fn("packageServices.preparePackageS
       // declarations need their values even without a Compose service (e.g. a host unit).
       const values = declared.get(name) ?? {};
 
-      if (include === undefined && Object.keys(values).length === 0) continue;
+      if (include === undefined && Object.keys(values).length === 0) {
+        continue;
+      }
       const path = envFile(name);
 
-      for (const key of yield* fromPackage(ensureGenerated(path, values))) yield* say(`generated ${key} for package ${name} in ${path}`, "office: ");
+      for (const key of yield* fromPackage(ensureGenerated(path, values))) {
+        yield* say(`generated ${key} for package ${name} in ${path}`, "office: ");
+      }
 
-      if (include) yield* include;
+      if (include) {
+        yield* include;
+      }
     }
 
     return dropped;

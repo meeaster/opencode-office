@@ -63,7 +63,7 @@ function office(name: string) {
   };
 
   /** Commands run in `folder` or naming it. */
-  const touching = (lines: string[], folder: string) => lines.filter(line => line.startsWith(`${folder} `) || line.startsWith(`${folder}/`) || line.includes(` ${folder}`));
+  const touching = (lines: Array<string>, folder: string) => lines.filter(line => line.startsWith(`${folder} `) || line.startsWith(`${folder}/`) || line.includes(` ${folder}`));
 
   return { ...f, manual, yaml, calls, touching, path: (relative: string) => join(f.dir, relative) };
 }
@@ -407,7 +407,9 @@ test("sync fetches only a checkout of the office's own, only from where its decl
   expect(synced).toContain("repos/away/ keeps its Git metadata outside repos/; sync writes only to folders of the office's own; not fetched");
   expect(synced).toContain("repos/file/ is not a folder; not fetched");
 
-  for (const name of ["dual", "bent", "cred", "linked", "away", "file"]) expect(fetched(name), name).toBe(false);
+  for (const name of ["dual", "bent", "cred", "linked", "away", "file"]) {
+    expect(fetched(name), name).toBe(false);
+  }
   // Only remote-tracking branches moved: the owner's branches, a pruned branch's tracking ref and tags are as they were.
   expect(git(["rev-parse", "refs/remotes/origin/main"], mapped)).toBe(moved);
   expect(git(["rev-parse", "refs/heads/keep"], mapped)).toBe(kept);
@@ -417,7 +419,9 @@ test("sync fetches only a checkout of the office's own, only from where its decl
 
   const checked = o.cli(1, "check");
 
-  for (const name of ["dual", "bent", "cred", "linked", "away", "file"]) expect(checked, name).toMatch(new RegExp(`^FAIL\\s+package repos: repos/${name}/ `, "m"));
+  for (const name of ["dual", "bent", "cred", "linked", "away", "file"]) {
+    expect(checked, name).toMatch(new RegExp(`^FAIL\\s+package repos: repos/${name}/ `, "m"));
+  }
   expect(checked).toMatch(/^WARN\s+package repos: repos\/plain\/ is not a Git checkout of its own/m);
   expect(checked).not.toContain("s3cret");
   expect(checked).not.toMatch(/repos\/(beta|beta-side|relative)\//);

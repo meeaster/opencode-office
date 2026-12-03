@@ -199,7 +199,9 @@ export class EffectSettings {
   defaultsOff(name: string): boolean {
     const field = Object.hasOwn(this.schema.fields, name) ? this.schema.fields[name] : undefined;
 
-    if (field === undefined) return false;
+    if (field === undefined) {
+      return false;
+    }
     const decoded = Schema.decodeUnknownResult(Schema.Struct({ [name]: field }))({});
 
     return Result.isSuccess(decoded) && decoded.success[name] === false;
@@ -211,7 +213,9 @@ function derivedProperties(schema: SettingsSchema): SchemaSource {
   try {
     const { properties } = Schema.toJsonSchemaDocument(schema).schema;
 
-    if (jsonValue(properties) && isMapping(properties)) return properties;
+    if (jsonValue(properties) && isMapping(properties)) {
+      return properties;
+    }
   } catch {
     // A field Effect can't describe, such as a declared one, has no JSON Schema.
   }

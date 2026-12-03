@@ -38,7 +38,9 @@ test.skipIf(hostPlatform() === undefined)("with the firewall on, sync writes the
   expect(changes).toContain(`linked ${join(data(), "sfw/bin/npm")} to the Socket Firewall wrapper for npm`);
   expect(changes).toContain(`Socket Firewall itself isn't installed yet, so the wrappers refuse to run downloads: office up installs sfw ${defaultPins.sfw.version}`);
 
-  for (const command of wrappedCommands) expect(lstatSync(join(hostWrappers(hostFolders()), command)).isSymbolicLink()).toBe(true);
+  for (const command of wrappedCommands) {
+    expect(lstatSync(join(hostWrappers(hostFolders()), command)).isSymbolicLink()).toBe(true);
+  }
 
   const env = readFileSync(hostFolders().envFile, "utf8");
 
@@ -63,7 +65,7 @@ function fakeSfw(version: string) {
 }
 
 /** installSfw with every download answering `bytes`, each URL asked for added to `urls`. */
-async function install(office: string, pin: typeof defaultPins.sfw, bytes: Uint8Array, urls: string[] = []) {
+async function install(office: string, pin: typeof defaultPins.sfw, bytes: Uint8Array, urls: Array<string> = []) {
   const client = HttpClient.make((request) => Effect.sync(() => {
     urls.push(request.url);
 
@@ -81,7 +83,7 @@ test("office up installs sfw checked against the lock, records it, and leaves it
   await sync(await readOffice(office));
 
   const { bytes, pin } = fakeSfw(defaultPins.sfw.version);
-  const urls: string[] = [];
+  const urls: Array<string> = [];
 
   // A download that doesn't match office.lock installs nothing.
   expect(await failureOf(await install(office, defaultPins.sfw, bytes, urls))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("doesn't match office.lock's SHA-256; nothing was installed") });

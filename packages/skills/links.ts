@@ -1,7 +1,9 @@
 import { dirname, join, relative, sep } from "node:path";
 import { Effect, FileSystem, Result, Schema } from "effect";
-import { PackageError, type Problem } from "@office/sdk";
-import { type CopyPlan, planCopy, stagingFolder } from "@office/sdk/copy-tree";
+import { PackageError } from "@office/sdk";
+import type { Problem } from "@office/sdk";
+import { planCopy, stagingFolder } from "@office/sdk/copy-tree";
+import type { CopyPlan } from "@office/sdk/copy-tree";
 import { linkFolder } from "./catalog.ts";
 import { entryAt, linkAt } from "./files.ts";
 import { stateFolder } from "./git.ts";
@@ -25,7 +27,9 @@ const receiptPath = Effect.fnUntraced(function* (office: string) {
   for (const parent of [".office", stateFolder]) {
     const info = yield* entryAt(join(office, parent));
 
-    if (info && info.type !== "Directory") return yield* new PackageError({ message: `cannot use ${receiptFile}: ${parent} isn't a real folder` });
+    if (info && info.type !== "Directory") {
+      return yield* new PackageError({ message: `cannot use ${receiptFile}: ${parent} isn't a real folder` });
+    }
   }
 
   return join(office, receiptFile);
@@ -37,9 +41,13 @@ export const readReceipt = Effect.fn("skills.readReceipt")(function* (office: st
   const info = yield* entryAt(path);
   const aside = "move it aside, and the deliveries it recorded count as the owner's";
 
-  if (info === undefined) return { links: new Map(), copies: new Set() } satisfies Receipt;
+  if (info === undefined) {
+    return { links: new Map(), copies: new Set() } satisfies Receipt;
+  }
 
-  if (info.type !== "File") return yield* new PackageError({ message: `${receiptFile} isn't a file; ${aside}` });
+  if (info.type !== "File") {
+    return yield* new PackageError({ message: `${receiptFile} isn't a file; ${aside}` });
+  }
   const text = yield* fs.readFileString(path).pipe(Effect.mapError(error => new PackageError({ message: `${receiptFile} can't be read (${error.message}); ${aside}` })));
   const { links, copies = [] } = yield* Schema.decodeUnknownEffect(ReceiptJson)(text).pipe(
     Effect.mapError(() => new PackageError({ message: `${receiptFile} isn't a record of skill links and copies in ${linkFolder}/; ${aside}` })),
@@ -50,16 +58,18 @@ export const readReceipt = Effect.fn("skills.readReceipt")(function* (office: st
 
 /** The recorded links that are no longer what the package placed: gone, or changed since, so the owner's. */
 export const lostLinks = Effect.fn("skills.lostLinks")(function* (office: string, receipt: Receipt) {
-  const lost: string[] = [];
+  const lost: Array<string> = [];
 
   for (const [path, target] of receipt.links) {
-    if ((yield* linkAt(join(office, path))) !== target) lost.push(path);
+    if ((yield* linkAt(join(office, path))) !== target) {
+      lost.push(path);
+    }
   }
 
   return lost;
 });
 
-export function ownedPaths(receipt: Receipt): string[] {
+export function ownedPaths(receipt: Receipt): Array<string> {
   return [...receipt.links.keys(), ...receipt.copies];
 }
 
@@ -93,16 +103,20 @@ type Change =
 
 
 export const planDelivery = Effect.fn("skills.planDelivery")(function* (office: string, wanted: ReadonlyMap<string, Delivery>, receipt: Receipt, deferred: ReadonlySet<string> = new Set()) {
-  const changes: Change[] = [];
-  const problems: string[] = [];
+  const changes: Array<Change> = [];
+  const problems: Array<string> = [];
 
   for (const folder of [dirname(linkFolder), linkFolder]) {
     const info = yield* entryAt(join(office, folder));
 
-    if (info !== undefined && info.type !== "Directory") problems.push(`${folder} isn't a folder of the office (it is a link or a file), so no skill is delivered through it`);
+    if (info !== undefined && info.type !== "Directory") {
+      problems.push(`${folder} isn't a folder of the office (it is a link or a file), so no skill is delivered through it`);
+    }
   }
 
-  if (problems.length) return { changes, problems };
+  if (problems.length) {
+    return { changes, problems };
+  }
 
   for (const [path, delivery] of wanted) {
     const current = yield* linkAt(join(office, path));
@@ -119,31 +133,47 @@ export const planDelivery = Effect.fn("skills.planDelivery")(function* (office: 
     if (delivery.kind === "copy") {
       const plan = yield* Effect.result(planCopy(delivery.source, join(office, path), new Set(["SKILL.md"])));
 
-      if (Result.isFailure(plan)) problems.push(`${path}: ${plan.failure.message}`);
-      else if (plan.success.differences.length || !copied) changes.push({ kind: "copy", path, from: current === recorded ? recorded : undefined, plan: plan.success, label });
+      if (Result.isFailure(plan)) {
+        problems.push(`${path}: ${plan.failure.message}`);
+      } else if (plan.success.differences.length || !copied) {
+        changes.push({ kind: "copy", path, from: current === recorded ? recorded : undefined, plan: plan.success, label });
+      }
 
       continue;
     }
 
     const { target } = delivery;
 
-    if (copied) changes.push({ kind: "remove copy", path });
+    if (copied) {
+      changes.push({ kind: "remove copy", path });
+    }
 
-    if (copied || current === undefined) changes.push({ kind: "link", path, target, label });
-    else if (recorded !== undefined && current === recorded && current !== target) changes.push({ kind: "relink", path, from: recorded, target, label });
+    if (copied || current === undefined) {
+      changes.push({ kind: "link", path, target, label });
+    } else if (recorded !== undefined && current === recorded && current !== target) {
+      changes.push({ kind: "relink", path, from: recorded, target, label });
+    }
   }
 
   for (const [path, recorded] of receipt.links) {
-    if (wanted.has(path)) continue;
+    if (wanted.has(path)) {
+      continue;
+    }
     const current = yield* linkAt(join(office, path));
 
-    if (current === undefined) changes.push({ kind: "release", path, why: "it is gone" });
-    else if (current === recorded) changes.push({ kind: "unlink", path, from: recorded });
-    else changes.push({ kind: "release", path, why: "it changed since this package linked it, so it is the owner's" });
+    if (current === undefined) {
+      changes.push({ kind: "release", path, why: "it is gone" });
+    } else if (current === recorded) {
+      changes.push({ kind: "unlink", path, from: recorded });
+    } else {
+      changes.push({ kind: "release", path, why: "it changed since this package linked it, so it is the owner's" });
+    }
   }
 
   for (const path of receipt.copies) {
-    if (!wanted.has(path) && !deferred.has(path)) changes.push({ kind: "remove copy", path });
+    if (!wanted.has(path) && !deferred.has(path)) {
+      changes.push({ kind: "remove copy", path });
+    }
   }
 
   return { changes, problems };
@@ -169,18 +199,25 @@ const realFolders = Effect.fnUntraced(function* (office: string, path: string, c
   let folder = office;
 
   for (const part of relative(office, path).split(sep)) {
-    if (!part) continue;
+    if (!part) {
+      continue;
+    }
     folder = join(folder, part);
     const info = yield* entryAt(folder);
 
-    if (info?.type === "Directory") continue;
+    if (info?.type === "Directory") {
+      continue;
+    }
 
-    if (!info && create) yield* fs.makeDirectory(folder);
-    else return yield* new PackageError({ message: `cannot deliver copy through ${folder}: expected a real folder` });
+    if (!info && create) {
+      yield* fs.makeDirectory(folder);
+    } else {
+      return yield* new PackageError({ message: `cannot deliver copy through ${folder}: expected a real folder` });
+    }
   }
 });
 
-type Exclude = (path: string) => Effect.Effect<readonly string[], PackageError>;
+type Exclude = (path: string) => Effect.Effect<ReadonlyArray<string>, PackageError>;
 
 /** Excludes a copy's future folder before it is claimed, checking its ignore rules even when it replaces a link. */
 const excludeCopy = Effect.fnUntraced(function* (office: string, path: string, exclude: Exclude) {
@@ -188,7 +225,9 @@ const excludeCopy = Effect.fnUntraced(function* (office: string, path: string, e
   const target = join(office, path);
   const folder = `${path}/`;
 
-  if ((yield* entryAt(target))?.type !== "SymbolicLink") return yield* exclude(folder);
+  if ((yield* entryAt(target))?.type !== "SymbolicLink") {
+    return yield* exclude(folder);
+  }
 
   // Git cannot check a directory path through an existing link. Keep the link itself for rollback.
   const lines = [...(yield* exclude(path))];
@@ -203,7 +242,9 @@ const excludeCopy = Effect.fnUntraced(function* (office: string, path: string, e
   lines.push(...yield* exclude(folder).pipe(Effect.catch(error => Effect.gen(function* () {
     yield* realFolders(office, dirname(target));
 
-    if ((yield* entryAt(target)) !== undefined) return yield* new PackageError({ message: `${path} appeared during sync; the previous link is at ${previous}` });
+    if ((yield* entryAt(target)) !== undefined) {
+      return yield* new PackageError({ message: `${path} appeared during sync; the previous link is at ${previous}` });
+    }
     yield* fs.rename(previous, target);
     yield* fs.remove(aside, { recursive: true });
 
@@ -214,10 +255,10 @@ const excludeCopy = Effect.fnUntraced(function* (office: string, path: string, e
   return lines;
 });
 
-export const applyDelivery = Effect.fn("skills.applyDelivery")(function* (office: string, changes: readonly Change[], receipt: Receipt, exclude: Exclude, excludeLinks = false) {
+export const applyDelivery = Effect.fn("skills.applyDelivery")(function* (office: string, changes: ReadonlyArray<Change>, receipt: Receipt, exclude: Exclude, excludeLinks = false) {
   const fs = yield* FileSystem.FileSystem;
   const held = { links: new Map(receipt.links), copies: new Set(receipt.copies) };
-  const lines: string[] = [];
+  const lines: Array<string> = [];
 
   for (const change of changes) {
     const { path } = change;
@@ -225,26 +266,36 @@ export const applyDelivery = Effect.fn("skills.applyDelivery")(function* (office
 
     // Checked again just before: an edit since the plan is the owner's.
     if (change.kind === "link") {
-      if ((yield* linkAt(join(office, path))) !== undefined) return yield* changed("appeared");
+      if ((yield* linkAt(join(office, path))) !== undefined) {
+        return yield* changed("appeared");
+      }
 
-      if (excludeLinks) lines.push(...yield* exclude(path));
+      if (excludeLinks) {
+        lines.push(...yield* exclude(path));
+      }
       yield* place(office, path, change.target);
       held.links.set(path, change.target);
       lines.push(`linked ${path} (${change.label})`);
     } else if (change.kind === "relink") {
-      if ((yield* linkAt(join(office, path))) !== change.from) return yield* changed("changed");
+      if ((yield* linkAt(join(office, path))) !== change.from) {
+        return yield* changed("changed");
+      }
       yield* place(office, path, change.target);
       held.links.set(path, change.target);
       lines.push(`relinked ${path} (${change.label})`);
     } else if (change.kind === "unlink") {
-      if ((yield* linkAt(join(office, path))) !== change.from) return yield* changed("changed");
+      if ((yield* linkAt(join(office, path))) !== change.from) {
+        return yield* changed("changed");
+      }
       yield* fs.remove(join(office, path));
       held.links.delete(path);
       lines.push(`unlinked ${path}`);
     } else if (change.kind === "copy") {
       const recorded = held.copies.has(path);
 
-      if (!recorded && (yield* linkAt(join(office, path))) !== change.from) return yield* changed("changed");
+      if (!recorded && (yield* linkAt(join(office, path))) !== change.from) {
+        return yield* changed("changed");
+      }
       lines.push(...yield* excludeCopy(office, path, exclude));
 
       if (!recorded) {
@@ -271,7 +322,7 @@ export const applyDelivery = Effect.fn("skills.applyDelivery")(function* (office
   return lines;
 });
 
-export function deliveryProblems(changes: readonly Change[]): Problem[] {
+export function deliveryProblems(changes: ReadonlyArray<Change>): Array<Problem> {
   return changes.map((change): Problem => {
     const path = change.path;
 

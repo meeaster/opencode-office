@@ -10,7 +10,8 @@ import { failureOf, run } from "../../../test/support/effect.ts";
 import definition from "../office.ts";
 import { readEntries } from "../../../src/gather.ts";
 import type { Settings } from "../declared.ts";
-import { type Generated, type Provided, secrets } from "../handles.ts";
+import { secrets } from "../handles.ts";
+import type { Generated, Provided } from "../handles.ts";
 import { storeValue } from "../store.ts";
 import { identity, recipient, sopsConfig, sopsDecrypt, sopsOffice } from "./sops.fixture.ts";
 
@@ -33,13 +34,13 @@ const entries: Entries = registry => readEntries([generated, provided, injected]
 const settings: Settings = { entries: [{ name: "ROUTER_PASSWORD", label: "Router admin password" }, { name: "HA_PATH", label: "Home Assistant path", env: true }] };
 const managed: OfficeInfo = { dir: "", name: "test", mode: "managed-host", launcher: "office", serverSecrets: server };
 
-function inputs(args: string[], info: Partial<OfficeInfo> = {}): CommandInputs<Settings> {
+function inputs(args: Array<string>, info: Partial<OfficeInfo> = {}): CommandInputs<Settings> {
   const refuse = () => Effect.die("not in these tests");
 
   return { office: { ...managed, dir: office.dir, ...info }, machineData: office.machineData, entries, settings, args, replaceSetting: refuse, updateExcluded: refuse };
 }
 
-const command = (name: string, args: string[], info: Partial<OfficeInfo> = {}) => {
+const command = (name: string, args: Array<string>, info: Partial<OfficeInfo> = {}) => {
   const declared = definition.commands![`secrets ${name}`];
 
   return declared.result ? declared.result(inputs(args, info)) : declared.run!(inputs(args, info)).pipe(Effect.as(""));

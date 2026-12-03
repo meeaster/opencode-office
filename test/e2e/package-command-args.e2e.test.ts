@@ -63,7 +63,7 @@ test("package handler errors print one line on stderr and exit 1", () => {
     [["seeds", "diff", "one", "two"], "usage: office seeds diff [<path>]: one path at most, not 2"],
     [["seeds", "settle"], "usage: office seeds settle <path>: exactly one path, not 0"],
     [["references", "list", "extra"], "office references list takes no arguments, not extra"],
-  ] satisfies [string[], string][]) {
+  ] satisfies Array<[Array<string>, string]>) {
     const result = Bun.spawnSync([exe, "--office", dir, ...args], { cwd: root, env });
 
     expect({ status: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() }).toEqual({
@@ -77,10 +77,14 @@ test("a package handler's error naming two problems fits on one stderr line", ()
   const scripts = ["one.sh", "two.sh"];
   select("  - name: cron\n    settings:\n      jobs:\n        one: { schedule: '@daily', script: one.sh }\n        two: { schedule: '@daily', script: two.sh }\n");
 
-  for (const script of scripts) write(join(dir, script), "true\n");
+  for (const script of scripts) {
+    write(join(dir, script), "true\n");
+  }
   cli(0, "sync", "--packages");
 
-  for (const script of scripts) rmSync(join(dir, script));
+  for (const script of scripts) {
+    rmSync(join(dir, script));
+  }
 
   const result = Bun.spawnSync([exe, "--office", dir, "cron", "list"], { cwd: root, env });
   const errors = scripts.map(script => `cron office.${script.slice(0, -3)}: ${script} must be an existing regular script inside the office folder, with no symlink`);
@@ -111,7 +115,9 @@ test("the seeds commands office prints for paths that look like options run as p
   select("  - name: flags\n");
   cli(0, "sync");
 
-  for (const path of paths) write(join(dir, path), "the owner's\n");
+  for (const path of paths) {
+    write(join(dir, path), "the owner's\n");
+  }
   declare("v2\n");
   const synced = cli(0, "sync");
 

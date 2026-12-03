@@ -11,7 +11,9 @@ const normalizedFolder = /^(?:\.|(?!\.{1,2}(?:\/|$))[^/\\\0\r\n]+(?:\/(?!\.{1,2}
 
 /** A folder as offered, normalized when it is a plain relative path; anything else is left for the check to name. */
 function normalize(folder: string): string {
-  if (folder === "" || posix.isAbsolute(folder) || folder.split("/").includes("..") || /[\\\0\r\n]/.test(folder)) return folder;
+  if (folder === "" || posix.isAbsolute(folder) || folder.split("/").includes("..") || /[\\\0\r\n]/.test(folder)) {
+    return folder;
+  }
 
   return posix.normalize(folder).replace(/\/$/, "");
 }

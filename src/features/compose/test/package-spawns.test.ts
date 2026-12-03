@@ -5,10 +5,11 @@ import { basename, dirname, join } from "node:path";
 
 import { parse } from "yaml";
 
-import { type Office } from "../../../office.ts";
+import type { Office } from "../../../office.ts";
 import { appliedSpawns, spawnsLabel } from "../services.ts";
 import { preparePackageServices } from "../package-services.ts";
-import { planSweep, type Spawned } from "../package-spawns.ts";
+import { planSweep } from "../package-spawns.ts";
+import type { Spawned } from "../package-spawns.ts";
 import { Effect, Result } from "effect";
 import { run } from "../../../../test/support/effect.ts";
 import { parseManifest } from "../../../loader/sources/manifest-schema.ts";
@@ -32,7 +33,9 @@ function write(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content);
 
-  if (basename(path) === "office.yaml") recordRequiredBuiltins(dirname(path));
+  if (basename(path) === "office.yaml") {
+    recordRequiredBuiltins(dirname(path));
+  }
 }
 
 const manifest = (name: string, head: string, label: string) => parseManifest(name, parse(`${head}spawns:\n  label: "${label}"\n`));
@@ -68,7 +71,7 @@ test("a spawns label is one key=value naming the office and the package's namesp
 test("a sweep removes only what carries a declared label: containers before Compose, networks after, and keeps volumes", () => {
   const ours = "floci_namespace=office-t-floci";
 
-  const found: Spawned[] = [
+  const found: Array<Spawned> = [
     { kind: "network", name: "office-t-floci-vpc-1", label: ours },
     { kind: "container", name: "office-t-floci-ec2-b", label: ours },
     { kind: "container", name: "office-t-floci-ec2-a", label: ours },

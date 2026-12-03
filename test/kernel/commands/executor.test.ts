@@ -16,7 +16,7 @@ const tokenFile = join(state, "office-executor.env");
 writeFileSync(join(state, "office.yaml"), `name: proof\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: .\n`);
 
 const office = await readOffice(state);
-const requests: string[] = [];
+const requests: Array<string> = [];
 let status = 200;
 
 const server = Bun.serve({
@@ -25,7 +25,9 @@ const server = Bun.serve({
   fetch(request) {
     requests.push(`${request.method} ${new URL(request.url).pathname}`);
 
-    if (request.headers.get("authorization") !== "Bearer fake-instance-token") return new Response(null, { status: 401 });
+    if (request.headers.get("authorization") !== "Bearer fake-instance-token") {
+      return new Response(null, { status: 401 });
+    }
 
     return Response.json({ organization: "fake-organization" }, { status });
   },
@@ -36,8 +38,11 @@ const previousPort = process.env.EXECUTOR_PORT;
 process.env.EXECUTOR_PORT = String(server.port);
 
 afterAll(() => {
-  if (previousPort === undefined) delete process.env.EXECUTOR_PORT;
-  else process.env.EXECUTOR_PORT = previousPort;
+  if (previousPort === undefined) {
+    delete process.env.EXECUTOR_PORT;
+  } else {
+    process.env.EXECUTOR_PORT = previousPort;
+  }
 
   server.stop(true);
 });

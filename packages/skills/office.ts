@@ -1,13 +1,16 @@
 import { join } from "node:path";
 import { Console, Effect, Option } from "effect";
-import { type CommandInputs, type Entries, type ExclusionUpdate, type Failure, Package, PackageError, type Problem, type SyncInputs, type UpInputs } from "@office/sdk";
+import { Package, PackageError } from "@office/sdk";
+import type { CommandInputs, Entries, ExclusionUpdate, Failure, Problem, SyncInputs, UpInputs } from "@office/sdk";
 import { redactUrl } from "@office/sdk/redact-url";
 import { bundleProblem, catalog, linkFolder, linkTarget, selection } from "./catalog.ts";
 import { exists } from "./files.ts";
 import { checkoutFolder, checkoutProblem, comparison, ensureCheckout, resolveTrack, short } from "./git.ts";
 import { skills } from "./handles.ts";
-import { applyDelivery, copyExcludePath, type Delivery, deliveryProblems, lostLinks, ownedPaths, planDelivery, readReceipt } from "./links.ts";
-import { isGit, type SkillSettings, settingsSchema } from "./settings.ts";
+import { applyDelivery, copyExcludePath, deliveryProblems, lostLinks, ownedPaths, planDelivery, readReceipt } from "./links.ts";
+import type { Delivery } from "./links.ts";
+import { isGit, settingsSchema } from "./settings.ts";
+import type { SkillSettings } from "./settings.ts";
 
 type ToolPostinstallFailed = UpInputs["toolPostinstallFailed"];
 
@@ -17,10 +20,12 @@ type ReplaceSetting = CommandInputs<SkillSettings>["replaceSetting"];
 
 /** Fetches each Git source's pinned commit that isn't here yet; one that is here is used offline. */
 const fetchSources = Effect.fnUntraced(function* (office: string, settings: SkillSettings) {
-  const lines: string[] = [];
+  const lines: Array<string> = [];
 
   for (const source of settings.sources) {
-    if (isGit(source) && (yield* ensureCheckout(office, source.repo, source.ref)).fetched) lines.push(`fetched ${redactUrl(source.repo)} at ${short(source.ref)}`);
+    if (isGit(source) && (yield* ensureCheckout(office, source.repo, source.ref)).fetched) {
+      lines.push(`fetched ${redactUrl(source.repo)} at ${short(source.ref)}`);
+    }
   }
 
   return lines;
@@ -37,11 +42,14 @@ const wantedSkills = Effect.fnUntraced(function* (office: string, settings: Skil
   const wanted = new Map<string, Delivery>();
 
   for (const offer of offers) {
-    if (!offer.git && !chosen.has(offer)) continue;
+    if (!offer.git && !chosen.has(offer)) {
+      continue;
+    }
     const problem = yield* bundleProblem(office, offer);
 
-    if (problem !== undefined) problems.push(problem);
-    else if (chosen.has(offer)) {
+    if (problem !== undefined) {
+      problems.push(problem);
+    } else if (chosen.has(offer)) {
       const delivery = offer.copy
         ? { kind: "copy", source: join(office, offer.bundle), label: offer.source } as const
         : { kind: "link", target: linkTarget(offer), label: offer.source } as const;
@@ -53,8 +61,10 @@ const wantedSkills = Effect.fnUntraced(function* (office: string, settings: Skil
   return { wanted, notes, problems, unavailable, deferred };
 });
 
-function deferredNotes(unavailable: readonly string[], deferred: readonly string[] = []): string[] {
-  if (!unavailable.length) return [];
+function deferredNotes(unavailable: ReadonlyArray<string>, deferred: ReadonlyArray<string> = []): Array<string> {
+  if (!unavailable.length) {
+    return [];
+  }
 
   const folders = unavailable.join("; ");
 
@@ -69,15 +79,19 @@ const releaseLost = Effect.fnUntraced(function* (office: string, updateExcluded:
   // Nothing an unreadable receipt records is proven; planning reads it again and stops, naming it.
   const receipt = yield* Effect.option(readReceipt(office));
 
-  if (Option.isNone(receipt)) return [];
+  if (Option.isNone(receipt)) {
+    return [];
+  }
   const lost = yield* lostLinks(office, receipt.value);
 
   return lost.length ? yield* updateExcluded({ remove: lost }) : [];
 });
 
 /** `effect`, with `released` added to the message of its failure. */
-const reporting = (released: readonly string[]) => <A, R>(effect: Effect.Effect<A, Failure, R>): Effect.Effect<A, Failure, R> => {
-  if (!released.length) return effect;
+const reporting = (released: ReadonlyArray<string>) => <A, R>(effect: Effect.Effect<A, Failure, R>): Effect.Effect<A, Failure, R> => {
+  if (!released.length) {
+    return effect;
+  }
 
   return Effect.mapError(effect, error => new PackageError({ message: `${error.message}; ${released.join("; ")}` }));
 };
@@ -90,11 +104,15 @@ const prepare = Effect.fnUntraced(function* (office: string, settings: SkillSett
 
   problems.push(...plan.problems);
 
-  if (problems.length) return yield* new PackageError({ message: `no skill delivery changed: ${problems.join("; ")}` });
+  if (problems.length) {
+    return yield* new PackageError({ message: `no skill delivery changed: ${problems.join("; ")}` });
+  }
   const copying = new Map<string, string>();
 
   for (const change of plan.changes) {
-    if (change.kind === "copy") copying.set(change.path, yield* copyExcludePath(office, change.path));
+    if (change.kind === "copy") {
+      copying.set(change.path, yield* copyExcludePath(office, change.path));
+    }
   }
 
   const owned = [...wanted.keys(), ...[...deferredPaths].filter(path => receipt.copies.has(path))].sort();
@@ -109,28 +127,36 @@ const deliver = Effect.fnUntraced(function* (office: string, settings: SkillSett
   return yield* reporting(released)(Effect.gen(function* () {
     const lines = [...released];
 
-    if (exclude !== undefined) lines.push(...yield* fetchSources(office, settings));
-    else {
-      const problems: string[] = [];
+    if (exclude !== undefined) {
+      lines.push(...yield* fetchSources(office, settings));
+    } else {
+      const problems: Array<string> = [];
 
       for (const source of settings.sources) {
         const problem = isGit(source) ? yield* checkoutProblem(office, source.repo, source.ref) : undefined;
 
-        if (problem !== undefined) problems.push(problem);
+        if (problem !== undefined) {
+          problems.push(problem);
+        }
       }
 
-      if (problems.length) return yield* new PackageError({ message: `no skill delivery changed: ${problems.join("; ")}` });
+      if (problems.length) {
+        return yield* new PackageError({ message: `no skill delivery changed: ${problems.join("; ")}` });
+      }
     }
 
     const { notes, receipt, changes, owned } = yield* prepare(office, settings, entries, toolPostinstallFailed);
 
     lines.push(...notes, ...yield* applyDelivery(office, changes, receipt, path => updateExcluded({ add: [path] }), exclude === undefined));
 
-    if (exclude !== undefined) yield* exclude(owned);
-    else {
+    if (exclude !== undefined) {
+      yield* exclude(owned);
+    } else {
       const gone = ownedPaths(receipt).filter(path => !owned.includes(path));
 
-      if (gone.length) lines.push(...yield* updateExcluded({ remove: gone }));
+      if (gone.length) {
+        lines.push(...yield* updateExcluded({ remove: gone }));
+      }
     }
 
     return lines;
@@ -144,16 +170,22 @@ const list = Effect.fnUntraced(function* (office: string, settings: SkillSetting
   const byId = Map.groupBy(offers, offer => offer.id);
   const unoffered = unavailable.length ? "enabled, deferred until package folders exist" : "enabled, offered by no source";
 
-  for (const note of [...problems, ...notes, ...deferredNotes(unavailable)]) yield* Console.error(note);
+  for (const note of [...problems, ...notes, ...deferredNotes(unavailable)]) {
+    yield* Console.error(note);
+  }
 
   for (const source of settings.sources) {
-    if (isGit(source) && !(yield* exists(join(office, checkoutFolder(source.repo, source.ref))))) yield* Console.error(`${redactUrl(source.repo)} at ${short(source.ref)} isn't fetched yet; office sync fetches it`);
+    if (isGit(source) && !(yield* exists(join(office, checkoutFolder(source.repo, source.ref))))) {
+      yield* Console.error(`${redactUrl(source.repo)} at ${short(source.ref)} isn't fetched yet; office sync fetches it`);
+    }
   }
 
   const rows = offers.map(offer => [offer.id, offer.source, `${enabled.has(offer.id) ? "enabled" : "available"}${(byId.get(offer.id)?.length ?? 0) > 1 ? ", conflicting" : ""}`]);
 
   for (const id of enabled) {
-    if (!byId.has(id)) rows.push([id, "-", unoffered]);
+    if (!byId.has(id)) {
+      rows.push([id, "-", unoffered]);
+    }
   }
 
   rows.sort(([a, sa], [b, sb]) => a.localeCompare(b) || sa.localeCompare(sb));
@@ -164,10 +196,12 @@ const list = Effect.fnUntraced(function* (office: string, settings: SkillSetting
 
 const moveTracks = Effect.fnUntraced(function* (office: string, start: SkillSettings, entries: Entries, replaceSetting: ReplaceSetting, updateExcluded: UpdateExcluded) {
   let settings = start;
-  let notes: readonly string[] = [];
+  let notes: ReadonlyArray<string> = [];
   const sources = settings.sources.flatMap((source, index) => (isGit(source) ? [{ source, index }] : []));
 
-  if (sources.length === 0) yield* Console.log("no Git skill sources to update");
+  if (sources.length === 0) {
+    yield* Console.log("no Git skill sources to update");
+  }
 
   for (const { source, index } of sources) {
     const names = source.skills.map(skill => skill.name).join(", ");
@@ -191,20 +225,30 @@ const moveTracks = Effect.fnUntraced(function* (office: string, start: SkillSett
     const prepared = yield* prepare(office, candidate, entries).pipe(Effect.mapError(error => new PackageError({ message: `${label} at ${short(found.commit)} (${found.via}): ${error.message}; ${unchanged}` })));
     const excluded = new Set(prepared.owned.map(path => prepared.copying.get(path) ?? path));
 
-    for (const line of yield* updateExcluded({ add: [...excluded] })) yield* Console.log(line);
+    for (const line of yield* updateExcluded({ add: [...excluded] })) {
+      yield* Console.log(line);
+    }
     settings = yield* replaceSetting(["sources", index, "ref"], found.commit);
     const compare = comparison(source.repo, source.ref, found.commit);
 
     yield* Console.log(`${label}: pinned ${short(source.ref)} → ${found.commit} (${found.via}); skills ${names}${compare === undefined ? "" : `; changes: ${compare}`}`);
 
-    for (const line of yield* applyDelivery(office, prepared.changes, prepared.receipt, path => excluded.has(path) ? Effect.succeed([]) : updateExcluded({ add: [path] }))) yield* Console.log(line);
+    for (const line of yield* applyDelivery(office, prepared.changes, prepared.receipt, path => excluded.has(path) ? Effect.succeed([]) : updateExcluded({ add: [path] }))) {
+      yield* Console.log(line);
+    }
     const gone = ownedPaths(prepared.receipt).filter(path => !prepared.owned.includes(path));
 
-    if (gone.length) for (const line of yield* updateExcluded({ remove: gone })) yield* Console.log(line);
+    if (gone.length) {
+      for (const line of yield* updateExcluded({ remove: gone })) {
+        yield* Console.log(line);
+      }
+    }
     ({ notes } = prepared);
   }
 
-  for (const note of notes) yield* Console.log(note);
+  for (const note of notes) {
+    yield* Console.log(note);
+  }
 });
 
 /**
@@ -213,7 +257,9 @@ const moveTracks = Effect.fnUntraced(function* (office: string, start: SkillSett
 const update = Effect.fnUntraced(function* (office: string, start: SkillSettings, entries: Entries, replaceSetting: ReplaceSetting, updateExcluded: UpdateExcluded) {
   const released = yield* releaseLost(office, updateExcluded);
 
-  for (const line of released) yield* Console.log(line);
+  for (const line of released) {
+    yield* Console.log(line);
+  }
   yield* reporting(released)(moveTracks(office, start, entries, replaceSetting, updateExcluded));
 });
 
@@ -235,19 +281,25 @@ export default Package.define({
   up: ({ office, settings, entries, updateExcluded, toolPostinstallFailed }) => deliver(office.dir, settings, entries, updateExcluded, { toolPostinstallFailed }),
   sync: ({ office, settings, entries, exclude, updateExcluded }) => deliver(office.dir, settings, entries, updateExcluded, { exclude }),
   check: ({ office, settings, entries }) => Effect.gen(function* () {
-    const problems: Problem[] = [];
+    const problems: Array<Problem> = [];
     const { wanted, problems: selected, unavailable, deferred } = yield* wantedSkills(office.dir, settings, entries);
     const plan = yield* planDelivery(office.dir, wanted, yield* readReceipt(office.dir), new Set(deferred.map(id => `${linkFolder}/${id}`)));
 
     for (const source of settings.sources) {
       const message = isGit(source) ? yield* checkoutProblem(office.dir, source.repo, source.ref) : undefined;
 
-      if (message !== undefined) problems.push({ level: "failed", message });
+      if (message !== undefined) {
+        problems.push({ level: "failed", message });
+      }
     }
 
-    for (const message of [...selected, ...plan.problems]) problems.push({ level: "failed", message });
+    for (const message of [...selected, ...plan.problems]) {
+      problems.push({ level: "failed", message });
+    }
 
-    for (const message of deferredNotes(unavailable, deferred)) problems.push({ level: deferred.length ? "failed" : "warning", message });
+    for (const message of deferredNotes(unavailable, deferred)) {
+      problems.push({ level: deferred.length ? "failed" : "warning", message });
+    }
 
     problems.push(...deliveryProblems(plan.changes));
 

@@ -4,7 +4,8 @@
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { Effect, FileSystem, Schema } from "effect";
-import { type Entry, PackageError, type SettingValue } from "@office/sdk";
+import { PackageError } from "@office/sdk";
+import type { Entry, SettingValue } from "@office/sdk";
 import type { App } from "./handles.ts";
 import { AppManifest, rootFolder } from "./session.ts";
 
@@ -33,19 +34,23 @@ export const rootAppNames = Effect.fn("executor.rootAppNames")(function* (office
   const fs = yield* FileSystem.FileSystem;
   const dir = join(officeDir, rootFolder);
 
-  if (!(yield* fs.exists(dir))) return [];
-  const names: string[] = [];
+  if (!(yield* fs.exists(dir))) {
+    return [];
+  }
+  const names: Array<string> = [];
 
   for (const entry of yield* fs.readDirectoryEntries(dir)) {
-    if (entry.type === "Directory" && (yield* fs.exists(join(dir, entry.name, "package.json")))) names.push(entry.name);
+    if (entry.type === "Directory" && (yield* fs.exists(join(dir, entry.name, "package.json")))) {
+      names.push(entry.name);
+    }
   }
 
   return names;
 });
 
-const rootFolders = Effect.fnUntraced(function* (officeDir: string, catalogApps: readonly string[]) {
+const rootFolders = Effect.fnUntraced(function* (officeDir: string, catalogApps: ReadonlyArray<string>) {
   const fs = yield* FileSystem.FileSystem;
-  const folders: AppFolder[] = [];
+  const folders: Array<AppFolder> = [];
 
   for (const slug of yield* rootAppNames(officeDir)) {
     const where = `${rootFolder}/${slug}`;
@@ -71,12 +76,18 @@ export const contributedFolder = Effect.fn("executor.contributedFolder")(functio
   const inside = (base: string, path: string) => path.startsWith(`${base}${sep}`);
   const outside = new PackageError({ message: `package ${entry.owner}: its Executor app ${directory} is outside the package` });
 
-  if (isAbsolute(directory) || !inside(resolve(entry.folder), dir)) return yield* outside;
+  if (isAbsolute(directory) || !inside(resolve(entry.folder), dir)) {
+    return yield* outside;
+  }
 
-  if (!(yield* fs.exists(join(dir, "package.json")))) return yield* new PackageError({ message: `package ${entry.owner}: its Executor app ${directory} has no package.json` });
+  if (!(yield* fs.exists(join(dir, "package.json")))) {
+    return yield* new PackageError({ message: `package ${entry.owner}: its Executor app ${directory} has no package.json` });
+  }
 
   // A link inside the package can still lead out of it.
-  if (!inside(yield* fs.realPath(entry.folder), yield* fs.realPath(dir))) return yield* outside;
+  if (!inside(yield* fs.realPath(entry.folder), yield* fs.realPath(dir))) {
+    return yield* outside;
+  }
 
   const folder: AppFolder = { slug: entry.namespace, dir, where, adopted: false, contributor: { name: entry.owner, settings: entry.settings } };
 
@@ -87,10 +98,12 @@ export const contributedFolder = Effect.fn("executor.contributedFolder")(functio
  * Every app source, the office's first: fails naming the package and path of a contribution
  * outside its package or without `package.json`, and both sources of a slug two of them claim.
  */
-export const appFolders = Effect.fn("executor.appFolders")(function* (officeDir: string, catalogApps: readonly string[], entries: readonly Entry<App>[]) {
+export const appFolders = Effect.fn("executor.appFolders")(function* (officeDir: string, catalogApps: ReadonlyArray<string>, entries: ReadonlyArray<Entry<App>>) {
   const folders = [...yield* rootFolders(officeDir, catalogApps)];
 
-  for (const entry of entries) folders.push(yield* contributedFolder(officeDir, entry));
+  for (const entry of entries) {
+    folders.push(yield* contributedFolder(officeDir, entry));
+  }
   const seen = new Map<string, string>();
 
   for (const folder of folders) {
@@ -100,7 +113,9 @@ export const appFolders = Effect.fn("executor.appFolders")(function* (officeDir:
 
     const other = seen.get(folder.slug);
 
-    if (other !== undefined) return yield* new PackageError({ message: `${folder.where} and ${other} both deploy the Executor app ${folder.slug}; rename one of them` });
+    if (other !== undefined) {
+      return yield* new PackageError({ message: `${folder.where} and ${other} both deploy the Executor app ${folder.slug}; rename one of them` });
+    }
 
     seen.set(folder.slug, folder.where);
   }

@@ -1,4 +1,5 @@
-import { type Duration, Effect, Schedule } from "effect";
+import { Effect, Schedule } from "effect";
+import type { Duration } from "effect";
 import type { ExecutorAccess } from "@office/sdk";
 
 /**
@@ -7,7 +8,7 @@ import type { ExecutorAccess } from "@office/sdk";
  * any other answer, such as a refused token, fails at once.
  */
 export const ready = Effect.fn("executor.ready")(function* (executor: ExecutorAccess, { attempts = 60, pause = "2 seconds" }: { attempts?: number; pause?: Duration.Input } = {}) {
-  yield* executor.request("GET", "/api/context", undefined, { timeout: 5_000 }).pipe(Effect.retry({
+  yield* executor.request("GET", "/api/context", undefined, { timeout: 5000 }).pipe(Effect.retry({
     schedule: Schedule.spaced(pause),
     times: attempts - 1,
     while: error => error.status === undefined || error.status >= 500,

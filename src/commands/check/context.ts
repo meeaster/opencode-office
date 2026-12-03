@@ -1,8 +1,10 @@
 import { Effect, Schema } from "effect";
 
-import { type AppliedState, appliedState } from "../../applied-settings.ts";
+import { appliedState } from "../../applied-settings.ts";
+import type { AppliedState } from "../../applied-settings.ts";
 import { contributedAssets } from "../../features/opencode/assets.ts";
-import { type PluginPlan, withPluginPlan } from "../../features/opencode/delivery.ts";
+import { withPluginPlan } from "../../features/opencode/delivery.ts";
+import type { PluginPlan } from "../../features/opencode/delivery.ts";
 import type { Gathered } from "../../gather.ts";
 import type { Office } from "../../office.ts";
 
@@ -53,4 +55,4 @@ export const LoadedSkill = Schema.Struct({ id: Schema.String, path: Schema.Strin
 export interface LoadedSkill extends Schema.Schema.Type<typeof LoadedSkill> {}
 
 /** The root session's skills and plugins as the server listed them. */
-export type RootAnswer = { skills: readonly LoadedSkill[]; plugins: readonly LoadedPlugin[] };
+export type RootAnswer = { skills: ReadonlyArray<LoadedSkill>; plugins: ReadonlyArray<LoadedPlugin> };

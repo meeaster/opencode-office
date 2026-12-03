@@ -3,12 +3,15 @@
 // down reports through `say`, `warn` and `progress`, which go to the stage running now, or
 // straight to the console when no reporter runs (other commands, tests): nothing may write around
 // a live spinner. `stream` runs a slow subprocess and hands its lines to the stage as they come.
-import { Cause, Console, Context, Effect, Exit, Option, type Scope, Stream } from "effect";
-import { ChildProcess, type ChildProcessSpawner } from "effect/process";
+import { Cause, Console, Context, Effect, Exit, Option, Stream } from "effect";
+import type { Scope } from "effect";
+import { ChildProcess } from "effect/process";
+import type { ChildProcessSpawner } from "effect/process";
 
 import { OfficeError } from "../office.ts";
 import { PlainReporter } from "./plain.ts";
-import { displayLines, type Reporter } from "./reporter.ts";
+import { displayLines } from "./reporter.ts";
+import type { Reporter } from "./reporter.ts";
 import { untilSignal } from "./signals.ts";
 
 export { type NextStep, type Part, type Reporter, type Stage, silentStage } from "./reporter.ts";
@@ -28,14 +31,18 @@ const activeStage = Effect.map(current, reporter => reporter?.active);
  * `prefix`, which names the step there as a stage does under a reporter (such as "GitHub: ").
  */
 export const say = (text: string, prefix = "") => Effect.flatMap(current, reporter => {
-  if (reporter === undefined) return Console.log(`${prefix}${text}`);
+  if (reporter === undefined) {
+    return Console.log(`${prefix}${text}`);
+  }
 
   return reporter.active === undefined ? reporter.note(text) : reporter.active.note(text);
 });
 
 /** Something the user should know that doesn't stop the command. Without a reporter, `fallback` is printed as before. */
 export const warn = (text: string, fallback = `Warning: ${text}`) => Effect.flatMap(current, reporter => {
-  if (reporter === undefined) return Console.log(fallback);
+  if (reporter === undefined) {
+    return Console.log(fallback);
+  }
 
   return reporter.active === undefined ? reporter.note(`warning: ${text}`) : reporter.active.warn(text);
 });
@@ -55,13 +62,17 @@ export type Ask = (text: string) => Effect.Effect<string>;
  * where the steps take their flags or stop, naming one.
  */
 export const terminalAsk: Effect.Effect<Ask | undefined> = Effect.map(current, (reporter): Ask | undefined => {
-  if (reporter === undefined || !reporter.interactive) return undefined;
+  if (reporter === undefined || !reporter.interactive) {
+    return undefined;
+  }
 
   return (text) => {
     const choice = /\s*\[([a-z/]+)\]\s*$/.exec(text);
     const message = choice === null ? text.replace(/:\s*$/, "") : text.slice(0, choice.index);
 
-    if (choice?.[1] === "yes/no") return Effect.map(reporter.ask({ kind: "confirm", message }), yes => yes ? "yes" : "no");
+    if (choice?.[1] === "yes/no") {
+      return Effect.map(reporter.ask({ kind: "confirm", message }), yes => yes ? "yes" : "no");
+    }
 
     if (choice !== null) {
       const options = choice[1].split("/").map((value) => ({ value, label: value.charAt(0).toUpperCase() + value.slice(1) }));
@@ -82,7 +93,7 @@ const stageOutput = (line: string) => Effect.flatMap(activeStage, stage => stage
 /** A started process as `stream` reads it: its output, and its exit status once it ends. */
 export type Started = { stdout: Stream.Stream<Uint8Array, unknown>; stderr: Stream.Stream<Uint8Array, unknown>; exitCode: Effect.Effect<number, unknown> };
 
-const start = (command: string, args: string[], cwd: string | undefined, env: NodeJS.ProcessEnv | undefined) =>
+const start = (command: string, args: Array<string>, cwd: string | undefined, env: NodeJS.ProcessEnv | undefined) =>
   ChildProcess.make(command, args, { cwd, env: env === undefined ? undefined : { ...env }, detached: false, stdin: "ignore" }).pipe(Effect.map((handle): Started => ({ stdout: handle.stdout, stderr: handle.stderr, exitCode: Effect.map(handle.exitCode, Number) })));
 
 type StreamOptions = {
@@ -100,7 +111,7 @@ type StreamOptions = {
  * detached (`started` decides for its own process), and scoped: interrupting the fiber, past
  * `timeout` milliseconds, stops it.
  */
-export const stream = Effect.fn("report.stream")(function* (command: string, args: string[], { cwd, env, timeout, line = stageOutput, started }: StreamOptions = {}) {
+export const stream = Effect.fn("report.stream")(function* (command: string, args: Array<string>, { cwd, env, timeout, line = stageOutput, started }: StreamOptions = {}) {
   const collected = { stdout: "", stderr: "" };
   const pending = { stdout: "", stderr: "" };
   // A progress meter rewrites its line after each carriage return, many times a second: such an
@@ -113,13 +124,15 @@ export const stream = Effect.fn("report.stream")(function* (command: string, arg
 
     // Each piece with the separator that ended it; the last may be a line still being written.
     const pieces = pending[which].split(/(\r\n|\r|\n)/);
-    const shown: string[] = [];
+    const shown: Array<string> = [];
 
     pending[which] = pieces.pop() ?? "";
 
     for (let index = 0; index < pieces.length; index += 2) {
       if (pieces[index + 1] === "\r") {
-        if (performance.now() - meter[which] < 1000) continue;
+        if (performance.now() - meter[which] < 1000) {
+          continue;
+        }
 
         meter[which] = performance.now();
       }
@@ -158,7 +171,7 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
  */
 export class CommandFailed extends OfficeError {
   // @effect-diagnostics-next-line overriddenSchemaConstructor:off -- raised in this process, never decoded
-  constructor(readonly command: string[], readonly result: Streamed) {
+  constructor(readonly command: Array<string>, readonly result: Streamed) {
     const line = command.join(" ");
     const said = displayLines(result.stderr).at(-1) ?? "";
 
@@ -167,10 +180,12 @@ export class CommandFailed extends OfficeError {
 }
 
 /** `stream`, failing with CommandFailed unless the command succeeds. */
-export const streamChecked = Effect.fn("report.streamChecked")(function* (command: string, args: string[], options: StreamOptions = {}) {
+export const streamChecked = Effect.fn("report.streamChecked")(function* (command: string, args: Array<string>, options: StreamOptions = {}) {
   const result = yield* stream(command, args, options);
 
-  if (result.status !== 0) return yield* Effect.fail(new CommandFailed([command, ...args], result));
+  if (result.status !== 0) {
+    return yield* Effect.fail(new CommandFailed([command, ...args], result));
+  }
 
   return result;
 });
@@ -201,14 +216,20 @@ export const reported = <R>(command: "setup" | "sync" | "up" | "upgrade-tools" |
   // The signal handlers are in place before the first line.
   const { exit, stop } = yield* untilSignal(Effect.andThen(reporter.begin(context), body(reporter)).pipe(Effect.provideService(CurrentReporter, reporter)), reporter.interrupted());
 
-  if (Exit.isSuccess(exit)) return;
+  if (Exit.isSuccess(exit)) {
+    return;
+  }
 
   // A cancelled prompt said so and interrupted the command.
-  if (Cause.hasInterruptsOnly(exit.cause)) return yield* exitStatus(130);
+  if (Cause.hasInterruptsOnly(exit.cause)) {
+    return yield* exitStatus(130);
+  }
 
   const defect = Cause.findDefect(exit.cause);
 
-  if (defect._tag === "Success" && killedBySigint(defect.success)) return yield* stop("SIGINT");
+  if (defect._tag === "Success" && killedBySigint(defect.success)) {
+    return yield* stop("SIGINT");
+  }
 
   const error = Cause.findErrorOption(exit.cause);
   const reason = Option.isSome(error) ? error.value.message : defect._tag === "Success" ? errorText(defect.success) : Cause.pretty(exit.cause);
@@ -217,5 +238,7 @@ export const reported = <R>(command: "setup" | "sync" | "up" | "upgrade-tools" |
   yield* reporter.stopped(reason);
   yield* exitStatus(1);
 
-  if (Option.isNone(error)) return yield* Effect.die(defect._tag === "Success" ? defect.success : Cause.squash(exit.cause));
+  if (Option.isNone(error)) {
+    return yield* Effect.die(defect._tag === "Success" ? defect.success : Cause.squash(exit.cause));
+  }
 }));

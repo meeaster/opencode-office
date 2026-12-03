@@ -51,11 +51,13 @@ function label(index: number, entry: unknown): string {
 }
 
 /** The entries, or the first one named twice, said. */
-export function uniqueEntries(entries: readonly Entry[]): Result.Result<readonly Entry[], string> {
+export function uniqueEntries(entries: ReadonlyArray<Entry>): Result.Result<ReadonlyArray<Entry>, string> {
   const seen = new Set<string>();
 
   for (const [index, entry] of entries.entries()) {
-    if (seen.has(entry.name)) return Result.fail(`${label(index, entry)}: name is listed twice; each checkout needs its own folder under repos/`);
+    if (seen.has(entry.name)) {
+      return Result.fail(`${label(index, entry)}: name is listed twice; each checkout needs its own folder under repos/`);
+    }
     seen.add(entry.name);
   }
 
@@ -69,14 +71,16 @@ function wording(issue: SchemaIssue.Issue, list: unknown): string {
   const [{ path = [], message }] = formatter(issue).issues;
   const [index, field] = path.map(part => (typeof part === "object" ? part.key : part));
 
-  if (typeof index !== "number") return `entries ${message}`;
+  if (typeof index !== "number") {
+    return `entries ${message}`;
+  }
   const where = label(index, Array.isArray(list) ? list[index] : undefined);
 
   return field === undefined ? `${where}: ${message}` : `${where}: ${String(field)} ${message}`;
 }
 
 /** The entries of office.yaml's unchecked settings, in its order, or the first problem, naming the entry. */
-export function readEntries(settings: { readonly entries?: unknown }): Result.Result<readonly Entry[], string> {
+export function readEntries(settings: { readonly entries?: unknown }): Result.Result<ReadonlyArray<Entry>, string> {
   const list = settings.entries ?? [];
   const decoded = Schema.decodeUnknownResult(Entries)(list, { onExcessProperty: "error" });
 

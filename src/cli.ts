@@ -1,7 +1,8 @@
 // The `office` command: initialize, sync, check and run an office. See README.md.
 import { Console, Effect, Result, Runtime } from "effect";
 
-import { commandHelp, dispatchCommand, type Reader } from "./direct-commands.ts";
+import { commandHelp, dispatchCommand } from "./direct-commands.ts";
+import type { Reader } from "./direct-commands.ts";
 import { commandWords, packageRoute, reservedWord } from "./command-table.ts";
 import { currentOffice, findOffice, OfficeError } from "./office.ts";
 import { hasPublishedSet } from "./loader/installed/paths.ts";
@@ -33,7 +34,7 @@ const foundOffice = (start: string) => findOffice(start).pipe(Effect.orElseSucce
  * Says no command matched `words`, as the parser says it, and when the office has no published
  * package set, that sync publishes one; status 2.
  */
-const unknownCommand = Effect.fnUntraced(function* (dir: string | undefined, words: readonly string[], failures: readonly string[]) {
+const unknownCommand = Effect.fnUntraced(function* (dir: string | undefined, words: ReadonlyArray<string>, failures: ReadonlyArray<string>) {
   const unpublished = dir !== undefined && words[0] !== undefined && !reservedWord(words[0]) && !(yield* hasPublishedSet(dir));
   const failed = failures.length ? `; packages that failed to load, one of which may provide it: ${failures.join("; ")}` : "";
   const { unknownCommandText } = yield* commands;
@@ -43,11 +44,13 @@ const unknownCommand = Effect.fnUntraced(function* (dir: string | undefined, wor
 });
 
 /** A package command: its words as typed, which never reach the CLI's own parser. */
-const packageCommand = Effect.fnUntraced(function* (args: string[], words: string[], office: string | undefined, bound: Reader | undefined) {
+const packageCommand = Effect.fnUntraced(function* (args: Array<string>, words: Array<string>, office: string | undefined, bound: Reader | undefined) {
   if (bound) {
     const dispatched = yield* dispatchCommand(bound, words);
 
-    if (!dispatched.found) yield* unknownCommand(bound.dir, words, dispatched.failures);
+    if (!dispatched.found) {
+      yield* unknownCommand(bound.dir, words, dispatched.failures);
+    }
 
     return;
   }
@@ -57,7 +60,9 @@ const packageCommand = Effect.fnUntraced(function* (args: string[], words: strin
   if (found) {
     const status = yield* runReader(found, args);
 
-    if (status !== undefined) return yield* exitStatus(status);
+    if (status !== undefined) {
+      return yield* exitStatus(status);
+    }
   }
 
   yield* unknownCommand(found, words, []);
@@ -67,37 +72,49 @@ const packageCommand = Effect.fnUntraced(function* (args: string[], words: strin
  * The root's help, which in an office lists its package commands too: the first process asks a
  * reader bound to the office's published set for it.
  */
-const rootHelp = Effect.fnUntraced(function* (args: string[], office: string | undefined, bound: Reader | undefined) {
+const rootHelp = Effect.fnUntraced(function* (args: Array<string>, office: string | undefined, bound: Reader | undefined) {
   if (!bound) {
     const found = yield* foundOffice(office ?? process.cwd());
 
     if (found) {
       const status = yield* runReader(found, args);
 
-      if (status !== undefined) return yield* exitStatus(status);
+      if (status !== undefined) {
+        return yield* exitStatus(status);
+      }
     }
   }
 
   yield* (yield* commands).runCommand(["--help"], bound);
   const lines = bound ? yield* commandHelp(bound) : [];
 
-  if (lines.length) yield* Console.log(["", "Package commands:", ...lines].join("\n"));
+  if (lines.length) {
+    yield* Console.log(["", "Package commands:", ...lines].join("\n"));
+  }
 });
 
 /** The command `args` name, in the first process or in a reader `bound` to a published package set. */
-const officeCommand = Effect.fnUntraced(function* (args: string[], bound: Reader | undefined) {
+const officeCommand = Effect.fnUntraced(function* (args: Array<string>, bound: Reader | undefined) {
   const line = commandWords(args);
 
-  if (Result.isFailure(line)) return yield* new OfficeError({ message: line.failure });
+  if (Result.isFailure(line)) {
+    return yield* new OfficeError({ message: line.failure });
+  }
   const route = packageRoute(line.success);
 
-  if (route) return yield* packageCommand(args, route.words, route.office, bound);
+  if (route) {
+    return yield* packageCommand(args, route.words, route.office, bound);
+  }
   const { office, words } = line.success;
 
-  if (words.every(word => word === "--help" || word === "-h")) return yield* rootHelp(args, office, bound);
+  if (words.every(word => word === "--help" || word === "-h")) {
+    return yield* rootHelp(args, office, bound);
+  }
 
   // What the parser's --version prints, without loading it.
-  if (words.length === 1 && words[0] === "--version") return yield* Console.log(yield* version());
+  if (words.length === 1 && words[0] === "--version") {
+    return yield* Console.log(yield* version());
+  }
 
   yield* (yield* commands).runCommand(args, bound);
 });
@@ -107,15 +124,21 @@ const officeCommand = Effect.fnUntraced(function* (args: string[], bound: Reader
  * reader bound to a published package set finishes setup or refresh, shuts packages down, runs
  * their full-sync work, or else runs a package command or help.
  */
-const workerCommand = Effect.fnUntraced(function* (args: string[]) {
+const workerCommand = Effect.fnUntraced(function* (args: Array<string>) {
   // An evaluator gives the processes it starts the caller's BUN_OPTIONS, not its own.
   yield* restoreCallerEnv;
 
-  if (args[0] === "--package-admission") return yield* evaluateAdmission(args[1]);
+  if (args[0] === "--package-admission") {
+    return yield* evaluateAdmission(args[1]);
+  }
 
-  if (args[0] === "--package-access") return yield* evaluateAccess(args[1]);
+  if (args[0] === "--package-access") {
+    return yield* evaluateAccess(args[1]);
+  }
 
-  if (args[0] === "--bundle-plugin") return yield* bundleChild(args.slice(1));
+  if (args[0] === "--bundle-plugin") {
+    return yield* bundleChild(args.slice(1));
+  }
 
   const [, dir, ...rest] = args;
   yield* bindReader(dir);
@@ -128,12 +151,16 @@ const workerCommand = Effect.fnUntraced(function* (args: string[]) {
   }
 
   if (flag === "--shutdown") {
-    if (!(yield* shutdownPackages(yield* officeAt(dir)))) yield* exitStatus(1);
+    if (!(yield* shutdownPackages(yield* officeAt(dir)))) {
+      yield* exitStatus(1);
+    }
 
     return;
   }
 
-  if (flag === "--full-sync") return yield* runFullSync(yield* officeAt(dir), rest[2] === "verbose", emitEvent);
+  if (flag === "--full-sync") {
+    return yield* runFullSync(yield* officeAt(dir), rest[2] === "verbose", emitEvent);
+  }
 
   if (flag === "--finish-refresh") {
     const { finishRefresh } = yield* Effect.promise(() => import("./commands/refresh.ts"));
@@ -150,7 +177,7 @@ const workerFlags: ReadonlySet<string | undefined> = new Set(["--package-reader"
  * Runs a worker's work until the first process forwards a signal, which interrupts it so what
  * package code started there stops before the worker ends by it.
  */
-const worker = (args: string[]) => Effect.scoped(Effect.gen(function* () {
+const worker = (args: Array<string>) => Effect.scoped(Effect.gen(function* () {
   const { exit } = yield* untilSignal(workerCommand(args));
 
   return yield* exit;
@@ -180,7 +207,9 @@ function rendered<R>(program: Effect.Effect<void, { readonly message: string }, 
 // with no handler of the runtime's, and Ctrl+C keeps working as each part of it sets up.
 const runMain = Runtime.makeRunMain(({ fiber, teardown }) => {
   fiber.addObserver(exit => teardown(exit, code => {
-    if (code !== 0) process.exit(code);
+    if (code !== 0) {
+      process.exit(code);
+    }
   }));
 });
 
