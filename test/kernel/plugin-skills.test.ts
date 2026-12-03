@@ -8,7 +8,17 @@ import type { SkillEditor } from "@opencode/plugin/effect/skill";
 import { Effect, Schema } from "effect";
 
 import type { AppliedSettings } from "../../sdk/applied-settings.ts";
-import { effectPluginContext, officePlugin, skillEditor, startPlugin } from "../support/plugin-office.fixture.ts";
+import { officePlugin, skillEditor, startPlugin } from "../support/plugin-office.fixture.ts";
+import type { Host as ArtifactShareHost } from "../../packages/artifact-share/plugin/index.ts";
+import type { Host as AwsEmulatorHost } from "../../packages/aws-emulator/plugin/index.ts";
+import type { Host as BrowserHost } from "../../packages/browser/plugin/index.ts";
+import type { Host as DesignHost } from "../../packages/design/plugin/index.ts";
+import type { Host as GitHubHost } from "../../packages/github/plugin/index.ts";
+import type { Host as KnowledgeHost } from "../../packages/knowledge/plugin/index.ts";
+import type { Host as OfficeHost } from "../../packages/office/plugin/index.ts";
+
+/** What every plugin below calls, so one context starts each. */
+type Host = ArtifactShareHost & AwsEmulatorHost & BrowserHost & DesignHost & GitHubHost & KnowledgeHost & OfficeHost;
 
 const cases: Array<{ name: string; id: string; settings: AppliedSettings }> = [
   { name: "artifact-share", id: "share-artifact", settings: { url: "https://example.github.io/artifacts", title: "Artifacts", theme: "paper" } },
@@ -26,7 +36,7 @@ for (const { name, id, settings } of cases) {
     let close: (() => Promise<void>) | undefined;
 
     try {
-      const plugin = await officePlugin(name, office, { [name]: settings });
+      const plugin = await officePlugin<Host>(name, office, { [name]: settings });
       const transforms: Array<(editor: SkillEditor) => void> = [];
       const location = Schema.decodeUnknownSync(Location.Info)({ directory: office, project: { id: "fixture", directory: office, canonical: office } });
 
@@ -42,13 +52,13 @@ for (const { name, id, settings } of cases) {
 
       const registered = { dispose: Effect.void };
 
-      close = await startPlugin(plugin, effectPluginContext({
+      close = await startPlugin(plugin, {
         location,
         skill: { transform: callback => Effect.sync(() => (transforms.push(callback), registered)), list: () => Effect.succeed({ data: [], location }), reload: () => Effect.void },
-        session: { hook: () => Effect.succeed(registered) },
+        session: { hook: () => Effect.succeed(registered), instructions: { entry: { put: () => Effect.void } }, compact: () => Effect.die("not called") },
         mcp: { transform: () => Effect.succeed(registered), reload: () => Effect.void },
         tool: { transform: () => Effect.succeed(registered) },
-      }));
+      });
 
       const original = skills().get(id);
 

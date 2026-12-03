@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Result, Schema } from "effect";
 import { Plugin } from "@opencode/plugin/effect";
+import type { SessionDomain } from "@opencode/plugin/effect/session";
 import { officeRootOf } from "@office/sdk/applied-settings";
 import { parseResolved, resolvedPath } from "../resolved.ts";
 import type { Resolved } from "../resolved.ts";
@@ -40,9 +41,14 @@ export function listing(text: string | undefined): string {
   ].join("\n");
 }
 
+/** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
+export interface Host {
+  readonly session: Pick<SessionDomain, "hook"> & { readonly instructions: { readonly entry: Pick<SessionDomain["instructions"]["entry"], "put"> } };
+}
+
 export default Plugin.define({
   id: "references",
-  effect: ctx => Effect.gen(function* () {
+  effect: (ctx: Host) => Effect.gen(function* () {
     const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const path = join(office, resolvedPath);
     // The text last attached to each session, so an unchanged list isn't announced again.

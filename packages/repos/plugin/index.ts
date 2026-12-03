@@ -11,6 +11,7 @@ import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Ref, Schema } from "effect";
 import { Plugin } from "@opencode/plugin/effect";
+import type { SessionDomain } from "@opencode/plugin/effect/session";
 import { officeRootOf, readAppliedSettingsAs } from "@office/sdk/applied-settings";
 import { checkoutPath, checkoutRoot, settingsSchema } from "../settings.ts";
 import type { Entry } from "../settings.ts";
@@ -64,9 +65,14 @@ const inventory = Effect.fn("repos.inventory")(function* (office: string, entrie
   ].join("\n");
 });
 
+/** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
+export interface Host {
+  readonly session: Pick<SessionDomain, "hook"> & { readonly instructions: { readonly entry: Pick<SessionDomain["instructions"]["entry"], "list" | "put" | "remove"> } };
+}
+
 export default Plugin.define({
   id: "repos",
-  effect: ctx => Effect.gen(function* () {
+  effect: (ctx: Host) => Effect.gen(function* () {
     const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     // Unread until a read succeeds; withdrawn once the last sync deselected the package.
     const applied = yield* Ref.make<Applied>({ state: "unread" });

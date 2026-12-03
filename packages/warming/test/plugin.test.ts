@@ -9,11 +9,16 @@ import { DateTime, Effect, Queue, Schema, Stream } from "effect";
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
 import { bundlePlugin } from "../../../src/tool.ts";
 import { run } from "../../../test/support/effect.ts";
-import { effectPluginContext, hookHandler, importPlugin, MessageID, promptEvent, SessionID, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { hookHandler, importPlugin, MessageID, promptEvent, SessionID, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import type { Host } from "../plugin/index.ts";
 
 type SessionInfo = Effect.Success<ReturnType<SessionDomain["get"]>>;
 
 type SessionUpdate = Parameters<SessionDomain["update"]>[0];
+
+type Handlers = Parameters<Host["rpc"]["register"]>[1];
+
+type Followed = Parameters<Host["event"]["subscribe"]>[0]["types"][number];
 
 // OpenCode's Money.USD, which @opencode/plugin doesn't export: the same brand on a finite number.
 const usd = Schema.decodeSync(Schema.Finite.pipe(Schema.brand("Money.USD")));
@@ -33,7 +38,7 @@ test("the plugin follows the applied settings and pings an idle main session wit
   const updates: Array<SessionUpdate> = [];
   const announced: Array<unknown> = [];
   const stored = new Map<string, Schema.Json>();
-  let rpc: Record<string, (input: unknown) => Effect.Effect<unknown>> = {};
+  let rpc: Handlers | undefined;
   const delivered = join(office, ".opencode/plugins/warming");
   const location = Schema.decodeUnknownSync(Location.Info)({ directory: office, project: { id: "global", directory: office, canonical: office } });
   const session = (id: SessionInfo["id"]): SessionInfo => {
@@ -57,42 +62,39 @@ test("the plugin follows the applied settings and pings an idle main session wit
   writeFileSync(join(delivered, "index.js"), await run(bundlePlugin("warming")));
   await run(writeAppliedSnapshot(office, { warming: { cacheTTL: "31s", window: "30m", models: { "claude-agent/opus": {}, "claude-agent/fable": { cacheTTL: "2m30s" } } } }));
 
-  const plugin = await importPlugin(join(delivered, "index.js"));
+  const plugin = await importPlugin<Host>(join(delivered, "index.js"));
   const close = await startPlugin(plugin, {
-    ...effectPluginContext({
-      session: {
-        hook: (name, callback) => Effect.sync(() => {
-          hooks.set(name, hookHandler(name, callback));
+    session: {
+      hook: (name, callback) => Effect.sync(() => {
+        hooks.set(name, hookHandler(name, callback));
 
-          return registration;
-        }),
-        get: ({ sessionID }) => Effect.sync(() => session(sessionID)),
-        update: input => Effect.sync(() => { updates.push(input); }),
-        context: () => Effect.sync(() => {
-          const created = DateTime.nowUnsafe();
+        return registration;
+      }),
+      get: ({ sessionID }) => Effect.sync(() => session(sessionID)),
+      update: input => Effect.sync(() => { updates.push(input); }),
+      context: () => Effect.sync(() => {
+        const created = DateTime.nowUnsafe();
 
-          return [
-            { id: Schema.decodeSync(MessageID)("msg_user"), type: "user", text: "", time: { created } },
-            { id: Schema.decodeSync(MessageID)("msg_reply"), type: "assistant", agent, model: opus, content: [], time: { created }, tokens: { input: 4, output: 4, reasoning: 0, cache: { read: 100, write: 1 } } },
-          ];
-        }),
-        synthetic: input => Effect.sync(() => {
-          synthetic.push(input);
+        return [
+          { id: Schema.decodeSync(MessageID)("msg_user"), type: "user", text: "", time: { created } },
+          { id: Schema.decodeSync(MessageID)("msg_reply"), type: "assistant", agent, model: opus, content: [], time: { created }, tokens: { input: 4, output: 4, reasoning: 0, cache: { read: 100, write: 1 } } },
+        ];
+      }),
+      synthetic: input => Effect.sync(() => {
+        synthetic.push(input);
 
-          return { id: Schema.decodeSync(MessageID)("msg_ping"), sessionID: input.sessionID, time: { created: DateTime.nowUnsafe() }, type: "synthetic", payload: { text: input.text }, delivery: "queue" };
-        }),
-      },
-      storage: { get: key => Effect.sync(() => stored.get(key)), set: (key, value) => Effect.sync(() => { stored.set(key, value); }) },
-      model: { list: () => Effect.succeed({ location: Schema.decodeUnknownSync(Location.PublicRef)({ directory: office }), data: [] }) },
-    }),
-    // SAFETY: The plugin subscribes to session events and reads type and data.sessionID.
-    // SAFETY: The plugin registers one definition and emits its events.
-    rpc: { register: (_definition: unknown, handlers: typeof rpc) => Effect.sync(() => {
+        return { id: Schema.decodeSync(MessageID)("msg_ping"), sessionID: input.sessionID, time: { created: DateTime.nowUnsafe() }, type: "synthetic", payload: { text: input.text }, delivery: "queue" };
+      }),
+    },
+    storage: { get: key => Effect.sync(() => stored.get(key)), set: (key, value) => Effect.sync(() => { stored.set(key, value); }) },
+    model: { list: () => Effect.succeed({ location: Schema.decodeUnknownSync(Location.PublicRef)({ directory: office }), data: [] }) },
+    rpc: { register: (_definition, handlers) => Effect.sync(() => {
       rpc = handlers;
 
-      return { ...registration, events: { emit: (_name: string, data: unknown) => Effect.sync(() => { announced.push(data); }) } };
-    }) } as never,
-    event: { subscribe: ({ types }: { types: ReadonlyArray<string> }) => Stream.fromQueue(events).pipe(Stream.filter(event => types.includes(event.type))) } as never,
+      return { ...registration, events: { emit: (_name, data) => Effect.sync(() => { announced.push(data); }) } };
+    }) },
+    // Every event reaches the queue, as OpenCode publishes it; the plugin gets those of the types it follows.
+    event: { subscribe: ({ types }) => Stream.fromQueue(events).pipe(Stream.filter((event): event is { type: Followed; data: { sessionID: string } } => types.some(type => type === event.type))) },
   });
   const hook = (name: "prompt" | "experimental.idle" | "context", id: string) => {
     const sessionID = Schema.decodeSync(SessionID)(id);
@@ -104,6 +106,10 @@ test("the plugin follows the applied settings and pings an idle main session wit
   };
 
   try {
+    if (rpc === undefined) {
+      throw new Error("the plugin registered no RPC");
+    }
+
     // An automatic compaction inside the owner's turn doesn't stop warming: the turn's idle arms.
     await hook("prompt", "ses_compacting");
     Effect.runSync(Queue.offer(events, { type: "session.execution.started", data: { sessionID: "ses_compacting" } }));

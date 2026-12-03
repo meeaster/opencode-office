@@ -8,6 +8,7 @@
 // leaving `effect` and `@opencode/plugin` to OpenCode.
 import { Effect, Ref } from "effect";
 import { Plugin } from "@opencode/plugin/effect";
+import type { SessionDomain } from "@opencode/plugin/effect/session";
 import { officeRootOf, readAppliedSettingsAs } from "@office/sdk/applied-settings";
 import { sessionText } from "../session.ts";
 import { settingsSchema } from "../settings.ts";
@@ -20,9 +21,14 @@ type SessionID = Parameters<Plugin.Context["session"]["instructions"]["entry"]["
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
+/** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
+export interface Host {
+  readonly session: Pick<SessionDomain, "hook"> & { readonly instructions: { readonly entry: Pick<SessionDomain["instructions"]["entry"], "list" | "put" | "remove"> } };
+}
+
 export default Plugin.define({
   id: "executor",
-  effect: ctx => Effect.gen(function* () {
+  effect: (ctx: Host) => Effect.gen(function* () {
     const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     // Unread until a read succeeds; withdrawn once the last sync deselected the package.
     const applied = yield* Ref.make<Applied>({ state: "unread" });

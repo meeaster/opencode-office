@@ -13,7 +13,8 @@ import { run } from "../../../../test/support/effect.ts";
 import { fakeExecutor } from "../../../../packages/executor/test/fake-executor.ts";
 import { definitionFixture } from "../../../../test/support/package-definition.fixture.ts";
 import type { DefinitionFixture } from "../../../../test/support/package-definition.fixture.ts";
-import { effectPluginContext, importPlugin, mcpEditor, startPlugin } from "../../../../test/support/plugin-office.fixture.ts";
+import { importPlugin, mcpEditor, startPlugin } from "../../../../test/support/plugin-office.fixture.ts";
+import type { Host as DesignHost } from "../../../../packages/design/plugin/index.ts";
 import { rig } from "../../../../test/support/office-up.fixture.ts";
 import { toolPath } from "../../../tool.ts";
 
@@ -176,14 +177,14 @@ async function doopServers(f: DefinitionFixture): Promise<Array<string>> {
   await applyHostSops(f.dir);
   await run(storeValue(f.dir, "secrets/provided/design.enc.json", "DOOP_AGENT_KEY", Redacted.make("dpk_fixture_key"), { sops: "sops", identity: identity() }));
   // Sync replaces the installed package, so import the current files.
-  const plugin = await importPlugin(join(realpathSync(join(f.dir, ".opencode/plugins/design")), "index.js"));
+  const plugin = await importPlugin<DesignHost>(join(realpathSync(join(f.dir, ".opencode/plugins/design")), "index.js"));
   const servers: Array<string> = [];
   const registered = { dispose: Effect.void };
 
-  const close = await startPlugin(plugin, effectPluginContext({
+  const close = await startPlugin(plugin, {
     skill: { transform: () => Effect.succeed(registered), reload: () => Effect.void },
     mcp: { transform: edit => Effect.sync(() => (edit(mcpEditor(name => { servers.push(name); })), registered)), reload: () => Effect.void },
-  }));
+  });
 
   await close();
 

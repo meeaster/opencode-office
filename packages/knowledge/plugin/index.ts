@@ -4,6 +4,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
 import { Effect, Option, Ref, Result, Schema } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
+import type { SkillDomain } from "@opencode/plugin/effect/skill";
+import type { SessionDomain } from "@opencode/plugin/effect/session";
 import { officeRootOf } from "@office/sdk/applied-settings";
 
 class KnowledgeFileError extends Schema.TaggedError<KnowledgeFileError>()("KnowledgeFileError", {
@@ -93,9 +95,15 @@ const listing = Effect.fn("knowledge.listing")(function* (office: string, knowle
   ].join("\n");
 });
 
+/** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
+export interface Host {
+  readonly skill: Pick<SkillDomain, "transform">;
+  readonly session: Pick<SessionDomain, "hook"> & { readonly instructions: { readonly entry: Pick<SessionDomain["instructions"]["entry"], "put"> } };
+}
+
 export default Plugin.define({
   id: "knowledge",
-  effect: ctx => Effect.gen(function* () {
+  effect: (ctx: Host) => Effect.gen(function* () {
     const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const knowledge = join(office, "knowledge");
     const path = join(office, ".office/packages/knowledge/skills/knowledge-base/SKILL.md");

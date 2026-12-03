@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { Effect, Redacted, Schema } from "effect";
 import { EffectSettings, settingProperties, settingVariable } from "../../../src/loader/sources/manifest-schema.ts";
 import { run } from "../../../test/support/effect.ts";
-import { effectPluginContext, mcpEditor, officePlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { mcpEditor, officePlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import type { Host } from "../plugin/index.ts";
 import { storeValue } from "../../secrets/store.ts";
 import { identity, recipient, sopsConfig, applyHostSops } from "../../secrets/test/sops.fixture.ts";
 import definition from "../office.ts";
@@ -37,7 +38,7 @@ const registered = { dispose: Effect.void };
  */
 async function plugin(routes: Routes, name: string, { key = "dpk_stored-key", recipientFile }: { key?: string; recipientFile?: string } = {}) {
   const office = join(scratch, name);
-  const loaded = await officePlugin("design", office, { design: { port: 41_441, url: "", oauth: false, ...routes } });
+  const loaded = await officePlugin<Host>("design", office, { design: { port: 41_441, url: "", oauth: false, ...routes } });
   const servers: Array<string> = [];
   const keys: Array<string> = [];
   let skill = "";
@@ -51,7 +52,7 @@ async function plugin(routes: Routes, name: string, { key = "dpk_stored-key", re
     await run(storeValue(office, "secrets/provided/design.enc.json", "DOOP_AGENT_KEY", Redacted.make(key), { sops: "sops", identity: identity() }));
   }
 
-  const close = await startPlugin(loaded, effectPluginContext({
+  const close = await startPlugin(loaded, {
     skill: { transform: add => Effect.sync(() => (add(skillEditor(info => { skill = info.content; })), registered)), reload: () => Effect.void },
     mcp: {
       transform: edit => Effect.sync(() => (edit(mcpEditor((name, server) => {
@@ -62,7 +63,7 @@ async function plugin(routes: Routes, name: string, { key = "dpk_stored-key", re
       })), registered)),
       reload: () => Effect.void,
     },
-  }));
+  });
 
   await close();
 

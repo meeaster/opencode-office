@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Option, Ref, Schema } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
+import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import { officeRootOf } from "@office/sdk/applied-settings";
 
 class ArtifactShareFileError extends Schema.TaggedError<ArtifactShareFileError>()("ArtifactShareFileError", {
@@ -37,9 +38,14 @@ const readSkill = Effect.fn("artifact-share.readSkill")(function* (path: string)
   );
 });
 
+/** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
+export interface Host {
+  readonly skill: Pick<SkillDomain, "transform">;
+}
+
 export default Plugin.define({
   id: "artifact-share",
-  effect: ctx => Effect.gen(function* () {
+  effect: (ctx: Host) => Effect.gen(function* () {
     const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const path = join(office, ".office/packages/artifact-share/skills/share-artifact/SKILL.md");
     const last = yield* Ref.make(Option.none<Skill.Info>());

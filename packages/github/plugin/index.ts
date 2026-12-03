@@ -14,6 +14,8 @@ import { join } from "node:path";
 import { Deferred, Effect, Option, Redacted, Ref, Result, Schema, Semaphore, Stream } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { Mcp } from "@opencode/plugin/effect";
+import type { SkillDomain } from "@opencode/plugin/effect/skill";
+import type { MCPDomain } from "@opencode/plugin/effect/mcp";
 import { officeRootOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/sdk/applied-settings";
 import { readSecret, watchSecret } from "@office/secrets/applied";
 import type { SecretState } from "@office/secrets/applied";
@@ -133,9 +135,15 @@ function server(settings: Settings, state: SecretState): Option.Option<Mcp.Serve
   return Option.some({ type: "remote", url: serverUrl, oauth: false, headers: settings.readonly ? { ...authorization, "X-MCP-Readonly": "true" } : authorization });
 }
 
+/** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
+export interface Host {
+  readonly skill: Pick<SkillDomain, "transform" | "reload">;
+  readonly mcp: Pick<MCPDomain, "transform" | "reload">;
+}
+
 export default Plugin.define({
   id: "github",
-  effect: ctx => Effect.gen(function* () {
+  effect: (ctx: Host) => Effect.gen(function* () {
     const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const skillFile = join(office, ".office/packages/github/skills/github/SKILL.md");
     // Until a sync applies settings, the skill and server wait for them.

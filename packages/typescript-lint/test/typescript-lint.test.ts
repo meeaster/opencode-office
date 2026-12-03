@@ -9,7 +9,8 @@ import { Effect, Logger } from "effect";
 
 import { builtinFiles } from "../../../src/tool.ts";
 import { run } from "../../../test/support/effect.ts";
-import { effectPluginContext, officePlugin, skillEditor } from "../../../test/support/plugin-office.fixture.ts";
+import { officePlugin, skillEditor } from "../../../test/support/plugin-office.fixture.ts";
+import type { Host } from "../plugin/index.ts";
 
 const launcher = resolve(import.meta.dir, "../skills/typescript-lint/scripts/typescript-lint.mjs");
 // The repository's pinned oxlint and tsrs, which stand in for the office's.
@@ -150,7 +151,7 @@ test("offices get the skill's script and vendored code, without the package's te
 
 test("the plugin registers the installed SKILL.md, and keeps the last good skill when it can't be read", async () => {
   const office = join(scratch, "office");
-  const plugin = await officePlugin("typescript-lint", office, { "typescript-lint": {} });
+  const plugin = await officePlugin<Host>("typescript-lint", office, { "typescript-lint": {} });
   const path = join(office, ".office/packages/typescript-lint/skills/typescript-lint/SKILL.md");
   const text = readFileSync(path, "utf8");
   const transforms: Array<() => void> = [];
@@ -159,7 +160,7 @@ test("the plugin registers the installed SKILL.md, and keeps the last good skill
   const logger = Logger.make(({ message }) => { logs.push(String(message)); });
 
   await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-    yield* plugin.effect(effectPluginContext({
+    yield* plugin.effect({
       skill: {
         transform: callback => Effect.sync(() => {
           transforms.push(() => callback(skillEditor(skill => { skills.push(skill); })));
@@ -167,7 +168,7 @@ test("the plugin registers the installed SKILL.md, and keeps the last good skill
           return { dispose: Effect.void };
         }),
       },
-    }));
+    });
 
     transforms[0]();
     expect(skills).toHaveLength(1);

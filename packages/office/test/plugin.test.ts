@@ -11,7 +11,8 @@ import type { ToolEditor } from "@opencode/plugin/effect/tool";
 import { Effect, Schema } from "effect";
 
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
-import { effectPluginContext, hookHandler, mcpEditor, officePlugin, promptEvent, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { hookHandler, mcpEditor, officePlugin, promptEvent, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import type { Host } from "../plugin/index.ts";
 import { officeInstructions } from "../plugin/instructions.ts";
 import { run } from "../../../test/support/effect.ts";
 
@@ -41,7 +42,7 @@ const next = (waiting: Array<() => void>) => new Promise<void>(resolve => {
 
 /** The office plugin started with fake domains that apply skill transforms in registration order, as OpenCode does. */
 async function started(settings: { ignore_claude_synced_skills: boolean; ignore_skill_folders: Array<string> }) {
-  const plugin = await officePlugin("office", office, { office: settings });
+  const plugin = await officePlugin<Host>("office", office, { office: settings });
   const transforms: Array<(editor: SkillEditor) => void> = [];
   const registrations: Array<() => void> = [];
   const reloads: Array<() => void> = [];
@@ -70,7 +71,7 @@ async function started(settings: { ignore_claude_synced_skills: boolean; ignore_
     return skills;
   };
 
-  close = await startPlugin(plugin, effectPluginContext({
+  close = await startPlugin(plugin, {
     location,
     skill: {
       transform: callback => Effect.sync(() => {
@@ -84,7 +85,7 @@ async function started(settings: { ignore_claude_synced_skills: boolean; ignore_
     },
     session: {
       hook: (name, handler) => Effect.sync(() => (prompts.push(hookHandler(name, handler)), { dispose: Effect.void })),
-      instructions: { entry: { list: () => Effect.succeed([]), put: entry => Effect.sync(() => void puts.push({ key: entry.key, value: entry.value })), remove: () => Effect.void } },
+      instructions: { entry: { put: entry => Effect.sync(() => void puts.push({ key: entry.key, value: entry.value })) } },
       compact: () => Effect.die("not called"),
     },
     tool: { transform: callback => Effect.sync(() => (callback(toolEditor(info => void tools.push(info))), { dispose: Effect.void })) },
@@ -92,7 +93,7 @@ async function started(settings: { ignore_claude_synced_skills: boolean; ignore_
       transform: callback => Effect.sync(() => ((mcp = callback), { dispose: Effect.void })),
       reload: () => Effect.sync(() => mcpReloads.splice(0).forEach(resolve => resolve())),
     },
-  }));
+  });
 
   return {
     transforms,

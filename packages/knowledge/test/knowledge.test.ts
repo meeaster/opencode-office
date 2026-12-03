@@ -7,7 +7,8 @@ import type { Skill } from "@opencode/plugin/effect";
 import type { SessionHooks } from "@opencode/plugin/effect/session";
 import { Effect } from "effect";
 
-import { effectPluginContext, hookHandler, importPlugin, promptEvent, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { hookHandler, importPlugin, promptEvent, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import type { Host } from "../plugin/index.ts";
 import { sync } from "../../../src/commands/sync.ts";
 import { builtinFiles } from "../../../src/tool.ts";
 import { run as runEffect } from "../../../test/support/effect.ts";
@@ -78,14 +79,14 @@ test("distributed plugin registers its installed skill and discovers only articl
 
   symlinkSync(join(installed, "plugin"), link);
 
-  const plugin = await importPlugin(join(link, "index.js"));
+  const plugin = await importPlugin<Host>(join(link, "index.js"));
   const prompts: Array<(events: Partial<SessionHooks>) => Effect.Effect<void>> = [];
   const entries: Array<string> = [];
   const skills: Array<Skill.Info> = [];
   const registered = { dispose: Effect.void };
   const prompt = (sessionID: string) => Effect.runPromise(prompts[0]({ prompt: promptEvent(sessionID) }));
 
-  const close = await startPlugin(plugin, effectPluginContext({
+  const close = await startPlugin(plugin, {
     skill: {
       transform: callback => Effect.sync(() => {
         callback(skillEditor(skill => { skills.push(skill); }));
@@ -100,13 +101,9 @@ test("distributed plugin registers its installed skill and discovers only articl
 
         return registered;
       }),
-      instructions: { entry: {
-        list: () => Effect.succeed([]),
-        put: input => Effect.sync(() => { entries.push(String(input.value)); }),
-        remove: () => Effect.void,
-      } },
+      instructions: { entry: { put: input => Effect.sync(() => { entries.push(String(input.value)); }) } },
     },
-  }));
+  });
 
   expect<string>(skills[0].id).toBe("knowledge-base");
   expect<string>(skills[0].path).toBe(join(installed, "skills/knowledge-base/SKILL.md"));

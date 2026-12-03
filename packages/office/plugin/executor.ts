@@ -105,7 +105,7 @@ function watchAddress(office: string): Stream.Stream<void, ExecutorFileError> {
  * read finishes before the transform registers. No address, or no key: no server, one log line
  * for each new reason, at info for an office not up yet and at error otherwise.
  */
-export const serveExecutor = Effect.fn("office.serveExecutor")(function* (mcp: MCPDomain, office: string) {
+export const serveExecutor = Effect.fn("office.serveExecutor")(function* (mcp: Pick<MCPDomain, "transform" | "reload">, office: string) {
   const current = yield* Ref.make<Read>({ connection: Option.none() });
   const served = yield* Ref.make(false);
   const first = yield* Deferred.make<void>();

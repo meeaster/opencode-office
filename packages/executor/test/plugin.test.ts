@@ -8,7 +8,8 @@ import { Effect } from "effect";
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
 import { bundlePlugin } from "../../../src/tool.ts";
 import { run } from "../../../test/support/effect.ts";
-import { effectPluginContext, hookHandler, importPlugin, promptEvent, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { hookHandler, importPlugin, promptEvent, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import type { Host } from "../plugin/index.ts";
 
 const scratch: Array<string> = [];
 
@@ -33,13 +34,13 @@ test("the plugin attaches the office's Executor apps as the executor entry, from
   write(join(office, ".office/executor/contributed.json"), '[{"slug":"widget","owner":"demo","description":"Widget"}]\n');
   await run(writeAppliedSnapshot(office, { executor: { catalog_apps: ["github"] } }));
 
-  const plugin = await importPlugin(join(office, ".opencode/plugins/executor/index.js"));
+  const plugin = await importPlugin<Host>(join(office, ".opencode/plugins/executor/index.js"));
   const prompts: Array<(events: Partial<SessionHooks>) => Effect.Effect<void>> = [];
   const changes: Array<[string, string | undefined]> = [];
   const registered = { dispose: Effect.void };
   const prompt = (sessionID: string) => Effect.runPromise(prompts[0]({ prompt: promptEvent(sessionID) }));
 
-  const close = await startPlugin(plugin, effectPluginContext({
+  const close = await startPlugin(plugin, {
     session: {
       hook: (name, callback) => Effect.sync(() => {
         expect(String(name)).toBe("prompt");
@@ -53,7 +54,7 @@ test("the plugin attaches the office's Executor apps as the executor entry, from
         remove: input => Effect.sync(() => { changes.push([input.key, undefined]); }),
       } },
     },
-  }));
+  });
 
   try {
     await prompt("ses_1");

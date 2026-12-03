@@ -1,7 +1,7 @@
 import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PersistentPty } from "@opencode/plugin/effect";
-import type { Plugin as EffectPlugin, Skill } from "@opencode/plugin/effect";
+import type { Skill } from "@opencode/plugin/effect";
 import type { MCPEditor } from "@opencode/plugin/effect/mcp";
 import type { SessionHooks, SessionPrompt } from "@opencode/plugin/effect/session";
 import type { SkillEditor } from "@opencode/plugin/effect/skill";
@@ -13,12 +13,10 @@ import { writeAppliedSnapshot } from "../../src/applied-settings.ts";
 import { bundlePlugin, toolPath } from "../../src/tool.ts";
 import { run } from "./effect.ts";
 
-type EffectDomains = Pick<EffectPlugin.Context, "location" | "skill" | "mcp" | "session" | "tool" | "storage" | "model">;
-
-/** A context for an Effect plugin: the domains whose methods it calls, each returning an Effect. */
-export function effectPluginContext(domains: { [Key in keyof EffectDomains]?: Partial<EffectDomains[Key]> }): EffectPlugin.Context {
-  // SAFETY: These fixtures supply just the context methods their chosen plugin calls.
-  return domains as EffectPlugin.Context;
+/** An Effect plugin as a test runs it: its `effect` takes `Host`, the domains and methods the plugin calls. */
+export interface HostedPlugin<Host> {
+  readonly id: string;
+  readonly effect: (context: Host) => Effect.Effect<void, never, Scope.Scope>;
 }
 
 /** OpenCode's Session.ID, which `@opencode/plugin` reaches only through the schemas that use it. */
@@ -40,7 +38,7 @@ export function hookHandler<Name extends keyof SessionHooks>(name: Name, callbac
 }
 
 /** Runs an Effect plugin as OpenCode does, in a scope of its own; the returned close releases what it acquired. */
-export async function startPlugin(plugin: EffectPlugin.Plugin, context: EffectPlugin.Context): Promise<() => Promise<void>> {
+export async function startPlugin<Host>(plugin: HostedPlugin<Host>, context: NoInfer<Host>): Promise<() => Promise<void>> {
   const scope = Effect.runSync(Scope.make());
 
   await Effect.runPromise(plugin.effect(context).pipe(Scope.provide(scope)));
@@ -48,17 +46,20 @@ export async function startPlugin(plugin: EffectPlugin.Plugin, context: EffectPl
   return () => Effect.runPromise(Scope.close(scope, Exit.void));
 }
 
-const isPluginModule = Schema.is(Schema.Struct({
-  default: Schema.Struct({ id: Schema.String, effect: Schema.declare((value): value is EffectPlugin.Plugin["effect"] => typeof value === "function") }),
+const pluginModule = <Host>() => Schema.is(Schema.Struct({
+  default: Schema.Struct({ id: Schema.String, effect: Schema.declare((value): value is HostedPlugin<Host>["effect"] => typeof value === "function") }),
 }));
 
-/** Imports a delivered plugin's `index.js` with `effect` and `@opencode/plugin` supplied by name, as OpenCode supplies them. */
-export async function importPlugin(path: string): Promise<EffectPlugin.Plugin> {
+/**
+ * Imports a delivered plugin's `index.js` with `effect` and `@opencode/plugin` supplied by name, as OpenCode supplies them.
+ * `Host` is the plugin's own `Host` type, which a bundle can't carry; without it no context starts the plugin.
+ */
+export async function importPlugin<Host = never>(path: string): Promise<HostedPlugin<Host>> {
   ensurePluginRuntime();
 
   const loaded: unknown = await import(path);
 
-  if (!isPluginModule(loaded)) {
+  if (!pluginModule<Host>()(loaded)) {
     throw new Error(`${path} doesn't export a plugin with an id and an effect by default`);
   }
 
@@ -74,7 +75,7 @@ export function mcpEditor(set: MCPEditor["set"]): MCPEditor {
 }
 
 /** A delivered plugin copy and a separate published package set holding its assets. */
-export async function officePlugin(name: string, office: string, packages: Record<string, AppliedSettings>): Promise<EffectPlugin.Plugin> {
+export async function officePlugin<Host = never>(name: string, office: string, packages: Record<string, AppliedSettings>): Promise<HostedPlugin<Host>> {
   const packageDir = join(office, ".office/packages", name);
   const plugin = join(office, ".opencode/plugins", name);
 
@@ -85,7 +86,7 @@ export async function officePlugin(name: string, office: string, packages: Recor
   writeFileSync(join(plugin, "index.js"), await run(bundlePlugin(name)));
   await run(writeAppliedSnapshot(office, packages));
 
-  return importPlugin(join(plugin, "index.js"));
+  return importPlugin<Host>(join(plugin, "index.js"));
 }
 
 export function replacePackage(office: string, name: string, change: (folder: string) => void): void {

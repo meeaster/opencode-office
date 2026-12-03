@@ -1,7 +1,12 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Context, Deferred, Duration, Effect, Layer, Option, Ref, Result, Schema, Stream } from "effect";
+import type { Scope } from "effect";
 import { PersistentPty, Plugin } from "@opencode/plugin/effect";
+import type { ModelDomain } from "@opencode/plugin/effect/model";
+import type { RpcHandlers, RpcRegistration } from "@opencode/plugin/effect/rpc";
+import type { SessionDomain } from "@opencode/plugin/effect/session";
+import type { StorageDomain } from "@opencode/plugin/effect/storage";
 import { officeRootOf, packageFolderOf, watchAppliedSettingsAs } from "@office/sdk/applied-settings";
 import { ledgerOf, loadModelsDev, pricesFor, withLedger } from "./cost.ts";
 import type { Price } from "./cost.ts";
@@ -65,9 +70,28 @@ function describe(event: WarmingEvent): string {
   }
 }
 
+type Handlers = RpcHandlers<typeof WarmingRpc>;
+
+/** The session events warming follows. */
+type Followed = "session.execution.started" | "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" | "session.model.selected" | "session.revert.staged" | "session.archived" | "session.deleted";
+
+/** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
+export interface Host {
+  readonly model: Pick<ModelDomain, "list">;
+  readonly storage: Pick<StorageDomain, "get" | "set">;
+  readonly session: Pick<SessionDomain, "hook" | "get" | "update" | "context" | "synthetic">;
+  /** Registers the button's RPC; a handler reads only its input. */
+  readonly rpc: {
+    readonly register: (definition: typeof WarmingRpc, handlers: { readonly [Name in keyof Handlers]: (input: Parameters<Handlers[Name]>[0]) => ReturnType<Handlers[Name]> }) => Effect.Effect<RpcRegistration<typeof WarmingRpc>, unknown, Scope.Scope>;
+  };
+  readonly event: {
+    readonly subscribe: (input: { readonly types: ReadonlyArray<Followed> }) => Stream.Stream<{ readonly type: Followed; readonly data: { readonly sessionID: string } }, unknown>;
+  };
+}
+
 export default Plugin.define({
   id: "warming",
-  effect: ctx => Effect.gen(function* () {
+  effect: (ctx: Host) => Effect.gen(function* () {
     const root = yield* Effect.orDie(packageFolderOf(import.meta.dirname, "warming"));
     const office = yield* Effect.orDie(officeRootOf(root));
     // Until a sync applies the package's settings, nothing is warmed.

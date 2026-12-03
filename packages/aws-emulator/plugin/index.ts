@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Deferred, Effect, Option, Ref, Result, Schema, Stream } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
+import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import { officeRootOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/sdk/applied-settings";
 
 class SkillFileError extends Schema.TaggedError<SkillFileError>()("SkillFileError", {
@@ -59,9 +60,14 @@ const readSkill = Effect.fn("aws-emulator.readSkill")(function* (path: string, s
   }).pipe(Effect.mapError(error => new SkillFileError({ path, message: error.message })));
 });
 
+/** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
+export interface Host {
+  readonly skill: Pick<SkillDomain, "transform" | "reload">;
+}
+
 export default Plugin.define({
   id: "aws-emulator",
-  effect: ctx => Effect.gen(function* () {
+  effect: (ctx: Host) => Effect.gen(function* () {
     const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const path = join(office, ".office/packages/aws-emulator/skills/floci/SKILL.md");
     // Without applied settings there is no address to give yet: the skill is registered once a

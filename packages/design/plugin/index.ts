@@ -15,6 +15,8 @@ import { join } from "node:path";
 import { Deferred, Effect, Option, Redacted, Ref, Result, Schema, Semaphore, Stream } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { Mcp } from "@opencode/plugin/effect";
+import type { SkillDomain } from "@opencode/plugin/effect/skill";
+import type { MCPDomain } from "@opencode/plugin/effect/mcp";
 import { officeRootOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/sdk/applied-settings";
 import { readSecret, watchSecret } from "@office/secrets/applied";
 import type { SecretState } from "@office/secrets/applied";
@@ -146,9 +148,15 @@ function server(settings: Settings, key: SecretState): Option.Option<Mcp.ServerC
   return Option.some({ type: "remote", url: `${serverAddress(settings)}/mcp`, oauth: false, headers: { Authorization: `Bearer ${Redacted.value(key.value).trim()}` } });
 }
 
+/** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
+export interface Host {
+  readonly skill: Pick<SkillDomain, "transform" | "reload">;
+  readonly mcp: Pick<MCPDomain, "transform" | "reload">;
+}
+
 export default Plugin.define({
   id: "design",
-  effect: ctx => Effect.gen(function* () {
+  effect: (ctx: Host) => Effect.gen(function* () {
     const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const skillFile = join(office, ".office/packages/design/skills/doop/SKILL.md");
     // Without applied settings there is no address to give yet: the skill and server are

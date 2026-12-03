@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
 import { officePlugin, replacePackage } from "../../../test/support/plugin-office.fixture.ts";
+import type { Host } from "../plugin/index.ts";
 import { startBrowser } from "./session.fixture.ts";
 import { run } from "../../../test/support/effect.ts";
 
@@ -50,7 +51,7 @@ test("a host session takes only the activated agent-browser, ignoring a misleadi
 
 /** The plugin started in an office that applied `packages`. */
 async function started(office: string, packages: Parameters<typeof officePlugin>[2]) {
-  return startBrowser(await officePlugin("browser", office, packages));
+  return startBrowser(await officePlugin<Host>("browser", office, packages));
 }
 
 test("the skill follows the settings the office applied, and the package's defaults before it has any", async () => {

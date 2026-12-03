@@ -11,7 +11,8 @@ import { Effect, Queue, Redacted, Schema } from "effect";
 import { parse } from "yaml";
 
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
-import { effectPluginContext, mcpEditor, officePlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { mcpEditor, officePlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import type { Host } from "../plugin/index.ts";
 import { browserAddress } from "../executor-app/address.ts";
 import type { AddressSettings } from "../executor-app/address.ts";
 import { run } from "../../../test/support/effect.ts";
@@ -57,13 +58,13 @@ function applied(settings: AddressSettings) {
 
 /** The address the plugin gives the doop skill, as delivered to an office that applied these settings. */
 async function pluginAddress(settings: AddressSettings, office: string): Promise<string> {
-  const plugin = await officePlugin("design", office, { design: applied(settings) });
+  const plugin = await officePlugin<Host>("design", office, { design: applied(settings) });
   let content = "";
 
-  const close = await startPlugin(plugin, effectPluginContext({
+  const close = await startPlugin(plugin, {
     skill: { transform: add => Effect.sync(() => (add(skillEditor(skill => { content = skill.content; })), registered)), reload: () => Effect.void },
     mcp: { transform: () => Effect.succeed(registered), reload: () => Effect.void },
-  }));
+  });
 
   await close();
 
@@ -84,7 +85,7 @@ test("the doop service answers to doop.localhost on the compose network", () => 
 
 test("before its settings are applied the plugin registers neither skill nor server, and does once a sync applies them", async () => {
   const office = join(scratch, "unapplied");
-  const plugin = await officePlugin("design", office, { other: {} });
+  const plugin = await officePlugin<Host>("design", office, { other: {} });
   const reloads = Effect.runSync(Queue.unbounded<string>());
   let skill: ((editor: SkillEditor) => void) | undefined;
   let mcp: ((editor: MCPEditor) => void) | undefined;
@@ -92,10 +93,10 @@ test("before its settings are applied the plugin registers neither skill nor ser
   await applyHostSops(office);
   await storeKey(office, "dpk_key");
 
-  const close = await startPlugin(plugin, effectPluginContext({
+  const close = await startPlugin(plugin, {
     skill: { transform: callback => Effect.sync(() => ((skill = callback), registered)), reload: () => Queue.offer(reloads, "skill").pipe(Effect.asVoid) },
     mcp: { transform: callback => Effect.sync(() => ((mcp = callback), registered)), reload: () => Queue.offer(reloads, "mcp").pipe(Effect.asVoid) },
-  }));
+  });
 
   const registeredNames = () => {
     const names: Array<string> = [];
@@ -121,7 +122,7 @@ test("before its settings are applied the plugin registers neither skill nor ser
 test("the outer plugin ignores the nested office's key and uses its own, and a stored or replaced key reloads the servers", async () => {
   const outer = join(scratch, "outer");
   const nested = join(outer, "nested");
-  const plugin = await officePlugin("design", outer, { design: { port: 41_441, url: "", executor_app: false, oauth: false } });
+  const plugin = await officePlugin<Host>("design", outer, { design: { port: 41_441, url: "", executor_app: false, oauth: false } });
   const reloads = Effect.runSync(Queue.unbounded<void>());
   let transform: ((editor: MCPEditor) => void) | undefined;
 
@@ -131,11 +132,13 @@ test("the outer plugin ignores the nested office's key and uses its own, and a s
   await applyHostSops(nested);
   await storeKey(nested, "dpk_nested-fixture");
 
-  const close = await startPlugin(plugin, effectPluginContext({
+  // OpenCode passes the session's location too: here the nested office, which the plugin must not take its key from.
+  const context = {
     location: Schema.decodeUnknownSync(Location.PublicRef)({ directory: nested }),
     skill: { transform: () => Effect.succeed(registered), reload: () => Effect.void },
     mcp: { transform: callback => Effect.sync(() => ((transform = callback), registered)), reload: () => Queue.offer(reloads, undefined).pipe(Effect.asVoid) },
-  }));
+  } satisfies Host & { readonly location: Pick<Location.Info, "directory"> };
+  const close = await startPlugin(plugin, context);
 
   const credentials = () => {
     const found: Array<string> = [];

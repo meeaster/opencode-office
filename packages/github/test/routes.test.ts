@@ -7,7 +7,8 @@ import type { MCPEditor } from "@opencode/plugin/effect/mcp";
 import { Effect, Redacted, Schema } from "effect";
 import type { Host } from "@office/sdk";
 import { run } from "../../../test/support/effect.ts";
-import { effectPluginContext, mcpEditor, officePlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { mcpEditor, officePlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import type { Host as PluginHost } from "../plugin/index.ts";
 import { storeValue } from "../../secrets/store.ts";
 import { identity, recipient, sopsConfig, applyHostSops } from "../../secrets/test/sops.fixture.ts";
 import integration from "../executor.ts";
@@ -45,7 +46,7 @@ const store = (office: string, value: string) => run(storeValue(office, "secrets
  */
 async function start(routes: Routes, name: string, { token = "github_pat_stored", recipientFile }: { token?: string; recipientFile?: string } = {}) {
   const office = join(scratch, name);
-  const loaded = await officePlugin("github", office, { github: applied(routes) });
+  const loaded = await officePlugin<PluginHost>("github", office, { github: applied(routes) });
   const transforms: Array<(editor: MCPEditor) => void> = [];
   let skill = "";
   let reloaded = Promise.withResolvers<void>();
@@ -59,13 +60,13 @@ async function start(routes: Routes, name: string, { token = "github_pat_stored"
     await store(office, token);
   }
 
-  const close = await startPlugin(loaded, effectPluginContext({
+  const close = await startPlugin(loaded, {
     skill: { transform: add => Effect.sync(() => (add(skillEditor(info => { skill = info.content; })), registered)), reload: () => Effect.void },
     mcp: {
       transform: edit => Effect.sync(() => (transforms.push(edit), registered)),
       reload: () => Effect.sync(() => reloaded.resolve()),
     },
-  }));
+  });
 
   const servers = () => {
     const found = new Map<string, Mcp.ServerConfig>();

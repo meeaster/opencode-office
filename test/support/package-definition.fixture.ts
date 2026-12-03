@@ -9,7 +9,11 @@ import { Location } from "@opencode/plugin/effect";
 import type { SessionHooks } from "@opencode/plugin/effect/session";
 import { Effect, Result, Schema } from "effect";
 import { fixtureExecutable } from "./compiled.fixture.ts";
-import { effectPluginContext, hookHandler, importPlugin, promptEvent, startPlugin } from "./plugin-office.fixture.ts";
+import { hookHandler, importPlugin, promptEvent, startPlugin } from "./plugin-office.fixture.ts";
+import type { Host as ExecutorHost } from "../../packages/executor/plugin/index.ts";
+import type { Host as OfficeHost } from "../../packages/office/plugin/index.ts";
+import type { Host as ReferencesHost } from "../../packages/references/plugin/index.ts";
+import type { Host as ReposHost } from "../../packages/repos/plugin/index.ts";
 import { git } from "./git.ts";
 import { definitionText, pinnedMise, sharedToolsLock, writePackage } from "./test-package.ts";
 import { parseResolved } from "../../packages/references/resolved.ts";
@@ -148,7 +152,8 @@ export function definitionFixture({ second = true, initialize = true } = {}) {
 
     const location = Schema.decodeUnknownSync(Location.Info)({ directory: folder, project: { id: "fixture", directory: folder, canonical: folder } });
 
-    const context = effectPluginContext({
+    // What every plugin a test names here calls, so one context starts each.
+    const context: OfficeHost & ReposHost & ReferencesHost & ExecutorHost = {
       location,
       session: {
         hook: (name, handler) => Effect.sync(() => {
@@ -165,15 +170,16 @@ export function definitionFixture({ second = true, initialize = true } = {}) {
           }),
           remove: (entry) => Effect.sync(() => { delete entries[entry.key]; }),
         } },
+        compact: () => Effect.die("not called"),
       },
       skill: { transform: () => Effect.succeed(registered), list: () => Effect.succeed({ data: [], location }), reload: () => Effect.void },
-      mcp: { transform: () => Effect.succeed(registered) },
+      mcp: { transform: () => Effect.succeed(registered), reload: () => Effect.void },
       tool: { transform: () => Effect.succeed(registered) },
-    });
+    };
 
     try {
       for (const name of plugins) {
-        closes.push(await startPlugin(await importPlugin(join(dir, ".opencode/plugins", name, "index.js")), context));
+        closes.push(await startPlugin(await importPlugin<typeof context>(join(dir, ".opencode/plugins", name, "index.js")), context));
       }
 
       const event = { prompt: promptEvent("ses_fixture") };

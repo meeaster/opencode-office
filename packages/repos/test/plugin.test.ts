@@ -8,7 +8,8 @@ import { Effect } from "effect";
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
 import { bundlePlugin } from "../../../src/tool.ts";
 import { run } from "../../../test/support/effect.ts";
-import { effectPluginContext, hookHandler, importPlugin, promptEvent, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { hookHandler, importPlugin, promptEvent, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import type { Host } from "../plugin/index.ts";
 
 const scratch: Array<string> = [];
 
@@ -40,12 +41,12 @@ function server() {
 
 /** Starts the delivered plugin against `store`, as OpenCode loads it. */
 async function started(dir: string, store: ReturnType<typeof server>) {
-  const plugin = await importPlugin(join(dir, ".opencode/plugins/repos/index.js"));
+  const plugin = await importPlugin<Host>(join(dir, ".opencode/plugins/repos/index.js"));
   const prompts: Array<(events: Partial<SessionHooks>) => Effect.Effect<void>> = [];
   const registered = { dispose: Effect.void };
   const session = (id: string) => store.entries.get(id) ?? store.entries.set(id, new Map()).get(id) ?? new Map<string, string>();
 
-  const close = await startPlugin(plugin, effectPluginContext({
+  const close = await startPlugin(plugin, {
     session: {
       hook: (name, callback) => Effect.sync(() => {
         expect(String(name)).toBe("prompt");
@@ -65,7 +66,7 @@ async function started(dir: string, store: ReturnType<typeof server>) {
         }),
       } },
     },
-  }));
+  });
 
   return { close, prompt: (sessionID: string) => Effect.runPromise(prompts[0]({ prompt: promptEvent(sessionID) })) };
 }

@@ -19,6 +19,8 @@ import { Config, Deferred, Effect, Option, Ref, Result, Schedule, Schema, Stream
 import { UserDirectories } from "effect/persistence";
 import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { Mcp } from "@opencode/plugin/effect";
+import type { SkillDomain } from "@opencode/plugin/effect/skill";
+import type { MCPDomain } from "@opencode/plugin/effect/mcp";
 import { officeRootOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/sdk/applied-settings";
 import { currentLink, readLocation, resolveTool, toolsLocationPath } from "@office/tools/applied";
 import { agentBrowser } from "../tool.ts";
@@ -166,9 +168,15 @@ const toolsState = Effect.fn("browser.toolsState")(function* (office: string) {
   return { identity: `${yield* fileIdentity(join(office, toolsLocationPath))}|${current}`, problem: Result.isFailure(location) ? Option.some(location.failure.message) : Option.none<string>() };
 });
 
+/** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
+export interface Host {
+  readonly skill: Pick<SkillDomain, "transform" | "reload">;
+  readonly mcp: Pick<MCPDomain, "transform" | "reload">;
+}
+
 export default Plugin.define({
   id: "browser",
-  effect: ctx => Effect.gen(function* () {
+  effect: (ctx: Host) => Effect.gen(function* () {
     const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const path = join(office, ".office/packages/browser/skills/browser-automation/SKILL.md");
     // The package's defaults until a sync applies its settings; a failed read keeps the last ones.

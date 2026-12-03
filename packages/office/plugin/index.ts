@@ -18,6 +18,11 @@ import { join } from "node:path";
 import { Config, Deferred, Effect, Option, Queue, Ref, Result, Schema, Scope, Semaphore, Stream } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { Registration } from "@opencode/plugin/effect/registration";
+import type { Location } from "@opencode/plugin/effect";
+import type { SkillDomain } from "@opencode/plugin/effect/skill";
+import type { MCPDomain } from "@opencode/plugin/effect/mcp";
+import type { SessionDomain } from "@opencode/plugin/effect/session";
+import type { ToolDomain } from "@opencode/plugin/effect/tool";
 import { officeRootAt, officeRootOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/sdk/applied-settings";
 import { compactSessionTool } from "./compact-session.ts";
 import { serveExecutor } from "./executor.ts";
@@ -68,9 +73,18 @@ const listSkills = Effect.fn("office.listSkills")(function* (skillsDir: string) 
   return yield* Effect.try({ try: () => readdirSync(skillsDir), catch: error => new OfficeFileError({ path: skillsDir, message: errorMessage(error) }) });
 });
 
+/** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
+export interface Host {
+  readonly location: Pick<Location.Info, "directory">;
+  readonly skill: Pick<SkillDomain, "transform" | "reload" | "list">;
+  readonly mcp: Pick<MCPDomain, "transform" | "reload">;
+  readonly session: Pick<SessionDomain, "hook" | "compact"> & { readonly instructions: { readonly entry: Pick<SessionDomain["instructions"]["entry"], "put"> } };
+  readonly tool: Pick<ToolDomain, "transform">;
+}
+
 export default Plugin.define({
   id: "office",
-  effect: ctx => Effect.gen(function* () {
+  effect: (ctx: Host) => Effect.gen(function* () {
     const settingsOffice = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const skillsDir = join(settingsOffice, ".office/packages/office/skills");
     const office = Option.getOrUndefined(yield* officeRootAt(ctx.location.directory));

@@ -9,7 +9,8 @@ import { Effect, Queue, Result } from "effect";
 import { parse } from "yaml";
 
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
-import { effectPluginContext, officePlugin, replacePackage, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { officePlugin, replacePackage, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import type { Host } from "../plugin/index.ts";
 import { composeProblems, spawnsLabel } from "../../../src/features/compose/services.ts";
 import { EffectSettings, parseManifest, settingProperties, settingVariable } from "../../../src/loader/sources/manifest-schema.ts";
 import definition from "../office.ts";
@@ -66,7 +67,7 @@ const registered = { dispose: Effect.void };
 
 /** The plugin started in an office that applied `packages`: its skill as each load would see it, and its reloads in order. */
 async function started(office: string, packages: Parameters<typeof officePlugin>[2]) {
-  const plugin = await officePlugin("aws-emulator", office, packages);
+  const plugin = await officePlugin<Host>("aws-emulator", office, packages);
   const reloads = Effect.runSync(Queue.unbounded<string | undefined>());
   let transform: ((editor: SkillEditor) => void) | undefined;
 
@@ -78,13 +79,13 @@ async function started(office: string, packages: Parameters<typeof officePlugin>
     return content;
   };
 
-  const close = await startPlugin(plugin, effectPluginContext({
+  const close = await startPlugin(plugin, {
     skill: {
       transform: callback => Effect.sync(() => ((transform = callback), registered)),
       // The skill a reload would load, taken as the reload is asked for.
       reload: () => Effect.suspend(() => Queue.offer(reloads, skill())).pipe(Effect.asVoid),
     },
-  }));
+  });
 
   /** The skill the next reload loaded. */
   const reloaded = () => Effect.runPromise(Queue.take(reloads).pipe(Effect.timeout("3 seconds")));
@@ -94,11 +95,11 @@ async function started(office: string, packages: Parameters<typeof officePlugin>
 
 /** The skill as the plugin registers it, delivered to an office that applied these settings. */
 async function registeredSkill(settings: Settings, office: string) {
-  const plugin = await officePlugin("aws-emulator", office, { "aws-emulator": settings });
+  const plugin = await officePlugin<Host>("aws-emulator", office, { "aws-emulator": settings });
   const added: Array<Skill.Info> = [];
-  const close = await startPlugin(plugin, effectPluginContext({
+  const close = await startPlugin(plugin, {
     skill: { transform: callback => Effect.sync(() => (callback(skillEditor(skill => { added.push(skill); })), registered)), reload: () => Effect.void },
-  }));
+  });
 
   await close();
 
