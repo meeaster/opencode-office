@@ -33,8 +33,11 @@ export type Isolation = {
 /** Each registry short name and alias, with the backend it stands for. */
 export type ToolRegistry = ReadonlyMap<string, string>;
 
-/** A tool a plan asks for at `latest`, with its own release age where it differs from the plan's. */
-export type PlannedTool = { readonly name: string; readonly age?: string };
+/**
+ * A tool a plan asks for at `latest`, with its own release age where it differs from the plan's,
+ * and `prerelease` when mise may select a prerelease of it, which it otherwise leaves out.
+ */
+export type PlannedTool = { readonly name: string; readonly age?: string; readonly prerelease?: boolean };
 
 /** `mise outdated`'s answer for one requested tool. */
 export type OutdatedRow = { readonly requested: string; readonly current: string | null; readonly latest: string };

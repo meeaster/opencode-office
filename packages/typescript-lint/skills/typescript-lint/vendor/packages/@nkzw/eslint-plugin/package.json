@@ -1,0 +1,32 @@
+{
+  "name": "@nkzw/eslint-plugin",
+  "version": "3.0.0",
+  "description": "ESLint plugin for Nakazawa Tech.",
+  "keywords": [],
+  "license": "MIT",
+  "author": "Christoph Nakazawa <christoph.pojer@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git://github.com/nkzw-tech/eslint-plugin.git"
+  },
+  "files": [
+    "index.js",
+    "rules"
+  ],
+  "type": "module",
+  "main": "index.js",
+  "devDependencies": {
+    "eslint": "^9.0.0"
+  },
+  "peerDependencies": {
+    "eslint": ">= 9"
+  },
+  "peerDependenciesMeta": {
+    "eslint": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "test": "node test test.js"
+  }
+}

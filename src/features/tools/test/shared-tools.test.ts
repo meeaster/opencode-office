@@ -320,15 +320,16 @@ test("office bump runs one isolated dry run with office.yaml's ages, ignoring am
   requires("beta", openspec, "2.1.0");
   requires("gamma", "bun", "1.4.4", "bun");
   requires("delta", "aws-cli", "2.40.0", "aws");
+  requires("epsilon", "npm:tsrs", "7.1.0-beta", "tsrs-lint");
   // gamma's own age replaces the office's for bun; alpha's lower one is outweighed by beta's three days.
-  select("alpha, minimum_release_age: 0d", "beta", "gamma, minimum_release_age: 7d", "delta");
+  select("alpha, minimum_release_age: 0d", "beta", "gamma, minimum_release_age: 7d", "delta", "epsilon");
   expect((await run()).join("\n")).not.toContain("FAILED");
   // Ambient config the plan must not see: the office's own mise.toml and mise variables.
   write(join(office, "mise.toml"), '[settings]\nminimum_release_age = "0d"\n[tools]\nbun = "1.0.0"\n');
   const before = await snapshot({ lock: false });
   const warning = "mise WARN  newer bun release 1.4.5 (released 2026-11-19, eligible 2026-11-26 08:47 UTC) ignored by minimum_release_age (7d); latest eligible release is 1.4.4";
 
-  const mise = fakeMise({ "aqua:aws/aws-cli": "2.42.1", bun: "1.4.4", [openspec]: "2.1.1" }, { warnings: [warning] });
+  const mise = fakeMise({ "aqua:aws/aws-cli": "2.42.1", bun: "1.4.4", [openspec]: "2.1.1", "npm:tsrs": "7.1.0-beta.tsrs6" }, { warnings: [warning] });
   const result = await runEffect(bump(await readOffice(office), { mise: { argv: ["sfw", "mise"] } }).pipe(Effect.provide(mise.layer)));
 
   expect(result).toEqual({
@@ -338,15 +339,17 @@ test("office bump runs one isolated dry run with office.yaml's ages, ignoring am
       "office.lock: selected tool aqua:aws/aws-cli 2.42.1 for package delta",
       "office.lock: selected tool core:bun 1.4.4 for package gamma",
       `office.lock: selected tool ${openspec} 2.1.1 for package alpha and package beta`,
+      "office.lock: selected tool npm:tsrs 7.1.0-beta.tsrs6 for package epsilon",
     ],
   });
   // office.lock records the exact versions alone; mise is asked only for its plan.
-  expect(lockedTools()).toEqual({ "aqua:aws/aws-cli": { version: "2.42.1" }, "core:bun": { version: "1.4.4" }, [openspec]: { version: "2.1.1" } });
+  expect(lockedTools()).toEqual({ "aqua:aws/aws-cli": { version: "2.42.1" }, "core:bun": { version: "1.4.4" }, [openspec]: { version: "2.1.1" }, "npm:tsrs": { version: "7.1.0-beta.tsrs6" } });
   const plans = mise.asked("plan");
 
   expect(mise.work().map(call => call.operation)).toEqual(["plan"]);
   // One age for the batch, and a tool's own only where its consumers' strictest differs (gamma's 7d; beta's 3d outweighs alpha's 0d).
-  expect(plans[0].args.slice(2)).toEqual(["3d", [{ name: "aqua:aws/aws-cli" }, ...officeTools.map(({ tool }) => ({ name: tool })).toSorted((a, b) => a.name.localeCompare(b.name)), { name: "core:bun", age: "7d" }, { name: openspec }]]);
+  // A prerelease minimum lets mise select prereleases of that tool.
+  expect(plans[0].args.slice(2)).toEqual(["3d", [{ name: "aqua:aws/aws-cli" }, ...officeTools.map(({ tool }) => ({ name: tool })).toSorted((a, b) => a.name.localeCompare(b.name)), { name: "core:bun", age: "7d" }, { name: openspec }, { name: "npm:tsrs", prerelease: true }]]);
   expect(plans[0].args[0]).toEqual({ argv: ["sfw", "mise"] });
 
   // Isolated in a throwaway folder outside the office, whose environment the live layer builds (mise-live.test.ts).

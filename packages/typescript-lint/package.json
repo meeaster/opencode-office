@@ -1,0 +1,13 @@
+{
+  "name": "@office/typescript-lint",
+  "description": "The typescript-lint skill: a read-only checkpoint after JavaScript or TypeScript edits that runs oxlint with Cloudflare's preset, type-aware through tsrs, against any project, with the tools the office pins.",
+  "private": true,
+  "exports": {},
+  "office": {
+    "definition": "./office.ts",
+    "dependencies": [
+      "@office/skills",
+      "@office/tools"
+    ]
+  }
+}

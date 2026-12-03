@@ -254,8 +254,21 @@ test("a plan writes the planning mise.toml, one age for all and a tool's own whe
   writeFileSync(join(dir, "fake/upgrade.cwd-file"), "mise.toml");
   answer("upgrade", "Would install bun@1.4.5\nWould install npm:openspec@2.1.1\nsomething else\n", { err: "mise WARN  aws-cli: no release dates\nmise INFO other\n" });
 
-  expect(await run(live(m => m.plan({ argv: [mise] }, isolation(), "3d", [{ name: "core:bun", age: "7d" }, { name: "npm:openspec" }])))).toEqual({ installs: new Map([["bun", "1.4.5"], ["npm:openspec", "2.1.1"]]), warnings: ["mise WARN  aws-cli: no release dates"] });
-  expect(calls()[0]).toMatchObject({ args: ["upgrade", "--bump", "--dry-run"], cwd: join(dir, "root/plan"), files: { "mise.toml": ['[settings]', 'minimum_release_age = "3d"', "", "[tools]", '"core:bun" = { version = "latest", minimum_release_age = "7d" }', '"npm:openspec" = "latest"', ""].join("\n") } });
+  expect(await run(live(m => m.plan({ argv: [mise] }, isolation(), "3d", [{ name: "core:bun", age: "7d" }, { name: "npm:openspec" }, { name: "npm:tsrs", prerelease: true }, { name: "npm:tsx", prerelease: true, age: "0d" }])))).toEqual({ installs: new Map([["bun", "1.4.5"], ["npm:openspec", "2.1.1"]]), warnings: ["mise WARN  aws-cli: no release dates"] });
+  expect(calls()[0]).toMatchObject({
+    args: ["upgrade", "--bump", "--dry-run"],
+    cwd: join(dir, "root/plan"),
+    files: {
+      "mise.toml": [
+        '[settings]', 'minimum_release_age = "3d"', "", "[tools]",
+        '"core:bun" = { version = "latest", minimum_release_age = "7d" }',
+        '"npm:openspec" = "latest"',
+        '"npm:tsrs" = { version = "latest", prerelease = true }',
+        '"npm:tsx" = { version = "latest", prerelease = true, minimum_release_age = "0d" }',
+        "",
+      ].join("\n"),
+    },
+  });
 
   answer("upgrade", "Would install bun@1.4.5\nWould install bun@1.4.6\n");
   expect(await failureOf(live(m => m.plan({ argv: [mise] }, isolation(), "3d", [{ name: "core:bun" }])))).toMatchObject({ _tag: "MiseUnreadable", issues: ["mise planned bun twice"] });

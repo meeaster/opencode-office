@@ -1,0 +1,31 @@
+# typescript-lint
+
+Gives every session the `typescript-lint` skill: a short preflight before JavaScript or TypeScript edits and one read-only lint checkpoint after them, running [oxlint](https://oxc.rs/docs/guide/usage/linter) with [Cloudflare's preset](https://github.com/cloudflare/oxlint-config), type-aware through [tsrs](https://www.npmjs.com/package/tsrs), against any project.
+
+```yaml
+packages:
+  - name: typescript-lint
+  - name: skills
+    settings:
+      enabled: [typescript-lint]
+```
+
+The package offers the skill to the `skills` package, which delivers it once its ID is enabled, and requires two shared tools, which `office up` installs: `npm:oxlint` (`oxlint`, at least 1.95.0) and `npm:tsrs` (`tsrs-lint`). It has no settings.
+
+## What a run does
+
+`node <skill>/scripts/typescript-lint.mjs <target>... [--effect]` is plain Node with no dependencies:
+
+- It checks every operand first, skips files that aren't JavaScript or TypeScript, and fails on a folder git ignores, where oxlint would find nothing and pass.
+- It writes a configuration extending the preset in a temporary folder, copies the vendored preset there under `node_modules`, and runs `oxlint` from that folder with the target's own configuration turned off. The temporary folder is removed afterwards; the target is never written to.
+- A target with a `tsconfig.json` and a `node_modules` in or above it is checked type-aware, with `tsrs-lint` as oxlint's type checker; one run covers typed targets from any number of projects. Any other target is checked without type information, with one warning line.
+- `--effect` adds four Effect rules from anti-slop.
+
+It finds `oxlint` and `tsrs-lint` on `PATH`, where an office puts its pinned copies first, rather than through `resolveTool` as package scripts otherwise do: the checkpoint isn't a security boundary and works the same outside an office. It checks `oxlint --version` against its minimum and puts its own Node first on oxlint's `PATH`. The skill's [`AUTHORING.md`](skills/typescript-lint/AUTHORING.md) records the decisions behind it.
+
+## Vendored code
+
+- `skills/typescript-lint/vendor/packages/`: `@cloudflare/oxlint-config` (Apache-2.0), `@nkzw/oxlint-config` (MIT; its `quality/` rules, ported from anti-slop, carry their own MIT licence), `@nkzw/eslint-plugin` (MIT) and `eslint-plugin-no-only-tests` (MIT), copied as published with their licences.
+- `skills/typescript-lint/vendor/effect/`: four Effect rules from [dmmulroy/anti-slop](https://github.com/dmmulroy/anti-slop) (MIT) as plain JavaScript.
+
+[`vendor/README.md`](skills/typescript-lint/vendor/README.md) lists their versions and npm integrities. To move the preset, change its pins in the repository's root `package.json`, run `pnpm install` and `pnpm run vendor-typescript-lint`, then the package's tests (`./bin/test ./packages/typescript-lint/test`), which run the repository's pinned `oxlint` and `tsrs`.

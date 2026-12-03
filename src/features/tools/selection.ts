@@ -32,7 +32,7 @@ import { machineFile } from "../mise-integration/delivery.ts";
 import { compareToolVersions } from "./versions.ts";
 import { type Admission, admitTools, type Consumer, consumersOf, consumersThat, type Demand } from "./admission.ts";
 import { officeRegistry, type RegistryRead } from "./registry.ts";
-import { type Isolation, Mise, miseWarnings, type Program } from "./mise/mise.ts";
+import { type Isolation, Mise, miseWarnings, type PlannedTool, type Program } from "./mise/mise.ts";
 
 /**
  * What selecting needs: the mise command (the office's Socket Firewall, then the operation's one
@@ -57,6 +57,9 @@ export function outcomeLines({ lines, failures }: ToolOutcome): string[] {
 
 /** A tool the batch asks mise for, with its effective age. */
 type Planned = { demand: Demand; age: string };
+
+// A version with a prerelease part, such as 7.1.0-beta; build metadata after a + doesn't count.
+const prerelease = /^v?\d+(?:\.\d+)*-/;
 
 /** The consumers' strictest effective age: a package's own age in office.yaml replaces the office's for that package only. */
 export function effectiveAge(blanket: string, consumers: readonly Consumer[], overrides: ReadonlyMap<string, string>): string {
@@ -137,7 +140,12 @@ const plannedReleases = Effect.fnUntraced(function* (planned: readonly Planned[]
   const selected = new Map<string, string>();
 
   if (planned.length === 0) return { ok: true, value: selected } satisfies Step<Map<string, string>>;
-  const tools = planned.map(({ demand, age }) => ageHours(age) === ageHours(blanket) ? { name: demand.name } : { name: demand.name, age });
+  const tools = planned.map(({ demand, age }): PlannedTool => ({
+    name: demand.name,
+    // A package that needs a prerelease, such as tsrs's 7.1.0-beta.tsrsN, lets mise select one.
+    ...(prerelease.test(demand.floor) ? { prerelease: true } : {}),
+    ...(ageHours(age) === ageHours(blanket) ? {} : { age }),
+  }));
   const result = yield* (yield* Mise).plan(mise, isolation, blanket, tools).pipe(Effect.result);
 
   if (Result.isFailure(result)) {

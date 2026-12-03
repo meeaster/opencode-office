@@ -67,6 +67,11 @@ test("versions order SemVer-like, and office doesn't guess one it can't read", (
   expect(compareToolVersions("1.2.0", "1.2.0+build.5")).toBe(0);
   expect(compareToolVersions("1.2.0-rc.1", "1.2.0")).toBe(-1);
   expect(compareToolVersions("1.2.0-rc.10", "1.2.0-rc.9")).toBe(1);
+  expect(compareToolVersions("1.2.0-alpha", "1.2.0-beta")).toBe(-1);
+  expect(compareToolVersions("7.1.0-beta.tsrs10", "7.1.0-beta.tsrs9")).toBe(1);
+  expect(compareToolVersions("7.1.0-beta.tsrs9", "7.1.0-beta.tsrs6")).toBe(1);
+  expect(compareToolVersions("7.1.0-beta.tsrs6", "7.1.0-beta")).toBe(1);
+  expect(compareToolVersions("1.0.0-beta2", "1.0.0-alpha10")).toBe(1);
   expect(compareToolVersions("latest", "1.0.0")).toBeUndefined();
   expect(compareToolVersions("1.0.0", "lts")).toBeUndefined();
 });

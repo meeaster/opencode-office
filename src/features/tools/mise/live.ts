@@ -15,7 +15,7 @@ import { decode, openDecodeOptions, parseJson } from "../../../parse.ts";
 import { stream } from "../../../report/index.ts";
 import { machineFolders } from "../../machine/paths.ts";
 import { managedMisePath } from "../tools-root.ts";
-import { type Isolation, MiseFailed, type MiseOperations, type MiseServices, MiseUnreadable, miseWarnings, type Program, type ToolRegistry, type Variables } from "./data.ts";
+import { type Isolation, MiseFailed, type MiseOperations, type MiseServices, MiseUnreadable, miseWarnings, type PlannedTool, type Program, type ToolRegistry, type Variables } from "./data.ts";
 import { type Ran, runCommand } from "../process.ts";
 import { hostWrappers } from "../sfw.ts";
 
@@ -88,11 +88,13 @@ function plannedInstalls({ stdout, stderr }: Ran): Result.Result<Map<string, str
   return Result.succeed(selected);
 }
 
-/** The planning mise.toml: `age` for every tool, then each tool at `latest`, with its own age where it has one. */
-export function planningToml(age: string, tools: readonly { name: string; age?: string }[]): string {
-  const lines = tools.map(tool => tool.age === undefined
-    ? `${JSON.stringify(tool.name)} = "latest"`
-    : `${JSON.stringify(tool.name)} = { version = "latest", minimum_release_age = ${JSON.stringify(tool.age)} }`);
+/** The planning mise.toml: `age` for every tool, then each tool at `latest`, with its prereleases and its own age where it has them. */
+export function planningToml(age: string, tools: readonly PlannedTool[]): string {
+  const lines = tools.map(tool => {
+    const options = [...(tool.prerelease === true ? ["prerelease = true"] : []), ...(tool.age === undefined ? [] : [`minimum_release_age = ${JSON.stringify(tool.age)}`])];
+
+    return `${JSON.stringify(tool.name)} = ${options.length === 0 ? '"latest"' : `{ version = "latest", ${options.join(", ")} }`}`;
+  });
 
   return ["[settings]", `minimum_release_age = ${JSON.stringify(age)}`, "", "[tools]", ...lines, ""].join("\n");
 }
