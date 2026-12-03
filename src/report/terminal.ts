@@ -5,7 +5,7 @@
 import { styleText } from "node:util";
 
 import { Effect, Fiber, Match, Option, Semaphore, Terminal } from "effect";
-import type { FileSystem, Path, Scope } from "effect";
+import type { Context, FileSystem, Path, Scope } from "effect";
 
 import { term } from "../lib/env.ts";
 import { elapsed, partFailure } from "./reporter.ts";
@@ -268,7 +268,7 @@ class TerminalReporter implements Reporter {
     private readonly screen: Screen,
     private readonly command: string,
     private readonly rerun: string,
-    private readonly services: import("effect").Context.Context<PromptServices>,
+    private readonly services: Context.Context<PromptServices>,
   ) {}
 
   begin(context: string) {
@@ -404,7 +404,7 @@ class StatusLine {
 
   start() {
     return Effect.gen({ self: this }, function* () {
-      yield* this.screen.write("\x1b[?25l");
+      yield* this.screen.write("\u001B[?25l");
       yield* this.draw();
       this.ticker = yield* this.screen.every(100, this.tick());
     });
@@ -438,7 +438,7 @@ class StatusLine {
     return Effect.suspend(() => {
       this.drawn = this.text;
 
-      return this.screen.write(`\r${this.glyph()}${this.clock(this.seconds)} ${this.text}\x1b[K`);
+      return this.screen.write(`\r${this.glyph()}${this.clock(this.seconds)} ${this.text}\u001B[K`);
     });
   }
 
@@ -447,11 +447,11 @@ class StatusLine {
   }
 
   above(line: string) {
-    return Effect.andThen(this.screen.write(`\r${line.replaceAll("\n", "\x1b[K\n")}\x1b[K\n`), this.draw());
+    return Effect.andThen(this.screen.write(`\r${line.replaceAll("\n", "\u001B[K\n")}\u001B[K\n`), this.draw());
   }
 
   clear() {
-    return Effect.andThen(this.ticker === undefined ? Effect.void : Fiber.interrupt(this.ticker), this.screen.write("\r\x1b[K\x1b[?25h"));
+    return Effect.andThen(this.ticker === undefined ? Effect.void : Fiber.interrupt(this.ticker), this.screen.write("\r\u001B[K\u001B[?25h"));
   }
 }
 
@@ -481,8 +481,8 @@ class LiveLog {
   private paint() {
     return Effect.suspend(() => {
       this.timer = undefined;
-      const up = this.rows ? `\x1b[${this.rows}A` : "";
-      const frame = up + this.lines.map((entry) => `\r  ${fit(this.screen.columns, entry)}\x1b[K\n`).join("");
+      const up = this.rows ? `\u001B[${this.rows}A` : "";
+      const frame = up + this.lines.map((entry) => `\r  ${fit(this.screen.columns, entry)}\u001B[K\n`).join("");
 
       this.rows = this.lines.length;
 
@@ -491,7 +491,7 @@ class LiveLog {
   }
 
   clear() {
-    return Effect.andThen(this.timer === undefined ? Effect.void : Fiber.interrupt(this.timer), Effect.suspend(() => (this.rows ? this.screen.write(`\x1b[${this.rows}A\r\x1b[J`) : Effect.void)));
+    return Effect.andThen(this.timer === undefined ? Effect.void : Fiber.interrupt(this.timer), Effect.suspend(() => (this.rows ? this.screen.write(`\u001B[${this.rows}A\r\u001B[J`) : Effect.void)));
   }
 }
 

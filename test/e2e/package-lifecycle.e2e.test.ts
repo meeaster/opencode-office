@@ -16,16 +16,16 @@ const probed = (name: string, lines = "[]", extra = "") => definitionText(`{sync
 
 const probe = (path: string) => existsSync(path) ? read(path).split("\n").filter(Boolean) : [];
 
+const providerDefinition = (check: string) => definitionText(`{setup: c => c.registry(items),
+    sync: ({office, entries}) => Effect.sync(() => { mkdirSync(join(office.dir, "notes"), {recursive: true}); writeFileSync(join(office.dir, "notes/x"), "x"); return ["wrote notes/x", ...entries(items).map(e => "entry from " + e.owner)]; }),
+    check: () => ${check}}`, `${fs} import {items} from "./items.ts";`);
+
 test("sync functions run after every setup in loading order and print their lines under the package's name; check functions report, never sync", () => {
   const f = fixture("lifecycle");
   const provider = join(f.dir, "packages/provider");
   write(join(provider, "items.ts"), 'import {Registry} from "@office/sdk"; import {Schema} from "effect"; export const items = Registry.define({id: "provider.items", schema: Schema.Struct({name: Schema.String})});');
 
-  const definition = (check: string) => definitionText(`{setup: c => c.registry(items),
-    sync: ({office, entries}) => Effect.sync(() => { mkdirSync(join(office.dir, "notes"), {recursive: true}); writeFileSync(join(office.dir, "notes/x"), "x"); return ["wrote notes/x", ...entries(items).map(e => "entry from " + e.owner)]; }),
-    check: () => ${check}}`, `${fs} import {items} from "./items.ts";`);
-
-  writePackage(join(provider, "office.ts"), definition('Effect.succeed([{level: "warning", message: "watch out"}])'), { exports: { "./items": "./items.ts" } });
+  writePackage(join(provider, "office.ts"), providerDefinition('Effect.succeed([{level: "warning", message: "watch out"}])'), { exports: { "./items": "./items.ts" } });
 
   for (const name of ["early", "late"]) {
     writePackage(join(f.dir, `packages/${name}/office.ts`), definitionText(`{setup: c => items.add(c, {name: "${name}"})}`, 'import {items} from "@office/provider/items";'), { dependencies: ["provider"] });
@@ -43,11 +43,11 @@ test("sync functions run after every setup in loading order and print their line
   expect(f.cli(0, "check")).toMatch(/^WARN package provider: watch out$/m);
   expect(existsSync(join(f.dir, "notes/x"))).toBe(false);
 
-  writePackage(join(provider, "office.ts"), definition('Effect.succeed([{level: "failed", message: "broken now"}])'), { exports: { "./items": "./items.ts" } });
+  writePackage(join(provider, "office.ts"), providerDefinition('Effect.succeed([{level: "failed", message: "broken now"}])'), { exports: { "./items": "./items.ts" } });
   expect(f.cli(1, "check")).toMatch(/^FAIL package provider: broken now$/m);
 
   // A failure is a failed line naming the package; the next package's check still runs.
-  writePackage(join(provider, "office.ts"), definition('Effect.fail(new PackageError({message: "check boom"}))'), { exports: { "./items": "./items.ts" } });
+  writePackage(join(provider, "office.ts"), providerDefinition('Effect.fail(new PackageError({message: "check boom"}))'), { exports: { "./items": "./items.ts" } });
   writePackage(join(f.dir, "packages/late/office.ts"), definitionText('{setup: c => items.add(c, {name: "late"}), check: () => Effect.succeed([{level: "warning", message: "late warning"}])}', 'import {items} from "@office/provider/items";'), { dependencies: ["provider"] });
   const thrown = f.cli(1, "check");
   expect(thrown).toMatch(/^FAIL package provider: its check failed: check boom$/m);

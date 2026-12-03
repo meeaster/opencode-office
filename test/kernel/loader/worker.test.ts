@@ -51,10 +51,10 @@ test("from source a worker runs the checkout's CLI, or the absolute OFFICE_EVALU
   }
 });
 
-test("a worker ended by a signal reads as 128 and the signal, as a shell reports it", async () => {
-  const status = (signal: string) => run(Effect.scoped(Effect.flatMap(spawnWorker(["/bin/sh", "-c", `kill -${signal} $$`], undefined), workerStatus)));
+const signalledStatus = (signal: string) => run(Effect.scoped(Effect.flatMap(spawnWorker(["/bin/sh", "-c", `kill -${signal} $$`], undefined), workerStatus)));
 
-  expect([await status("INT"), await status("HUP")]).toEqual([130, 129]);
+test("a worker ended by a signal reads as 128 and the signal, as a shell reports it", async () => {
+  expect([await signalledStatus("INT"), await signalledStatus("HUP")]).toEqual([130, 129]);
 });
 
 test("worker transport forwards SIGINT and removes its handlers when its scope closes", async () => {

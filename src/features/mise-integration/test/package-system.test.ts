@@ -16,6 +16,8 @@ import { readOffice } from "../../../../test/support/office.ts";
 
 systemOffice();
 
+const syncPackages = async () => sync(await readOffice(office), { scope: "packages" });
+
 test("native directories allow children; absent and conditional files own paths without requiring presence", async () => {
   demo(recipe({ description: "Example" }));
   mode(on);
@@ -23,18 +25,17 @@ test("native directories allow children; absent and conditional files own paths 
   const file = join(office, "packages/demo/system/bootstrap.toml");
   write(file, `[bootstrap.directories."~/.config/demo"]\nmode="0755"\n[bootstrap.files."~/.config/demo/old"]\nstate="absent"\n[bootstrap.files."~/.config/demo/optional"]\nos="macos"\ncontent="mac"\n`);
   const manifest = join(office, "packages/demo/office.ts");
-  const run = async () => sync(await readOffice(office), { scope: "packages" });
-  expect((await run()).join("\n")).not.toContain("FAILED");
+  expect((await syncPackages()).join("\n")).not.toContain("FAILED");
   expect((await notes()).notes).toContain("Example is set up on this machine");
   const original = fragment();
   const target = join(dir, "home/.config/demo/old");
   write(file, `${readFileSync(file, "utf8")}[bootstrap.directories.${JSON.stringify(target)}]\nmode="0755"\n`);
-  expect((await run()).join("\n")).toContain(`${target} claimed by both`);
+  expect((await syncPackages()).join("\n")).toContain(`${target} claimed by both`);
   expect(fragment()).toBe(original);
   // A contributed recipe's setting must default to off too.
   write(file, readFileSync(file, "utf8").replace(`[bootstrap.directories.${JSON.stringify(target)}]\nmode="0755"\n`, ""));
   write(manifest, readFileSync(manifest, "utf8").replace('"system": Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)))', '"system": Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)))'));
-  expect((await run()).join("\n")).toContain("system recipe demo: its setting system must be declared type: boolean with default: false, so it defaults to off");
+  expect((await syncPackages()).join("\n")).toContain("system recipe demo: its setting system must be declared type: boolean with default: false, so it defaults to off");
   expect(fragment()).toBe(original);
 });
 
@@ -66,28 +67,28 @@ test("the machine's platform comes from os-release and the kernel, unless the va
   }
 });
 
+async function readDemo() {
+  const loaded = await readOffice(office);
+  const inventory = await runEffect(installedPackages(loaded, new Set(requiredPackages)));
+  const item = inventory.installed.find(candidate => candidate.entry.name === "demo");
+
+  if (!item) {
+    throw new Error(inventory.problems.map(problem => problem.message).join("\n"));
+  }
+
+  return { loaded, item };
+}
+
 test("a recipe applies only when office.yaml explicitly enables its setting", async () => {
-  const read = async () => {
-    const loaded = await readOffice(office);
-    const inventory = await runEffect(installedPackages(loaded, new Set(requiredPackages)));
-    const item = inventory.installed.find(candidate => candidate.entry.name === "demo");
-
-    if (!item) {
-      throw new Error(inventory.problems.map(problem => problem.message).join("\n"));
-    }
-
-    return { loaded, item };
-  };
-
   demo();
   mode();
   const rows = [{ id: mise.recipes.id, value: recipe() }];
-  const { loaded: unset, item: first } = await read();
+  const { loaded: unset, item: first } = await readDemo();
 
   expect(await runEffect(systemApplies(unset, { ...first, ...Result.getOrThrow(project(first, rows)) }))).toBe(false);
 
   mode(on);
-  const { loaded, item } = await read();
+  const { loaded, item } = await readDemo();
   const projected = { ...item, ...Result.getOrThrow(project(item, rows)) };
   expect(await runEffect(systemApplies(loaded, projected))).toBe(true);
   projected.entry = { ...projected.entry, settings: { system: "true" } };

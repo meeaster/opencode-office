@@ -6,8 +6,6 @@
 //
 // The office bundles it with the applied settings reader into the one index.js an office holds,
 // leaving `effect` and `@opencode/plugin` to OpenCode.
-import { dirname } from "node:path";
-import { fileURLToPath } from "node:url";
 import { Effect, Ref } from "effect";
 import { Plugin } from "@opencode/plugin/effect";
 import { officeRootOf, readAppliedSettingsAs } from "@office/sdk/applied-settings";
@@ -25,7 +23,7 @@ const errorMessage = (error: unknown) => error instanceof Error ? error.message 
 export default Plugin.define({
   id: "executor",
   effect: ctx => Effect.gen(function* () {
-    const office = yield* Effect.orDie(officeRootOf(dirname(fileURLToPath(import.meta.url))));
+    const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     // Unread until a read succeeds; withdrawn once the last sync deselected the package.
     const applied = yield* Ref.make<Applied>({ state: "unread" });
     // What each session's stored entry holds (undefined for none), once read or written here.

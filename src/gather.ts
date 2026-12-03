@@ -17,6 +17,7 @@ import type { ProjectedPackage } from "./features/mise-integration/projection.ts
 import { toolProblems } from "./features/tools/admission.ts";
 import { packageDeliveryDir } from "./bound-paths.ts";
 import { declaredCommands, nameProblems } from "./command-table.ts";
+import { isClaim } from "./registry-claim.ts";
 import type { NameProblem, RegisteredCommand } from "./command-table.ts";
 import type { Office } from "./office.ts";
 import { ServerVariable } from "./schema.ts";
@@ -202,8 +203,7 @@ function committedFolders(definitions: ReadonlyMap<string, Pick<PackageManifest,
 
 /** A registry's entries, sharing the frozen values. */
 export function readEntries<T>(entries: ReadonlyArray<Entry>, registry: RegistryRef<T>) {
-  // SAFETY: the id selects entries validated by the provider, whose handle supplies their type.
-  return entries.flatMap(({ id, value, owner, namespace, settings, folder, root }) => id === registry.id ? [{ value: value as T, owner, namespace, settings: structuredClone(settings), folder, root }] : []);
+  return entries.flatMap(entry => isClaim(entry, registry) ? [{ value: entry.value, owner: entry.owner, namespace: entry.namespace, settings: structuredClone(entry.settings), folder: entry.folder, root: entry.root }] : []);
 }
 
 /** The objects an entry's value holds, itself included, or why the value isn't plain data. */
@@ -431,11 +431,12 @@ function environmentProblems(entries: Array<Entry>, setUp: Array<SetUp>, office:
   return problems;
 }
 
+const claimantName = (owner: string) => `package ${owner}`;
+
 /** Two entries of one registry with the same key, each registry's `key` and `keyScope` deciding. */
 function keyProblems(entries: Array<Entry>, providers: Map<string, RegistryHandle>): Array<GatherProblem> {
   const problems: Array<GatherProblem> = [];
   const claimed = new Map<string, string>();
-  const claimant = (owner: string) => `package ${owner}`;
 
   for (const { id, value, owner } of entries) {
     const provider: (RegistryRef<unknown> & { readonly keyScope?: "office" | "package" }) | undefined = providers.get(id) ?? (id === secrets.id ? secrets : undefined);
@@ -464,9 +465,9 @@ function keyProblems(entries: Array<Entry>, providers: Map<string, RegistryHandl
     if (first === undefined) {
       claimed.set(at, owner);
     } else if (first === owner) {
-      problems.push({ packages, named: true, message: `${id} ${key} added twice by ${claimant(owner)}` });
+      problems.push({ packages, named: true, message: `${id} ${key} added twice by ${claimantName(owner)}` });
     } else {
-      problems.push({ packages, named: true, message: `${id} ${key} claimed by both ${claimant(first)} and ${claimant(owner)}` });
+      problems.push({ packages, named: true, message: `${id} ${key} claimed by both ${claimantName(first)} and ${claimantName(owner)}` });
     }
   }
 

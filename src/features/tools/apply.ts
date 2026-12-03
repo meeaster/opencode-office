@@ -273,10 +273,10 @@ export const stagingNeeded = Effect.fn("apply.stagingNeeded")(function* (office:
   return "failures" in plan || plan.refused.length > 0 || plan.targets.length > 0;
 });
 
-function recordText(applied: Applied): string {
-  const sorted = <T>(map: ReadonlyMap<string, T>) => Object.fromEntries([...map].toSorted(([a], [b]) => a.localeCompare(b)));
+const sortedByKey = <T>(map: ReadonlyMap<string, T>) => Object.fromEntries([...map].toSorted(([a], [b]) => a.localeCompare(b)));
 
-  return JSON.stringify({ tools: sorted(applied.tools), highest: sorted(applied.highest) });
+function recordText(applied: Applied): string {
+  return JSON.stringify({ tools: sortedByKey(applied.tools), highest: sortedByKey(applied.highest) });
 }
 
 /** Applies the desired shared tools of `packages`; see the module comment. */

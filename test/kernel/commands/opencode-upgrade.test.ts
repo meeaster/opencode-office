@@ -14,7 +14,6 @@ import { gatherPackages } from "../../../src/gather.ts";
 import { hostEnvironment } from "../../../src/features/machine/host-env.ts";
 import { officeInfo } from "../../../src/lifecycle-inputs.ts";
 import { machineData } from "../../../src/office.ts";
-import type { Office } from "../../../src/office.ts";
 import { shellQuote } from "../../../src/features/tools/sfw.ts";
 import { recordRequiredFixtures } from "../../support/test-builtin-record.ts";
 import { opencodeUpgradeJob } from "../../../src/commands/opencode-upgrade.ts";
@@ -246,6 +245,8 @@ test.skipIf(process.platform !== "linux")("a stopped office or an unregistered l
   expect(calls()).toEqual([]);
 });
 
+const refuse = () => Effect.die("not in this test");
+
 test.skipIf(process.platform !== "linux")("with its job disabled, the scheduled run refuses and runs nothing, while running the upgrade directly still upgrades", async () => {
   fixture();
   const yaml = readFileSync(join(root, "office.yaml"), "utf8");
@@ -255,7 +256,6 @@ test.skipIf(process.platform !== "linux")("with its job disabled, the scheduled 
   const gathered = await run(gatherPackages(office));
   const settings = Schema.decodeUnknownSync(cron.settings!)(gathered.packages.find(item => item.entry.name === "cron")?.settings ?? {});
   const runJob = cron.commands?.["cron run"]?.run;
-  const refuse = () => Effect.die("not in this test");
 
   // What the job's timer runs: `office cron run <id>`, which reads the job's eligibility now.
   const failure = await run(Effect.flip(runJob!({ office: officeInfo(office), machineData: machineData(office, "cron"), entries: gathered.entries, settings, args: [opencodeUpgradeJob], replaceSetting: refuse, updateExcluded: refuse })));

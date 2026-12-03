@@ -5,13 +5,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { Effect } from "effect";
-import type { Entries, Host } from "../../../../sdk/index.ts";
+import type { Entries } from "../../../../sdk/index.ts";
 import { run as cliRun } from "../../../../test/support/effect.ts";
 import { fakeUserSystemd } from "../../../../test/support/user-systemd.ts";
 import cron from "../../../../packages/cron/office.ts";
 import { officeInfo, packageHost } from "../../../lifecycle-inputs.ts";
 import { machineData } from "../../../office.ts";
-import type { Office } from "../../../office.ts";
 import { officeCommand } from "../../../tool.ts";
 import { writeMachine } from "../../machine/record.ts";
 import { readOffice } from "../../../../test/support/office.ts";
@@ -79,15 +78,16 @@ WantedBy=timers.target
 `;
 }
 
+const noEntries: Entries = () => [];
+
 test("a host cron job keeps the same units and Git identity across caller paths and explicit profile defaults", async () => {
   const { dir, office } = await prepare();
-  const entries: Entries = () => [];
   const home = join(root, "home");
   const data = join(home, ".local/share/office");
   const packageBin = join(dir, "packages/demo/bin");
 
   const host = await run(packageHost(office, "cron"));
-  const install = () => run(cron.up!({ office: officeInfo(office), machineData: machineData(office, "cron"), entries, settings: { jobs: { digest: { schedule: "15 6 * * 1", script: "run.sh" } } }, host, updateExcluded: () => Effect.succeed([]) }));
+  const install = () => run(cron.up!({ office: officeInfo(office), machineData: machineData(office, "cron"), entries: noEntries, settings: { jobs: { digest: { schedule: "15 6 * * 1", script: "run.sh" } } }, host, updateExcluded: () => Effect.succeed([]) }));
 
   await run(writeMachine({
     office: { name: office.name, dir: office.dir },

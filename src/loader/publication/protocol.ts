@@ -14,7 +14,7 @@ export const Admission = Schema.Struct({
   tracked: Schema.Boolean,
 });
 
-export interface Admission extends Schema.Schema.Type<typeof Admission> {}
+export type Admission = Schema.Schema.Type<typeof Admission>;
 
 /**
  * Three outcomes: rejected before publishing (`published` false), published

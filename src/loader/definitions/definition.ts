@@ -12,6 +12,8 @@ import type { PackageManifest } from "../sources/manifest-schema.ts";
 
 type Definition = { manifest: PackageManifest; file: string; integrations: Array<OptionalIntegration> };
 
+const definitionFailed = (file: string, error: { readonly message: string }): Result.Result<Definition, Array<string>> => Result.fail([`${file}: ${error.message}`]);
+
 /**
  * Read one definition: the file the package's package.json names in `office.definition`, loaded
  * from `root` (the folder itself, or the set's link to it) after `verifyCopy` passes. `checked`
@@ -20,14 +22,12 @@ type Definition = { manifest: PackageManifest; file: string; integrations: Array
  * Its optional integrations are listed from package.json; no integration module is imported here.
  */
 export const readDefinition = Effect.fn("definitions.readDefinition")(function* (dir: string, name: string, where: string, { verifyCopy, checked, root = dir }: { verifyCopy?: Effect.Effect<unknown, { readonly message: string }, FileSystem.FileSystem>; checked?: PackageJson; root?: string } = {}) {
-  const failed = (file: string, error: { readonly message: string }): Result.Result<Definition, Array<string>> => Result.fail([`${file}: ${error.message}`]);
-
   // A pulled-in copy is checked against its record first, its package.json included.
   if (verifyCopy) {
     const verified = yield* Effect.result(verifyCopy);
 
     if (Result.isFailure(verified)) {
-      return failed(where, verified.failure);
+      return definitionFailed(where, verified.failure);
     }
   }
 
@@ -41,12 +41,12 @@ export const readDefinition = Effect.fn("definitions.readDefinition")(function* 
   const path = join(root, definition);
 
   yield* registerSdk;
-  // Bun loads external TypeScript synchronously in both the launcher and the executable; a module
-  // that throws while it loads is the definition's problem.
-  const loaded = yield* Effect.try({ try: () => sdkDefault(require(path), markedDefinition), catch: error => error instanceof Error ? error : new Error(String(error)) }).pipe(Effect.result);
+  // Bun imports external TypeScript in both the launcher and the executable; a module that throws
+  // while it loads is the definition's problem.
+  const loaded = yield* Effect.tryPromise({ try: async () => sdkDefault(await import(path), markedDefinition), catch: error => error instanceof Error ? error : new Error(String(error)) }).pipe(Effect.result);
 
   if (Result.isFailure(loaded)) {
-    return failed(file, loaded.failure);
+    return definitionFailed(file, loaded.failure);
   }
   const document = loaded.success;
 
@@ -56,7 +56,7 @@ export const readDefinition = Effect.fn("definitions.readDefinition")(function* 
   const result = yield* Effect.try({ try: () => parseManifest(name, effectDefinition(name, document)), catch: error => error instanceof Error ? error : new Error(String(error)) }).pipe(Effect.result);
 
   if (Result.isFailure(result)) {
-    return failed(file, result.failure);
+    return definitionFailed(file, result.failure);
   }
 
   if (Result.isFailure(result.success)) {

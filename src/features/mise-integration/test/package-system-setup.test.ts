@@ -130,22 +130,22 @@ test("it applies only on the platforms the block names, and a platform without -
   expect(fragment()).toContain("[bootstrap.packages]");
 });
 
-test("the built-in browser package leaves agent-browser's own Chromium alone by default, and with system_chrome sets up Google Chrome from apt", async () => {
-  const browser = (settings: string) => write(join(office, "office.yaml"), `name: t\nopencode:\n  mode: host\n  url: http://127.0.0.1:49999\npackages:\n  - name: browser\n${settings}`);
-  const text = () => readFileSync(join(office, ".office/mise/browser.toml"), "utf8");
+const selectBrowser = (settings: string) => write(join(office, "office.yaml"), `name: t\nopencode:\n  mode: host\n  url: http://127.0.0.1:49999\npackages:\n  - name: browser\n${settings}`);
+const browserFragment = () => readFileSync(join(office, ".office/mise/browser.toml"), "utf8");
 
-  browser("");
+test("the built-in browser package leaves agent-browser's own Chromium alone by default, and with system_chrome sets up Google Chrome from apt", async () => {
+  selectBrowser("");
   await run(grantConsent(await readOffice(office), ""));
   await sync(await readOffice(office));
 
-  expect(text()).not.toContain("bootstrap");
-  expect(text()).toContain('[tasks."browser:install"]');
+  expect(browserFragment()).not.toContain("bootstrap");
+  expect(browserFragment()).toContain('[tasks."browser:install"]');
   expect(readFileSync(hostFolders().envFile, "utf8")).not.toContain("AGENT_BROWSER_EXECUTABLE_PATH");
 
-  browser("    settings:\n      browse: false\n      system_chrome: true\n");
+  selectBrowser("    settings:\n      browse: false\n      system_chrome: true\n");
   await sync(await readOffice(office));
 
-  const fragmentText = text();
+  const fragmentText = browserFragment();
 
   expect(fragmentText).not.toContain('[tasks."browser:install"]');
   expect(fragmentText).toContain('office_package_browser = "{{ config_source | canonicalize | dirname }}/../../.office/packages/browser"\n');

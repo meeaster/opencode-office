@@ -83,6 +83,8 @@ test("a broken package in check: a failed line naming it, one line for the skipp
   expect(output).not.toMatch(/broken\.md|\.office\/seeds|references\/docs/);
 }, 60_000);
 
+const referenceLines = (text: string) => text.split("\n").filter(line => /reference|GitHub/.test(line));
+
 test("check's GitHub hosts come from access declarations, a reference-adding package's own included; a references record that doesn't read is reported, the other lines stay", () => {
   const { dir, home, cli, select } = fixture("applied-check");
   const repo = upstream("applied-origin");
@@ -108,14 +110,13 @@ esac
   expect(git(["rev-parse", "HEAD"], join(dir, "references/contrib-docs"))).toBe(git(["rev-parse", "HEAD"], mirror));
   // The contributed checkout moved to another origin.
   git(["remote", "set-url", "origin", repo], join(dir, "references/contrib-docs"));
-  const relevant = (text: string) => text.split("\n").filter(line => /reference|GitHub/.test(line));
-  const before = relevant(cli(1, "check"));
+  const before = referenceLines(cli(1, "check"));
   expect(before).toContainEqual(expect.stringContaining(`FAIL package references: reference contrib-docs: references/contrib-docs/ has origin ${repo}, not the declared ${contributed}`));
-  expect(before).toContainEqual(expect.stringMatching(/^(?:ok  |FAIL) GitHub ghe\.example\.test: /));
+  expect(before).toContainEqual(expect.stringMatching(/^(?:ok {2}|FAIL) GitHub ghe\.example\.test: /));
   expect(before).not.toContainEqual(expect.stringMatching(/GitHub github\.com: /));
 
   write(join(dir, ".office/data/references/resolved.json"), "{");
-  const after = relevant(cli(1, "check"));
+  const after = referenceLines(cli(1, "check"));
   expect(after).toContainEqual(expect.stringMatching(/^FAIL package references: \.office\/data\/references\/resolved\.json: /));
   expect(after.filter(line => !line.includes("resolved.json"))).toEqual(before);
 }, 60_000);

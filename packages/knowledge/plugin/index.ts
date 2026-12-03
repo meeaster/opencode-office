@@ -1,8 +1,7 @@
 // Discovers maintained articles and registers this package's authoring skill. Legacy free-form
 // articles stay discoverable until the office explicitly migrates them. No knowledge is written.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, join, relative, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, join, relative, sep } from "node:path";
 import { Effect, Option, Ref, Result, Schema } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
 import { officeRootOf } from "@office/sdk/applied-settings";
@@ -97,7 +96,7 @@ const listing = Effect.fn("knowledge.listing")(function* (office: string, knowle
 export default Plugin.define({
   id: "knowledge",
   effect: ctx => Effect.gen(function* () {
-    const office = yield* Effect.orDie(officeRootOf(dirname(fileURLToPath(import.meta.url))));
+    const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const knowledge = join(office, "knowledge");
     const path = join(office, ".office/packages/knowledge/skills/knowledge-base/SKILL.md");
     const last = yield* Ref.make(Option.none<Skill.Info>());

@@ -234,7 +234,7 @@ const docker = (args: Array<string>) => streamChecked("docker", args);
 /** The image that runs the backups of Docker volumes. */
 const backupImage = "debian:13-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2";
 
-const stamp = Effect.map(Clock.currentTimeMillis, (now) => new Date(now).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z"));
+const stamp = Effect.map(Clock.currentTimeMillis, (now) => new Date(now).toISOString().replaceAll(/[-:]/g, "").replace(/\.\d+Z$/, "Z"));
 
 /** Writes a Docker volume as the tarball `file` in the backups folder `dir`, owned by the user; succeeds with its path. */
 const backUpVolume = Effect.fnUntraced(function* (dir: string, volume: string, file: string) {

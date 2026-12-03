@@ -101,13 +101,13 @@ test("the registry validates declared jobs and names the job and rejected field"
   }
 });
 
+function rendered(schedule: string): string | undefined {
+  const fields = parseSchedule(schedule);
+
+  return fields === undefined ? undefined : calendar(fields);
+}
+
 test("a schedule's OnCalendar: the built-in and office schedules as before, macros, names and 7 for Sunday, and a field every value fills as *", () => {
-  const rendered = (schedule: string) => {
-    const fields = parseSchedule(schedule);
-
-    return fields === undefined ? undefined : calendar(fields);
-  };
-
   expect(["30 7 * * *", "30 6 * * *", "0 6 * * *"].map(rendered)).toEqual(["*-*-* 07:30:00 UTC", "*-*-* 06:30:00 UTC", "*-*-* 06:00:00 UTC"]);
   expect(rendered("@weekly")).toBe("Sun *-*-* 00:00:00 UTC");
   expect(rendered("*/20 1,3 * jan-MAR 5-7")).toBe("Sun,Fri,Sat *-01,02,03-* 01,03:00,20,40:00 UTC");

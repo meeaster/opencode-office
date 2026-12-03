@@ -79,7 +79,7 @@ const counted = (total: number, entries?: ReadonlyArray<Entry>): Probe => (entri
 
 /** What a failed answer says, briefly, for a one-line report. */
 function failure(what: string, answer: OpenCodeAnswer): string {
-  const text = answer.body.replace(/\s+/g, " ").trim();
+  const text = answer.body.replaceAll(/\s+/g, " ").trim();
 
   return `${what} answered HTTP ${answer.status}${text === "" ? "" : `: ${text.slice(0, 200)}`}`;
 }

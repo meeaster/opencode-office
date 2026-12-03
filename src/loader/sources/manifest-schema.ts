@@ -78,11 +78,11 @@ const HostPathEntry = Schema.String.annotate({ message: "must be a folder" }).ch
 );
 
 /** Variables office's environment file sets itself, or that would change how a shell runs. */
-const reservedVariables = ["PATH", "HOME", "SHELL", "ENV", "BASH_ENV", "ZDOTDIR", "IFS", "NPM_CONFIG_MIN_RELEASE_AGE", "pnpm_config_minimum_release_age", "UV_EXCLUDE_NEWER", "PIP_UPLOADED_PRIOR_TO", "MISE_MINIMUM_RELEASE_AGE", ...Object.keys(managedAgentEnvironment)];
+const reservedVariables = new Set(["PATH", "HOME", "SHELL", "ENV", "BASH_ENV", "ZDOTDIR", "IFS", "NPM_CONFIG_MIN_RELEASE_AGE", "pnpm_config_minimum_release_age", "UV_EXCLUDE_NEWER", "PIP_UPLOADED_PRIOR_TO", "MISE_MINIMUM_RELEASE_AGE", ...Object.keys(managedAgentEnvironment)]);
 
 export const HostVariable = Schema.String.check(
   Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/, { message: "must be an environment variable name" }),
-  Schema.makeFilter((name) => !reservedVariables.includes(name) && !name.startsWith("OFFICE_"), { message: "is set by office itself, or changes how a shell runs" }),
+  Schema.makeFilter((name) => !reservedVariables.has(name) && !name.startsWith("OFFICE_"), { message: "is set by office itself, or changes how a shell runs" }),
 );
 
 const hostValueType = "must be text, a number or true/false";

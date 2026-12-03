@@ -3,7 +3,6 @@ import { readdirSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { toolPath } from "../../src/tool.ts";
 
-const breadthWarning = 40;
 const breadthLimit = 60;
 const breadthCeilings = new Map<string, number>();
 
@@ -55,10 +54,6 @@ test("source folders stay small and keep related files together", () => {
       if (entry.isFile() && entry.name.endsWith(".ts") && !/\.(test|fixture)\.ts$/.test(entry.name)) {
         stems.add(entry.name.slice(0, -3));
       }
-    }
-
-    if (stems.size > breadthWarning) {
-      console.warn(`${folder}: ${stems.size} production .ts files (warn above ${breadthWarning})`);
     }
 
     if (stems.size > breadthLimit) {

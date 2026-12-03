@@ -10,10 +10,11 @@ import { definitionText, writePackage } from "../support/test-package.ts";
 
 const { root, exe, write, read, fixture } = definitionFixture({ second: false, initialize: false });
 
+const echoCommand = (name: string) => `run: ({args}) => Effect.sync(() => console.log(${JSON.stringify(name)}, JSON.stringify(args)))`;
+
 test("a package command gets the words after its name as typed: paths with spaces, flags the CLI's commands use, the longest name winning", () => {
   const { dir, env, cli, run, select } = fixture("args");
-  const echo = (name: string) => `run: ({args}) => Effect.sync(() => console.log(${JSON.stringify(name)}, JSON.stringify(args)))`;
-  writePackage(join(dir, "packages/notes/office.ts"), definitionText(`{commands:{"notes":{summary:"Notes",${echo("notes")}},"notes show":{summary:"Show a note",usage:"<path>",aliases:["notes cat"],${echo("show")}}}}`));
+  writePackage(join(dir, "packages/notes/office.ts"), definitionText(`{commands:{"notes":{summary:"Notes",${echoCommand("notes")}},"notes show":{summary:"Show a note",usage:"<path>",aliases:["notes cat"],${echoCommand("show")}}}}`));
   select("  - name: notes\n");
   cli(0, "sync");
 

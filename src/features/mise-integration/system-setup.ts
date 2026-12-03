@@ -25,7 +25,7 @@
 // setup's last act.
 import { join } from "node:path";
 
-import { Effect, FileSystem, Match, Option, Result } from "effect";
+import { Effect, FileSystem, Match, Result } from "effect";
 import type { PlatformError } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 

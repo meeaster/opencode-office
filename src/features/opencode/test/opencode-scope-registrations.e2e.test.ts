@@ -243,6 +243,21 @@ test("a pinned package's registrations repair the bound revision and an invalid 
   expect(readFileSync(join(f.env.OFFICE_APP_PANELS_DIR, "folio/gui-experimental.cjs"), "utf8")).toBe("// edition A");
 }, 60_000);
 
+// Top-level code that would leave a line behind if delivery ran it.
+const pulledPlugin = (imports: string) => `import { appendFileSync } from "node:fs";
+import { Effect } from "effect";
+import { Plugin } from "@opencode/plugin/effect";
+import { packageFolderOf } from "@office/sdk/applied-settings";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { label } from "../route.ts";
+${imports}
+if (process.env.SCOPE_IMPORTS) appendFileSync(process.env.SCOPE_IMPORTS, "pulled plugin ran\\n");
+export const note = Effect.runPromise(packageFolderOf(dirname(fileURLToPath(import.meta.url)), "folio").pipe(Effect.map(folder => [folder, readFileSync(join(folder, "assets/note.txt"), "utf8")])));
+export default Plugin.define({ id: label, effect: () => Effect.void });
+`;
+
 test("a pulled package's plugin is delivered as a bundle of what it imports, bundled again only when its sources change, and one that can't be bundled is named", async () => {
   const f = fixture("authored-bundle", "http://127.0.0.1:1");
   const upstream = join(f.home, "upstream");
@@ -256,20 +271,6 @@ test("a pulled package's plugin is delivered as a bundle of what it imports, bun
     return { output, bundled: readFileSync(trace, "utf8").includes('"pluginBundle.bundleEntry"') };
   };
   const pin = () => f.select(`packages: [{name: common}, {name: folio, repo: ${upstream}, path: pkg, ref: '${git("rev-parse", "HEAD")}'}]\n`);
-  // Top-level code that would leave a line behind if delivery ran it.
-  const plugin = (imports: string) => `import { appendFileSync } from "node:fs";
-import { Effect } from "effect";
-import { Plugin } from "@opencode/plugin/effect";
-import { packageFolderOf } from "@office/sdk/applied-settings";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { label } from "../route.ts";
-${imports}
-if (process.env.SCOPE_IMPORTS) appendFileSync(process.env.SCOPE_IMPORTS, "pulled plugin ran\\n");
-export const note = Effect.runPromise(packageFolderOf(dirname(fileURLToPath(import.meta.url)), "folio").pipe(Effect.map(folder => [folder, readFileSync(join(folder, "assets/note.txt"), "utf8")])));
-export default Plugin.define({ id: label, effect: () => Effect.void });
-`;
   Object.assign(f.env, { OFFICE_TRACE: trace });
   writePackage(join(upstream, "pkg/office.ts"), pluginDefinition(), { name: "folio", dependencies: ["opencode"] });
   write(join(upstream, "pkg/route.ts"), 'export const label = "folio-bundled";\n');
@@ -277,7 +278,7 @@ export default Plugin.define({ id: label, effect: () => Effect.void });
   // The local package's plugin finds its folder through the same helper, reached through sync's link.
   write(join(f.dir, "packages/common/assets/note.txt"), "the local package's note");
   write(join(f.dir, "packages/common/plugin/folder.js"), 'import { dirname } from "node:path"; import { fileURLToPath } from "node:url"; import { Effect } from "effect"; import { packageFolderOf } from "@office/sdk/applied-settings";\nexport const folder = Effect.runPromise(packageFolderOf(dirname(fileURLToPath(import.meta.url)), "common"));\n');
-  write(join(upstream, "pkg/plugin/index.ts"), plugin(""));
+  write(join(upstream, "pkg/plugin/index.ts"), pulledPlugin(""));
   git("init", "-q");
   git("add", ".");
   git("commit", "-qm", "plugin");
@@ -305,7 +306,7 @@ export default Plugin.define({ id: label, effect: () => Effect.void });
   expect(snapshot(copy)).toEqual(delivered);
   expect(readFileSync(join(f.dir, ".office/opencode/bundles.json"), "utf8")).toBe(records);
 
-  write(join(upstream, "pkg/plugin/index.ts"), plugin('import "not-installed";'));
+  write(join(upstream, "pkg/plugin/index.ts"), pulledPlugin('import "not-installed";'));
   git("commit", "-qam", "an import nothing provides");
   pin();
   const unresolved = '.office/packages/folio/plugin/index.ts imports "not-installed", which resolves to nothing';

@@ -39,6 +39,9 @@ async function inventoryOf(dir: string, folder = dir) {
   return (await promptEntries(dir, folder, ["repos"])).repos ?? "";
 }
 
+/** Commands run in `folder` or naming it. */
+const touching = (lines: Array<string>, folder: string) => lines.filter(line => line.startsWith(`${folder} `) || line.startsWith(`${folder}/`) || line.includes(` ${folder}`));
+
 /** An office selecting repos with `entries`, beside a reference; every Git command is logged with its folder. */
 function office(name: string) {
   const f = fixture(name);
@@ -62,9 +65,6 @@ function office(name: string) {
     return lines;
   };
 
-  /** Commands run in `folder` or naming it. */
-  const touching = (lines: Array<string>, folder: string) => lines.filter(line => line.startsWith(`${folder} `) || line.startsWith(`${folder}/`) || line.includes(` ${folder}`));
-
   return { ...f, manual, yaml, calls, touching, path: (relative: string) => join(f.dir, relative) };
 }
 
@@ -79,17 +79,18 @@ function state(dir: string) {
   };
 }
 
+const entryLine = (text: string) => `        - ${text}\n`;
+
 test("a wrong declaration is named and stops the checkouts before any Git runs", async () => {
   const o = office("invalid");
   const good = upstream("invalid-good");
-  const entry = (text: string) => `        - ${text}\n`;
-  const valid = entry(`{name: good, description: Fine, url: '${good.url}'}`);
+  const valid = entryLine(`{name: good, description: Fine, url: '${good.url}'}`);
 
   // What the settings schema states fails the sync's admission, naming the entry; no set is published.
   for (const [wrong, message] of [
-    [entry("{name: ../escape, description: Outside}"), "packages.repos.settings.entries.1.name: must be one folder name under repos/, starting with a letter or digit, such as notes"],
-    [entry("{name: blank, description: '   '}"), "packages.repos.settings.entries.1.description: must not be blank"],
-    [entry("{name: pinned, description: A ref without a remote, ref: main}"), "packages.repos.settings.entries.1.ref: needs a url; a local-only checkout has no branch to clone"],
+    [entryLine("{name: ../escape, description: Outside}"), "packages.repos.settings.entries.1.name: must be one folder name under repos/, starting with a letter or digit, such as notes"],
+    [entryLine("{name: blank, description: '   '}"), "packages.repos.settings.entries.1.description: must not be blank"],
+    [entryLine("{name: pinned, description: A ref without a remote, ref: main}"), "packages.repos.settings.entries.1.ref: needs a url; a local-only checkout has no branch to clone"],
   ]) {
     o.yaml(valid + wrong);
     const output = o.cli(1, "sync");
@@ -110,7 +111,7 @@ test("a wrong declaration is named and stops the checkouts before any Git runs",
   o.calls();
 
   for (const args of [["sync"], ["sync", "--packages"]]) {
-    o.yaml(valid + entry(`{name: good, description: Twice, url: '${good.url}'}`) + entry("{name: extra, description: New}"));
+    o.yaml(valid + entryLine(`{name: good, description: Twice, url: '${good.url}'}`) + entryLine("{name: extra, description: New}"));
     const twice = o.cli(1, ...args);
 
     expect(twice, args.join(" ")).toContain("entries[1] (good): name is listed twice");

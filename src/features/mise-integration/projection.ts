@@ -3,9 +3,9 @@ import { Effect, FileSystem, Result, Schema, Struct } from "effect";
 import { Toml } from "effect/encoding";
 import { mise } from "../../../packages/mise-integration/handles.ts";
 import type { Install, Recipe, Task } from "../../../packages/mise-integration/handles.ts";
-import type { RegistryRef } from "../../../sdk/index.ts";
 import { tools } from "../../../packages/tools/handles.ts";
 import type { Provision, Requirement as ToolRequirement } from "../../../packages/tools/handles.ts";
+import { isClaim } from "../../registry-claim.ts";
 import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { machineFolders } from "../machine/paths.ts";
@@ -53,11 +53,6 @@ const asset = Effect.fnUntraced(function* (item: InstalledPackage, file: string)
 const RecipeBlock = SystemBlock.mapFields(Struct.omit(["ready"]));
 
 type ClaimRow = { id: string; value: unknown };
-
-/** Gathering already validated each value against its registry id. */
-function isClaim<Value>(row: ClaimRow, registry: RegistryRef<Value>): row is { id: string; value: Value } {
-  return row.id === registry.id;
-}
 
 /**
  * Project a package's machine entries without reading a file, or say what is wrong.

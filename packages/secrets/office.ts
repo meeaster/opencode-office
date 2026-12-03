@@ -69,13 +69,13 @@ const check = ({ office, entries, settings, machineData }: CheckInputs<Settings>
   }
 
   const held = Option.getOrElse(yield* storedNames(office.dir, file), (): ReadonlyArray<string> => []);
-  const injected = environment.map(entry => entry.secret.name);
+  const injected = new Set(environment.map(entry => entry.secret.name));
 
   for (const { owner, secret } of environment.filter(entry => !held.includes(entry.secret.name))) {
     problems.push({ level: "warning", message: `${whose(owner, secret.name)} is not provided; run: office secrets set ${owner} ${secret.name}` });
   }
 
-  for (const name of held.filter(name => !injected.includes(name))) {
+  for (const name of held.filter(name => !injected.has(name))) {
     problems.push({ level: "warning", message: `${file} holds ${name}, which nothing declares; run: office secrets remove office ${name}, or declare it with env: true` });
   }
 

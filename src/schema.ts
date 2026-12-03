@@ -105,10 +105,10 @@ export function looseStruct<const Fields extends Schema.Struct.Fields>(fields: F
 }
 
 // The office package's plugin is linked under this name, so a cloned plugin there would fight `office sync`.
-const reservedPlugins = ["office"];
+const reservedPlugins = new Set(["office"]);
 
 const Plugin = mappingOf({
-  name: Name.check(Schema.makeFilter((value) => !reservedPlugins.includes(value), { message: "is one of the tool's own plugins" })),
+  name: Name.check(Schema.makeFilter((value) => !reservedPlugins.has(value), { message: "is one of the tool's own plugins" })),
   repo: Text,
   ref: Schema.optionalKey(Text),
 });
@@ -211,7 +211,7 @@ const Tools = Schema.NullOr(
 const trackMessage = "must be a branch such as main, or a tag pattern such as v2.*";
 
 const Track = Text.check(
-  Schema.isPattern(/^[A-Za-z0-9._\/*+-]+$/, { message: trackMessage }),
+  Schema.isPattern(/^[A-Za-z0-9._/*+-]+$/, { message: trackMessage }),
   Schema.makeFilter((value) => !value.split("/").includes("..") && !value.startsWith("/") && !value.endsWith("/"), { message: trackMessage }),
 );
 
@@ -247,7 +247,7 @@ export const SettingValue = Schema.declare((value): value is SettingValue => jso
 const settingsMessage = "must map setting names to values";
 
 /** Names no package may have, for the mise fragment sync writes as `.office/mise/<name>.toml`. */
-const reservedPackageNames = ["machine", "config", "mise"];
+const reservedPackageNames = new Set(["machine", "config", "mise"]);
 
 type PackageFields = { name: string; repo?: string; path?: string; ref?: string; track?: string };
 
@@ -298,7 +298,7 @@ const PackageEntryFields = mappingOf({
   // in place below .office/, which would make config and mise project config there, and machine
   // would be read as the office's own machine.toml.
   name: Name.check(
-    Schema.makeFilter((value) => !reservedPackageNames.includes(value), {
+    Schema.makeFilter((value) => !reservedPackageNames.has(value), {
       message: "is reserved: machine.toml at the office root is the office's own machine-wide mise file, and mise would load .office/mise/config.toml or mise.toml by itself",
     }),
   ),

@@ -13,6 +13,9 @@ const ResolvedFile = Schema.fromJsonString(Schema.Struct({ references: Schema.Ar
 const { root, marker, write, read, commit, prompt, promptEntries, fixture, pausedRefresh, published } = definitionFixture();
 const handle = 'const references = Registry.define({id:"references",schema:Schema.Struct({})});';
 
+const headOf = (repo: string) => git(["rev-parse", "HEAD"], repo);
+const listedNames = (text: string) => text.trimEnd().split("\n").map(line => line.split("\t")[0]);
+
 test("the references package records the references it resolved, in the gathering's order, and clones and updates from that record", async () => {
   const { dir, home, cli } = fixture("references");
   const yaml = join(dir, "office.yaml");
@@ -39,8 +42,6 @@ packages: [${[`{name: references, settings: {entries: [{name: ${owner}, url: ${w
   const add = (name: string, url = wanted) => `yield* references.add(ctx, {name:"${name}",url:"${url}"});`;
   const broken = () => definition(`${add("partial")} yield* Effect.promise(() => Promise.resolve()); return yield* new PackageError({message: "collector interrupted"});`);
   const list = () => published(dir);
-  const head = (repo: string) => git(["rev-parse", "HEAD"], repo);
-  const names = (text: string) => text.trimEnd().split("\n").map(line => line.split("\t")[0]);
   const session = async (folder: string) => (await promptEntries(dir, folder, ["references"])).references ?? "";
 
   rmSync(applied);
@@ -65,15 +66,15 @@ packages: [${[`{name: references, settings: {entries: [{name: ${owner}, url: ${w
   cli(0, "sync");
   expect(lstatSync(applied).isFile()).toBe(true);
   // The settings' own first, then the packages' in the order they were set up: manual before floci, not alphabetically.
-  expect(names(list())).toEqual(["z-owner", "a-owner", "manual", "floci"]);
+  expect(listedNames(list())).toEqual(["z-owner", "a-owner", "manual", "floci"]);
   expect(cli(0, "references", "list")).toBe(list());
   expect(Schema.decodeUnknownSync(ResolvedFile)(read(applied), { onExcessProperty: "error" }).references.find(row => row.name === "floci")).toEqual({ name: "floci", url: floci, ref: "main", description: expect.any(String), owner: "aws-emulator" });
   expect(read(applied)).not.toContain(dir);
-  expect(head(checkout)).toBe(first);
-  expect(head(join(dir, "references/floci"))).toBe(first);
+  expect(headOf(checkout)).toBe(first);
+  expect(headOf(join(dir, "references/floci"))).toBe(first);
   configure([aws, manual]);
   cli(0, "sync", "--packages");
-  expect(names(list())).toEqual(["z-owner", "a-owner", "floci", "manual"]);
+  expect(listedNames(list())).toEqual(["z-owner", "a-owner", "floci", "manual"]);
   expect(cli(0, "references", "list")).toBe(list());
   const recorded = read(applied);
 
@@ -96,11 +97,11 @@ packages: [${[`{name: references, settings: {entries: [{name: ${owner}, url: ${w
   broken();
   // A rejected sync clones and updates no reference; the daily job's command applies what the last sync recorded.
   expect(cli(1, "sync")).toContain("collector interrupted");
-  expect(head(checkout)).toBe(first);
+  expect(headOf(checkout)).toBe(first);
   expect(read(applied)).toBe(restored);
   definition(add("manual"));
   expect(cli(0, "references", "update")).toContain("references/manual/: updated");
-  expect(head(checkout)).toBe(second);
+  expect(headOf(checkout)).toBe(second);
   const nested = join(dir, "repos/work/nested");
   mkdirSync(nested, { recursive: true });
 
@@ -128,7 +129,7 @@ packages: [${[`{name: references, settings: {entries: [{name: ${owner}, url: ${w
 
   for (const args of [["references", "update"], ["check"]]) {
     expect(cli(1, ...args)).toContain(`references/manual/ has origin ${wanted}, not the declared ${changed}`);
-    expect(head(checkout)).toBe(second);
+    expect(headOf(checkout)).toBe(second);
     expect(read(join(checkout, "document"))).toBe("preserved");
   }
 
@@ -143,7 +144,7 @@ packages: [${[`{name: references, settings: {entries: [{name: ${owner}, url: ${w
   expect(list()).not.toContain("floci");
   expect(await session(nested)).not.toContain("references/manual/");
   expect(read(join(checkout, "document"))).toBe("preserved");
-  expect(head(join(dir, "references/floci"))).toBe(second);
+  expect(headOf(join(dir, "references/floci"))).toBe(second);
 
   // A record that isn't valid is named, never read as empty, and touches no checkout.
   write(applied, "{");
@@ -155,7 +156,7 @@ packages: [${[`{name: references, settings: {entries: [{name: ${owner}, url: ${w
   expect(guidance).not.toContain("references/z-owner/");
   expect(read(join(checkout, "document"))).toBe("preserved");
   cli(0, "sync", "--packages");
-  expect(names(list())).toEqual(["z-owner", "a-owner"]);
+  expect(listedNames(list())).toEqual(["z-owner", "a-owner"]);
 }, 60_000);
 
 test("a broken new pin of a Git package publishes nothing; the recorded references stay the last sync's", () => {

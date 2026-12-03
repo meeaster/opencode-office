@@ -218,6 +218,8 @@ const linkOpenCode = Effect.fnUntraced(function* (office: Office, call: Call, sl
   return { outcome: "connected", account: created.id } satisfies OpenCodeLink;
 });
 
+const checkRefusal = (what: string) => `${what}: a package's check only reports; it can't change Executor`;
+
 /**
  * What a package's command, `up` or `check` gets to reach the office's Executor, or undefined when
  * the runtime has no Executor token. A check's access only reads: anything but GET fails. Its
@@ -232,19 +234,18 @@ export const executorAccess = Effect.fn("executor.executorAccess")(function* (of
   }
   const services = yield* Effect.context<HttpClient.HttpClient | FileSystem.FileSystem>();
   const call = client(found);
-  const refusal = (what: string) => `${what}: a package's check only reports; it can't change Executor`;
 
   const access: ExecutorAccess = {
     request: (method: string, path: string, body?: JsonValue, options?: { timeout?: number }) => {
       if (readOnly && method.toUpperCase() !== "GET") {
-        return Effect.fail(new ExecutorRequestError({ message: refusal(`${method} ${path}`) }));
+        return Effect.fail(new ExecutorRequestError({ message: checkRefusal(`${method} ${path}`) }));
       }
 
       return call(method, path, body, options).pipe(Effect.provide(services));
     },
     opencode: { url: office.opencode.containerUrl, directory: office.opencode.directory },
     linkOpenCode: (slug: string) => readOnly
-      ? Effect.fail(new PackageError({ message: refusal(`linking ${slug} to OpenCode`) }))
+      ? Effect.fail(new PackageError({ message: checkRefusal(`linking ${slug} to OpenCode`) }))
       : linkOpenCode(office, call, slug).pipe(Effect.mapError(error => new PackageError({ message: error.message })), Effect.provide(services)),
   };
 

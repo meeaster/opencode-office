@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,7 +8,7 @@ import { Effect } from "effect";
 import { planServer, restartStaleServer, serverReport, staleServer, startServer } from "../host-server.ts";
 import type { ServerPlan } from "../host-server.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
-import { failureOf as cliFailureOf, run as cliRun } from "../../../../test/support/effect.ts";
+import { capturingLog, failureOf as cliFailureOf, run as cliRun } from "../../../../test/support/effect.ts";
 import { readOffice } from "../../../../test/support/office.ts";
 import { fakeUserSystemd } from "../../../../test/support/user-systemd.ts";
 
@@ -167,18 +167,11 @@ test.skipIf(process.platform !== "linux")("a restart that comes back with other 
 /** What `startServer` said, asked systemd to do and queued, for a server running under `revision`. */
 async function started(revision: string, upgrade: boolean, written: "unchanged" | "written" | "held") {
   const { office, plan } = await fixture(revision);
-  const said = spyOn(console, "log").mockImplementation(() => undefined);
+  const lines: Array<string> = [];
 
   process.env.OFFICE_SYSTEMD_USER_DIR = join(root, "units");
 
-  let lines: Array<string> = [];
-
-  try {
-    await run(startServer(office, plan, upgrade, written));
-  } finally {
-    lines = said.mock.calls.map(([line]) => String(line));
-    said.mockRestore();
-  }
+  await run(capturingLog(startServer(office, plan, upgrade, written), lines));
 
   return { said: lines, calls: fake.calls, queued: fake.queued };
 }
@@ -269,18 +262,11 @@ test.skipIf(process.platform !== "linux")("with a local package's plugin linked,
     expect(await run(serverReport(current, changed, "pending"))).toEqual({ ok: "warn", detail: expect.stringContaining(`restart pending (${reason}): office setup offers it`) });
     expect(await run(staleServer(current, changed))).toMatchObject({ pid });
 
-    const said = spyOn(console, "log").mockImplementation(() => undefined);
+    const lines: Array<string> = [];
 
     process.env.OFFICE_SYSTEMD_USER_DIR = join(root, "units");
 
-    let lines: Array<string> = [];
-
-    try {
-      await run(startServer(current, changed, false, "held"));
-    } finally {
-      lines = said.mock.calls.map(([line]) => String(line));
-      said.mockRestore();
-    }
+    await run(capturingLog(startServer(current, changed, false, "held"), lines));
 
     expect(lines.at(-1)).toContain(`under its previous settings and unit definition (${reason}); office setup offers the restart`);
     // Other settings that changed alone give no such reason.

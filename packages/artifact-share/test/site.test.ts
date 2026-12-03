@@ -31,9 +31,11 @@ describe("safeLinks", () => {
   });
 });
 
-describe("renderBlocks", () => {
-  const page = (markdown: string) => safeLinks(renderBlocks(Bun.markdown.html(markdown, { noHtmlBlocks: true, noHtmlSpans: true })));
+function page(markdown: string): string {
+  return safeLinks(renderBlocks(Bun.markdown.html(markdown, { noHtmlBlocks: true, noHtmlSpans: true })));
+}
 
+describe("renderBlocks", () => {
   test("keeps markup and script in a diagram's text from reaching the page", () => {
     const html = page(
       [

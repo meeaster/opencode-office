@@ -1,6 +1,5 @@
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { Context, Deferred, Duration, Effect, Layer, Option, Ref, Result, Schema, Stream } from "effect";
 import { PersistentPty, Plugin } from "@opencode/plugin/effect";
 import { officeRootOf, packageFolderOf, watchAppliedSettingsAs } from "@office/sdk/applied-settings";
@@ -69,7 +68,7 @@ function describe(event: WarmingEvent): string {
 export default Plugin.define({
   id: "warming",
   effect: ctx => Effect.gen(function* () {
-    const root = yield* Effect.orDie(packageFolderOf(dirname(fileURLToPath(import.meta.url)), "warming"));
+    const root = yield* Effect.orDie(packageFolderOf(import.meta.dirname, "warming"));
     const office = yield* Effect.orDie(officeRootOf(root));
     // Until a sync applies the package's settings, nothing is warmed.
     const settings = yield* Ref.make(Option.none<Settings>());
@@ -134,8 +133,8 @@ export default Plugin.define({
         switch (event.type) {
           case "session.execution.started": return warming.started(event.data.sessionID);
           case "session.execution.succeeded": return warming.succeeded(event.data.sessionID);
-          case "session.model.selected":
           // A ping admitted while a revert is staged would wait in the queue until the revert clears.
+          case "session.model.selected":
           case "session.revert.staged": return warming.cancel(event.data.sessionID);
           case "session.execution.failed":
           case "session.execution.interrupted": return warming.ended(event.data.sessionID);

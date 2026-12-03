@@ -76,12 +76,12 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
     if (exclusion.some(isFailure)) {
       return yield* new OfficeError({ message: `not publishing the applied settings: ${appliedSettingsPath} isn't kept out of commits (above)` });
     }
-    changes.push(...yield* publishAppliedSettings(office, installed.installed));
-    changes.push(...yield* publishToolsLocation(office));
+    // Each step's lines are recorded as it completes, so a later failure still reports them.
+    for (const step of [publishAppliedSettings(office, installed.installed), publishToolsLocation(office)]) {
+      changes.push(...yield* step);
+    }
 
-    const exclude = (additions: ReadonlyArray<string>) => Effect.forEach(additions, path => Effect.fromResult(excludedPath(path)).pipe(Effect.map(checked => {
-      paths.add(checked);
-    })), { discard: true }).pipe(Effect.mapError(error => new PackageError({ message: error.message })));
+    const exclude = (additions: ReadonlyArray<string>) => Effect.forEach(additions, path => Effect.fromResult(excludedPath(path)).pipe(Effect.tap(checked => Effect.sync(() => paths.add(checked)))), { discard: true }).pipe(Effect.mapError(error => new PackageError({ message: error.message })));
     const hooks = runPackageHooks(office, gathered, { phase: "sync", exclude });
 
     // One package's sync function at a time, in load order; the first that fails stops the rest.
@@ -104,8 +104,9 @@ export const applyPackages = Effect.fn("publication.applyPackages")(function* (o
     return plan;
   })).pipe(Effect.mapError(error => new SyncStopped({ message: error instanceof Error ? error.message : String(error), step: "plugins" })));
 
-  changes.push(...yield* installPanels(office, plan.panels, removedPanels));
-  changes.push(...yield* linkForEditors(office.dir));
+  for (const step of [installPanels(office, plan.panels, removedPanels), linkForEditors(office.dir)]) {
+    changes.push(...yield* step);
+  }
 
   const excluded = [...paths].sort();
 

@@ -1,6 +1,10 @@
 // The artifacts site's script: the theme picker and colour scheme switch on every page, and search,
 // sort and copy link on the index. Without it the site still works, in its default theme, so
 // build-site.ts renders these controls hidden and this script shows them.
+
+const optionLabel = (option) => option.querySelector(".name").textContent;
+const itemTitle = (item) => item.querySelector("h2").textContent.trim();
+
 (() => {
   const root = document.documentElement;
 
@@ -20,7 +24,9 @@
       } else {
         localStorage.setItem(key, value);
       }
-    } catch {}
+    } catch {
+      // Storage can be unavailable (private browsing, blocked cookies); the page works without remembering.
+    }
   }
 
   function setUpAppearance(controls) {
@@ -30,8 +36,6 @@
     const options = [...list.querySelectorAll("[role=option]")];
     let committed = root.dataset.theme;
     let active = 0;
-
-    const label = (option) => option.querySelector(".name").textContent;
 
     function show(id) {
       root.dataset.theme = id;
@@ -58,7 +62,7 @@
         option.setAttribute("aria-selected", String(option.dataset.id === committed));
       }
 
-      name.textContent = label(options[committedIndex()]);
+      name.textContent = optionLabel(options[committedIndex()]);
     }
 
     function open() {
@@ -112,8 +116,8 @@
       } else if (event.key.length === 1) {
         // Type a letter to jump to the next theme starting with it.
         const letter = event.key.toLowerCase();
-        const next = options.findIndex((option, i) => i > active && label(option).toLowerCase().startsWith(letter));
-        const first = options.findIndex((option) => label(option).toLowerCase().startsWith(letter));
+        const next = options.findIndex((option, i) => i > active && optionLabel(option).toLowerCase().startsWith(letter));
+        const first = options.findIndex((option) => optionLabel(option).toLowerCase().startsWith(letter));
 
         if (next >= 0 || first >= 0) {
           activate(next >= 0 ? next : first);
@@ -183,7 +187,6 @@
     const status = document.querySelector(".status");
     const empty = document.querySelector(".empty");
     const text = new Map(items.map((item) => [item, `${item.querySelector("h2").textContent} ${item.querySelector("p")?.textContent ?? ""} ${item.dataset.name}`.toLowerCase()]));
-    const title = (item) => item.querySelector("h2").textContent.trim();
 
     function filter() {
       const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -206,7 +209,7 @@
     const orders = {
       newest: (a, b) => (b.dataset.date || "").localeCompare(a.dataset.date || "") || a.dataset.name.localeCompare(b.dataset.name),
       oldest: (a, b) => (a.dataset.date || "￿").localeCompare(b.dataset.date || "￿") || a.dataset.name.localeCompare(b.dataset.name),
-      title: (a, b) => title(a).localeCompare(title(b), undefined, { sensitivity: "base", numeric: true }),
+      title: (a, b) => itemTitle(a).localeCompare(itemTitle(b), undefined, { sensitivity: "base", numeric: true }),
     };
 
     function order() {

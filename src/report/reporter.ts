@@ -116,5 +116,5 @@ const control = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u0
  * The live rows count characters as width, so an escape code would break their erasing.
  */
 export function displayLines(text: string): Array<string> {
-  return text.split(/\r\n|\r|\n/).map((line) => line.replace(control, "").trimEnd()).filter((line) => line.trim() !== "");
+  return text.split(/\r\n|\r|\n/).map((line) => line.replaceAll(control, "").trimEnd()).filter((line) => line.trim() !== "");
 }

@@ -14,6 +14,8 @@ function identifierParts(identifier: string): [string, number, string] {
   return [letters, digits === "" ? -1 : Number(digits), rest];
 }
 
+const compareText = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+
 /**
  * Orders two identifiers: numerically when both are numbers, a number before any other; otherwise
  * by leading letters as text, then the number after them, then the rest as text, so tsrs's daily
@@ -31,9 +33,8 @@ function compareIdentifiers(a: string, b: string): number {
   }
 
   const [left, right] = [identifierParts(a), identifierParts(b)];
-  const text = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
 
-  return text(left[0], right[0]) || left[1] - right[1] || text(left[2], right[2]);
+  return compareText(left[0], right[0]) || left[1] - right[1] || compareText(left[2], right[2]);
 }
 
 /** Compares dotted identifiers part by part, a missing one first. */

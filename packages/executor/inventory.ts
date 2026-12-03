@@ -67,13 +67,14 @@ const rootFolders = Effect.fnUntraced(function* (officeDir: string, catalogApps:
   return folders;
 });
 
+const inside = (base: string, path: string) => path.startsWith(`${base}${sep}`);
+
 /** A contribution's folder: fails naming the package and path when it is outside its package or has no package.json. */
 export const contributedFolder = Effect.fn("executor.contributedFolder")(function* (officeDir: string, entry: Entry<App>) {
   const fs = yield* FileSystem.FileSystem;
   const { directory } = entry.value;
   const dir = resolve(entry.folder, directory);
   const where = relative(officeDir, join(entry.root, directory));
-  const inside = (base: string, path: string) => path.startsWith(`${base}${sep}`);
   const outside = new PackageError({ message: `package ${entry.owner}: its Executor app ${directory} is outside the package` });
 
   if (isAbsolute(directory) || !inside(resolve(entry.folder), dir)) {

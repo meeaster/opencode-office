@@ -54,6 +54,8 @@ type Answer<Value> = { value: Value; next: string | undefined };
 
 /** The answer to a GET on GitHub's API without a login; undefined for a 404. */
 function githubAnswer<S extends Schema.ConstraintDecoder<unknown>>({ status, body, link }: Got, schema: S, what: string): Effect.Effect<Answer<S["Type"]> | undefined, OfficeError> {
+  const unexpected = (reason: string) => new OfficeError({ message: `GitHub's answer for ${what} has an unexpected shape: ${reason}` });
+
   return Effect.gen(function* () {
     if (status === 404) {
       return undefined;
@@ -67,7 +69,6 @@ function githubAnswer<S extends Schema.ConstraintDecoder<unknown>>({ status, bod
       return yield* new OfficeError({ message: `GitHub answered HTTP ${status} for ${what}` });
     }
 
-    const unexpected = (reason: string) => new OfficeError({ message: `GitHub's answer for ${what} has an unexpected shape: ${reason}` });
     const result = decode(Schema.fromJsonString(schema), body, openDecodeOptions);
 
     if (Result.isFailure(result)) {

@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { sync } from "../../../commands/sync.ts";
-import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { releaseMachine } from "../../../commands/compose.ts";
@@ -125,6 +124,8 @@ const pendingCheck: Check = { status: 100, stdout: "add Google's repository\n" }
 /** `systemStep` on `mise`'s machine. */
 const step = (loaded: Office, installed: Array<GatheredPackage>, options: Parameters<typeof systemStep>[2], mise: { layer: Layer.Layer<Mise> }) => systemStep(loaded, installed, options).pipe(Effect.provide(mise.layer));
 
+const neverAsk = () => Effect.die(new Error("asked"));
+
 // These tests share one synced office: none changes it but for the ready path, which each removes.
 describe("in a synced office whose demo system recipe is on", () => {
   let shared: string;
@@ -164,9 +165,8 @@ describe("in a synced office whose demo system recipe is on", () => {
     write(ready(), "");
 
     const mise = machine({ check: ok(), plan: plan({ "apt:demo-browser": "noop" }) });
-    const ask = () => Effect.die(new Error("asked"));
 
-    expect(await runEffect(step(loaded, installed, { mise: "mise", ask }, mise))).toBe("ready");
+    expect(await runEffect(step(loaded, installed, { mise: "mise", ask: neverAsk }, mise))).toBe("ready");
     expect(mise.calls.map((call) => call.operation)).toEqual(["bootstrapPlan"]);
     expect(printed).toContain("System setup: nothing to do; the 1 packages and files this office declares are in place");
   });

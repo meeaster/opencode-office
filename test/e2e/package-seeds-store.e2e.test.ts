@@ -124,7 +124,6 @@ test("a clone's first sync keeps the committed receipts and store, an edited fil
 test("an office.lock that still has a seeds: section stops sync before anything is written or repaired, and office pin, naming the key", () => {
   const { dir, cli } = fixture("old-lock");
   const lock = join(dir, "office.lock");
-  const yaml = join(dir, "office.yaml");
   const installed = join(dir, ".office/packages/office");
   const before = lstatSync(installed).ino;
 

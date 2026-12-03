@@ -123,6 +123,8 @@ test("seeds diff shows what the package changed and what the owner changed, the 
   expect(restoreAdvice(hash)).toBe(`restore it from Git (git checkout -- .office/seeds/${hash}) or, if it was never committed, copy the file as office laid it down (for an unchanged file, the office's file) to .office/seeds/${hash}`);
 });
 
+const temporaryFiles = () => readdirSync(tmpdir()).filter(name => name.startsWith("office-seed-")).sort();
+
 test("a pending text seed's diff shows the package's new text and the owner's edit, through a temporary file outside the office that is removed", async () => {
   const text = (value: string): Array<Entry<Seed>> => [{ owner: "preview", namespace: "preview", settings: {}, folder: join(dir, "packages/preview"), root: join(dir, "packages/preview"), value: { destination: "previews/.gitignore", text: value } }];
 
@@ -130,8 +132,7 @@ test("a pending text seed's diff shows the package's new text and the owner's ed
   await run(applySeeds(dir, text("*\n")));
   write(join(dir, "previews/.gitignore"), "*\n# mine\n");
   const before = files();
-  const temporary = () => readdirSync(tmpdir()).filter(name => name.startsWith("office-seed-")).sort();
-  const earlier = temporary();
+  const earlier = temporaryFiles();
   const shown = await run(seedsDiff(dir, text("*\n!keep\n"), "previews/.gitignore"));
   const [packageSide, ownerSide] = shown.split("What you changed");
 
@@ -141,7 +142,7 @@ test("a pending text seed's diff shows the package's new text and the owner's ed
   expect(ownerSide).toContain("\n+# mine");
   expect(ownerSide).not.toContain("!keep");
   expect(files()).toEqual(before);
-  expect(temporary()).toEqual(earlier);
+  expect(temporaryFiles()).toEqual(earlier);
 });
 
 test("printed commands quote a path that needs it, and settle takes a path with a space", async () => {

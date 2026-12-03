@@ -133,11 +133,12 @@ const lockedTools = () => {
   return Object.fromEntries([...read.value].filter(([tool]) => !isOfficeTool(tool)));
 };
 
+const widgetReleases = () => [{ version: "1.0.0", published: "2026-11-01T00:00:00Z", digests: { widget: `sha256:${"a".repeat(64)}` } }];
+
 test("a handle names its tool and executables, once the setup yields it", async () => {
   const added: Array<unknown> = [];
   const ctx: AddContext = { add: (_registry, value) => Effect.sync(() => void added.push(value)) };
-  const releases = () => [{ version: "1.0.0", published: "2026-11-01T00:00:00Z", digests: { widget: `sha256:${"a".repeat(64)}` } }];
-  const widget = { name: "widget", versionSetting: "version", install: mise.task("stage-widget"), releases, bin: ["widget", "widgetd", "widget"] };
+  const widget = { name: "widget", versionSetting: "version", install: mise.task("stage-widget"), releases: widgetReleases, bin: ["widget", "widgetd", "widget"] };
 
   const requiring = tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: ["bun", "bun"], postinstall: "scripts/after.ts" });
   const providing = tools.provide(ctx, widget);
@@ -147,7 +148,7 @@ test("a handle names its tool and executables, once the setup yields it", async 
   expect(forgotten).not.toHaveProperty("name");
   expect(added).toEqual([]);
   expect(await runEffect(Effect.all([requiring, providing]))).toEqual([{ name: "bun", bin: ["bun"], minimum: "1.4.4" }, { name: "widget", bin: ["widget", "widgetd"] }]);
-  expect(added).toEqual([{ name: "bun", minimum: "1.4.4", bin: ["bun"], postinstall: "scripts/after.ts" }, { name: "widget", versionSetting: "version", install: { task: "stage-widget" }, releases, bin: ["widget", "widgetd"] }]);
+  expect(added).toEqual([{ name: "bun", minimum: "1.4.4", bin: ["bun"], postinstall: "scripts/after.ts" }, { name: "widget", versionSetting: "version", install: { task: "stage-widget" }, releases: widgetReleases, bin: ["widget", "widgetd"] }]);
 });
 
 test("a requirement needs a tested exact minimum and its executables; a provision a release list function", () => {
@@ -282,13 +283,13 @@ test("machine.toml's entry for a required tool must be one exact version, in a f
   ]);
 });
 
-test("machine.toml's entry for a required tool that isn't one exact version is refused before publication", async () => {
-  const not = (shown: string) => `machine.toml gives tool bun ${shown}, which isn't one exact version, and package alpha requires it as core:bun: pin one exact version there, or remove the entry`;
+const notOneVersion = (shown: string) => `machine.toml gives tool bun ${shown}, which isn't one exact version, and package alpha requires it as core:bun: pin one exact version there, or remove the entry`;
 
+test("machine.toml's entry for a required tool that isn't one exact version is refused before publication", async () => {
   await refused([
-    [machine('[tools]\nbun = "latest"\n'), ["alpha"], not('"latest"')],
-    [machine('[tools]\nbun = ["1.4.4", "1.4.5"]\n'), ["alpha"], not('["1.4.4","1.4.5"]')],
-    [machine('[tools]\nbun = { version = "prefix:1.4" }\n'), ["alpha"], not('{"version":"prefix:1.4"}')],
+    [machine('[tools]\nbun = "latest"\n'), ["alpha"], notOneVersion('"latest"')],
+    [machine('[tools]\nbun = ["1.4.4", "1.4.5"]\n'), ["alpha"], notOneVersion('["1.4.4","1.4.5"]')],
+    [machine('[tools]\nbun = { version = "prefix:1.4" }\n'), ["alpha"], notOneVersion('{"version":"prefix:1.4"}')],
   ]);
 });
 

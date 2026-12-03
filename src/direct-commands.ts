@@ -168,7 +168,7 @@ export const dispatchCommand = Effect.fn("directCommands.dispatchCommand")(funct
 
   // A handler's failure is the command's one line.
   const result = yield* (command.result?.(inputs) ?? command.run?.(inputs) ?? Effect.void).pipe(
-    Effect.catch(error => Effect.fail(error instanceof OfficeError ? error : new OfficeError({ message: error.message.replace(/(?:\r\n?|\n)+/g, "; ") }))),
+    Effect.catch(error => Effect.fail(error instanceof OfficeError ? error : new OfficeError({ message: error.message.replaceAll(/(?:\r\n?|\n)+/g, "; ") }))),
   );
 
   if (command.result) {

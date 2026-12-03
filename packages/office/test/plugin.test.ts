@@ -35,6 +35,10 @@ const skill = (id: string, path: string) => Schema.decodeUnknownSync(Skill.Info)
 
 const toolEditor = (add: (info: Tool.Info) => void): ToolEditor => ({ add, list: () => [], get: () => undefined, namespace: () => {}, update: () => {}, remove: () => {} });
 
+const next = (waiting: Array<() => void>) => new Promise<void>(resolve => {
+  waiting.push(resolve);
+});
+
 /** The office plugin started with fake domains that apply skill transforms in registration order, as OpenCode does. */
 async function started(settings: { ignore_claude_synced_skills: boolean; ignore_skill_folders: Array<string> }) {
   const plugin = await officePlugin("office", office, { office: settings });
@@ -59,14 +63,12 @@ async function started(settings: { ignore_claude_synced_skills: boolean; ignore_
       update: () => {},
     };
 
-    for (const transform of [...transforms]) {
+    for (const transform of transforms) {
       transform(editor);
     }
 
     return skills;
   };
-
-  const next = (waiting: Array<() => void>) => new Promise<void>(resolve => waiting.push(resolve));
 
   close = await startPlugin(plugin, effectPluginContext({
     location,
@@ -148,6 +150,8 @@ test("a session gets the office's guidance once while it is unchanged and the co
   expect(plugin.tools.map(tool => [tool.name, tool.options])).toEqual([["compact_session", { codemode: false }]]);
 });
 
+const served = (bearer: string): Mcp.ServerConfig => ({ type: "remote", url: "http://127.0.0.1:49375/mcp?elicitation_mode=browser", oauth: false, headers: { Authorization: `Bearer ${bearer}` } });
+
 test("the office's Executor is served once up has written its address, with the key office executor token gives; a new key reloads the servers, and a key office can't give removes it", async () => {
   const bin = join(dir, "bin");
   const key = join(dir, "key");
@@ -162,7 +166,6 @@ test("the office's Executor is served once up has written its address, with the 
 
   try {
     const plugin = await started({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
-    const served = (bearer: string): Mcp.ServerConfig => ({ type: "remote", url: "http://127.0.0.1:49375/mcp?elicitation_mode=browser", oauth: false, headers: { Authorization: `Bearer ${bearer}` } });
 
     expect(plugin.servers().size).toBe(0);
 

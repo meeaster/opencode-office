@@ -151,6 +151,8 @@ const typescriptVersion = "7.0.2";
 /** What deploy reports while it works and whether it shows the type-checker's output as it runs. */
 export type Reporting = { line(text: string): Effect.Effect<void>; progress(text: string): Effect.Effect<void>; verbose: boolean };
 
+const outputLines = (output: Stream.Stream<Uint8Array, PlatformError.PlatformError>) => output.pipe(Stream.decodeText(), Stream.splitLines);
+
 /**
  * Runs Bun: the process running this package, which is the office executable acting as Bun
  * (`BUN_BE_BUN`), or Bun itself from a checkout. Its output streams to standard error with
@@ -163,9 +165,8 @@ const bun = Effect.fnUntraced(function* (args: ReadonlyArray<string>, cwd: strin
 
   const status = yield* Effect.scoped(Effect.gen(function* () {
     const child = yield* spawner.spawn(command);
-    const lines = (output: Stream.Stream<Uint8Array, PlatformError.PlatformError>) => output.pipe(Stream.decodeText(), Stream.splitLines);
 
-    yield* Stream.merge(lines(child.stdout), lines(child.stderr)).pipe(Stream.runForEach(line => reporting.verbose ? Console.error(line) : Effect.sync(() => kept.push(line))));
+    yield* Stream.merge(outputLines(child.stdout), outputLines(child.stderr)).pipe(Stream.runForEach(line => reporting.verbose ? Console.error(line) : Effect.sync(() => kept.push(line))));
 
     return yield* child.exitCode;
   }));

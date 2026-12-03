@@ -260,6 +260,8 @@ function facts(office: Office, declared: Declared, launch: LaunchProfile, script
 
 type Rendered = { ok: true; desired: Desired } | { ok: false; problem: string; refused?: true };
 
+const attempt = <A>(run: () => A) => Effect.try({ try: run, catch: error => error });
+
 /**
  * Renders a declared unit and measures its launch inputs; a problem when a tool isn't the verified
  * applied release or a file is missing, or, `refused` even while the unit runs, when the text reaches other units.
@@ -268,7 +270,6 @@ const render = Effect.fnUntraced(function* (office: Office, declared: Declared) 
   const fs = yield* FileSystem.FileSystem;
   const what = `user unit ${declared.unit.id} of package ${declared.owner}`;
   const { unit, dir } = declared;
-  const attempt = <A>(run: () => A) => Effect.try({ try: run, catch: error => error });
 
   return yield* Effect.gen(function* () {
     const inputs: Array<Array<string>> = [];

@@ -185,13 +185,13 @@ test("a required package can contribute a host PATH entry without a settings ent
   expect((await run(hostEnvironment(office, packages))).environment.path).toContain(join(tools.dir, "bin"));
 });
 
+const hostPackage = (name: string) => definitionText(`{
+  host: { path: ["${name}-bin"], env: { ${name.toUpperCase()}_HOME: "/opt/${name}" } },
+  setup: ctx => installs.add(ctx, { name: "install", description: "Install", destination: "~/.local/bin/${name}", ready: "~/.local/bin/${name}", script: "install.ts", executable: true }),
+}`, 'const installs = Registry.define({ id: "mise-integration.installs", schema: Schema.Struct({}) });');
+
 test("a package that fails to read stops sync: a deselected package's machine inputs stay with everyone else's", async () => {
   const { office } = fixture;
-
-  const host = (name: string) => definitionText(`{
-    host: { path: ["${name}-bin"], env: { ${name.toUpperCase()}_HOME: "/opt/${name}" } },
-    setup: ctx => installs.add(ctx, { name: "install", description: "Install", destination: "~/.local/bin/${name}", ready: "~/.local/bin/${name}", script: "install.ts", executable: true }),
-  }`, 'const installs = Registry.define({ id: "mise-integration.installs", schema: Schema.Struct({}) });');
 
   makeOffice(office, { firewall: false });
   const config = join(office, "office.yaml");
@@ -199,7 +199,7 @@ test("a package that fails to read stops sync: a deselected package's machine in
   write(config, `${initial}  - name: other\n`);
 
   for (const name of ["demo", "other"]) {
-    writePackage(join(office, `packages/${name}/office.ts`), host(name));
+    writePackage(join(office, `packages/${name}/office.ts`), hostPackage(name));
     write(join(office, `packages/${name}/install.ts`), "");
   }
 
@@ -221,7 +221,7 @@ test("a package that fails to read stops sync: a deselected package's machine in
   expect(existsSync(join(office, ".office/mise/other.toml"))).toBe(true);
   expect(readFileSync(hostFolders().envFile, "utf8")).toBe(env);
   // Fixed, the next sync withdraws the deselected package's inputs.
-  writePackage(join(office, "packages/demo/office.ts"), host("demo"));
+  writePackage(join(office, "packages/demo/office.ts"), hostPackage("demo"));
   expect((await syncPackages()).join("\n")).not.toContain("FAILED");
   expect(lstatSync(link("other"), { throwIfNoEntry: false })).toBeUndefined();
   expect(readFileSync(hostFolders().envFile, "utf8")).not.toContain("/other/other-bin");
@@ -229,33 +229,33 @@ test("a package that fails to read stops sync: a deselected package's machine in
   expect(readFileSync(hostFolders().envFile, "utf8")).toContain("/demo/demo-bin");
 });
 
+function pathErrors(path: Array<string>) {
+  const result = parseManifest("bad", { host: { path } });
+
+  return Result.isSuccess(result) ? [] : result.failure;
+}
+
 test("host PATH entries cannot contain shell code, PATH separators or parent traversal", () => {
-  const errors = (path: Array<string>) => {
-    const result = parseManifest("bad", { host: { path } });
-
-    return Result.isSuccess(result) ? [] : result.failure;
-  };
-
-  expect(errors(["$HOME/bin"])).toEqual([expect.stringContaining("host.path[0]: must be a folder such as ~/.local/bin")]);
-  expect(errors(["a:b"])).toHaveLength(1);
-  expect(errors(["../elsewhere"])).toEqual(["host.path[0]: must not climb out with .."]);
-  expect(errors(["bin", "~/x", "/opt/y"])).toEqual([]);
+  expect(pathErrors(["$HOME/bin"])).toEqual([expect.stringContaining("host.path[0]: must be a folder such as ~/.local/bin")]);
+  expect(pathErrors(["a:b"])).toHaveLength(1);
+  expect(pathErrors(["../elsewhere"])).toEqual(["host.path[0]: must not climb out with .."]);
+  expect(pathErrors(["bin", "~/x", "/opt/y"])).toEqual([]);
 });
 
+function envErrors(env: unknown) {
+  const result = parseManifest("bad", { host: { env } });
+
+  return Result.isSuccess(result) ? [] : result.failure;
+}
+
 test("host variables take a name office doesn't set itself and one line of plain text, or that with when", () => {
-  const errors = (env: unknown) => {
-    const result = parseManifest("bad", { host: { env } });
-
-    return Result.isSuccess(result) ? [] : result.failure;
-  };
-
-  expect(errors({ PATH: "/bin" })).toEqual(["host.env.PATH: is set by office itself, or changes how a shell runs"]);
-  expect(errors({ OFFICE_DIR: "x", OPENCODE_DISABLE_AUTOUPDATE: "0" })).toHaveLength(2);
-  expect(errors({ "NOT-A-NAME": "x" })).toEqual(["host.env.NOT-A-NAME: must be an environment variable name"]);
-  expect(errors({ DEMO: "two\nlines" })).toHaveLength(1);
-  expect(errors({ DEMO: { value: "1", when: "sometimes" } })).toHaveLength(1);
-  expect(errors({ DEMO: { when: "managed-host" } })).toHaveLength(1);
-  expect(errors({ DISABLE_AUTOUPDATER: { value: 1, when: "managed-host" }, DEMO: true })).toEqual([]);
+  expect(envErrors({ PATH: "/bin" })).toEqual(["host.env.PATH: is set by office itself, or changes how a shell runs"]);
+  expect(envErrors({ OFFICE_DIR: "x", OPENCODE_DISABLE_AUTOUPDATE: "0" })).toHaveLength(2);
+  expect(envErrors({ "NOT-A-NAME": "x" })).toEqual(["host.env.NOT-A-NAME: must be an environment variable name"]);
+  expect(envErrors({ DEMO: "two\nlines" })).toHaveLength(1);
+  expect(envErrors({ DEMO: { value: "1", when: "sometimes" } })).toHaveLength(1);
+  expect(envErrors({ DEMO: { when: "managed-host" } })).toHaveLength(1);
+  expect(envErrors({ DISABLE_AUTOUPDATER: { value: 1, when: "managed-host" }, DEMO: true })).toEqual([]);
 });
 
 test("check finds the line that sources the environment file through a linked startup file, or a file it sources, or the shell's own variable", async () => {

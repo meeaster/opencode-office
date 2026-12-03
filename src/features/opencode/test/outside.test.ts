@@ -247,19 +247,20 @@ test("warns about an outside skill or plugin with the name of one the office pro
   ]);
 });
 
+const claudeNoteFor = (names: Array<string>, path: string) => run(claudeNote(names.map(name => ({ name })), path));
+
 test("a claude on PATH in an office that doesn't select the claude package gets a note naming the entry that brings the instructions", async () => {
   const empty = join(dir, "empty bin");
   const tools = join(dir, "tool bin");
   const claude = join(tools, "claude");
-  const note = (names: Array<string>, path: string) => run(claudeNote(names.map(name => ({ name })), path));
 
   mkdirSync(empty);
   mkdirSync(tools);
   writeFileSync(claude, "not executable\n");
-  expect(await note([], `${empty}:${tools}`)).toBeUndefined();
+  expect(await claudeNoteFor([], `${empty}:${tools}`)).toBeUndefined();
 
   chmodSync(claude, 0o755);
-  expect(await note([], `${empty}:${tools}`)).toBe(`Claude Code is on PATH (${claude}), and Claude Code sessions here get none of the office's instructions; \`- name: claude\` under packages in office.yaml brings them`);
-  expect(await note(["claude"], `${empty}:${tools}`)).toBeUndefined();
-  expect(await note([], empty)).toBeUndefined();
+  expect(await claudeNoteFor([], `${empty}:${tools}`)).toBe(`Claude Code is on PATH (${claude}), and Claude Code sessions here get none of the office's instructions; \`- name: claude\` under packages in office.yaml brings them`);
+  expect(await claudeNoteFor(["claude"], `${empty}:${tools}`)).toBeUndefined();
+  expect(await claudeNoteFor([], empty)).toBeUndefined();
 });

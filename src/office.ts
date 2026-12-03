@@ -169,9 +169,9 @@ function setField(text: string, key: string, field: string, value: string): Resu
   }
 
   const [first] = block.items;
-  const last = block.items[block.items.length - 1];
+  const last = block.items.at(-1);
   const start = isNode(first.key) ? first.key.range?.[0] : undefined;
-  const end = isNode(last.value) ? last.value.range?.[1] : isNode(last.key) ? last.key.range?.[1] : undefined;
+  const end = last === undefined ? undefined : isNode(last.value) ? last.value.range?.[1] : isNode(last.key) ? last.key.range?.[1] : undefined;
 
   if (start === undefined || end === undefined) {
     return Result.fail(`office.yaml: set ${key}.${field} by hand`);

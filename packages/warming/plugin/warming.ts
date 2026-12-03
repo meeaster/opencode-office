@@ -144,6 +144,10 @@ export interface WarmingOptions {
   readonly changed: (sessionID: string) => Effect.Effect<void>;
 }
 
+const accounting = (sessionID: string) => <A, E>(effect: Effect.Effect<A, E>) => effect.pipe(
+  Effect.catchCause(cause => Effect.logWarning(`warming: cannot count the cost of ${sessionID}`, cause)),
+);
+
 /**
  * Per-session keep-alive timers. The plugin feeds it OpenCode's hooks and events; it reads time
  * from Effect's Clock, so tests drive it with TestClock.
@@ -186,10 +190,6 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: Warming
 
     yield* storage.set(key, add(totalsOf(yield* storage.get(key)), change));
   }));
-
-  const accounting = (sessionID: string) => <A, E>(effect: Effect.Effect<A, E>) => effect.pipe(
-    Effect.catchCause(cause => Effect.logWarning(`warming: cannot count the cost of ${sessionID}`, cause)),
-  );
 
   /** A model's prices; none when they can't be read, as when models.dev is out of reach with no copy saved. */
   const pricesOf = (model: ModelRef) => options.prices(model).pipe(

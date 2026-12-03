@@ -148,7 +148,7 @@ const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, s
     // An installed exact request resolves to itself. For an uninstalled candidate, ask
     // mise to distinguish an exact pin from a range rather than guessing its syntax.
     if (row?.current !== pin.version) {
-      if (row?.current != null) {
+      if (row !== undefined && row.current !== null) {
         continue;
       }
 
@@ -228,9 +228,9 @@ function versionEdit(document: Document, text: string, tool: PinnedTool, version
 
   if (entry === undefined && isMap(map) && map.flow !== true && map.items.length > 0) {
     const first = map.items[0].key;
-    const last = map.items[map.items.length - 1];
+    const last = map.items.at(-1);
     const indent = isNode(first) && first.range !== undefined && first.range !== null ? columnOf(text, first.range[0]) : 2;
-    const end = isNode(last.value) ? last.value.range?.[1] : isNode(last.key) ? last.key.range?.[1] : undefined;
+    const end = last === undefined ? undefined : isNode(last.value) ? last.value.range?.[1] : isNode(last.key) ? last.key.range?.[1] : undefined;
 
     if (end !== undefined) {
       const at = nextLine(text, Math.max(end - 1, 0));
@@ -378,6 +378,8 @@ const bumpShared = Effect.fnUntraced(function* (office: Office, packages: Readon
   return { moves, failures: [], notes };
 });
 
+const bumpedWhere = (move: { file: string }) => (move.file === "mise.toml" || move.file === "office.yaml" ? "" : ` in ${move.file.endsWith("/mise.toml") ? dirname(move.file) : move.file}`);
+
 export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office: Office, stage: Stage, { commit }: { commit: boolean }) {
   const fs = yield* FileSystem.FileSystem;
   // The office's own files only: never one inside a working repository or under references/. The
@@ -487,8 +489,7 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
   }
 
   if (commit && report.length > 0) {
-    const where = (move: { file: string }) => (move.file === "mise.toml" || move.file === "office.yaml" ? "" : ` in ${move.file.endsWith("/mise.toml") ? dirname(move.file) : move.file}`);
-    const subject = `chore: bump ${report.map((move) => `${move.tool} ${move.from} → ${move.to}${where(move)}`).join(", ")}`;
+    const subject = `chore: bump ${report.map((move) => `${move.tool} ${move.from} → ${move.to}${bumpedWhere(move)}`).join(", ")}`;
     const body = report.map((move) => `- ${move.file}: ${move.tool} ${move.from} → ${move.to}`).join("\n");
 
     const { name, email } = committer(office);

@@ -36,7 +36,7 @@ export type ComposeSource = {
 export const packageComposeFile = "compose.yaml";
 
 /** The office's own services, which no package may define or change. */
-const coreServices = ["executor", "opencode"];
+const coreServices = new Set(["executor", "opencode"]);
 
 /** Applied Compose copies live in subdirectories here; sibling secret files have a separate owner. */
 function servicesState(office: Project): string {
@@ -92,7 +92,7 @@ export function parseCompose(text: string): Result.Result<ComposeFile, Array<str
  * named after the package's namespace, `<namespace>` or `<namespace>-*`, and every published port must bind 127.0.0.1.
  */
 export function composeProblems(namespace: string, text: string): Array<string> {
-  if (coreServices.includes(namespace)) {
+  if (coreServices.has(namespace)) {
     return [`${namespace} is one of the office's own services, so a package with that namespace can't have a ${packageComposeFile}`];
   }
 

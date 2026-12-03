@@ -90,13 +90,14 @@ test("up functions run last and set their own timers; a second up changes them; 
   expect(f.cli(0, "notes", "mode")).toBe("managed-host timers\n");
 }, 60_000);
 
+const markingDefinition = (name: string) => definitionText(`{up: ({office}) => Effect.sync(() => { writeFileSync(join(office.dir, "${name}-up"), ""); })}`, fs);
+
 test("a package that doesn't load stops up before anything starts; an up that throws stops the later ones and leaves what started", async () => {
   const f = fixture("stops");
   rig(f);
-  const marking = (name: string) => definitionText(`{up: ({office}) => Effect.sync(() => { writeFileSync(join(office.dir, "${name}-up"), ""); })}`, fs);
-  writePackage(join(f.dir, "packages/first/office.ts"), marking("first"));
+  writePackage(join(f.dir, "packages/first/office.ts"), markingDefinition("first"));
   writePackage(join(f.dir, "packages/thrower/office.ts"), definitionText('{up: () => Effect.fail(new PackageError({message: "up boom"}))}'));
-  writePackage(join(f.dir, "packages/after/office.ts"), marking("after"));
+  writePackage(join(f.dir, "packages/after/office.ts"), markingDefinition("after"));
   await hostMode(f, "  - name: first\n  - name: thrower\n  - name: after\n");
   f.cli(0, "sync", "--packages");
 

@@ -10,7 +10,6 @@ import { SecureRandom } from "effect/crypto";
 import { isPlatformError } from "effect/PlatformError";
 import type { PlatformError } from "effect/PlatformError";
 import { ChildProcess } from "effect/process";
-import type { ChildProcessSpawner } from "effect/process";
 
 import { renameNoReplace } from "./lib/no-replace.ts";
 import type { RenameError } from "./lib/no-replace.ts";
@@ -274,17 +273,18 @@ const shallowCheckout = Effect.fnUntraced(function* (repo: string, ref: string |
   return checkout;
 });
 
+const licensesIn = (folder: string) => Effect.forEach(licenseNames, name => exists(join(folder, name)).pipe(Effect.map(found => (found ? [name] : [])))).pipe(Effect.map(found => found.flat()));
+
 /** Copies the folder `path` of a checkout into `to`, with the repository's licence when the folder has none of its own. */
 const copyFolder = Effect.fnUntraced(function* (checkout: string, path: string, to: string) {
   const fs = yield* FileSystem.FileSystem;
-  const licenses = (folder: string) => Effect.forEach(licenseNames, name => exists(join(folder, name)).pipe(Effect.map(found => (found ? [name] : [])))).pipe(Effect.map(found => found.flat()));
 
   // Overwriting, as cpSync does.
   yield* fs.copy(join(checkout, path), to, { overwrite: true });
 
-  const [license] = yield* licenses(checkout);
+  const [license] = yield* licensesIn(checkout);
 
-  if (license !== undefined && (yield* licenses(to)).length === 0) {
+  if (license !== undefined && (yield* licensesIn(to)).length === 0) {
     yield* fs.copyFile(join(checkout, license), join(to, license));
   }
 });

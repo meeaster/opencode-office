@@ -74,7 +74,7 @@ const peleRepo = "obsidianmd/pele";
 const mermaidLicense = "https://raw.githubusercontent.com/mermaid-js/mermaid/21f72f07ea22c0af48a3149c550654e80d8e40cb/LICENSE";
 
 // Info only shows the renderer's version; nothing an artifact would draw.
-const skippedTypes = ["info"];
+const skippedTypes = new Set(["info"]);
 const setsColour = /themeVariables|\btheme\s*:|["']theme["']|\b(?:fill|stroke|color)\s*:|rgba?\(|#[0-9a-f]{3,8}\b(?!;)/i;
 const skill = join(root, "packages/artifact-share/skills/share-artifact");
 const references = join(skill, "references");
@@ -128,7 +128,7 @@ const types: Array<{ type: string; keywords: Array<string>; examples: number }> 
 for (const file of corpusFiles.toSorted((a, b) => a.name.localeCompare(b.name))) {
   const type = file.name.match(/^(.+)-docs\.json$/)?.[1];
 
-  if (type === undefined || skippedTypes.includes(type)) {
+  if (type === undefined || skippedTypes.has(type)) {
     continue;
   }
 

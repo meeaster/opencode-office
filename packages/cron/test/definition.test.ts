@@ -55,11 +55,12 @@ function fakeHost(installed: Array<TimerState> = []) {
   return { host, calls };
 }
 
+const refuse = () => Effect.die("not in these tests");
+
 /** The inputs of package demo's jobs in an office of `mode`, with `settings` for the cron package. */
 function inputs(mode: Mode, list: Array<Job>, settings: Settings = {}, args: Array<string> = []) {
   const rows = list.map(value => ({ id: cron.jobs.id, value, owner: "demo", namespace: "demo", settings: {}, folder: join(root, "packages/demo"), root: join(root, "packages/demo") }));
   const entries: Entries = registry => readEntries(rows, registry);
-  const refuse = () => Effect.die("not in these tests");
 
   return { office: { dir: root, name: "test", mode, launcher: "/bin/false" }, machineData: join(root, "state/data/cron"), entries, settings, args, replaceSetting: refuse, exclude: refuse, updateExcluded: refuse, ...fakeHost() };
 }
@@ -129,10 +130,11 @@ test("sync checks every job and returns nothing; a missing script fails naming t
   expect(await failure(definition.sync!(inputs("host", [{ ...digest, script: "absent.sh" }])))).toContain("cron package.demo.digest: absent.sh must be an existing regular script");
 });
 
+const timer = (id: string, change: Partial<TimerState> = {}): TimerState => ({ id, files: "pair", active: true, calendar: "*-*-* 06:15:00 UTC", persistent: true, ...change });
+const checked = (installed: Array<TimerState>, settings: Settings = {}) => run(definition.check!({ ...inputs("host", [digest], settings), host: fakeHost(installed).host }));
+
 test("check names a timer missing, inactive, with another schedule or no longer wanted, and reports nothing when they match", async () => {
   write("packages/demo/digest.sh", "true");
-  const timer = (id: string, change: Partial<TimerState> = {}): TimerState => ({ id, files: "pair", active: true, calendar: "*-*-* 06:15:00 UTC", persistent: true, ...change });
-  const checked = (installed: Array<TimerState>, settings: Settings = {}) => run(definition.check!({ ...inputs("host", [digest], settings), host: fakeHost(installed).host }));
 
   expect(await checked([timer("package.demo.digest")])).toEqual([]);
   expect(await checked([])).toEqual([{ level: "failed", message: "office-test-cron-package.demo.digest.timer is missing (run office up)" }]);

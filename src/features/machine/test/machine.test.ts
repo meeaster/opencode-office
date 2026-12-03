@@ -136,7 +136,7 @@ test("a service can load only the verified environment of the office that instal
 
   writeFileSync(record, "broken record");
   expect((await failureOf(serviceEnvironment(office))).message).toContain("not JSON");
-  writeFileSync(record, original.replace(/"sha256": "[a-f0-9]{64}"/g, `"sha256": "${"0".repeat(64)}"`));
+  writeFileSync(record, original.replaceAll(/"sha256": "[a-f0-9]{64}"/g, `"sha256": "${"0".repeat(64)}"`));
   expect((await failureOf(serviceEnvironment(office))).message).toContain("changed");
   writeFileSync(record, original);
   writeFileSync(file, "echo replaced");

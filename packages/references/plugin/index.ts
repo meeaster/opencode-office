@@ -1,8 +1,7 @@
 // Lists the references the last sync resolved in every session, read again at each prompt so a
 // sync's new list reaches sessions already open. Writes nothing.
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { Effect, Result, Schema } from "effect";
 import { Plugin } from "@opencode/plugin/effect";
 import { officeRootOf } from "@office/sdk/applied-settings";
@@ -44,7 +43,7 @@ export function listing(text: string | undefined): string {
 export default Plugin.define({
   id: "references",
   effect: ctx => Effect.gen(function* () {
-    const office = yield* Effect.orDie(officeRootOf(dirname(fileURLToPath(import.meta.url))));
+    const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const path = join(office, resolvedPath);
     // The text last attached to each session, so an unchanged list isn't announced again.
     const attached = new Map<string, string>();

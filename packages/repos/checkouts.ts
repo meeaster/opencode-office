@@ -61,6 +61,8 @@ const within = Effect.fnUntraced(function* (path: string, folder: string) {
   return real === folder || real.startsWith(folder + sep);
 });
 
+const foundOther = (problem: string): Found => ({ kind: "other", problem });
+
 /**
  * What is at `repos/<name>/` in the office at `office`, read without a network or a write. For a
  * checkout sync manages (`managed`, one with a URL), a link at `repos/` or at the folder, or Git
@@ -71,10 +73,9 @@ export const inspect = Effect.fn("repos.inspect")(function* (office: string, nam
   const fs = yield* FileSystem.FileSystem;
   const root = join(office, checkoutRoot);
   const dir = join(root, name);
-  const other = (problem: string): Found => ({ kind: "other", problem });
 
   if (managed && (yield* entryAt(root, false))?.type === "SymbolicLink") {
-    return other(`is inside ${checkoutRoot}/, which is a link; sync writes only to folders of the office's own`);
+    return foundOther(`is inside ${checkoutRoot}/, which is a link; sync writes only to folders of the office's own`);
   }
   const entry = yield* entryAt(dir, !managed);
 
@@ -83,17 +84,17 @@ export const inspect = Effect.fn("repos.inspect")(function* (office: string, nam
   }
 
   if (entry.type === "SymbolicLink") {
-    return other("is a link; sync writes only to folders of the office's own");
+    return foundOther("is a link; sync writes only to folders of the office's own");
   }
 
   if (entry.type !== "Directory") {
-    return other("is not a folder");
+    return foundOther("is not a folder");
   }
   const top = yield* gitValue(["rev-parse", "--show-toplevel"], dir);
 
   // A plain folder answers with the office's repository, so only a checkout rooted here counts.
   if (top === undefined || (yield* fs.realPath(top)) !== (yield* fs.realPath(dir))) {
-    return other("is not a Git checkout of its own");
+    return foundOther("is not a Git checkout of its own");
   }
 
   if (!managed) {
@@ -103,7 +104,7 @@ export const inspect = Effect.fn("repos.inspect")(function* (office: string, nam
   // folder included, which may be another checkout under repos/, never a folder elsewhere.
   const metadata = (yield* gitValue(["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], dir))?.split("\n");
   const inside = yield* fs.realPath(root);
-  const outside = other(`keeps its Git metadata outside ${checkoutRoot}/; sync writes only to folders of the office's own`);
+  const outside = foundOther(`keeps its Git metadata outside ${checkoutRoot}/; sync writes only to folders of the office's own`);
 
   if (metadata === undefined || metadata.length !== 2) {
     return outside;

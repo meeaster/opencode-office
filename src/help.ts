@@ -108,7 +108,7 @@ export function helpText(root: Command.Command.Any, doc: HelpDoc.HelpDoc): strin
 
 /** Typed text with its control characters written out, so a word given can't start a line of its own. */
 function escaped(text: string): string {
-  return text.replace(/[\u0000-\u001f\u007f]/g, character => `\\x${character.charCodeAt(0).toString(16).padStart(2, "0")}`);
+  return text.replaceAll(/[\u0000-\u001f\u007f]/g, character => `\\x${character.charCodeAt(0).toString(16).padStart(2, "0")}`);
 }
 
 /** The parser's message for `error`, with the words the user typed in it escaped. */

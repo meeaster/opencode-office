@@ -38,8 +38,9 @@ test("the installer is OpenAI's, refused when its download isn't a shell script,
   expect(installerCommand("/tmp/x/install.sh")).toEqual(["sh", "/tmp/x/install.sh"]);
 });
 
+const npm = (dir: string) => dir === "/npm/bin" || dir === "/opt/homebrew/bin";
+
 test("the installer gets its install folder first on PATH and no other folder holding a codex, so it never writes a startup file", () => {
-  const npm = (dir: string) => dir === "/npm/bin" || dir === "/opt/homebrew/bin";
   const env = { HOME: "/h", PATH: "/usr/local/bin:/npm/bin:/h/.local/bin:/opt/homebrew/bin:/usr/bin", CODEX_NON_INTERACTIVE: "false", LANG: "C" };
 
   expect(installerEnvironment(env, npm)).toEqual({ HOME: "/h", LANG: "C", CODEX_NON_INTERACTIVE: "1", PATH: "/h/.local/bin:/usr/local/bin:/usr/bin" });

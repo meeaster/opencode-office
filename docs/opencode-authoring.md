@@ -41,7 +41,7 @@ setup: ctx => Effect.gen(function* () {
 
 `edition` here is an ordinary setting of the example package. On the next `office sync --packages`, `notes-only` withdraws the package's server plugin. Not registering a desktop panel stops copying and registering it; it **does not uninstall** a shared bundle or edit the machine's existing registration. For a managed package, sync updates the same real folder even when the registered server directory changes.
 
-**What the plugin owns.** OpenCode discovers `.opencode/plugins/<name>` for every folder of the office. For a local package it is a relative link to the registered directory in `packages/<name>/`, whose imports resolve as in your editor. For a Git package, sync bundles each part OpenCode loads from the registered directory (`index` or `server`, `tui`, `rpc`) into one `<part>.js` with what it imports but what OpenCode supplies, and delivers those files alone: `@office/sdk/…` and another package's `@office/<name>/…` exports resolve through the published set's links, and a relative import may leave the registered directory as long as it stays in the package. Bundling runs none of the package's code (a macro import is refused). An import that resolves to nothing fails that package's delivery, naming the file and the import, and keeps its last delivery; `office check` names it too. A built-in package's plugin is the bundle the CLI's build made. No author builds or commits a bundle. Files beside the plugin aren't delivered with a Git package's bundle: read package assets from the package's folder, which `packageFolderOf(dirname(fileURLToPath(import.meta.url)), "<name>")` from `@office/sdk/applied-settings` finds from the plugin's own folder, local or pulled alike: `packages/<name>/` for a local package, whose plugin is linked there, and the installed copy `.office/packages/<name>/` for any other. The plugin registers its own skills, tools, MCP servers, hooks and RPC. Use `skills.add` from `@office/skills` to offer a standalone skill the office can enable by ID.
+**What the plugin owns.** OpenCode discovers `.opencode/plugins/<name>` for every folder of the office. For a local package it is a relative link to the registered directory in `packages/<name>/`, whose imports resolve as in your editor. For a Git package, sync bundles each part OpenCode loads from the registered directory (`index` or `server`, `tui`, `rpc`) into one `<part>.js` with what it imports but what OpenCode supplies, and delivers those files alone: `@office/sdk/…` and another package's `@office/<name>/…` exports resolve through the published set's links, and a relative import may leave the registered directory as long as it stays in the package. Bundling runs none of the package's code (a macro import is refused). An import that resolves to nothing fails that package's delivery, naming the file and the import, and keeps its last delivery; `office check` names it too. A built-in package's plugin is the bundle the CLI's build made. No author builds or commits a bundle. Files beside the plugin aren't delivered with a Git package's bundle: read package assets from the package's folder, which `packageFolderOf(import.meta.dirname, "<name>")` from `@office/sdk/applied-settings` finds from the plugin's own folder, local or pulled alike: `packages/<name>/` for a local package, whose plugin is linked there, and the installed copy `.office/packages/<name>/` for any other. The plugin registers its own skills, tools, MCP servers, hooks and RPC. Use `skills.add` from `@office/skills` to offer a standalone skill the office can enable by ID.
 
 **Contract.** Use relative paths from this package's directory: one existing directory for the server and one existing regular `.cjs` file for the panel. Absolute, traversal and redirected paths are refused, as are symlinks inside a copy source. Each registry's schema refuses a malformed path, and a second server directory or panel from the same package fails gathering before publication. A missing path fails delivery, naming the package. Sync owns plugin copies by [receipt](opencode-sources.md#who-owns-each-source) and recognizes local plugin links by their target. Sync never edits an OpenCode config for server plugins.
 
@@ -70,8 +70,7 @@ A package's plugin is an ordinary OpenCode plugin on OpenCode's Effect API, [`@o
 ```ts
 // packages/notes/plugin/index.ts
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { Effect, Option, Ref, Result, Schema, Stream } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
 import { officeRootOf, watchAppliedSettingsAs } from "@office/sdk/applied-settings";
@@ -91,7 +90,7 @@ const readSkill = Effect.fn("notes.readSkill")(function* (path: string) {
 export default Plugin.define({
   id: "notes",
   effect: ctx => Effect.gen(function* () {
-    const office = yield* Effect.orDie(officeRootOf(dirname(fileURLToPath(import.meta.url))));
+    const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const path = join(office, "packages/notes/skills/notes/SKILL.md");
     const enabled = yield* Ref.make(false);
     const last = yield* Ref.make(Option.none<Skill.Info>());

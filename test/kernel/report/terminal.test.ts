@@ -52,7 +52,7 @@ test("rapid repo replacements share a frame sized in terminal columns", async ()
     yield* repo.done("ok");
     yield* stage.done();
   `, `Object.defineProperty(process.stdout, "columns", { value: 40 });`);
-  const labels = Array.from(output.matchAll(/(\d+\/26 done[^\x1b\r\n]*)/g), (match) => match[1]);
+  const labels = Array.from(output.matchAll(/(\d+\/26 done[^\u001B\r\n]*)/g), (match) => match[1]);
 
   expect(labels).toHaveLength(2);
   expect(labels[1]).toContain("25/26");
@@ -68,11 +68,11 @@ test("the Tools indicator animates without erasing or repeating an unchanged lab
     yield* tools.done();
   `);
   const label = "Tools: checking the office's tools";
-  const live = output.slice(output.indexOf(label) + label.length, output.indexOf("\x1b[?25h"));
+  const live = output.slice(output.indexOf(label) + label.length, output.indexOf("\u001B[?25h"));
 
   expect(output.split(label)).toHaveLength(2);
   expect(live).toMatch(/◐|◓|◑/);
-  expect(live).not.toContain("\x1b[J");
+  expect(live).not.toContain("\u001B[J");
 });
 
 test("a stage's lines wait until something pauses it, and a long value wraps inside the closing box", async () => {
@@ -85,7 +85,7 @@ test("a stage's lines wait until something pauses it, and a long value wraps ins
     yield* stage.done("passed");
     yield* reporter.finish([{ title: "Next steps", items: [{ label: "Open", value: "https://example.com/" + "a".repeat(40) }] }]);
   `, `Object.defineProperty(process.stdout, "columns", { value: 40 });`);
-  const plain = output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
+  const plain = output.replaceAll(/\u001B\[[0-9;?]*[A-Za-z]/g, "");
   const box = plain.split("\n").filter(line => line.startsWith("│  ") && line.endsWith("│"));
 
   expect(plain.indexOf("System check: ok")).toBeLessThan(plain.indexOf("office check"));

@@ -81,6 +81,8 @@ export const writeSdk = Effect.fn("links.writeSdk")(function* (folder: string) {
 
 export const editorLinks = "packages/node_modules/@office";
 
+const leftAsItIs = (what: string, kind: string): Array<Change> => [`${what} is not Office's ${kind}; left as it is, so editors may not resolve @office imports (move it aside and sync to restore the link)`];
+
 /**
  * Points `packages/node_modules/@office` at the published set's links, so an editor (and a run
  * from source) resolves a local package's `@office/…` imports. The compiled office doesn't use
@@ -92,7 +94,6 @@ export const editorLinks = "packages/node_modules/@office";
 export const linkForEditors = Effect.fn("links.linkForEditors")(function* (dir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = join(dir, editorLinks);
-  const left = (what: string, kind: string): Array<Change> => [`${what} is not Office's ${kind}; left as it is, so editors may not resolve @office imports (move it aside and sync to restore the link)`];
 
   const linked = Effect.gen(function* () {
     if (!(yield* fs.exists(join(dir, "packages")))) {
@@ -101,13 +102,13 @@ export const linkForEditors = Effect.fn("links.linkForEditors")(function* (dir: 
     const parent = yield* entryAt(dirname(path));
 
     if (parent && parent.type !== "Directory") {
-      return left(dirname(editorLinks), "folder");
+      return leftAsItIs(dirname(editorLinks), "folder");
     }
     const target = relative(dirname(path), packageLinks(installedRoot(dir)));
     const entry = yield* entryAt(path);
 
     if (entry && entry.type !== "SymbolicLink") {
-      return left(editorLinks, "link");
+      return leftAsItIs(editorLinks, "link");
     }
 
     if (entry && (yield* fs.readLink(path)) === target) {

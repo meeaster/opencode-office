@@ -138,38 +138,39 @@ export const readPackageJson = Effect.fn("manifest.readPackageJson")(function* (
   return yield* readChecked(dir, name, kind).pipe(Effect.catchTag("PlatformError", (error): Effect.Effect<Result.Result<PackageJson, Array<string>>> => Effect.succeed(Result.fail([error.message]))));
 });
 
+const packageJsonFailure = (...errors: Array<string>): Result.Result<PackageJson, Array<string>> => Result.fail(errors);
+
 const readChecked = Effect.fnUntraced(function* (dir: string, name: string, kind: "local" | "built-in" | "remote") {
   const fs = yield* FileSystem.FileSystem;
   const path = join(dir, "package.json");
-  const fail = (...errors: Array<string>): Result.Result<PackageJson, Array<string>> => Result.fail(errors);
 
   if (!(yield* exists(path))) {
-    return fail(`no package.json; ${missingHint(name, kind)}`);
+    return packageJsonFailure(`no package.json; ${missingHint(name, kind)}`);
   }
   const text = yield* fs.readFile(path).pipe(Effect.map(bytes => utf8.decode(bytes)), Effect.result);
 
   if (Result.isFailure(text)) {
-    return fail(`package.json: ${text.failure.message}`);
+    return packageJsonFailure(`package.json: ${text.failure.message}`);
   }
   const document = parseJson(text.success);
 
   if (Result.isFailure(document)) {
-    return fail(`package.json: ${document.failure}`);
+    return packageJsonFailure(`package.json: ${document.failure}`);
   }
   const read = decode(schema, document.success);
 
   if (Result.isFailure(read)) {
-    return fail(...read.failure.map(error => `package.json: ${error}`));
+    return packageJsonFailure(...read.failure.map(error => `package.json: ${error}`));
   }
   const { name: found, description, office, exports } = read.success;
 
   if (found !== `${scope}${name}`) {
-    return fail(`package.json names ${found}; expected ${scope}${name}`);
+    return packageJsonFailure(`package.json names ${found}; expected ${scope}${name}`);
   }
   const definition = yield* packageFile(dir, office.definition);
 
   if (!definition.ok) {
-    return fail(`office.definition ${definition.problem}`);
+    return packageJsonFailure(`office.definition ${definition.problem}`);
   }
   const dependencies = (office.dependencies ?? []).map(entry => entry.slice(scope.length));
   const integrations = new Map<string, string>();
@@ -181,25 +182,25 @@ const readChecked = Effect.fnUntraced(function* (dir: string, name: string, kind
     const at = `office.integrations ${provider}`;
 
     if (key === sdkName) {
-      return fail(`${at}: ${scope}${sdkName} is always available, so it is no optional provider; remove it`);
+      return packageJsonFailure(`${at}: ${scope}${sdkName} is always available, so it is no optional provider; remove it`);
     }
 
     if (key === name) {
-      return fail(`${at}: names the package itself; remove it`);
+      return packageJsonFailure(`${at}: names the package itself; remove it`);
     }
 
     if (dependencies.includes(key)) {
-      return fail(`${at}: is also in office.dependencies; a provider is either required or optional, so remove one`);
+      return packageJsonFailure(`${at}: is also in office.dependencies; a provider is either required or optional, so remove one`);
     }
     const module = yield* packageFile(dir, path);
 
     if (!module.ok) {
-      return fail(`${at}: ${module.problem}`);
+      return packageJsonFailure(`${at}: ${module.problem}`);
     }
     const owner = claimed.get(module.real);
 
     if (owner !== undefined) {
-      return fail(`${at}: ${path} is the same file as ${owner}; give each integration a module of its own`);
+      return packageJsonFailure(`${at}: ${path} is the same file as ${owner}; give each integration a module of its own`);
     }
     claimed.set(module.real, `office.integrations ${provider}`);
     integrations.set(key, module.path);
@@ -216,12 +217,12 @@ const readChecked = Effect.fnUntraced(function* (dir: string, name: string, kind
     const access = yield* packageFile(dir, office.access);
 
     if (!access.ok) {
-      return fail(`office.access ${access.problem}`);
+      return packageJsonFailure(`office.access ${access.problem}`);
     }
     const owner = claimed.get(access.real);
 
     if (owner !== undefined) {
-      return fail(`office.access: ${office.access} is the same file as ${owner}; give the access declaration a module of its own`);
+      return packageJsonFailure(`office.access: ${office.access} is the same file as ${owner}; give the access declaration a module of its own`);
     }
     value.access = access.path;
   }

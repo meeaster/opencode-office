@@ -14,7 +14,8 @@ export const updateReferences = Effect.fn("references.update")(function* ({ args
     return yield* new PackageError({ message: `office references update takes no arguments, not ${args.join(" ")}` });
   }
   const rows = yield* readResolved(office.dir);
-  const results = yield* Effect.forEach(rows, reference => refresh(office.dir, reference, line => console.error(line), false).pipe(
+  const out = yield* Console.Console;
+  const results = yield* Effect.forEach(rows, reference => refresh(office.dir, reference, line => out.error(line), false).pipe(
     Effect.catch(error => Effect.succeed<ItemResult>({ ok: false, reason: error.message })),
     Effect.tap(result => Console.log(`${checkoutPath(reference.name)}: ${result.ok ? result.summary ?? "done" : `FAILED ${result.reason}`}`)),
   ), { concurrency: 4 });

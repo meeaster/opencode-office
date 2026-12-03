@@ -119,7 +119,7 @@ WantedBy=default.target
 
 test("a shipped unit is installed byte for byte, held while running, and an unchanged up neither reloads nor restarts", async () => {
   const { root, office, done } = await scratchOffice();
-  const { fake, run, failureOf } = manager();
+  const { fake, run } = manager();
   const name = "office-test-pkg-demo.greeter.service";
 
   try {
@@ -158,7 +158,7 @@ test("a shipped unit is installed byte for byte, held while running, and an unch
 
 test("a tool change restarts only the dependent unit, without rewriting or reloading; an unapplied tool holds it", async () => {
   const { root, office, done } = await scratchOffice();
-  const { fake, run, failureOf } = manager();
+  const { fake, run } = manager();
   const worker = "office-test-pkg-demo.worker.service";
   const other = "office-test-pkg-demo.other.service";
 
@@ -203,9 +203,17 @@ test("a tool change restarts only the dependent unit, without rewriting or reloa
   }
 });
 
+function renderBridge(this: undefined, facts: UnitFacts) {
+  expect(this).toBeUndefined();
+
+  return `[Unit]\nDescription=Bridge\n\n[Service]\nType=exec\n${facts.launch("start.sh")}\nUMask=0077\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n`;
+}
+
+const unverified = (pid: number) => `it runs as PID ${pid}, a process office didn't start and verify; office up --upgrade restarts and verifies it`;
+
 test("launch inputs alone restart a rendered launcher unit, and a unit that doesn't serve isn't recorded as applied", async () => {
   const { root, office, done } = await scratchOffice();
-  const { fake, run, failureOf } = manager();
+  const { fake, run } = manager();
   const name = "office-test-pkg-bridge.bridge.service";
   let serving = true;
 
@@ -213,19 +221,13 @@ test("launch inputs alone restart a rendered launcher unit, and a unit that does
     write(join(root, "packages/bridge/start.sh"), "exec bun dist/main.js\n");
     write(join(root, "packages/bridge/dist/main.js"), "console.log(1)\n");
 
-    function render(this: undefined, facts: UnitFacts) {
-      expect(this).toBeUndefined();
-
-      return `[Unit]\nDescription=Bridge\n\n[Service]\nType=exec\n${facts.launch("start.sh")}\nUMask=0077\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n`;
-    }
-
     function ready(this: undefined) {
       expect(this).toBeUndefined();
 
       return serving;
     }
 
-    const declared = inputs(root, { bridge: [{ id: "bridge", render, restartWhenChanged: ["start.sh", "dist/main.js"], ready }] });
+    const declared = inputs(root, { bridge: [{ id: "bridge", render: renderBridge, restartWhenChanged: ["start.sh", "dist/main.js"], ready }] });
 
     await run(reconcileUnits(office, declared, { upgrade: false, patience: quick }));
     const bytes = readFileSync(join(unitDir(), name), "utf8");
@@ -252,7 +254,6 @@ test("launch inputs alone restart a rendered launcher unit, and a unit that does
     expect(fake.units.get(name)?.active).toBe("active");
     expect((await run(readReceipts(office))).get(name)).toEqual({ owner: "bridge", sha256: createHash("sha256").update(bytes).digest("hex") });
     const { report, reports } = collectReports();
-    const unverified = (pid: number) => `it runs as PID ${pid}, a process office didn't start and verify; office up --upgrade restarts and verifies it`;
 
     await run(unitStatus(office, declared, report));
     expect(reports).toEqual([["warn", name, unverified(103)]]);
@@ -288,7 +289,7 @@ test("launch inputs alone restart a rendered launcher unit, and a unit that does
 
 test("check takes up's look: the recorded fragment, no pending reload, and the same process before and after the probe", async () => {
   const { root, office, done } = await scratchOffice();
-  const { fake, run, failureOf } = manager();
+  const { fake, run } = manager();
   const name = "office-test-pkg-bridge.bridge.service";
   let replace = false;
   let serving = true;
@@ -381,7 +382,7 @@ test("a destination office doesn't own is refused before anything changes", asyn
 
 test("declarations office can't use are named", async () => {
   const { root, office, done } = await scratchOffice();
-  const { fake, run, failureOf } = manager();
+  const { failureOf } = manager();
 
   try {
     const declared = inputs(root, { demo: [{ id: "bridge", file: "units/bridge.service", restartWhenChanged: greeter }] });
@@ -414,7 +415,7 @@ test("add normalizes restartWhenChanged, and adds the unit when its Effect runs"
 
 test("units go when no package wants them and on down", async () => {
   const { root, office, done } = await scratchOffice();
-  const { fake, run, failureOf } = manager();
+  const { fake, run } = manager();
   const name = "office-test-pkg-demo.greeter.service";
   const path = join(unitDir(), name);
 
@@ -476,7 +477,7 @@ test("a receipt outside the office's package namespace, or not a regular file, s
 
 test("enabling is followed by one reload, so no unit is left needing one, and a write that fails afterwards stays office's", async () => {
   const { root, office, done } = await scratchOffice();
-  const { fake, run, failureOf } = manager();
+  const { fake, run } = manager();
   const name = "office-test-pkg-demo.greeter.service";
 
   try {
@@ -530,7 +531,7 @@ test("enabling is followed by one reload, so no unit is left needing one, and a 
 
 test("a unit whose install section reaches other units is refused, running or not, and nothing is written", async () => {
   const { root, office, done } = await scratchOffice();
-  const { fake, run, failureOf } = manager();
+  const { fake, run } = manager();
   const name = "office-test-pkg-demo.greeter.service";
 
   try {
@@ -560,7 +561,7 @@ test("a unit whose install section reaches other units is refused, running or no
 
 test("a drop-in or shadowing file that only the reload brings in stops the activation after it", async () => {
   const { root, office, done } = await scratchOffice();
-  const { fake, run, failureOf } = manager();
+  const { fake, run } = manager();
   const name = "office-test-pkg-demo.greeter.service";
   let latent: Partial<UnitState> | undefined;
 

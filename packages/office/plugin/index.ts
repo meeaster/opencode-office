@@ -14,8 +14,7 @@
 // file reads are Node's, inside named Effects.
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { Config, Deferred, Effect, Option, Queue, Ref, Result, Schema, Scope, Semaphore, Stream } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { Registration } from "@opencode/plugin/effect/registration";
@@ -72,7 +71,7 @@ const listSkills = Effect.fn("office.listSkills")(function* (skillsDir: string) 
 export default Plugin.define({
   id: "office",
   effect: ctx => Effect.gen(function* () {
-    const settingsOffice = yield* Effect.orDie(officeRootOf(dirname(fileURLToPath(import.meta.url))));
+    const settingsOffice = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const skillsDir = join(settingsOffice, ".office/packages/office/skills");
     const office = Option.getOrUndefined(yield* officeRootAt(ctx.location.directory));
     // Node's homedir() is HOME when it is set.

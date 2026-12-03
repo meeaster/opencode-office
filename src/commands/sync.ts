@@ -228,7 +228,7 @@ const syncPlugin = Effect.fnUntraced(function* (office: Office, clone: Clone, pr
  * Clones and updates the office's plugin clones, each reported as a part of `stage` as it runs.
  * Returns one line per change, in office.yaml's order, with a FAILED line for each that failed.
  */
-const syncClones = Effect.fnUntraced(function* (office: Office, stage: Stage, verbose: boolean) {
+const syncClones = Effect.fnUntraced(function* (office: Office, stage: Stage) {
   const work = clones(office);
   const lines: Array<Array<Change>> = work.map(() => []);
 
@@ -276,7 +276,6 @@ const syncClones = Effect.fnUntraced(function* (office: Office, stage: Stage, ve
 
       (present ? updates : missing).push(Effect.gen(function* () {
         const part = yield* stage.part(where, present ? "updating" : "cloning");
-        const options = { line: (text: string) => part.output(redactUrl(text)), verbose };
 
         yield* Effect.gen(function* () {
           const { result, notes } = yield* syncPlugin(office, clone, present, claim.linked);
@@ -371,7 +370,7 @@ export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = 
     return reported;
   }
 
-  const cloned = yield* syncClones(office, stage, verbose);
+  const cloned = yield* syncClones(office, stage);
 
   reported.push(...cloned.changes);
 

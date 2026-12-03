@@ -57,7 +57,7 @@ const desktopSources = Effect.fnUntraced(function* (office: Office, selected: Se
   return found.length ? found : ["desktop: no panel installation recorded here for this office"];
 });
 
-const layoutFolders = ["references", ...separateFolders];
+const layoutFolders = new Set(["references", ...separateFolders]);
 
 // Echo structural Office names only. An arbitrary directory, even one with ordinary filename
 // syntax, may carry a credential. Ordinals refer to the single ancestor chain being inspected.
@@ -67,7 +67,7 @@ function scopePath(office: Office, dir: string) {
   }
   const parts = relative(office.dir, dir).split(sep);
   // The office's own layout folders; what is inside them is named only by position.
-  const known = layoutFolders.includes(parts[0]) ? 1 : 0;
+  const known = layoutFolders.has(parts[0]) ? 1 : 0;
 
   return parts.map((part, i) => i < known ? part : `<folder-${i + 1}>`).join("/");
 }
@@ -91,7 +91,7 @@ const inventory = Effect.fnUntraced(function* (office: Office, folder: string) {
   const panels = new Map<string, PanelState>();
 
   const lines = [
-    `OpenCode sources for ${scopePath(office, dirs[dirs.length - 1]) || "."} (office-relative; runtime not checked)`,
+    `OpenCode sources for ${scopePath(office, dirs.at(-1) ?? office.dir) || "."} (office-relative; runtime not checked)`,
     "Ordinary project discovery inside the office only; external config, policies and runtime overrides are not evaluated.",
   ];
 

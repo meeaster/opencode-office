@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { OfficeError } from "../../../src/office.ts";
 
-import type { Office } from "../../../src/office.ts";
 import { sessionInstructions } from "../../../src/commands/session-instructions.ts";
 import { httpClient } from "../../../src/lib/http.ts";
 import { failureOf, run } from "../../support/effect.ts";

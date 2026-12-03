@@ -332,7 +332,8 @@ export function deliveryProblems(changes: ReadonlyArray<Change>): Array<Problem>
       case "copy": return { level: "failed", message: `${path} differs from its skill source (${change.plan.differences.map(file => join(path, file)).join(", ")}); office sync copies it` };
       case "remove copy":
       case "unlink": return { level: "failed", message: `${path} should no longer be ${change.kind === "unlink" ? "linked" : "a copy"} (office sync reconciles it)` };
-      case "release": return { level: "warning", message: `${path}: ${change.why}; office sync stops managing it` };
+      // Narrowed to "release": a new kind without `why` fails to type here.
+      default: return { level: "warning", message: `${path}: ${change.why}; office sync stops managing it` };
     }
   });
 }

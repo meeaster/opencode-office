@@ -19,10 +19,11 @@ import { recordRequiredBuiltins } from "../../../../test/support/test-builtin-re
 import { definitionText, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
 import { readOffice } from "../../../../test/support/office.ts";
 
+const refuse = () => Effect.die("not in these tests");
+
 /** What `office secrets get <name> <key>` writes, with the declarations of a fresh gathering. */
 const packageSecret = (office: Office, name: string, key: string) => Effect.gen(function* () {
   const { entries } = yield* gatherPackages(office);
-  const refuse = () => Effect.die("not in these tests");
   const result = yield* get.result!({ office: { dir: office.dir, name: office.name, mode: "host", launcher: "office" }, machineData: machineData(office, "secrets"), entries, settings: { entries: [] }, args: [name, key], replaceSetting: refuse, updateExcluded: refuse });
 
   return typeof result === "string" ? result : result.exact;
@@ -275,10 +276,10 @@ test("office up runs the applied copy through an include in the package's folder
   expect(readFileSync(generatedPath(loaded, "demo"), "utf8")).toMatch(/^DEMO_KEY=[0-9a-f]{32}\n$/);
 });
 
+const defaulted = (schema: string, value: unknown) => `${schema}.pipe(Schema.withDecodingDefaultKey(Effect.succeed(${JSON.stringify(value)})))`;
+
 test("a schema's top-level text, numbers and booleans reach the compose file as variables; lists, objects and null don't", async () => {
   const office = join(dir, "office");
-
-  const defaulted = (schema: string, value: unknown) => `${schema}.pipe(Schema.withDecodingDefaultKey(Effect.succeed(${JSON.stringify(value)})))`;
 
   const schema = `Schema.Struct({
     port: ${defaulted("Schema.Int", 4566)}, on: ${defaulted("Schema.Boolean", true)}, title: ${defaulted("Schema.String", "a = b")},
@@ -293,15 +294,15 @@ test("a schema's top-level text, numbers and booleans reach the compose file as 
   expect(readFileSync(join(office, "state/packages/floci-box/settings.env"), "utf8")).toBe("FLOCI_BOX_PORT='4600'\nFLOCI_BOX_ON='true'\nFLOCI_BOX_TITLE='a = b'\n");
 });
 
-test("a variable's name is the namespace and setting in capitals; a single quote or a line feed can't reach the compose file", () => {
-  const source = (settings: Record<string, string>) => ({ name: "demo", namespace: "my-ns", dir, settings });
+const variableSource = (settings: Record<string, string>) => ({ name: "demo", namespace: "my-ns", dir, settings });
 
-  expect(Result.getOrThrow(composeVariables(source({ "dash-name.v": "y" })))).toBe("MY_NS_DASH_NAME_V='y'\n");
+test("a variable's name is the namespace and setting in capitals; a single quote or a line feed can't reach the compose file", () => {
+  expect(Result.getOrThrow(composeVariables(variableSource({ "dash-name.v": "y" })))).toBe("MY_NS_DASH_NAME_V='y'\n");
 
   for (const value of ["can't", "two\nlines"]) {
-    expect(composeVariables(source({ title: value }))).toEqual(Result.fail("package demo: setting title holds a quote or a line break, which can't reach its compose file"));
+    expect(composeVariables(variableSource({ title: value }))).toEqual(Result.fail("package demo: setting title holds a quote or a line break, which can't reach its compose file"));
   }
 
   // Unchanged: the check is for what a single-quoted value can't hold.
-  expect(Result.getOrThrow(composeVariables(source({ title: 'say "hi"\r' })))).toBe(`MY_NS_TITLE='say "hi"\r'\n`);
+  expect(Result.getOrThrow(composeVariables(variableSource({ title: 'say "hi"\r' })))).toBe(`MY_NS_TITLE='say "hi"\r'\n`);
 });

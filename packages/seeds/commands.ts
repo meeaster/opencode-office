@@ -37,22 +37,23 @@ const seededPath = Effect.fnUntraced(function* (dir: string, desired: DesiredSee
 
 const text = (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>) => Stream.mkString(Stream.decodeText(stream));
 
+const diffFailed = (reason: string) => new PackageError({ message: `git diff --no-index failed: ${reason}` });
+
 /** `git diff --no-index` of two files, run in the office's folder; `/dev/null` stands for a missing one. */
 const gitDiff = Effect.fnUntraced(function* (dir: string, from: string, to: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const name = (path: string) => (path === "/dev/null" ? path : relative(dir, path));
   const args = ["-c", "core.quotePath=false", "diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--", name(from), name(to)];
-  const failed = (reason: string) => new PackageError({ message: `git diff --no-index failed: ${reason}` });
 
   const [stdout, stderr, status] = yield* Effect.scoped(Effect.gen(function* () {
     const git = yield* spawner.spawn(ChildProcess.make("git", args, { cwd: dir }));
 
     return yield* Effect.all([text(git.stdout), text(git.stderr), git.exitCode], { concurrency: "unbounded" });
-  })).pipe(Effect.mapError(error => failed(error.message)));
+  })).pipe(Effect.mapError(error => diffFailed(error.message)));
 
   // Status 1 means the files differ, not a failure, unless git also complained.
   if (stderr.trim() !== "" || (status !== 0 && status !== 1)) {
-    return yield* failed(stderr.trim() || `status ${status}`);
+    return yield* diffFailed(stderr.trim() || `status ${status}`);
   }
 
   if (status === 0) {

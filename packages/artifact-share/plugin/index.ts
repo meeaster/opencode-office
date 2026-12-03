@@ -1,8 +1,7 @@
 // Gives every session the package's share-artifact skill. A package reaches OpenCode only through
 // its plugin, so the skill is registered here instead of being linked into .opencode/skills/.
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { Effect, Option, Ref, Schema } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
 import { officeRootOf } from "@office/sdk/applied-settings";
@@ -41,7 +40,7 @@ const readSkill = Effect.fn("artifact-share.readSkill")(function* (path: string)
 export default Plugin.define({
   id: "artifact-share",
   effect: ctx => Effect.gen(function* () {
-    const office = yield* Effect.orDie(officeRootOf(dirname(fileURLToPath(import.meta.url))));
+    const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const path = join(office, ".office/packages/artifact-share/skills/share-artifact/SKILL.md");
     const last = yield* Ref.make(Option.none<Skill.Info>());
     // OpenCode calls a transform synchronously; its reads run there, logging through OpenCode's logger.

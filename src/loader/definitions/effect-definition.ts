@@ -4,7 +4,7 @@
 // (`PackageServices`, which the CLI provides once), and fails with an Error whose message is the
 // package's. A definition's inputs are what office builds for it; its setup fails when it built an
 // Effect of its context and never ran it.
-import { Context, Effect, FileSystem, Path, Predicate, Schema, Tracer } from "effect";
+import { Console, Context, Effect, FileSystem, Path, Predicate, Schema, Tracer } from "effect";
 import type { Duration } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { CheckInputs, Command, CommandInputs, Definition, DownInputs, FullSyncInputs, IntegrationContext, PackageServices, Run, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
@@ -29,7 +29,7 @@ function asError(error: unknown): Error {
 }
 
 // Only the platform services reach a package's code, and the span it runs in and the tracing, whatever else its caller has.
-const packageContext = Context.pick(FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, Tracer.ParentSpan, Tracer.Tracer, ActiveTrace);
+const packageContext = Context.pick(Console.Console, FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, Tracer.ParentSpan, Tracer.Tracer, ActiveTrace);
 
 // A package process that ignores SIGTERM would hold its reader open for ever once office stops it;
 // one that needs longer to stop says so with its own `forceKillAfter`.
@@ -55,8 +55,8 @@ function packageServices(context: Context.Context<FileSystem.FileSystem | Path.P
   return Context.add(packageContext(context), ChildProcessSpawner.ChildProcessSpawner, ChildProcessSpawner.make(command => spawner.spawn(graced(command))));
 }
 
-/** A function a package gave, called with its receiver; what it returns is checked when it runs. */
-export type PackageFunction<I> = (this: unknown, input: I) => unknown;
+/** A function a package gave, called with its receiver; returns a `Run` as the SDK declares, which is checked when it runs. */
+export type PackageFunction<I> = (this: unknown, input: I) => Run<unknown>;
 
 /** Whether `value` is a function; what it accepts and returns is up to its package. */
 export function isPackageFunction<I>(value: unknown): value is PackageFunction<I> {
@@ -68,18 +68,14 @@ function whenFunction<I, W>(value: unknown, wrap: (fn: PackageFunction<I>) => W)
   return isPackageFunction<I>(value) ? wrap(value) : value;
 }
 
-// What a package's code returned can't show its requirements at run time: one that needs a service
-// it isn't given dies naming the service, which its caller reports as the function's failure.
-function isEffect(value: unknown): value is Run<unknown> {
-  return Effect.isEffect(value);
-}
-
 /** `fn` called with `receiver` and `input`, run as the package's: a throw, a defect or anything but an Effect is its failure. */
 function ran<I>(fn: PackageFunction<I>, receiver: unknown, input: () => I): Called {
   return Effect.suspend(() => {
     const returned = fn.call(receiver, input());
 
-    if (!isEffect(returned)) {
+    // What a package's code returned can't show its requirements at run time: one that needs a service
+    // it isn't given dies naming the service, which its caller reports as the function's failure.
+    if (!Effect.isEffect(returned)) {
       return Effect.fail(new Error("it returned something other than an Effect"));
     }
 

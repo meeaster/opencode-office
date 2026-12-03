@@ -35,11 +35,12 @@ function values(set: ReadonlySet<number>, format: (value: number) => string = St
 
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
+const twoDigits = (number: number) => String(number).padStart(2, "0");
+
 /** The systemd OnCalendar value for the same minutes, in UTC. Cron leaves an unrestricted field empty. */
 export function calendar({ minutes, hours, days, months, weekdays: weekday }: Cron.Cron): string {
-  const two = (number: number) => String(number).padStart(2, "0");
-  const date = `*-${values(months, two)}-${values(days, two)}`;
-  const time = `${values(hours, two)}:${values(minutes, two)}:00`;
+  const date = `*-${values(months, twoDigits)}-${values(days, twoDigits)}`;
+  const time = `${values(hours, twoDigits)}:${values(minutes, twoDigits)}:00`;
 
   return `${weekday.size === 0 ? "" : `${values(weekday, (index: number) => weekdays[index])} `}${date} ${time} UTC`;
 }

@@ -204,14 +204,16 @@ export function traceTree(spans: ReadonlyArray<Line>, options: Options): string 
     });
   }
 
-  out.push(...table("Self time by span name (top 15)", `${"self ms".padStart(9)} ${"spans".padStart(6)}  name`, [...byName].toSorted((a, b) => b[1].self - a[1].self).slice(0, 15).map(([name, { self, count }]) => [ms(self), String(count).padStart(5), name])));
-  out.push(...table("Child programs (summed; runs that overlap count each)", `${"total ms".padStart(9)} ${"runs".padStart(6)} ${"longest".padStart(9)}  program`, [...byProgram].toSorted((a, b) => b[1].total - a[1].total).map(([program, { total, count, longest }]) => [ms(total), String(count).padStart(5), ms(longest), program])));
-  out.push(...table("Processes (startup: from the process's start to its span; in programs: its child programs but office, summed)", `${"span ms".padStart(9)} ${"startup".padStart(9)} ${"programs".padStart(9)}  process`, processes.toSorted((a, b) => a.span.startMs - b.span.startMs).map(({ span }) => {
-    const started = span.attributes["office.processStartMs"];
-    const programs = ofTrace.filter(each => each.pid === span.pid && typeof each.attributes["process.command"] === "string" && each.attributes["process.command"] !== "office").reduce((sum, each) => sum + each.durationMs, 0);
+  out.push(
+    ...table("Self time by span name (top 15)", `${"self ms".padStart(9)} ${"spans".padStart(6)}  name`, [...byName].toSorted((a, b) => b[1].self - a[1].self).slice(0, 15).map(([name, { self, count }]) => [ms(self), String(count).padStart(5), name])),
+    ...table("Child programs (summed; runs that overlap count each)", `${"total ms".padStart(9)} ${"runs".padStart(6)} ${"longest".padStart(9)}  program`, [...byProgram].toSorted((a, b) => b[1].total - a[1].total).map(([program, { total, count, longest }]) => [ms(total), String(count).padStart(5), ms(longest), program])),
+    ...table("Processes (startup: from the process's start to its span; in programs: its child programs but office, summed)", `${"span ms".padStart(9)} ${"startup".padStart(9)} ${"programs".padStart(9)}  process`, processes.toSorted((a, b) => a.span.startMs - b.span.startMs).map(({ span }) => {
+      const started = span.attributes["office.processStartMs"];
+      const programs = ofTrace.filter(each => each.pid === span.pid && typeof each.attributes["process.command"] === "string" && each.attributes["process.command"] !== "office").reduce((sum, each) => sum + each.durationMs, 0);
 
-    return [ms(span.durationMs), typeof started === "number" ? ms(span.startMs - started) : "        ?", ms(programs), `${span.attributes["office.role"]} pid ${span.pid}: ${["office", span.attributes["office.command"]].filter(Boolean).join(" ")}`];
-  })));
+      return [ms(span.durationMs), typeof started === "number" ? ms(span.startMs - started) : "        ?", ms(programs), `${span.attributes["office.role"]} pid ${span.pid}: ${["office", span.attributes["office.command"]].filter(Boolean).join(" ")}`];
+    })),
+  );
 
   return out.join("\n");
 }

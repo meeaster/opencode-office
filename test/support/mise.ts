@@ -55,6 +55,8 @@ export function isolationOf(call: MiseCall): Isolation {
   return call.isolation;
 }
 
+const missing = (operation: string) => Effect.die(new Error(`the fake mise has no answer for ${operation}`));
+
 export function fakeMise(world: FakeMiseWorld = {}, answers: Partial<MiseOperations> = {}) {
   const calls: Array<MiseCall> = [];
 
@@ -63,8 +65,6 @@ export function fakeMise(world: FakeMiseWorld = {}, answers: Partial<MiseOperati
     .filter(release => Date.parse(release.published) <= now - ageMs(age))
     .toSorted((a, b) => Bun.semver.order(a.version, b.version))
     .at(-1)?.version);
-
-  const missing = (operation: string) => Effect.die(new Error(`the fake mise has no answer for ${operation}`));
 
   const defaults: MiseOperations = {
     executable: Effect.sync(() => world.executable),

@@ -128,15 +128,15 @@ packages:
   expect((await readOffice(dir)).packages[0].settings).toEqual({ title: "one\ntwo", after: "x" });
 });
 
-test("a block scalar's header keeps its exact spacing, comment and line ending, and the file its final bytes", async () => {
-  const entry = (title: string) => `name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: notes\n    settings:\n      title: ${title}`;
+const titleEntry = (title: string) => `name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: notes\n    settings:\n      title: ${title}`;
 
+test("a block scalar's header keeps its exact spacing, comment and line ending, and the file its final bytes", async () => {
   const cases: Array<[string, string]> = [
-    [entry("|  # keep-final-byte"), entry(`"one\\ntwo"  # keep-final-byte`)],
-    [entry("|-2   # spaced\n        first\n        second"), entry(`"one\\ntwo"   # spaced`)],
-    [entry(">+\n        first\n\n      after: x\n"), entry(`"one\\ntwo"\n      after: x\n`)],
-    [entry("|  # crlf\r\n        first\r\n      after: x\r\n").replaceAll(/(?<!\r)\n/g, "\r\n"), entry(`"one\\ntwo"  # crlf\r\n      after: x\r\n`).replaceAll(/(?<!\r)\n/g, "\r\n")],
-    [entry("|\r\n        first\r\n      after: x\r\n").replaceAll(/(?<!\r)\n/g, "\r\n"), entry(`"one\\ntwo"\r\n      after: x\r\n`).replaceAll(/(?<!\r)\n/g, "\r\n")],
+    [titleEntry("|  # keep-final-byte"), titleEntry(`"one\\ntwo"  # keep-final-byte`)],
+    [titleEntry("|-2   # spaced\n        first\n        second"), titleEntry(`"one\\ntwo"   # spaced`)],
+    [titleEntry(">+\n        first\n\n      after: x\n"), titleEntry(`"one\\ntwo"\n      after: x\n`)],
+    [titleEntry("|  # crlf\r\n        first\r\n      after: x\r\n").replaceAll(/(?<!\r)\n/g, "\r\n"), titleEntry(`"one\\ntwo"  # crlf\r\n      after: x\r\n`).replaceAll(/(?<!\r)\n/g, "\r\n")],
+    [titleEntry("|\r\n        first\r\n      after: x\r\n").replaceAll(/(?<!\r)\n/g, "\r\n"), titleEntry(`"one\\ntwo"\r\n      after: x\r\n`).replaceAll(/(?<!\r)\n/g, "\r\n")],
   ];
 
   for (const [before, after] of cases) {
@@ -147,15 +147,16 @@ test("a block scalar's header keeps its exact spacing, comment and line ending, 
   }
 });
 
+const pinnedSource = (ref: string, after: string) => `# The office.\r\nname: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: skills\n    settings:\n      enabled: [review] # chosen\r\n      sources:\n        - repo: https://example.com/handbook.git\n          skills: [{ name: review, path: engineering/review }]\n          ref: ${ref}${after}`;
+
 test("a block-scalar pin keeps its header's own line ending when its body's differs, and every byte after it", async () => {
-  const source = (ref: string, after: string) => `# The office.\r\nname: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: skills\n    settings:\n      enabled: [review] # chosen\r\n      sources:\n        - repo: https://example.com/handbook.git\n          skills: [{ name: review, path: engineering/review }]\n          ref: ${ref}${after}`;
   const following = "          # after the pin\r\n          track: main\n      # trailing\r\n";
 
   const cases: Array<[string, string]> = [
-    [source(`|-  # pin\r\n            ${old}\n`, following), source(`${next}  # pin\r\n`, following)],
-    [source(`|2-\n            ${old}\r\n`, following), source(`${next}\n`, following)],
-    [source(`|-2 # pin\r\n            ${old}\n`, following.replaceAll("\r\n", "\n")), source(`${next} # pin\r\n`, following.replaceAll("\r\n", "\n"))],
-    [source(`|-  # pin\r\n            ${old}`, ""), source(`${next}  # pin`, "")],
+    [pinnedSource(`|-  # pin\r\n            ${old}\n`, following), pinnedSource(`${next}  # pin\r\n`, following)],
+    [pinnedSource(`|2-\n            ${old}\r\n`, following), pinnedSource(`${next}\n`, following)],
+    [pinnedSource(`|-2 # pin\r\n            ${old}\n`, following.replaceAll("\r\n", "\n")), pinnedSource(`${next} # pin\r\n`, following.replaceAll("\r\n", "\n"))],
+    [pinnedSource(`|-  # pin\r\n            ${old}`, ""), pinnedSource(`${next}  # pin`, "")],
   ];
 
   for (const [before, after] of cases) {

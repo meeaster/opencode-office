@@ -8,7 +8,6 @@ import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { ghLink, installedTool, officeTool, officeToolNamed, onboardHostTools, requireOfficeTool, startingVersions } from "../host-tools.ts";
 import { hostToolsRoot } from "../tools-root.ts";
 import { authoritativeDigest, installMise, miseAsset, unsupportedHost } from "../mise-bootstrap.ts";
-import { loadOffice } from "../../../office.ts";
 import type { Office } from "../../../office.ts";
 import { toolPath } from "../../../tool.ts";
 import type { Release } from "../github-releases.ts";
@@ -18,9 +17,9 @@ import { fakeGitHubReleases, githubRelease } from "../../../../test/support/gith
 import { activate } from "../applied.ts";
 import { wantedFirewall } from "../firewall.ts";
 import { hostWrappers } from "../sfw.ts";
-import { atTime, failureOf, run } from "../../../../test/support/effect.ts";
+import { atTime, capturingLog, failureOf, run } from "../../../../test/support/effect.ts";
 import { fakeMise as inMemory, miseFailure } from "../../../../test/support/mise.ts";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { readOffice } from "../../../../test/support/office.ts";
 import { hostPlatform, writeApplied } from "../runtime-pins.ts";
@@ -100,7 +99,6 @@ const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
 const installs = ${JSON.stringify(installs())};
-fs.appendFileSync(${JSON.stringify(join(dir, "requests"))}, JSON.stringify({ args, cwd: process.cwd(), noConfig: process.env.MISE_NO_CONFIG }) + "\\n");
 const commands = (tool) => tool === "age" ? ["age", "age-keygen"] : [tool];
 const write = (file, line) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, "#!${process.execPath}\\nconsole.log(" + JSON.stringify(line) + ");\\n", { mode: 0o755 }); };
 if (args[0] === "--version") { console.log(${JSON.stringify(version)}); process.exit(0); }
@@ -131,16 +129,16 @@ process.exit(1);
 /** The commands of each of the office package's tools. */
 const commandsOf = (tool: string) => tool === "age" ? ["age", "age-keygen"] : [tool];
 
+const managedMise = () => join(hostToolsRoot(hostFolders()), "bin/mise");
+
 /**
  * mise in memory, at `at` reporting `version`: it installs a tool's commands in a folder of its
  * own (but `fail`'s), and finds and lists what is there, as mise does. Once host-tools holds a
  * mise, that copy is the host's, reporting the version its file echoes.
  */
 function memoryMise({ at = join(dir, "path/mise"), version = "2026.11.7", fail = "" } = {}) {
-  const managed = () => join(hostToolsRoot(hostFolders()), "bin/mise");
-
   return inMemory({ executable: at, versions: { [at]: version } }, {
-    executable: Effect.sync(() => existsSync(managed()) ? managed() : at),
+    executable: Effect.sync(() => existsSync(managedMise()) ? managedMise() : at),
     version: path => Effect.sync(() => path === at ? version : /^echo (\S+)$/m.exec(readFileSync(path, "utf8"))?.[1]),
     installed: (_mise, tool) => Effect.sync(() => existsSync(join(installs(), tool)) ? readdirSync(join(installs(), tool)) : []),
     installedExecutable: (_mise, tool, release, command) => Effect.sync(() => existsSync(join(installs(), tool, release, command)) ? join(installs(), tool, release, command) : undefined),
@@ -156,16 +154,6 @@ function memoryMise({ at = join(dir, "path/mise"), version = "2026.11.7", fail =
       }
     }),
   });
-}
-
-const Request = Schema.fromJsonString(Schema.Struct({ args: Schema.Array(Schema.String), cwd: Schema.String, noConfig: Schema.optionalKey(Schema.String) }));
-
-type Request = typeof Request.Type;
-
-function requests(): Array<Request> {
-  const path = join(dir, "requests");
-
-  return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").map((line) => Schema.decodeUnknownSync(Request)(line)) : [];
 }
 
 
@@ -345,15 +333,8 @@ test("a required tool mise didn't install fails setup; an optional one only warn
 test("an install mise fails leaves what it didn't install missing: setup fails naming it, and mise's output stays off the console", async () => {
   const mise = inMemory(memoryMise().world, { installHost: () => Effect.fail(miseFailure("mise ERROR sops: download failed\n", 1, "fetching sops\n")) });
   const printed: Array<string> = [];
-  const log = console.log;
 
-  console.log = (line: string) => printed.push(line);
-
-  try {
-    expect((await failureOf(onboarding(await office(), true, undefined, mise))).message).toStartWith(`mise didn't install sops ${startingVersions().sops}, age ${startingVersions().age}, age-keygen ${startingVersions().age}`);
-  } finally {
-    console.log = log;
-  }
+  expect((await failureOf(capturingLog(onboarding(await office(), true, undefined, mise), printed))).message).toStartWith(`mise didn't install sops ${startingVersions().sops}, age ${startingVersions().age}, age-keygen ${startingVersions().age}`);
 
   expect(printed.join("\n")).not.toContain("fetching sops");
 });
@@ -366,15 +347,8 @@ test("a tool mise installed that doesn't run is named as such, not as a failed d
   writeFileSync(broken, "#!/nonexistent/python3\n", { mode: 0o755 });
 
   const printed: Array<string> = [];
-  const log = console.log;
 
-  console.log = (line: string) => printed.push(line);
-
-  try {
-    await run(onboarding(await office(), true, undefined, memoryMise({ fail: "pre-commit" })));
-  } finally {
-    console.log = log;
-  }
+  await run(capturingLog(onboarding(await office(), true, undefined, memoryMise({ fail: "pre-commit" })), printed));
 
   expect(printed.at(-1)).toBe(`Warning: mise installed pre-commit ${startingVersions()["pre-commit"]} (it needs Python 3), but it doesn't run on this host (\`--version\` fails); install what it needs and rerun office setup`);
 });

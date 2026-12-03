@@ -61,9 +61,9 @@ export const loadIntegrations = Effect.fn("integrations.loadIntegrations")(funct
     yield* registerSdk;
   }
 
-  return yield* Effect.forEach(active, integration => Effect.try({
-    // Bun loads external TypeScript synchronously, as a definition is.
-    try: () => sdkDefault(require(join(folder, integration.module)), markedIntegration),
+  return yield* Effect.forEach(active, integration => Effect.tryPromise({
+    // Bun imports external TypeScript, as it does a definition.
+    try: async () => sdkDefault(await import(join(folder, integration.module)), markedIntegration),
     catch: error => failure(integration, "its module failed to load", error),
   }).pipe(Effect.flatMap(loaded => {
     const malformed = "its default export must be the result of Package.integration from @office/sdk, with a setup function";

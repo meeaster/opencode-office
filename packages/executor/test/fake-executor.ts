@@ -82,7 +82,7 @@ export function fakeExecutor() {
       }
 
       if (path === `${base}/apps` && request.method === "POST") {
-        const slug = String(body.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+        const slug = String(body.name).toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replaceAll(/^-+|-+$/g, "");
         const app: FakeApp = { id: `app_${apps.length + 1}`, slug, activeVersion: null };
 
         apps.push(app);

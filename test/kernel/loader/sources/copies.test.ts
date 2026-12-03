@@ -171,7 +171,9 @@ test("with OpenCode listening, sync asks for a restart when it links a plugin or
   const office = join(dir, "office");
   const server = createServer(socket => socket.destroy()).listen(0, "127.0.0.1");
 
-  await new Promise(resolve => server.once("listening", resolve));
+  await new Promise(resolve => {
+    server.once("listening", resolve);
+  });
 
   const address = server.address();
 

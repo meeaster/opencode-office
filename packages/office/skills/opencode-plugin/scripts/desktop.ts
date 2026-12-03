@@ -541,6 +541,16 @@ function runProcesses(root: string): Array<number> {
   return pids;
 }
 
+function signalAll(pids: Array<number>, name: NodeJS.Signals): void {
+  for (const pid of pids) {
+    try {
+      process.kill(pid, name);
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
 async function stop(flags: { root?: string; keep: boolean }): Promise<void> {
   if (flags.root === undefined) {
     fail("--root <folder printed by start> is required");
@@ -552,17 +562,7 @@ async function stop(flags: { root?: string; keep: boolean }): Promise<void> {
     fail(`${root} has no app.pid: it isn't a folder desktop.ts started`);
   }
 
-  const signal = (pids: Array<number>, name: NodeJS.Signals) => {
-    for (const pid of pids) {
-      try {
-        process.kill(pid, name);
-      } catch {
-        // Already gone.
-      }
-    }
-  };
-
-  signal(runProcesses(root), "SIGTERM");
+  signalAll(runProcesses(root), "SIGTERM");
 
   for (let waited = 0; waited < 10 && runProcesses(root).length > 0; waited++) {
     await Bun.sleep(500);
@@ -570,7 +570,7 @@ async function stop(flags: { root?: string; keep: boolean }): Promise<void> {
 
   const left = runProcesses(root);
 
-  signal(left, "SIGKILL");
+  signalAll(left, "SIGKILL");
   console.log(left.length > 0 ? `stopped; killed ${left.length} that ignored SIGTERM` : "stopped");
 
   if (flags.keep) {

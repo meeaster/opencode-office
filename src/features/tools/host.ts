@@ -25,7 +25,6 @@ import { hostLayout, hostWrappers } from "./sfw.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";
 import { fileState } from "../machine/owned-files.ts";
-import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { lockFile } from "../../versions.ts";
 import { applyTools, checkTools, stagingNeeded } from "./apply.ts";

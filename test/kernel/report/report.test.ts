@@ -6,12 +6,13 @@ import { PlainReporter } from "../../../src/report/plain.ts";
 import { displayLines } from "../../../src/report/reporter.ts";
 import { failureOf, run } from "../../support/effect.ts";
 
+const into = (lines: Array<string>) => (line: string) => Effect.sync(() => {
+  lines.push(line);
+});
+
 function plain(verbose = false) {
   const out: Array<string> = [];
   const err: Array<string> = [];
-  const into = (lines: Array<string>) => (line: string) => Effect.sync(() => {
-    lines.push(line);
-  });
 
   return { out, err, reporter: new PlainReporter("office setup", verbose, into(out), into(err)) };
 }

@@ -10,13 +10,12 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 // Format 2 keeps each article's references in references/<subject>.md, out of the article lookups read.
 const format = "2";
 
-const skillDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const skillDir = resolve(import.meta.dirname, "..");
 
 const date = /^\d{4}-\d{2}-\d{2}$/;
 

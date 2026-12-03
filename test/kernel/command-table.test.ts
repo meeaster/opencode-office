@@ -13,6 +13,7 @@ import { readOffice } from "../support/office.ts";
 
 // What the loader reads a handler as; the parser only checks that it is a function.
 const run = () => Effect.void;
+const result = () => Effect.succeed("");
 const owned = (owner: string, name: string, aliases: Array<string> = []) => ({ owner, command: { name, aliases } });
 const messages = (...commands: Array<ReturnType<typeof owned>>) => nameProblems(commands).map(problem => problem.message);
 
@@ -36,8 +37,6 @@ test("a definition declares commands by name: a name or alias is lowercase words
 });
 
 test("a command declares exactly one handler, result or run; sync names the package and the command", async () => {
-  const result = () => Effect.succeed("");
-
   expect(parseManifest("draft", { commands: { "draft text": { summary: "Text", result } } })).toMatchObject(Result.succeed({ commands: { "draft text": { result } } }));
   expect(parseManifest("draft", { commands: { "draft both": { summary: "Both", result, run }, "draft none": { summary: "None" }, "draft word": { summary: "Word", result: "text" } } })).toEqual(Result.fail(["commands.draft both: must declare exactly one of result or run", "commands.draft none: must declare exactly one of result or run", "commands.draft word.result: expected a command handler"]));
 

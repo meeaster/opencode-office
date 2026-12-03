@@ -26,6 +26,20 @@ const miseReleases = [{
   assets: [{ name: `mise-v${miseRelease}-linux-x64`, state: "uploaded", digest: `sha256:${"0".repeat(64)}`, browser_download_url: `https://github.com/jdx/mise/releases/download/v${miseRelease}/mise-v${miseRelease}-linux-x64` }],
 }];
 
+function write(path: string, text: string, mode = 0o644) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text, { mode });
+}
+
+const read = (path: string) => readFileSync(path, "utf8");
+
+function commit(repo: string) {
+  git(["add", "-A"], repo);
+  git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "fixture"], repo);
+
+  return git(["rev-parse", "HEAD"], repo);
+}
+
 /** Set `second: false` when the file needs no variant binary; `initialize: false` starts each office with only its declarations, for tests that perform their own first sync. */
 export function definitionFixture({ second = true, initialize = true } = {}) {
   // Each test spawns the compiled office many times; under a parallel run it gets 30s, not Bun's 5s.
@@ -34,11 +48,13 @@ export function definitionFixture({ second = true, initialize = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), "office-definition-"));
   // The office's GitHub API: setup's lookup of mise's releases; any other request is a 404.
   const github = new Worker(new URL("./github-api.worker.ts", import.meta.url));
-  const githubApi = new Promise<string>(resolve => github.addEventListener("message", event => {
-    if (typeof event.data === "string") {
-      resolve(event.data);
-    }
-  }, { once: true }));
+  const githubApi = new Promise<string>(resolve => {
+    github.addEventListener("message", event => {
+      if (typeof event.data === "string") {
+        resolve(event.data);
+      }
+    }, { once: true });
+  });
   let githubUrl = "";
 
   github.postMessage({ "/repos/jdx/mise/releases": miseReleases });
@@ -50,20 +66,6 @@ export function definitionFixture({ second = true, initialize = true } = {}) {
   const exe = join(bin, "office");
   const variant = join(root, "distribution/target/office");
   const marker = `import {appendFileSync} from "node:fs"; appendFileSync(process.env.PROBE, "imported\\n");`;
-
-  function write(path: string, text: string, mode = 0o644) {
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, text, { mode });
-  }
-
-  const read = (path: string) => readFileSync(path, "utf8");
-
-  function commit(repo: string) {
-    git(["add", "-A"], repo);
-    git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "fixture"], repo);
-
-    return git(["rev-parse", "HEAD"], repo);
-  }
 
   beforeAll(async () => {
     githubUrl = await githubApi;

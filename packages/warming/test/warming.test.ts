@@ -77,7 +77,7 @@ function run(settings: Settings, body: (harness: Harness) => Effect.Effect<void,
       duringRead: effect => { duringRead = effect; },
       session: (id, init) => { sessions.set(id, { messages: [], ...init }); },
       update: (id, change) => { Object.assign(sessions.get(id)!, change); },
-      push: (id, message) => { sessions.get(id)!.messages.push(stamped(message)); },
+      append: (id, ...messages) => { sessions.get(id)!.messages.push(...messages.map(stamped)); },
       setSettings: next => { current = next; },
       // A finished turn: the session's last message is this reply, then the idle hook runs. A ping
       // that just went out is the turn's trigger; otherwise `trigger` is.
@@ -125,7 +125,7 @@ interface Harness {
   readonly duringRead: (effect: Effect.Effect<void, unknown>) => void;
   readonly session: (id: string, init?: { parentID?: string; metadata?: Schema.JsonObject }) => void;
   readonly update: (id: string, change: { model?: { providerID: string; id: string }; reverting?: boolean; archived?: boolean }) => void;
-  readonly push: (id: string, message: Message) => void;
+  readonly append: (id: string, ...messages: Array<Message>) => void;
   readonly setSettings: (settings: Settings) => void;
   readonly turn: (id: string, message: Message, trigger?: Message) => Effect.Effect<void>;
   readonly ownerTurn: (id: string, message: Message, on?: Warming) => Effect.Effect<void>;
@@ -264,7 +264,7 @@ test("a ping the owner joined counts as the owner's turn", () => run(defaults, h
   yield* h.after("4m30s");
   expect(h.pings).toEqual(["main"]);
   // The owner's prompt arrives while the ping runs; one execution ends with their reply.
-  h.push("main", reply("claude-agent/opus"));
+  h.append("main", reply("claude-agent/opus"));
   yield* h.ownerTurn("main", reply("claude-agent/opus", cold));
   expect(h.stops()).toEqual([]);
   expect(h.events.some(event => event.type === "pinged")).toBe(false);
@@ -301,7 +301,7 @@ test("a turn that compacted arms on its reply; one that ends on the summary arms
   // A manual /compact on the idle session: its execution cancels the pending ping, and the summary is the last message.
   yield* h.after("1m");
   yield* h.warming.started("main");
-  h.push("main", { type: "compaction", model: { providerID: "claude-agent", id: "opus" } });
+  h.append("main", { type: "compaction", model: { providerID: "claude-agent", id: "opus" } });
   yield* h.warming.idle("main");
   yield* h.after("10m");
   expect(h.pings).toEqual(["main"]);
@@ -451,7 +451,7 @@ test("turning warming on arms when the session is idle and its last request's ca
   yield* h.after("1m");
   expect(h.arms()).toEqual([]);
   // What OpenCode records after the idle hook ran.
-  h.push("main", { type: "idle" });
+  h.append("main", { type: "idle" });
   yield* h.warming.set("main", true);
   expect(h.metadata("main")).toEqual({ warming: { off: false, pings: 0, spent: 0, net: 0, session: "main" } });
   expect(h.arms()).toEqual([{ type: "arm", sessionID: "main", model: "claude-agent/opus", delay: 210_000, interval: 270_000 }]);
@@ -466,7 +466,7 @@ test("turning warming on arms when the session is idle and its last request's ca
   yield* h.warming.started("main");
   yield* h.warming.set("main", true);
   expect(h.arms()).toHaveLength(2);
-  h.push("main", reply("claude-agent/opus"));
+  h.append("main", reply("claude-agent/opus"));
   yield* h.warming.idle("main");
   expect(h.arms()).toHaveLength(3);
 
@@ -497,8 +497,7 @@ test("the status tells each state apart", () => run({ ...defaults, cacheTTL: "4m
   yield* h.warming.prompt("main");
   yield* h.warming.started("main");
   expect(yield* status()).toEqual({ state: "running", models: ["claude-agent/opus"], cacheTTL: 270_000, interval: 240_000, windowEndsAt: 600_000, session: zero, today: zero });
-  h.push("main", { type: "user" });
-  h.push("main", reply("claude-agent/opus"));
+  h.append("main", { type: "user" }, reply("claude-agent/opus"));
   yield* h.warming.idle("main");
   expect(yield* status()).toEqual({ state: "scheduled", models: ["claude-agent/opus"], cacheTTL: 270_000, interval: 240_000, nextPingAt: 240_000, windowEndsAt: 600_000, session: zero, today: zero });
   yield* h.after("4m");
@@ -529,8 +528,7 @@ test("a change is announced on arm, ping, cancel, stop and set", () => run(defau
   });
 
   yield* h.warming.prompt("main");
-  h.push("main", { type: "user" });
-  h.push("main", reply("claude-agent/opus"));
+  h.append("main", { type: "user" }, reply("claude-agent/opus"));
   expect(yield* announced(h.warming.idle("main"))).toBe(true);
   expect(yield* announced(h.after("4m30s"))).toBe(true);
   expect(h.pings).toEqual(["main"]);
@@ -548,8 +546,7 @@ test("a change is announced on arm, ping, cancel, stop and set", () => run(defau
 test("the owner's switch or a turn starting while warming reads a session wins over the read", () => run(defaults, h => Effect.gen(function* () {
   h.session("main");
   yield* h.warming.prompt("main");
-  h.push("main", { type: "user" });
-  h.push("main", reply("claude-agent/opus"));
+  h.append("main", { type: "user" }, reply("claude-agent/opus"));
   // Idle has read the metadata (on) when the owner turns warming off.
   h.duringRead(h.warming.set("main", false));
   yield* h.warming.idle("main");
@@ -696,19 +693,18 @@ test("the rebuild avoided is read from the prompt's first request, not a later o
   yield* pinged(h, 1);
   yield* h.after("3m");
   yield* h.warming.prompt("main");
-  h.push("main", { type: "user" });
-  h.push("main", reply("claude-agent/opus", { input: 1, output: 1, cache: { read: 20_000, write: 0 } }));
+  h.append("main", { type: "user" }, reply("claude-agent/opus", { input: 1, output: 1, cache: { read: 20_000, write: 0 } }));
   // The owner steers the turn; its next request reads more.
-  h.push("main", { type: "user" });
-  h.push("main", reply("claude-agent/opus", { input: 1, output: 1, cache: { read: 50_000, write: 0 } }));
+  h.append("main", { type: "user" }, reply("claude-agent/opus", { input: 1, output: 1, cache: { read: 50_000, write: 0 } }));
   yield* h.warming.idle("main");
   expect(ledger(h).net).toBeCloseTo((20_000 * 11) / 1_000_000 - priced(warm), 12);
 })));
 
+const stamp = (message: Message): Effect.Effect<Message> => Effect.map(Clock.currentTimeMillis, now => ({ ...message, time: { created: DateTime.makeUnsafe(now) } }));
+
 test("prices that can't be read count as none: the gap still settles and the next ping still arms", () => Effect.runPromise(Effect.scoped(Effect.gen(function* () {
   let metadata: Schema.JsonObject | undefined;
   const messages: Array<Message> = [];
-  const stamp = (message: Message): Effect.Effect<Message> => Effect.map(Clock.currentTimeMillis, now => ({ ...message, time: { created: DateTime.makeUnsafe(now) } }));
   const warming = yield* makeWarming({
     settings: Effect.succeed(Option.some(defaults)),
     log: () => Effect.void,

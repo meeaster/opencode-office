@@ -88,6 +88,17 @@ export function lock(tools: Record<string, LockedTool>): Promise<void> {
   }));
 }
 
+function installFolder(isolation: Isolation, spec: string): string {
+  const at = spec.lastIndexOf("@");
+
+  return join(isolation.data ?? "", "installs", spec.slice(0, at).replaceAll(/\W+/g, "-"), spec.slice(at + 1));
+}
+
+const writeExecutable = (path: string, text: string) => Effect.sync(() => {
+  write(path, text);
+  chmodSync(path, 0o755);
+});
+
 /**
  * A fake mise for staging. `installExact` puts the tool's executable in the install's own data
  * folder, or fails as mise does for a tool in `broken`, with that error. `runTask` runs the calling
@@ -95,28 +106,17 @@ export function lock(tools: Record<string, LockedTool>): Promise<void> {
  * `wrong`), or fails for a tool in `failing`. `answers` replace any operation.
  */
 export function fakeMise({ broken = {}, failing = [], foreign = false, wrong = [] }: { broken?: Record<string, string>; failing?: ReadonlyArray<string>; foreign?: boolean; wrong?: ReadonlyArray<string> } = {}, answers: Partial<MiseOperations> = {}) {
-  const installed = (isolation: Isolation, spec: string) => {
-    const at = spec.lastIndexOf("@");
-
-    return join(isolation.data ?? "", "installs", spec.slice(0, at).replace(/\W+/g, "-"), spec.slice(at + 1));
-  };
-
-  const executable = (path: string, text: string) => Effect.sync(() => {
-    write(path, text);
-    chmodSync(path, 0o755);
-  });
-
   return fakeMemory({}, {
     installExact: (_program, isolation, tool, version) => tool in broken
       ? Effect.fail(miseFailure(`mise ERROR Failed to install ${tool}@${version}: ${broken[tool]}\nmise ERROR Run with --verbose or MISE_VERBOSE=1 for more information`))
-      : executable(join(installed(isolation, `${tool}@${version}`), "bin", tool.split(/[:/]/).at(-1) ?? tool), script(tool, version)),
-    where: (_program, isolation, spec) => Effect.succeed(installed(isolation, spec)),
+      : writeExecutable(join(installFolder(isolation, `${tool}@${version}`), "bin", tool.split(/[:/]/).at(-1) ?? tool), script(tool, version)),
+    where: (_program, isolation, spec) => Effect.succeed(installFolder(isolation, spec)),
     // The install exposes whichever executable is asked for.
     toolExecutable: (_program, isolation, spec, name) => Effect.gen(function* () {
-      const path = join(installed(isolation, spec), "bin", name);
+      const path = join(installFolder(isolation, spec), "bin", name);
 
       if (!existsSync(path)) {
-        yield* executable(path, script(spec, name));
+        yield* writeExecutable(path, script(spec, name));
       }
 
       return path;
@@ -128,7 +128,7 @@ export function fakeMise({ broken = {}, failing = [], foreign = false, wrong = [
       if (failing.includes(tool)) {
         return yield* miseFailure(`task ${task} failed`);
       }
-      yield* executable(join(stage, tool.split("/").at(-1) ?? ""), `${script(tool, version)}${wrong.includes(tool) ? "echo altered\n" : ""}`);
+      yield* writeExecutable(join(stage, tool.split("/").at(-1) ?? ""), `${script(tool, version)}${wrong.includes(tool) ? "echo altered\n" : ""}`);
     }),
     ...answers,
   });

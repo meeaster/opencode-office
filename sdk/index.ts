@@ -49,8 +49,10 @@ export class ExecutorRequestError extends Schema.TaggedError<ExecutorRequestErro
  */
 export type SettingsSchema = Schema.Struct<{ readonly [field: string]: Schema.Decoder<unknown> }>;
 
+const noSettings = Schema.Struct({});
+
 /** The settings of a package that declares none. */
-type NoSettings = Schema.Struct<{}>;
+type NoSettings = typeof noSettings;
 
 /** What reads or adds to a registry: its id, and the type of its entries. Handles match by id. */
 export type RegistryRef<Value> = {

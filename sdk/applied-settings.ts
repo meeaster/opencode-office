@@ -192,7 +192,7 @@ export const officeRootOf = Effect.fn("AppliedSettings.officeRootOf")(function* 
  * `packages/<name>/` only for a local package, and delivers every other package's plugin as a
  * real folder: so when `pluginDir`'s real path is inside the office's `packages/<name>/`, that
  * folder is the package's, and otherwise its installed copy, `.office/packages/<name>`, is. Pass
- * the plugin's own folder, `dirname(fileURLToPath(import.meta.url))`. Fails with a
+ * the plugin's own folder, `import.meta.dirname`. Fails with a
  * `PackageFolderError` when no office is above it or the package's folder isn't there.
  */
 export const packageFolderOf = Effect.fn("AppliedSettings.packageFolderOf")(function* (pluginDir: string, packageName: string) {
@@ -210,7 +210,7 @@ export const packageFolderOf = Effect.fn("AppliedSettings.packageFolderOf")(func
 });
 
 /** The office containing a caller's location, retaining the path through any linked checkout. */
-export const officeRootAt = Effect.fn("AppliedSettings.officeRootAt")(function* (location: string) {
+export const officeRootAt = (location: string): Effect.Effect<Option.Option<string>> => Effect.sync(() => {
   for (let dir = resolve(location); ; dir = dirname(dir)) {
     if (existsSync(join(dir, "office.yaml"))) {
       return Option.some(dir);
@@ -220,7 +220,7 @@ export const officeRootAt = Effect.fn("AppliedSettings.officeRootAt")(function* 
       return Option.none<string>();
     }
   }
-});
+}).pipe(Effect.withSpan("AppliedSettings.officeRootAt"));
 
 /**
  * One element when the watch starts, then one for each event in `folder` that `wanted` keeps.

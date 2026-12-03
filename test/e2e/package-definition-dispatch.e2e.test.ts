@@ -1,18 +1,19 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git } from "../support/git.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 
-const { root, exe, variant, marker, write, read, commit, fixture, collector } = definitionFixture();
+const { root, exe, marker, write, read, commit, fixture } = definitionFixture();
+
+const browserLine = (output: string) => output.split("\n").find(line => /^(?:ok|FAIL)\s+package browser:/.test(line)) ?? "";
 
 test("consenting host sync and bound check agree on Browser's stable mise fragment", () => {
   const { dir, home, env, cli } = fixture("browser-mise");
   const config = join(dir, "office.yaml");
   const path = join(dir, ".office/mise/browser.toml");
   const stable = ".office/packages/browser";
-  const browserLine = (output: string) => output.split("\n").find(line => /^(?:ok|FAIL)\s+package browser:/.test(line)) ?? "";
 
   write(config, JSON.stringify({
     name: "browser-mise",
@@ -151,20 +152,21 @@ test("a new CLI runs a set whose built-in copies another executable wrote, until
   expect(f.cli(0, "references", "list")).not.toContain("variant package handler");
 }, 60_000);
 
+// The handler prints the setting it is given: office.yaml's value in this run.
+const editionCommand = (name: string, aliases: Array<string>) => `${JSON.stringify(name)}:{aliases:${JSON.stringify(aliases)}, summary:"Print edition", run:({settings}) => Effect.sync(() => print(settings.label))}`;
+
+const inkDefinition = (commands: string, body = "") => definitionText(`{
+    settings:Schema.Struct({label:Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("old"))),paper:Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)))}),
+    commands:{${commands}},
+    setup: ctx => Effect.gen(function* () {if (ctx.settings.paper) yield* references.add(ctx, {name:"paper",url:"local"}); ${body}})}`, `import {print} from "./edition.ts"; const references = Registry.define({id:"references",schema:Schema.Struct({})});`);
+
 test("a package command runs from the packages as they are now: edits, settings, renames and aliases show without a sync", () => {
   const { dir, cli, select } = fixture("live");
   const ink = join(dir, "packages/ink");
   const repo = join(root, "press-source");
   const saved = join(dir, ".office/data/references/resolved.json");
-  // The handler prints the setting it is given: office.yaml's value in this run.
-  const route = (name: string, aliases: Array<string>) => `${JSON.stringify(name)}:{aliases:${JSON.stringify(aliases)}, summary:"Print edition", run:({settings}) => Effect.sync(() => print(settings.label))}`;
 
-  const module = (commands: string, body = "") => definitionText(`{
-    settings:Schema.Struct({label:Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("old"))),paper:Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)))}),
-    commands:{${commands}},
-    setup: ctx => Effect.gen(function* () {if (ctx.settings.paper) yield* references.add(ctx, {name:"paper",url:"local"}); ${body}})}`, `import {print} from "./edition.ts"; const references = Registry.define({id:"references",schema:Schema.Struct({})});`);
-
-  writePackage(join(ink, "office.ts"), module(route("folio show", ["folio read"])));
+  writePackage(join(ink, "office.ts"), inkDefinition(editionCommand("folio show", ["folio read"])));
   write(join(ink, "edition.ts"), 'export function print(label: string) { console.log("first:" + label) }');
   git(["init", "-q", repo]);
   writePackage(join(repo, "pkg/office.ts"), definitionText('{commands:{"issue read":{summary:"Print issue",run: () => Effect.sync(edition)}}}', 'import {edition} from "./edition.ts";'), { name: "press" });
@@ -184,7 +186,7 @@ test("a package command runs from the packages as they are now: edits, settings,
 
   // A renamed command, a new alias and a new entry; the old name is gone.
   select(`${press}  - {name: ink, settings: {label: new}}\n`);
-  writePackage(join(ink, "office.ts"), module(route("folio print", ["folio out"]), 'yield* references.add(ctx, {name:"ink-new",url:"added"});'));
+  writePackage(join(ink, "office.ts"), inkDefinition(editionCommand("folio print", ["folio out"]), 'yield* references.add(ctx, {name:"ink-new",url:"added"});'));
   expect(cli(0, "references", "list")).toContain("ink-new\tadded\tpackage ink");
   expect(cli(0, "folio", "print")).toContain("edited:new");
   expect(cli(0, "folio", "out")).toContain("edited:new");
@@ -203,16 +205,16 @@ test("a package command runs from the packages as they are now: edits, settings,
   write(saved, synced);
 
   // A failed package fails every command and is named; an unknown command names it too.
-  writePackage(join(ink, "office.ts"), module(route("folio print", []), 'throw Error("ink setup failed")'));
+  writePackage(join(ink, "office.ts"), inkDefinition(editionCommand("folio print", []), 'throw Error("ink setup failed")'));
   const failed = cli(1, "issue", "read");
   expect(failed).toMatch(/package ink: .*ink setup failed/);
   expect(failed).not.toContain("from Git");
   // Its own declared command is found, and fails the same way.
   expect(cli(1, "folio", "print")).toMatch(/package ink: .*ink setup failed/);
-  expect(cli(0, "--help")).toMatch(/issue read    Print issue\n[\s\S]*package ink: .*ink setup failed/);
+  expect(cli(0, "--help")).toMatch(/issue read {4}Print issue\n[\s\S]*package ink: .*ink setup failed/);
 
   // A package that isn't always selected: deselected, its command is unknown at once.
-  writePackage(join(ink, "office.ts"), module(route("folio print", [])));
+  writePackage(join(ink, "office.ts"), inkDefinition(editionCommand("folio print", [])));
   select("  - name: ink\n");
   expect(cli(2, "issue", "read")).toContain('Unknown subcommand "issue read"');
 }, 60_000);

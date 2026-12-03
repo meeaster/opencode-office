@@ -94,6 +94,8 @@ test("reads return the provider's defaulted, frozen values; sync admits no batch
   expect(cli(1, "items")).toContain("package catalog: catalog.items: count: Expected string");
 });
 
+const catalogWriter = (body: string) => definitionText(`{setup: c => Effect.gen(function* () {${body}})}`, `import {catalog} from "@office/catalog";`);
+
 test("a reader uses the provider as it is now; a writer that fails stops sync and leaves the applied references", () => {
   const { dir, cli, select } = fixture("reader-contract");
   const packages = join(dir, "packages");
@@ -101,12 +103,11 @@ test("a reader uses the provider as it is now; a writer that fails stops sync an
   const writer = join(packages, "alpha/office.ts");
   const add = 'yield* catalog.items.add(c, {name:"x",value:12});';
   const uses = { dependencies: ["catalog"] };
-  const author = (body: string) => definitionText(`{setup: c => Effect.gen(function* () {${body}})}`, `import {catalog} from "@office/catalog";`);
   select("  - name: alpha\n  - name: catalog\n  - name: beta\n");
   write(contract, 'import {Schema} from "effect"; import {Registry} from "@office/sdk"; export const catalog={items: Registry.define({id:"catalog.items",schema:Schema.Struct({name:Schema.String,value:Schema.Number})}), display: e=>e.value.toFixed(0)};');
   writePackage(join(packages, "catalog/office.ts"), definitionText('{setup: c => c.registry(catalog.items)}', 'import {catalog} from "./items.ts";'), { exports: { ".": "./items.ts" } });
   writePackage(join(packages, "beta/office.ts"), definitionText(`{commands:{display:{summary:"display",run: i => Effect.sync(() => console.log(i.entries(catalog.items).map(row=>catalog.display(row.value)).join(",") || "empty"))}}}`, `import {catalog} from "@office/catalog";`), uses);
-  writePackage(writer, author(add), uses);
+  writePackage(writer, catalogWriter(add), uses);
   cli(0, "sync", "--packages");
   expect(cli(0, "display")).toContain("12");
   const snapshot = join(dir, ".office/data/references/resolved.json");
@@ -116,13 +117,13 @@ test("a reader uses the provider as it is now; a writer that fails stops sync an
   write(contract, 'import {Effect, Schema} from "effect"; import {Registry} from "@office/sdk"; export const catalog={items: Registry.define({id:"catalog.items",schema:Schema.Struct({name:Schema.String,value:Schema.Number,prefix:Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("v")))})}), display: e=>e.prefix.toUpperCase()+e.value};');
   expect(cli(0, "display")).toContain("V12");
   // A registry without a key accepts equal entries.
-  writePackage(writer, author(add + add), uses);
+  writePackage(writer, catalogWriter(add + add), uses);
   expect(cli(0, "display")).toContain("V12,V12");
   writePackage(writer, 'throw Error("writer unavailable")');
   expect(cli(1, "sync", "--packages")).toContain("writer unavailable");
   expect(read(snapshot)).toBe(previous);
   expect(cli(1, "display")).toContain("writer unavailable");
-  writePackage(writer, author(add), uses);
+  writePackage(writer, catalogWriter(add), uses);
   cli(0, "sync", "--packages");
   expect(cli(0, "display")).toContain("V12");
 });

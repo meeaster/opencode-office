@@ -14,8 +14,7 @@
 // with the applied settings and tools readers into the one index.js an office holds, leaving
 // `effect` and `@opencode/plugin` to OpenCode, so it runs with nothing installed.
 import { accessSync, constants, lstatSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { Config, Deferred, Effect, Option, Ref, Result, Schedule, Schema, Stream } from "effect";
 import { UserDirectories } from "effect/persistence";
 import { Plugin, Skill } from "@opencode/plugin/effect";
@@ -170,7 +169,7 @@ const toolsState = Effect.fn("browser.toolsState")(function* (office: string) {
 export default Plugin.define({
   id: "browser",
   effect: ctx => Effect.gen(function* () {
-    const office = yield* Effect.orDie(officeRootOf(dirname(fileURLToPath(import.meta.url))));
+    const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const path = join(office, ".office/packages/browser/skills/browser-automation/SKILL.md");
     // The package's defaults until a sync applies its settings; a failed read keeps the last ones.
     const settings = yield* Ref.make(defaults);

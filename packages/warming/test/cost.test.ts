@@ -59,12 +59,13 @@ test("a model is priced by its provider's own prices, else by models.dev, with c
   expect(await priceOf("free", "zero")).toBeUndefined();
 });
 
+const failing = async (): Promise<string> => { throw new Error("offline"); };
+
 test("models.dev is fetched once a day, and a stale copy stands in when the fetch fails", async () => {
   const dir = mkdtempSync(join(tmpdir(), "warming-prices-"));
   const file = join(dir, "cache/models-dev.json");
   let fetches = 0;
   const fetchApi = async () => { fetches += 1; return api; };
-  const failing = async (): Promise<string> => { throw new Error("offline"); };
 
   try {
     expect(loadModelsDev(file, failing)).rejects.toThrow("offline");

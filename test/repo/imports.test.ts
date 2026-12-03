@@ -150,7 +150,7 @@ function quoted(text: string | undefined, dynamic = false): string | undefined {
     return undefined;
   }
 
-  return text.slice(1, -1).replace(/\\(?:u\{([\da-fA-F]+)\}|u([\da-fA-F]{4})|x([\da-fA-F]{2})|(\r\n|[\s\S]))/g, (_match, codePoint: string | undefined, unicode: string | undefined, hex: string | undefined, char: string) => {
+  return text.slice(1, -1).replaceAll(/\\(?:u\{([\da-fA-F]+)\}|u([\da-fA-F]{4})|x([\da-fA-F]{2})|(\r\n|[\s\S]))/g, (_match, codePoint: string | undefined, unicode: string | undefined, hex: string | undefined, char: string) => {
     const digits = codePoint ?? unicode ?? hex;
 
     if (digits !== undefined) {
@@ -445,6 +445,8 @@ function violation(from: string, origin: Location, destination: Location, pkg: P
   return undefined;
 }
 
+const edgeKey = (from: string, to: string) => `${from} → ${to}`;
+
 test("imports follow loader entry points, and production imports follow the layout and have no src/ cycles", () => {
   const files = [...typescript.scanSync({ cwd: root, dot: true })].filter(path => !path.split("/").includes("node_modules")).sort();
   const production = new Set(files.filter(path => /^(src|packages)\//.test(path) && !testFolders.test(path) && !/\.(test|fixture)\.ts$/.test(path)));
@@ -452,19 +454,8 @@ test("imports follow loader entry points, and production imports follow the layo
   const seen = new Set(files);
   const problems: Array<string> = [];
   const graph = new Map<string, ReadonlySet<string>>();
-  const key = (from: string, to: string) => `${from} → ${to}`;
-  const exceptions = new Set(allowed.map(entry => key(entry.from, entry.to)));
+  const exceptions = new Set(allowed.map(entry => edgeKey(entry.from, entry.to)));
   const matched = new Set<string>();
-  const packageImports = new Set<string>();
-  const distance = new Map<Feature, { kernel: Set<string>; commands: number }>();
-
-  for (const file of production) {
-    const folder = fileFolder(file);
-
-    if (isFeature(folder) && !distance.has(folder)) {
-      distance.set(folder, { kernel: new Set(), commands: 0 });
-    }
-  }
 
   for (const from of files) {
     const origin = fileFolder(from);
@@ -478,11 +469,11 @@ test("imports follow loader entry points, and production imports follow the layo
 
     for (const to of targets) {
       if (privateLoaderImport(from, to)) {
-        problems.push(`private loader import: ${key(from, to)}`);
+        problems.push(`private loader import: ${edgeKey(from, to)}`);
       }
 
       if (workerImportsHandler(from, to)) {
-        problems.push(`worker transport imports a handler: ${key(from, to)}`);
+        problems.push(`worker transport imports a handler: ${edgeKey(from, to)}`);
       }
 
       if (!productionFile) {
@@ -491,27 +482,11 @@ test("imports follow loader entry points, and production imports follow the layo
       const destination = fileFolder(to);
 
       if (machineCore.has(from) && isFeature(destination) && !machineCore.has(to)) {
-        problems.push(`machine core imports a feature: ${key(from, to)}`);
+        problems.push(`machine core imports a feature: ${edgeKey(from, to)}`);
       }
 
       if (to === "src/features/machine/plan.ts" && !machinePlanCallers.has(from)) {
-        problems.push(`machine plan import outside its callers: ${key(from, to)}`);
-      }
-
-      if (packageFolder(from) && to.startsWith("src/")) {
-        packageImports.add(key(from, to));
-      }
-
-      if (isFeature(origin) && (destination === "kernel" || destination === "kernel/commands")) {
-        distance.get(origin)?.kernel.add(to);
-      }
-
-      if (isFeature(destination) && (origin === "kernel/commands" || from === "src/cli.ts")) {
-        const feature = distance.get(destination);
-
-        if (feature) {
-          feature.commands++;
-        }
+        problems.push(`machine plan import outside its callers: ${edgeKey(from, to)}`);
       }
 
       const forbidden = violation(from, origin, destination, packageFolder(to));
@@ -520,7 +495,7 @@ test("imports follow loader entry points, and production imports follow the layo
         continue;
       }
 
-      const edge = key(from, forbidden);
+      const edge = edgeKey(from, forbidden);
 
       if (exceptions.has(edge)) {
         matched.add(edge);
@@ -541,13 +516,6 @@ test("imports follow loader entry points, and production imports follow the layo
   }
 
   problems.push(...cycleProblems(graph));
-
-  console.log("Package imports into the CLI:\n" + [...packageImports].sort().join("\n"));
-  console.log("Feature import distance:");
-
-  for (const [folder, { kernel, commands }] of [...distance].sort(([a], [b]) => a.localeCompare(b))) {
-    console.log(`${folder}: ${commands} from commands/cli; kernel: ${[...kernel].sort().join(", ") || "none"}`);
-  }
 
   if (problems.length) {
     throw new Error(problems.sort().join("\n"));

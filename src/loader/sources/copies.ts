@@ -4,7 +4,6 @@ import { redactUrl } from "../../../sdk/redact-url.ts";
 import { pulledFolder } from "../../bound-paths.ts";
 import { copyFromRepository } from "../../git.ts";
 import { failure } from "../../lib/change.ts";
-import type { Change } from "../../lib/change.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { OfficeError } from "../../office.ts";
 import type { Office, PackageEntry } from "../../office.ts";
@@ -96,6 +95,8 @@ export function verifiedCommit(ref: string, commit: string): boolean {
   return fullCommit.test(commit) && (!fullCommit.test(ref) || ref.toLowerCase() === commit.toLowerCase());
 }
 
+const refuse = (message: string) => Effect.fail(new OfficeError({ message }));
+
 /**
  * Copies or updates a package declared with a repository into `.office/packages/<name>/`: it
  * installs a missing one, replaces one whose record differs from the entry's repository, path or
@@ -113,7 +114,6 @@ const fetchPackage = Effect.fnUntraced(function* (office: Office, entry: Package
 
   const known = current && verifiedCommit(source.ref, record.commit) && (!boundCommit || record.commit === boundCommit);
   const revision = boundCommit ?? (known ? record.commit : source.ref);
-  const refuse = (message: string) => Effect.fail(new OfficeError({ message: message }));
 
   const changes = Effect.gen(function* () {
     if (boundCommit && !verifiedCommit(source.ref, boundCommit)) {
@@ -201,7 +201,6 @@ export const verifyCopy = Effect.fn("copies.verifyCopy")(function* ({ kind, entr
   }
 
   const record = yield* readRecord(dir);
-  const refuse = (message: string) => Effect.fail(new OfficeError({ message }));
 
   if (record === undefined) {
     return yield* refuse(`no readable ${sourceFile}; ${kind === "built-in" ? "office sync restores the built-in copy" : "restore it from office history or run office sync with an exact pin"}`);

@@ -24,7 +24,7 @@ then run office setup in ${dir}.`;
 export const init = Effect.fn("init.init")(function* (target: string, name: string | undefined) {
   const fs = yield* FileSystem.FileSystem;
   const dir = resolve(target);
-  const officeName = name ?? basename(dir).toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+  const officeName = name ?? basename(dir).toLowerCase().replaceAll(/[^a-z0-9-]+/g, "-");
   const present = yield* fs.exists(dir).pipe(Effect.orElseSucceed(() => false));
 
   if (present && (yield* fs.readDirectory(dir).pipe(Effect.mapError(error => new OfficeError({ message: error.message })))).length > 0) {

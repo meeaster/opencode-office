@@ -179,27 +179,28 @@ test("an applied executable that changed, went missing or resolves outside the t
   }
 });
 
+const resolveFailure = () => Effect.runSync(Effect.flip(resolveTool(office, { name: "bun", minimum: "1.4.4", bin: "bun" })));
+
 test("records that aren't the office's fail resolving with AppliedToolsError naming the file, never with an executable", () => {
   const location = join(office, ".office/runtime/tools.json");
   const tools = join(dir, "state/tools");
-  const failure = () => Effect.runSync(Effect.flip(resolveTool(office, { name: "bun", minimum: "1.4.4", bin: "bun" })));
 
   write(location, "{");
-  expect(failure()).toEqual(new AppliedToolsError({ path: location, message: `${location} isn't where the office's tools are; run office sync` }));
+  expect(resolveFailure()).toEqual(new AppliedToolsError({ path: location, message: `${location} isn't where the office's tools are; run office sync` }));
 
   write(location, JSON.stringify({ mode: "host", tools }));
   expect(resolveBun()).toEqual({ status: "missing" });
 
   mkdirSync(currentLink(tools), { recursive: true });
-  expect(failure()).toMatchObject({ path: currentLink(tools), message: `${currentLink(tools)} isn't the link office switches between its tool generations; move it aside` });
+  expect(resolveFailure()).toMatchObject({ path: currentLink(tools), message: `${currentLink(tools)} isn't the link office switches between its tool generations; move it aside` });
 
   rmSync(currentLink(tools), { recursive: true });
   symlinkSync("generations/1", currentLink(tools));
   write(join(tools, "generations/1/applied.json"), JSON.stringify({ tools: { "core:bun": { version: "1.4.4", names: ["bun"] } }, highest: {} }));
-  expect(failure()).toMatchObject({ path: activeRecord(tools), message: `${activeRecord(tools)} isn't the applied tools record: tool core:bun isn't one` });
+  expect(resolveFailure()).toMatchObject({ path: activeRecord(tools), message: `${activeRecord(tools)} isn't the applied tools record: tool core:bun isn't one` });
 
   write(join(tools, "generations/1/applied.json"), "not json");
-  expect(failure().message).toBe(`${activeRecord(tools)} isn't the applied tools record: it isn't JSON`);
+  expect(resolveFailure().message).toBe(`${activeRecord(tools)} isn't the applied tools record: it isn't JSON`);
 });
 
 test("a managed install is fresh and contained: mise naming a file outside its new data folder stages nothing", async () => {

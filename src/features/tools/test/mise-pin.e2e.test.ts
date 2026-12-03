@@ -21,7 +21,9 @@ const { exe, write, read, fixture } = definitionFixture({ second: false });
 /** A server answering `answers` on loopback from a thread of its own (see github-api.worker.ts), and its origin. */
 async function serve(answers: Record<string, Schema.Json>) {
   const worker = new Worker(new URL("../../../../test/support/github-api.worker.ts", import.meta.url));
-  const origin = new Promise<string>(resolve => worker.addEventListener("message", event => resolve(event.data), { once: true }));
+  const origin = new Promise<string>(resolve => {
+    worker.addEventListener("message", event => resolve(event.data), { once: true });
+  });
 
   worker.postMessage(answers);
 
@@ -32,6 +34,8 @@ const AppliedMise = Schema.fromJsonString(Schema.Struct({ pins: Schema.Struct({ 
 
 const bumped = "2026.11.15";
 const original = defaultPins.mise.version;
+
+const miseAsset = (version: string) => `mise-v${version}-linux-x64`;
 
 test.skipIf(hostPlatform() !== "linux-x64")("a mise bump the daily job records waits for office up --upgrade: sync and check run the applied mise, check says it is pending, and up --upgrade installs it checked against office.lock, then applies it; moved back, it goes back the same way", async () => {
   const f = fixture("misepin");
@@ -46,9 +50,8 @@ test.skipIf(hostPlatform() !== "linux-x64")("a mise bump the daily job records w
   // Each release file: a mise reporting its version, the fixture's mise for everything else.
   const fileOf = (version: string) => `#!/bin/sh\n[ "$*" != --version ] || { echo ${version}; exit 0; }\nexec "${join(f.home, "bin/mise")}" "$@"\n`;
   const digestOf = (version: string) => `sha256:${createHash("sha256").update(fileOf(version)).digest("hex")}`;
-  const asset = (version: string) => `mise-v${version}-linux-x64`;
-  const downloads = await serve(Object.fromEntries([bumped, original].map(version => [`/${asset(version)}`, fileOf(version)])));
-  const release = (version: string) => ({ tag_name: `v${version}`, target_commitish: "main", prerelease: false, draft: false, published_at: "2026-11-30T00:00:00Z", assets: [{ name: asset(version), state: "uploaded", digest: digestOf(version), browser_download_url: `${downloads.origin}/${asset(version)}` }] });
+  const downloads = await serve(Object.fromEntries([bumped, original].map(version => [`/${miseAsset(version)}`, fileOf(version)])));
+  const release = (version: string) => ({ tag_name: `v${version}`, target_commitish: "main", prerelease: false, draft: false, published_at: "2026-11-30T00:00:00Z", assets: [{ name: miseAsset(version), state: "uploaded", digest: digestOf(version), browser_download_url: `${downloads.origin}/${miseAsset(version)}` }] });
   const github = await serve(Object.fromEntries([bumped, original].map(version => [`/repos/jdx/mise/releases/tags/v${version}`, release(version)])));
 
   try {

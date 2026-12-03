@@ -20,7 +20,7 @@ import type { ResolvedPackage } from "../../src/loader/sources/selection.ts";
 import { fixtureFileHashes, recordRequiredBuiltins } from "../support/test-builtin-record.ts";
 import { registryProviders } from "../support/registries.fixture.ts";
 import { definitionText, settingsSchema, writePackage } from "../support/test-package.ts";
-import { expectOfficeError, run, failureOf } from "../support/effect.ts";
+import { capturingLog, expectOfficeError, run, failureOf } from "../support/effect.ts";
 import { readOffice } from "../support/office.ts";
 
 let dir: string;
@@ -57,15 +57,8 @@ function office(packages: Record<string, { body: string; prelude?: string; setti
 /** What the package commands printed. */
 async function printed(words: Array<string>) {
   const lines: Array<string> = [];
-  const log = console.log;
 
-  console.log = (...parts: Array<string>) => lines.push(parts.join(" "));
-
-  try {
-    expect(await run(dispatchCommand({ dir }, words))).toEqual({ found: true });
-  } finally {
-    console.log = log;
-  }
+  expect(await run(capturingLog(dispatchCommand({ dir }, words), lines))).toEqual({ found: true });
 
   return lines;
 }
@@ -73,10 +66,10 @@ async function printed(words: Array<string>) {
 /** A prelude whose `mark()` leaves a marker file for package `name`, under $OFFICE_TEST_MARKER. */
 const marker = (name: string) => `import {appendFileSync} from "node:fs"; const mark = () => appendFileSync(process.env.OFFICE_TEST_MARKER + ${JSON.stringify(`-${name}`)}, "set up\\n");`;
 
-test("each package's commands and lifecycle functions get its own machine folder, never another's", async () => {
-  const where = (name: string) => `{commands:{"${name} where":{summary:"Where",run: ({machineData}) => Effect.sync(() => console.log(machineData))}},sync: ({machineData}) => Effect.succeed([machineData])}`;
+const whereBody = (name: string) => `{commands:{"${name} where":{summary:"Where",run: ({machineData}) => Console.log(machineData)}},sync: ({machineData}) => Effect.succeed([machineData])}`;
 
-  office({ alpha: { body: where("alpha") }, beta: { body: where("beta") } });
+test("each package's commands and lifecycle functions get its own machine folder, never another's", async () => {
+  office({ alpha: { body: whereBody("alpha") }, beta: { body: whereBody("beta") } });
   const loaded = await readOffice(dir);
 
   expect(await printed(["alpha", "where"])).toEqual([join(loaded.state, "data/alpha")]);
@@ -92,7 +85,7 @@ test("a definition's commands run by name or alias with its settings as office.y
   const label = settingsSchema({ label: "plain" });
 
   office({
-    notes: { body: `{settings:${label},commands:{"notes list":{summary:"List notes",aliases:["notes ls"],run: ({settings}) => Effect.sync(() => console.log("label:" + settings.label))}}}` },
+    notes: { body: `{settings:${label},commands:{"notes list":{summary:"List notes",aliases:["notes ls"],run: ({settings}) => Console.log("label:" + settings.label)}}}` },
   });
 
   expect(await run(commandHelp({ dir }))).toContain("  notes list | notes ls    List notes");
@@ -101,11 +94,11 @@ test("a definition's commands run by name or alias with its settings as office.y
   expect(await printed(["notes", "list"])).toEqual(["label:edited"]);
 });
 
-test("the longest declared name or alias starting the words runs, with the rest as its arguments as given, and its office's folder", async () => {
-  const echo = (name: string) => `run: ({args, office}) => Effect.sync(() => console.log(${JSON.stringify(name)}, JSON.stringify(args), office.dir))`;
+const echoRun = (name: string) => `run: ({args, office}) => Console.log(${JSON.stringify(name)}, JSON.stringify(args), office.dir)`;
 
+test("the longest declared name or alias starting the words runs, with the rest as its arguments as given, and its office's folder", async () => {
   office({
-    notes: { body: `{commands:{"notes":{summary:"Notes",${echo("notes")}},"notes show":{summary:"Show a note",usage:"<path>",aliases:["notes cat"],${echo("show")}}}}` },
+    notes: { body: `{commands:{"notes":{summary:"Notes",${echoRun("notes")}},"notes show":{summary:"Show a note",usage:"<path>",aliases:["notes cat"],${echoRun("show")}}}}` },
   });
 
   expect(await printed(["notes", "show", "a/b.md", "--raw"])).toEqual([`show ["a/b.md","--raw"] ${dir}`]);
@@ -117,7 +110,7 @@ test("the longest declared name or alias starting the words runs, with the rest 
 });
 
 test("--help or -h before -- and a group's words alone print help from the declarations, and run no handler", async () => {
-  const ran = `run: ({args}) => Effect.sync(() => console.log("ran", JSON.stringify(args)))`;
+  const ran = `run: ({args}) => Console.log("ran", JSON.stringify(args))`;
 
   office({
     vault: { body: `{commands:{"vault set":{summary:"Store a value",usage:"<name>",${ran}},"vault list":{summary:"List values",aliases:["vault ls"],${ran}},"vault key rotate":{summary:"Rotate the key",${ran}}}}` },
@@ -141,8 +134,8 @@ test("--help or -h before -- and a group's words alone print help from the decla
 
 test("two packages may declare a name and a longer one starting with it; two declaring one folder committed fails the gathering naming both", async () => {
   office({
-    short: { body: '{commands:{"notes":{summary:"Notes",run: ({args}) => Effect.sync(() => console.log("short", args.join(",")))}},committed:[".office/notes/"]}' },
-    long: { body: '{commands:{"notes show":{summary:"Show",run: ({args}) => Effect.sync(() => console.log("long", args.join(",")))}},committed:[".office/notes/",".office/alpha/"]}' },
+    short: { body: '{commands:{"notes":{summary:"Notes",run: ({args}) => Console.log("short", args.join(","))}},committed:[".office/notes/"]}' },
+    long: { body: '{commands:{"notes show":{summary:"Show",run: ({args}) => Console.log("long", args.join(","))}},committed:[".office/notes/",".office/alpha/"]}' },
   });
 
   const gathered = await run(gatherPackages(await readOffice(dir)));
@@ -281,7 +274,7 @@ test("a command reads a contributed system recipe without its bootstrap file; on
   const recipe = { name: "giver", setting: "system", description: "Giver", platforms: ["ubuntu-24.04-amd64-wsl"], bootstrap: "system/bootstrap.toml", ready: ["/opt/giver"], env: {} };
   const settings = settingsSchema({ system: false });
 
-  office({ giver: { body: `{settings:${settings},setup: c => recipes.add(c, ${JSON.stringify(recipe)}),commands:{"giver show":{summary:"Show",run: ({entries}) => Effect.sync(() => {for (const e of entries(recipes)) console.log(e.value.name, e.value.bootstrap)})}}}`, prelude: 'const recipes = Registry.define({id: "mise-integration.recipes", schema: Schema.Struct({})});' } });
+  office({ giver: { body: `{settings:${settings},setup: c => recipes.add(c, ${JSON.stringify(recipe)}),commands:{"giver show":{summary:"Show",run: ({entries}) => Effect.forEach(entries(recipes), e => Console.log(e.value.name, e.value.bootstrap), {discard: true})}}}`, prelude: 'const recipes = Registry.define({id: "mise-integration.recipes", schema: Schema.Struct({})});' } });
 
   expect(await printed(["giver", "show"])).toEqual(["giver system/bootstrap.toml"]);
   expect((await run(gatherPackages(await readOffice(dir), { machine: true }))).problems).toEqual([{ packages: ["giver"], message: "system/bootstrap.toml must be a file inside package giver" }]);
@@ -301,7 +294,7 @@ test("every setup finishes before validation, even when the consumer adds first 
   office({
     // The consumer is set up first and adds through its own handle object with the provider's id.
     consumer: { body: '{setup: c => Effect.suspend(() => { finished.count++; return items.add(c, {name: "entry"}); })}', prelude: 'import {finished} from "../provider/items.ts"; const items = Registry.define({id: "provider.items", schema: Schema.Struct({})});' },
-    provider: { body: '{setup: c => Effect.suspend(() => { finished.count++; return c.registry(items); }),commands:{"provider show":{summary:"Show",run: ({entries}) => Effect.sync(() => {for (const e of entries(items)) console.log(JSON.stringify([e.value, e.owner]))})}}}', prelude: 'import {finished, items} from "./items.ts";' },
+    provider: { body: '{setup: c => Effect.suspend(() => { finished.count++; return c.registry(items); }),commands:{"provider show":{summary:"Show",run: ({entries}) => Effect.forEach(entries(items), e => Console.log(JSON.stringify([e.value, e.owner])), {discard: true})}}}', prelude: 'import {finished, items} from "./items.ts";' },
   });
 
   expect(await printed(["provider", "show"])).toEqual([JSON.stringify([{ name: "entry", seen: 2 }, "consumer"])]);

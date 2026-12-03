@@ -8,7 +8,6 @@ import { atomicWrite } from "./lib/atomic-write.ts";
 import { OfficeError } from "./office.ts";
 import type { Office } from "./office.ts";
 import { changeText, failure, isFailure } from "./lib/change.ts";
-import type { Change } from "./lib/change.ts";
 import { appliedSettingsPath } from "../sdk/applied-settings.ts";
 
 // A package's code gives the path: its type is checked here, not trusted.
@@ -195,10 +194,11 @@ export const updateExcluded = Effect.fn("updateExcluded")(function* (office: Off
   return changes.map(changeText);
 }, officeFailure);
 
+const exactExclusion = (path: string) => Effect.fromResult(excludedPath(path.replace(/\/$/, ""))).pipe(Effect.map(literal));
+
 const exclusionChanges = Effect.fnUntraced(function* (office: Office, { add = [], remove = [] }: { add?: ReadonlyArray<string>; remove?: ReadonlyArray<string> }) {
-  const exact = (path: string) => Effect.fromResult(excludedPath(path.replace(/\/$/, ""))).pipe(Effect.map(literal));
-  const adding = yield* Effect.forEach(add, exact);
-  const removing = new Set(yield* Effect.forEach(remove, exact));
+  const adding = yield* Effect.forEach(add, exactExclusion);
+  const removing = new Set(yield* Effect.forEach(remove, exactExclusion));
 
   return yield* editExcludeBlock(office, block => {
     const kept = block.filter(line => !removing.has(line) || adding.includes(line));
@@ -206,6 +206,9 @@ const exclusionChanges = Effect.fnUntraced(function* (office: Office, { add = []
     return [...kept, ...adding.filter(line => !kept.includes(line))];
   });
 });
+
+// A `!` line takes a path back out of the exclusions, so adding one stops excluding the path.
+const describeExclusion = (line: string, adding: boolean) => `${adding !== line.startsWith("!") ? "excluded" : "stopped excluding"} ${line.replace(/^!/, "")} from commits (info/exclude)`;
 
 /**
  * Replaces the lines of Office's block in info/exclude with what `next` makes of them (none when
@@ -263,11 +266,8 @@ const editExcludeBlock = Effect.fnUntraced(function* (office: Office, next: (blo
   const added = wanted.filter((line) => !block.includes(line));
   const removed = block.filter((line) => !wanted.includes(line));
 
-  // A `!` line takes a path back out of the exclusions, so adding one stops excluding the path.
-  const describe = (line: string, adding: boolean) => `${adding !== line.startsWith("!") ? "excluded" : "stopped excluding"} ${line.replace(/^!/, "")} from commits (info/exclude)`;
-
   return [
-    ...added.map((line) => describe(line, true)),
-    ...removed.map((line) => describe(line, false)),
+    ...added.map((line) => describeExclusion(line, true)),
+    ...removed.map((line) => describeExclusion(line, false)),
   ];
 });

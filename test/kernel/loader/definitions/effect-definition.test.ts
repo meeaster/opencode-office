@@ -15,7 +15,7 @@ import { requiredPackages } from "../../../../src/loader/sources/selection.ts";
 import { OfficeError } from "../../../../src/office.ts";
 import { recordRequiredBuiltins } from "../../../support/test-builtin-record.ts";
 import { definitionText } from "../../../support/test-package.ts";
-import { run, failureOf } from "../../../support/effect.ts";
+import { capturingLog, run, failureOf } from "../../../support/effect.ts";
 import { hangingCommand } from "../../../support/hanging.ts";
 import { ExecutorRequestError, PackageError } from "../../../../sdk/index.ts";
 import { Effect, Fiber, Schema } from "effect";
@@ -263,6 +263,8 @@ const office = { dir: "", name: "t", mode: "host" as const, launcher: "office" }
 const Items = Schema.Array(Schema.Struct({ item: Schema.String, run: Schema.declare((value: unknown): value is (output: (line: string) => void) => Called => typeof value === "function") }));
 const entries = () => [];
 const machineData = "/no-such-state/data/notes";
+const excludedLines = (change: { add?: ReadonlyArray<string> }) => Effect.succeed((change.add ?? []).map(path => `excluded ${path}`));
+const missingRequest = () => Effect.fail(new ExecutorRequestError({ message: "GET /api/missing: HTTP 404", status: 404 }));
 
 test("lifecycle functions run as Effects with the platform services, and get each capability office builds as an Effect", async () => {
   pkg("notes", definitionText(lifecycle));
@@ -271,19 +273,17 @@ test("lifecycle functions run as Effects with the platform services, and get eac
   const inputs = { office: { ...office, dir }, machineData, entries, settings: decoded };
   const excluded: Array<string> = [];
   const timers = { set: () => Effect.succeed(["set tick"]), clear: () => Effect.succeed(["cleared"]), status: () => Effect.succeed([]) };
-  const updateExcluded = (change: { add?: ReadonlyArray<string> }) => Effect.succeed((change.add ?? []).map(path => `excluded ${path}`));
-  const request = () => Effect.fail(new ExecutorRequestError({ message: "GET /api/missing: HTTP 404", status: 404 }));
-  const executor = { request, opencode: { url: "", directory: "" }, linkOpenCode: () => Effect.die("unused") };
+  const executor = { request: missingRequest, opencode: { url: "", directory: "" }, linkOpenCode: () => Effect.die("unused") };
 
-  expect(await run(packageLines("notes", "sync", () => definition.sync?.({ ...inputs, exclude: paths => Effect.sync(() => { excluded.push(...paths); }), updateExcluded })))).toEqual({ ok: true, lines: ["package notes: wrote notes/label.txt", "package notes: spawned"] });
+  expect(await run(packageLines("notes", "sync", () => definition.sync?.({ ...inputs, exclude: paths => Effect.sync(() => { excluded.push(...paths); }), updateExcluded: excludedLines })))).toEqual({ ok: true, lines: ["package notes: wrote notes/label.txt", "package notes: spawned"] });
   expect(readFileSync(join(dir, "notes/label.txt"), "utf8")).toBe("edited");
   expect(excluded).toEqual(["notes/label.txt"]);
 
-  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers }, executor, toolPostinstallFailed: () => false, updateExcluded })))).toEqual({ ok: true, lines: ["package notes: set tick", "package notes: excluded notes/", "package notes: postinstall failed: false"] });
+  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers }, executor, toolPostinstallFailed: () => false, updateExcluded: excludedLines })))).toEqual({ ok: true, lines: ["package notes: set tick", "package notes: excluded notes/", "package notes: postinstall failed: false"] });
   // A capability that fails fails the function, with its message.
   const refused = { ...timers, set: () => Effect.fail(new PackageError({ message: "host timers refused" })) };
 
-  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers: refused }, updateExcluded })))).toEqual({ ok: false, problem: "package notes: its up failed: host timers refused" });
+  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers: refused }, updateExcluded: excludedLines })))).toEqual({ ok: false, problem: "package notes: its up failed: host timers refused" });
   expect(await run(packageLines("notes", "down", () => definition.down?.({ office: inputs.office, machineData, settings: decoded, host: { timers } })))).toEqual({ ok: true, lines: ["package notes: cleared"] });
 
   // Executor's error status reaches the package on its typed error.
@@ -359,26 +359,27 @@ test("each function, a command's handler and a full-sync item's run are read onc
   expect([await run(item.run(() => {})), await run(item.run(() => {}))]).toEqual([{ ok: true, summary: "item 1 of 1, this true" }, { ok: true, summary: "item 1 of 1, this true" }]);
 });
 
+const heldChild = (script: string, options = "") => `Effect.scoped(Effect.flatMap(ChildProcess.make(${JSON.stringify(script)}, [], { stdin: "ignore"${options} }), child => child.exitCode))`;
+
+/** Milliseconds from interrupting `called` once its child runs until it has stopped. */
+const stopping = (called: Called<unknown> | undefined, helper: ReturnType<typeof hangingCommand>) => run(Effect.gen(function* () {
+  const fiber = yield* Effect.forkChild(called ?? Effect.void);
+
+  yield* Effect.promise(() => helper.started);
+  const interrupted = performance.now();
+  yield* Fiber.interrupt(fiber);
+
+  return performance.now() - interrupted;
+}));
+
 test("a process package code starts that ignores SIGTERM is killed 2 seconds after its scope closes, or after the grace it names", async () => {
   const own = hangingCommand(dir, { name: "own", ignoreTerm: true });
   const plain = hangingCommand(dir, { name: "plain", ignoreTerm: true });
-  const hold = (script: string, options = "") => `Effect.scoped(Effect.flatMap(ChildProcess.make(${JSON.stringify(script)}, [], { stdin: "ignore"${options} }), child => child.exitCode))`;
 
-  pkg("notes", definitionText(`{ sync: () => ${hold(own.script, ', forceKillAfter: "100 millis"')}, down: () => ${hold(plain.script)} }`));
+  pkg("notes", definitionText(`{ sync: () => ${heldChild(own.script, ', forceKillAfter: "100 millis"')}, down: () => ${heldChild(plain.script)} }`));
   select({ notes: undefined });
   const { manifest: definition } = await manifest();
   const inputs = { office: { ...office, dir }, machineData, entries, settings: {} };
-
-  /** Milliseconds from interrupting `called` once its child runs until it has stopped. */
-  const stopping = (called: Called<unknown> | undefined, helper: ReturnType<typeof hangingCommand>) => run(Effect.gen(function* () {
-    const fiber = yield* Effect.forkChild(called ?? Effect.void);
-
-    yield* Effect.promise(() => helper.started);
-    const interrupted = performance.now();
-    yield* Fiber.interrupt(fiber);
-
-    return performance.now() - interrupted;
-  }));
 
   try {
     expect(await stopping(definition.sync?.({ ...inputs, exclude: () => Effect.void, updateExcluded: () => Effect.succeed([]) }), own)).toBeLessThan(1500);
@@ -402,7 +403,7 @@ test("a command's result and run are Effects: a typed failure, or any failure wi
         return settings.sources.join("\\n");
       }) },
       "notes plain": { summary: "Fails with a plain object", result: () => Effect.fail({ message: "plain failure" }) },
-      "notes relabel": { summary: "Relabel", run: ({ args, replaceSetting }) => Effect.flatMap(replaceSetting(["label"], args[0]), now => Effect.sync(() => console.log("label " + now.label))) },
+      "notes relabel": { summary: "Relabel", run: ({ args, replaceSetting }) => Effect.flatMap(replaceSetting(["label"], args[0]), now => Console.log("label " + now.label)) },
     },
   }`));
   select({ notes: "{label: first}" });
@@ -411,15 +412,8 @@ test("a command's result and run are Effects: a typed failure, or any failure wi
   expect(await failureOf(dispatchCommand({ dir }, ["notes", "plain"]))).toEqual(new OfficeError({ message: "plain failure" }));
 
   const printed: Array<string> = [];
-  const log = console.log;
 
-  console.log = (...parts: Array<string>) => printed.push(parts.join(" "));
-
-  try {
-    expect(await run(dispatchCommand({ dir }, ["notes", "relabel", "second"]))).toEqual({ found: true });
-  } finally {
-    console.log = log;
-  }
+  expect(await run(capturingLog(dispatchCommand({ dir }, ["notes", "relabel", "second"]), printed))).toEqual({ found: true });
 
   expect(printed).toEqual(["label second"]);
   expect(readFileSync(join(dir, "office.yaml"), "utf8")).toContain("settings: {label: second}");

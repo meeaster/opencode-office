@@ -11,6 +11,8 @@ const tailLength = 12;
 
 type Write = (line: string) => Effect.Effect<void>;
 
+const took = (from: number) => (elapsed(performance.now() - from) ? ` (${elapsed(performance.now() - from)})` : "");
+
 export class PlainReporter implements Reporter {
   readonly interactive = false;
   active: Stage | undefined;
@@ -55,7 +57,6 @@ export class PlainReporter implements Reporter {
     });
 
     const start = performance.now();
-    const took = (from: number) => (elapsed(performance.now() - from) ? ` (${elapsed(performance.now() - from)})` : "");
 
     const end = () => {
       if (this.active === stage) {

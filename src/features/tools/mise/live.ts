@@ -153,7 +153,7 @@ export function isolatedEnvironment(base: Environment, shims: string, { root, tr
 }
 
 /** Variables that would point mise at other config than the bootstrap scope's. */
-const foreignConfig = ["MISE_GLOBAL_CONFIG_FILE", "MISE_CONFIG_FILE", "MISE_ENV", "MISE_OVERRIDE_CONFIG_FILENAMES", "MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES"];
+const foreignConfig = new Set(["MISE_GLOBAL_CONFIG_FILE", "MISE_CONFIG_FILE", "MISE_ENV", "MISE_OVERRIDE_CONFIG_FILENAMES", "MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES"]);
 
 /** This process's environment now: tests change it between runs. */
 const callerEnvironment = Effect.sync(() => ({ ...process.env }));
@@ -175,8 +175,13 @@ const isNative = (path: string) => Effect.gen(function* () {
   return Option.isSome(head) && head.value.length === 2 && new TextDecoder("latin1").decode(head.value) !== "#!";
 }).pipe(Effect.orElseSucceed(() => false));
 
+/** The path a key of `fileIdentity`'s names, and what follows it. */
+const pathOf = (key: string) => key.slice(0, key.indexOf("\0"));
+
+const checked = <E>(effect: Effect.Effect<Ran, E>) => Effect.flatMap(effect, succeeded);
+
 export const make = (services: Context.Context<MiseServices>): Effect.Effect<MiseOperations> => Effect.gen(function* () {
-  const provided = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provideContext(effect, services);
+  const provided = Effect.provideContext(services);
 
   /** Runs `argv` to its end with its output kept: in `cwd`, with exactly `env`, or the caller's environment and `env` over it with `extendEnv`. */
   const ran = (argv: ReadonlyArray<string>, options: { cwd?: string; env?: Environment; extendEnv?: boolean; timeout?: number }) => provided(runCommand(argv, options));
@@ -199,9 +204,6 @@ export const make = (services: Context.Context<MiseServices>): Effect.Effect<Mis
     Effect.map(info => `${path}\0${info.dev}:${Option.getOrElse(info.ino, () => "")}:${info.size}:${Option.getOrElse(Option.map(info.mtime, date => date.getTime()), () => "")}`),
     Effect.orElseSucceed(() => undefined),
   );
-
-  /** The path a key of `fileIdentity`'s names, and what follows it. */
-  const pathOf = (key: string) => key.slice(0, key.indexOf("\0"));
 
   /**
    * The answer `cache` gives for the file at `path`, looked up once per file this layer sees (one
@@ -234,8 +236,6 @@ export const make = (services: Context.Context<MiseServices>): Effect.Effect<Mis
     return yield* ran([...program.argv, ...args], { cwd: isolation.dir, env });
   });
 
-  const checked = <E>(effect: Effect.Effect<Ran, E>) => Effect.flatMap(effect, succeeded);
-
   const platform = (effect: Effect.Effect<void, PlatformError.PlatformError, MiseServices>) => provided(effect).pipe(Effect.orDie);
 
   /**
@@ -256,7 +256,7 @@ export const make = (services: Context.Context<MiseServices>): Effect.Effect<Mis
       }
       const base = yield* callerEnvironment;
 
-      return { ...Object.fromEntries(Object.entries(base).filter(([name]) => !foreignConfig.includes(name))), MISE_CONFIG_DIR: dir, MISE_SYSTEM_CONFIG_DIR: join(dir, "system") };
+      return { ...Object.fromEntries(Object.entries(base).filter(([name]) => !foreignConfig.has(name))), MISE_CONFIG_DIR: dir, MISE_SYSTEM_CONFIG_DIR: join(dir, "system") };
     })).pipe(Effect.orDie);
 
     return yield* body(env);
@@ -298,13 +298,13 @@ export const make = (services: Context.Context<MiseServices>): Effect.Effect<Mis
       if (yield* isExecutable(managed)) {
         return managed;
       }
-      const skip = [resolve(hostWrappers(folders)), folders.miseShims];
+      const skip = new Set([resolve(hostWrappers(folders)), folders.miseShims]);
       const pathDirs = (yield* pathVariable).split(":").filter(entry => isAbsolute(entry)).map(entry => resolve(entry)).sort();
       const dirs = new Set([join(folders.home, ".local/bin"), "/usr/local/bin", "/usr/bin", "/bin", ...pathDirs]);
       let script: string | undefined;
 
       for (const dir of dirs) {
-        if (skip.includes(dir)) {
+        if (skip.has(dir)) {
           continue;
         }
         const path = join(dir, "mise");

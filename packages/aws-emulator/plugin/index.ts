@@ -3,8 +3,7 @@
 // The office bundles it with the applied settings reader into the one index.js an office holds,
 // leaving `effect` and `@opencode/plugin` to OpenCode, so it runs with nothing installed.
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { Deferred, Effect, Option, Ref, Result, Schema, Stream } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
 import { officeRootOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/sdk/applied-settings";
@@ -63,7 +62,7 @@ const readSkill = Effect.fn("aws-emulator.readSkill")(function* (path: string, s
 export default Plugin.define({
   id: "aws-emulator",
   effect: ctx => Effect.gen(function* () {
-    const office = yield* Effect.orDie(officeRootOf(dirname(fileURLToPath(import.meta.url))));
+    const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const path = join(office, ".office/packages/aws-emulator/skills/floci/SKILL.md");
     // Without applied settings there is no address to give yet: the skill is registered once a
     // sync applies them.

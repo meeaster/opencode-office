@@ -108,7 +108,7 @@ function startupFiles(folder: string, zdotdir: string): Array<string> {
 
 /** A path as a startup file writes it, with `~`, `$HOME` and `${HOME}` expanded. */
 function expand(path: string, folder: string): string {
-  return path.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/)/, folder).replace(/^["']|["']$/g, "");
+  return path.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/)/, folder).replaceAll(/^["']|["']$/g, "");
 }
 
 /** Whether a line, not a comment, names the environment file in any of the `forms` a startup file would. */

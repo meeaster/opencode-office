@@ -289,12 +289,12 @@ test.skipIf(!launcher)("OpenCode sees the shared command in every working reposi
         entries = await listing();
       }
 
-      const commands = entries.map(item => item.name);
+      const commands = new Set(entries.map(item => item.name));
 
-      expect(commands.includes("shared-command")).toBe(shared);
-      expect(commands.includes("cloned-command")).toBe(shared);
-      expect(commands.includes("builder-command")).toBe(inBuilder);
-      expect(commands.includes("native-command")).toBe(inBuilder);
+      expect(commands.has("shared-command")).toBe(shared);
+      expect(commands.has("cloned-command")).toBe(shared);
+      expect(commands.has("builder-command")).toBe(inBuilder);
+      expect(commands.has("native-command")).toBe(inBuilder);
       expect(entries.find(item => item.name === "scope-setting")?.description).toBe(inBuilder ? "builder-override" : "office-default");
     }
 
@@ -308,10 +308,10 @@ test.skipIf(!launcher)("OpenCode sees the shared command in every working reposi
       const deadline = Date.now() + 8000;
 
       for (;;) {
-        const listed = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Array(Schema.Struct({ name: Schema.String })) }))(await (await fetch(`${url}/api/command`, { headers, signal: AbortSignal.timeout(10_000) })).json()).data.map(item => item.name);
+        const listed = new Set(Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Array(Schema.Struct({ name: Schema.String })) }))(await (await fetch(`${url}/api/command`, { headers, signal: AbortSignal.timeout(10_000) })).json()).data.map(item => item.name));
 
-        if (names.every(name => listed.includes(name)) || Date.now() > deadline) {
-          return names.filter(name => listed.includes(name));
+        if (names.every(name => listed.has(name)) || Date.now() > deadline) {
+          return names.filter(name => listed.has(name));
         }
         await Bun.sleep(200);
       }

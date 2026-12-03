@@ -68,6 +68,12 @@ beforeAll(() => {
   write(join(fixtures, "own/main.js"), "export function check(value) {\n  if (value == 1) console.log(value);\n}\n");
   write(join(fixtures, "own/nested/inner.js"), "export function check(value) {\n  if (value == 1) console.log(value);\n}\n");
 
+  for (const folder of ["scripts", "bin", "src"]) {
+    write(join(fixtures, `logging/${folder}/x.ts`), "console.log(\"done\");\n\nexport {};\n");
+  }
+
+  write(join(fixtures, "loose/escape.ts"), "export const escape = /\\u001B\\[0m/u;\n");
+  write(join(fixtures, "effect/chain.ts"), "export const fallback = Promise.resolve(1).catch(() => 0);\n");
   write(join(fixtures, "effect/store.ts"), "export const makeStore = () => new Map<string, number>();\n");
   write(join(fixtures, "effect/tagged.ts"), [
     "import { Effect } from \"effect\";",
@@ -233,6 +239,23 @@ test("--effect leaves Effect's Service.use out of React's rules-of-hooks in non-
   expect(lint(["effect/service.ts"]).output).toContain("rules-of-hooks");
   expect(lint(["effect/service.ts", "--effect"])).toEqual({ status: 0, output: expect.not.stringContaining("rules-of-hooks") });
   expect(lint(["effect/view.tsx", "--effect"]).output).toContain("rules-of-hooks");
+});
+
+test("--effect turns prefer-top-level-await off, which reads a module-level Effect.catch as a promise chain", () => {
+  expect(lint(["effect/chain.ts"]).output).toContain("prefer-top-level-await");
+  expect(lint(["effect/chain.ts", "--effect"])).toEqual({ status: 0, output: expect.not.stringContaining("prefer-top-level-await") });
+});
+
+test("console output is allowed in scripts and bin folders only", () => {
+  const { status, output } = lint(["logging"]);
+
+  expect(status).toBe(1);
+  expect(output).toContain("logging/src/x.ts");
+  expect(output.match(/eslint\(no-console\)/g)).toHaveLength(1);
+});
+
+test("a control character in a regular expression isn't reported", () => {
+  expect(lint(["loose/escape.ts"])).toEqual({ status: 0, output: expect.not.stringContaining("no-control-regex") });
 });
 
 test("the Effect rules load as modules inside an office whose package.json says commonjs", () => {

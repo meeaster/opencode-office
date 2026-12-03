@@ -1,4 +1,3 @@
-import { Effect } from "effect";
 import { expect, test } from "bun:test";
 import { chmodSync, existsSync, readlinkSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -222,7 +221,7 @@ test("the executable keeps applied state when a selected definition cannot be re
   expect(read(join(dir, "notes/example"))).toBe("ran\n");
   expect(await runEffect(readAppliedSettings(dir, "notes"))).toEqual({ count: 3 });
   expect(existsSync(join(pkg, ".settings.json"))).toBe(false);
-  expect(cli(0, "check")).toMatch(/ok   package notes: .*compose.yaml contributes services notes/);
+  expect(cli(0, "check")).toMatch(/ok {3}package notes: .*compose.yaml contributes services notes/);
   write(join(pkg, "defaults.ts"), "export const count: number = 7;");
   cli(0, "sync", "--packages");
   const applied = read(pins);

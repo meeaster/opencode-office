@@ -681,7 +681,7 @@ export const queueStaleRestart = Effect.fn("opencode.queueStaleRestart")(functio
 export const inManagedServer = Effect.fn("opencode.inManagedServer")(function* (office: Office) {
   const fs = yield* FileSystem.FileSystem;
 
-  return process.platform === "linux" && (yield* fs.readFileString("/proc/self/cgroup")).split(/[\/\n]/).includes(serverUnit(office));
+  return process.platform === "linux" && (yield* fs.readFileString("/proc/self/cgroup")).split(/[/\n]/).includes(serverUnit(office));
 }, officeFailure);
 
 const updateUnit = Effect.fnUntraced(function* (office: Office) {

@@ -149,7 +149,7 @@ test("at a hidden prompt on a terminal: the label and guide show, what is typed 
 
   expect(read.stdout.toString()).toBe(`${marker}-typed`);
 
-  const interrupted = await onTerminal(f, "design", "DOOP_AGENT_KEY", "Doop agent key", `dpk_${marker}-half\x03`);
+  const interrupted = await onTerminal(f, "design", "DOOP_AGENT_KEY", "Doop agent key", `dpk_${marker}-half\u0003`);
 
   expect(interrupted).toContain("In Doop, Settings → Agent keys");
   expect(interrupted).toContain("status=130");

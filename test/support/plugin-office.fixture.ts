@@ -49,7 +49,7 @@ export async function startPlugin(plugin: EffectPlugin.Plugin, context: EffectPl
 }
 
 const isPluginModule = Schema.is(Schema.Struct({
-  default: Schema.Struct({ id: Schema.String, effect: Schema.Unknown }),
+  default: Schema.Struct({ id: Schema.String, effect: Schema.declare((value): value is EffectPlugin.Plugin["effect"] => typeof value === "function") }),
 }));
 
 /** Imports a delivered plugin's `index.js` with `effect` and `@opencode/plugin` supplied by name, as OpenCode supplies them. */
@@ -58,12 +58,11 @@ export async function importPlugin(path: string): Promise<EffectPlugin.Plugin> {
 
   const loaded: unknown = await import(path);
 
-  if (!isPluginModule(loaded) || typeof loaded.default.effect !== "function") {
+  if (!isPluginModule(loaded)) {
     throw new Error(`${path} doesn't export a plugin with an id and an effect by default`);
   }
 
-  // SAFETY: A function's signature can't be checked at runtime; the bundle is a plugin built with Plugin.define.
-  return loaded.default as EffectPlugin.Plugin;
+  return loaded.default;
 }
 
 export function skillEditor(add: (skill: Skill.Info) => void): SkillEditor {

@@ -117,13 +117,14 @@ export const readLockText = Effect.fn("versions.readLockText")(function* (dir: s
 
 const isMapping = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
 
+const sectionFailure = (key: keyof Sections, errors: Array<string>) => ({ ok: false as const, error: invalidLock(fixes[key], errors) });
+
 /** office.lock's text (null: no office.lock) read into its sections, parsing the YAML once. */
 export function lockSections(text: string | null): ReadSections {
   const document: unknown = text === null ? {} : parse(text) ?? {};
-  const fail = (key: keyof Sections, errors: Array<string>) => ({ ok: false as const, error: invalidLock(fixes[key], errors) });
 
   if (!isMapping(document)) {
-    return { runtime: fail("runtime", ["the file: must be a mapping"]), packages: fail("packages", ["the file: must be a mapping"]), tools: fail("tools", ["the file: must be a mapping"]) };
+    return { runtime: sectionFailure("runtime", ["the file: must be a mapping"]), packages: sectionFailure("packages", ["the file: must be a mapping"]), tools: sectionFailure("tools", ["the file: must be a mapping"]) };
   }
 
   // Each section is validated below.
@@ -143,9 +144,9 @@ export function lockSections(text: string | null): ReadSections {
   const desired = tools === undefined ? Result.succeed(new Map()) : parseToolLock(tools);
 
   return {
-    runtime: Result.isSuccess(runtime) ? { ok: true as const, value: runtime.success } : fail("runtime", runtime.failure),
-    packages: Result.isSuccess(locked) ? { ok: true as const, value: locked.success } : fail("packages", locked.failure),
-    tools: Result.isSuccess(desired) ? { ok: true as const, value: desired.success } : fail("tools", desired.failure),
+    runtime: Result.isSuccess(runtime) ? { ok: true as const, value: runtime.success } : sectionFailure("runtime", runtime.failure),
+    packages: Result.isSuccess(locked) ? { ok: true as const, value: locked.success } : sectionFailure("packages", locked.failure),
+    tools: Result.isSuccess(desired) ? { ok: true as const, value: desired.success } : sectionFailure("tools", desired.failure),
   };
 }
 

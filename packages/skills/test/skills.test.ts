@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import type { BunServices } from "@effect/platform-bun/BunServices";
 import { Effect, Result, Schema } from "effect";
 import { PackageError } from "@office/sdk";
-import type { CommandInputs, Entries, Host, SyncInputs } from "@office/sdk";
+import type { CommandInputs, Entries, Host, SettingValue, SyncInputs } from "@office/sdk";
 import { readEntries } from "../../../src/gather.ts";
 import { schemaSettings } from "../../../src/loader/definitions/settings.ts";
 import { EffectSettings, parseManifest } from "../../../src/loader/sources/manifest-schema.ts";
@@ -203,7 +203,7 @@ test("settings default to no sources and nothing enabled; a wrong source reads o
   if (Result.isFailure(manifest)) {
     throw new Error(manifest.failure.join("; "));
   }
-  const decode = (settings: Schema.JsonObject) => schemaSettings({ entry: { name: "skills", settings: JSON.parse(JSON.stringify(settings)), source: undefined } }, manifest.success, "office.ts");
+  const decode = (settings: { [key: string]: SettingValue }) => schemaSettings({ entry: { name: "skills", settings: structuredClone(settings), source: undefined } }, manifest.success, "office.ts");
   const at = "packages.skills.settings";
 
   expect(decode({})).toEqual(Result.succeed({ sources: [], enabled: [] }));
@@ -403,6 +403,8 @@ test("update moves a tracked pin and copies at once; a candidate missing a skill
   }
 });
 
+const enablingFolderSkill = (id: string) => ({ sources: [{ folder: "skills" }], enabled: [id] });
+
 test("an offer's SKILL.md must be a regular file inside its folder, and the folder inside its source, followed through links", async () => {
   write(join(root, "outside/escape/SKILL.md"));
   write(join(root, "outside/marker.md"));
@@ -411,13 +413,12 @@ test("an offer's SKILL.md must be a regular file inside its folder, and the fold
   symlinkSync(join(root, "outside/marker.md"), join(office, "skills/pointed/SKILL.md"));
   symlinkSync(join(root, "outside/escape"), join(office, "skills/escape"));
   write(join(office, "skills/inner/SKILL.md"));
-  const settings = (id: string) => ({ sources: [{ folder: "skills" }], enabled: [id] });
 
-  await failsWith(syncEffect(settings("folder")), "skill folder from folder skills: skills/folder has no SKILL.md file");
-  await failsWith(syncEffect(settings("pointed")), "skill pointed from folder skills: skills/pointed leads outside its source");
-  await failsWith(syncEffect(settings("escape")), "skill escape from folder skills: skills/escape leads outside its source");
+  await failsWith(syncEffect(enablingFolderSkill("folder")), "skill folder from folder skills: skills/folder has no SKILL.md file");
+  await failsWith(syncEffect(enablingFolderSkill("pointed")), "skill pointed from folder skills: skills/pointed leads outside its source");
+  await failsWith(syncEffect(enablingFolderSkill("escape")), "skill escape from folder skills: skills/escape leads outside its source");
   expect(existsSync(join(office, ".agents"))).toBe(false);
-  expect((await sync(settings("inner"))).lines).toEqual(["linked .agents/skills/inner (folder skills)"]);
+  expect((await sync(enablingFolderSkill("inner"))).lines).toEqual(["linked .agents/skills/inner (folder skills)"]);
 });
 
 test("sync checks every folder a Git source names, enabled or not, before any link changes", async () => {

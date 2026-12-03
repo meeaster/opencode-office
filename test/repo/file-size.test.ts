@@ -2,7 +2,6 @@ import { test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { toolPath } from "../../src/tool.ts";
 
-const warning = 800;
 const limit = 1500;
 const ceilings = new Map<string, number>();
 
@@ -19,10 +18,6 @@ test("production source files stay small", () => {
     const text = readFileSync(toolPath(path), "utf8");
     const lines = text.split("\n").length - Number(text === "" || text.endsWith("\n"));
     const ceiling = ceilings.get(path);
-
-    if (lines > warning) {
-      console.warn(`${path}: ${lines} lines (warn above ${warning})`);
-    }
 
     if (ceiling !== undefined) {
       remaining.delete(path);

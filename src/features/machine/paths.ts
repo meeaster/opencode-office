@@ -34,12 +34,13 @@ export const MachineFolders = Schema.Struct({
   systemdUser: Schema.String,
 });
 
-export interface MachineFolders extends Schema.Schema.Type<typeof MachineFolders> {}
+export type MachineFolders = Schema.Schema.Type<typeof MachineFolders>;
+
+const byKind = (folder: (kind: FolderKind) => string) => ({ CONFIG: folder("CONFIG"), DATA: folder("DATA"), STATE: folder("STATE"), CACHE: folder("CACHE") });
 
 /** The machine's folders as `env` names them. */
 export function foldersOf(env: MachineEnvironment): MachineFolders {
   const home = env.HOME;
-  const byKind = (folder: (kind: FolderKind) => string) => ({ CONFIG: folder("CONFIG"), DATA: folder("DATA"), STATE: folder("STATE"), CACHE: folder("CACHE") });
 
   const xdg = byKind(kind => {
     const value = env[`XDG_${kind}_HOME`];

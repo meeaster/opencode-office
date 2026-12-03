@@ -6,9 +6,9 @@ import { spawnSync } from "node:child_process";
 import { accessSync, constants, cpSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, extname, join, relative, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 
-const skillDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const skillDir = resolve(import.meta.dirname, "..");
 const usage = "Usage: typescript-lint.mjs <target-path>... [--effect]";
 const oxlintMinimum = "1.95.0";
 const effectRules = ["no-manual-effect-error-tag", "no-manual-tag-comparison", "no-manual-tagged-construction", "no-service-constructor-imports"];
@@ -109,7 +109,9 @@ function onPath(name) {
       if (statSync(candidate).isFile()) {
         return candidate;
       }
-    } catch {}
+    } catch {
+      // Missing or not executable here: look in the next folder.
+    }
   }
 
   return undefined;
@@ -188,9 +190,19 @@ const tempDir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "typescript-lin
 function writeConfig(typeAware) {
   const preset = pathToFileURL(join(tempDir, "node_modules/@cloudflare/oxlint-config/index.js")).href;
   const plugins = effect ? [{ name: "effect", specifier: pathToFileURL(join(skillDir, "vendor/effect/index.js")).href }] : [];
-  const rules = effect ? Object.fromEntries(effectRules.map(rule => [`effect/${rule}`, "error"])) : {};
-  // React's rules-of-hooks reads Effect's `Service.use(...)` as React's `use` hook; JSX files keep it.
-  const overrides = effect ? [{ files: ["**/*.{ts,mts,cts,js,mjs,cjs}"], rules: { "react/rules-of-hooks": "off" } }] : [];
+  // no-control-regex's remedy for an intended control character is a disable comment, which the
+  // checkpoint bans; matching a terminal's ESC has no other spelling.
+  const rules = { "no-control-regex": "off" };
+  // Cloudflare's README: "Add a file override where logging is expected", scripts being its example.
+  const overrides = [{ files: ["**/scripts/**", "**/bin/**"], rules: { "no-console": "off" } }];
+
+  if (effect) {
+    Object.assign(rules, Object.fromEntries(effectRules.map(rule => [`effect/${rule}`, "error"])));
+    // prefer-top-level-await reads a module-level `Effect.catch(...)` as a promise chain.
+    rules["unicorn/prefer-top-level-await"] = "off";
+    // React's rules-of-hooks reads Effect's `Service.use(...)` as React's `use` hook; JSX files keep it.
+    overrides.push({ files: ["**/*.{ts,mts,cts,js,mjs,cjs}"], rules: { "react/rules-of-hooks": "off" } });
+  }
   const config = join(tempDir, `oxlint.${typeAware ? "typed" : "untyped"}.config.mjs`);
 
   // The preset sets typeAware itself, so it is always set here.

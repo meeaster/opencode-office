@@ -303,22 +303,25 @@ test("a dropped receipt is retired whatever is at its path now, even under what 
   expect(await receipts()).toEqual({});
 });
 
+const crlfGit = (cwd: string, ...args: Array<string>) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=true", ...args], { cwd, encoding: "utf8" });
+
 test("a first receipts file of files that were already there is guarded before it is written, so Git keeps its bytes under any line-ending setting", async () => {
   const folder = pack("demo", { "kept.md": "the package's\n" });
-  const git = (cwd: string, ...args: Array<string>) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=true", ...args], { cwd, encoding: "utf8" });
 
   write(join(office, "kept.md"), "the office's own\n");
   await run(applySeeds(office, [entry("demo", folder, { destination: "kept.md", source: "kept.md" })]));
   expect(stored()).toEqual([]);
   const bytes = readFileSync(join(office, receiptsFile));
 
-  git(office, "init", "-q");
-  git(office, "add", "-A");
-  git(office, "commit", "-qm", "office");
-  expect(git(office, "check-attr", "text", "--", receiptsFile).stdout).toBe(`${receiptsFile}: text: unset\n`);
-  git(root, "clone", "-q", office, "clone");
+  crlfGit(office, "init", "-q");
+  crlfGit(office, "add", "-A");
+  crlfGit(office, "commit", "-qm", "office");
+  expect(crlfGit(office, "check-attr", "text", "--", receiptsFile).stdout).toBe(`${receiptsFile}: text: unset\n`);
+  crlfGit(root, "clone", "-q", office, "clone");
   expect(readFileSync(join(root, "clone", receiptsFile))).toEqual(bytes);
 });
+
+const notAFile = (text: string) => `.office/seeds/${sha256(text)}, is not a file; remove it, then ${restoreAdvice(sha256(text))}`;
 
 test("a folder or link where a stored seed belongs is unusable: sync keeps the file and its receipt, never replaces the entry, and check warns naming it with its repair", async () => {
   const folder = pack("demo", { "a.md": "a v1\n", "b.md": "b v1\n" });
@@ -335,10 +338,9 @@ test("a folder or link where a stored seed belongs is unusable: sync keeps the f
   for (const file of ["a.md", "b.md"]) {
     write(join(folder, file), `${file} v2\n`);
   }
-  const fault = (text: string) => `.office/seeds/${sha256(text)}, is not a file; remove it, then ${restoreAdvice(sha256(text))}`;
   const before = files();
 
-  expect(await run(applySeeds(office, declared))).toEqual([`kept a.md: package demo changed its seed, but the seed office laid down, ${fault("a v1\n")}`, `kept b.md: package demo changed its seed, but the seed office laid down, ${fault("b v1\n")}`]);
+  expect(await run(applySeeds(office, declared))).toEqual([`kept a.md: package demo changed its seed, but the seed office laid down, ${notAFile("a v1\n")}`, `kept b.md: package demo changed its seed, but the seed office laid down, ${notAFile("b v1\n")}`]);
   expect(files()).toEqual(before);
   expect(readdirSync(a)).toEqual([]);
   expect(readlinkSync(b)).toBe(join(root, "elsewhere"));

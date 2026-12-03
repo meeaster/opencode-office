@@ -56,7 +56,7 @@ export function settingsSchema(defaults: Record<string, string | number | boolea
  * statements before it (imports, a marker).
  */
 export function definitionText(body: string, prelude = "") {
-  return `import { Effect, FileSystem, Schema } from "effect";\nimport { ChildProcess, ChildProcessSpawner } from "effect/process";\nimport { Package, PackageError, Registry } from "@office/sdk";\n${prelude}\nexport default Package.define(${body});\n`;
+  return `import { Console, Effect, FileSystem, Schema } from "effect";\nimport { ChildProcess, ChildProcessSpawner } from "effect/process";\nimport { Package, PackageError, Registry } from "@office/sdk";\n${prelude}\nexport default Package.define(${body});\n`;
 }
 
 /**

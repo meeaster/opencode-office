@@ -46,16 +46,16 @@ async function additions(item: InstalledPackage) {
   return setUp.registered.additions;
 }
 
+const addedValues = async (pkg: InstalledPackage) => (await additions(pkg)).flatMap(row => row.id === "opencode.plugins" ? [] : [row.value]);
+
 test("aws-emulator: ports, a storage mode and no source reference", async () => {
   const item = await read("aws-emulator", { port: 4600, ui_port: 4501, storage: "persistent", source_reference: false });
 
   expect(item.settings).toEqual({ port: 4600, ui_port: 4501, storage: "persistent", source_reference: false });
   expect((await read("aws-emulator", {})).settings).toEqual({ port: 4566, ui_port: 4500, storage: "memory", source_reference: true });
   // Turned off, it adds no reference; on by default, it adds Floci's.
-  const added = async (pkg: InstalledPackage) => (await additions(pkg)).flatMap(row => row.id === "opencode.plugins" ? [] : [row.value]);
-
-  expect(await added(item)).toMatchObject([{ name: "aws-cli" }]);
-  expect(await added(await read("aws-emulator", {}))).toMatchObject([{ name: "aws-cli" }, { name: "floci" }]);
+  expect(await addedValues(item)).toMatchObject([{ name: "aws-cli" }]);
+  expect(await addedValues(await read("aws-emulator", {}))).toMatchObject([{ name: "aws-cli" }, { name: "floci" }]);
 });
 
 test("browser: tool profiles, Browse off and system Chrome on; its recipe's setting defaults to off", async () => {

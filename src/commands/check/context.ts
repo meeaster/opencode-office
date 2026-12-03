@@ -47,12 +47,12 @@ export const LoadedPlugin = Schema.Struct({
   state: Schema.Struct({ status: Schema.String, error: Schema.optionalKey(Schema.String) }),
 });
 
-export interface LoadedPlugin extends Schema.Schema.Type<typeof LoadedPlugin> {}
+export type LoadedPlugin = Schema.Schema.Type<typeof LoadedPlugin>;
 
 /** A skill as OpenCode's server lists it. */
 export const LoadedSkill = Schema.Struct({ id: Schema.String, path: Schema.String });
 
-export interface LoadedSkill extends Schema.Schema.Type<typeof LoadedSkill> {}
+export type LoadedSkill = Schema.Schema.Type<typeof LoadedSkill>;
 
 /** The root session's skills and plugins as the server listed them. */
 export type RootAnswer = { skills: ReadonlyArray<LoadedSkill>; plugins: ReadonlyArray<LoadedPlugin> };

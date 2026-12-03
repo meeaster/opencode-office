@@ -62,15 +62,16 @@ function nothingThere(error: PlatformError.PlatformError): boolean {
 
 const lstatAt = (path: string) => FileSystem.FileSystem.use(fs => fs.lstat(path)).pipe(Effect.catchIf(nothingThere, () => Effect.succeed(undefined)));
 
+const foundOther = (problem: string): Found => ({ kind: "other", problem });
+
 /** What is at `references/<name>/` in the office at `office`, read without a network or a write. */
 export const inspect = Effect.fn("references.inspect")(function* (office: string, name: string) {
   const fs = yield* FileSystem.FileSystem;
   const root = join(office, checkoutRoot);
   const dir = join(root, name);
-  const other = (problem: string): Found => ({ kind: "other", problem });
 
   if ((yield* lstatAt(root))?.type === "SymbolicLink") {
-    return other(`is inside ${checkoutRoot}/, which is a link; sync writes only to folders of the office's own`);
+    return foundOther(`is inside ${checkoutRoot}/, which is a link; sync writes only to folders of the office's own`);
   }
   const entry = yield* lstatAt(dir);
 
@@ -79,17 +80,17 @@ export const inspect = Effect.fn("references.inspect")(function* (office: string
   }
 
   if (entry.type === "SymbolicLink") {
-    return other("is a link; sync writes only to folders of the office's own");
+    return foundOther("is a link; sync writes only to folders of the office's own");
   }
 
   if (entry.type !== "Directory") {
-    return other("is not a folder");
+    return foundOther("is not a folder");
   }
   const top = yield* gitValue(["rev-parse", "--show-toplevel"], dir);
 
   // A plain folder answers with the office's repository, so only a checkout rooted here counts.
   if (top === undefined || (yield* fs.realPath(top)) !== (yield* fs.realPath(dir))) {
-    return other("is not a Git checkout of its own");
+    return foundOther("is not a Git checkout of its own");
   }
 
   return { kind: "checkout" } satisfies Found;
