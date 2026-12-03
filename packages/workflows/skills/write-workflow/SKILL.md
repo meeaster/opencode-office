@@ -6,6 +6,61 @@ description: Write or improve one of the office's workflows, the repeatable proc
 
 A workflow is a skill in the office's `workflows/<id>/SKILL.md`, left out of the model's skill list. A later session finds it with `workflow_search`, which matches the user's request against its ID, name and description, and loads it with the `skill` tool. Write it for that session: a capable agent that knows the tools but not this office's procedure.
 
+## Start from a real run
+
+Before writing, pin down what is being automated: what starts it, what it needs, what done
+looks like, and what must never happen. Then write from a real run, not from memory:
+
+1. **This session did it.** The steps, commands, output and surprises are already in
+   context; write from them.
+2. **A past session did it.** Find it in the session history and read what actually happened.
+3. **Neither.** Do it once now as a recorded run. Either run it yourself or give it to a
+   subagent briefed to do the task and return a record: each step with its command and
+   output, each decision and why, what went wrong, what needed the user, and how it knew it
+   was done. If the run changes anything outside the office, it is a real run, so ask the
+   owner first.
+
+What surprised the run becomes the first Gotchas.
+
+## Single session or orchestrated
+
+- **Single session** (the default): the session that loads the workflow does every step.
+  This fits work that is sequential and stays small enough for one context.
+- **Orchestrated**: the session conducts. It hands parts to subagents and combines what they
+  return. Use this when parts can run at once, when a part would flood the context
+  (gathering logs, reading many files), or when a part suits a different model.
+
+For each subagent part, the workflow says what the part does, the brief it gets (standalone,
+since the subagent hasn't seen the conversation), what it returns, and its model role.
+
+## Models and effort
+
+Give each part a role, such as `gather`, `act` or `verify`, and match the model to the job:
+a cheap, fast model for gathering and exploring, a strong one for judgment and changes, and
+a different one to check work it didn't do. The body names only roles. List each role's
+models in `config.json`, in order, in OpenCode's `provider/model#effort` format, using this
+office's providers and their own model names:
+
+```json
+"models": {
+  "gather": ["openai/gpt-6-luna#high", "claude-agent/haiku#high"],
+  "act":    ["openai/gpt-6.1-terra#high", "claude-agent/sonnet#medium"]
+}
+```
+
+Tell the agent running the workflow to use the first entry its tool can run. OpenCode takes
+it as written. Claude Code and Codex skip entries from vendors they can't run, drop the
+provider, and pass the model and effort to their own subagent tool. A single-session workflow
+runs on whatever model the user picked, so if it needs a stronger one, say so at the top.
+
+## Verify
+
+End with how the run proves it worked, beyond commands exiting 0: a query, a status check,
+the thing itself responding. When a wrong result is costly, verify with a subagent that
+didn't do the work, on its own model. Judge a run by the tools' own records (output, logs,
+the system's state), not by what a model says about itself: a model can misreport even which
+model it is. Report what was checked.
+
 ## Where it goes
 
 - `workflows/<id>/`, with `SKILL.md` and whatever it points to (`scripts/`, `references/`, `assets/`, `config.json`).
