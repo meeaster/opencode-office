@@ -83,8 +83,8 @@ export const localEdits = Effect.fn("records.localEdits")(function* (dir: string
   const now = yield* fileHashes(dir);
 
   return [
-    ...Object.keys(record.files).flatMap((file) => (now[file] === undefined ? [`${file} (removed)`] : now[file] === record.files[file] ? [] : [`${file} (edited)`])),
-    ...Object.keys(now).flatMap((file) => (record.files[file] === undefined ? [`${file} (added)`] : [])),
+    ...Object.keys(record.files).flatMap((file) => (!Object.hasOwn(now, file) ? [`${file} (removed)`] : now[file] === record.files[file] ? [] : [`${file} (edited)`])),
+    ...Object.keys(now).flatMap((file) => (Object.hasOwn(record.files, file) ? [] : [`${file} (added)`])),
   ];
 });
 

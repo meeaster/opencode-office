@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { OfficeError } from "../../office.ts";
 import { readRecord, sourceDifferences, sourceFile } from "./copies.ts";
-import { describeRecord, embeddedPackage, fileHashes, localEdits, readOnlyNote, unrunnableCommands } from "./records.ts";
+import { describeRecord, embeddedPackage, localEdits, type PackageRecord, readOnlyNote, unrunnableCommands } from "./records.ts";
 import type { ResolvedPackage } from "./selection.ts";
 
 /** Checks a package's copy: whether its files are the ones office sync put there. */
@@ -10,9 +10,9 @@ export const sourceDrift = Effect.fn("drift.sourceDrift")(function* ({ dir, entr
   let ok = true;
 
   if (kind !== "local") {
-    ok = yield* pulledCopy(dir, kind, entry.name, copyNotes);
-
     const record = yield* readRecord(dir);
+
+    ok = yield* pulledCopy(dir, record, kind, entry.name, copyNotes);
 
     if (kind === "remote" && entry.source !== undefined && record !== undefined && !("repo" in record && !sourceDifferences(record, entry.source).length)) {
       copyNotes.push(`office.yaml asks for ${entry.source.ref}; office sync updates it`);
@@ -27,9 +27,7 @@ export const sourceDrift = Effect.fn("drift.sourceDrift")(function* ({ dir, entr
  * Whether a pulled-in package's files are the copy office sync put there, and for a built-in one,
  * this executable's copy. Each note is added to `notes`; succeeds with whether the copy is as it should be.
  */
-const pulledCopy = Effect.fnUntraced(function* (dir: string, kind: "built-in" | "remote", name: string, notes: string[]) {
-  const record = yield* readRecord(dir);
-
+const pulledCopy = Effect.fnUntraced(function* (dir: string, record: PackageRecord | undefined, kind: "built-in" | "remote", name: string, notes: string[]) {
   if (record === undefined) {
     notes.push(`no readable ${sourceFile} (office sync replaces the copy)`);
 
@@ -49,7 +47,8 @@ const pulledCopy = Effect.fnUntraced(function* (dir: string, kind: "built-in" | 
   if (kind === "built-in") {
     const { hashes } = yield* embeddedPackage(name);
 
-    if (!Bun.deepEquals(yield* fileHashes(dir), hashes)) {
+    // With no local edits, the files on disk are exactly the record's, so the record stands in for hashing them again.
+    if (!Bun.deepEquals(record.files, hashes)) {
       notes.push("differs from this office executable's copy (office sync updates it)");
 
       return false;

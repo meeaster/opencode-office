@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { materializePackage } from "../../../../src/loader/sources/copies.ts";
@@ -61,6 +61,20 @@ test("a built-in whose record still matches can differ from the executable; a lo
 
   const current = await run(sourceDrift(builtin));
   expect(current).toEqual({ ok: true, copyNotes: [expect.stringContaining("from the built-in copy of office"), "package files as copied"] });
+
+  const skill = join(builtin.dir, "skills/office/SKILL.md");
+  const original = readFileSync(skill);
+  writeFileSync(skill, "edited\n");
+  expect(await run(sourceDrift(builtin))).toEqual({
+    ok: false,
+    copyNotes: [expect.stringContaining("from the built-in copy of office"), expect.stringMatching(/^package files edited: skills\/office\/SKILL\.md \(edited\);/)],
+  });
+  writeFileSync(skill, original);
+
+  const added = join(builtin.dir, "constructor");
+  writeFileSync(added, "not in the record\n");
+  expect((await run(sourceDrift(builtin))).copyNotes[1]).toStartWith("package files edited: constructor (added);");
+  rmSync(added);
 
   writeFileSync(join(builtin.dir, "outdated.txt"), "this file belonged to the older executable\n");
   writeFileSync(join(builtin.dir, ".source.json"), JSON.stringify({ office: "old", commit: "fixture", files: fixtureFileHashes(builtin.dir) }));
