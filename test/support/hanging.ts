@@ -13,9 +13,8 @@ export function alive(pid: number): boolean {
 
 /**
  * A command that holds a named pipe until it and the child it starts both exit: `script` writes
- * the pipe, records `$$` and its child's pid on it, and waits; `exited` resolves when every
- * holder is gone (the reader sees end of file), however they ended. A test waits on that rather
- * than polling the pids. With `ignoreTerm`, both ignore SIGTERM.
+ * the pipe, records `$$` and its child's pid on it, and waits. Tests can wait for EOF and for both recorded
+ * processes to stop. With `ignoreTerm`, both ignore SIGTERM.
  */
 export function hangingCommand(dir: string, { name = "hang", ignoreTerm = false } = {}) {
   const pipe = join(dir, `${name}.fifo`);
@@ -34,7 +33,9 @@ export function hangingCommand(dir: string, { name = "hang", ignoreTerm = false 
     while (!seen.includes("\n")) {
       const { value, done } = await text.read();
 
-      if (done) throw new Error(`${script} never started`);
+      if (done) {
+        throw new Error(`${script} never started`);
+      }
       seen += value;
     }
 
@@ -43,14 +44,25 @@ export function hangingCommand(dir: string, { name = "hang", ignoreTerm = false 
 
   /** Whether every holder of the pipe exited within `ms` milliseconds. */
   const exitedWithin = async (ms: number) => {
+    const deadline = performance.now() + ms;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const bound = new Promise<false>(resolve => {
       timer = setTimeout(() => resolve(false), ms);
     });
     const ended = Promise.race([(async () => {
-      while (!(await text.read()).done);
+      while (!(await text.read()).done) {
+        // Drain the remaining output to EOF.
+      }
 
-      return true as const;
+      // Linux closes the descriptors before marking an exiting process as a zombie.
+      const pids = await started;
+      while (pids.some(alive)) {
+        if (performance.now() >= deadline) {
+          return false;
+        }
+        await Bun.sleep(5);
+      }
+      return true;
     })(), bound]);
 
     try {

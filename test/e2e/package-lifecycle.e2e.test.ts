@@ -7,7 +7,7 @@ import { git } from "../support/git.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, pluginDefinition, writePackage } from "../support/test-package.ts";
 
-const { root, exe, write, read, commit, fixture } = definitionFixture({ second: false });
+const { root, exe, write, read, commit, fixture } = definitionFixture({ second: false, initialize: false });
 
 const fs = 'import {appendFileSync, mkdirSync, writeFileSync} from "node:fs"; import {join} from "node:path";';
 

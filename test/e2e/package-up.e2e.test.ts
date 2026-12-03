@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { definitionFixture, type DefinitionFixture } from "../support/package-definition.fixture.ts";
 import { applyOfficeTools, builtinTools, definitionText, fakeRegistry, writePackage } from "../support/test-package.ts";
 
-const { exe, write, read, fixture } = definitionFixture({ second: false });
+const { exe, write, read, fixture } = definitionFixture({ second: false, initialize: false });
 
 const fs = 'import {appendFileSync, rmSync, writeFileSync} from "node:fs"; import {join} from "node:path";';
 

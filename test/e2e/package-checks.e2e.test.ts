@@ -7,7 +7,7 @@ import { git } from "../support/git.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 
-const { root, exe, marker, write, commit, fixture } = definitionFixture();
+const { root, exe, marker, write, commit, fixture } = definitionFixture({ second: false });
 
 test("a consumer earlier in the selection never runs a pulled-in provider's edited module", () => {
   const { dir, probe, cli, select } = fixture("edited-provider");
@@ -45,7 +45,7 @@ test("a declared dependency that isn't selected stops sync and commands before a
   const before = lstatSync(installed).ino;
   // A valid package earlier in the selection doesn't load either.
   select("  - name: early\n  - name: needy\n");
-  writePackage(join(dir, "packages/early/office.ts"), definitionText('{}', 'import {appendFileSync} from "node:fs"; appendFileSync(process.env.PROBE + "-early", "imported\\n");'));
+  writePackage(join(dir, "packages/early/office.ts"), definitionText('{}', String.raw`import {appendFileSync} from "node:fs"; appendFileSync(process.env.PROBE + "-early", "imported\n");`));
   writePackage(join(dir, "packages/needy/office.ts"), definitionText(`{commands:{"needy run":{summary:"run",run: () => Effect.void}}}`, `${marker}`), { dependencies: ["absent", "references"] });
   const problem = "package needy: depends on @office/absent, which isn't selected; add it to office.yaml";
 

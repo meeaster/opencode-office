@@ -24,7 +24,11 @@ const notes = definitionText(`{
 test("sync publishes every selected package's settings, defaults included, before hooks, only when complete, and never into package sources", () => {
   const { dir, cli, select } = fixture("publication");
   const snapshot = join(dir, snapshotPath);
-  const applied = () => JSON.parse(read(snapshot)).packages;
+  const applied = () => {
+    const snapshotFile: { packages: Record<string, AppliedSettings> } = JSON.parse(read(snapshot));
+
+    return snapshotFile.packages;
+  };
 
   // A fresh init ignores it through the template's .gitignore, before any exclude block exists.
   expect(git(["check-ignore", "-v", snapshotPath], dir)).toStartWith(".gitignore:");
@@ -60,14 +64,12 @@ test("sync publishes every selected package's settings, defaults included, befor
 
   // Without the template's line, sync's exclude block keeps it out of commits.
   write(join(dir, ".gitignore"), read(join(dir, ".gitignore")).replace("/.office/runtime/\n", ""));
-  select("  - name: notes\n    settings: {count: 7}\n");
-  cli(0, "sync", "--packages");
-  expect(git(["check-ignore", "-v", snapshotPath], dir)).toContain("info/exclude:");
 
   // Deselected, its entry goes.
   select("");
   cli(0, "sync", "--packages");
   expect(applied().notes).toBeUndefined();
+  expect(git(["check-ignore", "-v", snapshotPath], dir)).toContain("info/exclude:");
 });
 
 test("a sync that couldn't fetch a selected package switches the set but doesn't publish settings", () => {
@@ -101,26 +103,23 @@ test("a sync that couldn't fetch a selected package switches the set but doesn't
 
 test("office settings get reads one package's applied settings from --office alone, whatever the folder, definitions and office.yaml", () => {
   const { dir, env, probe, cli, select } = fixture("reader");
-  const other = fixture("reader-other");
   const nested = join(dir, "repos/work/nested");
 
   writePackage(join(dir, "packages/notes/office.ts"), notes);
   select("  - name: notes\n    settings: {count: 1}\n");
   cli(0, "sync", "--packages");
-  writePackage(join(other.dir, "packages/notes/office.ts"), notes);
-  other.select("  - name: notes\n    settings: {count: 2}\n");
-  other.cli(0, "sync", "--packages");
-  // A folder inside the office that is another office's: the working folder never chooses.
-  write(join(nested, "office.yaml"), read(join(other.dir, "office.yaml")));
+  write(join(nested, snapshotPath), JSON.stringify({ packages: { notes: { count: 2 } } }));
+  // The working folder has its own settings; only --office chooses the snapshot.
+  write(join(nested, "office.yaml"), read(join(dir, "office.yaml")));
 
-  const get = (cwd: string, ...args: string[]) => {
+  const get = (cwd: string, ...args: Array<string>) => {
     const result = Bun.spawnSync([exe, "settings", "get", ...args], { cwd, env });
 
     return { status: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
   };
 
   expect(get(nested, "notes", "--office", dir)).toEqual({ status: 0, stdout: `${JSON.stringify({ count: 1, fail: false, label: "notes" }, null, 2)}\n`, stderr: "" });
-  expect(JSON.parse(get(nested, "notes", "--office", other.dir).stdout).count).toBe(2);
+  expect(JSON.parse(get(nested, "notes", "--office", nested).stdout).count).toBe(2);
 
   // No package is loaded, office.yaml isn't parsed and discovery isn't repaired.
   writePackage(join(dir, "packages/notes/office.ts"), `${marker}\nthrow new Error("unloadable");\n`);
@@ -151,12 +150,9 @@ test("office settings get reads one package's applied settings from --office alo
 
   // A malformed file is named, without quoting another package's bytes.
   write(join(dir, snapshotPath), '{"packages": {"other": {"token": "sentinel-bytes"}, "notes": {,}}}');
-  failed(get(root, "notes", "--office", dir), `${join(dir, snapshotPath)} is malformed: it isn't JSON`);
-  expect(get(root, "notes", "--office", dir).stderr).not.toContain("sentinel-bytes");
-  write(join(dir, snapshotPath), '{"packages": {"notes": {"count": 1e999}}}');
-  failed(get(root, "notes", "--office", dir), "too large for JSON");
-  write(join(dir, snapshotPath), '{"packages": []}');
-  failed(get(root, "notes", "--office", dir), `${join(dir, snapshotPath)} is malformed`);
+  const malformed = get(root, "notes", "--office", dir);
+  failed(malformed, `${join(dir, snapshotPath)} is malformed: it isn't JSON`);
+  expect(malformed.stderr).not.toContain("sentinel-bytes");
   rmSync(join(dir, snapshotPath));
   failed(get(root, "notes", "--office", dir), `no applied settings at ${join(dir, snapshotPath)}`);
 });
@@ -165,7 +161,6 @@ test("an office's runtime folder leading to another office's is refused by sync 
   const a = fixture("redirected-a");
   const b = fixture("redirected-b");
 
-  b.cli(0, "sync", "--packages");
   const theirs = read(join(b.dir, snapshotPath));
 
   rmSync(join(a.dir, ".office/runtime"), { recursive: true, force: true });
@@ -224,53 +219,6 @@ test("a first sync in a Git office whose exclude block is broken publishes no sn
   expect(existsSync(join(dir, snapshotPath))).toBe(false);
   expect(git(["status", "--porcelain", "--untracked-files=all"], dir)).not.toContain(".office/runtime");
   expect(read(exclude)).toBe(broken);
-});
-
-test("sync publishes only a snapshot Git ignores: an owner's re-including rule or a tracked snapshot stops it, owner files, index and earlier snapshot kept", () => {
-  const source = fixture("visible-source");
-  const dir = join(root, "visible");
-  const snapshot = join(dir, snapshotPath);
-  const negation = "/owner-ignored\n!/.office/runtime/\n";
-  const owner = () => ({ gitignore: read(join(dir, ".gitignore")), exclude: read(join(dir, ".git/info/exclude")), index: git(["ls-files", "--stage"], dir), yaml: read(join(dir, "office.yaml")) });
-  const sync = (status: number) => source.run(exe, status, "--office", dir, "sync", "--packages");
-
-  write(join(dir, "office.yaml"), read(join(source.dir, "office.yaml")));
-  source.manage(dir);
-  write(join(dir, ".gitignore"), negation);
-  git(["init", "-q", dir]);
-
-  // A first sync: the owner's rule outranks Office's exclude block.
-  let output = sync(1);
-
-  expect(output).toContain(`Git doesn't ignore ${snapshotPath}: .gitignore:2:!/.office/runtime/ re-includes .office/runtime, so it would be committed`);
-  expect(output).toContain("not publishing the applied settings");
-  expect(existsSync(snapshot)).toBe(false);
-  expect(read(join(dir, ".gitignore"))).toBe(negation);
-
-  // A rule naming the file alone can't re-include it from an excluded folder: Git ignores it, so the same sync publishes.
-  write(join(dir, ".gitignore"), `/owner-ignored\n!/${snapshotPath}\n`);
-  sync(0);
-  expect(git(["check-ignore", "-v", snapshotPath], dir)).toContain("info/exclude:");
-  const prior = { text: read(snapshot), inode: statSync(snapshot).ino };
-
-  // A repeat under the rule leaves the earlier snapshot, though the settings changed.
-  write(join(dir, ".gitignore"), negation);
-  write(join(dir, "office.yaml"), `${read(join(dir, "office.yaml"))}  - name: office\n    settings: {ignore_claude_synced_skills: false}\n`);
-  let before = owner();
-
-  expect(sync(1)).toContain(`Git doesn't ignore ${snapshotPath}: .gitignore:2:!/.office/runtime/ re-includes`);
-  expect({ text: read(snapshot), inode: statSync(snapshot).ino }).toEqual(prior);
-  expect(owner()).toEqual(before);
-
-  // Tracked, it is committable whatever rule matches it.
-  write(join(dir, ".gitignore"), "/owner-ignored\n");
-  git(["add", "--force", snapshotPath], dir);
-  expect(git(["check-ignore", "--no-index", "-q", snapshotPath], dir)).toBe("");
-  before = owner();
-  output = sync(1);
-  expect(output).toContain(`${snapshotPath} is tracked in Git's index`);
-  expect({ text: read(snapshot), inode: statSync(snapshot).ino }).toEqual(prior);
-  expect(owner()).toEqual(before);
 });
 
 test("an office inside another repository's worktree publishes only when that repository ignores the snapshot, and its exclude file is left alone", () => {

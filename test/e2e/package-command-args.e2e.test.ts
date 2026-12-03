@@ -7,7 +7,7 @@ import { sha256 } from "../../packages/seeds/store.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 
-const { root, exe, write, read, fixture } = definitionFixture({ second: false });
+const { root, exe, write, read, fixture } = definitionFixture({ second: false, initialize: false });
 
 test("a package command gets the words after its name as typed: paths with spaces, flags the CLI's commands use, the longest name winning", () => {
   const { dir, env, cli, run, select } = fixture("args");

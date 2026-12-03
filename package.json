@@ -10,7 +10,7 @@
     "install-office": "bun src/build.ts --install",
     "test": "./bin/test --compile --parallel=8 --path-ignore-patterns='**/*.e2e.test.ts'",
     "test:e2e": "./bin/test --compile --parallel=8 e2e.test",
-    "test:all": "./bin/test --compile --parallel=8",
+    "test:all": "./bin/test --compile --parallel=8 --timings=target/test-timings.json --update-timings",
     "typecheck": "effect-tsgo tsc --noEmit",
     "lint:effect": "pnpm run typecheck",
     "vendor-artifact-share": "bun bin/vendor-artifact-share.ts",

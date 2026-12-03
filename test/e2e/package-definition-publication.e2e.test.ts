@@ -9,7 +9,7 @@ import { toolPath } from "../../src/tool.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 
-const { root, exe, marker, write, read, commit, fixture, collector, published } = definitionFixture();
+const { root, exe, marker, write, read, commit, fixture, collector, published } = definitionFixture({ initialize: false });
 
 test("a built-in's bytes and a Git contributor's resolved commit survive separate executable processes", () => {
   const { dir, env, cli, newer, probe, select } = fixture("reference-repair");

@@ -8,7 +8,7 @@ import { git } from "../support/git.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 
-const { root, exe, marker, write, read, commit, fixture, collector } = definitionFixture({ second: false });
+const { root, exe, marker, write, read, commit, fixture, collector } = definitionFixture({ second: false, initialize: false });
 const installed = (dir: string) => lstatSync(join(dir, ".office/packages/office")).ino;
 
 /** A definition declaring `jobs` to the cron registry (handles match by id, so it needs no import). */

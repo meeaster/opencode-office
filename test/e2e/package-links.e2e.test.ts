@@ -8,7 +8,7 @@ import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 import { toolPath } from "../../src/tool.ts";
 
-const { root, write, read, commit, fixture, published } = definitionFixture();
+const { root, write, read, commit, fixture, published } = definitionFixture({ second: false });
 
 /** A consumer that adds a reference named after what it imports, and prints it from a command. */
 function consumer(imports: string, value: string) {
@@ -18,40 +18,42 @@ function consumer(imports: string, value: string) {
 
 const dependencies = ["provider", "references"];
 
-for (const launcher of ["compiled", "source"] as const) test(`${launcher}: a first sync resolves local packages through the candidate's links and honors exports`, () => {
-  const { dir, home, probe, run, cli: compiled, select } = fixture(`first-${launcher}`);
+for (const launcher of ["compiled", "source"] as const) {
+  test(`${launcher}: a first sync resolves local packages through the candidate's links and honors exports`, () => {
+    const { dir, home, probe, run, cli: compiled, select } = fixture(`first-${launcher}`);
 
-  if (launcher === "source") {
-    mkdirSync(join(home, "bin"), { recursive: true });
-    symlinkSync(process.execPath, join(home, "bin/bun"));
-  }
+    if (launcher === "source") {
+      mkdirSync(join(home, "bin"), { recursive: true });
+      symlinkSync(process.execPath, join(home, "bin/bun"));
+    }
 
-  const cli = launcher === "compiled" ? compiled : (status: number, ...args: string[]) => run(toolPath("bin/office"), status, "--office", dir, ...args);
-  const provider = join(dir, "packages/provider");
-  rmSync(join(dir, ".office"), { recursive: true });
-  rmSync(join(dir, ".opencode/plugins"), { recursive: true });
-  select("  - name: consumer\n  - name: provider\n");
-  // The provider has libraries of its own (devDependencies, a node_modules folder) and imports a built-in's export.
-  write(join(provider, "office.ts"), definitionText(`{commands:{"provider show":{summary:"show",run: () => Effect.sync(() => console.log("tools", typeof tools.require))}}}`, `import {tools} from "@office/tools";`));
-  write(join(provider, "package.json"), JSON.stringify({ name: "@office/provider", private: true, exports: { ".": "./index.ts", "./token": "./lib/token.ts" }, devDependencies: { typescript: "5.9.3" }, office: { definition: "./office.ts", dependencies: ["@office/tools"] } }));
-  write(join(provider, "node_modules/typescript/package.json"), '{"name":"typescript"}');
-  write(join(provider, "index.ts"), 'export const value = "first";');
-  write(join(provider, "lib/token.ts"), 'export const token = "token";');
-  write(join(provider, "private.ts"), `import {appendFileSync} from "node:fs"; appendFileSync(process.env.PROBE, "private\\n"); export const hidden = "hidden";`);
-  writePackage(join(dir, "packages/consumer/office.ts"), consumer('import {value} from "@office/provider"; import {token} from "@office/provider/token";', "`${value}-${token}`"), { dependencies });
+    const cli = launcher === "compiled" ? compiled : (status: number, ...args: Array<string>) => run(toolPath("bin/office"), status, "--office", dir, ...args);
+    const provider = join(dir, "packages/provider");
+    rmSync(join(dir, ".office"), { recursive: true });
+    rmSync(join(dir, ".opencode/plugins"), { recursive: true });
+    select("  - name: consumer\n  - name: provider\n");
+    // The provider has libraries of its own (devDependencies, a node_modules folder) and imports a built-in's export.
+    write(join(provider, "office.ts"), definitionText(`{commands:{"provider show":{summary:"show",run: () => Effect.sync(() => console.log("tools", typeof tools.require))}}}`, `import {tools} from "@office/tools";`));
+    write(join(provider, "package.json"), JSON.stringify({ name: "@office/provider", private: true, exports: { ".": "./index.ts", "./token": "./lib/token.ts" }, devDependencies: { typescript: "5.9.3" }, office: { definition: "./office.ts", dependencies: ["@office/tools"] } }));
+    write(join(provider, "node_modules/typescript/package.json"), '{"name":"typescript"}');
+    write(join(provider, "index.ts"), 'export const value = "first";');
+    write(join(provider, "lib/token.ts"), 'export const token = "token";');
+    write(join(provider, "private.ts"), `import {appendFileSync} from "node:fs"; appendFileSync(process.env.PROBE, "private\\n"); export const hidden = "hidden";`);
+    writePackage(join(dir, "packages/consumer/office.ts"), consumer('import {value} from "@office/provider"; import {token} from "@office/provider/token";', "`${value}-${token}`"), { dependencies });
 
-  cli(0, "sync", "--packages");
-  expect(published(dir)).toContain("first-token\thttps://example.invalid/r.git\tpackage consumer");
-  expect(cli(0, "consumer", "show")).toContain("value first-token");
-  expect(cli(0, "provider", "show")).toContain("tools function");
-  // Editing the provider's exported module shows in the next command, without a sync.
-  write(join(provider, "index.ts"), 'export const value = "edited";');
-  expect(cli(0, "consumer", "show")).toContain("value edited-token");
+    cli(0, "sync", "--packages");
+    expect(published(dir)).toContain("first-token\thttps://example.invalid/r.git\tpackage consumer");
+    expect(cli(0, "consumer", "show")).toContain("value first-token");
+    expect(cli(0, "provider", "show")).toContain("tools function");
+    // Editing the provider's exported module shows in the next command, without a sync.
+    write(join(provider, "index.ts"), 'export const value = "edited";');
+    expect(cli(0, "consumer", "show")).toContain("value edited-token");
 
-  writePackage(join(dir, "packages/consumer/office.ts"), consumer('import {hidden} from "@office/provider/private";', "hidden"), { dependencies });
-  expect(cli(2, "consumer", "show")).toContain("package consumer");
-  expect(existsSync(probe)).toBe(false);
-});
+    writePackage(join(dir, "packages/consumer/office.ts"), consumer('import {hidden} from "@office/provider/private";', "hidden"), { dependencies });
+    expect(cli(2, "consumer", "show")).toContain("package consumer");
+    expect(existsSync(probe)).toBe(false);
+  });
+}
 
 test("an update resolves a local consumer against the provider of the set it checks", () => {
   const { dir, cli, select } = fixture("update-sets");
@@ -97,7 +99,7 @@ test("a provider's shared module is evaluated once in a run, and a definition re
   const { dir, probe, cli, select } = fixture("one-evaluation");
   select("  - name: provider\n  - name: left\n  - name: right\n");
   writePackage(join(dir, "packages/provider/office.ts"), definitionText('{}'), { exports: { "./count": "./count.ts" } });
-  write(join(dir, "packages/provider/count.ts"), 'import {appendFileSync} from "node:fs"; appendFileSync(process.env.PROBE, "evaluated\\n"); export const counter = {n: 0};');
+  write(join(dir, "packages/provider/count.ts"), String.raw`import {appendFileSync} from "node:fs"; appendFileSync(process.env.PROBE, "evaluated\n"); export const counter = {n: 0};`);
 
   for (const side of ["left", "right"]) {
     writePackage(join(dir, `packages/${side}/office.ts`), definitionText(`{setup: () => Effect.sync(() => { counter.n++; }),

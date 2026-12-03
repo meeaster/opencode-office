@@ -2,8 +2,8 @@ import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compile, runtime } from "../../src/build.ts";
-import { run } from "../support/effect.ts";
+import { runtime } from "../../src/build.ts";
+import { fixtureExecutable } from "../support/compiled.fixture.ts";
 
 // An end-to-end test spawns the compiled office many times; under a parallel run it gets 30s, not Bun's 5s.
 setDefaultTimeout(30_000);
@@ -24,17 +24,19 @@ beforeAll(() => {
   writeFileSync(join(folder, "package.json"), JSON.stringify({ name: "folder", type: "commonjs", main: "./preload.ts", imports: { "#preload": "./preload.ts" } }));
 });
 
-const runIn = (exe: string, args: string[] = []) => Bun.spawnSync([exe, ...args], { cwd: folder, env: { PATH: process.env.PATH, HOME: root } });
+const runIn = (exe: string, args: Array<string> = []) => Bun.spawnSync([exe, ...args], { cwd: folder, env: { PATH: process.env.PATH, HOME: root } });
 
 /** A probe compiled with `options`: it prints whether the folder's .env reached it. */
-async function probe(name: string, options: Record<string, unknown>) {
+async function probe(name: string, options: Partial<typeof runtime>) {
   const entry = join(root, `${name}.ts`);
   const outfile = join(root, name);
 
   writeFileSync(entry, "console.log(process.env.OFFICE_PROBE_FROM_DOTENV ?? 'unset');\n");
   const result = await Bun.build({ entrypoints: [entry], compile: { outfile, ...options } });
 
-  if (!result.success) throw new AggregateError(result.logs, "probe build failed");
+  if (!result.success) {
+    throw new AggregateError(result.logs, "probe build failed");
+  }
 
   return outfile;
 }
@@ -57,9 +59,9 @@ test("with office's runtime options, the folder's preload doesn't run and its .e
 
 test("the compiled office doesn't run the folder's preload", async () => {
   rmSync(ran, { force: true });
-  const exe = join(root, "bin/office");
+  const exe = join(root, "office");
 
-  await run(compile(exe));
+  await fixtureExecutable(exe);
   const out = runIn(exe, ["--version"]);
 
   expect(out.exitCode).toBe(0);

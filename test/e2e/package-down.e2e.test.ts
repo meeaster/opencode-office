@@ -9,7 +9,7 @@ import { git } from "../support/git.ts";
 import { definitionFixture, type DefinitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 
-const { root, marker, write, read, commit, fixture } = definitionFixture({ second: false });
+const { root, marker, write, read, commit, fixture } = definitionFixture({ second: false, initialize: false });
 
 const fs = 'import {existsSync, rmSync} from "node:fs"; import {join} from "node:path";';
 

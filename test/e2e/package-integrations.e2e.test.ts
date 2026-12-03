@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { copyExample, evaluated, json, runtime } from "../support/package-integrations.fixture.ts";
 
-const { exe, fixture } = definitionFixture({ second: false });
+const { exe, fixture } = definitionFixture({ second: false, initialize: false });
 
 const review = (settings = "") => `  - name: review-kit\n${settings}`;
 

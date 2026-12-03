@@ -11,13 +11,13 @@ test("the maintenance script commits only successful pin/lock pairs and leaves t
   const cwd = join(root, "office");
   const bin = join(root, "bin");
   const checkout = toolPath(".");
-  const cli = process.env.OFFICE_TEST_EXECUTABLE ?? join(checkout, "bin/office");
+  const cli = process.env.OFFICE_TEST_EXECUTABLE ?? process.env.OFFICE_TEST_DISTRIBUTION ?? join(checkout, "bin/office");
   const env = { HOME: root, PATH: bin, XDG_DATA_HOME: root, GIT_CONFIG_NOSYSTEM: "1", OFFICE_CRON_COMMAND: cli };
   const pin = '[tools]\njq = "1.7.1" # owner comment\n';
   const write = (file: string, text: string) => writeFileSync(join(cwd, file), text);
   const read = (file: string) => readFileSync(join(cwd, file), "utf8");
 
-  function run(args: string[], status = 0) {
+  function run(args: Array<string>, status = 0) {
     const result = Bun.spawnSync(args, { cwd, env });
     const log = result.stdout.toString() + result.stderr.toString();
 
@@ -26,7 +26,7 @@ test("the maintenance script commits only successful pin/lock pairs and leaves t
     return log.trim();
   }
 
-  const git = (...args: string[]) => run(["git", ...args]);
+  const git = (...args: Array<string>) => run(["git", ...args]);
   const job = (status = 1) => run(["/bin/sh", join(checkout, "packages/office/scripts/upgrade-tools.sh")], status);
 
   try {
@@ -34,7 +34,9 @@ test("the maintenance script commits only successful pin/lock pairs and leaves t
     mkdirSync(bin);
     const gitPath = Bun.which("git");
 
-    if (!gitPath) throw new Error("git required");
+    if (!gitPath) {
+      throw new Error("git required");
+    }
 
     symlinkSync(gitPath, join(bin, "git"));
     symlinkSync(process.execPath, join(bin, "bun"));

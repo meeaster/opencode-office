@@ -15,7 +15,7 @@ import { readOffice } from "../support/office.ts";
 const applyServices = (office: Office, upgrade: boolean) => run(preparePackageServices(office, upgrade).pipe(Effect.flatMap(services => services.apply)));
 
 
-const { root, bin, marker, write, read, commit, fixture, collector } = definitionFixture();
+const { root, bin, marker, write, read, commit, fixture, collector } = definitionFixture({ initialize: false });
 
 test("tracked updates validate the consuming settings and staged assets before publishing", async () => {
   const { dir, cli, select } = fixture("tracked");

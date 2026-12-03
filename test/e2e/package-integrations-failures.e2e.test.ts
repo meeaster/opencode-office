@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { copyExample, evaluated, json } from "../support/package-integrations.fixture.ts";
 
-const { exe, write, read, fixture } = definitionFixture({ second: false });
+const { exe, write, read, fixture } = definitionFixture({ second: false, initialize: false });
 const installed = (dir: string) => lstatSync(join(dir, ".office/packages/office")).ino;
 
 const routing = (settings = "") => `  - name: chatgpt-routing\n${settings}`;

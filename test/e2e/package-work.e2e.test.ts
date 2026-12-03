@@ -10,7 +10,7 @@ import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, pluginDefinition, writePackage } from "../support/test-package.ts";
 import { toolPath } from "../../src/tool.ts";
 
-const { root, bin, write, commit, fixture } = definitionFixture({ second: false });
+const { root, bin, write, commit, fixture } = definitionFixture({ second: false, initialize: false });
 const example = toolPath("examples/package-work/packages/mirrors");
 
 /** A bare repository with one commit, as a file URL. */

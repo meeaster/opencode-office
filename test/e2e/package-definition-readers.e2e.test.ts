@@ -5,7 +5,7 @@ import { git } from "../support/git.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 
-const { root, marker, write, read, commit, fixture } = definitionFixture();
+const { root, marker, write, read, commit, fixture } = definitionFixture({ initialize: false });
 
 for (const kind of ["local", "tracked"]) {
   test(`a newly shipped built-in cannot claim the ${kind} source during sync, update or refresh`, () => {

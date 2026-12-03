@@ -7,7 +7,7 @@ import { git } from "../support/git.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 
-const { root, exe, write, read, commit, fixture } = definitionFixture({ second: false });
+const { root, exe, write, read, commit, fixture } = definitionFixture({ second: false, initialize: false });
 
 /** A package whose setup appends a line to $PROBE each time it runs: `finish` in the reader that finishes refresh. */
 const counted = (extra = "") => definitionText(`{setup: () => Effect.sync(() => { appendFileSync(process.env.PROBE, (process.argv.includes("--finish-refresh") ? "finish" : "run") + "\\n"); ${extra}})}`, 'import {appendFileSync} from "node:fs";');

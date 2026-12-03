@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { CheckInputs } from "@office/sdk";
+import { Effect } from "effect";
 import { sync } from "../../../src/commands/sync.ts";
 import { run } from "../../../test/support/effect.ts";
 import { readOffice } from "../../../test/support/office.ts";
@@ -28,13 +28,18 @@ function temporary() {
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
-// SAFETY: the worktrees package's check reads only office.dir.
-const check = (dir: string) => run(definition.check!({ office: { dir, name: "test", mode: "managed-host", launcher: "office" } } as unknown as CheckInputs<{}>));
+const check = (dir: string) => run(definition.check!({
+  office: { dir, name: "test", mode: "managed-host", launcher: "office" },
+  machineData: join(dir, "runtime/data/worktrees"),
+  settings: {},
+  entries: () => [],
+  host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
+}));
 
 test("sync delivers the plugin and sets worktree.directory to the office's worktrees/ for the managed server", async () => {
   const dir = temporary();
 
-  writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { mode: host, managed: true, url: http://127.0.0.1:49374 }\npackages:\n  - name: worktrees\n");
+  writeFileSync(join(dir, "office.yaml"), "name: test\nstate: runtime\nopencode: { mode: host, managed: true, url: http://127.0.0.1:49374 }\npackages:\n  - name: worktrees\n");
   recordSharedTools(dir);
   const office = await readOffice(dir);
 

@@ -7,7 +7,7 @@ import { git } from "../support/git.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 
-const { root, write, read, commit, fixture } = definitionFixture({ second: false });
+const { root, write, read, commit, fixture } = definitionFixture({ second: false, initialize: false });
 
 /** A package that declares `committed` and writes `.office/notes/x.md` in its sync. */
 const keeper = (committed: string[]) => definitionText(`{committed: ${JSON.stringify(committed)}, sync: ({office}) => Effect.sync(() => { mkdirSync(join(office.dir, ".office/notes"), {recursive: true}); writeFileSync(join(office.dir, ".office/notes/x.md"), "x\\n"); })}`, 'import {mkdirSync, writeFileSync} from "node:fs"; import {join} from "node:path";');

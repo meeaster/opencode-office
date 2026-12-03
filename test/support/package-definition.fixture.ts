@@ -24,8 +24,8 @@ const miseReleases = [{
   assets: [{ name: `mise-v${miseRelease}-linux-x64`, state: "uploaded", digest: `sha256:${"0".repeat(64)}`, browser_download_url: `https://github.com/jdx/mise/releases/download/v${miseRelease}/mise-v${miseRelease}-linux-x64` }],
 }];
 
-/** `second: false` skips building the second distribution, for a file that never runs `variant` or `newer`. */
-export function definitionFixture({ second = true } = {}) {
+/** Set `second: false` when the file needs no variant binary; `initialize: false` starts each office with only its declarations, for tests that perform their own first sync. */
+export function definitionFixture({ second = true, initialize = true } = {}) {
   // Each test spawns the compiled office many times; under a parallel run it gets 30s, not Bun's 5s.
   setDefaultTimeout(30_000);
 
@@ -199,8 +199,19 @@ export function definitionFixture({ second = true } = {}) {
       return output;
     };
 
-    run(exe, 0, "init", dir);
     const config = join(dir, "office.yaml");
+
+    if (initialize) {
+      run(exe, 0, "init", dir);
+    } else {
+      write(config, `name: ${name}
+opencode:
+  mode: host
+  url: http://127.0.0.1:1
+tools: {sfw: {enabled: false}}
+packages:
+`);
+    }
     const lock = join(dir, "office.lock");
 
     // Desired releases of the built-ins' shared tools, so the office's sync asks mise for none.

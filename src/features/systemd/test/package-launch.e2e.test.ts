@@ -2,8 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compile } from "../../../build.ts";
-import { run as runEffect } from "../../../../test/support/effect.ts";
+import { fixtureExecutable } from "../../../../test/support/compiled.fixture.ts";
 import { applyOfficeTools, definitionText, fakeRegistry, settingsSchema, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 
 // An end-to-end test spawns the compiled office many times; under a parallel run it gets 30s, not Bun's 5s.
@@ -40,19 +39,23 @@ test("the installed unit keeps its installer identity and no-install policy acro
   };
 
   const configure = (name: string) => writeFileSync(config, JSON.stringify({ name, state, opencode: { mode: "host", url: "http://127.0.0.1:1" }, tools: { sfw: { enabled: false } }, packages: [{ name: "systemd" }, { name: "probe", settings: { recipe: true } }] }));
-  const run = (...args: string[]) => Bun.spawnSync([exe, "--office", dir, ...args], { env, cwd: root });
+  const run = (...args: Array<string>) => Bun.spawnSync([exe, "--office", dir, ...args], { env, cwd: root });
 
-  const cli = (...args: string[]) => {
+  const cli = (...args: Array<string>) => {
     const result = run(...args);
 
     expect(result.exitCode, result.stderr.toString()).toBe(0);
   };
 
   try {
-    for (const path of [bin, home, state, pkg]) mkdirSync(path, { recursive: true });
-    await runEffect(compile(exe));
+    for (const path of [bin, home, state, pkg]) {
+      mkdirSync(path, { recursive: true });
+    }
+    await fixtureExecutable(exe);
 
-    for (const tool of ["docker", "mise"]) writeFileSync(join(bin, tool), `#!/bin/sh\n${tool === "mise" ? fakeRegistry : ""}[ "$1" != --version ] || echo 2026.11.7\n`, { mode: 0o700 });
+    for (const tool of ["docker", "mise"]) {
+      writeFileSync(join(bin, tool), `#!/bin/sh\n${tool === "mise" ? fakeRegistry : ""}[ "$1" != --version ] || echo 2026.11.7\n`, { mode: 0o700 });
+    }
     writeFileSync(join(bin, "systemctl"), `#!/bin/sh
 case "$2" in
   show)
@@ -113,15 +116,21 @@ esac
     const lines = readFileSync(unit, "utf8").split("\n");
     const exec = lines.find(line => line.startsWith("ExecStart="));
 
-    if (!exec) throw Error("unit has no command");
+    if (!exec) {
+      throw Error("unit has no command");
+    }
     const argv = words(exec).map(word => word.replaceAll("$$", "$"));
     const manager: NodeJS.ProcessEnv = { HOME: home, PATH: bin, CODEX_HOME: "manager-profile" };
 
     for (const line of lines) {
-      if (!line.startsWith("Environment=")) continue;
+      if (!line.startsWith("Environment=")) {
+        continue;
+      }
       const [assignment] = words(line);
 
-      if (!assignment) throw Error("missing environment assignment");
+      if (!assignment) {
+        throw Error("missing environment assignment");
+      }
       const at = assignment.indexOf("=");
 
       manager[assignment.slice(0, at)] = assignment.slice(at + 1);

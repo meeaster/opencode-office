@@ -2,8 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compile } from "../../../build.ts";
-import { run } from "../../../../test/support/effect.ts";
+import { fixtureExecutable } from "../../../../test/support/compiled.fixture.ts";
 import { applyOfficeTools, definitionText, fakeRegistry, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 
 // An end-to-end test spawns the compiled office many times; under a parallel run it gets 30s, not Bun's 5s.
@@ -52,7 +51,7 @@ test("office up installs a package's native unit, holds it unchanged, check sees
     DBUS_SESSION_BUS_ADDRESS: `unix:path=${home}/no-bus`, DOCKER_HOST: `unix://${home}/no-docker`,
   };
 
-  const cli = (...args: string[]) => {
+  const cli = (...args: Array<string>) => {
     const result = Bun.spawnSync([exe, "--office", dir, ...args], { env, cwd: root });
 
     expect(result.exitCode, result.stderr.toString()).toBe(0);
@@ -70,10 +69,14 @@ test("office up installs a package's native unit, holds it unchanged, check sees
   };
 
   try {
-    for (const path of [bin, home, state, join(pkg, "units")]) mkdirSync(path, { recursive: true });
-    await run(compile(exe));
+    for (const path of [bin, home, state, join(pkg, "units")]) {
+      mkdirSync(path, { recursive: true });
+    }
+    await fixtureExecutable(exe);
 
-    for (const tool of ["docker", "mise"]) writeFileSync(join(bin, tool), `#!/bin/sh\n${tool === "mise" ? fakeRegistry : ""}[ "$1" != --version ] || echo 2026.11.7\n`, { mode: 0o700 });
+    for (const tool of ["docker", "mise"]) {
+      writeFileSync(join(bin, tool), `#!/bin/sh\n${tool === "mise" ? fakeRegistry : ""}[ "$1" != --version ] || echo 2026.11.7\n`, { mode: 0o700 });
+    }
     writeFileSync(join(bin, "systemctl"), systemctl(root), { mode: 0o700 });
     writeFileSync(join(dir, "office.lock"), sharedToolsLock());
     await applyOfficeTools(state);
