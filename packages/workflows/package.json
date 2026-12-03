@@ -1,0 +1,13 @@
+{
+  "name": "@office/workflows",
+  "description": "Keeps the office's workflows/ as skills left out of the model's skill list: its plugin registers them, finds them with workflow_search and asks the owner before one loads unless it allows it, and registers the write-workflow skill.",
+  "private": true,
+  "exports": {},
+  "office": {
+    "definition": "./office.ts",
+    "dependencies": [
+      "@office/opencode",
+      "@office/seeds"
+    ]
+  }
+}

@@ -42,7 +42,7 @@ export const assets = ["template", "LICENSE", "compose.yaml", "sdk"];
  * plugin imports the tool's own code: the office.yaml schema and its libraries, or the applied
  * settings reader, `@office/sdk/applied-settings`.
  */
-export const bundledPlugins = ["artifact-share", "aws-emulator", "browser", "design", "executor", "github", "knowledge", "office", "references", "repos", "typescript-lint", "warming", "worktrees"];
+export const bundledPlugins = ["artifact-share", "aws-emulator", "browser", "design", "executor", "github", "knowledge", "office", "references", "repos", "typescript-lint", "warming", "workflows", "worktrees"];
 
 /**
  * A built-in package's plugin bundled into one `index.js` with what it imports but what OpenCode

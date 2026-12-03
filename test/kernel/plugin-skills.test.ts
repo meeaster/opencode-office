@@ -16,9 +16,10 @@ import type { Host as DesignHost } from "../../packages/design/plugin/index.ts";
 import type { Host as GitHubHost } from "../../packages/github/plugin/index.ts";
 import type { Host as KnowledgeHost } from "../../packages/knowledge/plugin/index.ts";
 import type { Host as OfficeHost } from "../../packages/office/plugin/index.ts";
+import type { Host as WorkflowsHost } from "../../packages/workflows/plugin/index.ts";
 
 /** What every plugin below calls, so one context starts each. */
-type Host = ArtifactShareHost & AwsEmulatorHost & BrowserHost & DesignHost & GitHubHost & KnowledgeHost & OfficeHost;
+type Host = ArtifactShareHost & AwsEmulatorHost & BrowserHost & DesignHost & GitHubHost & KnowledgeHost & OfficeHost & WorkflowsHost;
 
 const cases: Array<{ name: string; id: string; settings: AppliedSettings }> = [
   { name: "artifact-share", id: "share-artifact", settings: { url: "https://example.github.io/artifacts", title: "Artifacts", theme: "paper" } },
@@ -28,6 +29,7 @@ const cases: Array<{ name: string; id: string; settings: AppliedSettings }> = [
   { name: "github", id: "github", settings: { opencode_mcp: true, executor_app: true, readonly: false, act: true } },
   { name: "knowledge", id: "knowledge-base", settings: {} },
   { name: "office", id: "opencode-plugin", settings: { ignore_claude_synced_skills: true, ignore_skill_folders: [] } },
+  { name: "workflows", id: "write-workflow", settings: {} },
 ];
 
 for (const { name, id, settings } of cases) {
@@ -58,6 +60,7 @@ for (const { name, id, settings } of cases) {
         session: { hook: () => Effect.succeed(registered), instructions: { entry: { put: () => Effect.void } }, compact: () => Effect.die("not called") },
         mcp: { transform: () => Effect.succeed(registered), reload: () => Effect.void },
         tool: { transform: () => Effect.succeed(registered) },
+        permission: { hook: () => Effect.succeed(registered) },
       });
 
       const original = skills().get(id);
