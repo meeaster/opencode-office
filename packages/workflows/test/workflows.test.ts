@@ -18,7 +18,7 @@ import { hookHandler, officePlugin, promptEvent, SessionID, settle, startPlugin 
 import { recordSharedTools } from "../../../test/support/sync.fixture.ts";
 import definition from "../office.ts";
 import { type Host, text } from "../plugin/index.ts";
-import { parseWorkflow } from "../workflow.ts";
+import { afterTheRun, parseWorkflow } from "../workflow.ts";
 
 const scratch: Array<string> = [];
 
@@ -144,7 +144,9 @@ test("the plugin registers workflows out of the skill list and write-workflow in
   try {
     const listed = skills();
 
-    expect(listed.get("demo-ask")).toMatchObject({ autoinvoke: false, path: join(office, "workflows/demo-ask/SKILL.md"), content: "Steps.\n" });
+    expect(listed.get("demo-ask")).toMatchObject({ autoinvoke: false, path: join(office, "workflows/demo-ask/SKILL.md"), content: "Steps.\n" + afterTheRun(join(office, "workflows/demo-ask")) });
+    expect(listed.get("demo-ask")?.content).toContain(`${join(office, "workflows/demo-ask/journal.md")}`);
+    expect(listed.get("write-workflow")?.content).not.toContain("## After the run");
     expect(listed.get("demo-allow")).toMatchObject({ name: "Demo report", autoinvoke: false });
     expect(listed.get("write-workflow")?.autoinvoke).toBeUndefined();
     expect(listed.get("write-workflow")?.description).toContain("Use when");

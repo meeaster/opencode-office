@@ -1,5 +1,5 @@
 // The workflows package's plugin: registers each workflows/<id>/SKILL.md as a skill left out of the model's
-// skill list, the visible write-workflow skill, the workflow_search tool that finds the workflows, a permission
+// skill list, ending with an After the run section, the visible write-workflow skill, the workflow_search tool that finds the workflows, a permission
 // hook that asks the owner before a workflow loads unless it allows it, and the session's Workflows section.
 import { existsSync, readdirSync, readFileSync, watch } from "node:fs";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import type { SessionDomain } from "@opencode/plugin/effect/session";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import type { ToolDomain } from "@opencode/plugin/effect/tool";
 import { officeRootOf, packageFolderOf } from "@office/sdk/applied-settings";
-import { type Approval, folder, parseWorkflow } from "../workflow.ts";
+import { afterTheRun, type Approval, folder, parseWorkflow } from "../workflow.ts";
 
 export const text = [
   "# Workflows",
@@ -53,7 +53,7 @@ const readWorkflows = Effect.fn("workflows.readWorkflows")(function* (root: stri
     if (entry.name.startsWith(".") || !entry.isDirectory() || !existsSync(path)) continue;
     const read = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new WorkflowsError({ message: `cannot read ${path}: ${message(error)}` }) }).pipe(
       Effect.map(text => parseWorkflow(entry.name, text)),
-      Effect.flatMap(workflow => toSkill({ id: workflow.id, name: workflow.name, ...(workflow.description === undefined ? {} : { description: workflow.description }), autoinvoke: false, path, content: workflow.content }).pipe(
+      Effect.flatMap(workflow => toSkill({ id: workflow.id, name: workflow.name, ...(workflow.description === undefined ? {} : { description: workflow.description }), autoinvoke: false, path, content: workflow.content + afterTheRun(join(root, entry.name)) }).pipe(
         Result.map(skill => ({ skill, approval: workflow.approval })),
         Effect.fromResult,
       )),

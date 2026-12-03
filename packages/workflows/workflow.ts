@@ -1,4 +1,5 @@
 // A workflow's SKILL.md as the plugin registers it and office check reads it.
+import { join } from "node:path";
 import { Result, Schema } from "effect";
 
 /** The office-relative folder the workflows are in. */
@@ -8,6 +9,30 @@ export const folder = "workflows";
 export const approvalKey = "office/approval";
 
 export type Approval = "ask" | "allow";
+/** The section every workflow ends with as the plugin registers it: a journal entry and proposed changes after each run. */
+export function afterTheRun(dir: string) {
+  return [
+    "",
+    "## After the run",
+    "",
+    "Before your final reply, compare what this run did with the workflow above: where you departed",
+    "from it, what it didn't cover, what you had to work out or ask the user, and what went wrong.",
+    `Read \`${join(dir, "journal.md")}\` (earlier runs are there; create it when missing) and append`,
+    "an entry, even when nothing departed:",
+    "",
+    "```markdown",
+    "## <YYYY-MM-DD> · <session ID> · <done | stopped | failed>",
+    "- Departed: <what, or nothing>",
+    "- Proposed: <a change, or nothing> (open)",
+    "```",
+    "",
+    "Then give the user at most three changes that would change what a later run does, written as",
+    "the `write-workflow` skill asks: general guidance, preferably a Gotchas line rather than new",
+    "steps, and nothing for a one-off or for what a capable agent would do anyway. Say when an",
+    "earlier run proposed the same change. Don't edit the workflow: the user decides.",
+    "",
+  ].join("\n");
+}
 
 export type Workflow = {
   readonly id: string;

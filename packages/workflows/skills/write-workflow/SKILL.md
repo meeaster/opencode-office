@@ -92,3 +92,12 @@ metadata:
 ## Changing one
 
 Find it with `workflow_search` and load it with the `skill` tool first, as for a run: loading it may ask the owner, and that approval is what lets you read and edit its files. Keep the description a trigger, add to Gotchas rather than rewriting the steps after a failed run, and keep the ID: renaming the folder changes how it is found.
+
+## Improving from runs
+
+Every workflow ends with an "After the run" section the package adds when it registers it: each run appends an entry to `journal.md` in the workflow's folder and proposes changes. When improving a workflow from them:
+
+- Read the journal across runs, not only the last entry. A departure that recurs, or one that cost a lot, is worth a change; one that happened once usually isn't.
+- Turn it into one general line, preferably in Gotchas, rather than new steps or a special case for that run's data.
+- Leave out what a capable agent would do anyway; the guidance above still holds.
+- Mark each proposal in the journal `(accepted)` or `(declined)`, so later runs don't propose it again.
