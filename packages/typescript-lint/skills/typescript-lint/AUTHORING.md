@@ -2,7 +2,7 @@
 
 ## Intent
 
-A read-only lint checkpoint for every JavaScript and TypeScript project: a short preflight before edits so agents write code the checkpoint accepts, and one run after the edit batch with [Cloudflare's oxlint preset](https://github.com/cloudflare/oxlint-config), type-aware where the target has a project, without touching the target.
+A read-only lint checkpoint for every JavaScript and TypeScript project: one run after the edit batch with [Cloudflare's oxlint preset](https://github.com/cloudflare/oxlint-config), type-aware where the target has a project, without touching the target.
 
 Not for: autofixing, changing the target's dependencies or configuration, or turning off rules of the preset. Effect conventions apply only where asked for.
 
@@ -10,7 +10,7 @@ Success: after an ordinary JS/TS change the agent runs the checkpoint once on th
 
 ## Scenarios
 
-- **Ordinary JS/TS change** without mentioning lint: loads the preflight before editing, runs the checkpoint once after the batch on the changed files (disjoint files stay separate, not widened to a common ancestor), runs it again after fixes.
+- **Ordinary JS/TS change** without mentioning lint: runs the checkpoint once after the batch on the changed files (disjoint files stay separate, not widened to a common ancestor), runs it again after fixes.
 - **Non-JS change**: doesn't load or run it.
 - **Script inside an HTML page**: out of scope. The launcher skips the file and says so; the agent doesn't extract the script to lint it.
 - **Throwaway agent script**, such as a Node script in a temporary folder written to inspect data or drive a tool: doesn't load or run it.
@@ -34,7 +34,9 @@ Success: after an ordinary JS/TS change the agent runs the checkpoint once on th
 - **The preset is vendored as `vendor/packages/`**, copied as published from pinned devDependencies of opencode-office, and copied under a temporary `node_modules` on each run (about 8 ms). Not `vendor/node_modules/`: Git and office's package copy both leave `node_modules` folders out. Not a link: Node resolves ESM through real paths.
 - **Tools from `PATH`, a departure from the package rule that scripts resolve tools with `resolveTool`** (human, 2026-12-02). The office's tools folder is first on `PATH` in every session, ahead of mise's shims, so `PATH` finds the office's pinned copies; the launcher checks `oxlint --version` against its minimum. A checkpoint isn't a security boundary, and this way it works the same with or without an office. Rejected: a plain-Node copy of `resolveTool` in the launcher (about 80 lines), and moving `resolveTool`'s core into a dependency-free module. The launcher puts its own Node first on oxlint's `PATH`, since npm's shims run `node` from `PATH` and the preset needs Node 22.18 or 24.
 - **A folder git ignores fails the run** (2026-12-02). oxlint prints "No files found" and exits 0 for it, which reads as clean. Named files inside it are still checked.
-- **Kept from anti-slop:** the preflight before edits; one run after the edit batch, not after every edit; operands validated before anything runs; non-JS/TS files skipped with a message and a run with nothing left exits 0; suppressions fail the checkpoint; a finding is fixed as the rule intends or left and reported, never disguised; project files only; no general `--fix`, configuration or passthrough flags.
+- **Kept from anti-slop:** one run after the edit batch, not after every edit; operands validated before anything runs; non-JS/TS files skipped with a message and a run with nothing left exits 0; suppressions fail the checkpoint; a finding is fixed as the rule intends or left and reported, never disguised; project files only; no general `--fix`, configuration or passthrough flags.
+- **Delivered by the package's own OpenCode plugin** (human, 2026-12-03), as `knowledge` delivers `knowledge-base`: the plugin reads this `SKILL.md` from the installed package and registers it, keeping the last good skill and logging when it can't be read. The skill is there whenever the package is selected, with no `skills` entry to enable, and only OpenCode sees it, not Claude Code or Codex. Rejected: offering it to the `skills` package (the first version's way).
+- **`SKILL.md` says only how to run it** (human, 2026-12-03), following Anthropic's skill authoring best practices: concise, a third-person description of what it does and when. Dropped: the preflight before edits (added 2026-08-19 because agents wrote code the linter then rejected; more fixing after the run is accepted), the scope and authority wording, and the tools section, which this file and the README keep. Kept, from past incidents: a suppression directive in a changed file fails the checkpoint (2026-08-20), and a finding is fixed as its message says or left and reported, never disguised (2026-11-05). This file isn't loaded with the skill.
 
 ## Sources
 

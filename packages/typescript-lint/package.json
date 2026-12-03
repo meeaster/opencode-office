@@ -6,7 +6,7 @@
   "office": {
     "definition": "./office.ts",
     "dependencies": [
-      "@office/skills",
+      "@office/opencode",
       "@office/tools"
     ]
   }

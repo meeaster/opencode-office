@@ -1,16 +1,13 @@
 # typescript-lint
 
-Gives every session the `typescript-lint` skill: a short preflight before JavaScript or TypeScript edits and one read-only lint checkpoint after them, running [oxlint](https://oxc.rs/docs/guide/usage/linter) with [Cloudflare's preset](https://github.com/cloudflare/oxlint-config), type-aware through [tsrs](https://www.npmjs.com/package/tsrs), against any project.
+Gives OpenCode sessions the `typescript-lint` skill: one read-only lint checkpoint after JavaScript or TypeScript edits, running [oxlint](https://oxc.rs/docs/guide/usage/linter) with [Cloudflare's preset](https://github.com/cloudflare/oxlint-config), type-aware through [tsrs](https://www.npmjs.com/package/tsrs), against any project.
 
 ```yaml
 packages:
   - name: typescript-lint
-  - name: skills
-    settings:
-      enabled: [typescript-lint]
 ```
 
-The package offers the skill to the `skills` package, which delivers it once its ID is enabled, and requires two shared tools, which `office up` installs: `npm:oxlint` (`oxlint`, at least 1.95.0) and `npm:tsrs` (`tsrs-lint`). It has no settings.
+The package's OpenCode plugin registers the skill from the installed package's `SKILL.md`, so every OpenCode session has it while the package is selected; there is nothing to enable in the `skills` package. An office that enabled `typescript-lint` there before removes it from `enabled`, keeping the package selected; otherwise sync fails, since no source offers that skill to the `skills` package any more. Claude Code and Codex don't see it. When `SKILL.md` can't be read, the plugin keeps the last skill it read and logs the error to OpenCode's log. The package requires two shared tools, which `office up` installs: `npm:oxlint` (`oxlint`, at least 1.95.0) and `npm:tsrs` (`tsrs-lint`). It has no settings.
 
 ## What a run does
 
