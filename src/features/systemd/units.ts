@@ -604,9 +604,14 @@ export const unitStatus = Effect.fn("units.unitStatus")(function* (office: Offic
       yield* report("warn", declared.name, staleDetail(state.pid));
     } else {
       const served = yield* observe(context, rendered.desired, invocation => invocation === receipt.invocation);
+
+      if (served !== undefined) {
+        yield* report(true, declared.name, `active and ready as PID ${served.pid}`);
+        continue;
+      }
       const now = yield* unitState(declared.name);
 
-      yield* report(served !== undefined, declared.name, served === undefined ? `${now.active} as PID ${now.pid}${now.stale ? " with a reload pending" : ""}, but not ready; see journalctl --user -u ${declared.name}` : `active and ready as PID ${served.pid}`);
+      yield* report(false, declared.name, `${now.active} as PID ${now.pid}${now.stale ? " with a reload pending" : ""}, but not ready; see journalctl --user -u ${declared.name}`);
     }
   }
 

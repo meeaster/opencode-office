@@ -291,6 +291,7 @@ test("check takes up's look: the recorded fragment, no pending reload, and the s
   const { fake, run, failureOf } = manager();
   const name = "office-test-pkg-bridge.bridge.service";
   let replace = false;
+  let serving = true;
 
   try {
     write(join(root, "packages/bridge/units/bridge.service"), shipped);
@@ -301,7 +302,7 @@ test("check takes up's look: the recorded fragment, no pending reload, and the s
         fake.units.set(name, { active: "active", enabled: "enabled", pid: 300, invocation: "run-300" });
       }
 
-      return true;
+      return serving;
     };
 
     const declared = inputs(root, { bridge: [{ id: "bridge", file: "units/bridge.service", ready }] });
@@ -315,14 +316,26 @@ test("check takes up's look: the recorded fragment, no pending reload, and the s
     };
 
     await run(reconcileUnits(office, declared, { upgrade: false, patience: quick }));
+    fake.reset();
     expect(await look()).toEqual([[true, name, "active and ready as PID 101"]]);
+    // One look before the probe and one after it vouch for the process; no third read for a diagnostic.
+    expect(fake.reads).toEqual([`state ${name}`, `state ${name}`, `state ${name}`]);
+
+    serving = false;
+    fake.reset();
+    expect(await look()).toEqual([[false, name, `active as PID 101, but not ready; see journalctl --user -u ${name}`]]);
+    expect(fake.reads).toHaveLength(3);
+    serving = true;
 
     fake.overrides.set(name, { stale: true });
     expect(await look()).toEqual([["warn", name, "systemd needs a reload of its unchanged definition while it runs as PID 101; office up --upgrade reloads it and checks it again"]]);
     fake.overrides.clear();
 
+    // The failure reads systemd afresh: it names the process that replaced the probed one.
     replace = true;
-    expect((await look())[0][0]).toBe(false);
+    fake.reset();
+    expect(await look()).toEqual([[false, name, `active as PID 300, but not ready; see journalctl --user -u ${name}`]]);
+    expect(fake.reads).toHaveLength(4);
   } finally {
     done();
   }
