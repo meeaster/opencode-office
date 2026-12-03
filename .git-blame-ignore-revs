@@ -1,0 +1,4 @@
+# Mechanical commits git blame skips: run git config blame.ignoreRevsFile .git-blame-ignore-revs once (GitHub reads it itself).
+
+# oxlint's fixes for eight style rules, with the formatting restored on the lines they touched
+d3d251eccac7a58a26ecf3efa6caa97793585b30
