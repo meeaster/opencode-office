@@ -95,7 +95,7 @@ export function definitionFixture({ second = true, initialize = true } = {}) {
     }
     writePackage(join(dist, "packages/arrival/office.ts"), definitionText(`{}`, `${marker}`));
     const aws = join(dist, "packages/aws-emulator/office.ts");
-    write(aws, read(aws).replace("if (!ctx.settings.source_reference) return;", 'throw Error("changed built-in collector");'));
+    write(aws, read(aws).replace("if (!ctx.settings.source_reference) {\n      return;\n    }", 'throw Error("changed built-in collector");'));
     const commands = join(dist, "packages/references/office.ts");
     write(commands, read(commands).replace("result: listReferences }", 'result(inputs) { console.error("variant package handler"); return listReferences(inputs); } }'));
     const changed = join(dist, "packages/artifact-share");
