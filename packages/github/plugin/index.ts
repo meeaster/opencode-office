@@ -47,7 +47,7 @@ const both =
   "Sessions reach it two ways: as the `github` MCP server, with the token the office keeps encrypted, and through Executor, as the `github` app's tools; both are described above. Use the `github` MCP server's tools when this session has them: they are called directly, without Executor's search and approvals. Use the Executor app when the server has no tools, when they don't cover the task, or when the user asks for it.";
 
 const neither =
-  "This office connects no sessions to it: there is no `github` MCP server and no `github` Executor app, so this session has no GitHub tools. To give sessions the tools, the office turns on `opencode_mcp` (the `github` MCP server, with a token) or `executor_app` (the `github` Executor app, with the executor package) in the github package's settings in office.yaml, and runs office sync.";
+  "This office connects no sessions to it: there is no `github` MCP server and no `github` Executor app, so this session has no tools for GitHub's API. To give sessions those tools, the office turns on `opencode_mcp` (the `github` MCP server, with a token) or `executor_app` (the `github` Executor app, with the executor package) in the github package's settings in office.yaml, and runs office sync.";
 
 /** How this office's sessions reach GitHub, and the skill's sections for routes that are off, which it leaves out. */
 function route(settings: Settings): { connection: string; omit: readonly string[] } {

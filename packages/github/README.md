@@ -11,7 +11,7 @@ packages:
   - name: github
 ```
 
-Then run `office sync` and commit what it wrote: the package in `.office/packages/github/`, which updates with `office` and is read-only there. Provide the token (below).
+Then run `office sync` and commit what it wrote: the package in `.office/packages/github/`, which updates with `office` and is read-only there. Run `office up`, which installs the workflow tools (see "Workflow tools"). Provide the token (below).
 
 | Setting | |
 |---|---|
@@ -22,7 +22,7 @@ Then run `office sync` and commit what it wrote: the package in `.office/package
 
 So an office has the `github` MCP server alone (the default), both (`executor_app: true`), the Executor app alone (`executor_app: true` and `opencode_mcp: false`), or neither. The `github` skill every session gets says which this office has, keeps only the sections for the routes that are on, and, for the server, whether the token is missing or can't be decrypted on this machine. With both, it tells sessions to prefer the server's tools, which are called directly, and use the app for what they don't cover or when the user asks.
 
-A change to any of them reaches sessions when `office sync` writes the resolved settings, without restarting OpenCode.
+A change to any of them reaches sessions when `office sync` writes the resolved settings, without restarting OpenCode. Turning `act` on or off also needs `office up`, which installs act or takes it off sessions' PATH.
 
 ## Connecting sessions directly
 
@@ -67,9 +67,9 @@ Every office that selects the package gets these on its sessions' PATH, through 
 | [zizmor](https://github.com/zizmorcore/zizmor) | 1.33.1 | Audits workflows for security problems: template injection, unpinned actions, excessive permissions, credential leaks |
 | [act](https://github.com/nektos/act) | 0.2.99 | Only with `act: true`. Runs workflows locally in Docker |
 
-The package leaves each tool's own configuration in charge: a repository's `.github/actionlint.yaml`, `.github/zizmor.yml` and `.actrc`, where act's runner image is chosen. Nothing runs them automatically; the `github` skill tells agents to run `actionlint` and `zizmor .` after editing anything under `.github/`, and, with `act` on, which act commands they may run on their own and that a real run needs the user's say-so.
+The package leaves each tool's own configuration in charge: a repository's `.github/actionlint.yaml`, `.github/zizmor.yml` and `.actrc`, where act's runner image is chosen. Nothing runs them automatically; the `github` skill tells agents to run `actionlint` and `zizmor --offline .` after editing anything under `.github/`, and, with `act` on, which act commands they may run on their own and that a real run needs the user's say-so.
 
-zizmor runs offline: `GITHUB_TOKEN` stays with the `github` MCP server and is not in sessions' environment, so zizmor skips its online audits.
+zizmor runs offline: `GITHUB_TOKEN` stays with the `github` MCP server, and the skill has agents pass `--offline`, so zizmor skips its online audits even when a session's environment has a `GH_TOKEN` or `GITHUB_TOKEN` of its own.
 
 act needs a Docker daemon, which the office doesn't manage. With `act` on, `office check` warns when `docker info` fails.
 

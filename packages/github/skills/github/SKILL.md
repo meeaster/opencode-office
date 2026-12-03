@@ -20,7 +20,7 @@ The tools are the `github` Executor app's: find them with office-executor's `sea
 After writing or editing anything under `.github/` (workflows, composite actions, dependabot), run from the repository's root:
 
 - `actionlint`: syntax, expressions, action inputs, and the shell in `run:` scripts (through shellcheck).
-- `zizmor .`: security: template injection, unpinned actions, excessive permissions, credential leaks. It runs offline here, without a GitHub token, so its online audits are skipped. `--fix` edits files in place: show the user the diff.
+- `zizmor --offline .`: security: template injection, unpinned actions, excessive permissions, credential leaks. Keep `--offline`: this office runs zizmor without a GitHub token, so its online audits are skipped, and without the flag zizmor would use a `GH_TOKEN` or `GITHUB_TOKEN` it finds in the environment. `--fix` edits files in place: show the user the diff.
 
 Both read the repository's own configuration (`.github/actionlint.yaml`, `.github/zizmor.yml`); respect it rather than overriding it on the command line.
 

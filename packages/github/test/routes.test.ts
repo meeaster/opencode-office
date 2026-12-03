@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Mcp, Plugin } from "@opencode/plugin/effect";
@@ -145,7 +145,7 @@ test("opencode_mcp off: no server even with a stored token; the skill drops the 
   const neither = await plugin({ opencode_mcp: false }, "neither");
 
   expect(neither.sections).toEqual(["Workflows", "This office's GitHub"]);
-  expect(neither.connection).toContain("this session has no GitHub tools");
+  expect(neither.connection).toContain("this session has no tools for GitHub's API");
 });
 
 test("with the Executor app as well, both are registered and described, and the skill prefers the server", async () => {
@@ -209,18 +209,33 @@ test("the workflow linters are always required, and act only with act on", async
   expect((await setUp({ act: true })).tools).toEqual([...linters, "act@0.2.99"]);
 });
 
-test("with act on, office check warns naming Docker when docker info fails, and checks nothing with act off", async () => {
-  const check = (act: boolean) => run(definition.check!({ settings: applied({ act }) } as Parameters<NonNullable<typeof definition.check>>[0]));
-  const previous = process.env.DOCKER_HOST;
+test("with act on, office check runs docker info and warns naming Docker only when it fails; with act off it runs nothing", async () => {
+  const bin = join(scratch, "fake-docker");
+  const calls = join(bin, "calls");
 
-  process.env.DOCKER_HOST = `unix://${join(scratch, "no-docker.sock")}`;
-  try {
-    expect(await check(false)).toEqual([]);
-    expect(await check(true)).toEqual([{ level: "warning", message: expect.stringContaining("Docker") }]);
-  } finally {
-    if (previous === undefined) delete process.env.DOCKER_HOST;
-    else process.env.DOCKER_HOST = previous;
-  }
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "docker"), `#!/bin/sh\necho "$*" >> ${calls}\nexit "$FAKE_DOCKER_STATUS"\n`, { mode: 0o755 });
+
+  const check = async (act: boolean, status: number) => {
+    rmSync(calls, { force: true });
+    const previous = { PATH: process.env.PATH, FAKE_DOCKER_STATUS: process.env.FAKE_DOCKER_STATUS };
+
+    process.env.PATH = `${bin}:${previous.PATH}`;
+    process.env.FAKE_DOCKER_STATUS = String(status);
+    try {
+      const problems = await run(definition.check!({ settings: applied({ act }) } as Parameters<NonNullable<typeof definition.check>>[0]));
+
+      return { problems, calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [] };
+    } finally {
+      process.env.PATH = previous.PATH;
+      if (previous.FAKE_DOCKER_STATUS === undefined) delete process.env.FAKE_DOCKER_STATUS;
+      else process.env.FAKE_DOCKER_STATUS = previous.FAKE_DOCKER_STATUS;
+    }
+  };
+
+  expect(await check(false, 1)).toEqual({ problems: [], calls: [] });
+  expect(await check(true, 0)).toEqual({ problems: [], calls: ["info"] });
+  expect(await check(true, 1)).toEqual({ problems: [{ level: "warning", message: expect.stringContaining("Docker") }], calls: ["info"] });
 });
 
 test("the token's pattern takes the prefixes GitHub's MCP server accepts and refuses anything else", () => {
