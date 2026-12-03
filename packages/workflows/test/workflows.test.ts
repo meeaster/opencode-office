@@ -77,7 +77,7 @@ test("check warns about a workflow whose ID is another skill's, one without a de
   write(join(dir, "workflows/demo-ask/SKILL.md"), workflow("Ask. Use when asked."));
   write(join(dir, "workflows/demo-allow/SKILL.md"), workflow("Allow. Use when asked.", "allow"));
   write(join(dir, "workflows/clash/SKILL.md"), workflow("Clash."));
-  write(join(dir, ".agents/skills/clash/SKILL.md"), workflow("A normal skill."));
+  write(join(dir, ".agents/skills/team/clash/SKILL.md"), workflow("A normal skill, grouped in a folder."));
   write(join(dir, "workflows/write-workflow/SKILL.md"), workflow("Clashes with the package's skill."));
   write(join(dir, ".office/packages/workflows/skills/write-workflow/SKILL.md"), workflow("Write one."));
   write(join(dir, "workflows/bare/SKILL.md"), workflow(undefined));
@@ -92,10 +92,10 @@ test("check warns about a workflow whose ID is another skill's, one without a de
   }));
 
   expect(problems).toEqual([
-    { level: "warning", message: "workflows/bare/SKILL.md has no description, so workflow_search can't match it" },
-    { level: "warning", message: `workflows/clash/SKILL.md: the ID clash is also a skill in ${join(dir, ".agents/skills")}; the other skill is used and the workflow isn't. Rename the workflow's folder` },
+    { level: "warning", message: "workflows/bare/SKILL.md has no description, so workflow_search can match it only by its ID and name" },
+    { level: "warning", message: `workflows/clash/SKILL.md: the ID clash is also a skill in ${join(dir, ".agents/skills")}; the workflow is left out when OpenCode registers that skill first. Rename the workflow's folder` },
     { level: "warning", message: "workflows/odd/SKILL.md: metadata.office/approval is \"maybe\", not ask or allow; loading it asks" },
-    { level: "warning", message: `workflows/write-workflow/SKILL.md: the ID write-workflow is also a skill in ${join(dir, ".office/packages/workflows/skills")}; the other skill is used and the workflow isn't. Rename the workflow's folder` },
+    { level: "warning", message: `workflows/write-workflow/SKILL.md: the ID write-workflow is also a skill in ${join(dir, ".office/packages/workflows/skills")}; the workflow is left out when OpenCode registers that skill first. Rename the workflow's folder` },
   ]);
 });
 

@@ -36,11 +36,11 @@ metadata:
 - **Tells every session.** Its plugin adds a Workflows section to each session's instructions: where workflows are, to find them with `workflow_search` and load them with the `skill` tool, and to write one with `write-workflow`.
 - **Registers the `write-workflow` skill**, a normal skill in the list, which teaches writing a workflow: a description that says when to use it, a Gotchas section, scripts for the fixed steps, `config.json` for setup values, and choosing `office/approval`.
 - **Seeds `workflows/AGENTS.md`** once, saying what the folder holds. The office owns it afterwards: sync doesn't change it.
-- **`office check` warns**, without failing, about a workflow whose ID is also a skill in the office's or home's skill folders (`.opencode/skills`, `.claude/skills`, `.agents/skills`, `~/.config/opencode/skills`) or a package's `skills/`; one without a description, which `workflow_search` can't match; and an `office/approval` other than `ask` or `allow`.
+- **`office check` warns**, without failing, about a workflow whose ID is also a skill in the office's or home's skill folders (`.opencode/skills`, `.claude/skills`, `.agents/skills`, `~/.config/opencode/skills`) or a package's `skills/`, at any depth; one without a description, which `workflow_search` can match only by ID and name; and an `office/approval` other than `ask` or `allow`.
 
 ```text
-WARN package workflows: workflows/office/SKILL.md: the ID office is also a skill in /home/me/office/.office/packages/office/skills; the other skill is used and the workflow isn't. Rename the workflow's folder
-WARN package workflows: workflows/bare/SKILL.md has no description, so workflow_search can't match it
+WARN package workflows: workflows/office/SKILL.md: the ID office is also a skill in /home/me/office/.office/packages/office/skills; the workflow is left out when OpenCode registers that skill first. Rename the workflow's folder
+WARN package workflows: workflows/bare/SKILL.md has no description, so workflow_search can match it only by its ID and name
 ```
 
 Workflows run in OpenCode only: Claude Code has no hidden skills its Skill tool can still load.

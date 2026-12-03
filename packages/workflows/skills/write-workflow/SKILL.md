@@ -36,4 +36,4 @@ metadata:
 
 ## Changing one
 
-Read the workflow's files directly when the user asks to change it (it is the user's request, not a run). Keep the description a trigger, add to Gotchas rather than rewriting the steps after a failed run, and keep the ID: renaming the folder changes how it is found.
+Find it with `workflow_search` and load it with the `skill` tool first, as for a run: loading it may ask the owner, and that approval is what lets you read and edit its files. Keep the description a trigger, add to Gotchas rather than rewriting the steps after a failed run, and keep the ID: renaming the folder changes how it is found.

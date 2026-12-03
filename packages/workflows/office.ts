@@ -13,18 +13,19 @@ const skillFolders = (office: string) => [
   ...[office, homedir()].flatMap(dir => [join(dir, ".claude/skills"), join(dir, ".agents/skills")]),
 ];
 
-/** The skill IDs in `dir`: `<id>/SKILL.md` and `<id>.md`. */
+/** The skill IDs in `dir`, as OpenCode names them: `<id>.md` at its top, and the folder of each `SKILL.md` at any depth. */
 const skillIds = Effect.fnUntraced(function* (dir: string) {
   const fs = yield* FileSystem.FileSystem;
-  const names = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed(() => []));
-  const ids: Array<string> = [];
+  const paths = yield* fs.readDirectory(dir, { recursive: true }).pipe(Effect.orElseSucceed(() => []));
 
-  for (const name of names) {
-    if (name.endsWith(".md") && name !== "SKILL.md") ids.push(name.slice(0, -3));
-    else if (yield* fs.exists(join(dir, name, "SKILL.md")).pipe(Effect.orElseSucceed(() => false))) ids.push(name);
-  }
+  return paths.flatMap(path => {
+    const parts = path.split("/");
+    const last = parts.at(-1) ?? "";
 
-  return ids;
+    if (last === "SKILL.md" && parts.length > 1) return [parts.at(-2) ?? ""];
+
+    return parts.length === 1 && last.endsWith(".md") ? [last.slice(0, -3)] : [];
+  });
 });
 
 const otherSkills = Effect.fnUntraced(function* (office: string) {
@@ -57,9 +58,9 @@ const problems = Effect.fnUntraced(function* (office: string) {
     const where = `${folder}/${id}/SKILL.md`;
     const clash = others.get(id);
 
-    if (clash !== undefined) warnings.push(`${where}: the ID ${id} is also a skill in ${clash}; the other skill is used and the workflow isn't. Rename the workflow's folder`);
+    if (clash !== undefined) warnings.push(`${where}: the ID ${id} is also a skill in ${clash}; the workflow is left out when OpenCode registers that skill first. Rename the workflow's folder`);
     if (workflow.unreadable !== undefined) warnings.push(`${where}: its frontmatter doesn't parse (${workflow.unreadable})`);
-    else if (workflow.description === undefined) warnings.push(`${where} has no description, so workflow_search can't match it`);
+    else if (workflow.description === undefined) warnings.push(`${where} has no description, so workflow_search can match it only by its ID and name`);
     if (workflow.unknownApproval !== undefined) warnings.push(`${where}: metadata.${approvalKey} is ${JSON.stringify(workflow.unknownApproval)}, not ask or allow; loading it asks`);
   }
 
