@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Result, Schema } from "effect";
+import { Data, Result, Schema } from "effect";
 
 import { schemaSettings } from "../../../../src/loader/definitions/settings.ts";
 import { EffectSettings, MalformedSettings, parseManifest } from "../../../../src/loader/sources/manifest-schema.ts";
@@ -22,8 +22,10 @@ test("a secret can't share a variable with a setting the schema declares, set in
   expect(read).toEqual(Result.fail(["secrets: DEMO_KEY is also the variable of the setting key"]));
 });
 
-// A copy of declared settings that lost its class is a look-alike, not declared settings.
-test.each([null, { ...new EffectSettings(Schema.Struct({})) }])("malformed settings (%p) leave commands readable and are rejected when validating settings", (settings) => {
+// Another module's class with the same tag, such as a second copy of this one, is a look-alike.
+class LookAlike extends Data.TaggedClass("EffectSettings")<{ readonly properties: object }> {}
+
+test.each([null, new LookAlike({ properties: {} })])("malformed settings (%p) leave commands readable and are rejected when validating settings", (settings) => {
   const read = parseManifest("demo", {
     settings,
     commands: { hello: { summary: "Say hello", result: () => "hello" } },
