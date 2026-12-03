@@ -1,4 +1,4 @@
-import * as BunServices from "@effect/platform-bun/BunServices";
+import { BunServices } from "@effect/platform-bun";
 import { Layer } from "effect";
 
 import { UserSystemd } from "../features/systemd/user-systemd.ts";

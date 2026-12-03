@@ -1,7 +1,7 @@
 // Waiting for Executor before `up` deploys: a starting Executor is waited for, a refusal is not.
 import { afterEach, expect, test } from "bun:test";
 
-import { Effect, Redacted } from "effect";
+import { Effect, Predicate, Redacted } from "effect";
 import { client } from "../../../src/features/executor/executor.ts";
 import { run } from "../../../test/support/effect.ts";
 import { ready } from "../ready.ts";
@@ -41,7 +41,8 @@ test("a refused token fails at once, without retrying", async () => {
 
   const failure = await run(Effect.flip(ready(access, { pause: "1 millis" })));
 
-  expect(failure).toMatchObject({ _tag: "ExecutorRequestError", status: 401 });
+  expect(Predicate.isTagged(failure, "ExecutorRequestError")).toBe(true);
+  expect(failure.status).toBe(401);
   expect(failure.message).toStartWith("GET /api/context: HTTP 401");
   expect(seen.count).toBe(1);
 });

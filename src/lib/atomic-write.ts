@@ -1,7 +1,7 @@
 import { basename, dirname, join } from "node:path";
 import { Effect, FileSystem } from "effect";
-import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Hex from "effect/encoding/Hex";
+import { SecureRandom } from "effect/crypto";
+import { Hex } from "effect/encoding";
 import { OfficeError } from "../office.ts";
 
 const suffix = SecureRandom.SecureRandom.use(random => random.randomBytes(8)).pipe(Effect.map(Hex.encode), Effect.provide(SecureRandom.layerWebCrypto));

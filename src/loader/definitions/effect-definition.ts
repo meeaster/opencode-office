@@ -4,7 +4,7 @@
 // (`PackageServices`, which the CLI provides once), and fails with an Error whose message is the
 // package's. A definition's inputs are what office builds for it; its setup fails when it built an
 // Effect of its context and never ran it.
-import { Context, Effect, FileSystem, Path, Schema, Tracer } from "effect";
+import { Context, Effect, FileSystem, Path, Predicate, Schema, Tracer } from "effect";
 import type { Duration } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { CheckInputs, Command, CommandInputs, Definition, DownInputs, FullSyncInputs, IntegrationContext, PackageServices, Run, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
@@ -16,7 +16,7 @@ import { Unrun } from "./unrun.ts";
 type Settings = SettingsSchema["Type"];
 
 function messageOf(error: unknown): string {
-  if (error instanceof Object && "message" in error && typeof error.message === "string") {
+  if (Predicate.hasProperty(error, "message") && typeof error.message === "string") {
     return error.message;
   }
 
@@ -119,7 +119,7 @@ function declaredSettings(settings: SettingsSchema | undefined) {
     return undefined;
   }
 
-  return Schema.isSchema(settings) && settings.fields instanceof Object ? new EffectSettings(settings) : new MalformedSettings("must be a Schema.Struct from effect");
+  return Schema.isSchema(settings) && Predicate.isObjectKeyword(settings.fields) ? new EffectSettings(settings) : new MalformedSettings("must be a Schema.Struct from effect");
 }
 
 function isList<T>(value: T): value is T & ReadonlyArray<unknown> {
@@ -133,7 +133,7 @@ function calledItems(items: unknown, name: string) {
   }
 
   return items.map(each => {
-    if (!(each instanceof Object) || !("run" in each)) {
+    if (!Predicate.hasProperty(each, "run")) {
       return each;
     }
     const { run, ...rest } = each;
@@ -168,11 +168,11 @@ function wrapCommand(name: string, route: string, command: Command<Settings>) {
 }
 
 function wrapCommands(name: string, commands: Definition<SettingsSchema>["commands"]) {
-  if (!(commands instanceof Object) || isList(commands)) {
+  if (!Predicate.isObjectKeyword(commands) || isList(commands)) {
     return commands;
   }
 
-  return Object.fromEntries(Object.entries(commands).map(([route, command]) => [route, command instanceof Object ? wrapCommand(name, route, command) : command]));
+  return Object.fromEntries(Object.entries(commands).map(([route, command]) => [route, Predicate.isObjectKeyword(command) ? wrapCommand(name, route, command) : command]));
 }
 
 /** A definition's fields as read once: each function a value, as a package may give anything. */

@@ -8,10 +8,9 @@ import { Effect } from "effect";
 import { publicationLease } from "../../src/checkout-lease.ts";
 import type { Lock } from "../../src/lock-schema.ts";
 import { OfficeError } from "../../src/office.ts";
-import * as versions from "../../src/versions.ts";
-import { defaultPins } from "../../src/versions.ts";
+import { defaultPins, editLock as editLockEffect, readLock as readLockEffect, readLockSection as readLockSectionEffect, writeLock as writeLockEffect } from "../../src/versions.ts";
 import type { Sections } from "../../src/versions.ts";
-import { failureOf, run } from "../support/effect.ts";
+import { expectOfficeError, failureOf, run } from "../support/effect.ts";
 import { holdLease } from "../support/lease.ts";
 
 let dir: string;
@@ -27,12 +26,10 @@ afterEach(() => {
 const notes = { repo: "https://example.com/acme/office-packages.git", path: "notes", ref: "v1.2.0", commit: "0123456789abcdef0123456789abcdef01234567" };
 const agenda = { repo: "https://example.com/acme/agenda.git", path: "pkg", ref: "1.0", commit: "1".repeat(40) };
 
-const readLock = (at: string) => run(versions.readLock(at));
-const readLockSection = <Key extends keyof Sections>(at: string, key: Key) => run(versions.readLockSection(at, key));
-const writeLock = (at: string, lock: Lock) => run(versions.writeLock(at, lock));
-const editLock = (at: string, edit: (sections: Sections) => void) => run(versions.editLock(at, edit));
-/** office.lock's failure: the OfficeError naming `message`. */
-const refused = (message: string) => ({ _tag: "OfficeError", message: expect.stringContaining(message) });
+const readLock = (at: string) => run(readLockEffect(at));
+const readLockSection = <Key extends keyof Sections>(at: string, key: Key) => run(readLockSectionEffect(at, key));
+const writeLock = (at: string, lock: Lock) => run(writeLockEffect(at, lock));
+const editLock = (at: string, edit: (sections: Sections) => void) => run(editLockEffect(at, edit));
 
 /** Sets office.lock's `packages:` section, as a publication does. */
 function setPackages(entries: Record<string, typeof notes>) {
@@ -55,7 +52,7 @@ test("office.lock reads with runtime pins only (round-tripping sfw's platform di
   expect(await readLockSection(dir, "packages")).toEqual(new Map([["notes", notes]]));
 
   writeFileSync(join(dir, "office.lock"), readFileSync(join(dir, "office.lock"), "utf8").replace(notes.commit, "abcdef0"));
-  expect(await failureOf(versions.readLockSection(dir, "packages"))).toMatchObject({ _tag: "OfficeError", message: "office.lock is not valid (restore it from Git, or remove its packages: section for office sync to rewrite):\n  packages.notes.commit: must be a full 40-character commit SHA" });
+  expect(await failureOf(readLockSectionEffect(dir, "packages"))).toEqual(new OfficeError({ message: "office.lock is not valid (restore it from Git, or remove its packages: section for office sync to rewrite):\n  packages.notes.commit: must be a full 40-character commit SHA" }));
 });
 
 test("each writer of office.lock leaves the other sections byte-identical, sorted by key, and an unchanged edit leaves the file alone", async () => {
@@ -114,23 +111,23 @@ test("each section of office.lock reads on its own, and a writer refuses, before
   const valid = readFileSync(lock, "utf8");
   let edited = false;
 
-  const edit = () => versions.editLock(dir, () => {
+  const edit = () => editLockEffect(dir, () => {
     edited = true;
   });
 
   // A bad runtime section: the others still read, office pin rewrites it, and other writers refuse.
   writeFileSync(lock, valid.replace(`  version: ${defaultPins.mise.version}`, "  version: latest"));
-  expect(await failureOf(versions.readLock(dir))).toMatchObject(refused("office.lock is not valid (run office pin to rewrite it)"));
+  expectOfficeError(await failureOf(readLockEffect(dir)), "office.lock is not valid (run office pin to rewrite it)");
   expect(await readLockSection(dir, "packages")).toEqual(new Map([["notes", notes]]));
-  expect(await failureOf(edit())).toMatchObject(refused("office.lock is not valid (run office pin to rewrite it)"));
+  expectOfficeError(await failureOf(edit()), "office.lock is not valid (run office pin to rewrite it)");
   await writeLock(dir, defaultPins);
   expect(readFileSync(lock, "utf8")).toBe(valid);
 
   // A bad packages: section: the runtime pins still read, and office pin refuses rather than drop the section.
   writeFileSync(lock, valid.replace(notes.commit, "abcdef0"));
   expect(await readLock(dir)).toEqual(defaultPins);
-  expect(await failureOf(versions.writeLock(dir, defaultPins))).toMatchObject(refused(packagesFix));
-  expect(await failureOf(edit())).toMatchObject(refused(packagesFix));
+  expectOfficeError(await failureOf(writeLockEffect(dir, defaultPins)), packagesFix);
+  expectOfficeError(await failureOf(edit()), packagesFix);
   expect(edited).toBe(false);
 });
 
@@ -142,20 +139,20 @@ test("a top-level key office.lock doesn't know fails every read naming it, and n
   await writeLock(dir, defaultPins);
   writeFileSync(lock, `${readFileSync(lock, "utf8")}\nextra:\n  kept: true\n`);
   const text = readFileSync(lock, "utf8");
-  const unknown = refused("office.lock has a top-level key office doesn't know: extra");
+  const unknown = "office.lock has a top-level key office doesn't know: extra";
 
-  expect(await failureOf(versions.readLock(dir))).toMatchObject(unknown);
+  expectOfficeError(await failureOf(readLockEffect(dir)), unknown);
 
-  expect(await failureOf(versions.readLockSection(dir, "packages"))).toMatchObject(unknown);
+  expectOfficeError(await failureOf(readLockSectionEffect(dir, "packages")), unknown);
 
-  expect(await failureOf(versions.writeLock(dir, defaultPins))).toMatchObject(unknown);
-  expect(await failureOf(versions.editLock(dir, () => { edited = true; }, { replacing: "packages" }))).toMatchObject(unknown);
+  expectOfficeError(await failureOf(writeLockEffect(dir, defaultPins)), unknown);
+  expectOfficeError(await failureOf(editLockEffect(dir, () => { edited = true; }, { replacing: "packages" })), unknown);
   expect(edited).toBe(false);
   expect(readFileSync(lock, "utf8")).toBe(text);
 
   // An earlier release's Claude Code and Codex pins are such keys: tools pins neither any more.
   writeFileSync(lock, text.replace("\nextra:\n  kept: true\n", `claude:\n  version: 2.1.322\n  digest: sha256:${"a".repeat(64)}\ncodex:\n  version: 0.170.0\n  digest: sha256:${"b".repeat(64)}\n`));
-  expect(await failureOf(versions.readLock(dir))).toMatchObject(refused("office.lock has a top-level key office doesn't know: claude, codex"));
+  expectOfficeError(await failureOf(readLockEffect(dir)), "office.lock has a top-level key office doesn't know: claude, codex");
 });
 
 test("a package named like an Object property round-trips through office.lock", async () => {
@@ -165,7 +162,7 @@ test("a package named like an Object property round-trips through office.lock", 
 });
 
 test("office.lock writers hold the publication lease, so a busy lease changes nothing and runs no edit", async () => {
-  const busy = refused("another office command is changing packages or office.lock; retry when it finishes");
+  const busy = "another office command is changing packages or office.lock; retry when it finishes";
   let edited = false;
 
   await writeLock(dir, defaultPins);
@@ -174,16 +171,16 @@ test("office.lock writers hold the publication lease, so a busy lease changes no
   {
     await using _lease = await holdLease(dir, publicationLease);
 
-    expect(await failureOf(versions.writeLock(dir, { ...defaultPins, mise: { ...defaultPins.mise, version: "2026.12.1" } }))).toMatchObject(busy);
-    expect(await failureOf(versions.editLock(dir, () => {
+    expectOfficeError(await failureOf(writeLockEffect(dir, { ...defaultPins, mise: { ...defaultPins.mise, version: "2026.12.1" } })), busy);
+    expectOfficeError(await failureOf(editLockEffect(dir, () => {
       edited = true;
-    }))).toMatchObject(busy);
+    })), busy);
     expect(readFileSync(join(dir, "office.lock"), "utf8")).toBe(lock);
     expect(edited).toBe(false);
   }
 
   // Released with its scope, whatever the edit's outcome: a refused edit and a failed one free it.
-  expect(await failureOf(versions.editLock(dir, () => Effect.fail(new OfficeError({ message: "the edit failed" }))))).toMatchObject(refused("the edit failed"));
+  expectOfficeError(await failureOf(editLockEffect(dir, () => Effect.fail(new OfficeError({ message: "the edit failed" })))), "the edit failed");
   await editLock(dir, (sections) => {
     sections.runtime = { ...defaultPins, mise: { ...defaultPins.mise, version: "2026.12.1" } };
   });

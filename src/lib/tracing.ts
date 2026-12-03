@@ -1,9 +1,7 @@
 // The tracer OFFICE_TRACE installs for one process; `trace.ts` loads this module only when it is set.
 import { openSync, writeSync } from "node:fs";
-import { Cause, Clock, Effect, Exit, Layer, Option, Tracer } from "effect";
-import * as OtlpExporter from "effect/observability/OtlpExporter";
-import * as OtlpSerialization from "effect/observability/OtlpSerialization";
-import * as OtlpTracer from "effect/observability/OtlpTracer";
+import { Cause, Clock, Effect, Exit, Layer, Option, Predicate, Tracer } from "effect";
+import { OtlpExporter, OtlpSerialization, OtlpTracer } from "effect/observability";
 import type { ChildProcessSpawner } from "effect/process";
 import { ChildProcess } from "effect/process";
 import { redactUrl } from "../../sdk/redact-url.ts";
@@ -43,14 +41,14 @@ export function parentSpan(traceparent: string | undefined): Tracer.ExternalSpan
 
 /** What a span says about a process it runs (`runAttributes`); a pipeline by its first command. */
 export function processAttributes(command: ChildProcess.Command): Record<string, string> {
-  return command._tag === "PipedCommand" ? processAttributes(command.left) : runAttributes(command.command, command.args);
+  return ChildProcess.isPipedCommand(command) ? processAttributes(command.left) : runAttributes(command.command, command.args);
 }
 
 type Ended = Extract<Tracer.SpanStatus, { _tag: "Ended" }>;
 
 const reason = (error: unknown) => ({
-  tag: error instanceof Object && "_tag" in error && typeof error._tag === "string" ? error._tag : error instanceof Error ? error.name : "Unknown",
-  message: redactUrl(error instanceof Object && "message" in error && (error instanceof Error || typeof error.message === "string") ? String(error.message) : String(error)),
+  tag: Predicate.hasProperty(error, "_tag") && typeof error._tag === "string" ? error._tag : error instanceof Error ? error.name : "Unknown",
+  message: redactUrl(Predicate.hasProperty(error, "message") && (error instanceof Error || typeof error.message === "string") ? String(error.message) : String(error)),
 });
 
 /** How an ended span came out, with the failure's tag and message for a failure. */
@@ -104,7 +102,7 @@ function tracking(inner: Tracer.Tracer, ended: (span: Tracer.Span, status: Ended
         }
         end(endTime, exit);
 
-        if (span.status._tag === "Ended") {
+        if (Predicate.isTagged(span.status, "Ended")) {
           ended(span, span.status);
         }
       };
@@ -128,7 +126,7 @@ function tracking(inner: Tracer.Tracer, ended: (span: Tracer.Span, status: Ended
  * another program; a command given an exact environment keeps it.
  */
 export function underSpan(command: ChildProcess.Command, span: Tracer.Span): ChildProcess.Command {
-  if (command._tag === "PipedCommand") {
+  if (ChildProcess.isPipedCommand(command)) {
     return command;
   }
   const { env, extendEnv } = command.options;

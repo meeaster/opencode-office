@@ -12,7 +12,7 @@
 // entries in machine.toml are the owner's holds, which this job leaves as they are, and their
 // desired releases in office.lock are bumped as `office bump` bumps them, installing nothing.
 import { dirname, join, relative } from "node:path";
-import { Effect, FileSystem, Option, Result } from "effect";
+import { Effect, FileSystem, Option, Predicate, Result } from "effect";
 import { Command, Flag } from "effect/cli";
 
 import { git } from "../git.ts";
@@ -36,7 +36,7 @@ import { wantedPins } from "../features/tools/runtime-pins.ts";
 import { gatherPackages, problemLines } from "../gather.ts";
 import type { GatheredPackage } from "../gather.ts";
 import { admitTools, heldKeys } from "../features/tools/admission.ts";
-import { attestation, FirewallMissing, firewalledMise } from "../features/tools/host.ts";
+import { attestation, firewalledMise } from "../features/tools/host.ts";
 import { selectTools } from "../features/tools/selection.ts";
 import { up } from "./compose.ts";
 import { commandOffice, inReader, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
@@ -116,7 +116,7 @@ const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, s
   if (Result.isFailure(batch)) {
     const failure = batch.failure;
 
-    return { moves, failures: [failure._tag === "MiseFailed" ? `mise outdated: ${firstError(failure)}` : failure.json ? `mise outdated: ${failure.issues[0]}` : "mise outdated returned invalid JSON"] };
+    return { moves, failures: [Predicate.isTagged(failure, "MiseFailed") ? `mise outdated: ${firstError(failure)}` : failure.json ? `mise outdated: ${failure.issues[0]}` : "mise outdated returned invalid JSON"] };
   }
 
   failures.push(...batch.success.unchecked);
@@ -359,7 +359,7 @@ const bumpShared = Effect.fnUntraced(function* (office: Office, packages: Readon
   const before = yield* read;
   const tools = yield* firewalledMise(office).pipe(Effect.catchTag("FirewallMissing", Effect.succeed));
 
-  if (tools instanceof FirewallMissing) {
+  if (Predicate.isTagged(tools, "FirewallMissing")) {
     return { moves: [], failures: [`the packages' shared tools aren't bumped: ${tools.reason}`], notes: [] };
   }
   const selection = yield* selectTools(office, packages, tools.inputs);

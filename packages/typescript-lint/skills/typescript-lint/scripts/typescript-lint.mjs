@@ -189,6 +189,8 @@ function writeConfig(typeAware) {
   const preset = pathToFileURL(join(tempDir, "node_modules/@cloudflare/oxlint-config/index.js")).href;
   const plugins = effect ? [{ name: "effect", specifier: pathToFileURL(join(skillDir, "vendor/effect/index.js")).href }] : [];
   const rules = effect ? Object.fromEntries(effectRules.map(rule => [`effect/${rule}`, "error"])) : {};
+  // React's rules-of-hooks reads Effect's `Service.use(...)` as React's `use` hook; JSX files keep it.
+  const overrides = effect ? [{ files: ["**/*.{ts,mts,cts,js,mjs,cjs}"], rules: { "react/rules-of-hooks": "off" } }] : [];
   const config = join(tempDir, `oxlint.${typeAware ? "typed" : "untyped"}.config.mjs`);
 
   // The preset sets typeAware itself, so it is always set here.
@@ -201,6 +203,7 @@ export default {
   options: { ...cloudflare.options, typeAware: ${typeAware} },
   jsPlugins: ${JSON.stringify(plugins)},
   rules: ${JSON.stringify(rules)},
+  overrides: ${JSON.stringify(overrides)},
 };
 `);
 

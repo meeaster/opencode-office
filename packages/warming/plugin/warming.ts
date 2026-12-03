@@ -1,5 +1,5 @@
 import type { SessionRequestMessage } from "@opencode/plugin/effect/session";
-import { Clock, DateTime, Effect, FiberMap, Option, Semaphore } from "effect";
+import { Clock, Context, DateTime, Effect, FiberMap, Layer, Option, Semaphore } from "effect";
 import { margin, parseDuration } from "../duration.ts";
 import { estimate, rebuildAvoided, totalsOf } from "./cost.ts";
 import type { Ledger, ModelRef, Price, Totals, Usage } from "./cost.ts";
@@ -133,11 +133,7 @@ export function dayKey(millis: number): string {
 
 const add = (totals: Totals, change: Partial<Totals>): Totals => ({ pings: totals.pings + (change.pings ?? 0), spent: totals.spent + (change.spent ?? 0), net: totals.net + (change.net ?? 0) });
 
-/**
- * Per-session keep-alive timers. The plugin feeds it OpenCode's hooks and events; it reads time
- * from Effect's Clock, so tests drive it with TestClock.
- */
-export const makeWarming = Effect.fn("warming.make")(function* (options: {
+export interface WarmingOptions {
   readonly sessions: Sessions;
   /** A model's prices, for a request OpenCode recorded no cost for; undefined when none are known. */
   readonly prices: (model: ModelRef) => Effect.Effect<ReadonlyArray<Price> | undefined, unknown>;
@@ -146,7 +142,13 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
   readonly log: (event: WarmingEvent) => Effect.Effect<void>;
   /** The session's status may have changed: a ping armed, sent or cancelled, a turn started or ended, a stop or the owner's switch. */
   readonly changed: (sessionID: string) => Effect.Effect<void>;
-}) {
+}
+
+/**
+ * Per-session keep-alive timers. The plugin feeds it OpenCode's hooks and events; it reads time
+ * from Effect's Clock, so tests drive it with TestClock.
+ */
+export const makeWarming = Effect.fn("warming.make")(function* (options: WarmingOptions) {
   const { sessions, log, changed, storage } = options;
   const scope = yield* Effect.scope;
   // Metadata and today's totals are read, changed and written whole: one change at a time.
@@ -549,3 +551,7 @@ export const makeWarming = Effect.fn("warming.make")(function* (options: {
     }),
   };
 });
+
+export class Warming extends Context.Service<Warming, Effect.Success<ReturnType<typeof makeWarming>>>()("office/warming/Warming") {
+  static readonly layer = (options: WarmingOptions) => Layer.effect(Warming, makeWarming(options));
+}

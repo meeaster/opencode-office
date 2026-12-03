@@ -4,11 +4,9 @@ import { basename, dirname, join } from "node:path";
 
 import { Effect, FileSystem, Stream } from "effect";
 import type { PlatformError } from "effect/PlatformError";
-import * as Digest from "effect/crypto/Digest";
-import type * as HttpClientError from "effect/http/HttpClientError";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import type * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { Digest } from "effect/crypto";
+import type { HttpClientError, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest } from "effect/http";
 
 import { OfficeError } from "../../office.ts";
 

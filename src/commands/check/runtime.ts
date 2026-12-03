@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
-import * as Base64 from "effect/encoding/Base64";
-import * as HttpClient from "effect/http/HttpClient";
+import { Base64 } from "effect/encoding";
+import { HttpClient } from "effect/http";
 import { join } from "node:path";
 
 import { executorImage, toolsFor } from "../../features/tools/runtime-pins.ts";

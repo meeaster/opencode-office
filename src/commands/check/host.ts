@@ -1,5 +1,5 @@
 import { Effect, FileSystem, Result, Schema } from "effect";
-import * as Toml from "effect/encoding/Toml";
+import { Toml } from "effect/encoding";
 import { join } from "node:path";
 
 import { machineFolders } from "../../features/machine/paths.ts";

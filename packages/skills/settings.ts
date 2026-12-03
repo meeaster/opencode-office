@@ -1,6 +1,6 @@
 // The skills package's settings: its sources and the IDs it enables. Office decodes office.yaml's
 // entry with `settingsSchema` before any of this package's code runs.
-import { Effect, Schema, SchemaGetter, SchemaParser } from "effect";
+import { Effect, Predicate, Schema, SchemaGetter, SchemaParser } from "effect";
 
 /** A skill ID: lowercase letters and digits, joined by single dashes, as agent runtimes name skills. */
 export const skillId = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -34,7 +34,7 @@ export type Source = GitSource | typeof FolderSource.Type;
 // A source with a repo is decoded as a Git source and any other as a folder, so a wrong one reads
 // only its own kind's problems, not every member's of a union.
 const Source = Schema.Unknown.pipe(Schema.decodeTo(Schema.Union([FolderSource, GitSource]), {
-  decode: SchemaGetter.transformEffect((input, options) => SchemaParser.decodeUnknownEffect(input instanceof Object && "repo" in input ? GitSource : FolderSource)(input, options)),
+  decode: SchemaGetter.transformEffect((input, options) => SchemaParser.decodeUnknownEffect(Predicate.hasProperty(input, "repo") ? GitSource : FolderSource)(input, options)),
   encode: SchemaGetter.transform(source => source),
 }));
 

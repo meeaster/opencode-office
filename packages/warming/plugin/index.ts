@@ -1,13 +1,13 @@
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Deferred, Duration, Effect, Option, Ref, Result, Schema, Stream } from "effect";
+import { Context, Deferred, Duration, Effect, Layer, Option, Ref, Result, Schema, Stream } from "effect";
 import { PersistentPty, Plugin } from "@opencode/plugin/effect";
 import { officeRootOf, packageFolderOf, watchAppliedSettingsAs } from "@office/sdk/applied-settings";
 import { ledgerOf, loadModelsDev, pricesFor, withLedger } from "./cost.ts";
 import type { Price } from "./cost.ts";
 import { WarmingRpc } from "./rpc.ts";
-import { makeWarming, pingText } from "./warming.ts";
+import { pingText, Warming } from "./warming.ts";
 import type { Settings, WarmingEvent } from "./warming.ts";
 
 const Timing = Schema.Struct({ cacheTTL: Schema.optionalKey(Schema.String), window: Schema.optionalKey(Schema.String) });
@@ -90,7 +90,8 @@ export default Plugin.define({
 
     const pricesFromModelsDev = modelsDevPrices();
 
-    const warming = yield* makeWarming({
+    // Built in the plugin's scope, which its timers live in.
+    const warming = Context.get(yield* Layer.build(Warming.layer({
       settings: Ref.get(settings),
       prices: model => pricesFor(model, ctx.model.list().pipe(Effect.map(listed => listed.data)), Effect.tryPromise(pricesFromModelsDev)),
       storage: {
@@ -114,7 +115,7 @@ export default Plugin.define({
           )),
         ),
       },
-    });
+    })), Warming);
 
     settingsChanged = warming.settingsChanged;
 

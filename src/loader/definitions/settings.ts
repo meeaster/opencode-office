@@ -1,8 +1,5 @@
-import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
-import * as SchemaIssue from "effect/SchemaIssue";
+import { Predicate, Result, Schema, SchemaIssue } from "effect";
 import type { EntrySchema } from "../../../sdk/index.ts";
-import { MalformedSettings } from "../sources/manifest-schema.ts";
 import type { EffectSettings, PackageManifest } from "../sources/manifest-schema.ts";
 import { jsonValue } from "../../schema.ts";
 import type { SettingValue } from "../../schema.ts";
@@ -14,7 +11,7 @@ import type { ResolvedPackage } from "../sources/selection.ts";
  * compose file and system setup.
  */
 export function schemaSettings({ entry }: Pick<ResolvedPackage, "entry">, manifest: PackageManifest, file: string): Result.Result<Record<string, SettingValue>, Array<string>> {
-  if (manifest.settings instanceof MalformedSettings) {
+  if (Predicate.isTagged(manifest.settings, "MalformedSettings")) {
     return Result.fail([`${file}: settings: ${manifest.settings.problem}`]);
   }
 
@@ -26,7 +23,7 @@ const strict = { onExcessProperty: "error", errors: "all" } as const;
 // The two kinds office words itself stand out from every message Effect writes.
 const missing = "\0missing";
 const unexpected = "\0unexpected";
-const leaves = SchemaIssue.makeFormatterStandardSchemaV1({ leafHook: issue => issue._tag === "MissingKey" ? missing : issue._tag === "UnexpectedKey" ? unexpected : SchemaIssue.defaultLeafHook(issue) });
+const leaves = SchemaIssue.makeFormatterStandardSchemaV1({ leafHook: issue => Predicate.isTagged(issue, "MissingKey") ? missing : Predicate.isTagged(issue, "UnexpectedKey") ? unexpected : SchemaIssue.defaultLeafHook(issue) });
 
 /** Each issue at the leaves of a decoding failure: Effect's message, or a marker for the two kinds, and its path joined with dots. */
 function issues(issue: SchemaIssue.Issue) {

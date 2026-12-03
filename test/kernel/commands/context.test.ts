@@ -8,7 +8,7 @@ import { Effect, Result, Schema } from "effect";
 
 import { contextReport, parseModel, probeTitle, removeStrayProbes } from "../../../src/commands/context.ts";
 import { httpClient } from "../../../src/lib/http.ts";
-import { run } from "../../support/effect.ts";
+import { expectOfficeError, run } from "../../support/effect.ts";
 import { readOffice } from "../../support/office.ts";
 
 const auth = `Basic ${Buffer.from("opencode:fixture").toString("base64")}`;
@@ -131,7 +131,7 @@ test("parses OpenCode's provider/model#variant notation", () => {
   for (const bad of ["haiku", "openai/", "/haiku", "openai/gpt#", "openai/gpt#a#b", "openai/gpt 6"]) {
     const parsed = parseModel(bad);
 
-    expect(Result.isFailure(parsed) && parsed.failure).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("provider/model") });
+    expectOfficeError(Result.isFailure(parsed) && parsed.failure, "provider/model");
   }
 });
 

@@ -1,11 +1,9 @@
 import { Effect, FileSystem, Redacted, Result, Schema } from "effect";
 import type { SchemaAST } from "effect";
 import { Command, Flag } from "effect/cli";
-import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Base64Url from "effect/encoding/Base64Url";
-import * as Cookies from "effect/http/Cookies";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import { SecureRandom } from "effect/crypto";
+import { Base64Url } from "effect/encoding";
+import { Cookies, HttpClient, HttpClientRequest } from "effect/http";
 
 import { executorEnvFile, OfficeError, readEnvFile } from "../office.ts";
 import type { Office } from "../office.ts";

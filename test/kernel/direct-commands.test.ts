@@ -20,7 +20,7 @@ import type { ResolvedPackage } from "../../src/loader/sources/selection.ts";
 import { fixtureFileHashes, recordRequiredBuiltins } from "../support/test-builtin-record.ts";
 import { registryProviders } from "../support/registries.fixture.ts";
 import { definitionText, settingsSchema, writePackage } from "../support/test-package.ts";
-import { run, failureOf } from "../support/effect.ts";
+import { expectOfficeError, run, failureOf } from "../support/effect.ts";
 import { readOffice } from "../support/office.ts";
 
 let dir: string;
@@ -180,7 +180,7 @@ test("a package that can't load fails with its reason, and the others' commands 
   expect(help).toContain("  package setup: setup failed");
   // A removed setup call is a call to something that isn't there, named with the package.
   expect(help).toContainEqual(expect.stringMatching(/^ {2}package removed: .*booleanSetting/));
-  expect(await failureOf(dispatchCommand({ dir }, ["ink", "show"]))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("package setup: setup failed") });
+  expectOfficeError(await failureOf(dispatchCommand({ dir }, ["ink", "show"])), "package setup: setup failed");
 });
 
 test("with any package's settings invalid no setup runs: a command fails naming them, and help lists every declared command and the problem", async () => {
@@ -197,7 +197,7 @@ test("with any package's settings invalid no setup runs: a command fails naming 
     const help = await run(commandHelp({ dir }));
 
     expect(help).toEqual(["  first show    Show first", "  second show    Show second", "  package second: packages.second.settings.port: Expected number"]);
-    expect(await failureOf(dispatchCommand({ dir }, ["first", "show"]))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("first show: package second: packages.second.settings.port: Expected number") });
+    expectOfficeError(await failureOf(dispatchCommand({ dir }, ["first", "show"])), "first show: package second: packages.second.settings.port: Expected number");
     expect(existsSync(`${markers}-first`)).toBe(false);
     expect(existsSync(`${markers}-second`)).toBe(false);
     // Valid again, every setup runs.
@@ -229,7 +229,7 @@ test("settings that aren't a Schema.Struct (null, a JSON Schema and another Sche
       ...names.map(name => `  ${name} show    Show ${name}`),
       ...names.map(name => `  package ${name}: packages/${name}/office.ts: settings: must be a Schema.Struct from effect`),
     ]);
-    expect(await failureOf(dispatchCommand({ dir }, ["first", "show"]))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("package nulled: packages/nulled/office.ts: settings: must be a Schema.Struct from effect") });
+    expectOfficeError(await failureOf(dispatchCommand({ dir }, ["first", "show"])), "package nulled: packages/nulled/office.ts: settings: must be a Schema.Struct from effect");
     expect(["first", ...names].filter(name => existsSync(`${markers}-${name}`))).toEqual([]);
   } finally {
     delete process.env.OFFICE_TEST_MARKER;
@@ -257,7 +257,7 @@ test("a selected package named sdk loads nothing, and is named once", async () =
   const reserved = "package sdk: the name sdk is reserved for @office/sdk; rename the package";
 
   expect(await run(commandHelp({ dir }))).toEqual([`  ${reserved}`]);
-  expect(await failureOf(dispatchCommand({ dir }, ["ink", "show"]))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining(`no package loaded: ${reserved}`) });
+  expectOfficeError(await failureOf(dispatchCommand({ dir }, ["ink", "show"])), `no package loaded: ${reserved}`);
   expect(existsSync(imported)).toBe(false);
 });
 
@@ -272,7 +272,7 @@ test("a selected built-in whose ownership is in conflict loads nothing: no other
 
   expect(existsSync(imported)).toBe(false);
   expect(help).toEqual([`  ${conflict}`]);
-  expect(await failureOf(dispatchCommand({ dir }, ["ink", "show"]))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining(`no package loaded: ${conflict}`) });
+  expectOfficeError(await failureOf(dispatchCommand({ dir }, ["ink", "show"])), `no package loaded: ${conflict}`);
   expect(existsSync(imported)).toBe(false);
 });
 
@@ -293,7 +293,7 @@ test("a command claimed twice is reported with the packages that failed", async 
     pages: { body: '{commands:{"shared show":{summary:"Show",run: () => Effect.void}}}' },
   });
 
-  expect(await failureOf(dispatchCommand({ dir }, ["shared", "show"]))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("shared show: package notes: setup failed; command shared show claimed by both package notes and package pages") });
+  expectOfficeError(await failureOf(dispatchCommand({ dir }, ["shared", "show"])), "shared show: package notes: setup failed; command shared show claimed by both package notes and package pages");
 });
 
 test("every setup finishes before validation, even when the consumer adds first through a different handle with the same id", async () => {
@@ -328,7 +328,7 @@ test("adding to a registry no selected package registered fails, naming the adde
     adder: { body: '{setup: c => c.add({id: "nobody.items"}, {name: "x"}),commands:{"adder show":{summary:"Show",run: () => Effect.void}}}' },
   });
 
-  expect(await failureOf(dispatchCommand({ dir }, ["adder", "show"]))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("package adder: no provider registered nobody.items") });
+  expectOfficeError(await failureOf(dispatchCommand({ dir }, ["adder", "show"])), "package adder: no provider registered nobody.items");
 
   // An incomplete gathering's read throws, rather than answering with what did register.
   const gathered = await run(gatherPackages(await readOffice(dir)));

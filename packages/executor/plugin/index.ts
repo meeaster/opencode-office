@@ -34,7 +34,7 @@ export default Plugin.define({
     // The settings the last sync applied; any other failed read keeps the last good ones.
     const current = readAppliedSettingsAs(office, "executor", settingsSchema).pipe(
       Effect.flatMap(settings => Ref.set(applied, { state: "applied", settings })),
-      Effect.catchIf(error => error._tag === "AppliedSettingsError" && error.problem === "missing-package", () => Ref.set(applied, { state: "withdrawn" })),
+      Effect.catchTag("AppliedSettingsError", error => error.problem === "missing-package" ? Ref.set(applied, { state: "withdrawn" }) : Effect.fail(error)),
       Effect.catch(error => Effect.logError(`executor plugin: cannot read the applied settings: ${error.message}`)),
       Effect.andThen(Ref.get(applied)),
     );

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Effect } from "effect";
+import { OfficeError } from "../../../src/office.ts";
 
 import type { Office } from "../../../src/office.ts";
 import { sessionInstructions } from "../../../src/commands/session-instructions.ts";
@@ -47,8 +48,8 @@ test("reads only the requested session's stored entries, preserving custom keys 
 
     expect(await run(read("ses_full"))).toBe("## custom\n\nFirst line\n\n  indented\n\n\n## extra\n\nLast");
     expect(await run(read("ses_empty"))).toBe("No stored instruction entries for ses_empty.");
-    expect(await failureOf(read("ses_missing"))).toMatchObject({ _tag: "OfficeError", message: `no instruction-entry endpoint or session ses_missing at ${server.url.origin}; check the session ID and server version` });
-    expect(await failureOf(read("ses_invalid"))).toMatchObject({ _tag: "OfficeError", message: `OpenCode at ${server.url.origin} did not return session instruction entries` });
+    expect(await failureOf(read("ses_missing"))).toEqual(new OfficeError({ message: `no instruction-entry endpoint or session ses_missing at ${server.url.origin}; check the session ID and server version` }));
+    expect(await failureOf(read("ses_invalid"))).toEqual(new OfficeError({ message: `OpenCode at ${server.url.origin} did not return session instruction entries` }));
   } finally {
     await server.stop(true);
     rmSync(dir, { recursive: true, force: true });

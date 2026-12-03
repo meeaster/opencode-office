@@ -9,7 +9,7 @@
 // (src/features/opencode/ownership.ts) and kept out of commits through the repository's info/exclude,
 // with the paths packages' sync functions exclude. It never rewrites AGENTS.md, other hand-written
 // content or an existing app; what packages write in the office is their own `sync` functions' work.
-import { Console, Effect, FileSystem } from "effect";
+import { Console, Effect, FileSystem, Schema } from "effect";
 import { CliError, Command, Flag } from "effect/cli";
 import type { ChildProcessSpawner } from "effect/process";
 import { join, relative } from "node:path";
@@ -218,7 +218,7 @@ const syncPlugin = Effect.fnUntraced(function* (office: Office, clone: Clone, pr
   }).pipe(
     anyFailure,
     // Raw Git output (including verbose progress) can contain credentialed URLs.
-    Effect.catch(error => Effect.fail(error instanceof PluginCheckoutProblem ? error : new OfficeError({ message: "plugin Git operation failed; check the checkout, configured repository and ref" }))),
+    Effect.catch(error => Effect.fail(Schema.is(PluginCheckoutProblem)(error) ? error : new OfficeError({ message: "plugin Git operation failed; check the checkout, configured repository and ref" }))),
   );
 
   return { result, notes: yield* linkClone(office, clone, linked && result === "cloned") };

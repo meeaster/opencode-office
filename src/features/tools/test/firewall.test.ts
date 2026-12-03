@@ -17,9 +17,9 @@ import { installSfw } from "../firewall.ts";
 import { hostWrappers, wrappedCommands } from "../sfw.ts";
 import { failureOf, run } from "../../../../test/support/effect.ts";
 import { Effect, Layer } from "effect";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { readOffice } from "../../../../test/support/office.ts";
+import { OfficeError } from "../../../office.ts";
 
 const fixture = machineFixture({ scratchHome: true });
 const data = () => join(fixture.dir, "data");
@@ -86,7 +86,10 @@ test("office up installs sfw checked against the lock, records it, and leaves it
   const urls: Array<string> = [];
 
   // A download that doesn't match office.lock installs nothing.
-  expect(await failureOf(await install(office, defaultPins.sfw, bytes, urls))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("doesn't match office.lock's SHA-256; nothing was installed") });
+  const mismatched = await failureOf(await install(office, defaultPins.sfw, bytes, urls));
+
+  expect(mismatched).toBeInstanceOf(OfficeError);
+  expect(mismatched.message).toContain("doesn't match office.lock's SHA-256; nothing was installed");
   expect(existsSync(sfwPath())).toBe(false);
   expect(existsSync(`${sfwPath()}.new`)).toBe(false);
 

@@ -6,7 +6,7 @@ import { Effect, Exit, Option, Queue, Result, Schema, Stream } from "effect";
 import { AppliedSettingsError, AppliedSettingsWatchError, appliedSettingsFile, canonicalJson, officeRootAt, officeRootOf, packageFolderOf, PackageFolderError, parseAppliedSnapshot, readAppliedSettings, readAppliedSettingsAs, readAppliedSnapshot, watchAppliedSettings, watchAppliedSettingsAs, watchPackageFolder } from "../../sdk/applied-settings.ts";
 import type { AppliedSettings } from "../../sdk/applied-settings.ts";
 import { publishAppliedSettings, writeAppliedSnapshot } from "../../src/applied-settings.ts";
-import { run, runExit, failureOf } from "../support/effect.ts";
+import { expectOfficeError, run, runExit, failureOf } from "../support/effect.ts";
 
 let dir: string;
 
@@ -165,7 +165,7 @@ test("a snapshot reached through a link is neither read nor written, whichever o
   const refused = async (office: string, through: string, what: string) => {
     expect(await failure(readAppliedSettings(office, "demo"))).toMatchObject({ problem: "redirected-snapshot", path: snapshot(office), message: `${through} is a link or not a ${what}, so the office's applied settings aren't read or written through it; move it aside and run office sync` });
     expect(await failure(appliedSettingsFile(office))).toMatchObject({ problem: "redirected-snapshot" });
-    expect(await failureOf(writeAppliedSnapshot(office, { demo: { from: office } }))).toMatchObject({ _tag: "OfficeError", message: expect.stringMatching(/is a link/) });
+    expectOfficeError(await failureOf(writeAppliedSnapshot(office, { demo: { from: office } })), "is a link");
     expect(readFileSync(snapshot(b), "utf8")).toBe(before);
   };
 
@@ -189,7 +189,7 @@ test("a snapshot reached through a link is neither read nor written, whichever o
   rmSync(join(b, ".office/runtime"), { recursive: true });
   symlinkSync(join(a, ".office/runtime"), join(b, ".office/runtime"), "dir");
   expect(await failure(readAppliedSettings(b, "demo"))).toMatchObject({ problem: "redirected-snapshot" });
-  expect(await failureOf(writeAppliedSnapshot(b, { demo: { from: "b" } }))).toMatchObject({ _tag: "OfficeError", message: expect.stringMatching(/is a link/) });
+  expectOfficeError(await failureOf(writeAppliedSnapshot(b, { demo: { from: "b" } })), "is a link");
   expect(readFileSync(snapshot(a), "utf8")).toBe(aBytes);
 });
 
@@ -240,7 +240,10 @@ test("a plugin finds its package's folder: a local package's through sync's link
   expect(missing).toBeInstanceOf(PackageFolderError);
   expect(missing).toMatchObject({ path: join(office, ".office/packages/gone"), message: `package gone's folder ${join(office, ".office/packages/gone")} isn't there; run office sync` });
   mkdirSync(join(dir, "loose"));
-  expect(await failure(packageFolderOf(join(dir, "loose"), "loose"))).toMatchObject({ _tag: "PackageFolderError", message: `no office.yaml above ${join(realpathSync(dir), "loose")}` });
+  const loose = await failure(packageFolderOf(join(dir, "loose"), "loose"));
+
+  expect(loose).toBeInstanceOf(PackageFolderError);
+  expect(loose.message).toBe(`no office.yaml above ${join(realpathSync(dir), "loose")}`);
 });
 
 /** Runs a package's settings watch into a queue for the test's scope. */

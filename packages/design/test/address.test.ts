@@ -16,7 +16,7 @@ import { browserAddress } from "../executor-app/address.ts";
 import type { AddressSettings } from "../executor-app/address.ts";
 import { run } from "../../../test/support/effect.ts";
 import { storeValue } from "../../secrets/store.ts";
-import { identity, useHostSops } from "../../secrets/test/sops.fixture.ts";
+import { identity, applyHostSops } from "../../secrets/test/sops.fixture.ts";
 
 const packageDir = join(import.meta.dir, "..");
 const scratch = mkdtempSync(join(tmpdir(), "design-address-"));
@@ -89,7 +89,7 @@ test("before its settings are applied the plugin registers neither skill nor ser
   let skill: ((editor: SkillEditor) => void) | undefined;
   let mcp: ((editor: MCPEditor) => void) | undefined;
 
-  await useHostSops(office);
+  await applyHostSops(office);
   await storeKey(office, "dpk_key");
 
   const close = await startPlugin(plugin, effectPluginContext({
@@ -125,10 +125,10 @@ test("the outer plugin ignores the nested office's key and uses its own, and a s
   const reloads = Effect.runSync(Queue.unbounded<void>());
   let transform: ((editor: MCPEditor) => void) | undefined;
 
-  await useHostSops(outer);
+  await applyHostSops(outer);
   mkdirSync(nested, { recursive: true });
   writeFileSync(join(nested, "office.yaml"), "name: nested\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
-  await useHostSops(nested);
+  await applyHostSops(nested);
   await storeKey(nested, "dpk_nested-fixture");
 
   const close = await startPlugin(plugin, effectPluginContext({

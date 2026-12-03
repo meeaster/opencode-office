@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as BunServices from "@effect/platform-bun/BunServices";
+import { BunServices } from "@effect/platform-bun";
 import { Effect, Fiber } from "effect";
 import { git } from "../../../test/support/git.ts";
 import { run } from "../../../test/support/effect.ts";

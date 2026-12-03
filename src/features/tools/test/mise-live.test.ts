@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { Effect, Schema } from "effect";
 
+import { MiseFailed, MiseUnreadable } from "../mise/data.ts";
 import { Mise } from "../mise/mise.ts";
 import type { Isolation, MiseOperations } from "../mise/mise.ts";
 import { isolatedEnvironment } from "../mise/live.ts";
@@ -168,7 +169,7 @@ test("the host's installs are read and made from / without config, never asking 
   answer("install", "downloading\n", { err: "mise ERROR network\n", status: 1 });
   expect(await run(live(m => m.installed(mise, "age")))).toBeUndefined();
   expect(await run(live(m => m.installedExecutable(mise, "age", "1.2.0", "age")))).toBeUndefined();
-  expect(await failureOf(live(m => m.installHost({ argv: [mise] }, ["sops@3.13.3"])))).toMatchObject({ _tag: "MiseFailed", status: 1, stdout: "downloading\n", stderr: "mise ERROR network\n" });
+  expect(await failureOf(live(m => m.installHost({ argv: [mise] }, ["sops@3.13.3"])))).toEqual(new MiseFailed({ status: 1, stdout: "downloading\n", stderr: "mise ERROR network\n" }));
 });
 
 test("a folder's pins: outdated at the office's age, latest, install, lock, trust and install of its config, each in that folder, never asking", async () => {
@@ -197,11 +198,17 @@ test("a folder's pins: outdated at the office's age, latest, install, lock, trus
   expect(calls()[3].env.OFFICE_BEHIND_SFW).toBe("1");
 
   answer("outdated", "not json");
-  expect(await failureOf(live(m => m.outdated(mise, dir, ["jq@1.7.1"], "5d")))).toMatchObject({ _tag: "MiseUnreadable", json: false });
+  const notJson = await failureOf(live(m => m.outdated(mise, dir, ["jq@1.7.1"], "5d")));
+
+  expect(notJson).toBeInstanceOf(MiseUnreadable);
+  expect(notJson).toMatchObject({ json: false });
   answer("outdated", '{"jq":{"requested":"1.7.1"}}');
-  expect(await failureOf(live(m => m.outdated(mise, dir, ["jq@1.7.1"], "5d")))).toMatchObject({ _tag: "MiseUnreadable", json: true });
+  const unread = await failureOf(live(m => m.outdated(mise, dir, ["jq@1.7.1"], "5d")));
+
+  expect(unread).toBeInstanceOf(MiseUnreadable);
+  expect(unread).toMatchObject({ json: true });
   answer("lock", "", { err: "mise ERROR Version: 2026.11.7\nmise ERROR lock failed\n", status: 1 });
-  expect(await failureOf(live(m => m.lock(mise, dir)))).toMatchObject({ _tag: "MiseFailed", status: 1 });
+  expect(await failureOf(live(m => m.lock(mise, dir)))).toEqual(new MiseFailed({ status: 1, stdout: "", stderr: "mise ERROR Version: 2026.11.7\nmise ERROR lock failed\n" }));
 });
 
 /** An isolated run's folders under the test's folder. */
@@ -277,9 +284,9 @@ test("a plan writes the planning mise.toml, one age for all and a tool's own whe
   });
 
   answer("upgrade", "Would install bun@1.4.5\nWould install bun@1.4.6\n");
-  expect(await failureOf(live(m => m.plan({ argv: [mise] }, isolation(), "3d", [{ name: "core:bun" }])))).toMatchObject({ _tag: "MiseUnreadable", issues: ["mise planned bun twice"] });
+  expect(await failureOf(live(m => m.plan({ argv: [mise] }, isolation(), "3d", [{ name: "core:bun" }])))).toEqual(new MiseUnreadable({ json: true, issues: ["mise planned bun twice"], stderr: "" }));
   answer("upgrade", "", { err: "mise ERROR no network\n", status: 2 });
-  expect(await failureOf(live(m => m.plan({ argv: [mise] }, isolation(), "3d", [{ name: "core:bun" }])))).toMatchObject({ _tag: "MiseFailed", status: 2, stderr: "mise ERROR no network\n" });
+  expect(await failureOf(live(m => m.plan({ argv: [mise] }, isolation(), "3d", [{ name: "core:bun" }])))).toEqual(new MiseFailed({ status: 2, stdout: "", stderr: "mise ERROR no network\n" }));
 });
 
 test("staging installs exactly one release into its own data folder, never asking, and finds its install, executables and a package's task", async () => {
@@ -311,8 +318,10 @@ test("staging installs exactly one release into its own data folder, never askin
 
   answer("tasks", "{}");
   expect(await run(live(m => m.taskSource({ argv: [mise] }, task, "stage")))).toBeUndefined();
-  answer("install", "", { err: "mise ERROR Failed to install core:bun@1.4.4: gone\nmise ERROR Run with --verbose or MISE_VERBOSE=1 for more information\n", status: 1 });
-  expect(await failureOf(live(m => m.installExact({ argv: [mise] }, stage, "core:bun", "1.4.4")))).toMatchObject({ _tag: "MiseFailed", status: 1 });
+  const err = "mise ERROR Failed to install core:bun@1.4.4: gone\nmise ERROR Run with --verbose or MISE_VERBOSE=1 for more information\n";
+
+  answer("install", "", { err, status: 1 });
+  expect(await failureOf(live(m => m.installExact({ argv: [mise] }, stage, "core:bun", "1.4.4")))).toEqual(new MiseFailed({ status: 1, stdout: "", stderr: err }));
 });
 
 test("bootstrap reads only the files given, linked in order into a scratch conf.d, with none of the variables that point mise at other config", async () => {
@@ -334,8 +343,11 @@ test("bootstrap reads only the files given, linked in order into a scratch conf.
   expect(existsSync(call.env.MISE_CONFIG_DIR)).toBe(false);
 
   answer("bootstrap", "not json");
-  expect(await failureOf(live(m => m.bootstrapPlan(mise, files)))).toMatchObject({ _tag: "MiseUnreadable", json: true });
+  const unread = await failureOf(live(m => m.bootstrapPlan(mise, files)));
+
+  expect(unread).toBeInstanceOf(MiseUnreadable);
+  expect(unread).toMatchObject({ json: true });
   answer("bootstrap", "", { err: "mise ERROR sudo\n", status: 1 });
-  expect(await failureOf(live(m => m.bootstrap(mise, files)))).toMatchObject({ _tag: "MiseFailed", status: 1 });
+  expect(await failureOf(live(m => m.bootstrap(mise, files)))).toEqual(new MiseFailed({ status: 1, stdout: "", stderr: "" }));
   expect(calls().at(-1)).toMatchObject({ args: ["bootstrap", "--only", "packages,files", "--yes"], cwd: "/", links: files });
 });

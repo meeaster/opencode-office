@@ -9,7 +9,7 @@ import type { Host } from "@office/sdk";
 import { run } from "../../../test/support/effect.ts";
 import { effectPluginContext, mcpEditor, officePlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import { storeValue } from "../../secrets/store.ts";
-import { identity, recipient, sopsConfig, useHostSops } from "../../secrets/test/sops.fixture.ts";
+import { identity, recipient, sopsConfig, applyHostSops } from "../../secrets/test/sops.fixture.ts";
 import integration from "../executor.ts";
 import definition from "../office.ts";
 
@@ -50,7 +50,7 @@ async function start(routes: Routes, name: string, { token = "github_pat_stored"
   let skill = "";
   let reloaded = Promise.withResolvers<void>();
 
-  const { state } = await useHostSops(office);
+  const { state } = await applyHostSops(office);
 
   if (recipientFile !== undefined) {
     sopsConfig(office, recipient(join(state, recipientFile)));

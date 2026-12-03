@@ -1,7 +1,7 @@
 // Installs the office's pinned mise for `bin/scratch-office up`. Tool sync requires the exact
 // template pin even when the host runs a newer mise. The pin holds the linux-x64 file's digest, so
 // only another platform asks GitHub's API (60 requests an hour without a login) for the release.
-import * as BunServices from "@effect/platform-bun/BunServices";
+import { BunServices } from "@effect/platform-bun";
 import { Effect } from "effect";
 
 import { installMise, miseAsset } from "../src/features/tools/mise-bootstrap.ts";

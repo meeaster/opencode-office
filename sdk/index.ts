@@ -10,11 +10,9 @@
 // its own `effect` and `effect/process`, before it loads a definition, so a package always gets
 // those copies, whatever is on disk. The copy sync writes beside an office's packages gives editors
 // and tsc these types; loading it throws. Named exports only: there is no default export.
-import type * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
-import type * as Path from "effect/Path";
+import type { Effect, FileSystem, Path } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
-import * as Schema from "effect/Schema";
+import { Schema } from "effect";
 import { markAccess, markDefinition, markIntegration } from "./mark.ts";
 
 /** A value an office.yaml setting can hold: what YAML and JSON share. */

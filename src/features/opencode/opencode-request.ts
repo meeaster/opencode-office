@@ -1,10 +1,8 @@
 import { join } from "node:path";
 
 import { Effect, Redacted } from "effect";
-import * as Base64 from "effect/encoding/Base64";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import { Base64 } from "effect/encoding";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import { OfficeError, readEnvFile } from "../../office.ts";
 import type { Office } from "../../office.ts";

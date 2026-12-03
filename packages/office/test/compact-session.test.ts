@@ -24,8 +24,9 @@ test("compact_session queues a compaction of the session that calls it, as a dir
 });
 
 test("a compaction OpenCode refuses fails the call with its message", async () => {
-  const tool = compactSessionTool(() => Effect.fail(new Error("Session not found: ses_caller")));
+  const refusal = new Error("Session not found: ses_caller");
+  const tool = compactSessionTool(() => Effect.fail(refusal));
   const error = await Effect.runPromise(Effect.flip(tool.execute({}, caller)));
 
-  expect(error).toMatchObject({ _tag: "Tool.Error", message: "Session not found: ses_caller" });
+  expect(error).toEqual(new Tool.Error({ message: "Session not found: ses_caller", error: refusal }));
 });

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Effect } from "effect";
-import { ChildProcessSpawner } from "effect/process";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { sync } from "../../../src/commands/sync.ts";
 import { run } from "../../../test/support/effect.ts";
 import { readOffice } from "../../../test/support/office.ts";
@@ -129,7 +129,7 @@ test("check asks a repository for its default branch only when a worktree could 
     return yield* leftovers(dir).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, {
       ...spawner,
       spawn: command => {
-        if (command._tag === "StandardCommand" && command.args.includes("refs/remotes/origin/HEAD")) {
+        if (ChildProcess.isStandardCommand(command) && command.args.includes("refs/remotes/origin/HEAD")) {
           lookups.push(String(command.options.cwd));
         }
 

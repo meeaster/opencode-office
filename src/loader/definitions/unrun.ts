@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Predicate } from "effect";
 
 /**
  * The Effects one setup's context built, each until it first runs: what is left when the setup
@@ -46,5 +46,5 @@ function entryKey(handle: { key?(entry: unknown): string }, value: unknown): str
     // Fall back to its name below.
   }
 
-  return value instanceof Object && "name" in value && typeof value.name === "string" ? value.name : undefined;
+  return Predicate.hasProperty(value, "name") && typeof value.name === "string" ? value.name : undefined;
 }

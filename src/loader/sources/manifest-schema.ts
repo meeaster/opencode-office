@@ -1,4 +1,4 @@
-import { Option, Result, Schema, SchemaGetter } from "effect";
+import { Data, Option, Predicate, Result, Schema, SchemaGetter } from "effect";
 
 import type { Effect } from "effect";
 import type { CheckInputs, CommandInputs, DownInputs, EntrySchema, FullSyncInputs, JsonValue, PackageServices, RegistryDefinition, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
@@ -180,19 +180,19 @@ type SchemaSource = { readonly [keyword: string]: JsonValue };
  * A definition's `settings` that isn't a `Schema.Struct`. Kept, rather than failing the
  * definition, so its commands still read; reading the settings reports `problem` and stops every setup.
  */
-export class MalformedSettings {
-  constructor(readonly problem = "must be a Schema.Struct from effect") {}
+export class MalformedSettings extends Data.TaggedClass("MalformedSettings")<{ readonly problem: string }> {
+  constructor(problem = "must be a Schema.Struct from effect") {
+    super({ problem });
+  }
 }
 
 /**
  * A definition's settings: its `Schema.Struct`, and the JSON Schema Effect derives from it, which
  * says which settings it declares and of which type.
  */
-export class EffectSettings {
-  readonly properties: SchemaSource;
-
-  constructor(readonly schema: SettingsSchema) {
-    this.properties = derivedProperties(schema);
+export class EffectSettings extends Data.TaggedClass("EffectSettings")<{ readonly schema: SettingsSchema; readonly properties: SchemaSource }> {
+  constructor(schema: SettingsSchema) {
+    super({ schema, properties: derivedProperties(schema) });
   }
 
   /** Decoding the setting `name` alone, absent, gives false: its default is off. */
@@ -235,14 +235,14 @@ function isMapping(value: JsonValue | undefined): value is SchemaSource {
 
 /** The top-level properties a definition's settings declare, by name; malformed ones declare none. */
 export function settingProperties(schema: DeclaredSettings): SchemaSource {
-  return schema instanceof EffectSettings ? schema.properties : {};
+  return Predicate.isTagged(schema, "EffectSettings") ? schema.properties : {};
 }
 
 /** Whether `name` is a top-level boolean setting whose default is false: what gates a machine's system setup, so an office opts in. */
 export function defaultOffSetting(schema: DeclaredSettings, name: string): boolean {
   const property = settingProperties(schema)[name];
 
-  return isMapping(property) && property.type === "boolean" && schema instanceof EffectSettings && schema.defaultsOff(name);
+  return isMapping(property) && property.type === "boolean" && Predicate.isTagged(schema, "EffectSettings") && schema.defaultsOff(name);
 }
 
 /** A package command's name or alias: lowercase words separated by spaces. */
@@ -288,7 +288,7 @@ function shadowedSettings(manifest: { namespace: string; settings: DeclaredSetti
 }
 
 function isDeclaredSettings(value: unknown): value is DeclaredSettings {
-  return value instanceof EffectSettings || value instanceof MalformedSettings;
+  return Predicate.isTagged(value, "EffectSettings") || Predicate.isTagged(value, "MalformedSettings");
 }
 
 // Settings that aren't a struct are a settings problem, reported when the settings are read

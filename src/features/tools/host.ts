@@ -17,7 +17,7 @@
 // run the node and pnpm the host's own toolchain resolves, by their folders.
 import { dirname } from "node:path";
 
-import { Effect, Schema } from "effect";
+import { Effect, Predicate, Schema } from "effect";
 
 import type { Gathered, GatheredPackage } from "../../gather.ts";
 import { path as pathVariable } from "../../lib/env.ts";
@@ -115,7 +115,7 @@ export const planUnmet = Effect.fn("host.planUnmet")(function* (office: Office, 
   }
   const firewalled = yield* firewalledMise(office, yield* mise).pipe(Effect.catchTag("FirewallMissing", Effect.succeed));
 
-  if (firewalled instanceof FirewallMissing) {
+  if (Predicate.isTagged(firewalled, "FirewallMissing")) {
     const { reason } = firewalled;
     const recorded = unmet.filter(tool => tool.recorded !== undefined);
 
@@ -142,7 +142,7 @@ export const precheckTools = Effect.fn("host.precheckTools")(function* (office: 
 export const reconcileTools = Effect.fn("host.reconcileTools")(function* (office: Office, gathered: Pick<Gathered, "packages">, { upgrade }: { upgrade: boolean }) {
   const tools = yield* firewalledMise(office).pipe(Effect.catchTag("FirewallMissing", Effect.succeed));
 
-  if (tools instanceof FirewallMissing) {
+  if (Predicate.isTagged(tools, "FirewallMissing")) {
     const idle = (yield* unmetTools(office, gathered.packages)).length === 0 && !(yield* stagingNeeded(office, gathered.packages, { upgrade }));
 
     return (idle ? { lines: [], failures: [] } : { lines: [], failures: [`${tools.reason}; no shared tool was selected, installed or switched`] }) satisfies Application;

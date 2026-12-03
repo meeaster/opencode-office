@@ -3,7 +3,7 @@
 // failure leaves a package as it was.
 import { officeCommand } from "../../support/cli.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Cause, Effect, Exit, Option, Schema } from "effect";
+import { Cause, Effect, Exit, Option, Predicate, Schema } from "effect";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -94,7 +94,7 @@ async function update() {
   // What the CLI reports as "stopped:" before exiting 1; anything else is a bug the test should show.
   const failure = Cause.findErrorOption(exit.cause);
 
-  if (!(Option.isSome(failure) && failure.value._tag === "OfficeError" && failure.value.message === "Fix the failures above and run the update again")) {
+  if (!(Option.isSome(failure) && Predicate.isTagged(failure.value, "OfficeError") && failure.value.message === "Fix the failures above and run the update again")) {
     throw Cause.squash(exit.cause);
   }
 

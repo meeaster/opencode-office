@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { Clock, Effect, FileSystem, Result, Schema, SchemaGetter, Stream } from "effect";
-import * as Digest from "effect/crypto/Digest";
+import { Digest } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { appConfigDir, appConfigDirVariable as configDirVariable, appPanelsDir, appPanelsDirVariable as panelsDirVariable, home, xdgConfigHome, xdgDataHome } from "../../lib/env.ts";

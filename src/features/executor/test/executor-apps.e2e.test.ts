@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync,
 import { join } from "node:path";
 import { Effect, Redacted } from "effect";
 import { storeValue } from "../../../../packages/secrets/store.ts";
-import { identity, useHostSops } from "../../../../packages/secrets/test/sops.fixture.ts";
+import { identity, applyHostSops } from "../../../../packages/secrets/test/sops.fixture.ts";
 import { run } from "../../../../test/support/effect.ts";
 import { fakeExecutor } from "../../../../packages/executor/test/fake-executor.ts";
 import { definitionFixture } from "../../../../test/support/package-definition.fixture.ts";
@@ -173,7 +173,7 @@ test("up reconciles without a write or a type-check when nothing changed; withou
 /** The MCP servers the office's installed design plugin registers, with a Doop agent key stored. */
 async function doopServers(f: DefinitionFixture): Promise<Array<string>> {
   // The office's applied SOPS is the host's, so the plugin decrypts the key.
-  await useHostSops(f.dir);
+  await applyHostSops(f.dir);
   await run(storeValue(f.dir, "secrets/provided/design.enc.json", "DOOP_AGENT_KEY", Redacted.make("dpk_fixture_key"), { sops: "sops", identity: identity() }));
   // Sync replaces the installed package, so import the current files.
   const plugin = await importPlugin(join(realpathSync(join(f.dir, ".opencode/plugins/design")), "index.js"));

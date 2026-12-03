@@ -3,7 +3,7 @@
 // down reports through `say`, `warn` and `progress`, which go to the stage running now, or
 // straight to the console when no reporter runs (other commands, tests): nothing may write around
 // a live spinner. `stream` runs a slow subprocess and hands its lines to the stage as they come.
-import { Cause, Console, Context, Effect, Exit, Option, Stream } from "effect";
+import { Cause, Console, Context, Effect, Exit, Option, Result, Stream } from "effect";
 import type { Scope } from "effect";
 import { ChildProcess } from "effect/process";
 import type { ChildProcessSpawner } from "effect/process";
@@ -153,11 +153,11 @@ export const stream = Effect.fn("report.stream")(function* (command: string, arg
   }));
 
   const ended = yield* Effect.result(timeout === undefined ? Effect.map(run, Option.some) : Effect.timeoutOption(run, timeout));
-  const status = ended._tag === "Failure" ? 1 : Option.getOrElse(ended.success, () => 1);
+  const status = Result.isFailure(ended) ? 1 : Option.getOrElse(ended.success, () => 1);
 
   yield* Effect.forEach([pending.stdout, pending.stderr], rest => Effect.forEach(displayLines(rest), line, { discard: true }), { discard: true });
 
-  const error = ended._tag === "Failure" && collected.stdout === "" && collected.stderr === "" ? errorText(ended.failure) : undefined;
+  const error = Result.isFailure(ended) && collected.stdout === "" && collected.stderr === "" ? errorText(ended.failure) : undefined;
 
   return { status, stdout: collected.stdout, stderr: error ?? collected.stderr } satisfies Streamed;
 });
@@ -227,18 +227,18 @@ export const reported = <R>(command: "setup" | "sync" | "up" | "upgrade-tools" |
 
   const defect = Cause.findDefect(exit.cause);
 
-  if (defect._tag === "Success" && killedBySigint(defect.success)) {
+  if (Result.isSuccess(defect) && killedBySigint(defect.success)) {
     return yield* stop("SIGINT");
   }
 
   const error = Cause.findErrorOption(exit.cause);
-  const reason = Option.isSome(error) ? error.value.message : defect._tag === "Success" ? errorText(defect.success) : Cause.pretty(exit.cause);
+  const reason = Option.isSome(error) ? error.value.message : Result.isSuccess(defect) ? errorText(defect.success) : Cause.pretty(exit.cause);
 
   yield* reporter.active?.fail() ?? Effect.void;
   yield* reporter.stopped(reason);
   yield* exitStatus(1);
 
   if (Option.isNone(error)) {
-    return yield* Effect.die(defect._tag === "Success" ? defect.success : Cause.squash(exit.cause));
+    return yield* Effect.die(Result.isSuccess(defect) ? defect.success : Cause.squash(exit.cause));
   }
 }));

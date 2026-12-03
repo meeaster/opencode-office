@@ -1,4 +1,4 @@
-import { Effect, Option } from "effect";
+import { Effect, Option, Result } from "effect";
 import { Package } from "@office/sdk";
 import type { CheckInputs, Problem } from "@office/sdk";
 import { decryptCommand, get, remove, set, toolsOf } from "./commands.ts";
@@ -42,7 +42,7 @@ const check = ({ office, entries, settings, machineData }: CheckInputs<Settings>
     const tools = yield* Effect.result(toolsOf(office.dir, machineData));
     const locked = (why: string) => `${owner === officeOwner ? "the office's" : `package ${owner}'s`} secrets in ${ownerFile(owner)} can't be decrypted here: ${why}`;
 
-    if (tools._tag === "Failure") {
+    if (Result.isFailure(tools)) {
       problems.push({ level: "failed", message: locked(tools.failure.message) });
     } else if (!(yield* decrypts(office.dir, ownerFile(owner), tools.success))) {
       problems.push({ level: "failed", message: locked(`this machine has no age identity for it; on a machine that can decrypt it, add this machine's recipient (age-keygen -y <identity>) to .sops.yaml and run: sops updatekeys ${ownerFile(owner)}`) });

@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 import { ConfigProvider, Effect, Layer } from "effect";
 
-import type { OfficeError } from "../../../office.ts";
+import { OfficeError } from "../../../office.ts";
 import { GitHubReleases } from "../github-releases.ts";
 import type { Release } from "../github-releases.ts";
 import { githubRelease } from "../../../../test/support/github-releases.ts";
@@ -102,7 +102,7 @@ test("revalidates every cached release page and still finds a changed release be
   expect(tags(await run(listed()))).toEqual(["v3.0.0", "v2.0.0"]);
   expect(tags(await run(listed()))).toEqual(["v3.0.0", "v2.0.0"]);
   unavailable = true;
-  expect(await failureOf(listed())).toMatchObject({ _tag: "OfficeError", message: "GitHub answered HTTP 504 for test/office's releases" });
+  expect(await failureOf(listed())).toEqual(new OfficeError({ message: "GitHub answered HTTP 504 for test/office's releases" }));
   expect(responses).toEqual([200, 200, 304, 200, 304, 304, 504]);
 });
 

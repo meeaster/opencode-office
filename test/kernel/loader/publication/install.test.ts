@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Deferred, Effect, Fiber, FileSystem } from "effect";
+import { OfficeError } from "../../../../src/office.ts";
 import { checkoutLease, publicationLease } from "../../../../src/checkout-lease.ts";
 import { installPackages } from "../../../../src/loader/publication/install.ts";
 import { defaultPins, editLock, publicationBusy, readLock, readLockSection, readLockText, writeLock } from "../../../../src/versions.ts";
-import { failureOf, run } from "../../../support/effect.ts";
+import { expectOfficeError, failureOf, run } from "../../../support/effect.ts";
 import { holdLease } from "../../../support/lease.ts";
 
 let dir: string;
@@ -99,12 +100,12 @@ test("install refuses independently changed config and lock entries, before movi
   const installed = join(dir, ".office/packages");
 
   writeFileSync(join(dir, "office.yaml"), updated);
-  expect(await failureOf(installPackages(candidate, original, packages))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("package publication superseded") });
+  expectOfficeError(await failureOf(installPackages(candidate, original, packages)), "package publication superseded");
   expect(existsSync(installed)).toBe(false);
 
   writeFileSync(join(dir, "office.yaml"), original);
   await run(editLock(dir, lock => { lock.packages = packages; }));
-  expect(await failureOf(installPackages(candidate, updated, new Map()))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("package publication superseded") });
+  expectOfficeError(await failureOf(installPackages(candidate, updated, new Map())), "package publication superseded");
   expect(existsSync(installed)).toBe(false);
   expect(await run(readLockSection(dir, "packages"))).toEqual(packages);
 });
@@ -114,11 +115,11 @@ test("install checks destination types and unknown lock keys before moving any f
   const installed = join(dir, ".office/packages");
 
   symlinkSync(candidate.folder, installed);
-  expect(await failureOf(installPackages(candidate, updated, packages))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining(`cannot use ${installed}: expected a real folder`) });
+  expectOfficeError(await failureOf(installPackages(candidate, updated, packages)), `cannot use ${installed}: expected a real folder`);
   rmSync(installed);
 
   writeFileSync(join(dir, "office.lock"), "extra: true\n");
-  expect(await failureOf(installPackages(candidate, updated, packages))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("office.lock has a top-level key office doesn't know: extra") });
+  expectOfficeError(await failureOf(installPackages(candidate, updated, packages)), "office.lock has a top-level key office doesn't know: extra");
   expect(existsSync(installed)).toBe(false);
   expect(readFileSync(join(dir, "office.yaml"), "utf8")).toBe(original);
 });
@@ -129,11 +130,11 @@ test("install holds the publication lease only while it runs, refused or not", a
   {
     await using _held = await holdLease(dir, publicationLease);
 
-    expect(await failureOf(installPackages(candidate, updated, packages))).toMatchObject({ _tag: "OfficeError", message: `${publicationBusy} (the filesystem must support flock)` });
+    expect(await failureOf(installPackages(candidate, updated, packages))).toEqual(new OfficeError({ message: `${publicationBusy} (the filesystem must support flock)` }));
   }
 
   writeFileSync(join(dir, "office.yaml"), updated);
-  expect(await failureOf(installPackages(candidate, original, packages))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining("package publication superseded") });
+  expectOfficeError(await failureOf(installPackages(candidate, original, packages)), "package publication superseded");
 
   expect(await run(Effect.scoped(checkoutLease(dir, publicationLease, publicationBusy)))).toMatchObject({ fd: expect.any(Number) });
 });

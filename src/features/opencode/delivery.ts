@@ -1,7 +1,6 @@
 import { dirname, join, relative, sep } from "node:path";
 import { Effect, FileSystem, Result } from "effect";
-import * as Digest from "effect/crypto/Digest";
-import * as SecureRandom from "effect/crypto/SecureRandom";
+import { Digest, SecureRandom } from "effect/crypto";
 import type { ChildProcessSpawner } from "effect/process";
 import { planCopy, stagingFolder } from "../../../sdk/copy-tree.ts";
 import type { CopyPlan } from "../../../sdk/copy-tree.ts";

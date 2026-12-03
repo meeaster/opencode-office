@@ -3,11 +3,9 @@ import { createConnection } from "node:net";
 import { isAbsolute, join, resolve, sep } from "node:path";
 
 import { Console, Effect, FileSystem, Redacted, Result, Schedule, Schema } from "effect";
-import * as Digest from "effect/crypto/Digest";
-import * as Base64 from "effect/encoding/Base64";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import { Digest } from "effect/crypto";
+import { Base64 } from "effect/encoding";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import { profileEnvironment, systemBinDirs } from "../systemd/host-profile.ts";
 import { UserSystemd } from "../systemd/user-systemd.ts";

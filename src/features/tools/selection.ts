@@ -21,7 +21,7 @@
 // active mise config; installed paths are machine state (src/features/tools/applied.ts).
 import { join } from "node:path";
 
-import { Effect, FileSystem, Result } from "effect";
+import { Effect, FileSystem, Match, Result } from "effect";
 import type { Types } from "effect";
 
 import type { GatheredPackage } from "../../gather.ts";
@@ -176,7 +176,10 @@ const plannedReleases = Effect.fnUntraced(function* (planned: ReadonlyArray<Plan
 
     lines.push(...miseWarnings(failure.stderr));
 
-    return stopped(failure._tag === "MiseFailed" ? `mise couldn't plan the tools' releases (exit ${failure.status}): ${failure.stderr.trim()}` : failure.issues.join("; "));
+    return stopped(Match.valueTags(failure, {
+      MiseFailed: ({ status, stderr }) => `mise couldn't plan the tools' releases (exit ${status}): ${stderr.trim()}`,
+      MiseUnreadable: ({ issues }) => issues.join("; "),
+    }));
   }
 
   lines.push(...result.success.warnings);

@@ -29,7 +29,7 @@ export function sopsConfig(dir: string, to = recipient()): void {
 }
 
 /** Makes the host's SOPS and age the applied tools of the office `dir`, from a state folder beside it, and writes its `.sops.yaml` as office setup does. */
-export async function useHostSops(dir: string, name = "office-secrets-"): Promise<{ state: string; machineData: string }> {
+export async function applyHostSops(dir: string, name = "office-secrets-"): Promise<{ state: string; machineData: string }> {
   const state = mkdtempSync(join(tmpdir(), `${name}state-`));
 
   await applyOfficeTools(state, [], { real: true });
@@ -45,7 +45,7 @@ export async function useHostSops(dir: string, name = "office-secrets-"): Promis
 export async function sopsOffice(name = "office-secrets-"): Promise<{ dir: string; state: string; machineData: string }> {
   const dir = mkdtempSync(join(tmpdir(), name));
 
-  return { dir, ...await useHostSops(dir, name) };
+  return { dir, ...await applyHostSops(dir, name) };
 }
 
 const decodeSecrets = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));

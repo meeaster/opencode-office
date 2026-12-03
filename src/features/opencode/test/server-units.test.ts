@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Predicate } from "effect";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -133,7 +133,7 @@ test("down stops managed OpenCode and removes its wanted marker even when it ref
   try {
     const exit = await runExit(Effect.flip(down(config)));
 
-    expect(Exit.isSuccess(exit) && exit.value._tag === "OfficeError" ? exit.value.message : exit).toContain(`${join(unitDir(), native)} changed since office wrote it`);
+    expect(Exit.isSuccess(exit) && Predicate.isTagged(exit.value, "OfficeError") ? exit.value.message : exit).toContain(`${join(unitDir(), native)} changed since office wrote it`);
     expect(readFileSync(join(unitDir(), native), "utf8")).toBe(edited);
     expect(existsSync(join(config.state, "systemd", `${native}.json`))).toBe(true);
     expect(existsSync(marker)).toBe(false);

@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join } from "node:path";
 
 import { Effect, FileSystem, Option, Schema, Stream } from "effect";
 import type { Duration } from "effect";
-import * as SecureRandom from "effect/crypto/SecureRandom";
+import { SecureRandom } from "effect/crypto";
 import { isPlatformError } from "effect/PlatformError";
 import type { PlatformError } from "effect/PlatformError";
 import { ChildProcess } from "effect/process";

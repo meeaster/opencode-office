@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, sta
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { renameNoReplace } from "../../../src/lib/no-replace.ts";
+import { RenameError, renameNoReplace } from "../../../src/lib/no-replace.ts";
 import { failureOf, run } from "../../support/effect.ts";
 
 let dir: string;
@@ -26,11 +26,17 @@ test("a no-replace rename keeps an empty folder or a file already at the target,
   writeFileSync(file, "owner");
 
   for (const target of [folder, file]) {
-    expect(await failureOf(renameNoReplace(from, target))).toMatchObject({ _tag: "RenameError", code: "EEXIST" });
+    const error = await failureOf(renameNoReplace(from, target));
+
+    expect(error).toBeInstanceOf(RenameError);
+    expect(error.code).toBe("EEXIST");
   }
   expect(statSync(folder)).toMatchObject({ ino, mode });
   expect(readdirSync(folder)).toEqual([]);
-  expect(await failureOf(renameNoReplace(join(dir, "missing"), join(dir, "free")))).toMatchObject({ _tag: "RenameError", code: "ENOENT" });
+  const missing = await failureOf(renameNoReplace(join(dir, "missing"), join(dir, "free")));
+
+  expect(missing).toBeInstanceOf(RenameError);
+  expect(missing.code).toBe("ENOENT");
   await run(renameNoReplace(from, join(dir, "free")));
   expect(existsSync(from)).toBe(false);
   expect(readdirSync(join(dir, "free"))).toEqual(["index.js"]);

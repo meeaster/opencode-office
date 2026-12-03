@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { Package, PackageError } from "@office/sdk";
 import type { Lifecycle, Problem } from "@office/sdk";
 import { mergedConfig, writeConfig, writtenConfig } from "./config.ts";
@@ -28,7 +28,7 @@ export default Package.define({
     }
     const merged = yield* Effect.result(merge(inputs));
 
-    if (merged._tag === "Failure") {
+    if (Result.isFailure(merged)) {
       return [{ level: "failed", message: merged.failure.message } satisfies Problem];
     }
     const { text, leftOut } = merged.success;

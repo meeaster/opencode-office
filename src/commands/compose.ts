@@ -6,10 +6,10 @@
 // `office up` runs the versions it last applied (the state folder's applied.json) and says what
 // office.yaml has moved to since; `office up --upgrade` applies those, after backing up what the
 // upgrade migrates. Neither ever runs an older Executor than the office has run.
-import { Cause, Clock, Console, Effect, Exit, FileSystem, Option, Schedule, Stream } from "effect";
+import { Cause, Clock, Console, Effect, Exit, FileSystem, Option, Schedule, Schema, Stream } from "effect";
 import type { PlatformError } from "effect";
 import { Command, Flag } from "effect/cli";
-import * as HttpClient from "effect/http/HttpClient";
+import { HttpClient } from "effect/http";
 import { ChildProcess } from "effect/process";
 import { join } from "node:path";
 
@@ -194,7 +194,7 @@ const miseInstall = Effect.fnUntraced(function* (office: Office, dir: string, tr
 
     yield* service.installConfig(yield* miseInstallCommand(office, yield* hostTool("mise")), dir);
   })).pipe(Effect.catch(error => {
-    const lines = error instanceof MiseFailed ? displayLines(`${error.stdout}\n${error.stderr}`).slice(-5) : [messageOf(error)];
+    const lines = Schema.is(MiseFailed)(error) ? displayLines(`${error.stdout}\n${error.stderr}`).slice(-5) : [messageOf(error)];
 
     return warn(`mise install failed in ${dir}${lines.length > 0 ? `:\n${lines.join("\n")}` : ""}`, `office: mise install failed in ${dir}`);
   }));

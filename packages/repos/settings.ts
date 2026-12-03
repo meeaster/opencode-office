@@ -3,7 +3,7 @@
 // runs; `readEntries` decodes with the same schema, in the package's own words, and adds the one
 // rule the schema leaves out (each name once), because the access declaration gets office.yaml's
 // settings unchecked, before any package set exists.
-import { Effect, Result, Schema, SchemaIssue } from "effect";
+import { Effect, Predicate, Result, Schema, SchemaIssue } from "effect";
 
 /** Where working checkouts live, relative to the office root. */
 export const checkoutRoot = "repos";
@@ -45,7 +45,7 @@ export const settingsSchema = Schema.Struct({ entries: Entries.pipe(Schema.withD
 
 /** How a message names an entry: its position, and its name when it has one. */
 function label(index: number, entry: unknown): string {
-  const name = entry instanceof Object && "name" in entry ? entry.name : undefined;
+  const name = Predicate.hasProperty(entry, "name") ? entry.name : undefined;
 
   return typeof name === "string" ? `entries[${index}] (${name})` : `entries[${index}]`;
 }

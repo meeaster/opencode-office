@@ -3,9 +3,7 @@
 import { join } from "node:path";
 import { Effect, FileSystem, Option, Result, Schema } from "effect";
 import type { Context } from "effect";
-import * as Headers from "effect/http/Headers";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import { Headers, HttpClient, HttpClientRequest } from "effect/http";
 
 import { OfficeError } from "../../office.ts";
 import { decode, openDecodeOptions, parseJson } from "../../parse.ts";

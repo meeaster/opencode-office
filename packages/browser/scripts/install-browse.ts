@@ -34,7 +34,7 @@ function isJson(value: unknown): value is Json {
 
 /** The value of `key` in a JSON object, or undefined for anything else. */
 function field(value: Json | undefined, key: string): Json | undefined {
-  if (value === undefined || value === null || Array.isArray(value) || !(value instanceof Object)) {
+  if (value === undefined || value === null || Array.isArray(value) || typeof value !== "object") {
     return undefined;
   }
 

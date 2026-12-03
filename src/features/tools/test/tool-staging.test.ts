@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { applyTools } from "../apply.ts";
 import { reconcileTools } from "../host.ts";
 import { Effect } from "effect";
-import { activeRecord, currentLink, resolveTool } from "../../../../packages/tools/applied.ts";
+import { activeRecord, AppliedToolsError, currentLink, resolveTool } from "../../../../packages/tools/applied.ts";
 import { projectionPath, toolsState } from "../applied.ts";
 import { gatherPackages } from "../../../gather.ts";
 import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
@@ -185,7 +185,7 @@ test("records that aren't the office's fail resolving with AppliedToolsError nam
   const failure = () => Effect.runSync(Effect.flip(resolveTool(office, { name: "bun", minimum: "1.4.4", bin: "bun" })));
 
   write(location, "{");
-  expect(failure()).toMatchObject({ _tag: "AppliedToolsError", path: location, message: `${location} isn't where the office's tools are; run office sync` });
+  expect(failure()).toEqual(new AppliedToolsError({ path: location, message: `${location} isn't where the office's tools are; run office sync` }));
 
   write(location, JSON.stringify({ mode: "host", tools }));
   expect(resolveBun()).toEqual({ status: "missing" });

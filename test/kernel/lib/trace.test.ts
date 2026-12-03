@@ -3,8 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { Effect, Schema, Stream } from "effect";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import { HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess } from "effect/process";
 import { sync } from "../../../src/commands/sync.ts";
 import { OfficeError } from "../../../src/office.ts";

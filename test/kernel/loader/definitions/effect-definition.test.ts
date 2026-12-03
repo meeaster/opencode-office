@@ -407,8 +407,8 @@ test("a command's result and run are Effects: a typed failure, or any failure wi
   }`));
   select({ notes: "{label: first}" });
 
-  expect(await failureOf(dispatchCommand({ dir }, ["notes", "list"]))).toMatchObject({ _tag: "OfficeError", message: "no sources; add one to office.yaml" });
-  expect(await failureOf(dispatchCommand({ dir }, ["notes", "plain"]))).toMatchObject({ _tag: "OfficeError", message: "plain failure" });
+  expect(await failureOf(dispatchCommand({ dir }, ["notes", "list"]))).toEqual(new OfficeError({ message: "no sources; add one to office.yaml" }));
+  expect(await failureOf(dispatchCommand({ dir }, ["notes", "plain"]))).toEqual(new OfficeError({ message: "plain failure" }));
 
   const printed: Array<string> = [];
   const log = console.log;

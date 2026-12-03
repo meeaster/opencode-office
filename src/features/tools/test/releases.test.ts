@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 
 import { Effect } from "effect";
 
+import { OfficeError } from "../../../office.ts";
 import { atTime, failureOf, run } from "../../../../test/support/effect.ts";
 import { fakeGitHubReleases, githubRelease } from "../../../../test/support/github-releases.ts";
 import type { Release } from "../github-releases.ts";
@@ -36,7 +37,7 @@ test("sfw's release lookup takes the newest v-tag old enough, and its pin holds 
     platforms: { "linux-x64": `sha256:${"0".repeat(64)}`, "linux-arm64": `sha256:${"1".repeat(64)}`, "darwin-x64": `sha256:${"2".repeat(64)}`, "darwin-arm64": `sha256:${"3".repeat(64)}` },
   });
 
-  expect(await failureOf(pinFor("sfw", "1.16.0", release("v1.16.0", "2026-11-01T00:00:00Z", sfwAssets.slice(0, 3))))).toMatchObject({ _tag: "OfficeError", message: "SocketDev/sfw-free 1.16.0 has no uploaded sfw-free-macos-arm64 with a digest" });
+  expect(await failureOf(pinFor("sfw", "1.16.0", release("v1.16.0", "2026-11-01T00:00:00Z", sfwAssets.slice(0, 3))))).toEqual(new OfficeError({ message: "SocketDev/sfw-free 1.16.0 has no uploaded sfw-free-macos-arm64 with a digest" }));
 });
 
 const digest = (n: number) => `sha256:${String(n).repeat(64)}`;

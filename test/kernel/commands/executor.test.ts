@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Effect } from "effect";
+import { OfficeError } from "../../../src/office.ts";
 
 import { bootstrapExecutor, keyOrganization } from "../../../src/commands/executor.ts";
 import { httpClient } from "../../../src/lib/http.ts";
@@ -63,6 +64,6 @@ test("an auth denial allows recovery but a service failure must not trigger repl
 
   status = 503;
   requests.length = 0;
-  expect(await failureOf(bootstrapExecutor(office).pipe(Effect.provide(httpClient)))).toMatchObject({ _tag: "OfficeError", message: "Executor token check: HTTP 503; not creating a replacement token" });
+  expect(await failureOf(bootstrapExecutor(office).pipe(Effect.provide(httpClient)))).toEqual(new OfficeError({ message: "Executor token check: HTTP 503; not creating a replacement token" }));
   expect(requests).toEqual(["GET /api/context"]);
 });

@@ -1,8 +1,10 @@
-import type * as BunServices from "@effect/platform-bun/BunServices";
+import type { BunServices } from "@effect/platform-bun";
+import { expect } from "bun:test";
 import { ConfigProvider, Effect, Exit, Option } from "effect";
-import type * as HttpClient from "effect/http/HttpClient";
+import type { HttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
 
+import { OfficeError } from "../../src/office-error.ts";
 import type { UserSystemd } from "../../src/features/systemd/user-systemd.ts";
 import type { GitHubReleases } from "../../src/features/tools/github-releases.ts";
 import type { Mise } from "../../src/features/tools/mise/mise.ts";
@@ -40,4 +42,10 @@ export async function failureOf<A, E>(effect: Effect.Effect<A, E, CliServices>):
 /** Runs `effect` on a test clock that reads `time` (milliseconds since the epoch) until a test moves it. */
 export function atTime<A, E, R>(time: number, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
   return TestClock.setTime(time).pipe(Effect.andThen(effect), Effect.provide(TestClock.layer()));
+}
+
+/** Asserts `error` is an OfficeError whose message contains `text`. */
+export function expectOfficeError(error: unknown, text: string): void {
+  expect(error).toBeInstanceOf(OfficeError);
+  expect(error).toHaveProperty("message", expect.stringContaining(text));
 }

@@ -2,7 +2,7 @@
 // packages it depends on and what it shares. Office reads it here, once, for sync, the command path and the dependency check.
 // Bun enforces `exports` when another package imports this one; office passes it through.
 import { isAbsolute, join, normalize, relative, sep } from "node:path";
-import { Effect, FileSystem, Result, Schema } from "effect";
+import { Effect, FileSystem, Predicate, Result, Schema } from "effect";
 import type { PlatformError } from "effect";
 import { decode, parseJson } from "../../parse.ts";
 import { looseStruct, recordOf } from "../../schema.ts";
@@ -86,7 +86,7 @@ type PackageFile = { ok: true; path: string; real: string } | { ok: false; probl
 function noEntry(error: PlatformError.PlatformError): boolean {
   const { cause } = error.reason;
 
-  return error.reason._tag === "NotFound" || (cause instanceof Object && "code" in cause && cause.code === "ENOTDIR");
+  return Predicate.isTagged(error.reason, "NotFound") || (Predicate.hasProperty(cause, "code") && cause.code === "ENOTDIR");
 }
 
 /** What `path` is, following links; undefined when nothing is there. */

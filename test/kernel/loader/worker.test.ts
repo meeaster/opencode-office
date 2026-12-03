@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
+import { OfficeError } from "../../../src/office.ts";
 import { evaluator, spawnWorker, workerStatus } from "../../../src/loader/worker.ts";
 import { toolPath } from "../../../src/tool.ts";
 import { failureOf, run } from "../../support/effect.ts";
@@ -38,9 +39,9 @@ test("from source a worker runs the checkout's CLI, or the absolute OFFICE_EVALU
     process.env.OFFICE_EVALUATOR = "/bin/sh";
     expect(await run(evaluator)).toEqual({ command: ["/bin/sh"], compiled: true });
     process.env.OFFICE_EVALUATOR = "office";
-    expect(await failureOf(evaluator)).toMatchObject({ _tag: "OfficeError", message: 'OFFICE_EVALUATOR is "office", not an absolute path' });
+    expect(await failureOf(evaluator)).toEqual(new OfficeError({ message: 'OFFICE_EVALUATOR is "office", not an absolute path' }));
     process.env.OFFICE_EVALUATOR = missing;
-    expect(await failureOf(evaluator)).toMatchObject({ _tag: "OfficeError", message: `OFFICE_EVALUATOR is ${missing}, which doesn't exist` });
+    expect(await failureOf(evaluator)).toEqual(new OfficeError({ message: `OFFICE_EVALUATOR is ${missing}, which doesn't exist` }));
   } finally {
     if (saved === undefined) {
       delete process.env.OFFICE_EVALUATOR;

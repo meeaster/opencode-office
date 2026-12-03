@@ -92,6 +92,27 @@ beforeAll(() => {
     "",
   ].join("\n"));
 
+  write(join(fixtures, "effect/service.ts"), [
+    "export const Clock = { use: (read: (now: number) => number) => read(Date.now()) };",
+    "",
+    "export function later(): number {",
+    "  return Clock.use(now => now + 1);",
+    "}",
+    "",
+  ].join("\n"));
+  write(join(fixtures, "effect/view.tsx"), [
+    "import { useState } from \"react\";",
+    "",
+    "export function View({ open }: { readonly open: boolean }) {",
+    "  if (open) {",
+    "    useState(0);",
+    "  }",
+    "",
+    "  return null;",
+    "}",
+    "",
+  ].join("\n"));
+
   spawnSync("git", ["init", "--quiet", join(fixtures, "repo")]);
   write(join(fixtures, "repo/.gitignore"), "ignored/\n");
   write(join(fixtures, "repo/ignored/generated.js"), "export const same = 1 == 1;\n");
@@ -206,6 +227,12 @@ test("--effect turns on the four Effect rules", () => {
   }
 
   expect(lint(["effect/tagged.ts"]).output).not.toContain("effect(");
+});
+
+test("--effect leaves Effect's Service.use out of React's rules-of-hooks in non-JSX files, and JSX files keep it", () => {
+  expect(lint(["effect/service.ts"]).output).toContain("rules-of-hooks");
+  expect(lint(["effect/service.ts", "--effect"]).output).not.toContain("rules-of-hooks");
+  expect(lint(["effect/view.tsx", "--effect"]).output).toContain("rules-of-hooks");
 });
 
 test("the Effect rules load as modules inside an office whose package.json says commonjs", () => {

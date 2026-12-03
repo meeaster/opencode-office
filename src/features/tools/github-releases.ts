@@ -3,7 +3,7 @@
 // OFFICE_GITHUB_API_URL once and captures the HTTP client, so the methods need nothing.
 import { Context, Effect, Layer } from "effect";
 import type { FileSystem } from "effect";
-import type * as HttpClient from "effect/http/HttpClient";
+import type { HttpClient } from "effect/http";
 
 import { githubApi } from "../../lib/env.ts";
 import type { OfficeError } from "../../office.ts";

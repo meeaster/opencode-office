@@ -2,7 +2,7 @@
 // registries: the office as the SDK describes it, and the host helpers scoped to the package; and
 // how it reads what `sync`, `up` and `down` return.
 import { Effect, Result, Schema, Stream } from "effect";
-import type * as HttpClient from "effect/http/HttpClient";
+import type { HttpClient } from "effect/http";
 
 import { PackageError } from "../sdk/index.ts";
 import type { ExclusionUpdate, Host, OfficeInfo, PackageServices, SyncInputs, UpInputs } from "../sdk/index.ts";

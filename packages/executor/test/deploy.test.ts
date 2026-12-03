@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { ConfigProvider, Effect } from "effect";
+import { ConfigProvider, Effect, Predicate } from "effect";
 import type { Failure, PackageServices } from "@office/sdk";
 import { run as runEffect } from "../../../test/support/effect.ts";
 import { adoptCatalog, catalogPlan, installMissing } from "../catalog.ts";
@@ -77,7 +77,7 @@ function run(folders?: Folders, catalog?: Array<string>) {
 async function refused(effect: Effect.Effect<unknown, Failure, PackageServices>): Promise<string> {
   const failure = await runEffect(Effect.flip(effect));
 
-  expect(failure).toMatchObject({ _tag: "PackageError" });
+  expect(Predicate.isTagged(failure, "PackageError")).toBe(true);
 
   return failure.message;
 }

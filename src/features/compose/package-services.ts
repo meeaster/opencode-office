@@ -3,7 +3,8 @@
 // packages declare, which Compose reads from its files.
 import { Effect } from "effect";
 
-import * as compose from "./services.ts";
+import { prepareServices, serviceStatus as composeStatus, sharedNamespaces as composeNamespaces } from "./services.ts";
+import type { ComposeSource } from "./services.ts";
 import { ensureGenerated, generatedFile } from "../../../packages/secrets/generated.ts";
 import type { Secret } from "../../../packages/secrets/generated.ts";
 import { isGenerated, secrets } from "../../../packages/secrets/handles.ts";
@@ -20,16 +21,16 @@ export function generatedPath(office: Office, name: string): string {
   return generatedFile(machineData(office, "secrets"), name);
 }
 
-function source(item: InstalledPackage): compose.ComposeSource {
+function source(item: InstalledPackage): ComposeSource {
   return { name: item.entry.name, namespace: item.manifest.namespace, dir: item.dir, settings: item.settings, spawnLabel: item.manifest.spawns?.label };
 }
 
 export function sharedNamespaces(installed: Array<InstalledPackage>) {
-  return compose.sharedNamespaces(installed.map(source));
+  return composeNamespaces(installed.map(source));
 }
 
 export const serviceStatus = Effect.fn("packageServices.serviceStatus")(function* (office: Office, item: InstalledPackage) {
-  return yield* compose.serviceStatus(office, source(item));
+  return yield* composeStatus(office, source(item));
 });
 
 /**
@@ -40,7 +41,7 @@ export const serviceStatus = Effect.fn("packageServices.serviceStatus")(function
 export const preparePackageServices = Effect.fn("packageServices.preparePackageServices")(function* (office: Office, upgrade: boolean, gathered?: Pick<Gathered, "inventory" | "entries" | "complete">) {
   const packages = gathered ?? (yield* gatherPackages(office));
   const { installed, selected } = packages.inventory;
-  const plan = yield* compose.prepareServices(office, installed.map(source), selected, upgrade);
+  const plan = yield* prepareServices(office, installed.map(source), selected, upgrade);
   const envFile = (name: string) => generatedPath(office, name);
   const declared = new Map<string, Record<string, Secret>>();
 

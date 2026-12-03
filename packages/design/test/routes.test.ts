@@ -7,7 +7,7 @@ import { EffectSettings, settingProperties, settingVariable } from "../../../src
 import { run } from "../../../test/support/effect.ts";
 import { effectPluginContext, mcpEditor, officePlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import { storeValue } from "../../secrets/store.ts";
-import { identity, recipient, sopsConfig, useHostSops } from "../../secrets/test/sops.fixture.ts";
+import { identity, recipient, sopsConfig, applyHostSops } from "../../secrets/test/sops.fixture.ts";
 import definition from "../office.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "design-routes-"));
@@ -42,7 +42,7 @@ async function plugin(routes: Routes, name: string, { key = "dpk_stored-key", re
   const keys: Array<string> = [];
   let skill = "";
 
-  const { state } = await useHostSops(office);
+  const { state } = await applyHostSops(office);
 
   if (recipientFile !== undefined) {
     sopsConfig(office, recipient(join(state, recipientFile)));

@@ -1,6 +1,6 @@
 // The `office` command and its subcommands, declared with effect/cli. src/cli.ts loads this module
 // only for a command of the CLI's own, so a worker or a package command doesn't load the parser.
-import * as BunServices from "@effect/platform-bun/BunServices";
+import { BunServices } from "@effect/platform-bun";
 import { Console, Effect, Layer, Predicate } from "effect";
 import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
 

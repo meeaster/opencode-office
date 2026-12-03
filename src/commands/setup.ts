@@ -1,4 +1,4 @@
-import * as BunServices from "@effect/platform-bun/BunServices";
+import { BunServices } from "@effect/platform-bun";
 import { isFailure } from "../lib/change.ts";
 import { Console, Effect, FileSystem, Option, Redacted, Ref, Result, Stream } from "effect";
 import { Command, Flag } from "effect/cli";

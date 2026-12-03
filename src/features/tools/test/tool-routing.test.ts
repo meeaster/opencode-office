@@ -25,6 +25,7 @@ import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
 import { applyOfficeTools, definitionText, isOfficeTool, officePlan, officeRegistry, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { defaultPins, lockSections } from "../../../versions.ts";
 import { readOffice } from "../../../../test/support/office.ts";
+import { OfficeError } from "../../../office.ts";
 
 let dir: string;
 
@@ -204,7 +205,7 @@ test("while Socket Firewall is missing, unrecorded or changed, sync leaves a new
   installSfw();
   writeFileSync(hostLayout(hostFolders(), "").sfw, '#!/bin/sh\n# changed\nexec "$@"\n');
   expect(await run()).toContain(`not selecting releases of tool core:bun yet: ${notInstalled}`);
-  expect(await failureOf(bump(await readOffice(office)))).toMatchObject({ _tag: "OfficeError", message: `office bump asked mise nothing: ${notInstalled}` });
+  expect(await failureOf(bump(await readOffice(office)))).toEqual(new OfficeError({ message: `office bump asked mise nothing: ${notInstalled}` }));
   expect(readFileSync(join(fake, "calls"), "utf8")).not.toContain("upgrade");
 });
 
@@ -219,7 +220,7 @@ test("with Socket Firewall turned off in office.yaml, sync leaves a new tool uns
   const off = "Socket Firewall is off for this office (sfw enabled: false in office.yaml), and office selects and installs shared tools only behind it; turn it on, then run office up";
 
   expect(await run()).toContain(`not selecting releases of tool core:bun yet: ${off}`);
-  expect(await failureOf(bump(await readOffice(office)))).toMatchObject({ _tag: "OfficeError", message: `office bump asked mise nothing: ${off}` });
+  expect(await failureOf(bump(await readOffice(office)))).toEqual(new OfficeError({ message: `office bump asked mise nothing: ${off}` }));
   const job = Bun.spawnSync([...officeCommand(), "upgrade-tools"], { cwd: office, env: { ...process.env, XDG_DATA_HOME: dir } });
 
   expect(job.exitCode).not.toBe(0);
@@ -313,7 +314,10 @@ test("the shared tools run only the mise the office pins, by its real path; anot
 
   try {
     expect((await failureOf(officeMise(config))).message).toContain(`the shared tools run only mise ${defaultPins.mise.version}, the version this office pins (office.yaml tools.mise), but ${join(fake, "mise")} reports 2026.11.99; office doesn't install, replace or repin your mise for them`);
-    expect(await failureOf(firewalledMise(config))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining(`mise ${defaultPins.mise.version}`) });
+    const firewalled = await failureOf(firewalledMise(config));
+
+    expect(firewalled).toBeInstanceOf(OfficeError);
+    expect(firewalled.message).toContain(`mise ${defaultPins.mise.version}`);
     requires("alpha", "core:bun", "1.4.4", "bun");
     select("alpha");
     answers({ "core:bun": "1.4.4" });
@@ -321,7 +325,10 @@ test("the shared tools run only the mise the office pins, by its real path; anot
 
     expect(refused).toContain(`package office requires tool sops, but mise's registry can't be read: the shared tools run only mise ${defaultPins.mise.version}`);
     expect(refused).toContain("no package set was published");
-    expect(await failureOf(bump(await readOffice(office)))).toMatchObject({ _tag: "OfficeError", message: expect.stringContaining(`the shared tools run only mise ${defaultPins.mise.version}`) });
+    const bumped = await failureOf(bump(await readOffice(office)));
+
+    expect(bumped).toBeInstanceOf(OfficeError);
+    expect(bumped.message).toContain(`the shared tools run only mise ${defaultPins.mise.version}`);
 
     // A private copy at the pin is the one used, by its real path, even with a different one first on PATH.
     const xdg = process.env.XDG_DATA_HOME;

@@ -1,5 +1,5 @@
 import { Effect, FileSystem, Result, Schedule, Schema } from "effect";
-import * as HttpClient from "effect/http/HttpClient";
+import { HttpClient } from "effect/http";
 import { join } from "node:path";
 
 import { cloneTarget } from "../../features/opencode/delivery.ts";

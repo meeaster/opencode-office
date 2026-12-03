@@ -5,8 +5,7 @@
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-import * as BunRuntime from "@effect/platform-bun/BunRuntime";
-import * as BunServices from "@effect/platform-bun/BunServices";
+import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Console, Effect, FileSystem } from "effect";
 
 import manifest from "../package.json";

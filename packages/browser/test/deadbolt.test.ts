@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 
-import { Effect } from "effect";
+import { Effect, Predicate } from "effect";
 
 import { failureOf, run } from "../../../test/support/effect.ts";
 import browser from "../office.ts";
@@ -31,7 +31,10 @@ test("a Deadbolt script that fails is check's failed problem and stops up, in th
   const said = expect.stringContaining("/no-such-office/.office/packages/browser/scripts/deadbolt.py");
 
   expect(await run(browser.check!(inputs))).toEqual([{ level: "failed", message: said }]);
-  expect(await failureOf(browser.up!({ ...inputs, updateExcluded: () => Effect.succeed([]) }))).toMatchObject({ _tag: "PackageError", message: said });
+  const failure = await failureOf(browser.up!({ ...inputs, updateExcluded: () => Effect.succeed([]) }));
+
+  expect(Predicate.isTagged(failure, "PackageError")).toBe(true);
+  expect(failure.message).toEqual(said);
 });
 
 test("Deadbolt setup cannot install in Windows from an isolated office home", () => {

@@ -180,7 +180,7 @@ export const evaluateAdmission = Effect.fn("publication.evaluateAdmission")(func
   }))).pipe(Effect.catch(error => Effect.sync(() => {
     const text = messageOf(error);
 
-    stopped = error instanceof SyncStopped ? error.step : undefined;
+    stopped = Schema.is(SyncStopped)(error) ? error.step : undefined;
 
     if (stopped === "hook") {
       lines.push(failure(`FAILED ${text}; the new package set is active and the rest of this sync did not run: fix the package, then run office sync again`));

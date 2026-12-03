@@ -4,7 +4,7 @@
 import { changeText } from "../lib/change.ts";
 import { Clock, Console, Deferred, Effect, Exit, FileSystem, Stream } from "effect";
 import { Argument, Command } from "effect/cli";
-import * as Digest from "effect/crypto/Digest";
+import { Digest } from "effect/crypto";
 import { commandOffice, inReader, OfficeFlag } from "./invocation.ts";
 import { basename, dirname, join, relative } from "node:path";
 

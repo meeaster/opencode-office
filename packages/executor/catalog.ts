@@ -2,7 +2,7 @@
 // adopting one's source into the office as `executor-apps/<id>/`.
 import { dirname, join } from "node:path";
 
-import { Effect, FileSystem, Schema } from "effect";
+import { Effect, FileSystem, Predicate, Schema } from "effect";
 import { PackageError } from "@office/sdk";
 import type { ExecutorAccess } from "@office/sdk";
 import { adoptionMarker, openDecodeOptions } from "./inventory.ts";
@@ -133,7 +133,7 @@ type WorkspaceFile = { path: string; content: string; encoding?: "base64" };
 
 /** One file of an app's source as adoption writes it: a plain relative path, and its bytes. */
 function workspaceFile(id: string, file: unknown): Effect.Effect<WorkspaceFile, PackageError> {
-  if (!(file instanceof Object) || Array.isArray(file)) {
+  if (!Predicate.isObject(file)) {
     return Effect.fail(unexpected(`${id}'s source`));
   }
   const path = "path" in file ? file.path : undefined;

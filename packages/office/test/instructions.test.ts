@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { Effect } from "effect";
+import { Effect, Predicate } from "effect";
 
 import { officeInstructions } from "../plugin/instructions.ts";
 
@@ -37,7 +37,8 @@ test("outside an office a session is told nothing, and an office.yaml that isn't
   writeFileSync(join(dir, "office.yaml"), "name: [t\n");
   const error = await Effect.runPromise(Effect.flip(officeInstructions(dir)));
 
-  expect(error).toMatchObject({ _tag: "OfficeInstructionsError", path: join(dir, "office.yaml") });
+  expect(Predicate.isTagged(error, "OfficeInstructionsError")).toBe(true);
+  expect(error.path).toBe(join(dir, "office.yaml"));
   expect(error.message).toStartWith(`${join(dir, "office.yaml")}: `);
 });
 

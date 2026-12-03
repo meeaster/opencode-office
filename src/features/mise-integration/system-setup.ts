@@ -25,7 +25,7 @@
 // setup's last act.
 import { join } from "node:path";
 
-import { Effect, FileSystem, Option, Result } from "effect";
+import { Effect, FileSystem, Match, Option, Result } from "effect";
 import type { PlatformError } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 
@@ -138,7 +138,10 @@ const systemStatus = (office: Office, installed: Array<GatheredPackage>, mise: s
   if (Result.isFailure(planned)) {
     const failure = planned.failure;
 
-    problems.push(failure._tag === "MiseFailed" ? `mise bootstrap plan failed: ${failure.stderr.trim()}` : `mise bootstrap plan printed no plan office reads: ${failure.issues.join("; ")}`);
+    problems.push(Match.valueTags(failure, {
+      MiseFailed: ({ stderr }) => `mise bootstrap plan failed: ${stderr.trim()}`,
+      MiseUnreadable: ({ issues }) => `mise bootstrap plan printed no plan office reads: ${issues.join("; ")}`,
+    }));
   } else {
     unchanged = planned.success.unchanged;
 

@@ -3,10 +3,7 @@
 // packages get `ExecutorAccess`, which keeps both secrets inside this module.
 import { join } from "node:path";
 import { Effect, FileSystem, Option, Redacted, Result, Schema } from "effect";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as HttpMethod from "effect/http/HttpMethod";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpMethod } from "effect/http";
 
 import { ExecutorRequestError, PackageError } from "../../../sdk/index.ts";
 import type { ExecutorAccess, JsonValue, OpenCodeLink } from "../../../sdk/index.ts";
