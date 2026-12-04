@@ -26,7 +26,8 @@ A package that adds to them lists `@office/opencode` in its `package.json`'s `of
 ## Config entries
 
 - Two packages setting one key, or keys where one lies inside the other, fail `office sync`, naming both.
-- The owner's own `.opencode/opencode.jsonc` or `.opencode/opencode.json` wins: an entry for a key it sets is left out, and `office check` warns, naming the key, the package and the file.
+- The owner's own `.opencode/opencode.jsonc` or `.opencode/opencode.json` wins: an entry for a key it sets is left out, and `office check` warns, naming the key, the package and the file. It wins `experimental` whole: OpenCode reads that block from the highest-priority document that sets it, and the merged document ranks above the owner's files, so an `experimental.<key>` entry is left out whenever the owner's file sets `experimental`. An entry the owner's file sets to the same value is left out without a warning.
+- The merged document also ranks above the user's global config, so a package's `experimental` entry replaces a global `experimental` block on the managed server.
 - The merged document is part of the managed server's plan. A change shows as a pending restart; `office up --upgrade` or `office setup` restarts the server with it. With no entries, no document is written and the server gets no `OPENCODE_CONFIG_CONTENT`.
 - Only the managed server receives them. With `opencode.managed` off, `office check` warns that the entries reach no server.
 

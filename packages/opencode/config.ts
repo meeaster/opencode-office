@@ -12,6 +12,10 @@ export const serverConfigFile = (machineData: string) => join(machineData, "conf
 
 const ownerFiles = [".opencode/opencode.jsonc", ".opencode/opencode.json"];
 
+// OpenCode reads these whole from the highest-priority document that sets them, and the merged document ranks above
+// the office's files, so an entry beneath one would replace the owner's whole block: there the owner's block wins whole.
+const wholeBlocks = new Set(["experimental"]);
+
 const isObject = (value: Schema.Json): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Whether `value` has a JSON value's shape; any number counts, as Bun.JSONC.parse reads `1e400` as Infinity. */
@@ -89,11 +93,23 @@ function nest(entries: ReadonlyArray<readonly [ReadonlyArray<string>, Schema.Jso
   }));
 }
 
-export type LeftOut = { readonly entry: Entry<ConfigEntry>; readonly file: string };
+/** The value at `path` in `document`, or undefined. */
+function valueAt(document: Schema.Json, path: ReadonlyArray<string>): Schema.Json | undefined {
+  let at: Schema.Json | undefined = document;
+
+  for (const part of path) {
+    at = at !== undefined && isObject(at) && Object.hasOwn(at, part) ? at[part] : undefined;
+  }
+
+  return at;
+}
+
+/** An entry the owner's file overrides: `block` is the whole block that file sets, when OpenCode reads the key's block whole. */
+export type LeftOut = { readonly entry: Entry<ConfigEntry>; readonly file: string; readonly block: string | undefined };
 
 /**
- * The document the entries make, without those the owner's own file sets, and the ones left out.
- * Two entries where one key lies inside the other fail, naming both.
+ * The document the entries make, without those the owner's own file sets, and the ones left out; one the owner's file
+ * sets to the same value is left out quietly. Two entries where one key lies inside the other fail, naming both.
  */
 export const mergedConfig = Effect.fnUntraced(function* (dir: string, entries: ReadonlyArray<Entry<ConfigEntry>>) {
   if (entries.length === 0) {
@@ -103,13 +119,17 @@ export const mergedConfig = Effect.fnUntraced(function* (dir: string, entries: R
   const leftOut: Array<LeftOut> = [];
   const kept: Array<Entry<ConfigEntry>> = [];
 
+  const valueOf = (entry: Entry<ConfigEntry>) => "path" in entry.value ? join(dir, entry.value.path) : entry.value.value;
+
   for (const entry of entries) {
-    const owner = owners.find(({ document }) => sets(document, entry.value.key.split(".")));
+    const path = entry.value.key.split(".");
+    const block = wholeBlocks.has(path[0]) ? path[0] : undefined;
+    const owner = owners.find(({ document }) => sets(document, block === undefined ? path : [block]));
 
     if (owner === undefined) {
       kept.push(entry);
-    } else {
-      leftOut.push({ entry, file: owner.file });
+    } else if (!Bun.deepEquals(valueAt(owner.document, path), valueOf(entry))) {
+      leftOut.push({ entry, file: owner.file, block: path.length === 1 ? undefined : block });
     }
   }
 
@@ -123,7 +143,7 @@ export const mergedConfig = Effect.fnUntraced(function* (dir: string, entries: R
     }
   }
 
-  const document = nest(kept.map(({ value }) => [value.key.split("."), "path" in value ? join(dir, value.path) : value.value]));
+  const document = nest(kept.map(entry => [entry.value.key.split("."), valueOf(entry)]));
 
   return { text: kept.length === 0 ? undefined : `${JSON.stringify(document, null, 2)}\n`, leftOut };
 });

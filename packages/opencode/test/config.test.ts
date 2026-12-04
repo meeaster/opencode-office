@@ -63,6 +63,24 @@ test("a key the owner's own file sets is left out, and check names the key, the 
   expect(existsSync(written())).toBe(false);
 });
 
+test("the owner's experimental block wins whole, as OpenCode reads it, and a key it sets to the same value is left out quietly", async () => {
+  mkdirSync(join(root, "office/.opencode"));
+  const owner = (experimental: Record<string, boolean>) => writeFileSync(join(root, "office/.opencode/opencode.jsonc"), JSON.stringify({ experimental, worktree: { directory: "/office/worktrees" } }));
+  const entries = entriesOf(worktrees, ["fanout", { key: "experimental.codemode_agents", value: true }]);
+
+  owner({ full_codemode: true });
+  await sync(entries);
+  expect(existsSync(written())).toBe(false);
+  expect(await check(entries)).toEqual([{ level: "warning", message: "opencode.config: experimental.codemode_agents from the fanout package is left out: .opencode/opencode.jsonc sets experimental, which OpenCode reads as one block; add codemode_agents: true to it" }]);
+
+  owner({ full_codemode: true, codemode_agents: true });
+  expect(await check(entries)).toEqual([]);
+
+  rmSync(join(root, "office/.opencode/opencode.jsonc"));
+  await sync(entries);
+  expect(JSON.parse(readFileSync(written(), "utf8"))).toEqual({ worktree: { directory: "/office/worktrees" }, experimental: { codemode_agents: true } });
+});
+
 test("check warns when the written document is out of date, and when no managed server receives the entries", async () => {
   const entries = entriesOf(worktrees);
 

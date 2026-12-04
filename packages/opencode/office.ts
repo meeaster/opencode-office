@@ -33,8 +33,12 @@ export default Package.define({
     }
     const { text, leftOut } = merged.success;
 
-    for (const { entry, file } of leftOut) {
-      problems.push({ level: "warning", message: `opencode.config: ${entry.value.key} from the ${entry.owner} package is left out: ${file} sets it` });
+    for (const { entry, file, block } of leftOut) {
+      const because = block === undefined
+        ? "sets it"
+        : `sets ${block}, which OpenCode reads as one block; add ${entry.value.key.slice(block.length + 1)}: ${JSON.stringify("value" in entry.value ? entry.value.value : entry.value.path)} to it`;
+
+      problems.push({ level: "warning", message: `opencode.config: ${entry.value.key} from the ${entry.owner} package is left out: ${file} ${because}` });
     }
 
     if (inputs.office.mode === "host") {

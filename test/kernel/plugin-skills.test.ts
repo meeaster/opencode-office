@@ -13,19 +13,21 @@ import type { Host as ArtifactShareHost } from "../../packages/artifact-share/pl
 import type { Host as AwsEmulatorHost } from "../../packages/aws-emulator/plugin/index.ts";
 import type { Host as BrowserHost } from "../../packages/browser/plugin/index.ts";
 import type { Host as DesignHost } from "../../packages/design/plugin/index.ts";
+import type { Host as FanoutHost } from "../../packages/fanout/plugin/index.ts";
 import type { Host as GitHubHost } from "../../packages/github/plugin/index.ts";
 import type { Host as KnowledgeHost } from "../../packages/knowledge/plugin/index.ts";
 import type { Host as OfficeHost } from "../../packages/office/plugin/index.ts";
 import type { Host as WorkflowsHost } from "../../packages/workflows/plugin/index.ts";
 
 /** What every plugin below calls, so one context starts each. */
-type Host = ArtifactShareHost & AwsEmulatorHost & BrowserHost & DesignHost & GitHubHost & KnowledgeHost & OfficeHost & WorkflowsHost;
+type Host = ArtifactShareHost & AwsEmulatorHost & BrowserHost & DesignHost & FanoutHost & GitHubHost & KnowledgeHost & OfficeHost & WorkflowsHost;
 
 const cases: Array<{ name: string; id: string; settings: AppliedSettings }> = [
   { name: "artifact-share", id: "share-artifact", settings: { url: "https://example.github.io/artifacts", title: "Artifacts", theme: "paper" } },
   { name: "aws-emulator", id: "floci", settings: { port: 4566, ui_port: 4500, storage: "memory" } },
   { name: "browser", id: "browser-automation", settings: { agent_browser_tools: "", browse: false, system_chrome: false } },
   { name: "design", id: "doop", settings: { port: 41_441, url: "", executor_app: true, opencode_mcp: true, oauth: true } },
+  { name: "fanout", id: "fanout", settings: {} },
   { name: "github", id: "github", settings: { opencode_mcp: true, executor_app: true, readonly: false, act: true } },
   { name: "knowledge", id: "knowledge-base", settings: {} },
   { name: "office", id: "opencode-plugin", settings: { ignore_claude_synced_skills: true, ignore_skill_folders: [] } },
