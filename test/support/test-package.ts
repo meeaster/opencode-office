@@ -102,14 +102,16 @@ export const officeTools = [
   { short: "sops", tool: "aqua:getsops/sops", version: floors.sops, bin: ["sops"] },
   { short: "age", tool: "aqua:FiloSottile/age", version: floors.age, bin: ["age", "age-keygen"] },
   { short: "gh", tool: "aqua:cli/cli", version: floors.gh, bin: ["gh"] },
-  { short: "pre-commit", tool: "aqua:pre-commit/pre-commit", version: floors["pre-commit"], bin: ["pre-commit"] },
 ];
 
 /** `mise registry --json` entries for the office package's tools, for a fake mise's registry. */
 export const officeRegistry = officeTools.map(({ short, tool }) => ({ short, backends: [tool] }));
 
+/** `mise registry --json` entries for the tools the template's commit-hooks and secret-scanning require by short name. */
+export const templateRegistry = [{ short: "pre-commit", backends: ["aqua:pre-commit/pre-commit"] }, { short: "gitleaks", backends: ["aqua:gitleaks/gitleaks"] }];
+
 /** A shell line for a fake mise script: it answers `mise registry --json` with the built-ins' short names, as an office reads them. */
-export const fakeRegistry = `[ "$*" != "registry --json" ] || { echo '${JSON.stringify([...officeRegistry, { short: "bun", backends: ["core:bun"] }, { short: "aws-cli", aliases: ["aws", "awscli"], backends: ["aqua:aws/aws-cli"] }])}'; exit 0; }\n`;
+export const fakeRegistry = `[ "$*" != "registry --json" ] || { echo '${JSON.stringify([...officeRegistry, { short: "bun", backends: ["core:bun"] }, { short: "aws-cli", aliases: ["aws", "awscli"], backends: ["aqua:aws/aws-cli"] }, ...templateRegistry])}'; exit 0; }\n`;
 
 /** A dry run's lines planning the office package's tools at their floors, as `mise upgrade --bump --dry-run` prints them. */
 export const officePlan = officeTools.map(({ tool, version }) => `Would install ${tool}@${version}\n`).join("");
@@ -133,6 +135,8 @@ export const builtinTools = [
   { short: "npm:agent-browser", tool: "npm:agent-browser", version: "0.43.0", bin: ["agent-browser"] },
   { short: "bun", tool: "core:bun", version: "1.4.4", bin: ["bun"] },
   { short: "aws-cli", tool: "aqua:aws/aws-cli", version: "2.40.4", bin: ["aws"] },
+  { short: "pre-commit", tool: "aqua:pre-commit/pre-commit", version: "4.7.0", bin: ["pre-commit"] },
+  { short: "gitleaks", tool: "aqua:gitleaks/gitleaks", version: "8.30.1", bin: ["gitleaks"] },
 ];
 
 /**

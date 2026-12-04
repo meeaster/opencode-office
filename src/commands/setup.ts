@@ -6,7 +6,6 @@ import { join } from "node:path";
 
 import { git } from "../git.ts";
 import { githubStep, planGithub, unreachableSources } from "../github.ts";
-import { installHook } from "../features/machine/hook.ts";
 import { machineFolders } from "../features/machine/paths.ts";
 import { hostLayout } from "../features/tools/sfw.ts";
 import { sourceLine } from "../features/machine/host-env.ts";
@@ -214,14 +213,6 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
     yield* stage.fail(summarize(changes));
 
     return yield* new OfficeError({ message: "sync failed; fix the reported source and rerun office setup" });
-  }
-
-  yield* stage.detail("installing the pre-commit hook");
-
-  const hook = yield* installHook(configured);
-
-  if (hook !== undefined) {
-    yield* stage.note(hook);
   }
 
   yield* stage.done(summarize(changes));

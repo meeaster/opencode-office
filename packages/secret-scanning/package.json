@@ -1,0 +1,16 @@
+{
+  "name": "@office/secret-scanning",
+  "description": "gitleaks wherever agents work, and with the commit-hooks package a .pre-commit-config.yaml whose gitleaks hook blocks commits that contain secrets.",
+  "private": true,
+  "exports": {},
+  "office": {
+    "definition": "./office.ts",
+    "dependencies": [
+      "@office/tools",
+      "@office/seeds"
+    ],
+    "integrations": {
+      "@office/commit-hooks": "./commit-hooks.ts"
+    }
+  }
+}

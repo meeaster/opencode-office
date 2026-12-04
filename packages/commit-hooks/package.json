@@ -1,0 +1,12 @@
+{
+  "name": "@office/commit-hooks",
+  "description": "pre-commit and git's pre-commit hook in the office's clone, which runs the hooks in its .pre-commit-config.yaml: office up installs the hook, and office check warns when it isn't working.",
+  "private": true,
+  "exports": {},
+  "office": {
+    "definition": "./office.ts",
+    "dependencies": [
+      "@office/tools"
+    ]
+  }
+}

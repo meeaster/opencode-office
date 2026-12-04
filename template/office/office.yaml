@@ -62,7 +62,8 @@ plugins: []
 # and gives it the package's skills, tools and MCP servers, and each file it declares as a seed is
 # laid down once in the office (a file you delete stays deleted). A package is one of three kinds:
 # - official, listed by name alone: shipped inside the office executable (executor, knowledge,
-#   browser, artifact-share, design, github, aws-emulator, repos, skills, claude, codex), installed in
+#   browser, commit-hooks, secret-scanning, artifact-share, design, github, aws-emulator, repos,
+#   skills, claude, codex), installed in
 #   .office/packages/<name>/ and updated along with office. The core packages (office, opencode,
 #   references, seeds, cron and the rest) are always installed: a core package need not be listed;
 #   list it once to configure it, as cron below.
@@ -88,6 +89,11 @@ packages:
   # Browser automation: agent-browser (headless Chromium, a shared tool) and Browse (the user's own
   # Chrome, installed once, self-updating), each an MCP server.
   - name: browser
+  # git's pre-commit hook, which runs the hooks in .pre-commit-config.yaml; office up installs it.
+  - name: commit-hooks
+  # gitleaks for agents, and with commit-hooks a .pre-commit-config.yaml whose gitleaks hook blocks
+  # commits that contain secrets.
+  - name: secret-scanning
 # Claude Code and Codex: each installs the vendor's native launcher in ~/.local/bin with the
 # vendor's own installer, and on a managed host runs the vendor's updater daily.
 #  - name: claude

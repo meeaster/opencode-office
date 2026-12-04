@@ -256,7 +256,6 @@ test("the built-ins require their shared tools, age with both executables, and B
     ["aqua:getsops/sops", "3.13.3", ["sops"], ["office"]],
     ["aqua:FiloSottile/age", "1.3.2", ["age", "age-keygen"], ["office"]],
     ["aqua:cli/cli", "2.104.0", ["gh"], ["office"]],
-    ["aqua:pre-commit/pre-commit", "4.7.0", ["pre-commit"], ["office"]],
   ]);
 
   // Browse off: browser's Bun was its only reason, so no consumer raises a Bun floor.

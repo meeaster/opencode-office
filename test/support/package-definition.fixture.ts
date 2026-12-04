@@ -242,7 +242,7 @@ packages:
     const lock = join(dir, "office.lock");
 
     // Desired releases of the built-ins' shared tools, so the office's sync asks mise for none.
-    writeFileSync(lock, `${existsSync(lock) ? read(lock) : ""}${sharedToolsLock("  npm:agent-browser: { version: 0.43.0 }", "  core:bun: { version: 1.4.4 }", "  aqua:aws/aws-cli: { version: 2.40.4 }")}`);
+    writeFileSync(lock, `${existsSync(lock) ? read(lock) : ""}${sharedToolsLock("  npm:agent-browser: { version: 0.43.0 }", "  core:bun: { version: 1.4.4 }", "  aqua:aws/aws-cli: { version: 2.40.4 }", "  aqua:pre-commit/pre-commit: { version: 4.7.0 }", "  aqua:gitleaks/gitleaks: { version: 8.30.1 }")}`);
     // The office as far as office check looks before office up: the machine is its own, Socket
     // Firewall is off (office up would install it), Browse is a stand-in, and the office package's
     // jobs are off (office up would set their timers). The template selects executor, whose `up`

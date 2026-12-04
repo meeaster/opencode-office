@@ -1,0 +1,31 @@
+# secret-scanning
+
+Gives agents [gitleaks](https://github.com/gitleaks/gitleaks) wherever they work, and with the [`commit-hooks`](../commit-hooks/README.md) package, a hook that blocks commits that contain secrets.
+
+```yaml
+packages:
+  - name: commit-hooks
+  - name: secret-scanning
+```
+
+`office init` selects both. It has no settings.
+
+## What it does
+
+- **Requires gitleaks** 8.30.1 or newer as a shared tool, which `office up` installs and `office bump` moves. It is on PATH in the office, in working repositories and in temporary folders, so an agent can run `gitleaks git` or `gitleaks dir` anywhere; `--redact` keeps a finding's secret out of the output.
+- **With `commit-hooks` selected, seeds `.pre-commit-config.yaml`** in the office, written only when the file is missing (see "Seeds" in the office README):
+
+  ```yaml
+  repos:
+    - repo: https://github.com/gitleaks/gitleaks
+      rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # v8.30.1
+      hooks:
+        - id: gitleaks-system
+  ```
+
+  `gitleaks-system` runs `gitleaks git --pre-commit --redact --staged --verbose` with the gitleaks on PATH, the package's, so one version serves agents and the hook. An office that already has `.pre-commit-config.yaml` keeps its own; add the hook above to it to scan commits.
+
+## Limits
+
+- The hook needs gitleaks on PATH when you commit, which the office's environment (`~/.local/share/office/env.sh`) gives. Without it, the hook fails with gitleaks not found and blocks the commit.
+- Without `commit-hooks`, nothing scans commits: you get gitleaks, no config and no hook.

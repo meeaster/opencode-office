@@ -14,7 +14,7 @@ Ask the user every question below, together, before you run any command other th
 4. **Working repositories**: the Git repositories the user works in from this office, each with a folder name, one line on what it holds and, when it has one, its clone URL, such as `notes`: "reading and research notes". None is fine. A repository without a URL is listed for sessions; the user creates or moves its checkout into `repos/<name>/` themselves.
 5. **Executor owner email**: a real address in the form `user@domain.tld`. It becomes the login of the office's Executor account. `office setup` generates the password and stores it encrypted. You never see it.
 6. **Commit identity**: the name and email the office commits as. Offer the output of `git config --global user.name` and `git config --global user.email` if they are set.
-7. **May `office` install its tools on this machine?** That means mise, SOPS, age, gh and pre-commit, installed into the user's home folder (`~/.local/share/office/host-tools` and mise's own folder), with no sudo and no shell profile changes. It also covers creating an age key at `~/.config/sops/age/keys.txt` (or reusing the one already there), which encrypts the office's secrets. If the user says no, they must install SOPS and age themselves. Also ask whether the office may link its tools into mise's global configuration (`--manage-machine`).
+7. **May `office` install its tools on this machine?** That means mise, SOPS, age and gh, installed into the user's home folder (`~/.local/share/office/host-tools` and mise's own folder), with no sudo and no shell profile changes. It also covers creating an age key at `~/.config/sops/age/keys.txt` (or reusing the one already there), which encrypts the office's secrets. If the user says no, they must install SOPS and age themselves. Also ask whether the office may link its tools into mise's global configuration (`--manage-machine`).
 8. **Private GitHub repositories**: will the office clone private repositories, or push to GitHub? If yes, the user logs in to GitHub themselves later (see step 4).
 
 ## 2. Boundaries
@@ -39,7 +39,7 @@ Check the prerequisites. If one is missing, the user installs it, because it nee
 
 ```sh
 docker info >/dev/null && docker compose version && docker buildx version && git --version
-command -v python3   # needed for the gitleaks commit hook (pre-commit); see step 5 if missing
+command -v python3   # needed for the gitleaks commit hook (the commit-hooks package's pre-commit); see step 5 if missing
 uname -sm            # releases are Linux x86_64 only
 ```
 
@@ -96,7 +96,7 @@ office setup --install-deps --generate-age-key --owner-email <owner email>
 
 These are being fixed. Until they are, handle them exactly like this:
 
-- **No commit hook, or `Warning: mise didn't install pre-commit ...; check network access`**: check whether `.git/hooks/pre-commit` exists in the office after setup. If it doesn't, report that as the fact: commits aren't checked by gitleaks. If `command -v python3` also found nothing, add that a missing Python 3 is the likely cause (the warning's mention of the network is misleading). Don't install Python yourself. Rerunning `office setup` once the user has installed `python3` installs the hook.
+- **No commit hook, or `pre-commit hook: pre-commit install failed`**: check whether `.git/hooks/pre-commit` exists in the office after setup. If it doesn't, report that as the fact: commits aren't checked by gitleaks. If `command -v python3` also found nothing, add that a missing Python 3 is the likely cause. Don't install Python yourself. Running `office up` once the user has installed `python3` installs the hook.
 - **`a fresh Executor needs --owner-email <email>` even though you passed one**: the address was rejected as invalid. Ask the user for an address of the form `user@domain.tld`.
 - **`office check` says `FAIL running versions: ... run office up`, and it's still there after one `office up`**: stop and report it. Never remove Executor's container.
 - **`Existing .sops.yaml preserved. An authorized host must enroll this public recipient...`** on a rerun of setup in a new office: if `.sops.yaml` lists only the recipient that setup printed on this machine, you can ignore it.

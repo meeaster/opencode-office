@@ -18,12 +18,12 @@ const seeding = (adds: string) => definitionText(`{setup: c => Effect.gen(functi
 
 const uses = { dependencies: ["seeds"] };
 
-/** The receipts of the knowledge package every fixture office selects: one per file under its seed/knowledge/. */
-const knowledge = (() => {
-  const folder = toolPath("packages/knowledge/seed");
+/** The receipts of the seeding packages every fixture office selects: one per file under each one's seed/. */
+const selected = Object.fromEntries(["knowledge", "secret-scanning"].flatMap((name) => {
+  const folder = toolPath(`packages/${name}/seed`);
 
-  return Object.fromEntries(readdirSync(folder, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => [relative(folder, join(entry.parentPath, entry.name)), { package: "knowledge", sha256: sha256(readFileSync(join(entry.parentPath, entry.name))) }]));
-})();
+  return readdirSync(folder, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => [relative(folder, join(entry.parentPath, entry.name)), { package: name, sha256: sha256(readFileSync(join(entry.parentPath, entry.name))) }]);
+}));
 
 /** The receipts file's map, or undefined when there is none. */
 const receipts = (dir: string) => existsSync(join(dir, receiptsFile)) ? Object.fromEntries(Result.getOrThrow(parseReceipts(read(join(dir, receiptsFile))))) : undefined;
@@ -56,7 +56,7 @@ test("deselecting a pulled-in and a local package leaves their files and drops t
   select(both);
   expect(cli(0, "sync", "--packages")).toContain("package seeds: created notes/r.md from package remote");
   expect(receipts(dir)).toEqual({
-    ...knowledge,
+    ...selected,
     "notes/gone.md": { package: "local", sha256: sha256("gone v1\n") },
     "notes/l.md": { package: "local", sha256: sha256("local\n") },
     "notes/r.md": { package: "remote", sha256: sha256("remote\n") },
@@ -73,7 +73,7 @@ test("deselecting a pulled-in and a local package leaves their files and drops t
   expect(dropped).toContain("package seeds: left in place: notes/r.md (package remote no longer seeds it)");
   expect(dropped).toContain("package seeds: left in place: notes/gone.md (package local no longer seeds it)");
   expect(outputs(dir, paths).files).toEqual({ "notes/r.md": "remote\n", "notes/l.md": "local\n", "notes/gone.md": null });
-  expect(receipts(dir)).toEqual(knowledge);
+  expect(receipts(dir)).toEqual(selected);
   const seedsAfter = outputs(dir, []).store;
 
   expect(Object.entries(store).filter(([name]) => name !== "receipts.json").every(([name, bytes]) => seedsAfter[name] === bytes)).toBe(true);
@@ -83,7 +83,7 @@ test("deselecting a pulled-in and a local package leaves their files and drops t
   cli(0, "sync", "--packages");
   expect(outputs(dir, paths).files).toEqual({ "notes/r.md": "remote\n", "notes/l.md": "local\n", "notes/gone.md": "gone v1\n" });
   expect(receipts(dir)).toEqual({
-    ...knowledge,
+    ...selected,
     "notes/gone.md": { package: "local", sha256: sha256("gone v1\n") },
     "notes/l.md": { package: "local", existing: true },
     "notes/r.md": { package: "remote", existing: true },

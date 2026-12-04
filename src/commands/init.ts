@@ -1,13 +1,11 @@
-// `office init <dir>`: a new office from the template, with the built-in
-// knowledge and browser packages, as a git repository on branch main. Its office.yaml starts at the tool's
-// versions, which office.lock pins.
+// `office init <dir>`: a new office from the template, with the built-in packages it selects, as a
+// git repository on branch main. Its office.yaml starts at the tool's versions, which office.lock pins.
 import { changeText, isFailure } from "../lib/change.ts";
 import { Console, Effect, FileSystem, Option } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { basename, join, resolve } from "node:path";
 
 import { git } from "../git.ts";
-import { installHook } from "../features/machine/hook.ts";
 import { installedTool } from "../features/tools/host-tools.ts";
 import { OfficeFlagUse } from "../help.ts";
 import { OfficeFlag } from "./invocation.ts";
@@ -57,12 +55,7 @@ export const init = Effect.fn("init.init")(function* (target: string, name: stri
     return yield* new OfficeError({ message: `${failures.join("\n")}\nInitial sync failed in ${dir}; fix the failures and run office sync.${setup}` });
   }
 
-  // The gitleaks hook guards the first commit too, when this machine already has the office's
-  // pre-commit; otherwise office setup installs both.
-  const created = yield* loadOffice(dir);
-  const hook = yield* installHook(created);
-
-  return { dir, changes: hook === undefined ? changes.map(changeText) : [...changes.map(changeText), hook] };
+  return { dir, changes: changes.map(changeText) };
 });
 
 export const initCommand = Command.make(

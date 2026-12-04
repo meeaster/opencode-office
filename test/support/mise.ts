@@ -8,7 +8,7 @@ import { Mise, MiseFailed } from "../../src/features/tools/mise/mise.ts";
 import type { BootstrapResource, Isolation, MiseOperations, OutdatedRow, Program } from "../../src/features/tools/mise/mise.ts";
 import { ageMs } from "../../src/features/tools/releases.ts";
 import { defaultPins } from "../../src/versions.ts";
-import { officeRegistry } from "./test-package.ts";
+import { officeRegistry, templateRegistry } from "./test-package.ts";
 
 /** A release mise lists for a tool, and when it was published. */
 export type FakeRelease = { version: string; published: string };
@@ -33,7 +33,7 @@ export type FakeMiseWorld = {
 };
 
 /** The registry fixture offices read: the office package's tools, bun, and aws-cli by its aliases. */
-export const fixtureRegistry: Record<string, string> = Object.fromEntries<string>([...officeRegistry.map(({ short, backends }) => [short, backends[0]] as const), ["bun", "core:bun"], ["aws-cli", "aqua:aws/aws-cli"], ["aws", "aqua:aws/aws-cli"], ["awscli", "aqua:aws/aws-cli"]]);
+export const fixtureRegistry: Record<string, string> = Object.fromEntries<string>([...officeRegistry.map(({ short, backends }) => [short, backends[0]] as const), ["bun", "core:bun"], ["aws-cli", "aqua:aws/aws-cli"], ["aws", "aqua:aws/aws-cli"], ["awscli", "aqua:aws/aws-cli"], ...templateRegistry.map(({ short, backends }) => [short, backends[0]] as const)]);
 
 /** A world whose host mise is the file at `path` (it must exist: office reads its real path), reporting the version offices pin, with the fixture registry. */
 export function pinnedWorld(path: string): FakeMiseWorld {

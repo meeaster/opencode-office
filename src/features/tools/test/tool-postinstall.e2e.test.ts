@@ -11,7 +11,7 @@ import { hostMode, mode, rig } from "../../../../test/support/office-up.fixture.
 import { run } from "../../../../test/support/effect.ts";
 import { definitionFixture } from "../../../../test/support/package-definition.fixture.ts";
 import type { DefinitionFixture } from "../../../../test/support/package-definition.fixture.ts";
-import { definitionText, officeRegistry, writePackage } from "../../../../test/support/test-package.ts";
+import { definitionText, officeRegistry, templateRegistry, writePackage } from "../../../../test/support/test-package.ts";
 
 const { write, read, fixture } = definitionFixture({ second: false });
 const jq = "aqua:jqlang/jq";
@@ -57,7 +57,7 @@ exec '${process.execPath}' -e 'console.log(JSON.stringify(JSON.parse(require("no
 `, 0o755);
   write(join(f.home, "bin/jq"), "#!/bin/sh\nexit 90\n", 0o755);
   symlinkSync("/bin/bash", join(f.home, "bin/bash"));
-  const registry = [...officeRegistry, { short: "bun", backends: ["core:bun"] }, { short: "jq", backends: [jq] }];
+  const registry = [...officeRegistry, ...templateRegistry, { short: "bun", backends: ["core:bun"] }, { short: "jq", backends: [jq] }];
 
   write(join(f.home, ".local/share/office/host-tools/bin/mise"), `#!/bin/sh
 set -eu

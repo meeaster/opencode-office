@@ -1,0 +1,9 @@
+# Blocks commits that contain secrets. The commit-hooks package installs git's hook (office up);
+# gitleaks-system runs the secret-scanning package's gitleaks. It scans what is staged, so it takes
+# no file names; upstream's gitleaks-system hook leaves pass_filenames on, which gitleaks refuses.
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # v8.30.1
+    hooks:
+      - id: gitleaks-system
+        pass_filenames: false

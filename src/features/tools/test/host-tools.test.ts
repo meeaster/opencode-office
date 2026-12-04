@@ -238,7 +238,7 @@ test.skipIf(hostPlatform() !== "linux-x64")("once office up applied a mise, setu
 });
 
 test("the office package starts every office at exact versions of the tools the CLI runs", () => {
-  expect(Object.keys(startingVersions())).toEqual(["sops", "age", "gh", "pre-commit"]);
+  expect(Object.keys(startingVersions())).toEqual(["sops", "age", "gh"]);
 
   for (const version of Object.values(startingVersions())) {
     expect(version).toMatch(/^\d+\.\d+\.\d+$/);
@@ -246,7 +246,7 @@ test("the office package starts every office at exact versions of the tools the 
 });
 
 test("an office's own pin of one of these tools is recognized under its registry name or another backend", () => {
-  expect(["sops", "aqua:getsops/sops", "github:getsops/sops[bin=sops]", "gh", "cli/cli", "ubi:cli/cli", "aqua:FiloSottile/age", "pypi:pre-commit", "node", "npm:sops", "aqua:cli/cli-extra"].map(officeToolNamed)).toEqual(["sops", "sops", "sops", "gh", "gh", "gh", "age", "pre-commit", undefined, undefined, undefined]);
+  expect(["sops", "aqua:getsops/sops", "github:getsops/sops[bin=sops]", "gh", "cli/cli", "ubi:cli/cli", "aqua:FiloSottile/age", "node", "npm:sops", "aqua:cli/cli-extra"].map(officeToolNamed)).toEqual(["sops", "sops", "sops", "gh", "gh", "gh", "age", undefined, undefined, undefined]);
 });
 
 test("until the shared tools apply one, the newest copy mise installed or on PATH serves, from any folder; with none, the error says how to install it", async () => {
@@ -340,17 +340,17 @@ test("an install mise fails leaves what it didn't install missing: setup fails n
 });
 
 test("a tool mise installed that doesn't run is named as such, not as a failed download", async () => {
-  // What mise leaves without Python 3: the command is there, but it can't run.
-  const broken = join(installs(), "pre-commit", startingVersions()["pre-commit"], "pre-commit");
+  // The command is there, but it can't run.
+  const broken = join(installs(), "gh", startingVersions().gh, "gh");
 
   mkdirSync(dirname(broken), { recursive: true });
   writeFileSync(broken, "#!/nonexistent/python3\n", { mode: 0o755 });
 
   const printed: Array<string> = [];
 
-  await run(capturingLog(onboarding(await office(), true, undefined, memoryMise({ fail: "pre-commit" })), printed));
+  await run(capturingLog(onboarding(await office(), true, undefined, memoryMise({ fail: "gh" })), printed));
 
-  expect(printed.at(-1)).toBe(`Warning: mise installed pre-commit ${startingVersions()["pre-commit"]} (it needs Python 3), but it doesn't run on this host (\`--version\` fails); install what it needs and rerun office setup`);
+  expect(printed.at(-1)).toBe(`Warning: mise installed gh ${startingVersions().gh}, but it doesn't run on this host (\`--version\` fails); install what it needs and rerun office setup`);
 });
 
 test("office and the generated firewall wrapper use the managed mise ahead of an older mise on PATH", async () => {
@@ -427,7 +427,7 @@ test("setup leaves to the shared tools a tool they apply, and the CLI runs their
   const state = join(dir, "host-state");
   const bin: Record<string, { path: string; sha256: string }> = {};
 
-  for (const command of ["sops", "age", "age-keygen", "gh", "pre-commit"]) {
+  for (const command of ["sops", "age", "age-keygen", "gh"]) {
     const path = join(state, "tools/mise/installs", command, command);
 
     executable(path, `${command} 9.9.9`);

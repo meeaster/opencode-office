@@ -1,7 +1,7 @@
 # Tools the office repository itself needs, in the office's folders only: every folder gets them, and
 # a working repository's own mise.toml adds more. `office up` installs them. A tool wanted in every folder on the machine goes in machine.toml beside this file instead,
 # which applies everywhere through a link in mise's global conf.d; inside the office this file wins.
-# The tools the office CLI itself runs (SOPS, age, gh and pre-commit, for the gitleaks hook) are
+# The tools the office CLI itself runs (SOPS, age and gh) are
 # the office package's shared tools: pinning one here too only overrides it in the office's folders.
 [tools]
 node = "26.13.1"

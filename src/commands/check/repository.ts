@@ -2,7 +2,6 @@ import { Effect, FileSystem, Result, Schema } from "effect";
 import { join } from "node:path";
 
 import { describeIgnoredSkills, ignoredFolders, ignoredSkills } from "../../../packages/office/plugin/ignored-skills.ts";
-import { hookNote, hookState } from "../../features/machine/hook.ts";
 import { changes, describeMove, readApplied, toolsFor, wantedPins } from "../../features/tools/runtime-pins.ts";
 import { claudeNote, describeOutside, scanOutside, sessionPlaces, shadowing, withLoaded } from "../../features/opencode/outside.ts";
 import type { Loaded, Provided } from "../../features/opencode/outside.ts";
@@ -103,10 +102,6 @@ export const gitChecks = Effect.fn("check.gitChecks")(function* (office: Office,
       ? "none in office.yaml: upgrade-tools commits as office cron, other commits use git's own config"
       : `${office.git.name} <${office.git.email}>, the default for the office's cron jobs (a host server's agents use the host's own git config)`,
   );
-
-  const hook = hookNote(yield* hookState(office));
-
-  yield* report(hook.warn ? "warn" : true, "pre-commit hook", hook.detail);
 
   if (office.git?.credentials !== "gh") {
     yield* report(true, "GitHub", "office.yaml doesn't use the host's gh login; only sources that read without a login clone, and agents can't push over HTTPS (add credentials: gh under git: to use it)");

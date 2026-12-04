@@ -2,7 +2,7 @@
 //
 // - mise, which installs everything else, is the one program it keeps privately, in host-tools, off
 //   PATH, at the version the office's shared tools run (src/features/tools/mise/pinned.ts).
-// - SOPS, age (with age-keygen), gh and pre-commit are the required `office` package's tools, which
+// - SOPS, age (with age-keygen) and gh are the required `office` package's tools, which
 //   `office up` applies as the office's shared tools (src/features/tools/). The CLI runs the applied
 //   one; until there is one, the newest copy found serves: one mise installed, found through `mise
 //   ls` and `mise which --tool` (no shims, PATH, link or consent needed, so it works from cron,
@@ -36,33 +36,33 @@ import { displayLines } from "../../report/reporter.ts";
 import { miseInstallCommand } from "./firewall.ts";
 
 /** A command the office CLI runs that comes from the office package's tools. */
-export type OfficeCommand = "sops" | "age" | "age-keygen" | "gh" | "pre-commit";
+export type OfficeCommand = "sops" | "age" | "age-keygen" | "gh";
 
 /** The office package's tool each command comes from, by its mise name. */
-const packageTool = { sops: "sops", age: "age", "age-keygen": "age", gh: "gh", "pre-commit": "pre-commit" } satisfies Record<OfficeCommand, string>;
+const packageTool = { sops: "sops", age: "age", "age-keygen": "age", gh: "gh" } satisfies Record<OfficeCommand, string>;
 
 /** The commands of each of the office package's tools. */
 function commandsOf(tool: string): Array<OfficeCommand> {
-  return tool === "age" ? ["age", "age-keygen"] : tool === "sops" || tool === "gh" || tool === "pre-commit" ? [tool] : [];
+  return tool === "age" ? ["age", "age-keygen"] : tool === "sops" || tool === "gh" ? [tool] : [];
 }
 
-/** What the office's secrets need before anything else; gh and pre-commit only serve what uses them. */
+/** What the office's secrets need before anything else; gh only serves what uses it. */
 export const required: Array<OfficeCommand> = ["sops", "age", "age-keygen"];
 
 /** Every command the CLI runs from the office package's tools. */
-export const officeCommands: Array<OfficeCommand> = ["sops", "age", "age-keygen", "gh", "pre-commit"];
+export const officeCommands: Array<OfficeCommand> = ["sops", "age", "age-keygen", "gh"];
 
 /** The repository each of the office package's tools is built from, which other mise backends name it by. */
-const repositories = { sops: "getsops/sops", age: "filosottile/age", gh: "cli/cli", "pre-commit": "pre-commit/pre-commit" } satisfies Record<string, string>;
+const repositories = { sops: "getsops/sops", age: "filosottile/age", gh: "cli/cli" } satisfies Record<string, string>;
 
 /**
  * Which of the office package's tools a mise.toml key names, or undefined: its registry name, or a
- * backend for the same repository (`aqua:cli/cli`, `github:getsops/sops[bin=sops]`, `pypi:pre-commit`).
+ * backend for the same repository (`aqua:cli/cli`, `github:getsops/sops[bin=sops]`).
  */
 export function officeToolNamed(key: string): string | undefined {
   const name = key.replace(/\[.*\]$/, "").toLowerCase();
 
-  return Object.entries(repositories).find(([tool, repository]) => name === tool || name === `pypi:${tool}` || name === repository || name.endsWith(`:${repository}`))?.[0];
+  return Object.entries(repositories).find(([tool, repository]) => name === tool || name === repository || name.endsWith(`:${repository}`))?.[0];
 }
 
 /** The stable link to the office's gh that git's credential helper names. */
@@ -203,7 +203,7 @@ type Proposal = { tool: string; version: string; current: InstalledTool | undefi
  * `office setup`'s dependencies: mise, privately, then the office package's tools at the versions
  * the office pins, installed by mise into its own install folder. Permission is scoped to this
  * setup invocation, never a persistent auto-update preference: `--install-deps` or one yes covers
- * all of it. SOPS and age are required; gh and pre-commit serve only what uses them.
+ * all of it. SOPS and age are required; gh serves only what uses it.
  */
 export const onboardHostTools = Effect.fn("hostTools.onboard")(function* (
   office: Office,
@@ -330,7 +330,7 @@ export const onboardHostTools = Effect.fn("hostTools.onboard")(function* (
 
   const installed = new Map<OfficeCommand, InstalledTool>();
   const failed: Array<string> = [];
-  // Installed by mise, but `--version` doesn't run, such as pre-commit without Python 3.
+  // Installed by mise, but `--version` doesn't run.
   const broken: Array<string> = [];
 
   for (const [tool, version] of Object.entries(wanted)) {
@@ -344,7 +344,7 @@ export const onboardHostTools = Effect.fn("hostTools.onboard")(function* (
       if (found !== undefined) {
         installed.set(command, found);
       } else if ((yield* misePath(installedMise.path, command, version)) !== undefined) {
-        broken.push(command === "pre-commit" ? `${command} ${version} (it needs Python 3)` : `${command} ${version}`);
+        broken.push(`${command} ${version}`);
       } else {
         failed.push(`${command} ${version}`);
       }
