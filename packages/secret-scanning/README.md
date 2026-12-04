@@ -21,11 +21,12 @@ packages:
       rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # v8.30.1
       hooks:
         - id: gitleaks-system
+          pass_filenames: false
   ```
 
-  `gitleaks-system` runs `gitleaks git --pre-commit --redact --staged --verbose` with the gitleaks on PATH, the package's, so one version serves agents and the hook. An office that already has `.pre-commit-config.yaml` keeps its own; add the hook above to it to scan commits.
+  `gitleaks-system` runs `gitleaks git --pre-commit --redact --staged --verbose` with the gitleaks on PATH, the package's, so one version serves agents and the hook. It scans what is staged, so it takes no file names: upstream's hook leaves `pass_filenames` on, which gitleaks refuses, so keep `pass_filenames: false`. An office that already has `.pre-commit-config.yaml` keeps its own; add the hook above to it to scan commits.
 
 ## Limits
 
 - The hook needs gitleaks on PATH when you commit, which the office's environment (`~/.local/share/office/env.sh`) gives. Without it, the hook fails with gitleaks not found and blocks the commit.
-- Without `commit-hooks`, nothing scans commits: you get gitleaks, no config and no hook.
+- `secret-scanning` alone installs no hook and seeds no config: you get gitleaks only.

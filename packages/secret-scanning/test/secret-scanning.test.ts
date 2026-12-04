@@ -32,7 +32,8 @@ async function synced(packages: ReadonlyArray<string>): Promise<string> {
 test("with commit-hooks, the office gets the gitleaks hook's config", async () => {
   const dir = await synced(["commit-hooks", "secret-scanning"]);
 
-  expect(readFileSync(join(dir, ".pre-commit-config.yaml"), "utf8")).toBe(readFileSync(join(import.meta.dir, "../seed/.pre-commit-config.yaml"), "utf8"));
+  // gitleaks git takes no file names; upstream's gitleaks-system hook passes them unless told not to.
+  expect(readFileSync(join(dir, ".pre-commit-config.yaml"), "utf8")).toContain("      - id: gitleaks-system\n        pass_filenames: false\n");
 });
 
 test("without commit-hooks, it gets no config", async () => {

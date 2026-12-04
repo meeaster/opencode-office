@@ -110,7 +110,10 @@ git status --short
 
 Setup never commits. Commit everything it wrote, which includes `office.yaml`, `office.lock`, `.sops.yaml`, `secrets/*.enc.json` and the office's own files. Working repositories under `repos/` are checkouts of their own, which the office's `.gitignore` keeps out. All of it is safe to commit: the secrets are encrypted, and the private age key lives outside the repository. `.office/` is the tool's and stays out of Git, except `.office/seeds/`, the seed store, which is committed with `office.lock`: sync keeps the rest out through the repository's `info/exclude`, so `git add -A` leaves it alone.
 
+The commit hook runs the office's gitleaks, which is on PATH only through the environment file setup wrote, so source it in this shell first:
+
 ```sh
+. ~/.local/share/office/env.sh
 git add -A && git commit -m "Set up the office"
 ```
 
