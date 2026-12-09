@@ -46,4 +46,4 @@ Portable owner credentials are SOPS-encrypted in `secrets/executor-owner.enc.jso
 - An Executor app's jobs are its code: a schedule or webhook starts a workflow, which can run an OpenCode session in the office (the `opencode` app).
 - Skills at the root (`.agents/skills/`) reach every session in the office, inside working repositories too.
 - `office check` reports drift between `office.yaml` and the folders, and the state of the running services.
-- OpenCode runs on a server on this machine, the one `opencode: { mode: host, url: ... }` in `office.yaml` names; with `managed: true`, office runs it as a systemd user service. Executor runs in a container. After changing the server's address, run `office up`, which redeploys the Executor apps for it.
+- OpenCode runs on this machine as a systemd user service office manages, at the `url` that `opencode:` in `office.yaml` names. Executor runs in a container. After changing the server's address, run `office up`, which redeploys the Executor apps for it. For an office with no OpenCode server, remove `opencode:` and `executor-apps/opencode/`.

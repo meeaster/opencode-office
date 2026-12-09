@@ -10,7 +10,7 @@ Ask the user every question below, together, before you run any command other th
 
 1. **Office name**: lowercase letters, digits and dashes, such as `home` or `acme`. It names the office's Docker containers and the state folder.
 2. **Folder**: where the office repository goes. It must not exist yet, or must be empty. Default: `~/office`.
-3. **OpenCode server**: the office's sessions run on an OpenCode server on this machine, so agents work directly on it. Either one that already runs here (the OpenCode background service, or `opencode serve`), named by its URL, or, on Linux, one the office runs as a systemd user service (`managed: true`). Ask which, and the URL.
+3. **OpenCode server**: the office's sessions run on an OpenCode server on this machine, so agents work directly on it. The office runs it as a systemd user service (Linux with systemd) at a loopback URL; the default is `http://127.0.0.1:49374`, OpenCode's background service port. Ask for the URL, or whether the office should have no OpenCode server.
 4. **Working repositories**: the Git repositories the user works in from this office, each with a folder name, one line on what it holds and, when it has one, its clone URL, such as `notes`: "reading and research notes". None is fine. A repository without a URL is listed for sessions; the user creates or moves its checkout into `repos/<name>/` themselves.
 5. **Executor owner email**: a real address in the form `user@domain.tld`. It becomes the login of the office's Executor account. `office setup` generates the password and stores it encrypted. You never see it.
 6. **Commit identity**: the name and email the office commits as. Offer the output of `git config --global user.name` and `git config --global user.email` if they are set.
@@ -78,7 +78,7 @@ cd <folder>
     email: <commit email>
     # credentials: gh
   ```
-- Set `opencode:`'s `url` to the user's server, with `managed: true` if the office runs it, as the comment above it in `office.yaml` shows, and follow README.md's "OpenCode on the host". The step that copies the OpenCode server's password into the state folder handles a credential, so the user runs it.
+- Set `opencode:`'s `url` to the user's address, as the comment above it in `office.yaml` shows; for an office with no OpenCode server, remove the `opencode:` block and `executor-apps/opencode/`. Then follow README.md's "OpenCode on the host". The step that copies the OpenCode server's password into the state folder handles a credential, so the user runs it.
 
 **Run setup once, unattended**, from the office folder:
 
