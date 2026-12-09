@@ -195,7 +195,7 @@ function nextLine(text: string, at: number): number {
 
 /**
  * The edit that sets one runtime's version under `tools`: the
- * version's text replaced in the short form (`opencode: 2.3.2`) or in a mapping, flow or block
+ * version's text replaced in the short form (`mise: 2026.11.7`) or in a mapping, flow or block
  * (`{ version: 2.3.2, minimum_release_age: 0d }`), in the quotes it had; a mapping without one gets
  * `version` first; a runtime the block doesn't list is added after its last entry, in the short form.
  */

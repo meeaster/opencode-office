@@ -5,6 +5,7 @@ import { Result, Schema } from "effect";
 import { decode, decodeOptions, issueLines, openDecodeOptions, parseJson } from "../../src/parse.ts";
 import { parsePackageLock, parseToolLock } from "../../src/lock-schema.ts";
 import { mappingOf } from "../../src/schema.ts";
+import { lockSections } from "../../src/versions.ts";
 
 const Entry = Schema.Struct({ url: Schema.String.annotate({ message: "must be text" }), tags: Schema.optionalKey(Schema.Array(Schema.String)) });
 const Document = Schema.Struct({ name: Schema.String, references: Schema.Array(Entry) });
@@ -47,4 +48,13 @@ test("office.lock's keyed sections keep any key as an entry, name a bad key, and
   expect(parsePackageLock({ notes: { repo: "r", path: "p", ref: "v1", commit: "abc" } })).toEqual(Result.fail(["packages.notes.commit: must be a full 40-character commit SHA"]));
   expect(parsePackageLock([])).toEqual(Result.fail(["packages: must be a mapping"]));
   expect(parseToolLock({ bun: { version: "1.2.3" }, "core:node": { version: "-1" } })).toEqual(Result.fail(["tools.bun: must be a backend-qualified tool, such as core:bun", "tools.core:node.version: must be an exact version"]));
+});
+
+test("office.lock rejects a leftover opencode runtime as an unknown top-level key", () => {
+  const sections = lockSections("opencode: { version: 2.3.0, digest: sha256:abc }\n");
+
+  expect(sections.unknown?.message).toContain("top-level key office doesn't know: opencode");
+  expect(sections.runtime.ok).toBe(false);
+  expect(sections.packages.ok).toBe(false);
+  expect(sections.tools.ok).toBe(false);
 });

@@ -17,7 +17,6 @@ export type Pin = Lock[PinnedTool];
 
 /** What a new office starts at, and what a runtime office.yaml gives no version runs. */
 export const defaultPins: Lock = {
-  opencode: { version: "2.3.0", digest: "sha256:fc0f81522aceeabac47693d88389efa2bc517ce74c2c38fd6967819fcc6e4d3b" },
   executor: { version: "2.0.0-beta.49", digest: "sha256:cc693691db13635ad5abb456fa132634816ec7acc73f04bd6b8932e0a8c45038" },
   mise: { version: "2026.11.7", digest: "sha256:8f5426d9971eaf713b37509749174ca69cf2f08b8b25e389168dcfcab9cd1a4d" },
   sfw: {

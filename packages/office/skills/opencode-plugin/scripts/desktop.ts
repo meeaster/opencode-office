@@ -5,7 +5,7 @@
 //   bun desktop.ts reload --root <folder printed by start>    (copies the package's rebuilt bundle in)
 //   bun desktop.ts stop --root <folder printed by start> [--keep]
 //
-// The app is the release build for the OpenCode version the office's server runs (else the one office.yaml pins),
+// The app is the release build for the OpenCode version the office's server runs (else the installed OpenCode version),
 // downloaded on first use from the anomalyco/opencode GitHub release, checked against that release's SHA256SUMS and
 // kept in $XDG_CACHE_HOME/office/opencode-desktop/, beside a copy whose debug gate is patched open. Runs with nothing but Bun.
 import { spawn } from "node:child_process";
@@ -58,30 +58,22 @@ function isRun(value: unknown): value is Run {
   return isObject(value) && "root" in value && typeof value.root === "string" && "bundle" in value && typeof value.bundle === "string" && "panel" in value && typeof value.panel === "string" && "cdpPort" in value && typeof value.cdpPort === "number";
 }
 
-/** What office.yaml says of OpenCode: the version it pins and its server's URL. */
+/** What office.yaml says of OpenCode's server URL. */
 export interface OfficeSettings {
-  readonly pin?: string;
   readonly url?: string;
 }
 
-/**
- * From the nearest office.yaml at or above `from`: the OpenCode version it pins (`tools.opencode`, a version or a
- * mapping with `version`) and its server's URL (`opencode.url`).
- */
+/** From the nearest office.yaml at or above `from`: the server's URL (`opencode.url`). */
 export function officeSettings(from: string): OfficeSettings {
   for (let dir = resolve(from); ; dir = dirname(dir)) {
     const file = join(dir, "office.yaml");
 
     if (existsSync(file)) {
       const office: unknown = Bun.YAML.parse(readFileSync(file, "utf8"));
-      const tools = isObject(office) && "tools" in office ? office.tools : undefined;
-      const entry = isObject(tools) && "opencode" in tools ? tools.opencode : undefined;
-      const version = isObject(entry) ? ("version" in entry ? entry.version : undefined) : entry;
       const server = isObject(office) && "opencode" in office ? office.opencode : undefined;
       const url = isObject(server) && "url" in server ? server.url : undefined;
-      const pinned: OfficeSettings = typeof version === "string" ? { pin: version } : {};
 
-      return typeof url === "string" ? { ...pinned, url } : pinned;
+      return typeof url === "string" ? { url } : {};
     }
 
     if (dirname(dir) === dir) {
@@ -92,6 +84,24 @@ export function officeSettings(from: string): OfficeSettings {
 
 /** A release version, safe as a folder name. */
 const releaseVersion = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
+
+/** The installed OpenCode's release version, preferring its native installation to PATH. */
+export function installedVersion(): string | undefined {
+  for (const binary of [join(homedir(), ".opencode/bin/opencode"), "opencode"]) {
+    try {
+      const result = Bun.spawnSync([binary, "--version"], { stdout: "pipe", stderr: "ignore" });
+      const version = result.stdout.toString().trim();
+
+      if (result.success && releaseVersion.test(version)) {
+        return version;
+      }
+    } catch {
+      // Try the next installation.
+    }
+  }
+
+  return undefined;
+}
 
 /** A server URL's origin, with `localhost` as `127.0.0.1` as office compares them. */
 function loopbackOrigin(url: string): string {
@@ -130,27 +140,14 @@ export async function serverVersion(url: string, stateHome: string): Promise<str
   }
 }
 
-/** The app's version, and a warning when the server and the pin differ. */
+/** The app's version. */
 export interface VersionChoice {
   readonly version?: string;
-  readonly warning?: string;
 }
 
-/** The app's version: `--version`, else the running server's, else the pin; with a warning when the server and the pin differ. */
-export function chooseVersion(choice: { flag?: string; pin?: string; server?: string }): VersionChoice {
-  if (choice.flag !== undefined) {
-    return { version: choice.flag };
-  }
-
-  if (choice.server === undefined) {
-    return { version: choice.pin };
-  }
-
-  if (choice.pin === undefined || choice.pin === choice.server) {
-    return { version: choice.server };
-  }
-
-  return { version: choice.server, warning: `the office's OpenCode server runs ${choice.server}, but office.yaml pins ${choice.pin}; using ${choice.server}` };
+/** The app's version: `--version`, else the running server's, else the installed version. */
+export function chooseVersion(choice: { flag?: string; server?: string; installed?: string }): VersionChoice {
+  return { version: choice.flag ?? choice.server ?? choice.installed };
 }
 
 async function download(url: string, target: string): Promise<void> {
@@ -396,15 +393,12 @@ async function start(flags: { package?: string; version?: string; project?: stri
   const packageDir = resolve(flags.package);
   const office = flags.version === undefined ? officeSettings(packageDir) : {};
   const server = office.url === undefined ? undefined : await serverVersion(office.url, process.env.XDG_STATE_HOME ?? join(homedir(), ".local/state"));
-  const choice = chooseVersion({ flag: flags.version, pin: office.pin, server });
-  const version = choice.version ?? fail("no OpenCode version under tools in an office.yaml above the package, and no server answering at its opencode.url; pass --version <x.y.z>");
+  const installed = flags.version === undefined && server === undefined ? installedVersion() : undefined;
+  const choice = chooseVersion({ flag: flags.version, server, installed });
+  const version = choice.version ?? fail("no server answering with a release version at opencode.url and no installed opencode release version; pass --version <x.y.z>");
 
   if (!releaseVersion.test(version)) {
     fail(`${version} isn't an OpenCode release version (x.y.z)`);
-  }
-
-  if (choice.warning !== undefined) {
-    console.error(`desktop: ${choice.warning}`);
   }
 
   // Checked before the first run's download.

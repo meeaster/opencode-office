@@ -30,7 +30,6 @@ test("pin looks up only a version that is neither held nor the default, and fail
   const github = fakeGitHubReleases({ images: { [`${executorImage}:2.0.0-beta.50`]: digest(5) } });
 
   expect(await run(pin(await readOffice(dir)).pipe(Effect.provide(github.layer)))).toEqual([
-    `pinned opencode (none) → ${defaultPins.opencode.version} ${defaultPins.opencode.digest}`,
     `pinned executor (none) → 2.0.0-beta.50 ${digest(5)}`,
     `pinned mise (none) → 2026.11.7 ${defaultPins.mise.digest}`,
     `pinned sfw (none) → ${defaultPins.sfw.version} ${defaultPins.sfw.digest}`,
@@ -52,9 +51,8 @@ test("upgrade-tools moves each runtime to the newest release old enough at the t
         githubRelease("v2026.11.12", "2026-11-12T00:00:00Z", { assets: { "mise-v2026.11.12-linux-x64": digest(2) } }),
       ],
       "UsefulSoftwareCo/executor": [githubRelease("executor@2.0.0-beta.50", "2026-11-01T00:00:00Z", { prerelease: true })],
-      "SocketDev/sfw-free": [],
     },
-    failing: { "anomalyco/opencode": "rate limited" },
+    failing: { "SocketDev/sfw-free": "rate limited" },
   });
   const office = await readOffice(dir);
 
@@ -64,10 +62,10 @@ test("upgrade-tools moves each runtime to the newest release old enough at the t
 
   expect(bump).toEqual({
     moves: [{ tool: "mise", from: "2026.11.7", to: "2026.11.12" }],
-    failures: ["opencode: skipped, its release lookup failed (GitHub refused the request for anomalyco/opencode's releases (HTTP 403, probably its rate limit for requests without a login))"],
+    failures: ["sfw: skipped, its release lookup failed (GitHub refused the request for SocketDev/sfw-free's releases (HTTP 403, probably its rate limit for requests without a login))"],
     changed: ["office.yaml", "office.lock"],
   });
   expect(readFileSync(join(dir, "office.yaml"), "utf8")).toContain("  mise: 2026.11.12 # the office's mise\n");
   expect((await run(readLock(dir)))?.mise).toEqual({ version: "2026.11.12", digest: digest(2) });
-  expect(github.asked.toSorted()).toEqual([`image ${executorImage}:2.0.0-beta.50`, "releases SocketDev/sfw-free", "releases UsefulSoftwareCo/executor", "releases anomalyco/opencode", "releases jdx/mise"]);
+  expect(github.asked.toSorted()).toEqual([`image ${executorImage}:2.0.0-beta.50`, "releases SocketDev/sfw-free", "releases UsefulSoftwareCo/executor", "releases jdx/mise"]);
 });

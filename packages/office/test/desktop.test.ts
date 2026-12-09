@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -69,11 +69,49 @@ test.each([
   expect(readFileSync(join(stock, "squashfs-root/resources/app.asar"))).toEqual(before);
 });
 
-test("chooseVersion prefers --version, then the running server's with a warning when it differs, then the pin", () => {
-  expect(chooseVersion({ flag: "2.3.0", pin: "2.4.3", server: "2.4.4" })).toEqual({ version: "2.3.0" });
-  expect(chooseVersion({ pin: "2.4.3", server: "2.4.4" })).toEqual({ version: "2.4.4", warning: "the office's OpenCode server runs 2.4.4, but office.yaml pins 2.4.3; using 2.4.4" });
-  expect(chooseVersion({ pin: "2.4.3", server: "2.4.3" })).toEqual({ version: "2.4.3" });
-  expect(chooseVersion({ pin: "2.4.3" })).toEqual({ version: "2.4.3" });
+test("chooseVersion prefers --version, then the running server, then the installed version", () => {
+  expect(chooseVersion({ flag: "2.3.0", server: "2.4.4", installed: "2.4.3" })).toEqual({ version: "2.3.0" });
+  expect(chooseVersion({ server: "2.4.4", installed: "2.4.3" })).toEqual({ version: "2.4.4" });
+  expect(chooseVersion({ installed: "2.4.3" })).toEqual({ version: "2.4.3" });
+  expect(chooseVersion({})).toEqual({ version: undefined });
+});
+
+test("installedVersion prefers the native installation, falls back to PATH, and rejects invalid output", () => {
+  const root = temporary();
+  const home = join(root, "home");
+  const bin = join(root, "bin");
+  const native = join(home, ".opencode/bin/opencode");
+  const pathBinary = join(bin, "opencode");
+  const module = new URL("../skills/opencode-plugin/scripts/desktop.ts", import.meta.url).href;
+
+  mkdirSync(home, { recursive: true });
+  mkdirSync(bin, { recursive: true });
+  write(pathBinary, "#!/bin/sh\nprintf '2.4.3\\n'\n");
+  chmodSync(pathBinary, 0o755);
+  write(native, "#!/bin/sh\nprintf '2.4.4\\n'\n");
+  chmodSync(native, 0o755);
+
+  const readVersion = () => {
+    const result = Bun.spawnSync([process.execPath, "--no-install", "--no-env-file", "-e", `import { installedVersion } from ${JSON.stringify(module)}; console.log(installedVersion() ?? "missing")`], {
+      env: { ...process.env, HOME: home, PATH: bin },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    expect(result.stderr.toString()).toBe("");
+    expect(result.exitCode).toBe(0);
+    return result.stdout.toString().trim();
+  };
+
+  expect(readVersion()).toBe("2.4.4");
+  write(native, "#!/bin/sh\nprintf 'not-a-release\\n'\n");
+  expect(readVersion()).toBe("2.4.3");
+  rmSync(native);
+  expect(readVersion()).toBe("2.4.3");
+  write(pathBinary, "#!/bin/sh\nprintf '2.4.3\\n'\nexit 1\n");
+  expect(readVersion()).toBe("missing");
+  rmSync(pathBinary);
+  expect(readVersion()).toBe("missing");
 });
 
 test("serverVersion asks <url>/api/info with the password OpenCode registered for that server, and is undefined without a release version", async () => {
@@ -102,11 +140,13 @@ test("serverVersion asks <url>/api/info with the password OpenCode registered fo
   expect(await serverVersion(url, state)).toBeUndefined();
 });
 
-test("officeSettings reads the pin and the server URL from the office.yaml above a folder", () => {
+test("officeSettings reads the server URL from the nearest office.yaml above a folder", () => {
   const office = temporary();
 
   write(join(office, "office.yaml"), "opencode:\n  url: http://127.0.0.1:4096\ntools:\n  opencode: { version: 2.4.3, minimum_release_age: 0d }\n");
   mkdirSync(join(office, "packages/projects"), { recursive: true });
 
-  expect(officeSettings(join(office, "packages/projects"))).toEqual({ pin: "2.4.3", url: "http://127.0.0.1:4096" });
+  expect(officeSettings(join(office, "packages/projects"))).toEqual({ url: "http://127.0.0.1:4096" });
+  write(join(office, "packages/office.yaml"), "tools:\n  opencode: 2.4.3\n");
+  expect(officeSettings(join(office, "packages/projects"))).toEqual({});
 });

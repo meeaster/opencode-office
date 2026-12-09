@@ -153,7 +153,7 @@ const Opencode = Schema.Struct({
  * The tools whose versions an office pins in office.yaml. sfw is Socket Firewall, which every
  * package download goes through (src/features/tools/sfw.ts).
  */
-export const pinnedTools = ["opencode", "executor", "mise", "sfw"] as const;
+export const pinnedTools = ["executor", "mise", "sfw"] as const;
 
 export type PinnedTool = (typeof pinnedTools)[number];
 
@@ -184,17 +184,16 @@ function runtimeEntry(tool: PinnedTool) {
   return Schema.Union([entry, pinned]).annotate({ message });
 }
 
-const toolsMessage = "must be a mapping of opencode, executor, mise and sfw";
+const toolsMessage = "must be a mapping of executor, mise and sfw";
 
 /**
  * The runtimes an office runs: each a version or a mapping with its own release age, which
  * otherwise is the office's `minimum_release_age` (default 3d).
  */
 const Tools = Schema.NullOr(
-  mappingKeys(toolsMessage, pinnedTools, (key) => `has an unknown key ${key}: tools maps opencode, executor, mise and sfw`).pipe(
+  mappingKeys(toolsMessage, pinnedTools, (key) => `has an unknown key ${key}: tools maps executor, mise and sfw`).pipe(
     Schema.decodeTo(
       Schema.Struct({
-        opencode: Schema.optionalKey(runtimeEntry("opencode")),
         executor: Schema.optionalKey(runtimeEntry("executor")),
         mise: Schema.optionalKey(runtimeEntry("mise")),
         sfw: Schema.optionalKey(runtimeEntry("sfw")),
@@ -391,7 +390,7 @@ export function resolveTools(config: Pick<OfficeConfig, "tools" | "minimum_relea
   const entries = config.tools ?? {};
   const general = config.minimum_release_age ?? defaultReleaseAge;
   const runtime = (tool: PinnedTool): Runtime => ({ version: entries[tool]?.version, minimumReleaseAge: entries[tool]?.minimum_release_age ?? general });
-  const runtimes = { opencode: runtime("opencode"), executor: runtime("executor"), mise: runtime("mise"), sfw: runtime("sfw") } satisfies Record<PinnedTool, Runtime>;
+  const runtimes = { executor: runtime("executor"), mise: runtime("mise"), sfw: runtime("sfw") } satisfies Record<PinnedTool, Runtime>;
 
   return { minimumReleaseAge: general, runtimes, pinsVersions: pinnedTools.some((tool) => entries[tool]?.version !== undefined), socketFirewall: entries.sfw?.enabled ?? true };
 }

@@ -56,10 +56,10 @@ export const wantedPins = Effect.fn("runtimePins.wantedPins")(function* (office:
   return lock;
 });
 
-/** What `office up` last applied, and the highest OpenCode and Executor this office has run. */
+/** What `office up` last applied, and the highest Executor this office has run. */
 const Applied = Schema.Struct({
   pins: Lock,
-  highest: Schema.Struct({ opencode: Version, executor: Version }),
+  highest: Schema.Struct({ executor: Version }),
   // Read and never used: nothing writes it now, but a state folder may still hold it.
   refreshed: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\d{4}-(?:0[1-9]|1[0-2])-(?:[12]\d|0[1-9]|3[01])[T ](?:0\d|1\d|2[0-3])(?::[0-5]\d){2}(?:\.\d{1,9})?(?:Z| ?[+-](?:0\d|1\d|2[0-3])(?::?[0-5]\d)?)$/u, { expected: "an ISO timestamp" }))),
 });
@@ -93,19 +93,16 @@ export const readApplied = Effect.fn("runtimePins.readApplied")(function* (offic
   return result.success;
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
-/** Records `pins` as what `office up` applied, keeping the highest OpenCode and Executor ever applied. */
+/** Records `pins` as what `office up` applied, keeping the highest Executor ever applied. */
 export const writeApplied = Effect.fn("runtimePins.writeApplied")(function* (office: Pick<Office, "state">, pins: Lock) {
   const fs = yield* FileSystem.FileSystem;
   const before = yield* readApplied(office);
 
-  const higher = (tool: "opencode" | "executor") => {
-    const previous = before?.highest[tool];
-
-    return previous !== undefined && compareVersions(previous, pins[tool].version) > 0 ? previous : pins[tool].version;
-  };
+  const previous = before?.highest.executor;
+  const highest = previous !== undefined && compareVersions(previous, pins.executor.version) > 0 ? previous : pins.executor.version;
 
   yield* fs.makeDirectory(office.state, { recursive: true });
-  yield* fs.writeFileString(appliedPath(office), `${JSON.stringify({ pins, highest: { opencode: higher("opencode"), executor: higher("executor") } }, null, 2)}\n`);
+  yield* fs.writeFileString(appliedPath(office), `${JSON.stringify({ pins, highest: { executor: highest } }, null, 2)}\n`);
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** The tools whose applied pin differs from the wanted one, among those `office up --upgrade` moves: what `office up` applies, and the mise the shared tools run. */

@@ -38,8 +38,7 @@ opencode:
 minimum_release_age: 3d
 
 # The runtimes' versions: Executor's, which office up runs; mise's, which installs the packages'
-# shared tools; and sfw's, which office up installs on the machine. opencode is recorded with its
-# checksum too, but office doesn't install it. office.lock (its runtime pins
+# shared tools; and sfw's, which office up installs on the machine. office.lock (its runtime pins
 # written by `office pin`; don't edit it) holds their checksums: run `office pin` after changing a
 # version by hand. The daily upgrade-tools job bumps them; `office up --upgrade` applies a bump,
 # `office up` never does. Give a runtime its own age with the mapping form, as executor has: it
@@ -50,7 +49,6 @@ minimum_release_age: 3d
 # ~/.local/share/office/env.sh, which you source from your shell). To turn it off, write sfw as
 # { version: ..., enabled: false }; the release age still applies.
 tools:
-  opencode: __OPENCODE_VERSION__
   executor: { version: __EXECUTOR_VERSION__, minimum_release_age: 7d }
   mise: __MISE_VERSION__
   sfw: __SFW_VERSION__

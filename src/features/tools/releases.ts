@@ -1,4 +1,4 @@
-// Looks up the releases of the four tools office.yaml pins, on GitHub and (for Executor's image)
+// Looks up the releases of the three tools office.yaml pins, on GitHub and (for Executor's image)
 // its registry, without a login. Each tool's releases are filtered by tag to the line the office
 // runs, aged against the office's minimum release age, and the highest version wins.
 import { Clock, Effect } from "effect";
@@ -24,7 +24,6 @@ type Source = {
 };
 
 const sources: Record<PinnedTool, Source> = {
-  opencode: { repo: "anomalyco/opencode", tag: /^v(\d+\.\d+\.\d+)$/, prereleases: false, asset: () => "opencode-linux-x64.tar.gz", platforms: undefined },
   mise: { repo: "jdx/mise", tag: /^v(\d+\.\d+\.\d+)$/, prereleases: false, asset: (version) => `mise-v${version}-linux-x64`, platforms: undefined },
   executor: { repo: "UsefulSoftwareCo/executor", tag: /^executor@(2\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)$/, prereleases: true, asset: undefined, platforms: undefined },
   // Socket Firewall publishes no checksum file; GitHub's digest of each release file is what the lock holds.

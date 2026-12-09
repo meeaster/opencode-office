@@ -30,19 +30,17 @@ test("upgrade-tools changes only the version of each form of a tools entry, keep
   const text = `name: t
 # The tools.
 tools:
-  opencode: { version: 2.3.2, minimum_release_age: 0d }  # flow
   mise: '2026.11.9'  # short, quoted
   executor:
     # Betas almost daily.
     minimum_release_age: 7d
     version: "2.0.0-beta.49"
-  sfw: { enabled: false }
+  sfw: { version: 1.16.0, enabled: false }
 # After tools.
 plugins: []
 `;
 
   const result = edited(text, [
-    { tool: "opencode", to: "2.3.5" },
     { tool: "executor", to: "2.0.0-beta.52" },
     { tool: "mise", to: "2026.11.10" },
     { tool: "sfw", to: "1.17.0" },
@@ -51,7 +49,6 @@ plugins: []
   expect(result).toBe(`name: t
 # The tools.
 tools:
-  opencode: { version: 2.3.5, minimum_release_age: 0d }  # flow
   mise: '2026.11.10'  # short, quoted
   executor:
     # Betas almost daily.
@@ -61,22 +58,22 @@ tools:
 # After tools.
 plugins: []
 `);
-  expect(versionsOf(result)).toEqual({ opencode: "2.3.5", executor: "2.0.0-beta.52", mise: "2026.11.10", sfw: "1.17.0" });
+  expect(versionsOf(result)).toEqual({ executor: "2.0.0-beta.52", mise: "2026.11.10", sfw: "1.17.0" });
 
-  const block = "name: t\ntools:\n  mise: 2026.11.9\n  opencode:\n    minimum_release_age: 1d\nplugins: []\n";
+  const block = "name: t\ntools:\n  mise: 2026.11.9\n  sfw:\n    minimum_release_age: 1d\nplugins: []\n";
 
-  expect(edited(block, [{ tool: "mise", to: "2026.11.10" }, { tool: "opencode", to: "2.3.5" }])).toBe("name: t\ntools:\n  mise: 2026.11.10\n  opencode:\n    version: 2.3.5\n    minimum_release_age: 1d\nplugins: []\n");
+  expect(edited(block, [{ tool: "mise", to: "2026.11.10" }, { tool: "sfw", to: "1.17.0" }])).toBe("name: t\ntools:\n  mise: 2026.11.10\n  sfw:\n    version: 1.17.0\n    minimum_release_age: 1d\nplugins: []\n");
 });
 
 test("a runtime tools doesn't list is added after its last entry, in the short form", () => {
   const text = "name: t\ntools:\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n# Next.\nplugins: []\n";
 
-  expect(edited(text, [{ tool: "opencode", to: "2.3.5" }])).toBe("name: t\ntools:\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n  opencode: 2.3.5\n# Next.\nplugins: []\n");
-  expect(edited("name: t\ntools:\n    opencode: 2.3.2", [{ tool: "sfw", to: "1.17.0" }])).toBe("name: t\ntools:\n    opencode: 2.3.2\n    sfw: 1.17.0\n");
+  expect(edited(text, [{ tool: "sfw", to: "1.17.0" }])).toBe("name: t\ntools:\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n  sfw: 1.17.0\n# Next.\nplugins: []\n");
+  expect(edited("name: t\ntools:\n    mise: 2026.11.9", [{ tool: "sfw", to: "1.17.0" }])).toBe("name: t\ntools:\n    mise: 2026.11.9\n    sfw: 1.17.0\n");
 });
 
 test("a tools block the writer can't edit safely is left for the user", () => {
-  expect(setVersions("name: t\ntools: { opencode: 2.3.2 }\n", [{ tool: "sfw", to: "1.17.0" }])).toEqual(Result.fail("set tools.sfw to 1.17.0 in office.yaml by hand"));
+  expect(setVersions("name: t\ntools: { mise: 2026.11.9 }\n", [{ tool: "sfw", to: "1.17.0" }])).toEqual(Result.fail("set tools.sfw to 1.17.0 in office.yaml by hand"));
 });
 
 test("batch lookup honors the age and leaves ranges and failed installs alone; machine.toml waits until the packages load", () => {
@@ -128,15 +125,14 @@ test("upgrade-tools waits a runtime's own age, else the office's, and the office
     expect(ageFor(await readOffice(dir))).toBe("3d");
     expect(ageFor(await readOffice(dir), "sfw")).toBe("3d");
 
-    writeFileSync(join(dir, "office.yaml"), "name: ages\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nminimum_release_age: 1d\ntools:\n  opencode: { version: 2.3.2, minimum_release_age: 0d }\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n  mise: 2026.11.9\n");
+    writeFileSync(join(dir, "office.yaml"), "name: ages\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nminimum_release_age: 1d\ntools:\n  sfw: { version: 1.16.0, minimum_release_age: 0d }\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n  mise: 2026.11.9\n");
 
     const office = await readOffice(dir);
 
     expect(ageFor(office)).toBe("1d");
-    expect(ageFor(office, "opencode")).toBe("0d");
+    expect(ageFor(office, "sfw")).toBe("0d");
     expect(ageFor(office, "executor")).toBe("7d");
     expect(ageFor(office, "mise")).toBe("1d");
-    expect(ageFor(office, "sfw")).toBe("1d");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
