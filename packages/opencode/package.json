@@ -1,11 +1,16 @@
 {
   "name": "@office/opencode",
-  "description": "OpenCode delivery: packages register a native server plugin directory and a desktop panel bundle with opencode.plugins.add and opencode.panels.add, and office sync links the plugin into the office root's .opencode/plugins/ and installs the panel on the desktop app's machine. Packages set OpenCode config keys with opencode.config.add, which the managed server receives in OPENCODE_CONFIG_CONTENT.",
+  "description": "OpenCode's native launcher, installed by its own installer and upgraded daily, and delivery of package plugins, desktop panels and configuration to the managed server.",
   "private": true,
   "exports": {
     ".": "./handles.ts"
   },
   "office": {
-    "definition": "./office.ts"
+    "definition": "./office.ts",
+    "dependencies": [
+      "@office/cron",
+      "@office/mise-integration",
+      "@office/tools"
+    ]
   }
 }

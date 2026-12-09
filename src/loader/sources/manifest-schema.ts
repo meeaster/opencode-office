@@ -95,19 +95,6 @@ const HostValue = Schema.Union([Schema.String, number(hostValueType), Schema.Boo
   }),
 );
 
-const hostEnvValue = "must be a value, or { value, when: host or managed-host }";
-
-/**
- * A variable a package's `host.env` sets: its value, or `{ value, when }`. `when` reads as a cron
- * job's does: `managed-host` only while office manages the OpenCode server, `host` (or none) always.
- */
-const HostEnvEntry = Schema.Union([
-  HostValue,
-  mappingOf({ value: HostValue, when: optionalField(Schema.Literals(["host", "managed-host"]).annotate({ message: "must be host or managed-host" })) }, hostEnvValue),
-]).annotate({ message: hostEnvValue });
-
-export type HostEnvEntry = typeof HostEnvEntry.Type;
-
 /** A file in the package, by a relative path without `..`. */
 function PackageFile(extension: string, example: string) {
   return Schema.String.check(
@@ -323,7 +310,7 @@ export function packageManifestSchema(packageName: string) {
       secrets: withDefault(recordOf(Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]*$/, { message: "must be an environment variable name in capitals" })), PackageSecret, secretsMessage), () => ({}), secretsMessage, true),
       host: optionalField(mappingOf({
         path: withDefault(Schema.mutable(Schema.Array(HostPathEntry)).annotate({ message: hostPathMessage }), () => [], hostPathMessage, true),
-        env: withDefault(recordOf(HostVariable, HostEnvEntry, envMessage), () => ({}), envMessage, true),
+        env: withDefault(recordOf(HostVariable, HostValue, envMessage), () => ({}), envMessage, true),
       }), mapping),
       // The label on Docker resources its services create themselves, which `office down` removes.
       spawns: optionalField(SpawnsBlock, mapping),

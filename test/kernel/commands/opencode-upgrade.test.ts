@@ -82,7 +82,7 @@ function fixture(): void {
   // packages it imports, linked as a package set links them.
   mkdirSync(join(root, ".office/node_modules/@office"), { recursive: true });
 
-  for (const name of ["tools", "cron", "opencode"]) {
+  for (const name of ["tools", "cron", "mise-integration", "opencode"]) {
     const source = toolPath(`packages/${name}`);
 
     cpSync(source, join(dirname(pkg), name), { recursive: true, filter: path => !path.slice(source.length).includes("/test") });
@@ -184,7 +184,7 @@ function calls(): Array<string> {
 
 test.skipIf(process.platform !== "linux")("a manual upgrade screens the native upgrade, restarts only for changed OpenCode and verifies the new PID", async () => {
   fixture();
-  expect((await cronJobs()).find(job => job.id === "package.office.upgrade-opencode")?.calendar).toBe("*-*-* 07:30:00 UTC");
+  expect((await cronJobs()).find(job => job.id === "package.opencode.upgrade")?.calendar).toBe("*-*-* 07:30:00 UTC");
   const office = await readOffice(root);
   const vars = Object.fromEntries((await run(hostEnvironment(office, []))).environment.variables);
 
@@ -201,15 +201,15 @@ test.skipIf(process.platform !== "linux")("a manual upgrade screens the native u
   expect(calls().filter((call) => call === "try-restart")).toHaveLength(1);
 });
 
-test.skipIf(process.platform !== "linux")("the package schedule can change, but its predicate and managed-only environment policy stay fixed", async () => {
+test.skipIf(process.platform !== "linux")("the package schedule can change; its job remains without a server, but the environment policy stays server-only", async () => {
   fixture();
   const yaml = readFileSync(join(root, "office.yaml"), "utf8");
-  const override = `packages: [{name: cron, settings: {overrides: {package.office.upgrade-opencode: {schedule: '15 9 * * *'}}}}]\n`;
+  const override = `packages: [{name: cron, settings: {overrides: {package.opencode.upgrade: {schedule: '15 9 * * *'}}}}]\n`;
 
   write("office.yaml", yaml + override);
-  expect((await cronJobs()).find(job => job.id === "package.office.upgrade-opencode")?.calendar).toBe("*-*-* 09:15:00 UTC");
+  expect((await cronJobs()).find(job => job.id === "package.opencode.upgrade")?.calendar).toBe("*-*-* 09:15:00 UTC");
   write("office.yaml", yaml.replace(/^opencode: .*\n/m, "") + override);
-  expect((await cronJobs()).map(job => job.id).sort()).toEqual(["package.office.upgrade-tools"]);
+  expect((await cronJobs()).map(job => job.id).sort()).toEqual(["package.office.upgrade-tools", "package.opencode.upgrade"]);
   expect(Object.fromEntries((await run(hostEnvironment(await readOffice(root), []))).environment.variables)).not.toHaveProperty("OPENCODE_DISABLE_AUTOUPDATE");
   expect(calls()).toEqual([]);
 });
@@ -251,16 +251,16 @@ test.skipIf(process.platform !== "linux")("with its job disabled, the scheduled 
   fixture();
   const yaml = readFileSync(join(root, "office.yaml"), "utf8");
 
-  write("office.yaml", `${yaml}packages: [{name: cron, settings: {overrides: {package.office.upgrade-opencode: {enabled: false}}}}]\n`);
+  write("office.yaml", `${yaml}packages: [{name: cron, settings: {overrides: {package.opencode.upgrade: {enabled: false}}}}]\n`);
   const office = await readOffice(root);
   const gathered = await run(gatherPackages(office));
   const settings = Schema.decodeUnknownSync(cron.settings!)(gathered.packages.find(item => item.entry.name === "cron")?.settings ?? {});
   const runJob = cron.commands?.["cron run"]?.run;
 
   // What the job's timer runs: `office cron run <id>`, which reads the job's eligibility now.
-  const failure = await run(Effect.flip(runJob!({ office: officeInfo(office), machineData: machineData(office, "cron"), entries: gathered.entries, settings, args: ["package.office.upgrade-opencode"], replaceSetting: refuse, updateExcluded: refuse })));
+  const failure = await run(Effect.flip(runJob!({ office: officeInfo(office), machineData: machineData(office, "cron"), entries: gathered.entries, settings, args: ["package.opencode.upgrade"], replaceSetting: refuse, updateExcluded: refuse })));
 
-  expect(failure.message).toStartWith("cron package.office.upgrade-opencode: not enabled for this office");
+  expect(failure.message).toStartWith("cron package.opencode.upgrade: not enabled for this office");
   expect(calls()).toEqual([]);
 
   expect(await result()).toMatchObject({ code: 0, out: expect.stringContaining("already current at PID 2200") });

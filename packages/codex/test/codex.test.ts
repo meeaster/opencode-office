@@ -127,8 +127,8 @@ test("the launcher follows CODEX_HOME, and accepts a release's older layout with
   expect(readFileSync(join(home, "called"), "utf8")).toBe("update\n");
 });
 
-test("another launcher, or none, fails the job without updating through PATH", () => {
-  expect(update()).toMatchObject({ code: 2, error: "Codex needs its standalone ~/.local/bin/codex launcher for unattended updates; mise run codex:install installs it\n" });
+test("a missing launcher skips the job and another launcher fails without updating through PATH", () => {
+  expect(update()).toMatchObject({ code: 0, error: "Codex needs its standalone ~/.local/bin/codex launcher for unattended updates; mise run codex:install installs it\n" });
 
   write(join(home, ".local/bin/codex"), '#!/bin/sh\ntouch "$HOME/called"\n', 0o755);
   expect(update()).toMatchObject({ code: 1, error: "Codex needs its standalone ~/.local/bin/codex launcher for unattended updates\n" });
@@ -138,7 +138,7 @@ test("another launcher, or none, fails the job without updating through PATH", (
 test("check fails only a launcher that is there but isn't the standalone one", async () => {
   const office = join(root, "office");
   const inputs = {
-    office: { dir: office, mode: "host" as const, name: "test", launcher: "office" },
+    office: { dir: office, name: "test", launcher: "office" },
     machineData: join(office, "state/data/codex"),
     settings: {},
     entries: () => [],

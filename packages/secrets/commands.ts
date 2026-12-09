@@ -120,7 +120,7 @@ export const restartPending = "Restart pending: run office up --upgrade to apply
 
 /** The file the managed OpenCode server's environment comes from, or why there is none, writing nothing. */
 const serverFile = (office: OfficeInfo) => office.serverSecrets === undefined
-  ? Effect.fail(new PackageError({ message: `office.yaml names no secrets.server file, so an environment secret has nowhere to go: add secrets.server: secrets/server.enc.json under secrets:${office.mode === "host" ? " (it needs opencode.managed: true)" : ""}; nothing was stored` }))
+  ? Effect.fail(new PackageError({ message: "office.yaml names no secrets.server file, so an environment secret has nowhere to go: add secrets.server: secrets/server.enc.json under secrets: and configure opencode:; nothing was stored" }))
   : Effect.succeed(office.serverSecrets);
 
 /** The file `owner`'s declared `secret` is kept in: the server's file for an environment secret, else the owner's store. */

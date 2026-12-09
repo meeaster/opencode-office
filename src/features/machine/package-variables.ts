@@ -8,20 +8,9 @@ import type { WithSystem } from "../mise-integration/system.ts";
 /** A package as its variables are read: its `host.env` and its system recipe. */
 export type VariableSource = WithSystem & { readonly manifest: Pick<PackageManifest, "host"> };
 
-/**
- * The variables a package sets in the office's environment file here: its `host.env` entries whose
- * `when` applies (`managed-host` only while office manages the server), then its applied system
- * recipe's.
- */
+/** The variables a package sets in the office's environment file: its `host.env` and system recipe. */
 export const packageVariables = Effect.fnUntraced(function* (office: Office, item: VariableSource) {
-  const managed = office.opencode !== undefined;
-  const own = Object.entries(item.manifest.host?.env ?? {}).flatMap(([name, entry]): Array<[string, string]> => {
-    if (typeof entry === "string") {
-      return [[name, entry]];
-    }
-
-    return entry.when === "managed-host" && !managed ? [] : [[name, entry.value]];
-  });
+  const own = Object.entries(item.manifest.host?.env ?? {});
 
   return [...own, ...(yield* systemVariables(office, item))];
 });

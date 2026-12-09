@@ -68,9 +68,8 @@ export default Package.define({
   setup: ctx => Effect.gen(function* () {
     yield* tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: "bun" });
     yield* mise.installs.add(ctx, { name: "install", destination: "~/.local/bin/claude", ready: "~/.local/bin/claude", executable: true, script: "scripts/install.ts", description: "Claude Code" });
-    yield* cron.jobs.add(ctx, { name: "update", schedule: "30 7 * * *", script: "scripts/update.sh", when: "managed-host" });
+    yield* cron.jobs.add(ctx, { name: "update", schedule: "30 7 * * *", script: "scripts/update.sh" });
   }),
-  // Claude Code's own background updater; the update job above replaces it where office manages the server.
-  host: { env: { DISABLE_AUTOUPDATER: { value: "1", when: "managed-host" } } },
+  host: { env: { DISABLE_AUTOUPDATER: "1" } },
   check: ({ office }) => Effect.map(Effect.all([launcherCheck(office.dir), launcherPath(office.dir)]), problems => problems.flat()),
 });

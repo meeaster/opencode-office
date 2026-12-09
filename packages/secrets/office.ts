@@ -52,17 +52,9 @@ const check = ({ office, entries, settings, machineData }: CheckInputs<Settings>
   const environment = declared.filter(entry => isEnvironment(entry.secret));
   const file = office.serverSecrets;
 
-  if (office.mode === "host") {
-    for (const { owner, secret } of environment) {
-      problems.push({ level: "warning", message: `${whose(owner, secret.name)} is declared env: true, but opencode.managed is off, so no server receives it` });
-    }
-
-    return problems;
-  }
-
   if (file === undefined) {
     for (const { owner, secret } of environment) {
-      problems.push({ level: "warning", message: `${whose(owner, secret.name)} is declared env: true, but office.yaml names no secrets.server file to keep it in: add secrets.server: secrets/server.enc.json under secrets:` });
+      problems.push({ level: "warning", message: `${whose(owner, secret.name)} is declared env: true, but office.yaml names no secrets.server file to keep it in: add secrets.server: secrets/server.enc.json under secrets: and configure opencode:` });
     }
 
     return problems;

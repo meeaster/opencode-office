@@ -113,8 +113,6 @@ export type OfficeInfo = {
   readonly dir: string;
   /** Its name in office.yaml. */
   readonly name: string;
-  /** Its OpenCode server on this machine: managed by office, or not. */
-  readonly mode: "host" | "managed-host";
   /** The office-relative SOPS file whose values the managed OpenCode server gets as its environment: office.yaml's `secrets.server`, when it names one. */
   readonly serverSecrets?: string;
   /** The command that runs office here: the executable, or a checkout's bin/office. For a script or a process a package starts. */
@@ -413,10 +411,9 @@ export type Definition<S extends SettingsSchema = NoSettings> = {
   /**
    * What it adds to the office's host environment (its environment file, which the managed server
    * and package services source): folders to put on PATH, absolute, home-relative or relative to
-   * the package; and variables, each a value or `{ value, when }`, where `when: "managed-host"`
-   * sets it only while office manages the OpenCode server. No two packages may set one variable.
+   * the package; and variables. No two packages may set one variable.
    */
-  host?: { path?: ReadonlyArray<string>; env?: { readonly [variable: string]: HostValue | { value: HostValue; when?: OfficeInfo["mode"] } } };
+  host?: { path?: ReadonlyArray<string>; env?: { readonly [variable: string]: HostValue } };
   spawns?: { label: string };
 };
 

@@ -32,7 +32,7 @@ const provided: Provided = { name: "NOTES_TOKEN", label: "Notes token" };
 const injected: Provided = { name: "NOTES_HOST", label: "Notes host", env: true };
 const entries: Entries = registry => readEntries([generated, provided, injected].map(value => ({ id: secrets.id, value, owner: "notes", namespace: "notes", settings: {}, folder: "", root: "" })), registry);
 const settings: Settings = { entries: [{ name: "ROUTER_PASSWORD", label: "Router admin password" }, { name: "HA_PATH", label: "Home Assistant path", env: true }] };
-const managed: OfficeInfo = { dir: "", name: "test", mode: "managed-host", launcher: "office", serverSecrets: server };
+const managed: OfficeInfo = { dir: "", name: "test", launcher: "office", serverSecrets: server };
 
 const refuse = () => Effect.die("not in these tests");
 const host = { timers: { set: refuse, clear: refuse, status: refuse } };
@@ -125,8 +125,7 @@ test("get and remove reach an environment secret in the server's file; removing 
 test("without secrets.server, set refuses an environment secret before reading a value and get names the file to add", async () => {
   const unset = { serverSecrets: undefined };
 
-  expect((await failureOf(command("set", ["office", "HA_PATH"], unset))).message).toBe("office.yaml names no secrets.server file, so an environment secret has nowhere to go: add secrets.server: secrets/server.enc.json under secrets:; nothing was stored");
-  expect((await failureOf(command("set", ["notes", "NOTES_HOST"], { ...unset, mode: "host" }))).message).toContain("under secrets: (it needs opencode.managed: true); nothing was stored");
+  expect((await failureOf(command("set", ["office", "HA_PATH"], unset))).message).toBe("office.yaml names no secrets.server file, so an environment secret has nowhere to go: add secrets.server: secrets/server.enc.json under secrets: and configure opencode:; nothing was stored");
   expect((await failureOf(command("get", ["office", "HA_PATH"], unset))).message).toContain("office.yaml names no secrets.server file");
 });
 
@@ -141,12 +140,8 @@ test("check warns of an environment secret that isn't in the server's file and o
     { level: "warning", message: `${server} holds LEGACY_THING, which nothing declares; run: office secrets remove office LEGACY_THING, or declare it with env: true` },
   ]);
   expect(await run(check({ serverSecrets: undefined }))).toEqual([
-    { level: "warning", message: "package notes's secret NOTES_HOST is declared env: true, but office.yaml names no secrets.server file to keep it in: add secrets.server: secrets/server.enc.json under secrets:" },
-    { level: "warning", message: "the office's secret HA_PATH is declared env: true, but office.yaml names no secrets.server file to keep it in: add secrets.server: secrets/server.enc.json under secrets:" },
-  ]);
-  expect(await run(check({ serverSecrets: undefined, mode: "host" }))).toEqual([
-    { level: "warning", message: "package notes's secret NOTES_HOST is declared env: true, but opencode.managed is off, so no server receives it" },
-    { level: "warning", message: "the office's secret HA_PATH is declared env: true, but opencode.managed is off, so no server receives it" },
+    { level: "warning", message: "package notes's secret NOTES_HOST is declared env: true, but office.yaml names no secrets.server file to keep it in: add secrets.server: secrets/server.enc.json under secrets: and configure opencode:" },
+    { level: "warning", message: "the office's secret HA_PATH is declared env: true, but office.yaml names no secrets.server file to keep it in: add secrets.server: secrets/server.enc.json under secrets: and configure opencode:" },
   ]);
 });
 

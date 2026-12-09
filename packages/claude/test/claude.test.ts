@@ -94,8 +94,8 @@ test("the launcher follows XDG_DATA_HOME, as Claude's versions folder does", () 
   expect(readFileSync(join(home, "env"), "utf8")).toContain(`XDG_DATA_HOME=${root}/data\n`);
 });
 
-test("another launcher, or none, fails the job without running anything", () => {
-  expect(update()).toMatchObject({ code: 2, error: "Claude Code needs its native ~/.local/bin/claude launcher for unattended updates; mise run claude:install installs it\n" });
+test("a missing launcher skips the job and another launcher fails without running anything", () => {
+  expect(update()).toMatchObject({ code: 0, error: "Claude Code needs its native ~/.local/bin/claude launcher for unattended updates; mise run claude:install installs it\n" });
 
   write(join(home, ".local/bin/claude"), '#!/bin/sh\ntouch "$HOME/called"\n', 0o755);
   expect(update()).toMatchObject({ code: 1, error: "Claude Code needs its native ~/.local/bin/claude launcher for unattended updates\n" });
@@ -104,7 +104,7 @@ test("another launcher, or none, fails the job without running anything", () => 
 
 function checkInputs(office: string) {
   return {
-    office: { dir: office, mode: "host" as const, name: "test", launcher: "office" },
+    office: { dir: office, name: "test", launcher: "office" },
     machineData: join(office, "state/data/claude"),
     settings: {},
     entries: () => [],

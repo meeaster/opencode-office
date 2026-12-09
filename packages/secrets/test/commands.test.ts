@@ -37,7 +37,7 @@ const refuse = () => Effect.die("not in these tests");
 const host = { timers: { set: refuse, clear: refuse, status: refuse } };
 
 function inputs(args: Array<string>): CommandInputs<Settings> {
-  return { office: { dir: office.dir, name: "test", mode: "host", launcher: "office" }, machineData: office.machineData, entries, settings, args, replaceSetting: refuse, updateExcluded: refuse };
+  return { office: { dir: office.dir, name: "test", launcher: "office" }, machineData: office.machineData, entries, settings, args, replaceSetting: refuse, updateExcluded: refuse };
 }
 
 const command = (name: string, args: Array<string>) => {

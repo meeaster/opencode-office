@@ -10,7 +10,7 @@ import type { Given, GivenSettings, Job } from "./rules.ts";
 import { calendar, parseSchedule } from "./schedule.ts";
 
 /** The office as `effectiveJobs` needs it: the SDK's office has these and more. */
-export type JobOffice = { readonly dir: string; readonly name: string; readonly mode: "host" | "managed-host" };
+export type JobOffice = { readonly dir: string; readonly name: string };
 
 /** A declared job as `entries(jobs)` returns it: its value, the package that added it, and that package's folder. */
 type DeclaredJob = { readonly value: Job; readonly owner: string; readonly folder: string };
@@ -18,8 +18,8 @@ type DeclaredJob = { readonly value: Job; readonly owner: string; readonly folde
 /** A job that applies: its id, its owner (a package, or `office`), its schedule after overrides, the systemd calendar for it, and its script's absolute path. */
 export type EffectiveJob = { id: string; owner: string; schedule: string; calendar: string; script: string };
 
-/** A job before the office's mode and overrides decide whether it runs. */
-type Candidate = { id: string; owner: string; folder: string; schedule: string; script: string; when?: Job["when"]; enabled: boolean };
+/** A job before overrides decide whether it runs. */
+type Candidate = { id: string; owner: string; folder: string; schedule: string; script: string; enabled: boolean };
 
 type Override = { schedule?: string; enabled?: boolean };
 
@@ -114,17 +114,9 @@ export function timerUnit(office: Pick<JobOffice, "name">, id: string): string {
   return `office-${office.name}-cron-${id}`;
 }
 
-function applies(mode: JobOffice["mode"], when: Job["when"]): boolean {
-  if (when === undefined || when === mode) {
-    return true;
-  }
-
-  return when === "host" && mode === "managed-host";
-}
-
 /**
  * The jobs that apply to `office`, in order: the office's own, then each package's as `entries`
- * lists them. Every job is checked, a disabled one or one for another mode too: its schedule, and a
+ * lists them. Every job is checked, a disabled one too: its schedule, and a
  * script that is a regular file in its folder. An override names a package's job by id; one naming
  * no declared job, or one of the office's own, is an error. A schedule restricting both day fields
  * is refused, since a timer can't express cron's either-day rule, as is an id too long for a unit
@@ -147,7 +139,7 @@ export const effectiveJobs = Effect.fn("cron.effectiveJobs")(function* (office: 
     ids.add(id);
     const override = changes.get(id);
 
-    candidates.push({ id, owner, folder, schedule: override?.schedule ?? value.schedule, script: value.script, when: value.when, enabled: override?.enabled !== false });
+    candidates.push({ id, owner, folder, schedule: override?.schedule ?? value.schedule, script: value.script, enabled: override?.enabled !== false });
   }
 
   for (const id of changes.keys()) {
@@ -172,7 +164,7 @@ export const effectiveJobs = Effect.fn("cron.effectiveJobs")(function* (office: 
       errors.push(`cron ${job.id}: schedule must be five UTC cron fields or a macro such as @daily, not ${JSON.stringify(job.schedule)}`);
     }
 
-    if (script === undefined || fields === undefined || !job.enabled || !applies(office.mode, job.when)) {
+    if (script === undefined || fields === undefined || !job.enabled) {
       continue;
     }
 

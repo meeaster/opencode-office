@@ -84,7 +84,7 @@ test("check warns about a workflow whose ID is another skill's, one without a de
   write(join(dir, "workflows/odd/SKILL.md"), workflow("Odd.", "maybe"));
 
   const problems = await run(definition.check!({
-    office: { dir, name: "test", mode: "host", launcher: "office" },
+    office: { dir, name: "test", launcher: "office" },
     machineData: join(dir, "runtime/data/workflows"),
     settings: {},
     entries: () => [],

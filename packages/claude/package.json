@@ -1,6 +1,6 @@
 {
   "name": "@office/claude",
-  "description": "Claude Code in the office: its native launcher, ~/.local/bin/claude, installed by Anthropic's own installer and updated daily by `claude update` on a managed host, and the office launcher, settings and session hooks that give Claude Code sessions the office's instructions.",
+  "description": "Claude Code in the office: its native launcher, ~/.local/bin/claude, installed by Anthropic's own installer and updated daily by `claude update`, and the office launcher, settings and session hooks that give Claude Code sessions the office's instructions.",
   "private": true,
   "exports": {},
   "office": {

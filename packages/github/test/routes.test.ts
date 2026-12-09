@@ -247,7 +247,7 @@ test("with act on, office check runs docker info and warns naming Docker only wh
     process.env.PATH = `${bin}:${previous.PATH}`;
     process.env.FAKE_DOCKER_STATUS = String(status);
     try {
-      const problems = await run(definition.check!({ office: { dir: scratch, name: "test", mode: "host", launcher: "office" }, entries: () => [], settings: applied({ act }), machineData: join(scratch, "machine"), host }));
+      const problems = await run(definition.check!({ office: { dir: scratch, name: "test", launcher: "office" }, entries: () => [], settings: applied({ act }), machineData: join(scratch, "machine"), host }));
 
       return { problems, calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [] };
     } finally {

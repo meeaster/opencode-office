@@ -29,9 +29,7 @@ function write(relative: string, text: string): void {
   writeFileSync(path, text);
 }
 
-type Mode = "host" | "managed-host";
-
-const office = (mode: Mode = "host", dir = root) => ({ dir, name: "test", mode, launcher: join(root, "bin/office") });
+const office = (dir = root) => ({ dir, name: "test", launcher: join(root, "bin/office") });
 
 /** Entries as `entries(cron.jobs)` returns them, owned by `owner` in packages/<owner>. */
 function declared(owner: string, ...list: Array<Job>) {
@@ -47,9 +45,9 @@ function scripts(): void {
 
 const demo = () => declared("demo",
   { name: "digest", schedule: "15 6 * * *", script: "digest.sh" },
-  { name: "host", schedule: "*/20 * * * MON", script: "digest.sh", when: "host" });
+  { name: "host", schedule: "*/20 * * * MON", script: "digest.sh" });
 
-const updater = () => declared("office", { name: "update", schedule: "30 7 * * *", script: "updater.sh", when: "managed-host" });
+const updater = () => declared("office", { name: "update", schedule: "30 7 * * *", script: "updater.sh" });
 
 const own = { jobs: { digest: { schedule: "0 6 * * *", script: "cron/office.sh" } } };
 
@@ -69,7 +67,7 @@ test("the registry validates declared jobs and names the job and rejected field"
   const job = { name: "digest", schedule: "@daily", script: "scripts/digest.sh" };
 
   expect(registryProblem(cron.jobs, job)).toBe("");
-  expect(registryProblem(cron.jobs, { ...job, when: "managed-host" })).toBe("");
+  expect(registryProblem(cron.jobs, { ...job, when: "managed-host" })).toContain("when is not declared");
 
   const refused: Array<[object, string]> = [
     [{ ...job, schedule: "every tuesday" }, 'cron.jobs digest: schedule must be five UTC cron fields or a macro such as @daily, not "every tuesday"'],
@@ -90,7 +88,6 @@ test("the registry validates declared jobs and names the job and rejected field"
     [{ ...job, name: "constructor" }, "cron.jobs constructor: name: must not be constructor, prototype or __proto__"],
     [{ ...job, name: "Digest" }, "name: Expected a string matching the RegExp"],
     [{ ...job, name: 7 }, "cron.jobs: name: Expected string"],
-    [{ ...job, when: "external" }, 'cron.jobs digest: when: Expected "host" | "managed-host"'],
     [{ ...job, enabled: false }, "cron.jobs digest: enabled is not declared"],
   ];
 
@@ -115,12 +112,11 @@ test("a schedule's OnCalendar: the built-in and office schedules as before, macr
   expect(rendered("*/1 *,5 * * *")).toBe("*-*-* *:*:00 UTC");
 });
 
-test("effective jobs: the office's own first, then packages'; when decides by mode, and host covers a managed host", async () => {
+test("effective jobs: the office's own first, then packages'; all jobs apply", async () => {
   scripts();
   const entries = [...updater(), ...demo()];
 
-  expect(ids(await effectiveJobs(office("host"), entries, own))).toEqual(["office.digest", "package.demo.digest", "package.demo.host"]);
-  expect((await effectiveJobs(office("managed-host"), entries, own)).map(job => [job.id, job.owner, job.calendar])).toEqual([
+  expect((await effectiveJobs(office(), entries, own)).map(job => [job.id, job.owner, job.calendar])).toEqual([
     ["office.digest", "office", "*-*-* 06:00:00 UTC"],
     ["package.office.update", "office", "*-*-* 07:30:00 UTC"],
     ["package.demo.digest", "demo", "*-*-* 06:15:00 UTC"],
@@ -128,10 +124,10 @@ test("effective jobs: the office's own first, then packages'; when decides by mo
   ]);
   expect((await effectiveJobs(office(), declared("demo", { name: "digest", schedule: "@daily", script: "digest.sh" }), {}))[0].script).toBe(join(root, "packages/demo/digest.sh"));
   // No settings at all: the packages' jobs on their own schedules.
-  expect(ids(await effectiveJobs(office("host"), entries, {}))).toEqual(["package.demo.digest", "package.demo.host"]);
+  expect(ids(await effectiveJobs(office(), entries, {}))).toEqual(["package.office.update", "package.demo.digest", "package.demo.host"]);
 });
 
-test("overrides disable or reschedule a package's job; one for a job of another mode is accepted, and enabled: true doesn't force it", async () => {
+test("overrides disable or reschedule a package's job", async () => {
   scripts();
   const entries = [...updater(), ...demo()];
 
@@ -141,11 +137,12 @@ test("overrides disable or reschedule a package's job; one for a job of another 
     "package.office.update": { enabled: true, schedule: "15 9 * * *" },
   } };
 
-  expect((await effectiveJobs(office("host"), entries, settings)).map(job => [job.id, job.schedule, job.calendar])).toEqual([
+  expect((await effectiveJobs(office(), entries, settings)).map(job => [job.id, job.schedule, job.calendar])).toEqual([
     ["office.digest", "0 6 * * *", "*-*-* 06:00:00 UTC"],
+    ["package.office.update", "15 9 * * *", "*-*-* 09:15:00 UTC"],
     ["package.demo.host", "0 5 * * *", "*-*-* 05:00:00 UTC"],
   ]);
-  expect(ids(await effectiveJobs(office("managed-host"), entries, { overrides: { "package.office.update": { enabled: false } } }))).toEqual(["package.demo.digest", "package.demo.host"]);
+  expect(ids(await effectiveJobs(office(), entries, { overrides: { "package.office.update": { enabled: false } } }))).toEqual(["package.demo.digest", "package.demo.host"]);
 });
 
 test("an override naming no declared job is an error: an unknown id, a deselected package's, one of the office's own; and one whose schedule isn't one", async () => {
@@ -163,14 +160,14 @@ test("an override naming no declared job is an error: an unknown id, a deselecte
   await fails({ "package.demo.digest": { when: "host" } }, "cron override package.demo.digest: can only set schedule and enabled");
 });
 
-test("every script is checked on disk, a disabled job's and another mode's too: a regular file in its folder, reached through no symlink", async () => {
+test("every script is checked on disk, a disabled job's too: a regular file in its folder, reached through no symlink", async () => {
   scripts();
   write("outside.sh", "true");
   symlinkSync(join(root, "outside.sh"), join(root, "packages/demo/linked.sh"));
   const disabled = { overrides: { "package.demo.gone": { enabled: false } } };
 
   await refused([office(), declared("demo", { name: "gone", schedule: "@daily", script: "absent.sh" }), disabled], "cron package.demo.gone: absent.sh must be an existing regular script inside package demo's folder, with no symlink");
-  await refused([office(), declared("demo", { name: "linked", schedule: "@daily", script: "linked.sh", when: "managed-host" }), {}], "cron package.demo.linked: linked.sh must be an existing regular script");
+  await refused([office(), declared("demo", { name: "linked", schedule: "@daily", script: "linked.sh" }), {}], "cron package.demo.linked: linked.sh must be an existing regular script");
   await refused([office(), [], { jobs: { mine: { schedule: "@daily", script: "cron/absent.sh" } } }], "cron office.mine: cron/absent.sh must be an existing regular script inside the office folder");
 
   // The office's own jobs are checked as declared ones are, as plain values.
@@ -190,11 +187,10 @@ test("a schedule restricting both day fields is refused for a job that runs, as 
   scripts();
   const both = declared("demo", { name: "digest", schedule: "0 1 1 * MON", script: "digest.sh" });
 
-  await refused([office("host"), both, {}], "cron package.demo.digest: \"0 1 1 * MON\" restricts both the day of the month and the weekday");
-  await refused([office("managed-host"), both, {}], "restricts both");
-  expect(await effectiveJobs(office("host"), both, { overrides: { "package.demo.digest": { enabled: false } } })).toEqual([]);
+  await refused([office(), both, {}], "cron package.demo.digest: \"0 1 1 * MON\" restricts both the day of the month and the weekday");
+  expect(await effectiveJobs(office(), both, { overrides: { "package.demo.digest": { enabled: false } } })).toEqual([]);
 
-  const long = { ...office("host"), name: "o".repeat(230) };
+  const long = { ...office(), name: "o".repeat(230) };
 
   await refused([long, declared("demo", { name: "digest", schedule: "@daily", script: "digest.sh" }), {}], "cron package.demo.digest: its systemd unit name is too long");
 });
@@ -217,9 +213,9 @@ test("a run executes the script from the office folder with the launcher, and re
     const [digest] = await effectiveJobs(office(), declared("demo", { name: "digest", schedule: "@daily", script: "digest.sh" }), {});
     const fail = { id: "package.demo.fail", script: join(root, "packages/demo/fail.sh") };
 
-    expect(await run(runJob(office("host"), digest))).toBe(0);
+    expect(await run(runJob(office(), digest))).toBe(0);
     expect(readFileSync(join(root, "package-runs"), "utf8")).toBe(`${root}\n`);
-    expect(await run(runJob(office("host"), fail))).toBe(23);
+    expect(await run(runJob(office(), fail))).toBe(23);
     expect(readFileSync(join(root, "launcher"), "utf8")).toBe(`${join(root, "bin/office")}\n`);
     expect(out.mock.calls).toEqual([["office cron: package.demo.digest exited 0"], ["office cron: package.demo.fail exited 23"]]);
   } finally {

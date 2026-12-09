@@ -267,7 +267,7 @@ test("the catalog plan refuses an app of another origin and an inexact ID; adopt
 test("check reports only problems: none when deployed, a missing catalog app or undeployed app as one failure, nothing without Executor", async () => {
   const { default: definition } = await import("../office.ts");
   const host = { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } };
-  const check = (catalog: Array<string>, withExecutor = true) => runEffect(definition.check!({ office: { dir, name: "proof", mode: "host", launcher: "office" }, machineData: join(dir, "state/data/executor"), entries: () => [], settings: { catalog_apps: catalog }, host, executor: withExecutor ? executor.access : undefined }));
+  const check = (catalog: Array<string>, withExecutor = true) => runEffect(definition.check!({ office: { dir, name: "proof", launcher: "office" }, machineData: join(dir, "state/data/executor"), entries: () => [], settings: { catalog_apps: catalog }, host, executor: withExecutor ? executor.access : undefined }));
 
   rootApp("demo");
   expect(await check([], false)).toEqual([]);

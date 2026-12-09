@@ -19,7 +19,7 @@ const clean = (stdout: string) => ({ status: 0, stdout, stderr: noise });
 for (const launcher of ["compiled", "source"] as const) {
   test(`${launcher}: cron list and references list print only their text beside a noisy package`, () => {
     const f = office(`converted-${launcher}`);
-    const quiet = "  - name: cron\n    settings: {overrides: {package.references.update: {enabled: false}, package.office.upgrade-tools: {enabled: false}}}\n";
+    const quiet = "  - name: cron\n    settings: {overrides: {package.references.update: {enabled: false}, package.office.upgrade-tools: {enabled: false}, package.opencode.upgrade: {enabled: false}}}\n";
 
     writePackage(join(f.dir, "packages/report/office.ts"), report);
     f.write(join(f.dir, "packages/report/scripts/job.sh"), "true\n");

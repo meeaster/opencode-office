@@ -1,7 +1,7 @@
 import { Registry } from "@office/sdk";
 import { Job } from "./rules.ts";
 
-export type { GivenSettings, Job, When } from "./rules.ts";
+export type { GivenSettings, Job } from "./rules.ts";
 
 export const cron = {
   /** Declares a job whose id is `package.<package>.<name>`. */

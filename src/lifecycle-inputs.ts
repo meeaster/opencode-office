@@ -17,14 +17,9 @@ import { hostTimers } from "./features/systemd/timers.ts";
 import type { UserSystemd } from "./features/systemd/user-systemd.ts";
 import { officeCommand } from "./tool.ts";
 
-/** The office's mode as packages see it: managed host is the host with office managing the server. */
-function officeMode(office: Pick<Office, "opencode">): OfficeInfo["mode"] {
-  return office.opencode === undefined ? "host" : "managed-host";
-}
-
 /** The office a package's function gets: a fresh object each call, so one package can't change another's. */
 export function officeInfo(office: Pick<Office, "dir" | "name" | "opencode" | "secrets">): OfficeInfo {
-  const info: OfficeInfo = { dir: office.dir, name: office.name, mode: officeMode(office), launcher: officeCommand() };
+  const info: OfficeInfo = { dir: office.dir, name: office.name, launcher: officeCommand() };
 
   return office.secrets?.server === undefined ? info : { ...info, serverSecrets: office.secrets.server };
 }

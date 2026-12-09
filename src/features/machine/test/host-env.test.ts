@@ -98,17 +98,17 @@ test("a package's host PATH entries add package-relative, home-relative and abso
   write(manifest, json);
 });
 
-test("a package's host variables reach the environment file, a managed-only one only where office manages the server", async () => {
+test("a package's host variables reach the environment file with or without a server", async () => {
   const { office: dir } = fixture;
 
-  makeOffice(dir, { env: { DEMO_HOME: "/opt/demo $HOME", DEMO_PORT: 8080, DEMO_MANAGED: { value: "1", when: "managed-host" }, DEMO_HOST: { value: "yes", when: "host" } } });
+  makeOffice(dir, { env: { DEMO_HOME: "/opt/demo $HOME", DEMO_PORT: 8080, DEMO_MANAGED: "1", DEMO_HOST: "yes" } });
   const office = await readOffice(dir);
   await run(grantConsent(office, ""));
   await sync(office);
 
   const sourced = Bun.spawnSync(["sh", "-c", `. '${hostFolders().envFile}'; printf '%s|%s|%s|%s' "$DEMO_HOME" "$DEMO_PORT" "\${DEMO_MANAGED-unset}" "$DEMO_HOST"`], { env: { PATH: "/usr/bin:/bin" } }).stdout.toString();
 
-  expect(sourced).toBe("/opt/demo $HOME|8080|unset|yes");
+  expect(sourced).toBe("/opt/demo $HOME|8080|1|yes");
 
   const { packages } = await run(gatherPackages(office));
   const managed = { ...office, opencode: { url: "http://127.0.0.1:49999", containerUrl: "http://host.docker.internal:49999", directory: dir, envCommands: {} } };
@@ -127,7 +127,7 @@ test("two packages setting one host variable are refused before publication, and
   const config = join(dir, "office.yaml");
 
   write(config, `${readFileSync(config, "utf8")}  - name: other\n`);
-  writePackage(join(dir, "packages/other/office.ts"), definitionText(JSON.stringify({ host: { env: { DEMO_HOME: { value: "/opt/other", when: "host" } } } })));
+  writePackage(join(dir, "packages/other/office.ts"), definitionText(JSON.stringify({ host: { env: { DEMO_HOME: "/opt/other" } } })));
 
   expect((await sync(await readOffice(dir), { scope: "packages" })).join("\n")).toContain("variable DEMO_HOME set by both package demo and package other");
   expect(readFileSync(hostFolders().envFile, "utf8")).toBe(env);
@@ -137,7 +137,7 @@ test("two packages setting one host variable are refused before publication, and
   expect(await run(destinationProblems(office, (await run(gatherPackages(office))).packages))).toEqual(["variable DEMO_HOME set by both package demo and package other"]);
 });
 
-test("a managed office that selects claude turns off Claude Code's own updater in its environment file; one without claude doesn't", async () => {
+test("an office that selects claude turns off Claude Code's own updater in its environment file; one without claude doesn't", async () => {
   const { office: dir } = fixture;
 
   makeOffice(dir);
@@ -158,7 +158,7 @@ test("a managed office that selects claude turns off Claude Code's own updater i
   const selected = await script();
 
   expect(selected.managed).toContain("export DISABLE_AUTOUPDATER='1'\n");
-  expect(selected.host).not.toContain("DISABLE_AUTOUPDATER");
+  expect(selected.host).toContain("export DISABLE_AUTOUPDATER='1'\n");
 
   write(config, plain);
   const unselected = await script();
@@ -248,14 +248,15 @@ function envErrors(env: unknown) {
   return Result.isSuccess(result) ? [] : result.failure;
 }
 
-test("host variables take a name office doesn't set itself and one line of plain text, or that with when", () => {
+test("host variables take a name office doesn't set itself and one line of plain text and reject when objects", () => {
   expect(envErrors({ PATH: "/bin" })).toEqual(["host.env.PATH: is set by office itself, or changes how a shell runs"]);
   expect(envErrors({ OFFICE_DIR: "x", OPENCODE_DISABLE_AUTOUPDATE: "0" })).toHaveLength(2);
   expect(envErrors({ "NOT-A-NAME": "x" })).toEqual(["host.env.NOT-A-NAME: must be an environment variable name"]);
   expect(envErrors({ DEMO: "two\nlines" })).toHaveLength(1);
   expect(envErrors({ DEMO: { value: "1", when: "sometimes" } })).toHaveLength(1);
   expect(envErrors({ DEMO: { when: "managed-host" } })).toHaveLength(1);
-  expect(envErrors({ DISABLE_AUTOUPDATER: { value: 1, when: "managed-host" }, DEMO: true })).toEqual([]);
+  expect(envErrors({ DISABLE_AUTOUPDATER: { value: 1, when: "managed-host" }, DEMO: true })).toHaveLength(1);
+  expect(envErrors({ DISABLE_AUTOUPDATER: 1, DEMO: true })).toEqual([]);
 });
 
 test("check finds the line that sources the environment file through a linked startup file, or a file it sources, or the shell's own variable", async () => {

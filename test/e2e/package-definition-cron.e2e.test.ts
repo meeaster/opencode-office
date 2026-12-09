@@ -16,7 +16,7 @@ const handle = 'const cron = { jobs: Registry.define({id:"cron.jobs",schema:Sche
 const declaring = (jobs: Array<object>, extra = "") => definitionText(`{setup: c => Effect.gen(function* () {for (const job of ${JSON.stringify(jobs)}) yield* cron.jobs.add(c, job); ${extra}})}`, handle);
 
 /** office.yaml's cron entry, keeping the office's two default jobs off unless asked. */
-const cronEntry = (settings = "") => `  - name: cron\n    settings: {overrides: {package.references.update: {enabled: false}, package.office.upgrade-tools: {enabled: false}}${settings}}\n`;
+const cronEntry = (settings = "") => `  - name: cron\n    settings: {overrides: {package.references.update: {enabled: false}, package.office.upgrade-tools: {enabled: false}, package.opencode.upgrade: {enabled: false}}${settings}}\n`;
 
 /** Like `declaring`, printing to standard output as the module loads and while its setup runs, awaited parts included. */
 const noisy = (jobs: Array<object>) => definitionText(
@@ -38,19 +38,19 @@ test("jobs from packages and the office's settings: listed without a sync and ru
     return { stdout: result.stdout.toString(), stderr: result.stderr.toString() };
   };
 
-  select(`  - name: report\n  - name: cron\n    settings:\n      jobs: {heartbeat: {schedule: '@hourly', script: scripts/heartbeat.sh}}\n      overrides: {package.office.upgrade-tools: {enabled: false}, package.references.update: {schedule: '0 5 * * *'}}\n`);
+  select(`  - name: report\n  - name: cron\n    settings:\n      jobs: {heartbeat: {schedule: '@hourly', script: scripts/heartbeat.sh}}\n      overrides: {package.office.upgrade-tools: {enabled: false}, package.opencode.upgrade: {enabled: false}, package.references.update: {schedule: '0 5 * * *'}}\n`);
   writePackage(join(report, "office.ts"), declaring([]));
   write(join(dir, "scripts/heartbeat.sh"), 'pwd > heartbeat-ran; printf "%s" "$OFFICE_CRON_COMMAND" > launcher');
   cli(0, "sync");
 
-  // A synced local package's edit is read by the next command, without a sync; a job for a managed host isn't listed.
-  const jobs = [{ name: "digest", schedule: "@daily", script: "scripts/digest.sh" }, { name: "boxed", schedule: "@weekly", script: "scripts/digest.sh", when: "managed-host" }];
+  // A synced local package's edit is read by the next command, without a sync; both declared jobs are listed.
+  const jobs = [{ name: "digest", schedule: "@daily", script: "scripts/digest.sh" }, { name: "boxed", schedule: "@weekly", script: "scripts/digest.sh" }];
 
   writePackage(join(report, "office.ts"), declaring(jobs));
   write(join(report, "scripts/digest.sh"), "echo digest; exit 23");
-  expect(cli(0, "cron", "list")).toBe("office.heartbeat\npackage.references.update\npackage.report.digest\n");
+  expect(cli(0, "cron", "list")).toBe("office.heartbeat\npackage.references.update\npackage.report.digest\npackage.report.boxed\n");
   writePackage(join(report, "office.ts"), noisy(jobs));
-  expect(streams("cron", "list")).toEqual({ stdout: "office.heartbeat\npackage.references.update\npackage.report.digest\n", stderr: noise });
+  expect(streams("cron", "list")).toEqual({ stdout: "office.heartbeat\npackage.references.update\npackage.report.digest\npackage.report.boxed\n", stderr: noise });
   writePackage(join(report, "office.ts"), declaring(jobs));
 
   // A named run runs from the office folder with the launcher, and exits with the script's status.
@@ -139,7 +139,7 @@ test("a broken package stops a named run, of a package's job and of the office's
   git(["init", "-qb", "main", a]);
   write(join(a, "document"), "A");
   commit(a);
-  select(`  - name: docs\n  - name: cron\n    settings: {jobs: {mine: {schedule: '@daily', script: mine.sh}}, overrides: {package.office.upgrade-tools: {enabled: false}}}\n`);
+  select(`  - name: docs\n  - name: cron\n    settings: {jobs: {mine: {schedule: '@daily', script: mine.sh}}, overrides: {package.office.upgrade-tools: {enabled: false}, package.opencode.upgrade: {enabled: false}}}\n`);
   write(join(dir, "mine.sh"), "echo mine >> mine-ran");
   writePackage(module, collector(a));
   cli(0, "sync");

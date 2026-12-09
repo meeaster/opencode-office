@@ -1,6 +1,6 @@
 {
   "name": "@office/codex",
-  "description": "Codex's standalone launcher, ~/.local/bin/codex, installed by OpenAI's own installer and updated daily by `codex update` on a managed host.",
+  "description": "Codex's standalone launcher, ~/.local/bin/codex, installed by OpenAI's own installer and updated daily by `codex update`.",
   "private": true,
   "exports": {},
   "office": {

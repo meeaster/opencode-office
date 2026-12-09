@@ -92,7 +92,7 @@ test("artifact-share: the site's address is required; a title and theme replace 
   expect(read("artifact-share", {})).rejects.toThrow("packages.artifact-share.settings.url: is required");
 });
 
-test("claude and codex: no settings; Bun, the vendor's installer for the launcher and a managed host's daily update", async () => {
+test("claude and codex: no settings; Bun, the vendor's installer for the launcher and a daily update", async () => {
   for (const [name, description] of [["claude", "Claude Code"], ["codex", "Codex"]] as const) {
     const item = await read(name, {});
 
@@ -100,9 +100,18 @@ test("claude and codex: no settings; Bun, the vendor's installer for the launche
     expect((await additions(item)).map(row => [row.id, row.value])).toEqual([
       ["tools.requirements", expect.objectContaining({ name: "bun", minimum: "1.4.4", bin: ["bun"] })],
       ["mise-integration.installs", expect.objectContaining({ name: "install", destination: `~/.local/bin/${name}`, ready: `~/.local/bin/${name}`, executable: true, script: "scripts/install.ts", description })],
-      ["cron.jobs", expect.objectContaining({ name: "update", schedule: "30 7 * * *", script: "scripts/update.sh", when: "managed-host" })],
+      ["cron.jobs", expect.objectContaining({ name: "update", schedule: "30 7 * * *", script: "scripts/update.sh" })],
     ]);
   }
+});
+
+test("opencode registers its native installer and daily upgrade", async () => {
+  const item = await read("opencode", {});
+  const rows = (await additions(item)).map(row => [row.id, row.value]);
+
+  expect(rows).toContainEqual(["tools.requirements", expect.objectContaining({ name: "bun", minimum: "1.4.4", bin: ["bun"] })]);
+  expect(rows).toContainEqual(["mise-integration.installs", expect.objectContaining({ name: "install", destination: "~/.opencode/bin/opencode", ready: "~/.opencode/bin/opencode", executable: true, script: "scripts/install.ts", description: "OpenCode" })]);
+  expect(rows).toContainEqual(["cron.jobs", expect.objectContaining({ name: "upgrade", schedule: "30 7 * * *", script: "scripts/upgrade.sh" })]);
 });
 
 test("references: the office's own entries, none by default; a wrong one is named", async () => {

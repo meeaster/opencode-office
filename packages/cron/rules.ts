@@ -9,11 +9,6 @@ export type Given = null | undefined | boolean | number | string | ReadonlyArray
 /** The cron package's settings, unchecked: `jobs` and `overrides`, and anything else, which is refused. */
 export type GivenSettings = { readonly [key: string]: Given };
 
-export const whens = ["host", "managed-host"] as const;
-
-/** Where a job runs: `host` covers a managed host too. Without `when`, in both. */
-export type When = (typeof whens)[number];
-
 /** A job name: it becomes part of a systemd unit's name, so it is short and plain. */
 export const jobName = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -39,7 +34,6 @@ export const Job = Schema.Struct({
   name: JobName,
   schedule: Schema.String,
   script: ScriptPath,
-  when: Schema.optionalKey(Schema.Literals(whens)),
 }).check(Schema.makeFilter(({ schedule }) => scheduleProblem(schedule) ?? true));
 
 export type Job = typeof Job.Type;
@@ -68,9 +62,4 @@ export function nameProblem(name: Given): string | undefined {
   if (typeof name !== "string" || !jobName.test(name) || name.length > jobNameLength || reservedNames.includes(name)) {
     return `job name ${JSON.stringify(name)} must be at most ${jobNameLength} lowercase letters, digits and dashes, starting with a letter or digit`;
   }
-}
-
-/** Whether `value` is one of the modes a job can be for. */
-export function isWhen(value: Given): value is When {
-  return whens.some(mode => mode === value);
 }

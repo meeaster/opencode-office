@@ -27,14 +27,14 @@ const written = () => join(machineData(), "config.json");
 const entriesOf = (...added: Array<[owner: string, entry: ConfigEntry]>): Entries => registry =>
   readEntries(added.map(([owner, value]) => ({ id: opencode.config.id, value, owner, namespace: owner, settings: {}, folder: "", root: "" })), registry);
 
-const office = (mode: OfficeInfo["mode"] = "managed-host"): OfficeInfo => ({ dir: join(root, "office"), name: "test", mode, launcher: "office" });
+const office = (): OfficeInfo => ({ dir: join(root, "office"), name: "test", launcher: "office" });
 
 const host: Host = { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } };
 
 const syncInputs = (entries: Entries) => ({ office: office(), entries, settings: {}, machineData: machineData(), exclude: () => Effect.void, updateExcluded: () => Effect.succeed([]) });
 
 const sync = (entries: Entries) => run(definition.sync!(syncInputs(entries)));
-const check = (entries: Entries, mode?: OfficeInfo["mode"]) => run(definition.check!({ office: office(mode), entries, settings: {}, machineData: machineData(), host }));
+const check = (entries: Entries) => run(definition.check!({ office: office(), entries, settings: {}, machineData: machineData(), host }));
 
 const worktrees = ["worktrees", { key: "worktree.directory", value: "/office/worktrees" }] as [string, ConfigEntry];
 
@@ -81,11 +81,10 @@ test("the owner's experimental block wins whole, as OpenCode reads it, and a key
   expect(JSON.parse(readFileSync(written(), "utf8"))).toEqual({ worktree: { directory: "/office/worktrees" }, experimental: { codemode_agents: true } });
 });
 
-test("check warns when the written document is out of date, and when no managed server receives the entries", async () => {
+test("check warns when the written document is out of date", async () => {
   const entries = entriesOf(worktrees);
 
   expect(await check(entries)).toEqual([{ level: "warning", message: expect.stringContaining("changed since the last sync; run office sync") }]);
-  expect(await check(entries, "host")).toEqual([{ level: "warning", message: "opencode.config: worktree.directory from the worktrees package reaches no server: opencode.managed is off" }]);
 });
 
 test("names an object inherits are ordinary keys, and with no entries a malformed owner file blocks nothing", async () => {
@@ -102,4 +101,26 @@ test("a key inside another package's key fails sync, naming both", async () => {
   const message = (await failureOf(definition.sync!(syncInputs(entriesOf(worktrees, ["other", { key: "worktree", value: {} }])))))?.message;
 
   expect(message).toContain("worktree.directory from the worktrees package and worktree from the other package overlap");
+});
+
+test("the OpenCode installer downloads a shell script and runs it without modifying PATH", async () => {
+  const { install, installerText, installerUrl } = await import("../scripts/install.ts");
+  const installer = '#!/bin/bash\nprintf "%s\\n" "$0" "$@" > "$HOME/ran"\nexit 3\n';
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: request => new URL(request.url).pathname === "/install" ? new Response(installer) : new Response("not found", { status: 404 }) });
+
+  try {
+    expect(installerUrl).toBe("https://opencode.ai/v2/install");
+    expect(() => installerText(installerUrl, 200, "<html>")).toThrow("didn't answer with a shell script");
+    expect(await install({ url: `${server.url.origin}/install`, env: { HOME: root, PATH: process.env.PATH } })).toBe(3);
+    const [file, arg] = readFileSync(join(root, "ran"), "utf8").trim().split("\n");
+
+    expect(file).toEndWith("/install.sh");
+    expect(arg).toBe("--no-modify-path");
+    expect(existsSync(file ?? "")).toBe(false);
+    const failure = await install({ url: `${server.url.origin}/missing` }).then(() => "", String);
+
+    expect(failure).toContain("answered 404");
+  } finally {
+    await server.stop(true);
+  }
 });

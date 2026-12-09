@@ -33,7 +33,7 @@ function temporary() {
 const git = (cwd: string, ...args: Array<string>) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 const check = (dir: string) => run(definition.check!({
-  office: { dir, name: "test", mode: "managed-host", launcher: "office" },
+  office: { dir, name: "test", launcher: "office" },
   machineData: join(dir, "runtime/data/worktrees"),
   settings: {},
   entries: () => [],

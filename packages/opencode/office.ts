@@ -1,6 +1,9 @@
 import { Effect, Result } from "effect";
 import { Package, PackageError } from "@office/sdk";
 import type { Lifecycle, Problem } from "@office/sdk";
+import { cron } from "@office/cron";
+import { mise } from "@office/mise-integration";
+import { tools } from "@office/tools";
 import { mergedConfig, writeConfig, writtenConfig } from "./config.ts";
 import { opencode } from "./handles.ts";
 
@@ -13,6 +16,16 @@ export default Package.define({
     yield* ctx.registry(opencode.plugins);
     yield* ctx.registry(opencode.panels);
     yield* ctx.registry(opencode.config);
+    yield* tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: "bun" });
+    yield* mise.installs.add(ctx, {
+      name: "install",
+      destination: "~/.opencode/bin/opencode",
+      ready: "~/.opencode/bin/opencode",
+      executable: true,
+      script: "scripts/install.ts",
+      description: "OpenCode",
+    });
+    yield* cron.jobs.add(ctx, { name: "upgrade", schedule: "30 7 * * *", script: "scripts/upgrade.sh" });
   }),
   sync: inputs => Effect.gen(function* () {
     const { text } = yield* merge(inputs);
@@ -41,11 +54,7 @@ export default Package.define({
       problems.push({ level: "warning", message: `opencode.config: ${entry.value.key} from the ${entry.owner} package is left out: ${file} ${because}` });
     }
 
-    if (inputs.office.mode === "host") {
-      for (const entry of configured) {
-        problems.push({ level: "warning", message: `opencode.config: ${entry.value.key} from the ${entry.owner} package reaches no server: opencode.managed is off` });
-      }
-    } else if ((yield* writtenConfig(inputs.machineData)) !== text) {
+    if ((yield* writtenConfig(inputs.machineData)) !== text) {
       problems.push({ level: "warning", message: "opencode.config: the managed server's config entries changed since the last sync; run office sync, then office up" });
     }
 
