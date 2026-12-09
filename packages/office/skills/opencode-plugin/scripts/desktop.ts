@@ -87,12 +87,16 @@ const releaseVersion = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
 
 /** The installed OpenCode's release version, preferring its native installation to PATH. */
 export function installedVersion(): string | undefined {
+  const env = { ...process.env };
+
+  delete env.BUN_BE_BUN;
+
   for (const binary of [join(homedir(), ".opencode/bin/opencode"), "opencode"]) {
     try {
-      const result = Bun.spawnSync([binary, "--version"], { stdout: "pipe", stderr: "ignore" });
-      const version = result.stdout.toString().trim();
+      const result = Bun.spawnSync([binary, "--version"], { env, stdout: "pipe", stderr: "ignore" });
+      const version = /^(?:opencode )?v?(\S+)$/.exec(result.stdout.toString().trim())?.[1];
 
-      if (result.success && releaseVersion.test(version)) {
+      if (result.success && version !== undefined && releaseVersion.test(version)) {
         return version;
       }
     } catch {

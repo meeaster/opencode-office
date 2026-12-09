@@ -88,12 +88,12 @@ test("installedVersion prefers the native installation, falls back to PATH, and 
   mkdirSync(bin, { recursive: true });
   write(pathBinary, "#!/bin/sh\nprintf '2.4.3\\n'\n");
   chmodSync(pathBinary, 0o755);
-  write(native, "#!/bin/sh\nprintf '2.4.4\\n'\n");
+  write(native, "#!/bin/sh\nif [ -n \"$BUN_BE_BUN\" ]; then printf '1.4.4\\n'; else printf 'opencode v2.4.4\\n'; fi\n");
   chmodSync(native, 0o755);
 
-  const readVersion = () => {
+  const readVersion = (bunBeBun = false) => {
     const result = Bun.spawnSync([process.execPath, "--no-install", "--no-env-file", "-e", `import { installedVersion } from ${JSON.stringify(module)}; console.log(installedVersion() ?? "missing")`], {
-      env: { ...process.env, HOME: home, PATH: bin },
+      env: { ...process.env, HOME: home, PATH: bin, BUN_BE_BUN: bunBeBun ? "1" : "" },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -104,6 +104,7 @@ test("installedVersion prefers the native installation, falls back to PATH, and 
   };
 
   expect(readVersion()).toBe("2.4.4");
+  expect(readVersion(true)).toBe("2.4.4");
   write(native, "#!/bin/sh\nprintf 'not-a-release\\n'\n");
   expect(readVersion()).toBe("2.4.3");
   rmSync(native);

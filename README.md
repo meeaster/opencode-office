@@ -218,7 +218,7 @@ The state folder holds:
 | `secrets.env` | `OPENCODE_PASSWORD`, the OpenCode server's password, which you put there (see "OpenCode on the host") |
 | `office-executor.env` | `EXECUTOR_TOKEN` and `EXECUTOR_ORGANIZATION`, the office's one Executor key, which `office setup` keeps (mode 600). The `executor` package's deploys and the office's own services use it |
 | `cron-gitconfig` | With a `git` identity: the global git config the cron timers run with (yours, included, then the office's identity) |
-| `applied.json` | The versions `office up` last applied, and the highest OpenCode and Executor the office has run |
+| `applied.json` | The versions `office up` last applied, and the highest Executor the office has run |
 | `backups/` | What `office up --upgrade` saved before an upgrade: `<time>-executor-<version>.tar.gz` (Executor's data volume) and `<time>-package-<name>-<volume>.tar.gz` (a package's named volume) |
 | `packages/` | Package services (see "Services"), private (mode 700): `<name>/`, a package's applied `compose.yaml` with the `settings.env` and `include.yaml` `office up` writes beside it |
 | `data/` | Each package's own folder on this machine, `data/<package>/` (see "Machine folder"). The `secrets` package keeps the packages' generated secrets in `data/secrets/generated/<name>.env` (mode 600, in a folder of mode 700) |
