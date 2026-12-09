@@ -6,15 +6,11 @@ name: __OFFICE__
 # default is ~/.local/share/office/<name>.
 # state: ~/.local/share/office/__OFFICE__
 
-# The OpenCode server on this machine that the office's sessions run on, at url. The office attaches
-# to it unless `managed: true` opts in to its systemd user service (Linux, with consent from office
-# setup). The required office package schedules the native OpenCode upgrade only for a managed
-# server. Executor and the office's other services run in containers, which reach the server
-# through host.docker.internal.
+# This office runs OpenCode as a systemd user service on this machine (Linux, with consent from
+# office setup); the opencode package upgrades it daily. Remove this block for no server, and also
+# remove executor-apps/opencode/. Containers reach the server through host.docker.internal.
 opencode:
-  mode: host
   url: http://127.0.0.1:49374
-#  managed: true
 #  listen_host: 0.0.0.0  # optional LAN access; keep url on IPv4 loopback for local clients
 #  env_commands:
 #    GITHUB_MCP_TOKEN: gh auth token
