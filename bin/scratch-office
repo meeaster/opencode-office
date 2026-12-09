@@ -23,7 +23,6 @@ identify() {
     die "expected an office-scratch.XXXX directory: $dir"
   name=s${id,,}
   project=office-$name
-  unit=$project-scratch-opencode.service
   label=com.docker.compose.project=$project
 }
 
@@ -130,9 +129,9 @@ write_env() {
 }
 
 up() {
-  local repo server unit_dir parent occupied ports opencode_port executor_port password
+  local repo caller_home=$HOME unit_dir parent occupied ports opencode_port executor_port password
   repo=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
-  server=$(command -v opencode)
+  [[ -x $caller_home/.opencode/bin/opencode ]] || die "no executable OpenCode at $caller_home/.opencode/bin/opencode"
   unit_dir=${OFFICE_SYSTEMD_USER_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}
   # Check before mktemp: a rejected parent should have no run to tear down.
   dir=$(realpath -e -- "${TMPDIR:-/tmp}")
@@ -168,8 +167,9 @@ PY
   )
   read -r opencode_port executor_port <<< "$ports"
   write_env
-  mkdir -p -- "$dir/home/.local/bin" "$dir/tmp" "$repo/target"
+  mkdir -p -- "$dir/home/.local/bin" "$dir/home/.opencode/bin" "$dir/tmp" "$repo/target"
   ln -s /usr/bin/python3 "$dir/home/.local/bin/python3"
+  cp -- "$caller_home/.opencode/bin/opencode" "$dir/home/.opencode/bin/opencode"
   (
     source "$dir/env.sh"
     cd -- "$repo"
@@ -188,30 +188,15 @@ PY
   sed -i "s|^  url: http://127.0.0.1:49374$|  url: http://127.0.0.1:$opencode_port|" office/office.yaml
   grep -qx "  url: http://127.0.0.1:$opencode_port" office/office.yaml || die "could not set the OpenCode server's url in $dir"
 
-  password=$(openssl rand -hex 24)
+  "$HOME/.opencode/bin/opencode" service set port "$opencode_port" >&2
+  password=$("$HOME/.opencode/bin/opencode" service get password)
   mkdir -p state
   printf '\nstate: %s\n' ../state >> office/office.yaml
   (umask 077; printf 'OPENCODE_PASSWORD=%s\n' "$password" > state/secrets.env)
-  systemd-run --user --quiet --collect --service-type=exec --unit="$unit" \
-    --working-directory="$dir/office" /usr/bin/env -i \
-    "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
-    "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$(id -u)/bus}" \
-    /bin/bash -ec '
-      source "$1/env.sh"
-      set -a
-      source "$1/state/secrets.env"
-      set +a
-      export OPENCODE_DISABLE_AUTOUPDATE=1
-      exec "$2" serve --hostname 127.0.0.1 --port "$OPENCODE_PORT"
-    ' scratch-opencode "$dir" "$server"
-  printf 'user = "opencode:%s"\n' "$password" |
-    curl --config - --noproxy '*' --silent --fail --max-time 2 \
-      --retry 10 --retry-connrefused --retry-max-time 15 \
-      "http://127.0.0.1:$opencode_port/api/info" >/dev/null ||
-    die "OpenCode did not answer; see journalctl --user -u $unit, then run bin/scratch-office down $dir"
+  "$dir/home/.local/bin/office" setup --office "$dir/office" --manage-machine --generate-age-key --owner-email scratch@example.com >&2
 
   printf 'scratch office: %s/office (name: %s)\n' "$dir" "$name"
-  printf 'opencode: http://127.0.0.1:%s (unit %s)\nexecutor: %s\n' "$opencode_port" "$unit" "$executor_port"
+  printf 'opencode: http://127.0.0.1:%s (unit %s-opencode.service)\nexecutor: %s\n' "$opencode_port" "$project" "$executor_port"
   printf 'source %q before every office command\n' "$dir/env.sh"
 }
 
@@ -227,7 +212,7 @@ remaining() (
 )
 
 down() {
-  local failed=0 load stopped='' volumes removed=0 leftovers changes
+  local failed=0 stopped='' volumes removed=0 leftovers changes
   dir=$(realpath -e -- "$1")
   identify
   require_outside_office "$(dirname -- "$dir")"
@@ -237,10 +222,7 @@ down() {
   if [[ -f $dir/office/office.yaml ]]; then
     grep -Fxq "name: $name" "$dir/office/office.yaml" || die "office.yaml no longer names $name; refusing office down"
     if "$dir/home/.local/bin/office" down --office "$dir/office"; then stopped='office down'; else failed=1; fi
-  fi
-  load=$(systemctl --user show --property=LoadState --value "$unit")
-  if [[ $load != not-found ]]; then
-    if systemctl --user stop "$unit"; then stopped="${stopped:+$stopped, }opencode server"; else failed=1; fi
+    if "$dir/home/.local/bin/office" sync --release-machine --office "$dir/office"; then stopped="${stopped:+$stopped, }machine released"; else failed=1; fi
   fi
   printf 'stopped: %s\n' "${stopped:-none}"
 
