@@ -34,7 +34,7 @@ function write(path: string, text: string) {
 test("inspect lists a desktop panel only by this office's own record, and a bundle that isn't a regular file as missing", async () => {
   const office = join(root, "office");
   const bundle = join(office, "packages/common/gui/dist/gui-experimental.cjs");
-  write(join(office, "office.yaml"), "name: sample\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{name: common}]\n");
+  write(join(office, "office.yaml"), "name: sample\nopencode: { url: http://127.0.0.1:49374 }\npackages: [{name: common}]\n");
   writePackage(join(office, "packages/common/office.ts"), definitionText("{}"));
   write(bundle, "module.exports = {}");
   const where = await run(onApp(locate()));
@@ -66,7 +66,7 @@ test("inspect lists a desktop panel only by this office's own record, and a bund
 
 test("inspect names a package's OpenCode registration at the definition its package.json declares", async () => {
   const office = join(root, "office");
-  write(join(office, "office.yaml"), "name: sample\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{name: common}]\n");
+  write(join(office, "office.yaml"), "name: sample\nopencode: { url: http://127.0.0.1:49374 }\npackages: [{name: common}]\n");
   write(join(office, "packages/common/src/definition.ts"), 'throw new Error("inspect must not import the definition")');
   write(join(office, "packages/common/package.json"), packageJsonText("common", "src/definition.ts"));
   write(join(office, ".office/resolved/opencode-assets.json"), JSON.stringify({ common: { state: "unavailable" } }));

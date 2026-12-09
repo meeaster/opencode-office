@@ -198,7 +198,7 @@ test("the office of a package is found from its real folder, not the working fol
   const pkg = join(office, ".office/packages/demo");
 
   mkdirSync(pkg, { recursive: true });
-  writeFileSync(join(office, "office.yaml"), "name: [never parsed\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  writeFileSync(join(office, "office.yaml"), "name: [never parsed\nopencode: { url: http://127.0.0.1:49374 }\n");
   // A link elsewhere, such as an OpenCode plugin link, resolves to the package's own office.
   mkdirSync(join(dir, "elsewhere"));
   writeFileSync(join(dir, "elsewhere/office.yaml"), "");

@@ -41,7 +41,7 @@ async function office(name: string) {
   const dir = join(root, name);
 
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "office.yaml"), `name: ${name}\nopencode: { mode: host, url: 'http://127.0.0.1:49374' }\n`);
+  writeFileSync(join(dir, "office.yaml"), `name: ${name}\nopencode: { url: 'http://127.0.0.1:49374' }\n`);
 
   return readOffice(dir);
 }

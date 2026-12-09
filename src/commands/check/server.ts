@@ -25,6 +25,9 @@ const McpServers = Listing(Schema.Struct({ name: Schema.String, status: Schema.S
  */
 export const rootSession = Effect.fn("check.rootSession")(function* (office: Office, report: Report, run: Pick<Context, "loaded">, { auth, opencode, hasToken }: { auth: { authorization: string }; opencode: string; hasToken: boolean }, stage?: Pick<Stage, "detail">) {
   const fs = yield* FileSystem.FileSystem;
+  if (office.opencode === undefined) {
+    return undefined;
+  }
   const base = office.opencode.directory;
   const headers = { ...auth, "x-opencode-directory": base };
   let root: RootAnswer | undefined;

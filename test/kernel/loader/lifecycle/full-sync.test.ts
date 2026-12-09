@@ -14,7 +14,7 @@ test("full sync refuses work when the office selection differs from the installe
   const dir = mkdtempSync(join(tmpdir(), "office-full-sync-"));
 
   try {
-    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{name: skills}]\n");
+    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages: [{name: skills}]\n");
     mkdirSync(join(dir, ".office"));
     writeFileSync(join(dir, ".office/selection.json"), "[]");
     const messages: Array<string> = [];
@@ -34,7 +34,7 @@ test("full sync starts no worker when another sync has installed a set under the
   const dir = mkdtempSync(join(tmpdir(), "office-full-sync-"));
 
   try {
-    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\n");
     mkdirSync(join(dir, ".office"));
     writeFileSync(selectionFile(dir), "[]");
     const applied = await run(installedSelection(dir));
@@ -58,7 +58,7 @@ test("a full sync starts no reader for a set without full-sync work while office
   const dir = mkdtempSync(join(tmpdir(), "office-full-sync-"));
 
   try {
-    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{name: skills}]\n");
+    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages: [{name: skills}]\n");
     mkdirSync(join(dir, ".office"));
     const office = await readOffice(dir);
     writeFileSync(selectionFile(dir), selectionText(office));
@@ -70,7 +70,7 @@ test("a full sync starts no reader for a set without full-sync work while office
     // A reader would fail here: no package of the selection is installed.
     expect(await run(fullSyncStep(office, { selection: applied, fullSync: false }, silentStage, 0))).toEqual([]);
 
-    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\n");
     expect(await run(fullSyncStep(office, { selection: applied, fullSync: false }, silentStage, 0))).toEqual([
       { failure: "FAILED office.yaml's packages changed after this sync applied its package set, so no package's full-sync work ran; run office sync again" },
     ]);

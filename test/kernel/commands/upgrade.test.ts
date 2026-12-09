@@ -17,7 +17,7 @@ const edited = (...args: Parameters<typeof setVersions>) => Result.getOrThrow(se
 
 /** The runtimes' versions an office.yaml asks for, read back through the schema (with a server, which these texts leave out). */
 function versionsOf(text: string) {
-  const result = decode(OfficeConfig, { opencode: { mode: "host", url: "http://127.0.0.1:49374" }, ...parse(text) });
+  const result = decode(OfficeConfig, { opencode: { url: "http://127.0.0.1:49374" }, ...parse(text) });
 
   if (Result.isFailure(result)) {
     throw new Error(result.failure.join("\n"));
@@ -82,7 +82,7 @@ test("batch lookup honors the age and leaves ranges and failed installs alone; m
   const machine = '[tools]\nnode = "18.0.0"\n';
 
   try {
-    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nminimum_release_age: 5d\n");
+    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\nminimum_release_age: 5d\n");
     writeFileSync(join(dir, "mise.toml"), project);
     writeFileSync(join(dir, "machine.toml"), machine);
     writeFileSync(join(dir, "mise"), `#!/bin/sh
@@ -121,11 +121,11 @@ test("upgrade-tools waits a runtime's own age, else the office's, and the office
   const dir = mkdtempSync(join(tmpdir(), "office-upgrade-ages-"));
 
   try {
-    writeFileSync(join(dir, "office.yaml"), "name: ages\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+    writeFileSync(join(dir, "office.yaml"), "name: ages\nopencode: { url: http://127.0.0.1:49374 }\n");
     expect(ageFor(await readOffice(dir))).toBe("3d");
     expect(ageFor(await readOffice(dir), "sfw")).toBe("3d");
 
-    writeFileSync(join(dir, "office.yaml"), "name: ages\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nminimum_release_age: 1d\ntools:\n  sfw: { version: 1.16.0, minimum_release_age: 0d }\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n  mise: 2026.11.9\n");
+    writeFileSync(join(dir, "office.yaml"), "name: ages\nopencode: { url: http://127.0.0.1:49374 }\nminimum_release_age: 1d\ntools:\n  sfw: { version: 1.16.0, minimum_release_age: 0d }\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n  mise: 2026.11.9\n");
 
     const office = await readOffice(dir);
 

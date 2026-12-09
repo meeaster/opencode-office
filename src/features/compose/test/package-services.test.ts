@@ -122,7 +122,7 @@ test("a package's secrets carry its namespace, its name by default, and don't ta
 test("a namespaced package's services and settings follow its namespace, and two packages can't claim one", async () => {
   const office = join(dir, "office");
 
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: canvas\n    settings:\n      url: https://example.com\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: canvas\n    settings:\n      url: https://example.com\n");
   writePackage(join(office, "packages/canvas/office.ts"), definitionText(`{ namespace: "doop", settings: ${settingsSchema({}, { url: "string" })} }`));
   write(join(office, "packages/canvas/compose.yaml"), "services:\n  design:\n    image: busybox\n");
   expect((await failureOf(preparePackageServices(await readOffice(office), false))).message).toContain("package canvas: compose.yaml: services.design: must be named doop or doop-*");
@@ -131,13 +131,13 @@ test("a namespaced package's services and settings follow its namespace, and two
   await applyServices(await readOffice(office), false);
   expect(readFileSync(join(office, "state/packages/canvas/settings.env"), "utf8")).toBe("DOOP_URL='https://example.com'\n");
 
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: canvas\n    settings:\n      url: https://example.com\n  - name: doop\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: canvas\n    settings:\n      url: https://example.com\n  - name: doop\n");
   writePackage(join(office, "packages/doop/office.ts"), definitionText("{}"));
   expect((await failureOf(preparePackageServices(await readOffice(office), false))).message).toContain("packages canvas and doop claim the same namespace, doop");
 });
 
 test("a package without services gets declared secrets on up, and get reveals only current declarations", async () => {
-  write(join(dir, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: notes\n  - name: plain\n");
+  write(join(dir, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: notes\n  - name: plain\n");
   writePackage(join(dir, "packages/notes/office.ts"), definitionText('{ secrets: { NOTES_KEY: { generate: "hex", bytes: 32 } } }'));
   writePackage(join(dir, "packages/plain/office.ts"), definitionText("{}"));
   const office = await readOffice(dir);
@@ -160,7 +160,7 @@ test.skipIf(Bun.which("docker") === null)("Compose uses applied package settings
   const office = join(dir, "office");
   const before = process.env.CANVAS_PORT;
 
-  write(join(office, "office.yaml"), "name: precedence\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: canvas\n    settings:\n      port: 43219\n      title: Cost = lunch\n");
+  write(join(office, "office.yaml"), "name: precedence\nopencode: { url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: canvas\n    settings:\n      port: 43219\n      title: Cost = lunch\n");
   writePackage(join(office, "packages/canvas/office.ts"), definitionText(`{ settings: ${settingsSchema({ port: 3000, title: "x" })} }`));
   write(join(office, "packages/canvas/compose.yaml"), 'services:\n  canvas:\n    image: busybox\n    environment:\n      TITLE: ${CANVAS_TITLE}\n    ports: ["127.0.0.1:${CANVAS_PORT}:${CANVAS_PORT}"]\n');
   write(join(office, "packages/canvas/.env"), "CANVAS_PORT=11111\n");
@@ -219,7 +219,7 @@ test("office up runs the applied copy through an include in the package's folder
   const office = join(dir, "office");
   const services = "services:\n  demo:\n    image: busybox\nvolumes:\n  demo-data:\n";
 
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: zeta\n  - name: demo\n    settings:\n      url: https://example.com\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: zeta\n  - name: demo\n    settings:\n      url: https://example.com\n");
   write(join(office, "compose.yaml"), "services: {}\n");
 
   for (const name of ["demo", "zeta"]) {
@@ -269,7 +269,7 @@ test("office up runs the applied copy through an include in the package's folder
   expect((await failureOf(preparePackageServices(loaded, true))).message).toContain("package zeta: compose.yaml: services.web: must be named zeta or zeta-*");
 
   // A removed package stops contributing; its secrets stay.
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: zeta\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: zeta\n");
   write(join(office, "packages/zeta/compose.yaml"), services.replaceAll("demo", "zeta"));
   await applyServices(await readOffice(office), false);
   expect((await run(composeArguments(await readOffice(office), []))).filter((arg) => arg.includes("include.yaml"))).toEqual([join(state, "zeta/include.yaml")]);
@@ -286,7 +286,7 @@ test("a schema's top-level text, numbers and booleans reach the compose file as 
     tags: ${defaulted("Schema.Array(Schema.String)", ["x"])}, limits: ${defaulted("Schema.Struct({ cpu: Schema.Number })", { cpu: 1 })}, none: ${defaulted("Schema.Null", null)},
   })`;
 
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: floci-box\n    settings: {port: 4600}\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: floci-box\n    settings: {port: 4600}\n");
   writePackage(join(office, "packages/floci-box/office.ts"), definitionText(`{ settings: ${schema} }`));
   write(join(office, "packages/floci-box/compose.yaml"), 'services:\n  floci-box:\n    image: busybox\n    ports: ["127.0.0.1:${FLOCI_BOX_PORT}:${FLOCI_BOX_PORT}"]\n');
   await applyServices(await readOffice(office), false);
@@ -305,4 +305,31 @@ test("a variable's name is the namespace and setting in capitals; a single quote
 
   // Unchanged: the check is for what a single-quoted value can't hold.
   expect(Result.getOrThrow(composeVariables(variableSource({ title: 'say "hi"\r' })))).toBe(`MY_NS_TITLE='say "hi"\r'\n`);
+});
+
+test("compose omits the server URL when the office has no server", async () => {
+  const office = join(dir, "office");
+  const bin = join(dir, "bin");
+  write(join(office, "office.yaml"), "name: t\nstate: ./state\n");
+  write(join(bin, "docker"), '#!/bin/sh\nprintf "%s" "${OFFICE_OPENCODE_URL-unset}"\n');
+  const { chmodSync } = await import("node:fs");
+  chmodSync(join(bin, "docker"), 0o755);
+  const path = process.env.PATH;
+  const oldUrl = process.env.OFFICE_OPENCODE_URL;
+  delete process.env.OFFICE_OPENCODE_URL;
+  process.env.PATH = `${bin}:${path ?? ""}`;
+  try {
+    expect(await run(compose(await readOffice(office), ["ps"], { capture: true }))).toBe("unset");
+  } finally {
+    if (path === undefined) {
+      delete process.env.PATH;
+    } else {
+      process.env.PATH = path;
+    }
+    if (oldUrl === undefined) {
+      delete process.env.OFFICE_OPENCODE_URL;
+    } else {
+      process.env.OFFICE_OPENCODE_URL = oldUrl;
+    }
+  }
 });

@@ -14,7 +14,7 @@ import { readOffice } from "../../support/office.ts";
 const state = mkdtempSync(join(tmpdir(), "office-executor-"));
 const tokenFile = join(state, "office-executor.env");
 
-writeFileSync(join(state, "office.yaml"), `name: proof\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: .\n`);
+writeFileSync(join(state, "office.yaml"), `name: proof\nopencode: { url: http://127.0.0.1:49374 }\nstate: .\n`);
 
 const office = await readOffice(state);
 const requests: Array<string> = [];

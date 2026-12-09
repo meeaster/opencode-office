@@ -110,7 +110,7 @@ async function officeAt(server: { url: URL }, extra = "") {
   const dir = mkdtempSync(join(tmpdir(), "office-ctx-test-"));
 
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(join(dir, "office.yaml"), `name: proof\nstate: .\nopencode: { mode: host, url: "${server.url.origin}" }\n${extra}`);
+  writeFileSync(join(dir, "office.yaml"), `name: proof\nstate: .\nopencode: { url: "${server.url.origin}" }\n${extra}`);
   writeFileSync(join(dir, "secrets.env"), "OPENCODE_PASSWORD=fixture\n");
   mkdirSync(join(dir, "repos/notes"), { recursive: true });
 

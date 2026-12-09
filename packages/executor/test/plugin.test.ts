@@ -28,7 +28,7 @@ test("the plugin attaches the office's Executor apps as the executor entry, from
   const office = mkdtempSync(join(tmpdir(), "executor-plugin-"));
 
   scratch.push(office);
-  write(join(office, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [executor]\n");
+  write(join(office, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages: [executor]\n");
   write(join(office, ".opencode/plugins/executor/index.js"), await run(bundlePlugin("executor")));
   write(join(office, "executor-apps/assistant/package.json"), '{"description":"Briefs and reports."}');
   write(join(office, ".office/executor/contributed.json"), '[{"slug":"widget","owner":"demo","description":"Widget"}]\n');

@@ -54,7 +54,7 @@ const ready = () => join(dir, "root/usr/bin/demo-browser");
 
 /** An office with a local package `demo` whose system recipe is on, and a machine.toml with `machine`. */
 function makeOffice({ demo = true, machine = "" } = {}): void {
-  const opencode = "opencode:\n  mode: host\n  url: http://127.0.0.1:49999\n";
+  const opencode = "opencode:\n  url: http://127.0.0.1:49999\n";
 
   write(join(office, "office.yaml"), `name: t\n${opencode}packages:\n${demo ? "  - name: demo\n    settings:\n      on: true\n" : "  []\n"}`);
   write(join(office, "machine.toml"), `[tools]\n${machine}`);

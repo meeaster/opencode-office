@@ -19,7 +19,7 @@ import { officeCommand } from "./tool.ts";
 
 /** The office's mode as packages see it: managed host is the host with office managing the server. */
 function officeMode(office: Pick<Office, "opencode">): OfficeInfo["mode"] {
-  return office.opencode.managed === undefined ? "host" : "managed-host";
+  return office.opencode === undefined ? "host" : "managed-host";
 }
 
 /** The office a package's function gets: a fresh object each call, so one package can't change another's. */

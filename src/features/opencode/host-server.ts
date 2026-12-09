@@ -88,7 +88,7 @@ const opencodePath = Effect.fnUntraced(function* (office: Office, servicePath: s
   const path = (program === undefined ? null : yield* which(program)) ?? (yield* which("opencode"));
 
   if (path === null) {
-    return yield* new OfficeError({ message: "install OpenCode on this host first; office does not install it" });
+    return yield* new OfficeError({ message: "install OpenCode first with mise run opencode:install or curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path" });
   }
 
   // Keep an installer-managed symlink, rather than resolving it to a versioned target.
@@ -121,8 +121,8 @@ function hostKey(host: string): string {
   return host.replace(/^\[(::1)\]$/, "$1");
 }
 
-function serverAddress(office: Office): URL {
-  const url = new URL(office.opencode.url);
+function serverAddress(server: NonNullable<Office["opencode"]>): URL {
+  const url = new URL(server.url);
 
   if (url.hostname === "localhost") {
     url.hostname = "127.0.0.1";
@@ -201,14 +201,14 @@ export const planServer = Effect.fn("opencode.planServer")(function* (office: Of
   const fs = yield* FileSystem.FileSystem;
 
   if (process.platform !== "linux" || !(yield* UserSystemd.use(systemd => systemd.available))) {
-    return yield* new OfficeError({ message: "opencode.managed requires Linux with a running systemd user manager" });
+    return yield* new OfficeError({ message: "opencode: requires Linux with a running systemd user manager" });
   }
 
-  if (office.opencode.managed === undefined) {
+  if (office.opencode === undefined) {
     return yield* new OfficeError({ message: "office.yaml does not select a managed OpenCode server" });
   }
 
-  const url = serverAddress(office);
+  const url = serverAddress(office.opencode);
   const folders = yield* machineFolders;
   const servicePath = [folders.miseShims, join(folders.home, ".local/bin"), folders.opencodeBin, ...systemBinDirs].join(":");
   const program = yield* opencodePath(office, servicePath);
@@ -223,7 +223,7 @@ export const planServer = Effect.fn("opencode.planServer")(function* (office: Of
   const configFile = serverConfigFile(machineData(office, "opencode"));
   const config = (yield* exists(configFile)) ? configFile : undefined;
 
-  const listenHost = office.opencode.managed.listenHost;
+  const listenHost = office.opencode.listenHost;
 
   yield* checkAddress(url, listenHost);
 
@@ -232,10 +232,10 @@ export const planServer = Effect.fn("opencode.planServer")(function* (office: Of
       return yield* new OfficeError({ message: "managed OpenCode server secrets require an authorized age identity file (SOPS_AGE_KEY_FILE or the standard SOPS age keys.txt)" });
     }
 
-    yield* fromPackage(validateServerSecrets(office.dir, file, { sops, identity }, { allowed: isServerVariable, taken: Object.keys(office.opencode.managed.envCommands) }));
+    yield* fromPackage(validateServerSecrets(office.dir, file, { sops, identity }, { allowed: isServerVariable, taken: Object.keys(office.opencode.envCommands) }));
   }
 
-  const commands = Object.entries(office.opencode.managed.envCommands);
+  const commands = Object.entries(office.opencode.envCommands);
   const gh = commands.length === 0 ? undefined : (yield* officeTool(office, "gh"))?.path;
   const ghProgram = gh === undefined ? undefined : yield* absoluteProgram(gh);
   const launch = `exec ${shellQuote(program)} serve --service --hostname ${shellQuote(listenHost ?? hostKey(url.hostname))} --port ${url.port || "80"}`;
@@ -345,6 +345,9 @@ const Registration = Schema.Struct({ pid: Pid, url: Schema.String });
 type ServerInfo = typeof ServerInfo.Type;
 
 const serverInfo = Effect.fnUntraced(function* (office: Office) {
+  if (office.opencode === undefined) {
+    return undefined;
+  }
   const { OPENCODE_PASSWORD: saved } = yield* readEnvFile(join(office.state, "secrets.env"));
 
   if (saved === undefined) {
@@ -354,7 +357,7 @@ const serverInfo = Effect.fnUntraced(function* (office: Office) {
   const password = Redacted.make(saved);
   const authorization = Redacted.make(`Basic ${Base64.encode(`opencode:${Redacted.value(password)}`)}`);
   const client = yield* HttpClient.HttpClient;
-  const request = HttpClientRequest.get(new URL("/api/info", serverAddress(office)), { headers: { authorization: Redacted.value(authorization) } });
+  const request = HttpClientRequest.get(new URL("/api/info", serverAddress(office.opencode)), { headers: { authorization: Redacted.value(authorization) } });
 
   return yield* client.execute(request).pipe(
     Effect.flatMap((response) => response.status >= 200 && response.status < 300 ? response.json : Effect.succeed(undefined)),
@@ -378,6 +381,9 @@ const serverPid = (office: Office) => Effect.map(serverInfo(office), (info) => i
 const mainPid = (unit: string) => Effect.map(unitState(unit), (state) => state.pid);
 
 const registeredHere = Effect.fnUntraced(function* (office: Office, pid: number) {
+  if (office.opencode === undefined) {
+    return false;
+  }
   const file = join((yield* machineFolders).xdg.STATE, "opencode/service.json");
   const result = yield* readServiceFile(file, Registration);
 
@@ -385,10 +391,10 @@ const registeredHere = Effect.fnUntraced(function* (office: Office, pid: number)
     return false;
   }
 
-  const expected = serverAddress(office);
+  const expected = serverAddress(office.opencode);
   const registered = yield* Effect.try({ try: () => new URL(result.success.url), catch: () => undefined }).pipe(Effect.orElseSucceed(() => undefined));
 
-  return registered !== undefined && expected.protocol === registered.protocol && expected.port === registered.port && matchesServiceHost(expected, registered.hostname, office.opencode.managed?.listenHost);
+  return registered !== undefined && expected.protocol === registered.protocol && expected.port === registered.port && matchesServiceHost(expected, registered.hostname, office.opencode?.listenHost);
 }, Effect.catchDefect(() => Effect.succeed(false)));
 
 const runningVariable = Effect.fnUntraced(function* (pid: number, name: string) {
@@ -413,7 +419,10 @@ const sdkChanged = Effect.fnUntraced(function* (pid: number, plan: ServerPlan) {
 
 /** Whether something listens at the office's OpenCode address, or keeps the probe waiting. Effect's sockets don't tell a refusal from other failures. */
 export function occupied(office: Office) {
-  const url = serverAddress(office);
+  if (office.opencode === undefined) {
+    return Effect.succeed(false);
+  }
+  const url = serverAddress(office.opencode);
 
   return Effect.callback<boolean>((resume) => {
     const socket = createConnection({ host: hostKey(url.hostname), port: Number(url.port || 80), timeout: 1500 });
@@ -449,6 +458,9 @@ type Incumbent = { stray: number | undefined; legacy: boolean };
 
 /** Refuse a plain up before it mutates services. Only replace the authenticated local registration. */
 export const serverIncumbent = Effect.fn("opencode.serverIncumbent")(function* (office: Office, upgrade: boolean) {
+  if (office.opencode === undefined) {
+    return yield* new OfficeError({ message: "no opencode: in office.yaml" });
+  }
   const unit = serverUnit(office);
   const { fragment, dropIns, pid: own } = yield* unitState(unit);
 
@@ -523,6 +535,9 @@ function polls<A>(attempts: number, again: (outcome: A) => boolean) {
  * plan, in a job independent of this terminal: it is pending until an outside check verifies it.
  */
 export const startServer = Effect.fn("opencode.startServer")(function* (office: Office, plan: ServerPlan, upgrade: boolean, written: "unchanged" | "written" | "held") {
+  if (office.opencode === undefined) {
+    return yield* new OfficeError({ message: "no opencode: in office.yaml" });
+  }
   const fs = yield* FileSystem.FileSystem;
   const systemd = yield* UserSystemd;
   const incumbent = yield* serverIncumbent(office, upgrade);

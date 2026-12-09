@@ -46,7 +46,7 @@ async function scratchOffice() {
   const units = process.env.OFFICE_SYSTEMD_USER_DIR;
 
   process.env.OFFICE_SYSTEMD_USER_DIR = join(root, "units");
-  write(join(root, "office.yaml"), `name: test\nstate: ${join(root, "state")}\nopencode: { mode: host, url: http://localhost:4096 }\ntools: { sfw: { enabled: false } }\n`);
+  write(join(root, "office.yaml"), `name: test\nstate: ${join(root, "state")}\nopencode: { url: http://localhost:4096 }\ntools: { sfw: { enabled: false } }\n`);
 
   const done = () => {
     process.env.OFFICE_SYSTEMD_USER_DIR = units;

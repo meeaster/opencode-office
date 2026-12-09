@@ -14,7 +14,7 @@ import { managedAgentEnvironment } from "../schema.ts";
 import { behindSfwVariable, passedOn } from "../lib/env.ts";
 import { compareVersions } from "../versions.ts";
 
-export const opencodeUpgradeJob = "package.office.upgrade-opencode";
+export const opencodeUpgradeJob = "package.opencode.upgrade";
 
 /** A file or process failure as the one line the job reports. */
 function officeFailure<A, R>(effect: Effect.Effect<A, PlatformError.PlatformError, R>): Effect.Effect<A, OfficeError, R> {
@@ -106,7 +106,12 @@ const openCodeVersion = Effect.fnUntraced(function* (program: string) {
 
 /** Manual and timer invocations enter the same locked narrow operation. */
 export const upgradeManagedOpenCode = Effect.fn("opencode-upgrade.run")(function* (office: Office) {
-  if (office.opencode.managed === undefined || process.platform !== "linux") {
+  if (office.opencode === undefined) {
+    yield* Console.log("office: this office has no OpenCode server; nothing to upgrade");
+    return 0;
+  }
+
+  if (process.platform !== "linux") {
     return yield* new OfficeError({ message: "OpenCode upgrades require a managed Linux host" });
   }
 

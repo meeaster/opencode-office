@@ -18,17 +18,17 @@ export { OfficeError };
 export type PackageEntry = OfficeConfig["packages"][number];
 
 /**
- * The office's OpenCode server, on this machine and optionally managed by office. `url` is the
+ * The office's OpenCode server, on this machine and managed by office. `url` is the
  * server as the host reaches it, `containerUrl` as Executor and the office's other containers do,
  * and `directory` the office's path as the server sees it, where sessions start.
  */
-type OpencodeServer = { url: string; containerUrl: string; directory: string; managed?: { envCommands: Record<string, string>; listenHost?: "0.0.0.0" } };
+type OpencodeServer = { url: string; containerUrl: string; directory: string; envCommands: Record<string, string>; listenHost?: "0.0.0.0" };
 
 export type Office = {
   dir: string;
   name: string;
   state: string;
-  opencode: OpencodeServer;
+  opencode: OpencodeServer | undefined;
   /** The commit identity and HTTPS credentials office.yaml sets; undefined leaves git's own config. */
   git: OfficeConfig["git"];
   secrets?: OfficeConfig["secrets"];
@@ -59,7 +59,7 @@ export const findOffice = Effect.fn("office.findOffice")(function* (start: strin
 // A host server on loopback is reached from containers through Docker's name for the host.
 const loopback = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
-function opencodeServer(config: OfficeConfig["opencode"], dir: string): OpencodeServer {
+function opencodeServer(config: NonNullable<OfficeConfig["opencode"]>, dir: string): OpencodeServer {
   const url = new URL(config.url);
   const containerUrl = new URL(url);
 
@@ -67,13 +67,7 @@ function opencodeServer(config: OfficeConfig["opencode"], dir: string): Opencode
     containerUrl.hostname = "host.docker.internal";
   }
 
-  const server: OpencodeServer = { url: url.origin, containerUrl: containerUrl.origin, directory: dir };
-
-  if (config.managed) {
-    server.managed = { envCommands: config.env_commands ?? {}, listenHost: config.listen_host };
-  }
-
-  return server;
+  return { url: url.origin, containerUrl: containerUrl.origin, directory: dir, envCommands: config.env_commands ?? {}, listenHost: config.listen_host };
 }
 
 function expandHome(path: string, home: string): string {
@@ -135,7 +129,7 @@ function officeFrom(dir: string, config: OfficeConfig, home: string): Office {
     dir,
     name: config.name,
     state: config.state === undefined ? join(home, ".local/share/office", config.name) : resolve(dir, expandHome(config.state, home)),
-    opencode: opencodeServer(config.opencode, dir),
+    opencode: config.opencode === undefined ? undefined : opencodeServer(config.opencode, dir),
     git: config.git,
     secrets: config.secrets,
     tools,

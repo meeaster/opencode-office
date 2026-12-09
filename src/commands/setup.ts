@@ -284,7 +284,7 @@ const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, sh
     yield* stage.note(`System check: ${line}`);
   }
 
-  const managed = office.opencode.managed !== undefined;
+  const managed = office.opencode !== undefined;
   const plan = managed ? yield* planServer(office) : undefined;
   // An accepted restart applies the unit definition plain up held first, as office up --upgrade would.
   const restart = plan === undefined ? undefined : yield* offerRestart(ask, {
@@ -371,11 +371,11 @@ const nextSteps = Effect.fnUntraced(function* (office: Office, shell: boolean) {
 
 const consentQuestion = Effect.fnUntraced(function* (office: Office) {
   const firewall = office.socketFirewall ? `, Socket Firewall (sfw) and its wrappers for npm, pnpm, pip, uv, cargo and mise in ${hostLayout(yield* machineFolders, "").root}` : "";
-  const server = office.opencode.managed === undefined ? "" : ` It also enables ${serverUnit(office)} for OpenCode.`;
+  const server = office.opencode === undefined ? "" : ` It also enables ${serverUnit(office)} for OpenCode.`;
   const confD = yield* globalConfD();
   const { envFile, machineRecord: record } = yield* machineFolders;
 
-  return `Office ${office.name} runs OpenCode on this machine, so it manages the machine: it links its machine.toml and the packages' setup in .office/mise/ into ${confD} as office-${office.name}-…toml, so its tools apply in every folder (without the links they apply nowhere), and writes ${envFile}, the environment your shell and agents share${firewall}.${server} It lists each file it writes in ${record}, changes no file it didn't write, and never edits your shell's startup files; office sync --release-machine removes them all. Allow it? [yes/no]`;
+  return `Office ${office.name} manages this machine: it links its machine.toml and the packages' setup in .office/mise/ into ${confD} as office-${office.name}-…toml, so its tools apply in every folder (without the links they apply nowhere), and writes ${envFile}, the environment your shell and agents share${firewall}.${server} It lists each file it writes in ${record}, changes no file it didn't write, and never edits your shell's startup files; office sync --release-machine removes them all. Allow it? [yes/no]`;
 });
 
 /**

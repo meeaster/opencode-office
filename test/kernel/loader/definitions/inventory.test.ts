@@ -35,7 +35,7 @@ test("a replacement is checked with each selected optional provider it can impor
   write(join(consumer, "package.json"), JSON.stringify({ name: "@office/consumer", office: { definition: "./office.ts", integrations: { "@office/shared": "./shared.ts" } } }));
 
   const candidate = async (yaml: string) => {
-    write(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: consumer\n${yaml}`);
+    write(join(office, "office.yaml"), `name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: consumer\n${yaml}`);
     const loaded = await readOffice(office);
 
     return resolvePackages(loaded).pipe(Effect.flatMap(({ packages }) => {

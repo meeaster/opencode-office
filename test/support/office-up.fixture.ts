@@ -34,8 +34,8 @@ exit 0
   write(config, `${readFileSync(config, "utf8").replace(/^ {2}sfw: (\S+)$/m, "  sfw: { version: $1, enabled: false }")}state: ./state\n`);
 }
 
-/** A server on loopback that nothing answers at. */
-export const hostMode = "opencode: { mode: host, url: 'http://127.0.0.1:1' }";
+/** An office without a server. */
+export const hostMode = "";
 
 /** Sets office.yaml's `opencode:`, a flow line or the template's block, to `line`. */
 export function mode(f: DefinitionFixture, write: Write, line: string): void {

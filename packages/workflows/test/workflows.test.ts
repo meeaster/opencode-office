@@ -57,7 +57,7 @@ test("sync seeds workflows/AGENTS.md in an office without one and leaves an exis
   const kept = temporary();
 
   for (const dir of [seeded, kept]) {
-    write(join(dir, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: workflows\n");
+    write(join(dir, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: workflows\n");
     recordSharedTools(dir);
   }
   write(join(kept, "workflows/AGENTS.md"), "# Our own\n");

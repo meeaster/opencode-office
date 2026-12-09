@@ -165,7 +165,7 @@ export type ExecutorAccess = {
    */
   request(method: string, path: string, body?: JsonValue, options?: { timeout?: number }): Effect.Effect<JsonValue, ExecutorRequestError>;
   /** Where the office's OpenCode server is as Executor reaches it, for an app's generated modules. */
-  readonly opencode: {
+  readonly opencode?: {
     /** Its origin from Executor's side, such as `http://host.docker.internal:4096`. */
     readonly url: string;
     /** The folder its sessions are under. */

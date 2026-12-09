@@ -25,7 +25,7 @@ test("a plugin updates in place, relinks an existing checkout offline, and keeps
     commit("v1");
     mkdirSync(dir);
     writeFileSync(join(dir, "office.yaml"), JSON.stringify({
-      name: "checkout", opencode: { mode: "host", url: "http://127.0.0.1:1" }, plugins: [{ name: "imported", repo: remote }],
+      name: "checkout", opencode: { url: "http://127.0.0.1:1" }, plugins: [{ name: "imported", repo: remote }],
     }));
     const office = await readOffice(dir);
     const sync = async () => (await run(syncClones(office, silentStage))).changes;

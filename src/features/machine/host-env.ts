@@ -64,7 +64,7 @@ export const hostEnvironment = Effect.fn("machine.hostEnvironment")(function* (o
   // The shared tools applied on this machine come before mise's shims, so a desired pin is never what runs.
   const path = [...(office.socketFirewall ? [hostWrappers(folders)] : []), projectionPath(office), folders.miseShims, folders.opencodeBin];
 
-  if (office.opencode.managed !== undefined) {
+  if (office.opencode !== undefined) {
     variables.push(...Object.entries(managedAgentEnvironment));
   }
 

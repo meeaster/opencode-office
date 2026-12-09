@@ -22,7 +22,7 @@ test("wanted pins refuse a lock with no runtime section", async () => {
   await run(editLock(dir, (sections) => {
     sections.tools.set("core:bun", { version: "1.4.4" });
   }));
-  writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\ntools:\n  executor: ${defaultPins.executor.version}\n`);
+  writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { url: http://127.0.0.1:49374 }\ntools:\n  executor: ${defaultPins.executor.version}\n`);
 
   expect((await failureOf(wantedPins(await readOffice(dir)))).message).toContain("office.yaml pins versions but office.lock holds no runtime pins: run office pin");
 });

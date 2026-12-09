@@ -67,7 +67,7 @@ export function provides(name: string, tool: string, version: string, listed: Re
 }
 
 export function select(...entries: Array<string>): void {
-  write(join(office, "office.yaml"), `name: t\nstate: ${join(dir, "state")}\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\nminimum_release_age: 3d\npackages: [${entries.map(entry => `{name: ${entry}}`).join(", ")}]\n`);
+  write(join(office, "office.yaml"), `name: t\nstate: ${join(dir, "state")}\nopencode: {url: 'http://127.0.0.1:49999'}\nminimum_release_age: 3d\npackages: [${entries.map(entry => `{name: ${entry}}`).join(", ")}]\n`);
 }
 
 /** An office selecting no package yet, with the office package's tools recorded and applied and consent to manage the machine; each test syncs once it has selected its packages. */

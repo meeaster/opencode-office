@@ -128,7 +128,7 @@ test("the outer plugin ignores the nested office's key and uses its own, and a s
 
   await applyHostSops(outer);
   mkdirSync(nested, { recursive: true });
-  writeFileSync(join(nested, "office.yaml"), "name: nested\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  writeFileSync(join(nested, "office.yaml"), "name: nested\nopencode: { url: http://127.0.0.1:49374 }\n");
   await applyHostSops(nested);
   await storeKey(nested, "dpk_nested-fixture");
 

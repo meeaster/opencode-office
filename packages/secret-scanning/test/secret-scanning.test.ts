@@ -22,7 +22,7 @@ async function synced(packages: ReadonlyArray<string>): Promise<string> {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "secret-scanning-")));
 
   scratch.push(dir);
-  writeFileSync(join(dir, "office.yaml"), `name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n${packages.map(name => `  - name: ${name}\n`).join("")}`);
+  writeFileSync(join(dir, "office.yaml"), `name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n${packages.map(name => `  - name: ${name}\n`).join("")}`);
   writeFileSync(join(dir, "office.lock"), sharedToolsLock("  aqua:gitleaks/gitleaks: { version: 8.30.1 }", "  aqua:pre-commit/pre-commit: { version: 4.7.0 }"));
   expect((await run(sync(await readOffice(dir)))).filter(isFailure).map(changeText)).toEqual([]);
 

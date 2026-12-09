@@ -115,7 +115,7 @@ function requires(name: string, tool: string, minimum: string, bin: string): voi
 }
 
 function select(...entries: Array<string>): void {
-  write(join(office, "office.yaml"), `name: t\nstate: ${join(dir, "state")}\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\nminimum_release_age: 3d\npackages: [${entries.map(entry => `{name: ${entry}}`).join(", ")}]\n`);
+  write(join(office, "office.yaml"), `name: t\nstate: ${join(dir, "state")}\nopencode: {url: 'http://127.0.0.1:49999'}\nminimum_release_age: 3d\npackages: [${entries.map(entry => `{name: ${entry}}`).join(", ")}]\n`);
 }
 
 const run = async () => (await sync(await readOffice(office), { scope: "packages" })).join("\n");

@@ -56,7 +56,7 @@ case "$1:$2" in
   *) exit 2 ;;
 esac
 `, { mode: 0o755 });
-    write("office.yaml", "name: fixture\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+    write("office.yaml", "name: fixture\nopencode: { url: http://127.0.0.1:49374 }\n");
     write("mise.toml", pin);
     write("mise.lock", "original lock\n");
     write("notes", "baseline\n");

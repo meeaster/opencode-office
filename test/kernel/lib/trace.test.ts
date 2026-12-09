@@ -183,7 +183,7 @@ test("a sync's admission evaluator joins the first process's trace under the spa
   const office = join(dir, "office");
 
   git(["init", "--quiet", office]);
-  writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: notes\n");
+  writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: notes\n");
   writePackage(join(office, "packages/notes/office.ts"), definitionText("{}"));
   process.env.OFFICE_TRACE = file;
 

@@ -43,7 +43,7 @@ const check = (dir: string) => run(definition.check!({
 test("sync delivers the plugin and sets worktree.directory to the office's worktrees/ for the managed server", async () => {
   const dir = temporary();
 
-  writeFileSync(join(dir, "office.yaml"), "name: test\nstate: runtime\nopencode: { mode: host, managed: true, url: http://127.0.0.1:49374 }\npackages:\n  - name: worktrees\n");
+  writeFileSync(join(dir, "office.yaml"), "name: test\nstate: runtime\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: worktrees\n");
   recordSharedTools(dir);
   const office = await readOffice(dir);
 

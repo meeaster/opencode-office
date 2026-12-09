@@ -33,7 +33,7 @@ export const runtime = Effect.fn("check.runtime")(function* (office: Office, rep
     return undefined;
   }
 
-  yield* report(true, "containers", `running: ${running.join(", ")} (OpenCode on the host at ${office.opencode.url})`);
+  yield* report(true, "containers", `running: ${running.join(", ")}${office.opencode === undefined ? "" : ` (OpenCode on the host at ${office.opencode.url})`}`);
   yield* gitChecks(office, report, declared, asked.lookup);
   yield* runningImages(office, report);
 
@@ -48,6 +48,10 @@ export const runtime = Effect.fn("check.runtime")(function* (office: Office, rep
 
   if (health === 200) {
     yield* executorKey(office, report);
+  }
+
+  if (office.opencode === undefined) {
+    return undefined;
   }
 
   const password = (yield* readEnvFile(join(office.state, "secrets.env"))).OPENCODE_PASSWORD;

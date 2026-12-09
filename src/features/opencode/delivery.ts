@@ -310,7 +310,7 @@ const unlinkPlugin = Effect.fnUntraced(function* (folder: string, name: string, 
 
 /** A running server loads a new or moved link at its own path, where the plugin's imports don't resolve, until it restarts. */
 function linkRestartNotice(office: Office, names: ReadonlyArray<string>) {
-  const how = office.opencode.managed === undefined ? `restart the server at ${office.opencode.url}` : `systemctl --user restart ${serverUnit(office)}, from a terminal outside OpenCode`;
+  const how = `systemctl --user restart ${serverUnit(office)}, from a terminal outside OpenCode`;
 
   return `restart OpenCode to load plugin ${names.join(", ")}: a running server doesn't follow a new or moved plugin link (${how})`;
 }
@@ -516,7 +516,7 @@ export const deliverPlugins = Effect.fn("opencode.deliverPlugins")(function* (of
     yield* writeBundleRecords(office, bundled);
   }
 
-  if (placed.length > 0 && (yield* occupied(office))) {
+  if (placed.length > 0 && office.opencode !== undefined && (yield* occupied(office))) {
     changes.push(linkRestartNotice(office, placed));
   }
 

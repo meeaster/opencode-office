@@ -130,7 +130,7 @@ test("it applies only on the platforms the block names, and a platform without -
   expect(fragment()).toContain("[bootstrap.packages]");
 });
 
-const selectBrowser = (settings: string) => write(join(office, "office.yaml"), `name: t\nopencode:\n  mode: host\n  url: http://127.0.0.1:49999\npackages:\n  - name: browser\n${settings}`);
+const selectBrowser = (settings: string) => write(join(office, "office.yaml"), `name: t\nopencode:\n  url: http://127.0.0.1:49999\npackages:\n  - name: browser\n${settings}`);
 const browserFragment = () => readFileSync(join(office, ".office/mise/browser.toml"), "utf8");
 
 test("the built-in browser package leaves agent-browser's own Chromium alone by default, and with system_chrome sets up Google Chrome from apt", async () => {

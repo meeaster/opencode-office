@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 test("office.yaml edits change only the fields they set, and an invalid value is never written", async () => {
-  const text = "# The office.\nname: demo # its name\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n\n# Plugins.\nplugins: []\n";
+  const text = "# The office.\nname: demo # its name\nopencode: { url: http://127.0.0.1:49374 }\n\n# Plugins.\nplugins: []\n";
 
   writeFileSync(join(dir, "office.yaml"), text);
 
@@ -40,11 +40,11 @@ test("office.yaml edits change only the fields they set, and an invalid value is
 });
 
 test("setup reads the skills package's Git sources, from its access declaration, with the others; a folder source or no skills package adds none", async () => {
-  writeFileSync(join(dir, "office.yaml"), "name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: skills\n    settings:\n      sources:\n        - folder: skills\n        - { repo: https://example.com/handbook.git, ref: abc, skills: [{ name: review, path: review }] }\n");
+  writeFileSync(join(dir, "office.yaml"), "name: demo\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: skills\n    settings:\n      sources:\n        - folder: skills\n        - { repo: https://example.com/handbook.git, ref: abc, skills: [{ name: review, path: review }] }\n");
   const declared = await run(declaredAccess(await readOffice(dir)));
 
   expect(declared).toEqual({ sources: [{ owner: "skills", name: "source 2", url: "https://example.com/handbook.git", access: "read" }], problems: [] });
   expect(sources(await readOffice(dir), declared.sources)).toEqual([{ what: "skills source 2", url: "https://example.com/handbook.git", pushes: false }]);
-  writeFileSync(join(dir, "office.yaml"), "name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  writeFileSync(join(dir, "office.yaml"), "name: demo\nopencode: { url: http://127.0.0.1:49374 }\n");
   expect(await run(declaredAccess(await readOffice(dir)))).toEqual({ sources: [], problems: [] });
 });

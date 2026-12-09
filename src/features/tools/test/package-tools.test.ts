@@ -96,7 +96,7 @@ test("sync deletes the fragment of a package office.yaml no longer lists, and le
   expect((await run(machineFiles(await readOffice(office)))).map((path) => path.slice(office.length + 1))).toEqual([".office/mise/demo.toml", "machine.toml"]);
   expect(await run(strayFragments(await readOffice(office)))).toEqual([".office/mise/own.toml isn't a fragment office sync wrote, and .office/ is the tool's, so nothing links it; move its tools to machine.toml"]);
 
-  write(join(office, "office.yaml"), "name: t\nopencode:\n  mode: host\n  url: http://127.0.0.1:49999\n");
+  write(join(office, "office.yaml"), "name: t\nopencode:\n  url: http://127.0.0.1:49999\n");
 
   expect(await run(orphanFragments(await readOffice(office), ["office"]))).toEqual([".office/mise/demo.toml holds the mise setup of package demo, which office.yaml no longer lists (office sync deletes it)"]);
 
@@ -128,7 +128,7 @@ function installDemo({ executable = true, ready = "~/.local/bin/demo" } = {}) {
 
 /** office.yaml listing demo with `settings`. */
 function mode(settings = ""): void {
-  write(join(office, "office.yaml"), `name: t\nopencode:\n  mode: host\n  url: http://127.0.0.1:49999\npackages:\n  - name: demo\n${settings}`);
+  write(join(office, "office.yaml"), `name: t\nopencode:\n  url: http://127.0.0.1:49999\npackages:\n  - name: demo\n${settings}`);
 }
 
 /** An install section: its hook and task put the applied shared tools first on PATH. */
@@ -243,7 +243,7 @@ test("check reports a fragment sync would rewrite", async () => {
 });
 
 test("the built-ins require their shared tools, age with both executables, and Bun only for Browse", async () => {
-  write(join(office, "office.yaml"), "name: t\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\npackages: [{name: browser}, {name: aws-emulator, settings: {source_reference: false}}]\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: {url: 'http://127.0.0.1:49999'}\npackages: [{name: browser}, {name: aws-emulator, settings: {source_reference: false}}]\n");
   expect((await sync(await readOffice(office), { scope: "packages" })).join("\n")).toContain(`not selecting releases of tool aqua:aws/aws-cli, npm:agent-browser, core:bun yet: Socket Firewall at ${hostLayout(hostFolders(), "").sfw} isn't the copy office installed`);
 
   const config = await readOffice(office);
@@ -259,7 +259,7 @@ test("the built-ins require their shared tools, age with both executables, and B
   ]);
 
   // Browse off: browser's Bun was its only reason, so no consumer raises a Bun floor.
-  write(join(office, "office.yaml"), "name: t\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\npackages: [{name: browser, settings: {browse: false}}]\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: {url: 'http://127.0.0.1:49999'}\npackages: [{name: browser, settings: {browse: false}}]\n");
   await sync(await readOffice(office), { scope: "packages" });
   expect((await run(admitTools(await readOffice(office), (await run(gatherPackages(await readOffice(office), { machine: true }))).packages))).demands.has("core:bun")).toBe(false);
 });
@@ -267,7 +267,7 @@ test("the built-ins require their shared tools, age with both executables, and B
 test("exclusive install roots are independent of task and readiness names", async () => {
   const config = join(office, "office.yaml");
 
-  const host = "name: t\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\n";
+  const host = "name: t\nopencode: {url: 'http://127.0.0.1:49999'}\n";
   const run = async () => sync(await readOffice(office), { scope: "packages" });
 
   for (const name of ["first", "second"]) {
@@ -293,7 +293,7 @@ test("exclusive install roots are independent of task and readiness names", asyn
 
 test("a rejected candidate applies nothing: it keeps the machine record, the global link and a deselected package's plugin link", async () => {
   const config = join(office, "office.yaml");
-  const writeConfig = (selected: string) => write(config, `name: test\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\npackages: [{name: browser}, {name: first}, {name: ${selected}}]\n`);
+  const writeConfig = (selected: string) => write(config, `name: test\nopencode: {url: 'http://127.0.0.1:49999'}\npackages: [{name: browser}, {name: first}, {name: ${selected}}]\n`);
 
   const run = async () => sync(await readOffice(office), { scope: "packages" });
 

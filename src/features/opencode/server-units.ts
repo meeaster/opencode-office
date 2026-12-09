@@ -223,5 +223,5 @@ export function serverRemovalReason(file: MachineFile): string | undefined {
 }
 
 export const isCurrentServerUnit = Effect.fn("opencode.isCurrentServerUnit")(function* (office: Office, file: MachineFile) {
-  return managedFile(file) && office.opencode.managed !== undefined && file.path === serverUnitPath(yield* machineFolders, office);
+  return managedFile(file) && office.opencode !== undefined && file.path === serverUnitPath(yield* machineFolders, office);
 });

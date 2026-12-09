@@ -76,7 +76,7 @@ test("an install ignores the source office's records, an update by full commit S
   write(join(repo, "pkgs/demo/scripts/run.sh"), "echo two\n");
 
   const second = commit("two");
-  const entry = (ref: string) => `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n    repo: ${repo}\n    path: pkgs/demo\n    ref: ${ref}\n    settings: { url: https://example.com }\n`;
+  const entry = (ref: string) => `name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n    repo: ${repo}\n    path: pkgs/demo\n    ref: ${ref}\n    settings: { url: https://example.com }\n`;
 
   write(join(office, "office.yaml"), entry(first));
 
@@ -119,13 +119,13 @@ test("a package plugin is linked while declared, and gives way to a plugins: ent
   const office = join(dir, "office");
   const cloned = join(dir, "cloned");
   const link = join(office, ".opencode/plugins/demo");
-  const declared = "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n";
+  const declared = "name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n";
 
   writePackage(join(office, "packages/demo/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
   write(join(office, "packages/demo/plugin/index.ts"), "export default { id: \"demo\", async setup() {} };\n");
   git(["init", "--quiet", office]);
   // From source, a local package resolves its @office imports through the published set.
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\n");
   recordSharedTools(office);
   await sync(await readOffice(office));
   write(join(office, "office.yaml"), declared);
@@ -152,20 +152,22 @@ test("a package plugin is linked while declared, and gives way to a plugins: ent
 test("a package plugin is unlinked when its entry goes", async () => {
   const office = join(dir, "office");
   const link = join(office, ".opencode/plugins/demo");
-  const declared = "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n";
+  const declared = "name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n";
 
   writePackage(join(office, "packages/demo/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
   write(join(office, "packages/demo/plugin/index.ts"), "export default { id: \"demo\", async setup() {} };\n");
   // From source, a local package resolves its @office imports through the published set.
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\n");
   await sync(await readOffice(office));
   write(join(office, "office.yaml"), declared);
   expect(await sync(await readOffice(office))).toContain("linked .opencode/plugins/demo");
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\n");
 
   expect(await sync(await readOffice(office))).toContain("unlinked .opencode/plugins/demo");
   expect(existsSync(link)).toBe(false);
 });
+
+const notice = (name: string) => `restart OpenCode to load plugin ${name}: a running server doesn't follow a new or moved plugin link (systemctl --user restart office-t-opencode.service, from a terminal outside OpenCode)`;
 
 test("with OpenCode listening, sync asks for a restart when it links a plugin or moves its link, not when the link stays", async () => {
   const office = join(dir, "office");
@@ -180,8 +182,7 @@ test("with OpenCode listening, sync asks for a restart when it links a plugin or
   if (address === null || typeof address === "string") {
     throw new Error("the stand-in server has no TCP address");
   }
-  const host = `name: t\nopencode: { mode: host, url: http://127.0.0.1:${address.port} }\n`;
-  const notice = (name: string) => `restart OpenCode to load plugin ${name}: a running server doesn't follow a new or moved plugin link (restart the server at http://127.0.0.1:${address.port})`;
+  const host = `name: t\nopencode: { url: http://127.0.0.1:${address.port} }\n`;
 
   try {
     writePackage(join(office, "packages/demo/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
@@ -218,7 +219,7 @@ test("sync removes a copied package whose entry is gone, even an edited copy, an
   git(["add", "-A"], repo);
   git(["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "one"], repo);
 
-  write(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n    repo: ${repo}\n    path: pkgs/demo\n    ref: ${git(["rev-parse", "HEAD"], repo)}\n    settings: { url: https://example.com }\n`);
+  write(join(office, "office.yaml"), `name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n    repo: ${repo}\n    path: pkgs/demo\n    ref: ${git(["rev-parse", "HEAD"], repo)}\n    settings: { url: https://example.com }\n`);
   git(["init", "--quiet", office]);
   recordSharedTools(office);
   await sync(await readOffice(office));
@@ -226,7 +227,7 @@ test("sync removes a copied package whose entry is gone, even an edited copy, an
   write(join(office, "out/my-page/index.md"), "the office's own\n");
   write(join(office, ".office/packages/demo/office.ts"), "// edited\n");
   writePackage(join(office, "packages/own/office.ts"), definitionText("{}"));
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\n");
 
   const changes = await sync(await readOffice(office));
 
@@ -249,7 +250,7 @@ test("a package set that can't be read runs no package's sync function, and the 
   const office = join(dir, "office");
   const marker = join(office, "marker.md");
 
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n  - name: other\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n  - name: other\n");
   writePackage(join(office, "packages/demo/office.ts"), markingDefinition("marker.md", "v1\n"));
   writePackage(join(office, "packages/other/office.ts"), definitionText("{}"));
   git(["init", "--quiet", office]);
@@ -275,7 +276,7 @@ test("sync locks a Git package's commit in office.lock, keeps the entry when a c
   const repo = join(dir, "repo");
   const office = join(dir, "office");
   const lock = join(office, "office.lock");
-  const yaml = (ref: string) => `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n    repo: ${repo}\n    path: pkgs/demo\n    ref: ${ref}\n    settings: { url: https://example.com }\n`;
+  const yaml = (ref: string) => `name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n    repo: ${repo}\n    path: pkgs/demo\n    ref: ${ref}\n    settings: { url: https://example.com }\n`;
 
   const commit = () => {
     git(["add", "-A"], repo);
@@ -290,7 +291,7 @@ test("sync locks a Git package's commit in office.lock, keeps the entry when a c
 
   git(["tag", "v1"], repo);
   // An office with no Git packages and no office.lock gets none.
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\n");
   git(["init", "--quiet", office]);
   await sync(await readOffice(office), { scope: "packages" });
   expect(existsSync(lock)).toBe(false);
@@ -328,7 +329,7 @@ test("sync locks a Git package's commit in office.lock, keeps the entry when a c
   expect(readFileSync(lock, "utf8")).toBe(unreachable);
   expect(readFileSync(record, "utf8")).toBe(installed[0]);
 
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\n");
   expect(await sync(await readOffice(office), { scope: "packages" })).toContain("office.lock: removed demo");
   expect(existsSync(lock)).toBe(false);
 });
@@ -337,7 +338,7 @@ test("sync installs the built-in packages from the tool and restores an edited c
   const office = join(dir, "office");
   const skill = join(office, ".office/packages/office/skills/office/SKILL.md");
 
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: knowledge\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: knowledge\n");
   recordSharedTools(office);
 
   const installed = await sync(await readOffice(office));
@@ -370,30 +371,30 @@ test("sync installs the built-in packages from the tool and restores an edited c
 
 test("the required office package ignores the Claude app's synced skills unless turned off, and takes more folders as a list", async () => {
   const office = join(dir, "office");
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\n");
   recordSharedTools(office);
   await sync(await readOffice(office));
 
   expect(await run(readAppliedSettings(office, "office"))).toEqual({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
 
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    settings:\n      ignore_claude_synced_skills: false\n      ignore_skill_folders:\n        - ~/other/skills\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    settings:\n      ignore_claude_synced_skills: false\n      ignore_skill_folders:\n        - ~/other/skills\n");
 
   expect(await sync(await readOffice(office))).toEqual(["wrote .office/runtime/settings.json", expect.stringMatching(unmanaged)]);
   expect(await run(readAppliedSettings(office, "office"))).toEqual({ ignore_claude_synced_skills: false, ignore_skill_folders: ["~/other/skills"] });
 
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    settings:\n      ignore_skill_folders: ~/.claude/skills/synced\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    settings:\n      ignore_skill_folders: ~/.claude/skills/synced\n");
   expect((await read(office, "office")).result).toMatchObject({ ok: false, errors: ["packages.office.settings.ignore_skill_folders: Expected array"] });
 
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    settings:\n      ignored: []\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    settings:\n      ignored: []\n");
   expect((await read(office, "office")).result).toMatchObject({ ok: false, errors: ["packages.office.settings.ignored: the package declares no such setting; remove it from office.yaml"] });
 
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    repo: https://example.com/fork.git\n    path: packages/office\n    ref: main\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: office\n    repo: https://example.com/fork.git\n    path: packages/office\n    ref: main\n");
   expect((await failureOf(loadOffice(office))).message).toContain("the required office package is built in: its entry can only configure settings");
 
   // A skill a built-in package renamed, as an earlier executable's copy held it, leaves on the next sync.
   const skills = join(office, ".office/packages/office/skills");
 
-  write(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\n");
   write(join(skills, "skill-creator/SKILL.md"), readFileSync(join(skills, "openai-skill-creator/SKILL.md"), "utf8"));
   await sync(await readOffice(office));
 

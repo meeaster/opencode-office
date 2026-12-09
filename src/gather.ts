@@ -406,7 +406,7 @@ function environmentProblems(entries: Array<Entry>, setUp: Array<SetUp>, office:
   const settings = Schema.decodeUnknownResult(SecretsSettings)(setUp.find(item => item.name === secrets.id)?.settings ?? {});
   const own = Result.isSuccess(settings) ? settings.success.entries.flatMap(entry => isEnvironment(entry) ? [{ owner: "office", name: entry.name, by: secrets.id }] : []) : [];
   const declared = [...readEntries(entries, secrets).flatMap(({ owner, value }) => isEnvironment(value) ? [{ owner, name: value.name, by: owner }] : []), ...own];
-  const commands = Object.keys(office.opencode.managed?.envCommands ?? {});
+  const commands = Object.keys(office.opencode?.envCommands ?? {});
   const problems: Array<GatherProblem> = [];
   const first = new Map<string, (typeof declared)[number]>();
 

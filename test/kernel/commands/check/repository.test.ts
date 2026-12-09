@@ -31,7 +31,7 @@ async function versionReports(office: Office) {
 }
 
 test.each(["2.0.0-beta.64", "2.0.0-beta.48"])("a locked and applied Executor %s passes the pin checks", async (version) => {
-  writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: ./state\ntools:\n  executor: ${version}\n`);
+  writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { url: http://127.0.0.1:49374 }\nstate: ./state\ntools:\n  executor: ${version}\n`);
 
   const office = await readOffice(dir);
   const pins = { ...defaultPins, executor: { ...defaultPins.executor, version } };
@@ -43,7 +43,7 @@ test.each(["2.0.0-beta.64", "2.0.0-beta.48"])("a locked and applied Executor %s 
 });
 
 test("an Executor downgrade is reported as pending and refused", async () => {
-  writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: ./state\ntools:\n  executor: 2.0.0-beta.48\n  sfw: 1.0.0\n");
+  writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\nstate: ./state\ntools:\n  executor: 2.0.0-beta.48\n  sfw: 1.0.0\n");
 
   const office = await readOffice(dir);
   await run(writeLock(dir, { ...defaultPins, executor: { ...defaultPins.executor, version: "2.0.0-beta.48" }, sfw: { ...defaultPins.sfw, version: "1.0.0" } }));
@@ -61,7 +61,7 @@ test("the executable's effect is an exact version, which the drift check and the
 });
 
 async function effectReports(files: Record<string, string>, packages = "") {
-  writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: ./state\n${packages}`);
+  writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { url: http://127.0.0.1:49374 }\nstate: ./state\n${packages}`);
 
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(join(dir, path, ".."), { recursive: true });

@@ -5,7 +5,7 @@
 // problem, each naming the field and what it expected.
 import { posix } from "node:path";
 
-import { Effect, Option, Result, Schema, SchemaGetter, Struct } from "effect";
+import { Option, Result, Schema, SchemaGetter, Struct } from "effect";
 
 import type { SettingValue as Setting } from "../sdk/index.ts";
 
@@ -124,25 +124,17 @@ export const ServerVariable = Schema.String.check(
 
 const managedOrigin = "a managed server needs a loopback HTTP origin, such as http://127.0.0.1:49374";
 
-const opencodeMessage = "must be { mode: host, url: <the server's URL> }";
+const opencodeMessage = "must be { url: <the server's loopback HTTP origin> }";
 
 const Opencode = Schema.Struct({
-  mode: Schema.Literal("host").annotate({ message: "must be host" }),
   url: Text.check(Schema.makeFilter((value) => URL.canParse(value), { message: "must be a URL such as http://127.0.0.1:49374" })),
-  managed: Schema.Boolean.annotate({ message: trueOrFalse }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   listen_host: Schema.optionalKey(Schema.Literal("0.0.0.0")),
   env_commands: Schema.optionalKey(Schema.Record(Schema.String, Text).annotate({ message: "must map variable names to shell commands" }).check(keysAre(ServerVariable))),
 })
   .annotate({ message: opencodeMessage })
   .check(
-    Schema.makeFilter((host) => host.managed || host.env_commands === undefined || { path: ["env_commands"], issue: "requires opencode.managed: true" }),
-    Schema.makeFilter((host) => host.listen_host === undefined || host.managed || { path: ["listen_host"], issue: "requires opencode.managed: true" }),
     Schema.makeFilter((host) => host.listen_host === undefined || new URL(host.url).hostname !== "[::1]" || { path: ["url"], issue: "an IPv4 listener needs an IPv4 loopback URL" }),
     Schema.makeFilter((host) => {
-      if (!host.managed) {
-        return true;
-      }
-
       const url = new URL(host.url);
 
       return (url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && url.href === `${url.origin}/`) || { path: ["url"], issue: managedOrigin };
@@ -352,7 +344,7 @@ export const OfficeConfig = mappingOf(
   {
     name: Name,
     state: Schema.optionalKey(Text),
-    opencode: Opencode,
+    opencode: Schema.optionalKey(Opencode),
     git: Schema.optionalKey(Git),
     secrets: Schema.optionalKey(Schema.Struct({ executor_owner: Schema.optionalKey(Text), server: Schema.optionalKey(Text) })),
     // How old a release must be before anything takes it: package managers, mise and its tools, and
@@ -364,7 +356,7 @@ export const OfficeConfig = mappingOf(
   },
   "must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, plugins and packages",
 ).check(
-  Schema.makeFilter(({ secrets, opencode }) => secrets?.server === undefined || opencode.managed || { path: ["secrets", "server"], issue: "requires opencode.managed: true" }),
+  Schema.makeFilter(({ secrets, opencode }) => secrets?.server === undefined || opencode !== undefined || { path: ["secrets", "server"], issue: "requires opencode: in office.yaml" }),
   // Every file there is an owner's on-demand store; the server's file would inject one into every session.
   Schema.makeFilter(({ secrets }) => secrets?.server === undefined || !posix.normalize(secrets.server).startsWith("secrets/provided/") || { path: ["secrets", "server"], issue: "can't be in secrets/provided/, which holds the stores read on demand" }),
 );

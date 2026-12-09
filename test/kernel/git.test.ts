@@ -33,7 +33,7 @@ afterEach(() => {
 async function pluginSyncReport(names: Array<string>, extra = "") {
   const office = join(dir, "office");
   const upstream = join(dir, "upstream");
-  const config = `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nplugins:\n${names.map((name) => `  - { name: ${name}, repo: ${upstream} }\n`).join("")}${extra}`;
+  const config = `name: t\nopencode: { url: http://127.0.0.1:49374 }\nplugins:\n${names.map((name) => `  - { name: ${name}, repo: ${upstream} }\n`).join("")}${extra}`;
 
   mkdirSync(upstream);
   git(["init", "--quiet", upstream]);
@@ -111,7 +111,7 @@ test("a full sync reports its change lines as notes and FAILED lines as errors w
   const office = join(dir, "office");
 
   mkdirSync(office);
-  writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\n");
   git(["init", "--quiet", office]);
 
   const seen: Array<{ kind: string; text: string }> = [];
@@ -135,9 +135,9 @@ test("packages-only sync applies changed settings and plugin links without visit
   mkdirSync(join(pkg, "plugin"), { recursive: true });
   writePackage(join(pkg, "office.ts"), pluginDefinition("plugin", { fields: `settings: ${settingsSchema({ title: "Before" })},` }), { dependencies: ["opencode"] });
   // From source, a local package resolves its @office imports through the published set.
-  writeFileSync(join(dir, "office.yaml"), "name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  writeFileSync(join(dir, "office.yaml"), "name: demo\nopencode: { url: http://127.0.0.1:49374 }\n");
   await sync(await readOffice(dir), { scope: "packages" });
-  writeFileSync(join(dir, "office.yaml"), `name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{ name: demo, settings: { title: After } }, { name: references, settings: { entries: [{ name: docs, url: ${upstream} }] } }]\nplugins: [{ name: other, repo: ${upstream} }]\n`);
+  writeFileSync(join(dir, "office.yaml"), `name: demo\nopencode: { url: http://127.0.0.1:49374 }\npackages: [{ name: demo, settings: { title: After } }, { name: references, settings: { entries: [{ name: docs, url: ${upstream} }] } }]\nplugins: [{ name: other, repo: ${upstream} }]\n`);
 
   const changes = await sync(await readOffice(dir), { scope: "packages" });
 
@@ -162,7 +162,7 @@ test("a fresh clone of a commit holds the receipts and every seed they name, byt
   mkdirSync(join(office, "packages/demo/starter"));
   writeFileSync(join(office, "packages/demo/starter/AGENTS.md"), "# Notes\r\n\r\nWindows endings.\r\n");
   writeFileSync(join(office, "packages/demo/starter/README.md"), "# Notes\n\nUnix endings.\n");
-  writeFileSync(join(office, "office.yaml"), "name: demo\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{ name: demo }]\n");
+  writeFileSync(join(office, "office.yaml"), "name: demo\nopencode: { url: http://127.0.0.1:49374 }\npackages: [{ name: demo }]\n");
   git(["init", "--quiet", office]);
 
   const changes = await sync(await readOffice(office), { scope: "packages" });
@@ -215,7 +215,7 @@ test("sync of an office that is a Git worktree excludes its plumbing in the excl
   git(["worktree", "add", "--quiet", office], main);
   mkdirSync(join(main, ".git/info"), { recursive: true });
   writeFileSync(exclude, "# mine\n");
-  writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nplugins: [{ name: demo, repo: ${upstream} }]\n`);
+  writeFileSync(join(office, "office.yaml"), `name: t\nopencode: { url: http://127.0.0.1:49374 }\nplugins: [{ name: demo, repo: ${upstream} }]\n`);
 
   const changes = await sync(await readOffice(office));
   const block = `# mine\n${excludeStart}\n/.office/*\n/.office/runtime/\n!/.office/seeds/\n/packages/node_modules/\n/.opencode/plugins/demo\n/.opencode/plugins/office\n/.opencode/plugins/references\n${excludeEnd}\n`;
@@ -242,7 +242,7 @@ function linkedOffice(office: string) {
     writeFileSync(join(office, path), text);
   };
 
-  file("office.yaml", `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nplugins: [{ name: imported, repo: ${join(dir, "remote")} }]\n`);
+  file("office.yaml", `name: t\nopencode: { url: http://127.0.0.1:49374 }\nplugins: [{ name: imported, repo: ${join(dir, "remote")} }]\n`);
   file(".opencode/plugins/office/index.js", "export default {}\n");
   file(".office/opencode/copies.json", JSON.stringify({ copies: [".opencode/plugins/office"] }));
   file("skills/alpha/SKILL.md", "---\nname: alpha\ndescription: fixture\n---\n");
@@ -380,7 +380,7 @@ test("applied settings exclusion respects Git's directory rules and refuses trac
   const snapshot = ".office/runtime/settings.json";
   const path = join(dir, snapshot);
   const ignore = join(dir, ".gitignore");
-  const yaml = "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n";
+  const yaml = "name: test\nopencode: { url: http://127.0.0.1:49374 }\n";
 
   git(["init", "-q"], dir);
   writeFileSync(join(dir, "office.yaml"), yaml);

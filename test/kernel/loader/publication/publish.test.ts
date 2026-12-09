@@ -43,7 +43,7 @@ function commit(repo: string) {
 function select(...packages: Array<{ name: string; repo: string; path: string; ref: string }>) {
   const entries = packages.map(entry => `  - ${JSON.stringify(entry)}\n`).join("");
 
-  writeFileSync(join(dir, "office.yaml"), `name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n${entries ? `packages:\n${entries}` : ""}`);
+  writeFileSync(join(dir, "office.yaml"), `name: test\nopencode: { url: http://127.0.0.1:49374 }\n${entries ? `packages:\n${entries}` : ""}`);
 }
 
 function setPackages(entries: Record<string, LockedPackage>) {
@@ -220,7 +220,7 @@ test("check reports a Git package's missing or mismatched office.lock entry, a c
   const [locked, installed] = ["a".repeat(40), "b".repeat(40)];
   const copy = join(dir, ".office/packages/notes");
 
-  writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - { name: notes, repo: ${repo}, path: notes, ref: v2 }\n`);
+  writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - { name: notes, repo: ${repo}, path: notes, ref: v2 }\n`);
   mkdirSync(copy, { recursive: true });
   writeFileSync(join(copy, ".source.json"), JSON.stringify({ repo, path: "notes", ref: "v2", commit: installed, files: {} }));
 
@@ -244,7 +244,7 @@ test("check reports a Git package's missing or mismatched office.lock entry, a c
   // Ownership conflicts, a local folder and a Git entry with built-in names, don't hide unrelated drift
   // or make the conflicting Git entry's lock entry look deselected.
   mkdirSync(join(dir, "packages/references"), { recursive: true });
-  writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - { name: notes, repo: ${repo}, path: notes, ref: v2 }\n  - { name: browser, repo: ${repo}, path: browser, ref: v1 }\n`);
+  writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - { name: notes, repo: ${repo}, path: notes, ref: v2 }\n  - { name: browser, repo: ${repo}, path: browser, ref: v1 }\n`);
   await setPackages({ notes: { repo, path: "notes", ref: "v2", commit: locked }, browser: { repo, path: "browser", ref: "v1", commit: locked } });
   expect(await run(packageLockProblems(await readOffice(dir)))).toEqual([`package notes is installed at ${installed.slice(0, 12)}, but office.lock locks ${locked.slice(0, 12)} (office sync installs the locked commit)`]);
 });

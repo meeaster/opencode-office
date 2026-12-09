@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { OfficeError } from "../../../src/office.ts";
 
+import { requestOpenCode } from "../../../src/features/opencode/opencode-request.ts";
 import { sessionInstructions } from "../../../src/commands/session-instructions.ts";
 import { httpClient } from "../../../src/lib/http.ts";
 import { failureOf, run } from "../../support/effect.ts";
@@ -40,7 +41,7 @@ test("reads only the requested session's stored entries, preserving custom keys 
   });
 
   try {
-    writeFileSync(join(dir, "office.yaml"), `name: proof\nstate: .\nopencode: { mode: host, url: "${server.url.origin}" }\n`);
+    writeFileSync(join(dir, "office.yaml"), `name: proof\nstate: .\nopencode: { url: "${server.url.origin}" }\n`);
     writeFileSync(join(dir, "secrets.env"), "OPENCODE_PASSWORD=fixture\n");
     const office = await readOffice(dir);
     const read = (id: string) => sessionInstructions(office, id).pipe(Effect.provide(httpClient));
@@ -51,6 +52,17 @@ test("reads only the requested session's stored entries, preserving custom keys 
     expect(await failureOf(read("ses_invalid"))).toEqual(new OfficeError({ message: `OpenCode at ${server.url.origin} did not return session instruction entries` }));
   } finally {
     await server.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("requests without an opencode block name the missing configuration", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "office-no-server-"));
+  try {
+    writeFileSync(join(dir, "office.yaml"), "name: proof\n");
+    const office = await readOffice(dir);
+    expect(await failureOf(requestOpenCode(office, "GET", "/api/info"))).toEqual(new OfficeError({ message: "no OpenCode server configured; add opencode: to office.yaml" }));
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

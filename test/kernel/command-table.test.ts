@@ -43,7 +43,7 @@ test("a command declares exactly one handler, result or run; sync names the pack
   const office = mkdtempSync(join(tmpdir(), "office-handlers-"));
 
   try {
-    writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: untyped\n");
+    writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: untyped\n");
     writePackage(join(office, "packages/untyped/office.ts"), definitionText('{commands:{"untyped both":{summary:"Both",result: () => Effect.succeed(""),run: () => Effect.void}}}'));
     git(["init", "--quiet", office]);
     const changes = await sync(await readOffice(office), { scope: "packages" });
@@ -135,7 +135,7 @@ test("sync reports a reserved name, or one claimed twice, by command-only packag
   };
 
   try {
-    write("office.yaml", "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: notes\n  - name: pages\n  - name: quill\n  - name: alpha\n  - name: beta\n");
+    write("office.yaml", "name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: notes\n  - name: pages\n  - name: quill\n  - name: alpha\n  - name: beta\n");
     // Any registry with a key, not only the built-ins': both packages add docs.
     writePackage(join(office, "packages/alpha/office.ts"), definitionText('{setup: c => Effect.all([c.registry(shared), shared.add(c, {name: "docs"})], {discard: true})}', 'const shared = Registry.define({id: "alpha.shared", key: e => e.name, schema: Schema.Struct({name: Schema.String})});'));
     writePackage(join(office, "packages/beta/office.ts"), definitionText('{setup: c => c.add({id: "alpha.shared"}, {name: "docs"})}'));

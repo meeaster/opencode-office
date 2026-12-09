@@ -14,7 +14,7 @@ export type VariableSource = WithSystem & { readonly manifest: Pick<PackageManif
  * recipe's.
  */
 export const packageVariables = Effect.fnUntraced(function* (office: Office, item: VariableSource) {
-  const managed = office.opencode.managed !== undefined;
+  const managed = office.opencode !== undefined;
   const own = Object.entries(item.manifest.host?.env ?? {}).flatMap(([name, entry]): Array<[string, string]> => {
     if (typeof entry === "string") {
       return [[name, entry]];

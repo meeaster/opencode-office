@@ -94,7 +94,7 @@ function relaunch(): number {
 
 /** An office with a managed server whose unit runs a process started under `revision`, on an in-memory user manager. */
 async function fixture(revision: string, sdk?: string) {
-  write("office.yaml", `name: stale\nstate: runtime\nopencode: {mode: host, managed: true, url: '${server.url.origin}'}\n`);
+  write("office.yaml", `name: stale\nstate: runtime\nopencode: {url: '${server.url.origin}'}\n`);
   write("runtime/secrets.env", "OPENCODE_PASSWORD=fixture-password\n");
   fake = fakeUserSystemd({ launch: relaunch });
   fake.overrides.set(unit, { fragment: join(root, "units", unit) });

@@ -20,7 +20,7 @@ function office(settings: string) {
   const dir = mkdtempSync(join(tmpdir(), "warming-package-"));
 
   scratch.push(dir);
-  writeFileSync(join(dir, "office.yaml"), `name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: warming\n    settings:\n${settings}`);
+  writeFileSync(join(dir, "office.yaml"), `name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: warming\n    settings:\n${settings}`);
   recordSharedTools(dir);
 
   return dir;

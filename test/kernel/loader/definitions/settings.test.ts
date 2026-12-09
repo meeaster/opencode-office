@@ -52,7 +52,7 @@ test("settings are one Schema.Struct, decoded with its defaults applied: types, 
     writePackage(path, definitionText(body));
   };
 
-  const config = (settings: string) => write(join(dir, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n    settings: ${settings}\n`);
+  const config = (settings: string) => write(join(dir, "office.yaml"), `name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n    settings: ${settings}\n`);
 
   const errors = async (settings: string) => {
     config(settings);

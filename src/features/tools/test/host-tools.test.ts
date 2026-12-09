@@ -66,7 +66,7 @@ async function office(): Promise<Office> {
   const root = join(dir, "office");
 
   mkdirSync(root, { recursive: true });
-  writeFileSync(join(root, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  writeFileSync(join(root, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\n");
 
   return readOffice(root);
 }
@@ -192,7 +192,7 @@ async function pinningOffice(version: string, digest: string): Promise<Office> {
   const root = join(dir, "office");
 
   mkdirSync(root, { recursive: true });
-  writeFileSync(join(root, "office.yaml"), `name: t\nstate: ./state\nopencode: { mode: host, url: http://127.0.0.1:49374 }\ntools:\n  mise: ${version}\n`);
+  writeFileSync(join(root, "office.yaml"), `name: t\nstate: ./state\nopencode: { url: http://127.0.0.1:49374 }\ntools:\n  mise: ${version}\n`);
   await run(writeLock(root, { ...defaultPins, mise: { version, digest } }));
 
   return readOffice(root);
@@ -436,7 +436,7 @@ test("setup leaves to the shared tools a tool they apply, and the CLI runs their
 
   await run(activate({ state }, { tools: new Map([["shared", { version: "9.9.9", identity: "test", names: [], bin }]]), highest: new Map([["shared", "9.9.9"]]) }));
   mkdirSync(root, { recursive: true });
-  writeFileSync(join(root, "office.yaml"), `name: t\nstate: ${state}\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\n`);
+  writeFileSync(join(root, "office.yaml"), `name: t\nstate: ${state}\nopencode: {url: 'http://127.0.0.1:49999'}\n`);
   const host = await readOffice(root);
 
   await run(onboarding(host, false, () => Effect.die(new Error("unexpected prompt")), mise));

@@ -29,7 +29,7 @@ test("an entry without repo is built-in when shipped and local otherwise; the re
     join(office, "office.yaml"),
     [
       "name: t",
-      "opencode: { mode: host, url: http://127.0.0.1:49374 }",
+      "opencode: { url: http://127.0.0.1:49374 }",
       "packages:",
       "  - name: knowledge",
       "  - name: mine",

@@ -16,7 +16,7 @@ import { machineReconciliation } from "../../machine/plan.ts";
 import { grantConsent, readMachine } from "../../machine/record.ts";
 import { unitDir } from "../../../../test/support/machine-folders.ts";
 import { serverUnit, serverUnitPath, updatePeer } from "../host-server.ts";
-import { matchesServerUnit, writeServerUnit } from "../server-units.ts";
+import { matchesServerUnit, removeUnwantedServer, writeServerUnit } from "../server-units.ts";
 import { readOffice } from "../../../../test/support/office.ts";
 
 const fixture = machineFixture();
@@ -36,7 +36,7 @@ function manager() {
 test("the managed server unit goes through the unit writer: consent and a recorded env.sh first, held while it runs, never over a file office didn't write", async () => {
   const { office } = fixture;
 
-  makeOffice(office, { name: "test-server-record", opencode: `${host}  managed: true\n` });
+  makeOffice(office, { name: "test-server-record", opencode: `${host}` });
 
   const config = await readOffice(office);
   const { fake, run, failureOf } = manager();
@@ -113,7 +113,7 @@ test("the managed server unit goes through the unit writer: consent and a record
 test("down stops managed OpenCode and removes its wanted marker even when it refuses an edited package unit, so the updater leaves it stopped", async () => {
   const { office } = fixture;
 
-  makeOffice(office, { opencode: `${host}  managed: true\n` });
+  makeOffice(office, { opencode: `${host}` });
   const config = await readOffice(office);
   const plan = { unit: serverUnit(config), path: serverUnitPath(hostFolders(), config), program: "/path/to/opencode", revision: "test", text: "# managed unit fixture\n", hasSecrets: false };
   const native = "office-t-pkg-demo.greeter.service";
@@ -144,4 +144,20 @@ test("down stops managed OpenCode and removes its wanted marker even when it ref
     rmSync(plan.path, { force: true });
     rmSync(join(unitDir(), native), { force: true });
   }
+});
+
+test("removing opencode stops and removes the previously recorded server", async () => {
+  const { office } = fixture;
+  makeOffice(office, { opencode: host });
+  const config = await readOffice(office);
+  const plan = { unit: serverUnit(config), path: serverUnitPath(hostFolders(), config), program: "/path/to/opencode", revision: "test", text: "# managed unit fixture\n", hasSecrets: false };
+  const { fake, run } = manager();
+  await run(grantConsent(config, ""));
+  await run(syncMachine(config, await run(machineReconciliation), await run(gatherPackages(config, { machine: true }))));
+  await run(writeServerUnit(config, plan, { upgrade: false }));
+  await run(fake.service.start(plan.unit));
+  await run(removeUnwantedServer({ ...config, opencode: undefined }));
+  expect(fake.state(plan.unit).active).toBe("inactive");
+  expect(existsSync(plan.path)).toBe(false);
+  expect((await run(readMachine()))?.files.some(file => file.path === plan.path)).toBe(false);
 });

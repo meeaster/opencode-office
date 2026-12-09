@@ -71,7 +71,7 @@ export function demo(system = recipe(), schema = settingsSchema({ host: true, sy
 
 /** office.yaml listing demo with `settings` (YAML under its entry). */
 export function mode(settings = ""): void {
-  const opencode = "opencode:\n  mode: host\n  url: http://127.0.0.1:49999\n";
+  const opencode = "opencode:\n  url: http://127.0.0.1:49999\n";
 
   write(join(office, "office.yaml"), `name: t\n${opencode}packages:\n  - name: demo\n${settings}`);
 }

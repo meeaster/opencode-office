@@ -11,7 +11,7 @@ test("a mise minimum_release_age setting in machine.toml or mise.toml other than
   const dir = mkdtempSync(join(tmpdir(), "office-check-"));
 
   try {
-    writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nminimum_release_age: 1d\n");
+    writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\nminimum_release_age: 1d\n");
     writeFileSync(join(dir, "machine.toml"), '[settings]\nminimum_release_age = "24h"\n');
     writeFileSync(join(dir, "mise.toml"), '[tools]\nnode = "26.13.1"\n');
     const office = await readOffice(dir);

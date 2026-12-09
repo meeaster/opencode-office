@@ -21,7 +21,7 @@ let dir = "";
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "office-runtime-pins-"));
-  writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\ntools:\n  mise: 2026.11.7 # the office's mise\n  executor: 2.0.0-beta.50\n");
+  writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\ntools:\n  mise: 2026.11.7 # the office's mise\n  executor: 2.0.0-beta.50\n");
 });
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -38,7 +38,7 @@ test("pin looks up only a version that is neither held nor the default, and fail
   expect(await run(pin(await readOffice(dir)).pipe(Effect.provide(github.layer)))).toEqual(["office.lock already matches office.yaml"]);
   expect(github.asked).toHaveLength(1);
 
-  writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\ntools:\n  executor: 2.0.0-beta.51\n");
+  writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\ntools:\n  executor: 2.0.0-beta.51\n");
   expect(await failureOf(pin(await readOffice(dir)).pipe(Effect.provide(github.layer)))).toMatchObject({ message: `${executorImage}:2.0.0-beta.51 doesn't exist on ghcr.io` });
 });
 

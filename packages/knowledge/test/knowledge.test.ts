@@ -59,7 +59,7 @@ test("distributed plugin registers its installed skill and discovers only articl
   const office = temporary();
   const legacy = "---\ndescription: Older export guidance\n---\n# Export\n";
 
-  write(join(office, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: knowledge\n");
+  write(join(office, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: knowledge\n");
   recordSharedTools(office);
   write(join(office, "knowledge/old/export.md"), legacy);
   write(join(office, "knowledge/AGENTS.md"), "# Existing local rules\n");

@@ -24,7 +24,7 @@ async function office() {
   const dir = mkdtempSync(join(tmpdir(), "repos-plugin-"));
 
   scratch.push(dir);
-  writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [repos]\n");
+  writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages: [repos]\n");
   mkdirSync(join(dir, ".opencode/plugins/repos"), { recursive: true });
   writeFileSync(join(dir, ".opencode/plugins/repos/index.js"), await run(bundlePlugin("repos")));
 

@@ -65,10 +65,10 @@ export async function reportMachine(at: string) {
   return run(machineReport(config, await run(machineReconciliation), gathered.complete ? gathered : undefined));
 }
 
-export const host = "opencode:\n  mode: host\n  url: http://127.0.0.1:49999\n";
+export const host = "opencode:\n  url: http://127.0.0.1:49999\n";
 
 /** A local package demo with a mise fragment, and an owner machine.toml. */
-export function makeOffice(at: string, { name = "t", opencode = host, packages = "packages:\n  - name: demo\n", firewall = false } = {}): void {
+export function makeOffice(at: string, { name = "t", opencode = "", packages = "packages:\n  - name: demo\n", firewall = false } = {}): void {
   write(join(at, "office.yaml"), `name: ${name}\n${opencode}${firewall ? "" : "tools:\n  sfw: { enabled: false }\n"}${packages}`);
   writePackage(join(at, "packages/demo/office.ts"), definitionText(`{
     setup: ctx => installs.add(ctx, { name: "install", description: "Demo", destination: "~/.local/bin/demo", ready: "~/.local/bin/demo", script: "scripts/install.ts", executable: true }),
@@ -80,7 +80,7 @@ export function makeOffice(at: string, { name = "t", opencode = host, packages =
 
 /** An office with an optional demo host block and no demo tools. */
 export function makeEnvironmentOffice(office: string, { firewall = true, path = [], env = {}, tools = "" }: { firewall?: boolean; path?: Array<string>; env?: Record<string, Schema.Json>; tools?: string } = {}): void {
-  write(join(office, "office.yaml"), `name: t\nopencode:\n  mode: host\n  url: http://127.0.0.1:49999\n${firewall ? tools : `tools:\n${tools.replace(/^tools:\n/, "")}  sfw: { enabled: false }\n`}packages:\n  - name: demo\n`);
+  write(join(office, "office.yaml"), `name: t\n${firewall ? tools : `tools:\n${tools.replace(/^tools:\n/, "")}  sfw: { enabled: false }\n`}packages:\n  - name: demo\n`);
   writePackage(join(office, "packages/demo/office.ts"), definitionText(JSON.stringify({ host: { path, env } })));
   write(join(office, "office.lock"), sharedToolsLock());
 }

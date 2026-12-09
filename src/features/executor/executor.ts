@@ -113,8 +113,8 @@ export function client({ url, token: redacted }: Connection): Call {
 }
 
 /** The credential host of the OpenCode server as Executor reaches it, such as host.docker.internal:4096. */
-function opencodeHost(office: Office): string {
-  return new URL(office.opencode.containerUrl).host;
+function opencodeHost(server: NonNullable<Office["opencode"]>): string {
+  return new URL(server.containerUrl).host;
 }
 
 /**
@@ -180,7 +180,10 @@ const linkOpenCode = Effect.fnUntraced(function* (office: Office, call: Call, sl
   if (app.requirements?.accounts?.opencode?.scope !== "app") {
     return { outcome: "not-required" } satisfies OpenCodeLink;
   }
-  const host = opencodeHost(office);
+  if (office.opencode === undefined) {
+    return yield* new OfficeError({ message: "OpenCode account requires opencode: in office.yaml" });
+  }
+  const host = opencodeHost(office.opencode);
   const linked = (id: string) => call("GET", `${base}/apps/${id}/accounts/app`).pipe(Effect.flatMap(answer => parsed(AccountLinks, answer)), Effect.map(links => links.find((link) => link.requirement === "opencode" && accountHost(link.account.label) === host)));
   const own = yield* linked(app.id);
 
@@ -243,11 +246,10 @@ export const executorAccess = Effect.fn("executor.executorAccess")(function* (of
 
       return call(method, path, body, options).pipe(Effect.provide(services));
     },
-    opencode: { url: office.opencode.containerUrl, directory: office.opencode.directory },
     linkOpenCode: (slug: string) => readOnly
       ? Effect.fail(new PackageError({ message: checkRefusal(`linking ${slug} to OpenCode`) }))
       : linkOpenCode(office, call, slug).pipe(Effect.mapError(error => new PackageError({ message: error.message })), Effect.provide(services)),
   };
 
-  return access;
+  return office.opencode === undefined ? access : { ...access, opencode: { url: office.opencode.containerUrl, directory: office.opencode.directory } };
 });

@@ -111,7 +111,7 @@ test("a package's host variables reach the environment file, a managed-only one 
   expect(sourced).toBe("/opt/demo $HOME|8080|unset|yes");
 
   const { packages } = await run(gatherPackages(office));
-  const managed = { ...office, opencode: { ...office.opencode, managed: { envCommands: {} } } };
+  const managed = { ...office, opencode: { url: "http://127.0.0.1:49999", containerUrl: "http://host.docker.internal:49999", directory: dir, envCommands: {} } };
   const variables = Object.fromEntries((await run(hostEnvironment(managed, packages))).environment.variables);
 
   expect(variables).toMatchObject({ DEMO_MANAGED: "1", DEMO_HOST: "yes", OPENCODE_DISABLE_AUTOUPDATE: "1" });
@@ -146,7 +146,7 @@ test("a managed office that selects claude turns off Claude Code's own updater i
   const script = async () => {
     const office = await readOffice(dir);
     await sync(office, { scope: "packages" });
-    const managed = { ...office, opencode: { ...office.opencode, managed: { envCommands: {} } } };
+    const managed = { ...office, opencode: { url: "http://127.0.0.1:49999", containerUrl: "http://host.docker.internal:49999", directory: dir, envCommands: {} } };
     const text = (target: typeof office) => run(Effect.gen(function* () {
       return envScript("test", "/env.sh", (yield* hostEnvironment(target, (yield* gatherPackages(office)).packages)).environment);
     }));

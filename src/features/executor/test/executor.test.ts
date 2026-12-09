@@ -96,7 +96,7 @@ beforeEach(() => {
 
   port = process.env.EXECUTOR_PORT;
   process.env.EXECUTOR_PORT = String(server.port);
-  writeFileSync(join(dir, "office.yaml"), "name: proof\nopencode: { mode: host, url: http://127.0.0.1:4096 }\nstate: ./custom-state\n");
+  writeFileSync(join(dir, "office.yaml"), "name: proof\nopencode: { url: http://127.0.0.1:4096 }\nstate: ./custom-state\n");
 });
 
 afterEach(async () => {
@@ -223,4 +223,13 @@ test("a check's access only reads", async () => {
   expect((await failure(executor?.request("POST", "/api/organizations/org_1/apps", {})))?.message).toContain("only reports");
   expect((await failure(executor?.linkOpenCode("assistant")))?.message).toContain("only reports");
   expect(seen.map(each => each.method)).toEqual(["GET"]);
+});
+
+test("without a server, access omits OpenCode and only required app accounts fail", async () => {
+  const configured = await withState({ "office-executor.env": `EXECUTOR_TOKEN=${token}\n` });
+  const executor = await access({ ...configured, opencode: undefined });
+  expect(executor?.opencode).toBeUndefined();
+  expect(await ran(executor?.linkOpenCode("plain"))).toEqual({ outcome: "not-required" });
+  expect((await failure(executor?.linkOpenCode("assistant")))?.message).toContain("opencode: in office.yaml");
+  expect(seen.every(item => !item.path.includes("/accounts/app"))).toBe(true);
 });

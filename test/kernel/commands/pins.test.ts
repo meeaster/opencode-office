@@ -119,7 +119,7 @@ test("refresh keeps the updated pin through full sync, skips skills without the 
   const old = commit(repo, { "demo/package.json": packageJsonText("demo"), "demo/office.ts": definitionText("{}", "// Before") });
   const next = commit(repo, { "demo/office.ts": definitionText("{}", "// After") });
 
-  write(join(dir, "office/office.yaml"), `name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: ${dir}/state\npackages:\n  - { name: demo, repo: ${repo}, ref: ${old}, track: main, path: demo }\n  - { name: references, settings: { entries: [{ name: missing, url: ${dir}/missing }] } }\n`);
+  write(join(dir, "office/office.yaml"), `name: test\nopencode: { url: http://127.0.0.1:49374 }\nstate: ${dir}/state\npackages:\n  - { name: demo, repo: ${repo}, ref: ${old}, track: main, path: demo }\n  - { name: references, settings: { entries: [{ name: missing, url: ${dir}/missing }] } }\n`);
   const result = office("refresh");
 
   expect(result.status).toBe(1);
@@ -146,7 +146,7 @@ test("packages update advances tracked packages to a full SHA and moves untracke
   write(
     join(dir, "office/office.yaml"),
     `name: t
-opencode: { mode: host, url: http://127.0.0.1:49374 }
+opencode: { url: http://127.0.0.1:49374 }
 state: ${join(dir, "state")}
 packages:
   # Follows the v1 line.
@@ -212,7 +212,7 @@ test("packages update publishes a missing lock entry again from the installed co
   const pkg = join(dir, "package-repo");
   const pkgOne = commit(pkg, { "tagged/package.json": packageJsonText("tagged"), "tagged/office.ts": definitionText("{}") }, "v1.0.0");
 
-  write(join(dir, "office/office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nstate: ${join(dir, "state")}\npackages:\n  - { name: tagged, repo: ${pkg}, path: tagged, ref: v1.0.0 }\n`);
+  write(join(dir, "office/office.yaml"), `name: t\nopencode: { url: http://127.0.0.1:49374 }\nstate: ${join(dir, "state")}\npackages:\n  - { name: tagged, repo: ${pkg}, path: tagged, ref: v1.0.0 }\n`);
   await synced();
   expect(await readPackageLock(join(dir, "office"))).toEqual({ tagged: { repo: pkg, path: "tagged", ref: "v1.0.0", commit: pkgOne } });
 
@@ -248,7 +248,7 @@ async function installers() {
   const names = ["alpha", "bravo"];
   const dependencies = ["mise-integration", "tools"];
   const first = commit(repo, { "alpha/package.json": packageJsonText("alpha", "office.ts", { dependencies }), "bravo/package.json": packageJsonText("bravo", "office.ts", { dependencies }), "alpha/office.ts": alpha, "bravo/office.ts": installer("~/.local/bravo"), "alpha/run.ts": "// original", "bravo/run.ts": "// original" });
-  write(yaml, `name: test\nopencode: {mode: host, url: 'http://127.0.0.1:49999'}\npackages:\n  - {name: browser, settings: {browse: false}}\n${names.map(name => `  - {name: ${name}, repo: ${repo}, ref: ${first}, track: main, path: ${name}}`).join("\n")}\n`);
+  write(yaml, `name: test\nopencode: {url: 'http://127.0.0.1:49999'}\npackages:\n  - {name: browser, settings: {browse: false}}\n${names.map(name => `  - {name: ${name}, repo: ${repo}, ref: ${first}, track: main, path: ${name}}`).join("\n")}\n`);
   await synced("packages");
   write(yaml, read(yaml).replace("browse: false", "browse: true"));
   const receipts = ["office.yaml", ".office/data/references/resolved.json", ".office/mise/alpha.toml", ".office/packages/alpha/.source.json", ".office/packages/alpha/run.ts", ".office/packages/alpha/office.ts"];
@@ -306,9 +306,9 @@ test("help names packages update and no longer skills.copied, and office.yaml re
 
   expect(help).toContain("packages update");
   expect(help).not.toContain("skills.copied");
-  write(join(dir, "office/office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: knowledge\n    track: main\n");
+  write(join(dir, "office/office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: knowledge\n    track: main\n");
   expect((await failureOf(loadOffice(join(dir, "office")))).message).toContain("track needs repo, path and ref");
-  write(join(dir, "office/office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\nskills:\n  enabled: [a]\n");
+  write(join(dir, "office/office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\nskills:\n  enabled: [a]\n");
   expect((await failureOf(loadOffice(join(dir, "office")))).message).toContain("skills");
 });
 
@@ -317,7 +317,7 @@ test.each([true, false])("packages update holds back a package that declares a d
   const yaml = join(dir, "office", "office.yaml");
   const json = packageJsonText("good", "office.ts", { dependencies: declared ? ["bad"] : [] });
   const first = commit(repo, { "good/package.json": json, "good/office.ts": definitionText("{}"), "bad/package.json": packageJsonText("bad"), "bad/office.ts": definitionText("{}") });
-  write(yaml, `name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n${["good", "bad"].map(name => `  - {name: ${name}, repo: ${repo}, ref: ${first}, track: main, path: ${name}}`).join("\n")}\n`);
+  write(yaml, `name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n${["good", "bad"].map(name => `  - {name: ${name}, repo: ${repo}, ref: ${first}, track: main, path: ${name}}`).join("\n")}\n`);
   await synced("packages");
   const lock = read(join(dir, "office", "office.lock"));
   // The newer commit changes good and loses bad's folder, so bad's copy fails.
@@ -341,7 +341,7 @@ test("packages update holds back only the package whose newer commit fails the c
   const repo = join(dir, "checked");
   const yaml = join(dir, "office", "office.yaml");
   const first = commit(repo, Object.fromEntries(["alpha", "beta"].flatMap(name => [[`${name}/package.json`, packageJsonText(name)], [`${name}/office.ts`, definitionText("{}")]])));
-  write(yaml, `name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n${["alpha", "beta"].map(name => `  - {name: ${name}, repo: ${repo}, ref: ${first}, track: main, path: ${name}}`).join("\n")}\n`);
+  write(yaml, `name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n${["alpha", "beta"].map(name => `  - {name: ${name}, repo: ${repo}, ref: ${first}, track: main, path: ${name}}`).join("\n")}\n`);
   await synced("packages");
   // alpha's newer commit declares a dependency office.yaml doesn't select; beta's only changes.
   const next = commit(repo, { "alpha/package.json": packageJsonText("alpha", "office.ts", { dependencies: ["absent"] }), "beta/office.ts": definitionText("{}", "// Two.") });
@@ -374,7 +374,7 @@ test("packages update retries without a provider whose newer commit fails setup 
     "healthy/office.ts": definitionText("{}"),
   });
 
-  write(yaml, `name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n${names.map(name => `  - {name: ${name}, repo: ${repo}, ref: ${first}, track: main, path: ${name}}`).join("\n")}\n`);
+  write(yaml, `name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n${names.map(name => `  - {name: ${name}, repo: ${repo}, ref: ${first}, track: main, path: ${name}}`).join("\n")}\n`);
   await synced("packages");
   const next = commit(repo, { "provider/office.ts": providerDefinition('return yield* new PackageError({message: "broken provider"});'), "consumer/office.ts": consumerDefinition("two"), "healthy/office.ts": definitionText("{}", "// Two.") });
 
@@ -401,7 +401,7 @@ test("an update that doesn't apply publishes no settings, and the references pac
   const repo = join(dir, "recorded");
   const yaml = join(dir, "office", "office.yaml");
   const first = commit(repo, { "docs/package.json": packageJsonText("docs", "office.ts", { dependencies: ["references"] }), "docs/office.ts": docsDefinition("old-docs") });
-  write(yaml, `name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - {name: docs, repo: ${repo}, ref: ${first}, track: main, path: docs}\n`);
+  write(yaml, `name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - {name: docs, repo: ${repo}, ref: ${first}, track: main, path: docs}\n`);
   await synced("packages");
   const applied = join(dir, "office", ".office/data/references/resolved.json");
   expect(read(applied)).toContain("old-docs");

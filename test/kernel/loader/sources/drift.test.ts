@@ -23,7 +23,7 @@ test("a remote copy reports an unreadable record, then reports edits and the ref
   const repo = "https://example.com/shared.git";
   const commit = "a".repeat(40);
 
-  writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{ name: shared, repo: ${repo}, path: pkg, ref: v2 }]\n`);
+  writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages: [{ name: shared, repo: ${repo}, path: pkg, ref: v2 }]\n`);
   const office = await readOffice(dir);
   const [item] = (await run(resolvePackages(office, "shared"))).packages;
 
@@ -51,7 +51,7 @@ test("a remote copy reports an unreadable record, then reports edits and the ref
 });
 
 test("a built-in whose record still matches can differ from the executable; a local package has no copy to check", async () => {
-  writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{ name: own }]\n");
+  writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages: [{ name: own }]\n");
   const office = await readOffice(dir);
   const [builtin] = (await run(resolvePackages(office, "office"))).packages;
   const [local] = (await run(resolvePackages(office, "own"))).packages;
@@ -87,7 +87,7 @@ test("a built-in whose record still matches can differ from the executable; a lo
 });
 
 test("a built-in package's bin/ files are delivered executable; one that loses its mode is reported and made executable again", async () => {
-  writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{ name: claude }]\n");
+  writeFileSync(join(dir, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages: [{ name: claude }]\n");
   const office = await readOffice(dir);
   const [claude] = (await run(resolvePackages(office, "claude"))).packages;
   const launcher = join(claude.dir, "bin/claude");

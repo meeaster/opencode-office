@@ -44,7 +44,7 @@ async function pinnedOffice(wanted: string, from: string, locked = digestOf(file
   const dir = fixture.office;
 
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "office.yaml"), `name: t\nstate: ./state\nopencode: { mode: host, url: http://127.0.0.1:49374 }\ntools:\n  mise: { version: ${wanted}, minimum_release_age: 0d }\n`);
+  writeFileSync(join(dir, "office.yaml"), `name: t\nstate: ./state\nopencode: { url: http://127.0.0.1:49374 }\ntools:\n  mise: { version: ${wanted}, minimum_release_age: 0d }\n`);
   await run(writeLock(dir, { ...defaultPins, mise: { version: wanted, digest: locked } }));
   const office = await readOffice(dir);
 

@@ -74,7 +74,7 @@ export const runningPins = Effect.fn("compose.runningPins")(function* (office: O
 
 /** What office adds to the environment of `docker compose`, over this process's own. */
 const environment = Effect.fnUntraced(function* (office: Office, pins: Lock) {
-  return {
+  const env = {
     ...yield* serviceSettings(office),
     // Default provenance changes cached builds' image IDs, making Compose recreate unchanged services.
     BUILDX_NO_DEFAULT_ATTESTATIONS: yield* buildxNoDefaultAttestations,
@@ -84,9 +84,9 @@ const environment = Effect.fnUntraced(function* (office: Office, pins: Lock) {
     OFFICE_DIR: office.dir,
     OFFICE_STATE: office.state,
     OFFICE_EXECUTOR_IMAGE: executorImage(pins.executor),
-    // OpenCode as the office's containers reach it, such as a dashboard's API.
-    OFFICE_OPENCODE_URL: office.opencode.containerUrl,
   };
+
+  return office.opencode === undefined ? env : { ...env, OFFICE_OPENCODE_URL: office.opencode.containerUrl };
 });
 
 type ComposeOptions = { capture?: boolean; pins?: Lock };
@@ -155,7 +155,7 @@ export const composeArguments = Effect.fn("compose.composeArguments")(function* 
 const prepareState = Effect.fnUntraced(function* (office: Office) {
   const secrets = join(office.state, "secrets.env");
 
-  if ((yield* readEnvFile(secrets)).OPENCODE_PASSWORD === undefined) {
+  if (office.opencode !== undefined && (yield* readEnvFile(secrets)).OPENCODE_PASSWORD === undefined) {
     return yield* new OfficeError({ message: `office needs the password of the OpenCode server at ${office.opencode.url} as OPENCODE_PASSWORD in ${secrets}. For the OpenCode background service:
   mkdir -p ${office.state} && (umask 077; echo "OPENCODE_PASSWORD=$(opencode service get password)" >> ${secrets})` });
   }
@@ -387,7 +387,7 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
   if (!packages.complete) {
     return yield* new OfficeError({ message: `packages didn't load, so nothing was started: ${problemLines(packages.problems).join("; ") || `not loaded: ${[...packages.unread].join(", ")}`}; fix them and run office sync, then office up` });
   }
-  const managed = office.opencode.managed !== undefined;
+  const managed = office.opencode !== undefined;
 
   if (managed) {
     yield* requireServerConsent(office);
@@ -508,7 +508,7 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
   const packaged = (yield* serviceFiles(office)).length;
   const executor = `Executor${packaged > 0 ? ` and the services of ${packaged} ${packaged === 1 ? "package" : "packages"}` : ""}`;
 
-  return `${executor} running; OpenCode ${managed ? "served by this machine's managed service" : `at ${office.opencode.url}, which office doesn't manage`}`;
+  return `${executor} running; ${managed ? "OpenCode served by this machine's managed service" : "no OpenCode server"}`;
 });
 
 /** Setup starts only Executor until its local token exists; OpenCode then starts once. */

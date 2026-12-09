@@ -21,7 +21,7 @@ test("sync delivers the plugin and the skill, and turns on codemode_agents for t
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "fanout-package-")));
 
   scratch.push(dir);
-  writeFileSync(join(dir, "office.yaml"), "name: test\nstate: runtime\nopencode: { mode: host, managed: true, url: http://127.0.0.1:49374 }\npackages:\n  - name: fanout\n");
+  writeFileSync(join(dir, "office.yaml"), "name: test\nstate: runtime\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: fanout\n");
   recordSharedTools(dir);
   const office = await readOffice(dir);
 

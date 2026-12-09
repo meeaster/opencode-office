@@ -27,7 +27,7 @@ for (const [signal, status] of [["SIGTERM", 143], ["SIGINT", 130]] as const) {
   test(`${signal} to a sync whose reader runs full-sync work stops what that work started`, async () => {
     const helper = hangingCommand(dir);
 
-    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: holder\n");
+    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: holder\n");
     writePackage(join(dir, "packages/holder/office.ts"), definitionText(`{
     fullSync: () => Effect.succeed([{ item: "hold", run: () => Effect.scoped(Effect.gen(function* () {
       const child = yield* ChildProcess.make(${JSON.stringify(helper.script)}, [], { stdin: "ignore" });

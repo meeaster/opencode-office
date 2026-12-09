@@ -46,7 +46,7 @@ async function prepare() {
   mkdirSync(join(root, "bin"), { recursive: true });
   mkdirSync(dir);
   symlinkSync(git, join(root, "bin/git"));
-  writeFileSync(join(dir, "office.yaml"), `name: bytes\nstate: ./state\nopencode: { mode: host, url: 'http://127.0.0.1:49374' }\ngit: { name: Office Bot, email: bot@example.com }\n`);
+  writeFileSync(join(dir, "office.yaml"), `name: bytes\nstate: ./state\nopencode: { url: 'http://127.0.0.1:49374' }\ngit: { name: Office Bot, email: bot@example.com }\n`);
   writeFileSync(join(dir, "run.sh"), "true\n");
 
   for (const key of Object.keys(process.env)) {

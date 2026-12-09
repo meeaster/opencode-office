@@ -232,9 +232,6 @@ export function definitionFixture({ second = true, initialize = true } = {}) {
       run(exe, 0, "init", dir);
     } else {
       write(config, `name: ${name}
-opencode:
-  mode: host
-  url: http://127.0.0.1:1
 tools: {sfw: {enabled: false}}
 packages:
 `);

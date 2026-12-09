@@ -86,7 +86,7 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
         yield* output.report(line.ok, line.name, line.detail);
       }
     })),
-    step(output => office.opencode.managed === undefined ? Effect.void : anyFailure(Effect.gen(function* () {
+    step(output => office.opencode === undefined ? Effect.void : anyFailure(Effect.gen(function* () {
       yield* requireServerConsent(office);
 
       const plan = yield* planServer(office);

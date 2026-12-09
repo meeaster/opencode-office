@@ -110,7 +110,7 @@ export function scopeFixture() {
       expect(Bun.spawnSync(["git", "init", "-q", checkout], { env }).exitCode).toBe(0);
     }
 
-    const yaml = `name: sample\nstate: ${home}/office-state\nopencode: {mode: host, url: ${endpoint}}\n`;
+    const yaml = `name: sample\nstate: ${home}/office-state\nopencode: {url: ${endpoint}}\n`;
     const select = (selection: string) => write(join(dir, "office.yaml"), yaml + selection);
     // The office package's shared tools recorded, so sync asks mise for no release.
     write(join(dir, "office.lock"), sharedToolsLock());
