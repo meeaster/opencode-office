@@ -17,7 +17,6 @@ test("consenting host sync and bound check agree on Browser's stable mise fragme
 
   write(config, JSON.stringify({
     name: "browser-mise",
-    opencode: { mode: "host", url: "http://127.0.0.1:1" },
     tools: { sfw: { enabled: false } },
     packages: [{ name: "browser" }],
   }));
@@ -76,7 +75,7 @@ test("sync installs the package layout and refuses a link at the packages folder
 test("checking out a tracked package tree blocks writers; switching back restores installed copies and plugins", () => {
   const { dir, cli } = fixture("tracked-history");
   const yaml = join(dir, "office.yaml");
-  write(yaml, "name: history\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: []\n");
+  write(yaml, "name: history\npackages: []\n");
   cli(0, "sync", "--packages");
   const packages = join(dir, ".office/packages");
   const saved = join(packages, "artifact-share/renderer");
@@ -105,7 +104,7 @@ test("checking out a tracked package tree blocks writers; switching back restore
 
   git(["checkout", "-q", "-"], dir);
   expect(existsSync(packages)).toBe(false);
-  write(yaml, "name: history\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: [{name: knowledge}]\n");
+  write(yaml, "name: history\npackages: [{name: knowledge}]\n");
   cli(0, "sync", "--packages");
   expect(statSync(packages).isDirectory()).toBe(true);
   expect(read(join(dir, ".opencode/plugins/knowledge/index.js"))).toBe(read(join(packages, "knowledge/plugin/index.js")));
@@ -271,7 +270,7 @@ test("a name is the CLI's own or has one owner, on every run: such a command nev
   expect(existsSync(probe)).toBe(false);
 
   // Help still prints the usage when office.yaml is invalid, then names the error and fails.
-  write(join(dir, "office.yaml"), "name: names\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: 3\n");
+  write(join(dir, "office.yaml"), "name: names\npackages: 3\n");
   const help = cli(1, "--help");
   expect(help).toStartWith("usage: office <command>");
   expect(help).toContain("office: office.yaml is not valid:\n  packages: must be a list");

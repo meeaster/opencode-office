@@ -125,7 +125,7 @@ esac
 // what OpenCode supplies, outside the office, loads each.
 test("the office and references plugins' bundles load in a fresh process: the guidance office instructions prints, and the references with their owners", () => {
   const { dir, env, cli } = fixture("bundle");
-  write(join(dir, "office.yaml"), "name: bundle\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages:\n  - name: aws-emulator\n");
+  write(join(dir, "office.yaml"), "name: bundle\npackages:\n  - name: aws-emulator\n");
   cli(0, "sync", "--packages");
   expect(read(join(dir, ".opencode/plugins/office/index.js"))).not.toContain("@office/sdk");
 

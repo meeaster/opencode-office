@@ -70,10 +70,10 @@ export function units(f: DefinitionFixture): Array<string> {
 
 /**
  * The rig, with a package `report` declaring the job `digest` and the cron package's settings
- * giving the office's own job `mine`, both joining the template's packages list. `check` reaches
- * no service this machine runs: Executor and OpenCode are at `ports`, closed unless a test serves them.
+ * giving the office's own job `mine`, both joining the template's packages list. Executor is at
+ * `ports`, closed unless a test serves it.
  */
-export async function cronOffice(f: DefinitionFixture, write: Write, { overrides = "package.office.upgrade-tools: {enabled: false}", ports = "1" } = {}): Promise<void> {
+export async function cronOffice(f: DefinitionFixture, write: Write, { overrides = "package.office.upgrade-tools: {enabled: false}, package.opencode.upgrade: {enabled: false}", ports = "1" } = {}): Promise<void> {
   const config = join(f.dir, "office.yaml");
 
   Object.assign(f.env, { EXECUTOR_PORT: ports });

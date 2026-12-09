@@ -42,7 +42,7 @@ function office(name: string) {
 
   const manual = upstream(`${name}-manual`);
 
-  const yaml = (mirrors: string, extra = "") => writeFileSync(join(f.dir, "office.yaml"), `name: ${name}\nopencode: {mode: host, url: 'http://127.0.0.1:1'}\ntools: {sfw: {enabled: false}}\npackages:\n  - {name: references, settings: {entries: [{name: manual, url: '${manual}', ref: main, description: A reference}]}}\n  - name: mirrors\n    settings:\n      mirrors:\n${mirrors}  - name: tracer\n${extra}`);
+  const yaml = (mirrors: string, extra = "") => writeFileSync(join(f.dir, "office.yaml"), `name: ${name}\ntools: {sfw: {enabled: false}}\npackages:\n  - {name: references, settings: {entries: [{name: manual, url: '${manual}', ref: main, description: A reference}]}}\n  - name: mirrors\n    settings:\n      mirrors:\n${mirrors}  - name: tracer\n${extra}`);
 
   const trace = () => existsSync(f.probe) ? readFileSync(f.probe, "utf8").trim().split("\n") : [];
 

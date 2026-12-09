@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixtureExecutable } from "../../../../test/support/compiled.fixture.ts";
-import { applyOfficeTools, definitionText, fakeRegistry, settingsSchema, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
+import { applyOfficeTools, builtinTools, definitionText, fakeRegistry, settingsSchema, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 
 // An end-to-end test spawns the compiled office many times; under a parallel run it gets 30s, not Bun's 5s.
 setDefaultTimeout(30_000);
@@ -38,7 +38,7 @@ test("the installed unit keeps its installer identity and no-install policy acro
     OFFICE_SYSTEM_PLATFORM: "ubuntu-24.04-amd64",
   };
 
-  const configure = (name: string) => writeFileSync(config, JSON.stringify({ name, state, opencode: { mode: "host", url: "http://127.0.0.1:1" }, tools: { sfw: { enabled: false } }, packages: [{ name: "systemd" }, { name: "probe", settings: { recipe: true } }] }));
+  const configure = (name: string) => writeFileSync(config, JSON.stringify({ name, state, tools: { sfw: { enabled: false } }, packages: [{ name: "systemd" }, { name: "probe", settings: { recipe: true } }] }));
   const run = (...args: Array<string>) => Bun.spawnSync([exe, "--office", dir, ...args], { env, cwd: root });
 
   const cli = (...args: Array<string>) => {
@@ -69,9 +69,8 @@ case "$2" in
 esac
 `, { mode: 0o700 });
     // The office package's shared tools recorded, so sync asks mise for no release, and applied, so up installs none.
-    writeFileSync(join(dir, "office.lock"), sharedToolsLock());
-    await applyOfficeTools(state);
-    writeFileSync(join(state, "secrets.env"), "OPENCODE_PASSWORD=fixture-only\n", { mode: 0o600 });
+    writeFileSync(join(dir, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
+    await applyOfficeTools(state, builtinTools.filter(tool => tool.short === "bun"));
 
     const profile = (value: string, extra = "") => definitionText(`{
       settings: ${settingsSchema({ recipe: false })},
@@ -145,13 +144,13 @@ esac
     };
 
     expect(observe()).toBe("none:0/0:manager-profile");
-    writeFileSync(config, "name: original\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: not-a-list\n");
+    writeFileSync(config, "name: original\npackages: not-a-list\n");
     expect(observe()).toBe("none:0/0:manager-profile");
     configure("original");
     writeFileSync(record, JSON.stringify({ office: { name: "original", dir }, consented: "fixture", files: [] }));
     cli("sync", "--packages");
     expect(observe()).toBe("visible:0/0:manager-profile");
-    writeFileSync(config, "name: original\nopencode: { mode: host, url: http://127.0.0.1:49374 }\npackages: not-a-list\n");
+    writeFileSync(config, "name: original\npackages: not-a-list\n");
     expect(observe()).toBe("visible:0/0:manager-profile");
     configure("replacement");
     cli("sync", "--packages");
@@ -162,8 +161,8 @@ esac
     mkdirSync(join(root, "packages/parent-profile"), { recursive: true });
     writePackage(join(root, "packages/parent-profile/office.ts"), profile("ancestor"), { dependencies: ["mise-integration"] });
     writeFileSync(join(root, "packages/parent-profile/bootstrap.toml"), "[bootstrap.packages]\n");
-    writeFileSync(join(root, "office.yaml"), "name: ancestor\nopencode: {mode: host, url: 'http://localhost:1'}\ntools: {sfw: {enabled: false}}\npackages: [{name: parent-profile, settings: {recipe: true}}]\n");
-    writeFileSync(join(root, "office.lock"), sharedToolsLock());
+    writeFileSync(join(root, "office.yaml"), "name: ancestor\ntools: {sfw: {enabled: false}}\npackages: [{name: parent-profile, settings: {recipe: true}}]\n");
+    writeFileSync(join(root, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
     rmSync(join(env.OFFICE_MACHINE_DIR, "env.sh"));
     writeFileSync(record, JSON.stringify({ office: { name: "ancestor", dir: root }, consented: "fixture", files: [] }));
     const ancestor = Bun.spawnSync([exe, "--office", root, "sync", "--packages"], { env, cwd: root });

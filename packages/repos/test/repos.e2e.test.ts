@@ -51,7 +51,7 @@ function office(name: string) {
   write(join(f.home, "bin/git"), `#!/bin/sh\necho "$PWD $*" >> "${log}"\nexec "${bin}/git" "$@"\n`, 0o755);
 
   const yaml = (entries: string | undefined) => writeFileSync(join(f.dir, "office.yaml"), [
-    `name: ${name}`, "opencode: {mode: host, url: 'http://127.0.0.1:1'}", "tools: {sfw: {enabled: false}}",
+    `name: ${name}`, "tools: {sfw: {enabled: false}}",
     "packages:", `  - {name: references, settings: {entries: [{name: manual, url: '${manual.url}', ref: main, description: A reference}]}}`,
     ...(entries === undefined ? [] : ["  - name: repos", "    settings:", "      entries:", entries]), "",
   ].join("\n"));
@@ -301,7 +301,7 @@ test("fresh setup plans each declared remote for pushing from office.yaml as it 
 
   const setup = (entries: string) => {
     writeFileSync(join(f.dir, "office.yaml"), [
-      "name: fresh-setup", `state: ${join(f.home, "state")}`, "opencode: {mode: host, url: 'http://127.0.0.1:1'}",
+      "name: fresh-setup", `state: ${join(f.home, "state")}`,
       `tools: {sfw: {enabled: false}, mise: ${miseVersion}}`, "git: {name: Test, email: test@example.com}",
       "packages:", "  - name: repos", "    settings:", "      entries:", entries, "",
     ].join("\n"));

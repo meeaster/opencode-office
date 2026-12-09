@@ -30,7 +30,7 @@ function claims({ tool, task, reference, extra = "", file, mark }: { tool: strin
 }
 
 /** office.yaml selecting `packages`. */
-const host = (packages: string) => `name: applied\nopencode: {mode: host, url: 'http://127.0.0.1:1'}\ntools: {sfw: {enabled: false}}\npackages:\n${packages}`;
+const host = (packages: string) => `name: applied\ntools: {sfw: {enabled: false}}\npackages:\n${packages}`;
 
 test("a setup that throws stops package sync and changes nothing it applies; fixed, the next sync applies every edit", () => {
   const { dir, cli } = fixture("setup-throws");

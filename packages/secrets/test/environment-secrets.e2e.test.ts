@@ -50,12 +50,11 @@ test("an env: true entry is set into the server's file, listed and checked; a na
   await applyOfficeTools(dirname(tools.tools), [], { real: true });
   sopsConfig(f.dir, recipient(identity));
 
-  // Unmanaged, office.yaml can't name a server file: there is nowhere to keep it.
-  expect((await office(1, ["secrets", "set", "office", "HA_PATH"], `${sentinel}\n`)).stderr).toContain("office.yaml names no secrets.server file, so an environment secret has nowhere to go: add secrets.server: secrets/server.enc.json under secrets: (it needs opencode.managed: true); nothing was stored");
+  expect((await office(1, ["secrets", "set", "office", "HA_PATH"], `${sentinel}\n`)).stderr).toContain("office.yaml names no secrets.server file, so an environment secret has nowhere to go: add secrets.server: secrets/server.enc.json under secrets: and configure opencode:; nothing was stored");
   expect(existsSync(join(f.dir, "secrets"))).toBe(false);
 
-  const unmanaged = readFileSync(config, "utf8");
-  const managed = (entries: string) => writeFileSync(config, unmanaged.replace(/^opencode:\n {2}mode: host\n/m, "opencode:\n  mode: host\n  managed: true\n  env_commands:\n    GH_TOKEN: gh auth token\n").replace(entry("HA_PATH"), entries) + "secrets:\n  server: secrets/server.enc.json\n");
+  const withoutServerSecrets = readFileSync(config, "utf8");
+  const managed = (entries: string) => writeFileSync(config, withoutServerSecrets.replace(entry("HA_PATH"), entries) + "opencode:\n  url: http://127.0.0.1:49374\n  env_commands:\n    GH_TOKEN: gh auth token\nsecrets:\n  server: secrets/server.enc.json\n");
 
   managed(entry("HA_PATH"));
   expect((await office(0, ["secrets", "list"])).stdout).toBe("OWNER   NAME     KIND         STATE\noffice  HA_PATH  environment  missing  office secrets set office HA_PATH\n");

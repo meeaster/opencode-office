@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixtureExecutable } from "../../../../test/support/compiled.fixture.ts";
-import { applyOfficeTools, definitionText, fakeRegistry, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
+import { applyOfficeTools, builtinTools, definitionText, fakeRegistry, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 
 // An end-to-end test spawns the compiled office many times; under a parallel run it gets 30s, not Bun's 5s.
 setDefaultTimeout(30_000);
@@ -78,10 +78,9 @@ test("office up installs a package's native unit, holds it unchanged, check sees
       writeFileSync(join(bin, tool), `#!/bin/sh\n${tool === "mise" ? fakeRegistry : ""}[ "$1" != --version ] || echo 2026.11.7\n`, { mode: 0o700 });
     }
     writeFileSync(join(bin, "systemctl"), systemctl(root), { mode: 0o700 });
-    writeFileSync(join(dir, "office.lock"), sharedToolsLock());
-    await applyOfficeTools(state);
-    writeFileSync(join(state, "secrets.env"), "OPENCODE_PASSWORD=fixture-only\n", { mode: 0o600 });
-    writeFileSync(join(dir, "office.yaml"), JSON.stringify({ name: "demo", state, opencode: { mode: "host", url: "http://127.0.0.1:1" }, tools: { sfw: { enabled: false } }, packages: [{ name: "systemd" }, { name: "greeter" }, { name: "cron", settings: { overrides: { "package.references.update": { enabled: false }, "package.office.upgrade-tools": { enabled: false } } } }] }));
+    writeFileSync(join(dir, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
+    await applyOfficeTools(state, builtinTools.filter(tool => tool.short === "bun"));
+    writeFileSync(join(dir, "office.yaml"), JSON.stringify({ name: "demo", state, tools: { sfw: { enabled: false } }, packages: [{ name: "systemd" }, { name: "greeter" }, { name: "cron", settings: { overrides: { "package.references.update": { enabled: false }, "package.office.upgrade-tools": { enabled: false }, "package.opencode.upgrade": { enabled: false } } } }] }));
     writePackage(join(pkg, "office.ts"), definitionText(`{ setup: ctx => systemd.userUnits.add(ctx, { id: "greeter", file: "units/greeter.service" }) }`, `import { systemd } from "@office/systemd";`), { dependencies: ["systemd"] });
     writeFileSync(join(pkg, "units/greeter.service"), shipped);
     cli("sync", "--packages");

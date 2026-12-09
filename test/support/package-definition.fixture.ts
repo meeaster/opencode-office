@@ -259,7 +259,7 @@ packages:
     manage(dir);
     write(join(home, ".local/bin/browse"), "#!/bin/sh\n", 0o755);
     write(join(home, ".opencode/bin/opencode"), "#!/bin/sh\nexit 0\n", 0o755);
-    const initial = read(config).replace(/^ {2}- name: executor\n/m, "").replace(/^ {2}sfw: (\S+)$/m, "  sfw: { version: $1, enabled: false }");
+    const initial = read(config).replace(/^opencode:\n {2}url: \S+\n/m, "").replace(/^ {2}- name: executor\n/m, "").replace(/^ {2}sfw: (\S+)$/m, "  sfw: { version: $1, enabled: false }");
     const quietJobs = "  - name: cron\n    settings: {overrides: {package.references.update: {enabled: false}, package.office.upgrade-tools: {enabled: false}, package.opencode.upgrade: {enabled: false}}}\n";
 
     writeFileSync(config, initial + quietJobs);

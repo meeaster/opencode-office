@@ -123,7 +123,7 @@ test("office settings get reads one package's applied settings from --office alo
 
   // No package is loaded, office.yaml isn't parsed and discovery isn't repaired.
   writePackage(join(dir, "packages/notes/office.ts"), `${marker}\nthrow new Error("unloadable");\n`);
-  write(join(dir, "office.yaml"), "name: [unclosed\nopencode: { mode: host, url: http://127.0.0.1:49374 }\n");
+  write(join(dir, "office.yaml"), "name: [unclosed\n");
   rmSync(join(dir, ".office/packages"), { recursive: true });
   expect(get(root, "notes", `--office=${dir}`)).toMatchObject({ status: 0, stderr: "" });
   expect(existsSync(probe)).toBe(false);

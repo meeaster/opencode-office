@@ -105,8 +105,7 @@ test("ownership by target: Office's plugin links are recognized and withdrawn by
   write(path("skills/alpha/SKILL.md"), "---\nname: alpha\ndescription: fixture\n---\n");
 
   const select = (packages: string) => write(path("office.yaml"), [
-    "name: sample", `state: ${f.home}/office-state`, "opencode: {mode: host, url: http://127.0.0.1:1}",
-    `packages: [${packages}]`, "",
+    "name: sample", `state: ${f.home}/office-state`, `packages: [${packages}]`, "",
   ].join("\n"));
 
   // The owner's entries: a real plugin folder, a link elsewhere, a file, a real skill folder, and

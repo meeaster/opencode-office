@@ -32,7 +32,6 @@ test("the references package records the references it resolved, in the gatherin
   write(join(home, ".gitconfig"), `[url "${upstream}"]\n\tinsteadOf = ${floci}\n`);
 
   const configure = (packages: Array<string>, owner = "z-owner") => write(yaml, `name: refs
-opencode: { mode: host, url: http://127.0.0.1:49374 }
 packages: [${[`{name: references, settings: {entries: [{name: ${owner}, url: ${wanted}}, {name: a-owner, url: ${wanted}}]}}`, ...packages].join(", ")}]
 `);
 

@@ -20,12 +20,11 @@ function rig(f: DefinitionFixture) {
   write(join(f.home, "bin/mise"), `#!/bin/sh\n${fakeRegistry}if [ "$1" = --version ]; then echo 2026.11.7; else echo "{}"; fi\n`, 0o755);
 }
 
-/** An office ready for up: a server nothing answers at, its state in the office, the server password up needs, and the built-ins' shared tools applied. */
+/** An office ready for up, with its state in the office and the built-ins' shared tools applied. */
 async function hostMode(f: DefinitionFixture, entries: string, state = join(f.dir, "state")) {
   const initial = read(join(f.dir, "office.yaml"));
 
-  write(join(f.dir, "office.yaml"), `${initial.replace(/^opencode:\n {2}mode: host\n {2}url: \S+\n/m, "opencode: { mode: host, url: 'http://127.0.0.1:1' }\n")}${entries}state: ${state}\n`);
-  write(join(state, "secrets.env"), "OPENCODE_PASSWORD=fixture-only\n");
+  write(join(f.dir, "office.yaml"), `${initial}${entries}state: ${state}\n`);
   await applyOfficeTools(state, builtinTools);
 }
 
@@ -123,7 +122,6 @@ test("the readers that finish setup and refresh gather once and hand that gather
   const counted = definitionText(`{setup: () => Effect.sync(() => appendFileSync(join(process.env.HOME, "counter"), "setup\\n")), up: ({office}) => Effect.sync(() => { appendFileSync(join(office.dir, "up-ran"), "up\\n"); })}`, fs);
   writePackage(join(f.dir, "packages/counted/office.ts"), counted);
   write(join(f.dir, "office.yaml"), read(join(f.dir, "office.yaml")).replace(/\ntools:\n(?: {2}.*\n)+/, "\ntools:\n  sfw: { enabled: false }\n") + "  - name: counted\nstate: ./state\n");
-  write(join(f.dir, "state/secrets.env"), "OPENCODE_PASSWORD=fixture-only\n");
   await applyOfficeTools(join(f.dir, "state"), builtinTools);
   rmSync(join(f.dir, "mise.toml"), { force: true });
   f.cli(0, "sync", "--packages");

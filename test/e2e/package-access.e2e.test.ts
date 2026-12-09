@@ -43,7 +43,6 @@ test("fresh setup reads shipped and local access declarations before any clone; 
   write(join(f.home, "state/office-executor.env"), "EXECUTOR_TOKEN=test\n");
   writeFileSync(join(f.dir, "office.yaml"), `name: fresh-access
 state: ${join(f.home, "state")}
-opencode: {mode: host, url: 'http://127.0.0.1:1'}
 tools: {sfw: {enabled: false}, mise: ${miseVersion}}
 git: {name: Test, email: test@example.com}
 packages:
@@ -97,7 +96,6 @@ test("a local package.json that names an access declaration that doesn't read st
   write(join(f.home, "state/office-executor.env"), "EXECUTOR_TOKEN=test\n");
   writeFileSync(join(f.dir, "office.yaml"), `name: broken-access
 state: ${join(f.home, "state")}
-opencode: {mode: host, url: 'http://127.0.0.1:1'}
 tools: {sfw: {enabled: false}, mise: ${miseVersion}}
 git: {name: Test, email: test@example.com}
 packages:
