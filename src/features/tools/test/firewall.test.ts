@@ -146,8 +146,8 @@ test("turning the firewall off removes sfw and its wrappers and rewrites the env
   expect(changes).toContain(`rewrote ${hostFolders().envFile}, the office's environment file`);
   expect(existsSync(join(data(), "sfw"))).toBe(false);
   expect(readFileSync(hostFolders().envFile, "utf8")).not.toContain(hostWrappers(hostFolders()));
-  // demo declares no mise setup, and the office package's tools are shared tools: nothing to link.
-  expect((await run(readMachine()))?.files.map((file) => file.path)).toEqual([hostFolders().envFile]);
+  // OpenCode still contributes its install fragment.
+  expect((await run(readMachine()))?.files.map((file) => file.path)).toEqual([join(fixture.confD, "office-t-1-opencode.toml"), hostFolders().envFile]);
 
   makeOffice(office, { firewall: true });
   await sync(await readOffice(office));

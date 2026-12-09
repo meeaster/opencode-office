@@ -251,7 +251,7 @@ test("a fresh machine: setup lists what is pending, applies it in the office's s
   expect(questions).toHaveLength(1);
 
   // mise reads only the office's files, in the order its global conf.d links them, to plan and to apply.
-  const files = [join(office, ".office/mise/demo.toml"), join(office, "machine.toml")];
+  const files = [join(office, ".office/mise/demo.toml"), join(office, ".office/mise/opencode.toml"), join(office, "machine.toml")];
 
   expect(applying.calls).toEqual([{ operation: "bootstrapPlan", args: ["/opt/mise", files] }, { operation: "bootstrap", args: ["/opt/mise", files] }, { operation: "bootstrapPlan", args: ["/opt/mise", files] }]);
   expect(printed.at(-1)).toBe("System setup: applied, and nothing is left to do");
@@ -265,7 +265,7 @@ test("machine.toml's packages alone are offered, without any package recipe", as
   const mise = fakeMise({ bootstrap: plan({ "apt:nasm": "create" }) });
 
   expect(await runEffect(step(loaded, installed, { mise: "mise", ask: undefined }, mise))).toBe("deferred");
-  expect(mise.calls).toEqual([{ operation: "bootstrapPlan", args: ["mise", [join(office, "machine.toml")]] }]);
+  expect(mise.calls).toEqual([{ operation: "bootstrapPlan", args: ["mise", [join(office, ".office/mise/opencode.toml"), join(office, "machine.toml")]] }]);
 });
 
 test("setup leaves the machine alone without consent, or with nothing declared", async () => {

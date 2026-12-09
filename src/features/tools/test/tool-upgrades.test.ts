@@ -61,8 +61,8 @@ test("an upgrade refuses a downgrade, a desired release below a minimum or off t
 
   const refusals: Array<[() => Promise<void>, string]> = [
     [() => lock({ "core:bun": { version: "1.4.4" } }), "refused tool core:bun 1.4.4: it is older than 1.4.5, the highest version applied here, and a tool is never downgraded"],
-    [() => lock({ "core:bun": { version: "1.4.3" } }), "office.lock records tool core:bun 1.4.3, below the 1.4.4 package alpha needs; run office bump"],
-    [() => lock({}), "office.lock has no release of tool core:bun, which package alpha requires; run office bump"],
+    [() => lock({ "core:bun": { version: "1.4.3" } }), "office.lock records tool core:bun 1.4.3, below the 1.4.4 package alpha and package opencode need; run office bump"],
+    [() => lock({}, { withoutBun: true }), "office.lock has no release of tool core:bun, which package alpha and package opencode require; run office bump"],
     [async () => { await lock({ "core:bun": { version: "1.4.6" } }); write(join(office, "machine.toml"), '[tools]\nbun = "1.4.5"\n'); }, "machine.toml holds tool bun at 1.4.5, but office.lock records 1.4.6; run office bump"],
   ];
 
@@ -89,7 +89,7 @@ test("an upgrade refuses a downgrade, a desired release below a minimum or off t
 });
 
 test("each run reconciles executables with the current consumers: nothing stages while every executable they name is applied, and a new executable of the same version is staged", async () => {
-  await seeded();
+  await seeded({ bunReady: true });
   requires("alpha", "aqua:FiloSottile/age", "1.3.2", "age");
   select("alpha");
   await sync(await readOffice(office), { scope: "packages" });
@@ -118,25 +118,25 @@ test("each run reconciles executables with the current consumers: a deselected t
   await seeded();
   requires("alpha", "aqua:FiloSottile/age", "1.3.2", "age");
 
-  // bun, applied and then deselected, leaves PATH; its highest version is still recorded.
-  requires("gamma", "core:bun", "1.4.5", "bun");
+  // tsrs, applied and then deselected, leaves PATH; its highest version is still recorded.
+  requires("gamma", "npm:tsrs", "1.4.5", "tsrs");
   select("alpha", "gamma");
   await sync(await readOffice(office), { scope: "packages" });
-  await lock({ "core:bun": { version: "1.4.5" } });
+  await lock({ "npm:tsrs": { version: "1.4.5" } });
   expect((await apply(fakeMise())).failures).toEqual([]);
   select("alpha");
   await sync(await readOffice(office), { scope: "packages" });
-  expect((await apply(fakeMise())).lines).toEqual(["tool core:bun left PATH: no package requires it here any more"]);
-  expect(existsSync(join(projectionPath(await readOffice(office)), "bun"))).toBe(false);
-  expect((await run(readRecord(toolsState(await readOffice(office))))).highest["core:bun"]).toBe("1.4.5");
+  expect((await apply(fakeMise())).lines).toEqual(["tool npm:tsrs left PATH: no package requires it here any more"]);
+  expect(existsSync(join(projectionPath(await readOffice(office)), "tsrs"))).toBe(false);
+  expect((await run(readRecord(toolsState(await readOffice(office))))).highest["npm:tsrs"]).toBe("1.4.5");
 
   // Selected again at a lower release, it is refused before staging.
-  requires("delta", "core:bun", "1.4.4", "bun");
+  requires("delta", "npm:tsrs", "1.4.4", "tsrs");
   select("alpha", "delta");
   await sync(await readOffice(office), { scope: "packages" });
-  await lock({ "core:bun": { version: "1.4.4" } });
+  await lock({ "npm:tsrs": { version: "1.4.4" } });
   const lower = fakeMise();
 
-  expect((await apply(lower)).failures).toEqual(["refused tool core:bun 1.4.4: it is older than 1.4.5, the highest version applied here, and a tool is never downgraded", "no tool was installed or switched"]);
+  expect((await apply(lower)).failures).toEqual(["refused tool npm:tsrs 1.4.4: it is older than 1.4.5, the highest version applied here, and a tool is never downgraded", "no tool was installed or switched"]);
   expect(lower.calls).toEqual([]);
 });

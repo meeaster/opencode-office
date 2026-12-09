@@ -75,12 +75,12 @@ export function makeOffice(at: string, { name = "t", opencode = "", packages = "
   }`, 'const installs = Registry.define({ id: "mise-integration.installs", schema: Schema.Struct({}) });'));
   write(join(at, "packages/demo/scripts/install.ts"), "");
   write(join(at, "machine.toml"), '# The office\'s own.\n[tools]\njq = "1.8.0"\n');
-  write(join(at, "office.lock"), sharedToolsLock());
+  write(join(at, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
 }
 
 /** An office with an optional demo host block and no demo tools. */
 export function makeEnvironmentOffice(office: string, { firewall = true, path = [], env = {}, tools = "" }: { firewall?: boolean; path?: Array<string>; env?: Record<string, Schema.Json>; tools?: string } = {}): void {
   write(join(office, "office.yaml"), `name: t\n${firewall ? tools : `tools:\n${tools.replace(/^tools:\n/, "")}  sfw: { enabled: false }\n`}packages:\n  - name: demo\n`);
   writePackage(join(office, "packages/demo/office.ts"), definitionText(JSON.stringify({ host: { path, env } })));
-  write(join(office, "office.lock"), sharedToolsLock());
+  write(join(office, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
 }

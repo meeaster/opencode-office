@@ -59,7 +59,7 @@ test("plain apply installs what is missing, verified against office.lock, and a 
 });
 
 test("a provider's task must be its own package's, and it runs behind the firewall with the applied tools first on PATH", async () => {
-  await seeded();
+  await seeded({ bunReady: true });
   // Only the office package's tools are active, as the fixture applied them.
   const fixture = await active();
   provides("alpha", "widget", "1.0.0", ["1.0.0"]);

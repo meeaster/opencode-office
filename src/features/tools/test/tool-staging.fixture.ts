@@ -15,7 +15,7 @@ import { fakeMise as fakeMemory, fixtureRegistry, isolationOf, miseFailure } fro
 import { gatherPackages } from "../../../gather.ts";
 import { grantConsent } from "../../machine/record.ts";
 import type { LockedTool } from "../../../lock-schema.ts";
-import { applyOfficeTools, definitionText, settingsSchema, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
+import { applyOfficeTools, definitionText, settingsSchema, builtinTools, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
 import { editLock } from "../../../versions.ts";
 import { run } from "../../../../test/support/effect.ts";
 import { readOffice } from "../../../../test/support/office.ts";
@@ -71,19 +71,22 @@ export function select(...entries: Array<string>): void {
 }
 
 /** An office selecting no package yet, with the office package's tools recorded and applied and consent to manage the machine; each test syncs once it has selected its packages. */
-export async function seeded(): Promise<void> {
+export async function seeded({ bunReady = false } = {}): Promise<void> {
   mkdirSync(join(office, "packages"), { recursive: true });
   select();
-  write(join(office, "office.lock"), sharedToolsLock());
-  await applyOfficeTools((await readOffice(office)).state);
+  write(join(office, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
+  await applyOfficeTools((await readOffice(office)).state, bunReady ? builtinTools.filter(tool => tool.tool === "core:bun") : []);
   await run(grantConsent(await readOffice(office), ""));
 }
 
-export function lock(tools: Record<string, LockedTool>): Promise<void> {
+export function lock(tools: Record<string, LockedTool>, { withoutBun = false } = {}): Promise<void> {
   return run(editLock(office, sections => {
     // The office package's own tools stay recorded beside the ones the test sets.
     const kept: Array<[string, LockedTool]> = officeTools.map(({ tool, version }) => [tool, sections.tools.get(tool) ?? { version }]);
 
+    if (!withoutBun) {
+      kept.push(["core:bun", { version: "1.4.4" }]);
+    }
     sections.tools = new Map([...kept, ...Object.entries(tools)]);
   }));
 }

@@ -36,7 +36,7 @@ test("with consent, sync links the package fragment before the owner's machine.t
       { kind: "file", path: join(dir, "data/env.sh"), package: null, sha256: expect.stringMatching(/^[0-9a-f]{64}$/), contributions: [] },
     ],
   });
-  expect(await sync(await readOffice(office))).toEqual([expect.stringContaining("not selecting releases of tool core:bun yet: Socket Firewall is off")]);
+  expect(await sync(await readOffice(office))).toEqual([]);
   expect((await report(office)).map((line) => line.ok)).toEqual([true, true, true, true, true]);
 });
 

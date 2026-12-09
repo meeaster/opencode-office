@@ -10,9 +10,9 @@ export async function syncLines(...args: Parameters<typeof sync>) {
   return (await run(sync(...args))).map(changeText);
 }
 
-/** Records the office package's shared tools in the office.lock of the office in `dir`, so its sync selects no release of them. */
+/** Records required packages' shared tools in office.lock, so sync selects no release of them. */
 export function recordSharedTools(dir: string): void {
-  appendFileSync(join(dir, "office.lock"), sharedToolsLock());
+  appendFileSync(join(dir, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
 }
 
 /** The line every sync of an office without consent to manage the machine ends with. */

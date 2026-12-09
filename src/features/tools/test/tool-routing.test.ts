@@ -169,7 +169,7 @@ test("sync records a release for a new or raised requirement before it publishes
   answers({ "core:bun": "1.4.5" });
   writeFileSync(join(fake, "calls"), "");
 
-  expect(await run()).toContain("office.lock: selected tool core:bun 1.4.5 (was 1.4.4) for package alpha and package gamma");
+  expect(await run()).toContain("office.lock: selected tool core:bun 1.4.5 (was 1.4.4) for package alpha and package gamma and package opencode");
   expect(locked()).toEqual({ "aqua:sharkdp/bat": "0.26.1", "core:bun": "1.4.5" });
   expect(readFileSync(join(fake, "calls"), "utf8")).toContain('upgrade --bump --dry-run');
   expect(readFileSync(activeRecord(toolsState(await readOffice(office))), "utf8")).toBe(applied);
@@ -182,7 +182,7 @@ test("sync records a release for a new or raised requirement before it publishes
   answers({ "core:bun": "1.4.6" });
   const refused = await run();
 
-  expect(refused).toContain("FAILED mise selected tool core:bun 1.4.6, below the 1.4.9 package alpha and package delta and package gamma need; office.lock is left as it was");
+  expect(refused).toContain("FAILED mise selected tool core:bun 1.4.6, below the 1.4.9 package alpha and package delta and package gamma and package opencode need; office.lock is left as it was");
   expect({ installed: installed(), lock: lockText() }).toEqual(before);
 });
 
@@ -422,7 +422,7 @@ test("upgrade-tools leaves the owner's holds of shared tools, shows mise's warni
   const below = upgradeTools();
 
   expect(below.exitCode).not.toBe(0);
-  expect(`${below.stdout}${below.stderr}`).toContain("mise selected tool core:bun 1.4.5, below the 1.4.6 package alpha needs");
+  expect(`${below.stdout}${below.stderr}`).toContain("mise selected tool core:bun 1.4.5, below the 1.4.6 package alpha and package opencode need");
   expect(`${below.stdout}${below.stderr}`).toContain(miseWarning.trim());
   requires("alpha", "core:bun", "1.4.4", "bun");
   rmSync(join(fake, "warn"));

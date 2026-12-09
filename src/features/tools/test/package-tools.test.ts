@@ -29,7 +29,7 @@ beforeEach(() => {
   office = join(dir, "office");
   // The office's sync then finds the office package's shared tools recorded.
   mkdirSync(office);
-  writeFileSync(join(office, "office.lock"), sharedToolsLock());
+  writeFileSync(join(office, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
 });
 
 afterEach(() => {
@@ -93,12 +93,12 @@ test("sync deletes the fragment of a package office.yaml no longer lists, and le
   write(join(office, "machine.toml"), '[tools]\njq = "1.7.1"\n');
   await sync(await readOffice(office));
 
-  expect((await run(machineFiles(await readOffice(office)))).map((path) => path.slice(office.length + 1))).toEqual([".office/mise/demo.toml", "machine.toml"]);
+  expect((await run(machineFiles(await readOffice(office)))).map((path) => path.slice(office.length + 1))).toEqual([".office/mise/demo.toml", ".office/mise/opencode.toml", "machine.toml"]);
   expect(await run(strayFragments(await readOffice(office)))).toEqual([".office/mise/own.toml isn't a fragment office sync wrote, and .office/ is the tool's, so nothing links it; move its tools to machine.toml"]);
 
   write(join(office, "office.yaml"), "name: t\nopencode:\n  url: http://127.0.0.1:49999\n");
 
-  expect(await run(orphanFragments(await readOffice(office), ["office"]))).toEqual([".office/mise/demo.toml holds the mise setup of package demo, which office.yaml no longer lists (office sync deletes it)"]);
+  expect(await run(orphanFragments(await readOffice(office), ["office", "opencode"]))).toEqual([".office/mise/demo.toml holds the mise setup of package demo, which office.yaml no longer lists (office sync deletes it)"]);
 
   const changes = await sync(await readOffice(office));
 
@@ -228,7 +228,7 @@ test("turning the install off removes its fragment, and the folder it emptied", 
   expect(changes).toContain("removed package demo's install of its host install from .office/mise/demo.toml: its setup no longer selects the install");
   expect(changes).toContain("deleted .office/mise/demo.toml, as package demo has no mise setup here");
   expect(existsSync(fragment())).toBe(false);
-  expect(existsSync(join(office, ".office/mise"))).toBe(false);
+  expect(existsSync(join(office, ".office/mise/opencode.toml"))).toBe(true);
   expect(await notes()).toEqual({ ok: true, notes: [] });
 });
 
@@ -242,9 +242,9 @@ test("check reports a fragment sync would rewrite", async () => {
   expect(await sync(await readOffice(office))).toContain("wrote package demo's install of Demo to .office/mise/demo.toml: mise install installs it once, through the link (or mise run demo:install)");
 });
 
-test("the built-ins require their shared tools, age with both executables, and Bun only for Browse", async () => {
+test("the built-ins require their shared tools, age with both executables, and Bun for Browse and OpenCode", async () => {
   write(join(office, "office.yaml"), "name: t\nopencode: {url: 'http://127.0.0.1:49999'}\npackages: [{name: browser}, {name: aws-emulator, settings: {source_reference: false}}]\n");
-  expect((await sync(await readOffice(office), { scope: "packages" })).join("\n")).toContain(`not selecting releases of tool aqua:aws/aws-cli, npm:agent-browser, core:bun yet: Socket Firewall at ${hostLayout(hostFolders(), "").sfw} isn't the copy office installed`);
+  expect((await sync(await readOffice(office), { scope: "packages" })).join("\n")).toContain(`not selecting releases of tool aqua:aws/aws-cli, npm:agent-browser yet: Socket Firewall at ${hostLayout(hostFolders(), "").sfw} isn't the copy office installed`);
 
   const config = await readOffice(office);
   const demands = (await run(admitTools(config, (await run(gatherPackages(config, { machine: true }))).packages))).demands;
@@ -252,16 +252,16 @@ test("the built-ins require their shared tools, age with both executables, and B
   expect([...demands.values()].map(demand => [demand.name, demand.floor, demand.bin, demand.consumers.map(consumer => consumer.package)])).toEqual([
     ["aqua:aws/aws-cli", "2.40.4", ["aws"], ["aws-emulator"]],
     ["npm:agent-browser", "0.43.0", ["agent-browser"], ["browser"]],
-    ["core:bun", "1.4.4", ["bun"], ["browser"]],
+    ["core:bun", "1.4.4", ["bun"], ["browser", "opencode"]],
     ["aqua:getsops/sops", "3.13.3", ["sops"], ["office"]],
     ["aqua:FiloSottile/age", "1.3.2", ["age", "age-keygen"], ["office"]],
     ["aqua:cli/cli", "2.104.0", ["gh"], ["office"]],
   ]);
 
-  // Browse off: browser's Bun was its only reason, so no consumer raises a Bun floor.
+  // Browse off: OpenCode still requires Bun.
   write(join(office, "office.yaml"), "name: t\nopencode: {url: 'http://127.0.0.1:49999'}\npackages: [{name: browser, settings: {browse: false}}]\n");
   await sync(await readOffice(office), { scope: "packages" });
-  expect((await run(admitTools(await readOffice(office), (await run(gatherPackages(await readOffice(office), { machine: true }))).packages))).demands.has("core:bun")).toBe(false);
+  expect((await run(admitTools(await readOffice(office), (await run(gatherPackages(await readOffice(office), { machine: true }))).packages))).demands.get("core:bun")?.consumers.map(consumer => consumer.package)).toEqual(["opencode"]);
 });
 
 test("exclusive install roots are independent of task and readiness names", async () => {

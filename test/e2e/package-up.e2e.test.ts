@@ -1,6 +1,6 @@
 // A package's `up` and `host.timers` in the compiled office: when `up` functions run, what a broken
 // package or a throwing `up` stops, the gathering the finishing readers hand to `up`, and the
-// office's name and mode in a command. systemd and Docker are fakes that record their calls.
+// office's name in a command. systemd and Docker are fakes that record their calls.
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -34,22 +34,22 @@ const calls = (f: DefinitionFixture) => existsSync(join(f.home, "calls")) ? read
 /** The installed units but the cron package's, which up installs for the office package's jobs. */
 const units = (f: DefinitionFixture) => existsSync(join(f.home, "units")) ? readdirSync(join(f.home, "units")).filter(file => !file.includes("-cron-")).sort() : [];
 
-/** A package whose `up` sets one or two timers and writes a marker with the mode, whose `down` clears them, whose `check` reports inactive ones, and whose command prints the office's mode and name. */
+/** A package whose `up` sets one or two timers and writes a marker with the office name, whose `down` clears them, and whose `check` reports inactive ones. */
 const notes = definitionText(`{
   settings: Schema.Struct({two: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))), at: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("*-*-* 06:00:00 UTC")))}),
   setup: () => Effect.sync(() => appendFileSync(join(process.env.HOME, "counter"), "notes setup\\n")),
   up: ({office, settings, host}) => Effect.gen(function* () {
-    writeFileSync(join(office.dir, "notes-up"), office.mode);
+    writeFileSync(join(office.dir, "notes-up"), office.name);
     return ["up as " + office.name, ...yield* host.timers.set([{id: "a", calendar: settings.at, run: ["notes", "say", "100%", "$HOME"]}, ...(settings.two ? [{id: "b", calendar: "*-*-* 07:00:00 UTC", run: ["notes"]}] : [])])];
   }),
   down: ({office, host}) => Effect.gen(function* () { rmSync(join(office.dir, "notes-up"), {force: true}); return ["marker removed", ...yield* host.timers.clear()]; }),
   check: ({host}) => host.timers.status().pipe(Effect.map(timers => timers.flatMap(t => t.active ? [] : [{level: "warning", message: t.id + " inactive at " + t.calendar}]))),
-  commands: {"notes mode": {summary: "Print the mode", run: ({office}) => Effect.sync(() => console.log(office.mode + " " + office.name))}},
+  commands: {"notes name": {summary: "Print the office name", run: ({office}) => Effect.sync(() => console.log(office.name))}},
 }`, fs);
 
 const other = definitionText('{up: ({host}) => host.timers.set([{id: "x", calendar: "Mon *-*-* 05:00:00 UTC", run: ["other"]}])}');
 
-test("up functions run last and set their own timers; a second up changes them; check reads them; down clears only the caller's; a command gets the mode", async () => {
+test("up functions run last and set their own timers; a second up changes them; check reads them; down clears only the caller's; a command gets the office name", async () => {
   const f = fixture("timers");
   rig(f);
   writePackage(join(f.dir, "packages/notes/office.ts"), notes);
@@ -61,7 +61,7 @@ test("up functions run last and set their own timers; a second up changes them; 
   const first = f.cli(0, "up");
   expect(first).toContain("package notes: up as timers");
   expect(first).toContain("package notes: timer office-timers-notes-a: *-*-* 06:00:00 UTC, a");
-  expect(read(join(f.dir, "notes-up"))).toBe("host");
+  expect(read(join(f.dir, "notes-up"))).toBe("timers");
   expect(units(f)).toEqual(["a", "b"].flatMap(id => [`office-timers-notes-${id}.service`, `office-timers-notes-${id}.timer`]).concat(["office-timers-other-x.service", "office-timers-other-x.timer"]));
   expect(read(join(f.home, "units/office-timers-notes-a.service"))).toContain(`"--office" "${f.dir}" "notes" "say" "100%%" "$$HOME"\n`);
   // One gathering: setup ran once. The office's own work came first: Compose started before any timer was enabled.
@@ -85,9 +85,7 @@ test("up functions run last and set their own timers; a second up changes them; 
   expect(units(f)).toEqual(["office-timers-other-x.service", "office-timers-other-x.timer"]);
   expect(read(join(f.home, "units/office-timers-other-x.timer"))).toBe(others);
 
-  expect(f.cli(0, "notes", "mode")).toBe("host timers\n");
-  write(join(f.dir, "office.yaml"), read(join(f.dir, "office.yaml")).replace(/^opencode: .*$/m, "opencode: { mode: host, managed: true, url: 'http://127.0.0.1:1' }"));
-  expect(f.cli(0, "notes", "mode")).toBe("managed-host timers\n");
+  expect(f.cli(0, "notes", "name")).toBe("timers\n");
 }, 60_000);
 
 const markingDefinition = (name: string) => definitionText(`{up: ({office}) => Effect.sync(() => { writeFileSync(join(office.dir, "${name}-up"), ""); })}`, fs);

@@ -15,8 +15,8 @@ import { readOffice } from "../../../../test/support/office.ts";
 stagingOffice();
 
 test("each provider's task runs in its own package folder, whatever the caller's folder or mise config, and its result must match the release list", async () => {
-  await seeded();
-  // Only the office package's tools are active, as the fixture applied them.
+  await seeded({ bunReady: true });
+  // The required shared tools are active, as the fixture applied them.
   const fixture = await active();
   provides("alpha", "widget", "1.0.0", ["1.0.0"]);
   provides("beta", "gadget", "2.0.0", ["1.0.0"]);
@@ -56,11 +56,11 @@ test("each provider's task runs in its own package folder, whatever the caller's
     ["stage", realpathSync(join(office, "packages/beta")), realpathSync(join(office, "packages")), realpathSync(join(office, "packages/beta"))],
   ]);
   expect(tasks.every(({ isolation }) => isolation.root !== join(dir, "ambient") && isolation.variables?.OFFICE_STAGE_DIR !== undefined)).toBe(true);
-  expect(Object.keys(JSON.parse((await active()).record ?? "{}").tools).filter(tool => !isOfficeTool(tool))).toEqual(["gadget", "widget"]);
+  expect(Object.keys(JSON.parse((await active()).record ?? "{}").tools).filter(tool => !isOfficeTool(tool))).toEqual(["core:bun", "gadget", "widget"]);
 });
 
 test("a provided release installs only when its list states a trusted publication time at least the strictest age of its provider and consumers old, explicit version included", async () => {
-  await seeded();
+  await seeded({ bunReady: true });
   const now = Date.parse("2026-11-24T12:00:00Z");
 
   provides("alpha", "widget", "1.0.0", ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0"], { "1.1.0": undefined, "1.2.0": "last tuesday", "1.3.0": "2026-12-01T00:00:00Z", "1.4.0": "2026-11-20T12:00:00Z" });
@@ -95,7 +95,7 @@ test("a provided release installs only when its list states a trusted publicatio
 });
 
 test("provided tools get folders of their own, and staging never replaces or follows what it didn't stage", async () => {
-  await seeded();
+  await seeded({ bunReady: true });
   provides("alpha", "a/b", "1.0.0", ["1.0.0"]);
   provides("beta", "a-b", "1.0.0", ["1.0.0"]);
   select("alpha", "beta");
@@ -131,7 +131,7 @@ test("provided tools get folders of their own, and staging never replaces or fol
 });
 
 test("a provided stage whose output isn't what its release list states activates nothing, and leaves no version folder", async () => {
-  await seeded();
+  await seeded({ bunReady: true });
   provides("alpha", "widget", "1.0.0", ["1.0.0"]);
   select("alpha");
   await sync(await readOffice(office), { scope: "packages" });
