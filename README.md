@@ -259,11 +259,19 @@ tools:
 
 ## OpenCode on the host
 
-1. Put the host server's password in the state folder. For the OpenCode background service:
+1. Install OpenCode's native launcher if `~/.opencode/bin/opencode` isn't there yet; `office setup` and `office up` need it before the `opencode` package's own install runs:
 
    ```sh
-   mkdir -p <state> && (umask 077; echo "OPENCODE_PASSWORD=$(opencode service get password)" >> <state>/secrets.env)
+   curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
    ```
+
+   Then put the server's password in the state folder:
+
+   ```sh
+   password=$(~/.opencode/bin/opencode service get password) && mkdir -p <state> && (umask 077; echo "OPENCODE_PASSWORD=$password" >> <state>/secrets.env)
+   ```
+
+   An office without `opencode:` skips this step.
 
 2. `office setup` once, which asks whether the office may manage this machine (see "Machine"); `--manage-machine` says yes unattended.
 3. `office up`. It starts `executor` and the office's own services, writes the MCP files above, installs Socket Firewall (see "Socket Firewall"), runs `mise trust` and `mise install` (through sfw) for the root's `mise.toml`, then `mise install` from `/` for the office's machine-wide files (`.office/mise/` and `machine.toml`, through their links; it says what to run when there are none), and installs the cron timers.
@@ -285,7 +293,7 @@ secrets:
 
 Use the same loopback address as OpenCode's background service (`opencode service get port`; the default is 49374). Leave its password in OpenCode's service settings and put the same password in `<state>/secrets.env` as above. The service registration and the session database stay where OpenCode keeps them. Leave OpenCode's background service enabled in its own settings (`disabled` makes interactive clients use a separate server), and do not set `opencode service set env` variables: OpenCode gives those precedence over the unit. Leave `opencode:` out for an office with no OpenCode server: office then writes no unit, `office check` skips the server's checks, and an Executor app that needs the server (such as the template's `executor-apps/opencode/`) fails to deploy, so remove it too.
 
-With machine-management consent and after `office sync`, `office up` writes and enables `office-<name>-opencode.service` through the same hash-backed writer as packages' native units (see "Host services"), its hash kept in the machine record: it refuses a file there the record doesn't list, a file changed since office wrote it, a unit systemd loads from another file and a drop-in. It uses `~/.opencode/bin/opencode` if installed there (the `opencode` package installs it, see below), otherwise looks in the user and system bin directories in the unit's own PATH. It reuses a recorded nonstandard path while that executable is available; the first `up` with a nonstandard installation finds it on PATH. It sources the office's `env.sh` so agents get the same Socket Firewall wrappers, package settings and release ages as the terminal. The unit itself never installs or upgrades OpenCode or Claude Code.
+With machine-management consent and after `office sync`, `office up` writes and enables `office-<name>-opencode.service` through the same hash-backed writer as packages' native units (see "Host services"), its hash kept in the machine record: it refuses a file there the record doesn't list, a file changed since office wrote it, a unit systemd loads from another file and a drop-in. It uses `~/.opencode/bin/opencode` if installed there (step 1 above, or later the `opencode` package's install, see below), otherwise looks in the user and system bin directories in the unit's own PATH. It reuses a recorded nonstandard path while that executable is available; the first `up` with a nonstandard installation finds it on PATH. It sources the office's `env.sh` so agents get the same Socket Firewall wrappers, package settings and release ages as the terminal. The unit itself never installs or upgrades OpenCode or Claude Code.
 
 For LAN access, add `listen_host: 0.0.0.0` under `opencode:`, keeping `url: http://127.0.0.1:49374`. Only the managed OpenCode listener binds all IPv4 interfaces; local clients still use loopback and containers still use `host.docker.internal`. From another device connect to `http://<host-LAN-IP>:49374` with the service credentials. On WSL the Windows network must also route or forward the port to WSL. Removing `listen_host` restores the loopback default. Apply a listener change from a separate terminal with `office up --upgrade`.
 
