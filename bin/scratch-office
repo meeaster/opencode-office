@@ -83,7 +83,7 @@ export_line() {
 # wrappers: the scratch office's isolated mise runs take node and pnpm from PATH outside its own
 # shims and wrappers, and would take the live ones.
 scratch_path() {
-  local data=${XDG_DATA_HOME:-$HOME/.local/share} entry name found target filtered kept=() runtimes=()
+  local data=${XDG_DATA_HOME:-$HOME/.local/share} entry name found filtered kept=() runtimes=()
   local shims=${MISE_DATA_DIR:-$data/mise}/shims wrappers=${OFFICE_MACHINE_DIR:-$data/office}/sfw/bin
   local IFS=:
   for entry in $PATH; do
@@ -91,19 +91,8 @@ scratch_path() {
   done
   filtered=${kept[*]}
   for name in node pnpm; do
-    found=$(command -v "$name") || die "$name is required on the caller's PATH"
-    target=$(realpath -e -- "$found") || die "could not resolve $name at $found"
-    if [[ $found == "$shims/"* || $found == "$wrappers/"* ]] ||
-      [[ -e $shims/$name && $target == "$(realpath -e -- "$shims/$name")" ]] ||
-      [[ -e $wrappers/$name && $target == "$(realpath -e -- "$wrappers/$name")" ]]; then
-      found=$(mise which "$name" 2>/dev/null) ||
-        found=$(PATH="$filtered" command -v "$name") || die "could not resolve the caller's $name installation"
-      target=$(realpath -e -- "$found") || die "could not resolve the caller's $name installation"
-      [[ ! -e $shims/$name || $target != "$(realpath -e -- "$shims/$name")" ]] || die "$name resolves to a caller's mise shim: $target"
-      [[ ! -e $wrappers/$name || $target != "$(realpath -e -- "$wrappers/$name")" ]] || die "$name resolves to a caller's firewall wrapper: $target"
-    fi
-    [[ -x $target ]] || die "$name is not executable: $target"
-    if [[ ${target##*/} == "$name" ]]; then found=$target; fi
+    found=$(PATH="$filtered" command -v "$name") ||
+      found=$(mise which "$name" 2>/dev/null) || die "could not resolve the caller's $name installation"
     runtimes+=("$(dirname -- "$found")")
   done
   kept=("${runtimes[@]}" "${kept[@]}")
