@@ -83,12 +83,30 @@ export_line() {
 # wrappers: the scratch office's isolated mise runs take node and pnpm from PATH outside its own
 # shims and wrappers, and would take the live ones.
 scratch_path() {
-  local data=${XDG_DATA_HOME:-$HOME/.local/share} entry kept=()
+  local data=${XDG_DATA_HOME:-$HOME/.local/share} entry name found target filtered kept=() runtimes=()
   local shims=${MISE_DATA_DIR:-$data/mise}/shims wrappers=${OFFICE_MACHINE_DIR:-$data/office}/sfw/bin
   local IFS=:
   for entry in $PATH; do
     [[ $entry == "$shims" || $entry == "$wrappers" ]] || kept+=("$entry")
   done
+  filtered=${kept[*]}
+  for name in node pnpm; do
+    found=$(command -v "$name") || die "$name is required on the caller's PATH"
+    target=$(realpath -e -- "$found") || die "could not resolve $name at $found"
+    if [[ $found == "$shims/"* || $found == "$wrappers/"* ]] ||
+      [[ -e $shims/$name && $target == "$(realpath -e -- "$shims/$name")" ]] ||
+      [[ -e $wrappers/$name && $target == "$(realpath -e -- "$wrappers/$name")" ]]; then
+      found=$(mise which "$name" 2>/dev/null) ||
+        found=$(PATH="$filtered" command -v "$name") || die "could not resolve the caller's $name installation"
+      target=$(realpath -e -- "$found") || die "could not resolve the caller's $name installation"
+      [[ ! -e $shims/$name || $target != "$(realpath -e -- "$shims/$name")" ]] || die "$name resolves to a caller's mise shim: $target"
+      [[ ! -e $wrappers/$name || $target != "$(realpath -e -- "$wrappers/$name")" ]] || die "$name resolves to a caller's firewall wrapper: $target"
+    fi
+    [[ -x $target ]] || die "$name is not executable: $target"
+    if [[ ${target##*/} == "$name" ]]; then found=$target; fi
+    runtimes+=("$(dirname -- "$found")")
+  done
+  kept=("${runtimes[@]}" "${kept[@]}")
   printf '%s' "${kept[*]}"
 }
 
@@ -121,7 +139,7 @@ write_env() {
     export_line DOCKER_CONTEXT "${DOCKER_CONTEXT:-}"
     export_line DOCKER_HOST "${DOCKER_HOST:-}"
     export_line TMPDIR "$dir/tmp"
-    export_line PATH "$home/.local/bin:$(scratch_path)"
+    export_line PATH "$home/.local/bin:$path"
     export_line OPENCODE_PORT "$opencode_port"
     export_line EXECUTOR_PORT "$executor_port"
     printf 'if [[ -d %q ]]; then cd -- %q || return; fi\n' "$dir/office" "$dir/office"
@@ -129,9 +147,10 @@ write_env() {
 }
 
 up() {
-  local repo caller_home=$HOME unit_dir parent occupied ports opencode_port executor_port password
+  local repo caller_home=$HOME unit_dir parent occupied ports opencode_port executor_port password path
   repo=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
   [[ -x $caller_home/.opencode/bin/opencode ]] || die "no executable OpenCode at $caller_home/.opencode/bin/opencode"
+  path=$(scratch_path)
   unit_dir=${OFFICE_SYSTEMD_USER_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}
   # Check before mktemp: a rejected parent should have no run to tear down.
   dir=$(realpath -e -- "${TMPDIR:-/tmp}")
@@ -193,7 +212,7 @@ PY
   mkdir -p state
   printf '\nstate: %s\n' ../state >> office/office.yaml
   (umask 077; printf 'OPENCODE_PASSWORD=%s\n' "$password" > state/secrets.env)
-  "$dir/home/.local/bin/office" setup --office "$dir/office" --manage-machine --generate-age-key --owner-email scratch@example.com >&2
+  "$dir/home/.local/bin/office" setup --office "$dir/office" --manage-machine --generate-age-key --owner-email scratch@example.com </dev/null >&2
 
   printf 'scratch office: %s/office (name: %s)\n' "$dir" "$name"
   printf 'opencode: http://127.0.0.1:%s (unit %s-opencode.service)\nexecutor: %s\n' "$opencode_port" "$project" "$executor_port"
