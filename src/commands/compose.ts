@@ -72,9 +72,10 @@ export const runningPins = Effect.fn("compose.runningPins")(function* (office: O
   return yield* anyFailure(wantedPins(office)).pipe(Effect.orElseSucceed(() => defaultPins));
 });
 
-/** What office adds to the environment of `docker compose`, over this process's own. */
+/** The environment of `docker compose`, including this process's own. */
 const environment = Effect.fnUntraced(function* (office: Office, pins: Lock) {
   const env = {
+    ...process.env,
     ...yield* serviceSettings(office),
     // Default provenance changes cached builds' image IDs, making Compose recreate unchanged services.
     BUILDX_NO_DEFAULT_ATTESTATIONS: yield* buildxNoDefaultAttestations,
@@ -84,9 +85,14 @@ const environment = Effect.fnUntraced(function* (office: Office, pins: Lock) {
     OFFICE_DIR: office.dir,
     OFFICE_STATE: office.state,
     OFFICE_EXECUTOR_IMAGE: executorImage(pins.executor),
+    OFFICE_OPENCODE_URL: office.opencode?.containerUrl,
   };
 
-  return office.opencode === undefined ? env : { ...env, OFFICE_OPENCODE_URL: office.opencode.containerUrl };
+  if (office.opencode === undefined) {
+    delete env.OFFICE_OPENCODE_URL;
+  }
+
+  return env;
 });
 
 type ComposeOptions = { capture?: boolean; pins?: Lock };
@@ -103,12 +109,12 @@ export const compose = Effect.fn("compose.compose")(function* (office: Office, a
 
   const result = yield* Effect.scoped(Effect.gen(function* () {
     if (!capture) {
-      const child = yield* ChildProcess.make("docker", argv, { env, extendEnv: true, detached: false, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+      const child = yield* ChildProcess.make("docker", argv, { env, detached: false, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
 
       return { status: Number(yield* child.exitCode), stdout: "", stderr: "" };
     }
 
-    const child = yield* ChildProcess.make("docker", argv, { env, extendEnv: true, detached: false, stdin: "ignore" });
+    const child = yield* ChildProcess.make("docker", argv, { env, detached: false, stdin: "ignore" });
     const [stdout, stderr, status] = yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr)), child.exitCode], { concurrency: "unbounded" });
 
     return { status: Number(status), stdout, stderr };
@@ -129,8 +135,7 @@ const composeStreamed = Effect.fnUntraced(function* (office: Office, args: Array
   const env = yield* environment(office, pins ?? (yield* runningPins(office)));
   const argv = yield* composeArguments(office, args);
 
-  // The reporter's runner replaces the environment rather than adding to it.
-  yield* streamChecked("docker", argv, { env: { ...process.env, ...env } });
+  yield* streamChecked("docker", argv, { env });
 });
 
 /** The `docker compose` arguments for the office: its project and files, in the order Compose merges them, then `args`. */

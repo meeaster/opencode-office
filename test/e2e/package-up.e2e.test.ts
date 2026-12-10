@@ -14,7 +14,7 @@ const fs = 'import {appendFileSync, rmSync, writeFileSync} from "node:fs"; impor
 
 /** Fakes that record each call, in one log, to $HOME/calls; Docker fails `compose … up` while $HOME/compose-fails exists. */
 function rig(f: DefinitionFixture) {
-  write(join(f.home, "bin/docker"), '#!/bin/sh\necho "docker $*" >> "$HOME/calls"\ncase "$*" in *" up -d"*) [ -f "$HOME/compose-fails" ] && exit 1;; esac\nexit 0\n', 0o755);
+  write(join(f.home, "bin/docker"), '#!/bin/sh\necho "docker $*" >> "$HOME/calls"\nprintf "%s\\n" "${OFFICE_OPENCODE_URL-unset}" >> "$HOME/compose-env"\ncase "$*" in *" up -d"*) [ -f "$HOME/compose-fails" ] && exit 1;; esac\nexit 0\n', 0o755);
   write(join(f.home, "bin/systemctl"), '#!/bin/sh\necho "systemctl $*" >> "$HOME/calls"\nexit 0\n', 0o755);
   // `mise outdated --json` finds nothing to move.
   write(join(f.home, "bin/mise"), `#!/bin/sh\n${fakeRegistry}if [ "$1" = --version ]; then echo 2026.11.7; else echo "{}"; fi\n`, 0o755);
@@ -50,6 +50,7 @@ const other = definitionText('{up: ({host}) => host.timers.set([{id: "x", calend
 
 test("up functions run last and set their own timers; a second up changes them; check reads them; down clears only the caller's; a command gets the office name", async () => {
   const f = fixture("timers");
+  Object.assign(f.env, { OFFICE_OPENCODE_URL: "http://stale.example:4096" });
   rig(f);
   writePackage(join(f.dir, "packages/notes/office.ts"), notes);
   writePackage(join(f.dir, "packages/other/office.ts"), other);
@@ -58,6 +59,7 @@ test("up functions run last and set their own timers; a second up changes them; 
   rmSync(join(f.home, "counter"));
 
   const first = f.cli(0, "up");
+  expect(read(join(f.home, "compose-env")).trim().split("\n")).toEqual(["unset"]);
   expect(first).toContain("package notes: up as timers");
   expect(first).toContain("package notes: timer office-timers-notes-a: *-*-* 06:00:00 UTC, a");
   expect(read(join(f.dir, "notes-up"))).toBe("timers");

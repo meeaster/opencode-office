@@ -346,9 +346,9 @@ const nextSteps = Effect.fnUntraced(function* (office: Office, shell: boolean) {
     {
       title: "Next steps",
       items: [
-        { label: "Pair your browser or the OpenCode app with Executor", value: "office pair" },
+        ...(office.opencode === undefined ? [] : [{ label: "Pair your browser or the OpenCode app with Executor", value: "office pair" }]),
         { label: "Executor dashboard", value: `http://localhost:${yield* executorPort}` },
-        { label: "Connect a model provider in OpenCode (provider logins are yours)", value: "/connect, then /models" },
+        ...(office.opencode === undefined ? [] : [{ label: "Connect a model provider in OpenCode (provider logins are yours)", value: "/connect, then /models" }]),
       ],
     },
   ];

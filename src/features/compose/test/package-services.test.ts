@@ -311,15 +311,22 @@ test("compose omits the server URL when the office has no server", async () => {
   const office = join(dir, "office");
   const bin = join(dir, "bin");
   write(join(office, "office.yaml"), "name: t\nstate: ./state\n");
-  write(join(bin, "docker"), '#!/bin/sh\nprintf "%s" "${OFFICE_OPENCODE_URL-unset}"\n');
+  write(join(bin, "docker"), '#!/bin/sh\nprintf "%s\\n" "${OFFICE_OPENCODE_URL-unset}" >> "$OFFICE_DIR/compose-env"\nprintf "%s" "${OFFICE_OPENCODE_URL-unset}"\n');
   const { chmodSync } = await import("node:fs");
   chmodSync(join(bin, "docker"), 0o755);
   const path = process.env.PATH;
   const oldUrl = process.env.OFFICE_OPENCODE_URL;
-  delete process.env.OFFICE_OPENCODE_URL;
+  process.env.OFFICE_OPENCODE_URL = "http://stale.example:4096";
   process.env.PATH = `${bin}:${path ?? ""}`;
   try {
-    expect(await run(compose(await readOffice(office), ["ps"], { capture: true }))).toBe("unset");
+    const loaded = await readOffice(office);
+
+    expect(await run(compose(loaded, ["ps"], { capture: true }))).toBe("unset");
+    await run(compose(loaded, ["ps"]));
+    expect(readFileSync(join(office, "compose-env"), "utf8")).toBe("unset\nunset\n");
+
+    write(join(office, "office.yaml"), "name: t\nstate: ./state\nopencode: {url: 'http://127.0.0.1:4096'}\n");
+    expect(await run(compose(await readOffice(office), ["ps"], { capture: true }))).toBe("http://host.docker.internal:4096");
   } finally {
     if (path === undefined) {
       delete process.env.PATH;
