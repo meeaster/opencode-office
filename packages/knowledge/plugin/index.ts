@@ -6,6 +6,8 @@ import { Effect, Option, Ref, Result, Schema } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import type { SessionDomain } from "@opencode/plugin/effect/session";
+import type { MaintenanceHost } from "./maintenance.ts";
+import { startMaintenance } from "./maintenance.ts";
 import { officeRootOf } from "@office/sdk/applied-settings";
 
 class KnowledgeFileError extends Schema.TaggedError<KnowledgeFileError>()("KnowledgeFileError", {
@@ -86,7 +88,7 @@ const listing = Effect.fn("knowledge.listing")(function* (office: string, knowle
     "",
     "Paths are relative to the office root. Before looking up or changing knowledge, read `knowledge/AGENTS.md` if present. Proactively read articles whose descriptions match the task.",
     "",
-    "Suggest a concrete durable addition or update only when it would save future research, preferably in an existing article. Write or capture only when asked or explicitly assigned. A suspected stale claim may justify a suggestion, not an automatic refresh. Re-check only when asked. There is no automatic curation or ongoing maintenance.",
+    "Suggest a concrete durable addition or update only when it would save future research, preferably in an existing article. Write or capture only when asked or explicitly assigned. A suspected stale claim may justify a suggestion, not an automatic refresh. Re-check only when asked. Only explicitly enabled daily maintenance is assigned ongoing review.",
     "",
     "Load `knowledge-base` before an assigned change. 'Save this' preserves a source or evidence; 'write this up' synthesizes maintained articles.",
     "",
@@ -96,15 +98,16 @@ const listing = Effect.fn("knowledge.listing")(function* (office: string, knowle
 });
 
 /** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
-export interface Host {
+export interface Host extends MaintenanceHost {
   readonly skill: Pick<SkillDomain, "transform">;
-  readonly session: Pick<SessionDomain, "hook"> & { readonly instructions: { readonly entry: Pick<SessionDomain["instructions"]["entry"], "put"> } };
+  readonly session: MaintenanceHost["session"] & Pick<SessionDomain, "hook"> & { readonly instructions: { readonly entry: Pick<SessionDomain["instructions"]["entry"], "put"> } };
 }
 
 export default Plugin.define({
   id: "knowledge",
   effect: (ctx: Host) => Effect.gen(function* () {
     const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
+    yield* startMaintenance(ctx, office);
     const knowledge = join(office, "knowledge");
     const path = join(office, ".office/packages/knowledge/skills/knowledge-base/SKILL.md");
     const last = yield* Ref.make(Option.none<Skill.Info>());

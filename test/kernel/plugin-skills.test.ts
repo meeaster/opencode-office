@@ -59,7 +59,8 @@ for (const { name, id, settings } of cases) {
       close = await startPlugin(plugin, {
         location,
         skill: { transform: callback => Effect.sync(() => (transforms.push(callback), registered)), list: () => Effect.succeed({ data: [], location }), reload: () => Effect.void },
-        session: { hook: () => Effect.succeed(registered), instructions: { entry: { put: () => Effect.void } }, compact: () => Effect.die("not called") },
+        experimental: { automation: { create: () => Effect.die("not called"), list: () => Effect.succeed([]), delete: () => Effect.die("not called") } },
+        session: { create: () => Effect.die("not called"), list: () => Effect.die("not called"), switchModel: () => Effect.die("not called"), hook: () => Effect.succeed(registered), instructions: { entry: { put: () => Effect.void } }, compact: () => Effect.die("not called") },
         mcp: { transform: () => Effect.succeed(registered), reload: () => Effect.void },
         tool: { transform: () => Effect.succeed(registered) },
         permission: { hook: () => Effect.succeed(registered) },

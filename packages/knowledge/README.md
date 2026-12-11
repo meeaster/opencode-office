@@ -11,7 +11,7 @@ packages:
   - name: knowledge
 ```
 
-Run `office sync`. The package in `.office/packages/knowledge/` follows the executable and is read-only. Its `office.ts` declares the starter files under its `seed/knowledge/` as seeds for `knowledge/`; sync lays one down only when the office has not handled it before, and preserves files already there. When the package changes a seed, sync replaces the office's file only while it is unchanged; an edited one is offered through `office seeds diff`. The office owns `knowledge/`. The package has no settings.
+Run `office sync`. The package in `.office/packages/knowledge/` follows the executable and is read-only. Its `office.ts` declares the starter files under its `seed/knowledge/` as seeds for `knowledge/`; sync lays one down only when the office has not handled it before, and preserves files already there. When the package changes a seed, sync replaces the office's file only while it is unchanged; an edited one is offered through `office seeds diff`. The office owns `knowledge/`.
 
 ## Plain-file knowledge
 
@@ -26,7 +26,7 @@ Run `office sync`. The package in `.office/packages/knowledge/` follows the exec
 
 Only articles appear in the session list. Guidance, references, sources, and evidence do not. Article descriptions tell the agent when to read them. Articles explain durable understanding, not investigation histories or live operational status.
 
-Agents read relevant articles proactively and may suggest specific additions that save future research. Writing, capturing, and re-checking require a request or an explicit assignment. "Save this" preserves material; "write this up" synthesizes maintained articles. The package performs no automatic curation or ongoing maintenance.
+Agents read relevant articles proactively and may suggest specific additions that save future research. Writing, capturing, and re-checking require a request or an explicit assignment. "Save this" preserves material; "write this up" synthesizes maintained articles. Routine maintenance runs only when explicitly enabled below.
 
 The plugin registers its own skill, including its absolute path so references resolve from the installed package. From the office root, run the checker with:
 
@@ -43,3 +43,25 @@ Free-form Markdown articles outside `articles/` remain listed as legacy, except 
 Load the skill's [migration guide](skills/knowledge-base/references/migration.md) before an approved conversion. The script's `migrate` command handles only format 1's inline References sections, not free-form office articles. Existing office-owned `AGENTS.md` and README copies need manual reconciliation when the new guidance is wanted.
 
 The format, references, and checker are adapted from Cairn's plain-file knowledge-base skill.
+
+## Daily maintenance
+
+Set `settings.maintenance` on the knowledge package to have OpenCode maintain articles from session evidence. Without this setting, discovery, authoring and checking work as before.
+
+```yaml
+- name: knowledge
+  settings:
+    maintenance:
+      enabled: true
+      schedule: "09:00"
+      timezone: local
+      directories: [".", "repos/example"]
+      models:
+        coordinator: openai/gpt-6-luna#high
+        writer: claude-agent/sonnet#high
+        investigator: openai/gpt-6.1-terra#high
+```
+
+Model references are supplied by the office. Root conversations are matched by exact directory (default: the office root); their descendants follow them. The daily automation prompts a persistent coordinator, starts a fresh writer when material changed, and returns a linked summary. The first window covers the previous day. A failed check leaves the same window open. Checkpoints and receipts are machine-local under `$XDG_STATE_HOME/knowledge-maintenance/` (default `~/.local/state/knowledge-maintenance/`).
+
+Apply changes with `office sync --packages`. An office that sets its own OpenCode `experimental` block must enable Code Mode agents and a subagent depth of at least 2 there. Use Run Now in OpenCode Automations for an on-demand review. Disable maintenance and sync before deselecting knowledge; this removes its schedule and keeps review history. See [the role instructions](maintenance/RUN.md).

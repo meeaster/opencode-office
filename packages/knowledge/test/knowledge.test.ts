@@ -3,9 +3,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { Location } from "@opencode/plugin/effect";
 import type { Skill } from "@opencode/plugin/effect";
 import type { SessionHooks } from "@opencode/plugin/effect/session";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 
 import { hookHandler, importPlugin, promptEvent, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import type { Host } from "../plugin/index.ts";
@@ -87,6 +88,8 @@ test("distributed plugin registers its installed skill and discovers only articl
   const prompt = (sessionID: string) => Effect.runPromise(prompts[0]({ prompt: promptEvent(sessionID) }));
 
   const close = await startPlugin(plugin, {
+    location: Schema.decodeUnknownSync(Location.Info)({ directory: join(office, "repo"), project: { id: "fixture", directory: office, canonical: office } }),
+    experimental: { automation: { create: () => Effect.die("unexpected create"), list: () => Effect.die("unexpected list"), delete: () => Effect.die("unexpected delete") } },
     skill: {
       transform: callback => Effect.sync(() => {
         callback(skillEditor(skill => { skills.push(skill); }));
@@ -95,6 +98,7 @@ test("distributed plugin registers its installed skill and discovers only articl
       }),
     },
     session: {
+      create: () => Effect.die("unexpected create"), list: () => Effect.die("unexpected list"), switchModel: () => Effect.die("unexpected switch"),
       hook: (name, callback) => Effect.sync(() => {
         expect(String(name)).toBe("prompt");
         prompts.push(hookHandler(name, callback));
@@ -205,4 +209,8 @@ test("re-check listing exposes locators, dates and access methods without refres
   expect(result.text).toContain("2026-11-17");
   expect(result.text).toContain("Access: Read its repository.");
   expect(readFileSync(join(root, "references/system.md"), "utf8")).toBe(before);
+});
+
+test("maintenance scanner and checkpoint behavior", () => {
+  execFileSync("python3", ["-B", "-m", "unittest", "discover", "-s", import.meta.dir, "-p", "test_review.py"]);
 });

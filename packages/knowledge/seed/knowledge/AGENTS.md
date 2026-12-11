@@ -15,7 +15,7 @@ This base holds reusable understanding of the systems and subjects this office w
 ## Local rules
 
 - Suggest concrete durable additions or updates when they would save future research, preferably to an existing article. Write or capture only when asked or explicitly assigned.
-- Re-check only when asked. Suspected staleness may prompt a suggestion, not an automatic refresh. There is no automatic curation or ongoing maintenance.
+- Re-check only when asked. Suspected staleness may prompt a suggestion, not an automatic refresh. An enabled knowledge maintenance review is an explicit assignment to keep evidenced articles up to date. Leave deletion of unique knowledge and unresolved material conflicts for the owner.
 - "Save this" preserves a source or evidence. "Write this up" synthesizes maintained articles.
 - Keep sources and evidence unchanged. Threads may grow at their end; later observations become new evidence.
 - Back article claims with their references files. Cite files inside this base or origins in `origins.md`; copy session material into the base before citing it.
