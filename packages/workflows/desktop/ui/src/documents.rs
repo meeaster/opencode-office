@@ -1,5 +1,12 @@
 use super::*;
 use rune_kit_core::Markdown;
+use rune_kit_core::syntax::{Highlighter, SyntaxTheme};
+
+fn config_json(k: &Kit, config: &Value) -> El {
+    let source = format!("{config:#}");
+    let spans = Highlighter::builtin().shared_spans(Some("json"), &source, &SyntaxTheme::from_kit(k), 0);
+    prose(k, source).font(k.ty.mono).spans_shared(spans).selectable(true)
+}
 
 fn markdown(k: &Kit, source: &str) -> El {
     Markdown::new(source).tasks_read_only().selectable(true).wrap_anywhere(true).build(k)
@@ -28,7 +35,7 @@ impl Workflows {
                 .child(prose(k, "This file reflects the workflow’s current settings. Earlier runs may have used a different revision."))
                 .child(
                     col().w_full().padding(18.).radius(12.).fill(k.c.layer_01)
-                        .child(prose(k, format!("{config:#}")).font(k.ty.mono).selectable(true)),
+                        .child(config_json(k, config)),
                 )
                 .child(note(k, "Values under common credential keys appear as [redacted]."));
         }

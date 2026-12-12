@@ -27,7 +27,8 @@ packages:
 Run `office sync` for the build and installation, then `office up` for the user
 service. Run `office check` and `office desktop open`, or find **Office Desktop**
 followed by the office name in Start. Windows needs WSL running for live data.
-Close the application before updating its executable. If API contributors or
+Opening the same office again brings its existing window forward. Different
+offices can run side by side. If API contributors or
 their code or settings change, sync the new client and run `office up --upgrade` to
 apply the changed service definition. Plain `office up` reports the pending
 change. The running process loads handlers once at startup.
@@ -60,6 +61,13 @@ to this installation.
   published package set. Sync after changing selection or updating built-ins.
   Cargo reuses the workspace lock and target cache under `<state>/data/desktop`.
   `windows-exe.txt` there contains the installed path.
+- Leave Desktop open during development. Both build and sync automatically
+  restart an open window when the executable changes. The selected package
+  and theme persist; navigation within a page starts over. An unchanged build
+  or compilation error leaves the window alone. A closed app stays closed.
+  For edits to built-in packages in this checkout, run
+  `pnpm run install-office && office sync --packages --office <office-folder>`
+  from the repository root. This publishes the edited sources before building.
 - The application and shortcut are per Windows user. The connection file beside
   the executable contains a bearer token; keep it private. The WSL service
   binds only `127.0.0.1`. `GET /health` identifies the running office; requests

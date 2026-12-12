@@ -303,6 +303,13 @@ fn choice(k: &Kit, label: &str, selected: bool) -> El {
 }
 
 fn main() {
+    if !rune::is_headless() {
+        let exe = std::env::current_exe().expect("Office Desktop executable");
+        let owner = fs::read_to_string(exe.with_file_name(".office-desktop")).unwrap_or_default();
+        if !rune::single_instance(&format!("office.desktop.{owner}")) {
+            return;
+        }
+    }
     let mut spec = AppSpec::new("Office Desktop", (1080., 720.), Desktop::new, Desktop::view);
     spec.fonts = rune_theme_opencode::FONTS;
     spec.families = rune_theme_opencode::FAMILIES;
