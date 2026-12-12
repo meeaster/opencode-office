@@ -61,7 +61,7 @@ jobs:
           version="$(jq -r .version package.json)-${stamp}"
           pnpm run build --prerelease "$stamp"
           # The executable must name this version and this commit, from a clean tree.
-          expected="office ${version} (commit ${GITHUB_SHA:0:12})"
+          expected="office ${version} (commit ${GITHUB_SHA:0:12}) · Bun $(bun --version) · launcher protocols: $(jq -r .officeLauncherProtocol package.json)"
           actual=$(target/office --version)
           echo "$actual"
           [ "$actual" = "$expected" ] || { echo "expected: $expected"; exit 1; }
