@@ -20,6 +20,7 @@ import { run } from "../../../../test/support/effect.ts";
 import { readOffice } from "../../../../test/support/office.ts";
 
 const fixture = machineFixture({ scratchHome: true });
+const yes = () => Effect.succeed("yes");
 
 test("setup adds bash activation before an existing office source and doesn't prompt twice", async () => {
   const { dir } = fixture;
@@ -46,6 +47,36 @@ test("setup follows zsh's sourced activation and updates the linked rc in ZDOTDI
   expect(await run(configureStartup("zsh", "mise", () => Effect.succeed("yes")))).toBe(false);
   expect(readFileSync(linked, "utf8")).toBe(`source "$HOME/tools"\n${await run(sourceLine())}\n`);
   expect(await run(configureStartup("zsh", "mise"))).toBe(false);
+});
+
+test("a Zsh startup provider preserves plain mise activation with wrappers first, only after consent", async () => {
+  const folder = join(fixture.dir, "my zsh");
+  process.env.ZDOTDIR = folder;
+  const file = join(folder, ".zshrc");
+  const path = join(folder, "init.zsh");
+  const activation = 'eval "$(mise activate zsh)"\n';
+  write(file, activation);
+  write(path, `${await run(sourceLine())}\n`);
+  expect(await run(configureStartup("zsh", "mise", () => Effect.succeed("no"), path))).toBe(true);
+  expect(readFileSync(file, "utf8")).toBe(activation);
+  expect(await run(configureStartup("zsh", "mise", () => Effect.succeed("yes"), path))).toBe(false);
+  expect(await run(configureStartup("zsh", "mise", undefined, path))).toBe(false);
+  expect(readFileSync(file, "utf8")).toBe(`${await run(sourceLine())}\n${activation}[ -r '${path}' ] && source '${path}'\n`);
+});
+
+test("Zsh setup recognizes its own quoted handoff and leaves indirect activation for manual setup", async () => {
+  const file = join(fixture.dir, "home/.zshrc");
+  const path = join(fixture.dir, "owner's office/init.zsh");
+  write(path, "");
+  expect(await run(configureStartup("zsh", "mise", yes, path))).toBe(false);
+  const once = readFileSync(file, "utf8");
+  expect(once).toContain("init.zsh");
+  expect(await run(configureStartup("zsh", "mise", yes, path))).toBe(false);
+  expect(readFileSync(file, "utf8")).toBe(once);
+  write(join(fixture.dir, "home/tools"), 'eval "$(mise activate zsh)"\n');
+  write(file, 'source "$HOME/tools"');
+  expect(await run(configureStartup("zsh", "mise", yes, path))).toBe(true);
+  expect(readFileSync(file, "utf8")).toBe('source "$HOME/tools"');
 });
 
 /** The release-age variables the environment file sets, as a shell that sources it sees them. */

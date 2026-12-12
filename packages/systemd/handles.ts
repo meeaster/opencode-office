@@ -3,9 +3,9 @@
 // dependencies: the package either ships the file or renders it once the office's and machine's facts
 // are known, at `office up`, never during setup.
 import { Schema } from "effect";
-import type { Effect, Types } from "effect";
+import type { Effect, FileSystem, Types } from "effect";
 import { Registry } from "@office/sdk";
-import type { AddContext, OfficeInfo } from "@office/sdk";
+import type { AddContext, Entries, OfficeInfo } from "@office/sdk";
 
 /** A tool a unit runs: the handle `tools.require` or `tools.provide` returned, described by its shape. */
 export type UnitTool = { readonly name: string; readonly bin: ReadonlyArray<string>; readonly minimum?: string };
@@ -27,7 +27,7 @@ export type UnitFacts = {
 /** Whether a started unit serves: its main process and the facts it was rendered with. */
 export type Ready = (probe: { readonly pid: number; readonly facts: UnitFacts }) => boolean | Promise<boolean>;
 
-type Render = (facts: UnitFacts) => string;
+type Render = (facts: UnitFacts, entries: Entries) => string | Effect.Effect<string, Error, FileSystem.FileSystem>;
 
 type Source = { file: string; render?: never } | { render: Render; file?: never };
 

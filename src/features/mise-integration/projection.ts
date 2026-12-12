@@ -2,7 +2,7 @@ import { join, resolve, relative } from "node:path";
 import { Effect, FileSystem, Result, Schema, Struct } from "effect";
 import { Toml } from "effect/encoding";
 import { mise } from "../../../packages/mise-integration/handles.ts";
-import type { Install, Recipe, Task } from "../../../packages/mise-integration/handles.ts";
+import type { Install, Recipe, Startup, Task } from "../../../packages/mise-integration/handles.ts";
 import { tools } from "../../../packages/tools/handles.ts";
 import type { Provision, Requirement as ToolRequirement } from "../../../packages/tools/handles.ts";
 import { isClaim } from "../../registry-claim.ts";
@@ -18,13 +18,13 @@ import { keysAre, looseStruct, SettingValue } from "../../schema.ts";
 
 /** Whether a registry holds machine claims: tools, tasks, host installs or system recipes. */
 export function machineCollection(id: string) {
-  return [tools.requirements.id, tools.providers.id, mise.installs.id, mise.recipes.id, mise.tasks.id].includes(id);
+  return [tools.requirements.id, tools.providers.id, mise.installs.id, mise.recipes.id, mise.startup.id, mise.tasks.id].includes(id);
 }
 
 /**
  * What a package claims on the machine in this run.
  */
-export type MachineClaims = { required: Array<ToolRequirement>; provided: Array<Provision>; tasks: Array<Task>; install?: Install; recipe?: Recipe };
+export type MachineClaims = { required: Array<ToolRequirement>; provided: Array<Provision>; tasks: Array<Task>; install?: Install; startup?: Startup; recipe?: Recipe };
 
 /** A package's claims and the effective system setup of its recipe. */
 export type Projection = { claims: MachineClaims; system: SystemBlock | undefined };
@@ -69,6 +69,8 @@ export function project(item: InstalledPackage, rows: ReadonlyArray<ClaimRow>): 
       claims.required.push(row.value);
     } else if (isClaim(row, tools.providers)) {
       claims.provided.push(row.value);
+    } else if (isClaim(row, mise.startup)) {
+      claims.startup = row.value;
     } else if (isClaim(row, mise.tasks) || isClaim(row, mise.installs)) {
       const task = row.value;
 
@@ -134,6 +136,9 @@ export const recipeSystem = Effect.fn("mise.recipeSystem")(function* (item: Inst
 export const claimAssetProblems = Effect.fn("mise.claimAssetProblems")(function* (item: ProjectedPackage) {
   const files = [...item.claims.tasks, ...(item.claims.install ? [item.claims.install] : [])].map(task => task.script);
 
+  if (item.claims.startup) {
+    files.push(item.claims.startup.script);
+  }
   if (item.claims.recipe) {
     files.push(...[item.claims.recipe.prepare, item.claims.recipe.verify].filter(file => file !== undefined));
   }

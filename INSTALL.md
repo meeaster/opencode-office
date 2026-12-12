@@ -25,7 +25,7 @@ Ask the user every question below, together, before you run any command other th
 - Run `gh auth login`, `claude auth login`, `/connect` or any other provider or account login for the user.
 
 **Only with the user's yes:**
-- Edit a shell startup file (`~/.bashrc`, `~/.zshrc`, `~/.profile`). Prefer to tell the user the line to add.
+- Edit a shell startup file (`~/.bashrc`, `~/.zshrc`, `~/.profile`). Prefer to tell the user the line to add. For the optional [shell package](packages/shell/README.md), use the guarded Zsh source line from setup.
 - Change global git configuration (`git config --global`).
 - Choose any value from step 1 for them, including example or placeholder emails.
 

@@ -266,7 +266,7 @@ const attempt = <A>(run: () => A) => Effect.try({ try: run, catch: error => erro
  * Renders a declared unit and measures its launch inputs; a problem when a tool isn't the verified
  * applied release or a file is missing, or, `refused` even while the unit runs, when the text reaches other units.
  */
-const render = Effect.fnUntraced(function* (office: Office, declared: Declared) {
+const render = Effect.fnUntraced(function* (office: Office, declared: Declared, entries: Entries) {
   const fs = yield* FileSystem.FileSystem;
   const what = `user unit ${declared.unit.id} of package ${declared.owner}`;
   const { unit, dir } = declared;
@@ -300,7 +300,9 @@ const render = Effect.fnUntraced(function* (office: Office, declared: Declared) 
     const scripts: Array<string> = [];
     const known = facts(office, declared, yield* launchProfile(), scripts);
     const { render } = unit;
-    const text = render === undefined ? utf8.decode(yield* fs.readFile(yield* packageFile(dir, unit.file ?? "", what))) : yield* attempt(() => render(known));
+    const rendered = render === undefined ? utf8.decode(yield* fs.readFile(yield* packageFile(dir, unit.file ?? "", what))) : yield* attempt(() => render(known, entries));
+
+    const text = typeof rendered === "string" ? rendered : yield* rendered;
 
     for (const script of scripts) {
       yield* packageFile(dir, script, what);
@@ -536,7 +538,7 @@ export const reconcileUnits = Effect.fn("units.reconcileUnits")(function* (offic
   }
 
   for (const declared of units) {
-    const rendered = yield* render(office, declared);
+    const rendered = yield* render(office, declared, gathered.entries);
 
     if (!rendered.ok) {
       if (rendered.refused === undefined && running(yield* unitState(declared.name))) {
@@ -589,7 +591,7 @@ export const unitStatus = Effect.fn("units.unitStatus")(function* (office: Offic
     const receipt = receipts.get(declared.name);
     const state = yield* unitState(declared.name);
     const problem = yield* ownershipProblem(dir, declared.name, receipt?.sha256, state);
-    const rendered = yield* render(office, declared);
+    const rendered = yield* render(office, declared, gathered.entries);
 
     if (problem !== undefined) {
       yield* report(false, declared.name, problem);

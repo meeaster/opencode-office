@@ -1,0 +1,14 @@
+{
+  "name": "@office/shell",
+  "description": "Interactive Zsh with pinned Oh My Zsh, Powerlevel10k and plugins.",
+  "private": true,
+  "exports": {},
+  "office": {
+    "definition": "./office.ts",
+    "dependencies": [
+      "@office/mise-integration",
+      "@office/tools",
+      "@office/seeds"
+    ]
+  }
+}

@@ -13,6 +13,17 @@ packages:
 
 Run `office sync`. It has no settings.
 
+## Office Desktop
+
+Select [Desktop](../desktop/README.md) and `systemd` alongside `workflows` to
+get a native Windows page independent of any session. Browse workflows, read
+their README, configuration and journal, and inspect saved runs. The page
+reads the same files the plugin writes; no OpenCode connection is needed to
+inspect them. Common credential keys are masked in the configuration view.
+Keep secrets outside workflow files.
+
+Desktop is read-only. Run workflows in OpenCode.
+
 ## A workflow
 
 Each `workflows/<id>/` contains a plain-English `README.md` for people and one

@@ -24,7 +24,7 @@ import { decrypt, encrypt, initializeIdentity } from "../../packages/secrets/sto
 import { prepareSecrets } from "../../packages/secrets/owner.ts";
 import { emailPattern } from "../schema.ts";
 import { fromPackage } from "../office-error.ts";
-import { configureStartup, interactiveShell } from "../features/machine/shell-startup.ts";
+import { configureStartup, interactiveShell, startupLine } from "../features/machine/shell-startup.ts";
 import { offerRestart, systemStep, verifySystems } from "../features/mise-integration/system-setup.ts";
 import { check } from "./check/run.ts";
 import { startExecutor, up } from "./compose.ts";
@@ -185,14 +185,8 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
 
   // This machine: consent to write outside the office folder.
   stage = yield* reporter.stage("This machine", { key: "machine" });
-  let shell = yield* machineConsent(configured, options.manageMachine === true, ask);
-  const detected = yield* interactiveShell();
-
-  if (shell && detected) {
-    const mise = yield* hostTool("mise");
-
-    shell = yield* configureStartup(detected, mise, ask);
-  }
+  const manage = yield* machineConsent(configured, options.manageMachine === true, ask);
+  const shell = manage ? (yield* interactiveShell()) ?? "manual" : "";
 
   yield* stage.done((yield* claim(configured)).kind === "ours" ? `managed by office ${configured.name}` : "not managed by this office");
 
@@ -217,7 +211,7 @@ export const setup = Effect.fn("setup.setup")(function* (initial: Office, option
 
   yield* stage.done(summarize(changes));
 
-  const status = yield* runReader(configured.dir, ["--finish-setup", configured.dir, shell ? "shell" : "", options.ownerEmail ?? "", options.verbose ? "verbose" : ""]);
+  const status = yield* runReader(configured.dir, ["--finish-setup", configured.dir, shell, options.ownerEmail ?? "", options.verbose ? "verbose" : ""]);
 
   if (status !== 0) {
     return yield* new OfficeError({ message: "setup did not complete with the installed package set" });
@@ -239,7 +233,7 @@ const packageAccess = Effect.fnUntraced(function* (office: Office) {
  * The reader that finishes setup gathers once for its system setup, system checks and office check.
  * A restart the user queued is left in `queued` for `finishSetupReader` to run after the reporter.
  */
-const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, shell: boolean, ownerEmail: string | undefined, reporter: Reporter, queued: Ref.Ref<ServerPlan | undefined>) {
+const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, shell: string, ownerEmail: string | undefined, reporter: Reporter, queued: Ref.Ref<ServerPlan | undefined>) {
   const ask = yield* terminalAsk;
   const gathered = yield* gatherPackages(office, { machine: true });
 
@@ -253,6 +247,14 @@ const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, sh
   let stage = yield* reporter.stage("System packages", { key: "system" });
 
   const mise = yield* hostTool("mise");
+  let instructions = shell === "manual" ? "manual" : "";
+  if (shell === "zsh" || shell === "bash") {
+    const provider = gathered.packages.find(item => item.claims.startup?.shell === shell);
+    const path = provider?.claims.startup && join(provider.dir, provider.claims.startup.script);
+    if (yield* configureStartup(shell, mise, ask, path)) {
+      instructions = path ? startupLine(path) : "manual";
+    }
+  }
   const outcome = yield* systemStep(office, gathered.packages, { mise, ask });
 
   yield* stage.done(outcome === "applied" ? "applied" : outcome === "deferred" ? "not applied" : undefined);
@@ -312,7 +314,7 @@ const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, sh
   }
 
   yield* stage.done("office check passed");
-  yield* reporter.finish(yield* nextSteps(office, shell));
+  yield* reporter.finish(yield* nextSteps(office, instructions));
 });
 
 /** Applies the held unit definition and queues the restart in a job of its own, which closes a terminal inside the server. */
@@ -326,7 +328,7 @@ const queuedRestart = Effect.fnUntraced(function* (office: Office, plan: ServerP
  * The reader setup's first process starts to finish it, with its own reporter. A queued restart
  * runs last, after everything the reporter shows, even when setup stops.
  */
-export function finishSetupReader(office: Office, shell: boolean, ownerEmail: string | undefined, verbose: boolean) {
+export function finishSetupReader(office: Office, shell: string, ownerEmail: string | undefined, verbose: boolean) {
   return Effect.gen(function* () {
     const queued = yield* Ref.make<ServerPlan | undefined>(undefined);
     const finished = yield* Effect.exit(withReporter("setup", office, reporter => finishSetup(office, shell, ownerEmail, reporter, queued), { verbose }));
@@ -341,7 +343,7 @@ export function finishSetupReader(office: Office, shell: boolean, ownerEmail: st
 }
 
 /** What setup says when everything checked out: what only the user can do next. */
-const nextSteps = Effect.fnUntraced(function* (office: Office, shell: boolean) {
+const nextSteps = Effect.fnUntraced(function* (office: Office, shell: string) {
   const steps: Array<NextStep> = [
     {
       title: "Next steps",
@@ -353,7 +355,9 @@ const nextSteps = Effect.fnUntraced(function* (office: Office, shell: boolean) {
     },
   ];
 
-  if (shell) {
+  if (shell && shell !== "manual") {
+    steps.push({ title: "Your shell", items: [{ label: "Use this line once in .zshrc in place of separate mise activation:", value: shell }] });
+  } else if (shell) {
     const envFile = (yield* machineFolders).envFile;
     const line = yield* sourceLine();
 

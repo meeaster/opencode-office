@@ -143,7 +143,7 @@ export const sourcedBy = Effect.fn("machine.sourcedBy")(function* () {
     }
 
     for (const line of lines) {
-      const included = /^\s*(?:source|\.)\s+(\S+)/.exec(line)?.[1];
+      const included = /(?:^\s*|&&\s*)(?:source|\.)\s+("[^"]+"|'[^']+'|\S+)/.exec(line)?.[1];
       const path = included === undefined ? undefined : expand(included, folder);
 
       if (path !== undefined && path.startsWith("/") && (yield* isFile(path)) && (yield* fs.readFileString(path)).split("\n").some(names)) {

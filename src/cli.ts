@@ -147,7 +147,7 @@ const workerCommand = Effect.fnUntraced(function* (args: Array<string>) {
   if (flag === "--finish-setup") {
     const { finishSetupReader } = yield* Effect.promise(() => import("./commands/setup.ts"));
 
-    return yield* finishSetupReader(yield* officeAt(dir), rest[2] === "shell", rest[3] || undefined, rest[4] === "verbose");
+    return yield* finishSetupReader(yield* officeAt(dir), rest[2] ?? "", rest[3] || undefined, rest[4] === "verbose");
   }
 
   if (flag === "--shutdown") {

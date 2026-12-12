@@ -19,14 +19,18 @@ export const interactiveShell = Effect.fn("machine.interactiveShell")(function* 
   return name === "bash" || name === "zsh" ? name : undefined;
 });
 
-type Hit = { kind: "mise" | "office"; index: number; direct: boolean };
+type Hit = { kind: "mise" | "office" | "startup"; index: number; direct: boolean };
 
 /** Follow literal source commands without executing the user's startup code. */
-const inspect = (lines: Array<string>, shell: Shell, home: string, envFile: string, seen: Set<string>): Effect.Effect<Array<Hit>, PlatformError.PlatformError, FileSystem.FileSystem> => Effect.gen(function* () {
+const inspect = (lines: Array<string>, shell: Shell, home: string, envFile: string, seen: Set<string>, startup?: string): Effect.Effect<Array<Hit>, PlatformError.PlatformError, FileSystem.FileSystem> => Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const hits: Array<Hit> = [];
 
   for (const [index, raw] of lines.entries()) {
+    if (startup && raw.trim() === startupLine(startup)) {
+      hits.push({ kind: "startup", index, direct: true });
+      continue;
+    }
     const line = raw.trim().replace(/\s+#.*$/, "");
 
     if (line.startsWith("#")) {
@@ -45,7 +49,9 @@ const inspect = (lines: Array<string>, shell: Shell, home: string, envFile: stri
 
     const path = (source[1] ?? source[2] ?? source[3]).replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/)/, () => home);
 
-    if (path === envFile) {
+    if (path === startup) {
+      hits.push({ kind: "startup", index, direct: true });
+    } else if (path === envFile) {
       hits.push({ kind: "office", index, direct: true });
     } else if (isAbsolute(path) && (yield* fs.stat(path).pipe(Effect.map(info => info.type === "File"), Effect.orElseSucceed(() => false)))) {
       const key = yield* fs.realPath(path);
@@ -56,7 +62,7 @@ const inspect = (lines: Array<string>, shell: Shell, home: string, envFile: stri
 
       seen.add(key);
 
-      for (const hit of yield* inspect((yield* fs.readFileString(key)).split("\n"), shell, home, envFile, seen)) {
+      for (const hit of yield* inspect((yield* fs.readFileString(key)).split("\n"), shell, home, envFile, seen, startup)) {
         hits.push({ ...hit, index, direct: false });
       }
       seen.delete(key);
@@ -66,8 +72,12 @@ const inspect = (lines: Array<string>, shell: Shell, home: string, envFile: stri
   return hits;
 });
 
+export function startupLine(path: string) {
+  return `[ -r ${shellQuote(path)} ] && source ${shellQuote(path)}`;
+}
+
 /** Returns whether setup still needs to show manual instructions. */
-export const configureStartup = Effect.fn("machine.configureStartup")(function* (shell: Shell, mise: string, ask?: (question: string) => Effect.Effect<string>) {
+export const configureStartup = Effect.fn("machine.configureStartup")(function* (shell: Shell, mise: string, ask?: (question: string) => Effect.Effect<string>, startup?: string) {
   const fs = yield* FileSystem.FileSystem;
   const { home, envFile } = yield* machineFolders;
   const zdotdir = yield* zdotdirVariable;
@@ -87,14 +97,37 @@ export const configureStartup = Effect.fn("machine.configureStartup")(function* 
   }
 
   const seen = new Set((yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false))) ? [yield* fs.realPath(file)] : []);
-  const hits = yield* inspect(lines, shell, home, envFile, seen);
+  const hits = yield* inspect(lines, shell, home, envFile, seen, startup);
   const office = hits.find((hit) => hit.kind === "office");
   const activation = hits.findLast((hit) => hit.kind === "mise");
   const activate = `eval "$(${mise === "mise" ? mise : shellQuote(mise)} activate ${shell})"`;
   const source = yield* sourceLine();
   let change: string;
 
-  if (office && activation) {
+  if (startup) {
+    const existing = hits.filter(hit => hit.kind === "startup");
+    if (activation) {
+      // Mise captures its executable. Keep plain activation, but put the wrappers first.
+      if (!activation.direct || hits.filter(hit => hit.kind === "mise").length > 1 ||
+          lines[activation.index] !== 'eval "$(mise activate zsh)"') {
+        return true;
+      }
+      const wrapped = office && hits.indexOf(office) < hits.indexOf(activation);
+      if (existing.length > 0) {
+        return !wrapped || existing.length > 1 || hits.indexOf(existing[0]) < hits.indexOf(activation);
+      }
+      if (!wrapped) {
+        lines.splice(activation.index, 0, source);
+      }
+      change = `load the office environment before mise and source ${startup} afterwards`;
+    } else {
+      if (existing.length > 0) {
+        return existing.length > 1;
+      }
+      change = `source ${startup} for mise and the office environment`;
+    }
+    lines.push(startupLine(startup));
+  } else if (office && activation) {
     if (hits.indexOf(office) > hits.indexOf(activation)) {
       return false;
     }

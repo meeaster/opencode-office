@@ -1,0 +1,12 @@
+{
+  "name": "@office/desktop",
+  "description": "Builds and opens Office Desktop with the selected packages' native pages and serves their local APIs.",
+  "private": true,
+  "exports": {
+    ".": "./handles.ts"
+  },
+  "office": {
+    "definition": "./office.ts",
+    "dependencies": ["@office/opencode", "@office/systemd"]
+  }
+}
