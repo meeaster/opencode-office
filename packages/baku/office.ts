@@ -30,6 +30,9 @@ export default Package.define({
       yield* mise.tasks.add(ctx, { name: "render", description: "Render a Baku scene on Windows with Cycles HIP", script: "scripts/render.sh" });
     }
     yield* tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: "bun" });
+    if (process.platform === "linux") {
+      yield* tools.require(ctx, { name: "conda:zstd", minimum: "1.5.5", bin: "zstd" });
+    }
     yield* mise.installs.add(ctx, {
       name: "install",
       description: "Baku (headless Blender)",

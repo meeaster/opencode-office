@@ -2,7 +2,7 @@
 
 [Anomaly's Baku](https://github.com/anomalyco/baku) includes headless Blender, the `ba` command and a skill for editing scenes with Psychoscript. Each named session keeps its scene in memory between commands.
 
-On Linux x86-64 install `zstd` first (`sudo apt install zstd` on Ubuntu). The installer also needs curl, tar, signature verification (OpenSSL 3 or OpenSSH 8.1+) and Blender's X11 and OpenGL client libraries. Baku also supports Apple silicon macOS.
+On Linux x86-64, `office up` installs `zstd` as a shared tool before Baku's installer unpacks its archive. The installer also needs curl, tar, signature verification (OpenSSL 3 or OpenSSH 8.1+) and Blender's X11 and OpenGL client libraries. Baku also supports Apple silicon macOS.
 
 Add `yield* Office.Baku()` after `yield* Office.Standard(...)` in `office.ts`, then run `office sync` and `office up`. The package runs Anomaly's stable installer when `~/.local/bin/ba` is missing. An existing installation should use Baku's default data directory, `${XDG_DATA_HOME:-$HOME/.local/share}/baku`. OpenCode loads `current/skills/baku/SKILL.md` from that directory and watches the file for changes, so the instructions follow the installed version.
 
