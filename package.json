@@ -18,6 +18,7 @@
     "./artifact-share": "./packages/artifact-share/declaration.ts",
     "./aws-emulator": "./packages/aws-emulator/declaration.ts",
     "./browser": "./packages/browser/declaration.ts",
+    "./chatgpt-apps": "./packages/chatgpt-apps/declaration.ts",
     "./claude": "./packages/claude/declaration.ts",
     "./codex": "./packages/codex/declaration.ts",
     "./commit-hooks": "./packages/commit-hooks/declaration.ts",
@@ -80,6 +81,7 @@
     "test:all": "./bin/test --compile --parallel=8 --timings=target/test-timings.json --update-timings",
     "typecheck": "effect-tsgo tsc -p tsconfig.office.json --noEmit && effect-tsgo tsc -p tsconfig.plugins.json --noEmit",
     "lint:effect": "pnpm run typecheck",
+    "build:chatgpt-apps": "bun build packages/chatgpt-apps/bridge/main.ts --target bun --minify --outfile packages/chatgpt-apps/bridge/dist/main.js",
     "vendor-artifact-share": "bun bin/vendor-artifact-share.ts",
     "vendor-typescript-lint": "bun bin/vendor-typescript-lint.ts",
     "test:collection": "bun test/repo/collection-pack.ts"

@@ -3,6 +3,7 @@ import { Standard } from "./standard.ts";
 import { ArtifactShare } from "@office/core/artifact-share";
 import { AwsEmulator } from "@office/core/aws-emulator";
 import { Browser } from "@office/core/browser";
+import { ChatGPTApps } from "@office/core/chatgpt-apps";
 import { Claude } from "@office/core/claude";
 import { Codex } from "@office/core/codex";
 import { CommitHooks } from "@office/core/commit-hooks";
@@ -39,6 +40,7 @@ export const Office = {
   ArtifactShare,
   AwsEmulator,
   Browser,
+  ChatGPTApps,
   Claude,
   Codex,
   CommitHooks,
