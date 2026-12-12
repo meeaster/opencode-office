@@ -1,6 +1,7 @@
 mod catalog;
 mod documents;
 mod execution;
+mod live;
 mod records;
 mod shared;
 mod summary;
@@ -10,7 +11,7 @@ use rune::{El, Icon, ScrollSpec, TextStyle, col, el, icon, row, text};
 use rune_kit_core::{Button, ButtonVariant, Kit};
 use serde_json::Value;
 use shared::*;
-use std::{cell::Cell, time::Duration};
+use std::{cell::Cell, collections::BTreeSet};
 
 pub fn page() -> Box<dyn Page> {
     Box::new(Workflows { filter: "All", ..Default::default() })
@@ -33,6 +34,8 @@ struct Workflows {
     workflow_name: String,
     focus: Option<String>,
     compact: Cell<bool>,
+    deferred: bool,
+    rail_dirty: bool,
 }
 
 impl Page for Workflows {
@@ -46,59 +49,21 @@ impl Page for Workflows {
         self.focus.take()
     }
     fn refresh(&mut self, api: &mut Api) {
-        let path = self.path();
-        api.get::<Self>(path.clone(), move |s, result, _| {
-            if path != s.path() {
-                return;
-            }
-            let arriving = s.data.is_null() && s.error.is_none();
-            match result {
-                Ok(data) => {
-                    if s.id.is_empty() {
-                        s.directory = data.clone();
-                    } else if s.run.is_none() {
-                        s.workflow_name = field(&data, "name").to_owned();
-                        if let Some(item) = s.directory["workflows"]
-                            .as_array_mut()
-                            .and_then(|items| items.iter_mut().find(|w| w["id"] == s.id))
-                        {
-                            for key in ["name", "description", "approval"] {
-                                item[key] = data[key].clone();
-                            }
-                            item["latest"] = data["runs"][0].clone();
-                        }
-                    }
-                    s.data = data;
-                    s.error = None;
-                    if (arriving || s.run.is_some())
-                        && let Some(index) = s.selected.as_deref().and_then(|id| s.position(id))
-                    {
-                        s.offset = index / PAGE_SIZE * PAGE_SIZE;
-                    }
-                    if arriving {
-                        s.focus = s
-                            .selected
-                            .as_deref()
-                            .and_then(|id| s.row_key(id))
-                            .or_else(|| (!s.id.is_empty()).then(|| "workflow-heading".into()))
-                            .or_else(|| s.selected.as_ref().map(|_| format!("filter:{}", s.filter)));
-                    }
-                }
-                Err(error) => {
-                    s.error = Some(error);
-                    if arriving && !s.id.is_empty() {
-                        s.focus = Some("back".into());
-                    }
-                }
-            }
-        });
+        self.rail_dirty = !self.id.is_empty();
+        self.load(api, None);
     }
-    fn poll_after(&self) -> Option<Duration> {
-        let running = |v: &Value| v["status"] == "running";
-        let active = running(&self.data)
-            || rows(&self.data["runs"]).iter().any(running)
-            || rows(&self.data["workflows"]).iter().any(|w| running(&w["latest"]));
-        active.then(|| Duration::from_secs(4))
+    fn live(&self) -> bool {
+        true
+    }
+    fn changed(&mut self, keys: &BTreeSet<String>, api: &mut Api) {
+        self.apply_changes(keys, api);
+    }
+    fn idle(&mut self, api: &mut Api) {
+        if self.deferred {
+            self.load(api, None);
+        } else if self.rail_dirty && self.rail_visible() {
+            self.reload_directory(api, BTreeSet::new());
+        }
     }
     fn view(&self, ui: &Ui) -> El {
         let wide = ui.width >= 960.;
@@ -160,6 +125,49 @@ impl Page for Workflows {
 const PAGE_SIZE: usize = 20;
 
 impl Workflows {
+    fn load(&mut self, api: &mut Api, file: Option<&str>) {
+        self.deferred = api.busy();
+        if self.deferred {
+            return;
+        }
+        let path = self.path();
+        let request = file.map_or_else(|| path.clone(), |file| format!("{path}?file={file}"));
+        api.get::<Self>(request, move |s, result, _| {
+            if s.deferred || path != s.path() {
+                return;
+            }
+            let arriving = s.data.is_null() && s.error.is_none();
+            match result {
+                Ok(data) => {
+                    s.data = data;
+                    if s.run.is_some() {
+                        s.workflow_name = field(&s.data, "workflowName").to_owned();
+                    } else if !s.id.is_empty() {
+                        s.update_heading();
+                    }
+                    s.error = None;
+                    if arriving && let Some(index) = s.selected.as_deref().and_then(|id| s.position(id)) {
+                        s.offset = index / PAGE_SIZE * PAGE_SIZE;
+                    }
+                    if arriving {
+                        s.focus = s
+                            .selected
+                            .as_deref()
+                            .and_then(|id| s.row_key(id))
+                            .or_else(|| (!s.id.is_empty()).then(|| "workflow-heading".into()))
+                            .or_else(|| s.selected.as_ref().map(|_| format!("filter:{}", s.filter)));
+                    }
+                }
+                Err(error) => {
+                    s.error = Some(error);
+                    if arriving && !s.id.is_empty() {
+                        s.focus = Some("back".into());
+                    }
+                }
+            }
+        });
+    }
+
     fn path(&self) -> String {
         match &self.run {
             Some(run) => format!("/{}/runs/{run}", self.id),
@@ -170,6 +178,8 @@ impl Workflows {
     fn open(&mut self, api: &mut Api, id: String, run: Option<String>) {
         if self.id.is_empty() {
             self.catalog_offset = self.offset;
+            self.directory = self.data.take();
+            self.rail_dirty = false;
         } else if run.is_some() {
             self.history_offset = self.offset;
         }
@@ -188,7 +198,7 @@ impl Workflows {
         self.focus = None;
         self.data = Value::Null;
         self.error = None;
-        self.refresh(api);
+        self.load(api, None);
     }
 
     fn position(&self, id: &str) -> Option<usize> {

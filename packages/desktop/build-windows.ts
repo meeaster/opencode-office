@@ -16,7 +16,6 @@ $dir = Join-Path $env:LOCALAPPDATA ('Programs\' + $task.title)
 $exe = Join-Path $dir 'office-desktop.exe'
 $config = Join-Path $dir 'connection.json'
 $marker = Join-Path $dir '.office-desktop'
-$link = Join-Path ([Environment]::GetFolderPath('Programs')) ($task.title + '.lnk')
 $installed = Test-Path -LiteralPath $dir
 if ($installed -and (![IO.File]::Exists($marker) -or [IO.File]::ReadAllText($marker) -cne $task.owner)) {
     throw "Not an installation owned by this office: $dir"
@@ -26,7 +25,14 @@ if ($task.action -eq 'open') {
     Start-Process -FilePath $exe -WorkingDirectory $dir
     return
 }
-$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+$shell = New-Object -ComObject WScript.Shell
+$programs = [Environment]::GetFolderPath('Programs')
+$link = Join-Path $programs 'Office Desktop.lnk'
+$qualified = Join-Path $programs ($task.title + '.lnk')
+if ((Test-Path -LiteralPath $qualified) -or ((Test-Path -LiteralPath $link) -and $shell.CreateShortcut($link).TargetPath -ne $exe)) {
+    $link = $qualified
+}
+$shortcut = $shell.CreateShortcut($link)
 $linked = Test-Path -LiteralPath $link
 if ($linked -and (!$installed -or $shortcut.TargetPath -ne $exe)) {
     throw "Not a shortcut owned by this office: $link"

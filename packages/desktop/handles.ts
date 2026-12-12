@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import type { Effect } from "effect";
+import type { Effect, Scope } from "effect";
 import { Registry } from "@office/sdk";
 import type { OfficeInfo, PackageServices } from "@office/sdk";
 
@@ -10,10 +10,16 @@ export type DesktopApi = (inputs: {
   readonly path: string;
 }) => Effect.Effect<Response, Error, PackageServices>;
 
+export type DesktopEvents = (inputs: {
+  readonly office: OfficeInfo;
+  readonly invalidate: (key?: string) => void;
+}) => Effect.Effect<never, Error, PackageServices | Scope.Scope>;
+
 const Page = Schema.Struct({
   directory: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-][\w.-]*(?:\/[a-zA-Z0-9_-][\w.-]*)*$/)),
 });
 const Api = Schema.Struct({
+  events: Schema.optionalKey(Schema.declare((value): value is DesktopEvents => typeof value === "function")),
   handle: Schema.declare((value): value is DesktopApi => typeof value === "function", { message: "must be a function" }),
 });
 
