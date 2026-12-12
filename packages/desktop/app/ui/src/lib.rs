@@ -15,6 +15,19 @@ pub trait Page: Any {
     fn take_focus(&mut self) -> Option<String> {
         None
     }
+    fn accepts(&self, _url: &str) -> bool {
+        false
+    }
+    fn open(&mut self, _url: &str, _api: &mut Api) {}
+    fn bookmark(&self) -> Box<dyn Any> {
+        Box::new(())
+    }
+    fn restore(&mut self, _state: Box<dyn Any>, _api: &mut Api) {}
+    fn activate(&mut self, api: &mut Api) {
+        if !api.busy() {
+            self.refresh(api);
+        }
+    }
     fn refresh(&mut self, _api: &mut Api) {}
     fn live(&self) -> bool {
         false
@@ -38,12 +51,50 @@ pub struct Ui<'a> {
     pub width: f32,
     pub busy: bool,
     package: &'static str,
+    panels: &'a [Panel],
+    navigate: fn(&'static str, usize, String) -> TxHandler,
     dispatch: fn(&'static str, Action) -> TxHandler,
+}
+
+fn https(url: &str) -> bool {
+    url.strip_prefix("https://")
+        .and_then(|rest| rest.split(['/', '?', '#']).next())
+        .is_some_and(|host| !host.is_empty() && !host.contains('@'))
+        && !url.contains('\\')
+        && url.bytes().all(|b| b.is_ascii_graphic())
 }
 
 impl Ui<'_> {
     pub fn action<P: Page>(&self, f: impl Fn(&mut P, &mut Api) + 'static) -> TxHandler {
         (self.dispatch)(self.package, Box::new(move |page, api| f(page.model(), api)))
+    }
+
+    fn destination(&self, url: &str) -> Option<usize> {
+        if !https(url) {
+            return None;
+        }
+        let mut matches = self.panels.iter().enumerate().filter(|(_, p)| p.page.accepts(url));
+        let (index, _) = matches.next()?;
+        matches.next().is_none().then_some(index)
+    }
+
+    pub fn supports(&self, package: &str, url: &str) -> bool {
+        self.destination(url).is_some_and(|i| self.panels[i].package == package)
+    }
+
+    pub fn open(&self, url: String) -> TxHandler {
+        match self.destination(&url) {
+            Some(index) => (self.navigate)(self.package, index, url),
+            None => self.browser(url),
+        }
+    }
+
+    pub fn browser(&self, url: String) -> TxHandler {
+        TxHandler::from_erased(move |_, tx| {
+            if !https(&url) || tx.open_url_redacted(&url).is_err() {
+                tx.announce("Cannot open this link", rune::LiveRegion::Polite);
+            }
+        })
     }
 
     pub fn button(&self, key: &str, label: &str, action: TxHandler) -> El {
@@ -82,6 +133,7 @@ pub fn empty(k: &Kit, title: &str, detail: &str) -> El {
 
 pub trait Host {
     fn active(&mut self) -> &mut Panel;
+    fn navigate(&mut self, index: usize, url: &str, tx: &mut Tx);
 }
 
 pub struct Panel {
@@ -100,6 +152,23 @@ impl Panel {
         self.api.busy()
     }
 
+    pub fn activate(&mut self) {
+        if !self.busy() {
+            self.inbox.lock().unwrap().take();
+        }
+        self.page.activate(&mut self.api);
+    }
+
+    pub fn open(&mut self, url: &str, tx: &mut Tx) {
+        self.page.open(url, &mut self.api);
+        self.focus_destination(tx);
+    }
+
+    pub fn restore(&mut self, state: Box<dyn Any>, tx: &mut Tx) {
+        self.page.restore(state, &mut self.api);
+        self.focus_destination(tx);
+    }
+
     pub fn refresh(&mut self) {
         if !self.busy() {
             self.inbox.lock().unwrap().take();
@@ -113,12 +182,20 @@ impl Panel {
         }
     }
 
-    pub fn view<S: Host + 'static>(&self, kit: &Kit, width: f32) -> El {
+    pub fn view<S: Host + 'static>(&self, kit: &Kit, width: f32, panels: &[Panel]) -> El {
         self.page.view(&Ui {
             kit,
             width,
             busy: self.busy(),
             package: self.package,
+            panels,
+            navigate: |package, index, url| {
+                TxHandler::new(move |s: &mut S, tx| {
+                    if s.active().package == package {
+                        s.navigate(index, &url, tx);
+                    }
+                })
+            },
             dispatch: |package, action| {
                 TxHandler::new(move |s: &mut S, tx| {
                     let panel = s.active();

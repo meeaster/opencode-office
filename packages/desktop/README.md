@@ -10,6 +10,11 @@ Select **Cron** to inspect schedules and overlapping jobs, **Knowledge** to
 follow articles to their evidence, and **Workflows** to inspect procedures
 and their run history. Each page comes from its contributing package.
 
+Follow a resource link to open it in the same window when exactly one
+selected page recognizes it. Use **Back** in the header to retrace those
+links. Choosing a page in the sidebar or opening Settings clears that
+history. Other HTTPS links open in the default browser.
+
 ## Install
 
 Use Windows x64 with WSL2, Windows interop, localhost forwarding, Windows
@@ -101,5 +106,7 @@ Use the [office-desktop skill](skills/office-desktop/SKILL.md) and the
 one native page and one API handler with an optional event source through `integrations` in `Package.declare`. Only
 selected contributors are compiled. The shell owns navigation, appearance
 and authenticated requests; a package owns its page state and business logic.
+See [native pages](skills/office-desktop/references/ui.md) for routing,
+bookmarks and reading another package's API.
 Package code runs as the user on the respective machine. A broken page
 crate can prevent the whole client from building.

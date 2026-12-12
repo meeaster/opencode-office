@@ -1,5 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(test)]
+mod tests;
 mod themes;
 include!("pages.rs");
 
@@ -7,15 +9,22 @@ use office_ui::{Host, Panel, icons};
 use rune::{AppSpec, Cx, El, Icon, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit_core::{Button, Kit};
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf};
+use std::{any::Any, fs, path::PathBuf};
 
 const MODES: [&str; 3] = ["System", "Light", "Dark"];
+
+struct Bookmark {
+    index: usize,
+    state: Box<dyn Any>,
+    focus: Option<String>,
+}
 
 struct Desktop {
     office: String,
     bookend: rune::Pixels,
     panels: Vec<Panel>,
     selected: usize,
+    history: Vec<Bookmark>,
     settings: bool,
     mode: &'static str,
     themes: Vec<themes::Theme>,
@@ -28,6 +37,20 @@ struct Desktop {
 impl Host for Desktop {
     fn active(&mut self) -> &mut Panel {
         &mut self.panels[self.selected]
+    }
+
+    fn navigate(&mut self, index: usize, url: &str, tx: &mut Tx) {
+        if self.history.len() == 32 {
+            self.history.remove(0);
+        }
+        self.history.push(Bookmark {
+            index: self.selected,
+            state: self.panels[self.selected].page.bookmark(),
+            focus: tx.focused().map(str::to_owned),
+        });
+        self.selected = index;
+        tx.focus("resource:back", tx.focus_visible());
+        self.active().open(url, tx);
     }
 }
 
@@ -48,9 +71,14 @@ impl Desktop {
             .map_or_else(|| "opencode".into(), |t| t.id.clone());
         Self {
             office: connection["office"].as_str().unwrap_or("Office").into(),
-            bookend: rune::Pixels::from_rgba(96, 96, include_bytes!(concat!(env!("OUT_DIR"), "/bookend.rgba")).to_vec()),
+            bookend: rune::Pixels::from_rgba(
+                96,
+                96,
+                include_bytes!(concat!(env!("OUT_DIR"), "/bookend.rgba")).to_vec(),
+            ),
             panels: vec![],
             selected: 0,
+            history: vec![],
             settings: false,
             mode: MODES.into_iter().find(|&v| v == saved["mode"]).unwrap_or("System"),
             themes,
@@ -69,8 +97,18 @@ impl Desktop {
         if let Some(panel) = self.panels.get_mut(self.selected)
             && !panel.page.live()
         {
-            panel.refresh();
+            panel.activate();
         }
+    }
+
+    fn back(&mut self, tx: &mut Tx) {
+        let Some(bookmark) = self.history.pop() else { return };
+        self.selected = bookmark.index;
+        if let Some(key) = bookmark.focus {
+            tx.focus_when_shown(key.clone(), tx.focus_visible());
+            tx.scroll_into_view(key);
+        }
+        self.active().restore(bookmark.state, tx);
     }
 
     fn save(&mut self) {
@@ -117,22 +155,24 @@ impl Desktop {
                 .on_press(|s: &mut Self| s.active().refresh())
                 .build(k)
                 .key("refresh");
-            content
-                .child(
-                    row()
-                        .w_full()
-                        .items_center()
-                        .child(heading(k, panel.page.title()).grow(1.))
-                        .child(refresh),
-                )
-                .child(
-                    col()
-                        .key(format!("page:{}", panel.package))
-                        .w_full()
-                        .grow(1.)
-                        .shrink()
-                        .child(panel.view::<Self>(k, page_width)),
-                )
+            let mut header = row().w_full().items_center().gap(12.);
+            if !self.history.is_empty() {
+                header = header.child(
+                    Button::new("Back")
+                        .leading_with(|ink| icon(&icons::ARROW_LEFT, 15.).color(ink))
+                        .on_press(Self::back)
+                        .build(k)
+                        .key("resource:back"),
+                );
+            }
+            content.child(header.child(heading(k, panel.page.title()).grow(1.)).child(refresh)).child(
+                col()
+                    .key(format!("page:{}", panel.package))
+                    .w_full()
+                    .grow(1.)
+                    .shrink()
+                    .child(panel.view::<Self>(k, page_width, &self.panels)),
+            )
         } else {
             content.child(office_ui::empty(
                 k,
@@ -152,8 +192,9 @@ impl Desktop {
                     .key(format!("nav:{}", panel.package))
                     .on_press(move |s: &mut Self| {
                         s.settings = false;
+                        s.history.clear();
                         s.selected = i;
-                        s.active().refresh();
+                        s.active().activate();
                         s.save();
                     }),
             );
@@ -189,11 +230,12 @@ impl Desktop {
             .child(text("Pages").px(10.).font(k.ty.text_xsmall_medium).color(k.c.text_muted))
             .child(list)
             .child(el().w_full().h(1.).fill(k.c.border_muted))
-            .child(
-                nav(k, "Settings", &icons::SETTINGS_GEAR, self.settings)
-                    .key("settings")
-                    .on_press(|s: &mut Self| s.settings = true),
-            )
+            .child(nav(k, "Settings", &icons::SETTINGS_GEAR, self.settings).key("settings").on_press(
+                |s: &mut Self| {
+                    s.history.clear();
+                    s.settings = true;
+                },
+            ))
     }
 
     fn appearance(&self, k: &Kit) -> El {

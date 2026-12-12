@@ -4,6 +4,7 @@ import { opencode } from "@office/core/opencode/handles";
 import { Package } from "@office/core/sdk";
 import { secrets } from "@office/core/secrets/handles";
 import { tools } from "@office/core/tools/handles";
+import { Jira } from "./jira.ts";
 
 /** Whether a Docker daemon answers `docker info`; act runs workflows in it, and the office doesn't manage it. */
 const dockerAnswers = Effect.gen(function* () {
@@ -14,6 +15,7 @@ const dockerAnswers = Effect.gen(function* () {
 
 export default Package.define({
   settings: Schema.Struct({
+    jira: Schema.optionalKey(Jira.annotate({ description: "Desktop Jira links: map a base owner/repository or organization/* to an HTTPS site origin. Exact repository wins. Off by default." })),
     opencode_mcp: Schema.Boolean.annotate({ description: "Whether OpenCode registers the github MCP server, GitHub's remote MCP server, which connects sessions with the token the owner stores with office secrets set github GITHUB_TOKEN" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
     executor_app: Schema.Boolean.annotate({ description: "Whether sessions reach GitHub through the github Executor app, with the accounts people connect in Executor. Needs the executor package, whose office up and office apps deploy deploy the app" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
     readonly: Schema.Boolean.annotate({ description: "Whether the github MCP server offers only GitHub's read tools (X-MCP-Readonly). A read-only fine-grained token enforces it as well" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),

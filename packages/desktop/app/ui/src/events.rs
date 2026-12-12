@@ -87,10 +87,10 @@ impl Subscriber {
 
     fn run(mut self) {
         while self.active() {
-            if let Ok((200, reader)) = request("/events") {
-                if self.listen(reader).is_ok() {
-                    break;
-                }
+            if let Ok((200, reader)) = request("/events")
+                && self.listen(reader).is_ok()
+            {
+                break;
             }
             if self.initial {
                 self.snapshot();

@@ -18,10 +18,38 @@ Run `office sync` and review any changes to `office.lock`. Leave the delivered p
 | `executor_app` | Whether sessions reach GitHub through the `github` Executor app; `false` by default. `true` needs the `executor` package, so include `yield* Executor()` in the same program. See "Connecting through Executor" |
 | `readonly` | Whether the `github` MCP server offers only GitHub's read tools; `false` by default. The plugin sends GitHub's `X-MCP-Readonly: true` header. Only read with `opencode_mcp` |
 | `act` | Whether the office installs [act](https://github.com/nektos/act), to run workflows locally in Docker; `true` by default. Set `false` in an office without Docker. See "Workflow tools" |
+| `jira` | Optional mappings from base repository or organization to Jira site for Office Desktop. No links by default. |
 
 So an office has the `github` MCP server alone (the default), both (`executor_app: true`), the Executor app alone (`executor_app: true` and `opencode_mcp: false`), or neither. The `github` skill every session gets says which this office has, keeps only the sections for the routes that are on, and, for the server, whether the token is missing or can't be decrypted on this machine. With both, it tells sessions to prefer the server's tools, which are called directly, and use the app for what they don't cover or when the user asks.
 
 Run `office sync` after editing settings. Sessions pick up the new settings when OpenCode reloads the delivered plugin. Turning `act` on or off also needs `office up`, which installs act or takes it off sessions' PATH.
+
+## Office Desktop
+
+Selecting [Desktop](../desktop/README.md) alongside GitHub adds a read-only GitHub page. It uses the active **GitHub.com account of the WSL service user's GitHub CLI**. Anyone with this office's Desktop bearer can read PR and contribution metadata that account can see, including private repositories. The session MCP token, its `readonly` setting and Executor account links do not determine this access. Desktop works with `opencode_mcp: false` and `executor_app: false`.
+
+Use `office sync` and `office up` for initial installation, or `office sync` and `office up --upgrade` after changing the mappings or reader. If the page asks for sign-in, check `gh auth status --hostname github.com` in WSL and sign in there if needed. The reader uses Office's verified `gh` executable and stored CLI login, with prompts and token environment overrides disabled.
+
+- **Pull requests** shows your authored PRs across accessible repositories, newest update first. Submit title words or `#123`, an exact `owner/repository`, or a state. Open excludes drafts and Closed excludes merges. GitHub's search index can lag and only returns up to 1,000 results. Load more explicitly, 25 at a time.
+- Select a PR for the current head's checks (50 per page), latest reviews, requests and merge status. Approval and passing checks are independent. A direct link can open someone else's PR without adding it to your queue.
+- **Contributions** loads the last 14 UTC dates through now. GitHub's calendar can count activity omitted from the repository sample: up to 25 commit repositories and 25 each of opened PRs, reviews and issues. Access restrictions or missing fields can also limit coverage.
+
+There is no polling. Refresh asks GitHub again, subject to cooldowns and a five-second floor on repeated refreshes. Each office's service keeps up to 32 snapshots in memory, checks the CLI viewer before reusing one and discards them on sign-out, account change or restart. Reuse lasts up to 20 seconds for active PRs, one minute for lists and ten minutes for terminal PRs and contributions. A permission change under the same account may take that long to appear. During a temporary outage the window can keep its dated result. Retry after the time shown for a rate limit.
+
+### Jira references
+
+```ts
+yield* GitHub({
+  jira: [
+    { repository: "pathkit/*", site: "https://team.example.org" },
+    { repository: "pathkit/relay", site: "https://example.atlassian.net" },
+  ],
+});
+```
+
+Use an HTTPS origin without credentials, path, query or fragment. Repository names are case-insensitive and must be unique. An exact base repository wins over `organization/*`, which only applies to GitHub organizations. A title beginning `[APP-142] Fix authentication timeout` or `APP-142: Update authentication tests` links the key to the configured site's `/browse/APP-142`. Text alone does not verify an issue. Activate the link for a preview when a matching Desktop provider is present, or open it in the browser. GitHub does not contact Jira.
+
+The authenticated GET API under `/api/github` serves `/pulls`, `/pull?repo=pathkit%2Frelay&number=482`, `/contributions` and `/related?site=https%3A%2F%2Fexample.atlassian.net&key=APP-142`. Related search sends the key to GitHub only for the mapped repositories and organizations, includes other authors and verifies the leading key and destination locally. These are indexed title matches, not explicit issue links. Pages use opaque continuations tied to the account and query.
 
 ## Connecting sessions directly
 
@@ -81,6 +109,7 @@ yield* GitHub({ act: false });
 |---|---|
 | `office.ts` | The settings above; `GITHUB_TOKEN`, which it declares while the `github` MCP server is on and the owner provides with `office secrets set`; the workflow tools it requires; and the check that warns when act is on and Docker doesn't answer |
 | `executor.ts` | The adapter the `executor` package runs while selected: it offers `executor-app/` while `executor_app` is on |
+| `desktop.ts`, `desktop/`, `jira.ts` | Optional Desktop registration, native page, bounded GitHub CLI reader and Jira mapping rules |
 | `executor-app/` | The `github` Executor app: GitHub's MCP server and its REST API, with GitHub's OAuth or a personal access token |
 | `plugin/index.ts` | The OpenCode plugin, bundled into `.opencode/plugins/github`. It registers the `github` MCP server while `opencode_mcp` is on and the token decrypts, with `readSecret` of `@office/core/secrets/applied`, adds `X-MCP-Readonly: true` with `readonly`, and gives the skill only the sections for the routes that are on, its act section only with `act`, and the token's state. It decrypts the token again and reloads MCP and the skill when `secrets/provided/github.enc.json` changes |
 | `skills/github/` | The skill every session gets: which route to use, what to tell the user when the office isn't connected yet, and how to check and run workflows |

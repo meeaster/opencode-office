@@ -52,7 +52,9 @@ impl Page for Reports {
 }
 ```
 
-The shell owns navigation, title and Refresh. `Api` scopes each path to the contributor, reads the connection file and performs requests on a worker. Update the page in its completion callback. Keep `view` free of I/O. Keep interactions local; the client only reads data. See `app/ui/src/lib.rs` and `app/ui/src/client.rs` in Desktop for exact signatures.
+The shell owns navigation, title and Refresh. `Api::get` scopes each path to the contributor, reads the connection file and performs requests on a worker. Update the page in its completion callback. Keep `view` free of I/O. See `app/ui/src/lib.rs` and `app/ui/src/client.rs` in Desktop for exact signatures.
+
+At startup for non-live pages and on sidebar selection, the shell calls `Page::activate`. It defaults to `refresh` when idle. Override it for ordinary reads when manual **Refresh** should revalidate cached data.
 
 Use `ui.width` for the available page width in logical points. The shell has already subtracted its sidebar and padding. Check the default 1080 × 720 window as well as a wider one. For a list and inspector, replace the list with the selected record and a named Back control when both panes would not fit.
 
@@ -60,6 +62,20 @@ Give interactive rows stable keys. A page can return a destination key once thro
 
 Exercise both the selected and unselected cases: adding your entry to the generated Cargo manifest, and removing the package and confirming its crate and navigation entry disappear. Never edit the generated workspace as the source.
 
+## Resource links and previews
+
+Build a canonical HTTPS URL from validated data. Pass `ui.open(url)` to a button for in-window navigation with browser fallback, or `ui.browser(url)` for an explicit external link. Both return a Rune press handler. The destination implements:
+
+- `Page::accepts(&self, url: &str) -> bool`: match the exact configured site and resource format locally, without I/O. Only a unique match routes internally.
+- `Page::open(&mut self, url: &str, api: &mut Api)`: select the resource and load it with normal access checks. This replaces activation for the hop.
+
+For a preview, gate the action with `ui.supports("reports", &url)`: it checks that this specific package is the unique destination. On press, use `api.get_from::<Self>("reports", "/summary", done)`. It uses the caller's worker, callback and busy state and the same authenticated GET as `get`, with the target package's prefix. Pass a package-relative path and URL-encode query values. Handle a missing or failed API in the source view.
+
+The shell records the source page's `bookmark(&self) -> Box<dyn std::any::Any>` before a hop. Header Back (`resource:back`) calls `restore(&mut self, state: Box<dyn std::any::Any>, api: &mut Api)` on that page. Save enough to restore filters and selection even if a later hop opened a different resource on the same page. Check account changes before restoring sensitive state. The last 32 bookmarks live only in memory; the sidebar starts a new history.
+
+Give the source control a stable key so Back can focus and reveal it. For exact reading position, include each viewport's `on_scroll_offset` value in the bookmark and apply it by stable key with `tx.scroll_to_instant` in `on_mount_handler`. Rune discards scroll state when a page unmounts.
+
+## Live pages
 
 For a [live API](api.md), implement `fn live(&self) -> bool { true }`.
 The shell calls `Page::changed(&mut self, keys: &std::collections::BTreeSet<String>, api: &mut Api)`

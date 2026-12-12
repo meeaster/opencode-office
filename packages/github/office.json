@@ -11,7 +11,8 @@
       "@office/tools"
     ],
     "integrations": {
-      "@office/executor": "./executor.ts"
+      "@office/executor": "./executor.ts",
+      "@office/desktop": "./desktop.ts"
     }
   }
 }

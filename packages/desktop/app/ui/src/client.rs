@@ -16,7 +16,8 @@ pub type Reply = Result<Value, String>;
 type Callback = Box<dyn FnOnce(&mut dyn Page, Reply, &mut Api)>;
 
 pub struct Api {
-    requests: mpsc::Sender<String>,
+    package: &'static str,
+    requests: mpsc::Sender<(&'static str, String)>,
     replies: mpsc::Receiver<Reply>,
     callbacks: VecDeque<Callback>,
 }
@@ -26,7 +27,7 @@ impl Api {
         let (requests, queue) = mpsc::channel();
         let (send, replies) = mpsc::channel();
         thread::spawn(move || {
-            for request in queue {
+            for (package, request) in queue {
                 let result = fetch(package, request).map_err(|e| e.to_string());
                 if send.send(result).is_err() {
                     break;
@@ -34,7 +35,7 @@ impl Api {
                 wake();
             }
         });
-        Self { requests, replies, callbacks: VecDeque::new() }
+        Self { package, requests, replies, callbacks: VecDeque::new() }
     }
 
     pub fn get<P: Page>(
@@ -42,7 +43,16 @@ impl Api {
         path: impl Into<String>,
         done: impl FnOnce(&mut P, Reply, &mut Api) + 'static,
     ) {
-        self.requests.send(path.into()).expect("Office request worker stopped");
+        self.get_from(self.package, path, done);
+    }
+
+    pub fn get_from<P: Page>(
+        &mut self,
+        package: &'static str,
+        path: impl Into<String>,
+        done: impl FnOnce(&mut P, Reply, &mut Api) + 'static,
+    ) {
+        self.requests.send((package, path.into())).expect("Office request worker stopped");
         self.callbacks.push_back(Box::new(move |page, result, api| done(page.model(), result, api)));
     }
 
@@ -98,8 +108,27 @@ pub(super) fn request(path: &str) -> Result<(u16, BufReader<TcpStream>), Box<dyn
     }
 }
 
+fn api_path(package: &str, req: &str) -> Result<String, &'static str> {
+    if package.is_empty()
+        || package.starts_with('-')
+        || !package.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err("Invalid desktop package");
+    }
+    let path = req.split('?').next().unwrap().to_ascii_lowercase().replace("%2e", ".");
+    if req.contains('#')
+        || path.starts_with("//")
+        || path.contains(['\\', ':'])
+        || ["%2f", "%5c", "%25"].iter().any(|s| path.contains(s))
+        || path.split('/').any(|part| matches!(part, "." | ".."))
+    {
+        return Err("Expected a package-relative desktop path");
+    }
+    Ok(format!("/api/{package}/{}", req.trim_start_matches('/')))
+}
+
 fn fetch(package: &str, req: String) -> Result<Value, Box<dyn Error>> {
-    let path = format!("/api/{package}/{}", req.trim_start_matches('/'));
+    let path = api_path(package, &req)?;
     let (status, mut reader) = request(&path)?;
     let mut body = String::new();
     reader.read_to_string(&mut body)?;
@@ -112,4 +141,33 @@ fn fetch(package: &str, req: String) -> Result<Value, Box<dyn Error>> {
         return Ok(Value::Null);
     }
     Ok(serde_json::from_str(&body)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn package_prefix_cannot_be_replaced_by_the_path_or_query() {
+        let query = "/record?site=https%3A%2F%2Fexample.org&key=a%2Fb";
+        assert_eq!(api_path("reports", query).unwrap(), format!("/api/reports{query}"));
+        assert_eq!(api_path("my-app", "a/b%20c").unwrap(), "/api/my-app/a/b%20c");
+        for owner in ["", "..", "x/y", "x?y", "x%2fy"] {
+            assert!(api_path(owner, "/record").is_err());
+        }
+        for path in [
+            "../other",
+            "/a/../../other",
+            "/%2e./other",
+            "/.%2E/other",
+            "/..%2fother",
+            "/..\\other",
+            "/%252e%252e/other",
+            "//example.org",
+            "https://example.org",
+            "/record#fragment",
+        ] {
+            assert!(api_path("reports", path).is_err(), "{path}");
+        }
+    }
 }
