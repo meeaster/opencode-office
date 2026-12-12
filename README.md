@@ -42,30 +42,28 @@ office check
 
 ## Configure an office
 
-This is a complete smaller `office.ts`. To extend the starter instead, merge options into its existing `Standard` call and add imports and selections in the same generator.
+This is a complete smaller `office.ts`. To extend the starter instead, merge options into its existing `Standard` call and add selections in the same generator.
 
 ```ts
 import { Effect } from "effect";
 import { Office } from "@office/core";
-import { Standard } from "@office/core/standard";
-import { Repos } from "@office/core/repos";
-import { Executor } from "@office/core/executor";
 
 export default Office.define(
   { name: "studio", git: { name: "Studio Bot", email: "bot@example.org" } },
   Effect.gen(function* () {
-    const base = yield* Standard({
+    const base = yield* Office.Standard({
       opencode: { server: { url: "http://127.0.0.1:49374" } },
       references: { entries: [{ name: "bun", url: "https://github.com/oven-sh/bun.git", ref: "main" }] },
     });
-    yield* Repos({ entries: [{ name: "notes", description: "Personal notes" }] });
-    if (base.opencode.server) yield* Executor();
+    yield* Office.Repos({ entries: [{ name: "notes", description: "Personal notes" }] });
+    if (base.opencode.server) yield* Office.Executor();
   }),
 );
 ```
 
 `Repos` lists `repos/notes/` but leaves its creation to you without a URL. With a URL, full sync clones a missing working repo or fetches an existing one without switching branches. `References` manages read-only copies under `references/`. `office references list` shows current claims; `office references update` refreshes the synced list.
 
+- `Office` exposes [all built-in factories](packages/index.ts) and `Office.Standard`. Importing the root loads all built-in declarations, but only yielded calls select packages. Individual imports such as `import { Repos } from "@office/core/repos"` still give you the same factory.
 - `Office.define` takes the identity (`name`, optional `state` and `git`) and one selection Effect. Keep reusable values under `config/`. Do not put credentials in selection inputs.
 - `yield*` each call. It selects a logical package once and returns its decoded settings, including defaults. Omitting the yield can fail evaluation. A package import alone selects nothing. For a reusable grouping use `Office.preset(name, functionReturningEffect)`.
 - [Standard](packages/standard.ts) explicitly selects Tools, Mise Integration, OpenCode, Workspace (`office`), References, Seeds, Cron and Secrets. Its option keys are `tools`, `opencode`, `office`, `references`, `cron` and `secrets`. Configure a member there instead of selecting it twice.
@@ -257,7 +255,7 @@ To see where a command's time goes, set `OFFICE_TRACE`. An absolute file path ap
 
 - `src/launcher/` is the executable entry; `src/project/` verifies installation. `src/project-cli.ts` dispatches the installed CLI. `sdk/` and `packages/` supply the public exports in [package.json](package.json).
 - `template/office/` supplies the starter files, including both compiler configurations.
-- In an office, edit `office.ts`, `config/` and `packages/`. Treat `node_modules/`, `.office/packages/` and `.office/runtime/` as managed output.
+- In an office, edit `office.ts`, optional `packages.ts`, `config/` and `packages/`. Treat `node_modules/`, `.office/packages/` and `.office/runtime/` as managed output.
 
 ## Runtime
 
@@ -300,7 +298,7 @@ The `office` package's plugin connects sessions to Executor as the `office-execu
 Set runtime policy on the existing `Standard` call. For example:
 
 ```ts
-yield* Standard({
+yield* Office.Standard({
   tools: {
     mise: { track: "release" },
     sfw: { track: "release", enabled: true },
@@ -345,7 +343,7 @@ Containers reach a server on the host's loopback through `host.docker.internal`;
 ### Managed OpenCode (Linux with systemd)
 
 ```ts
-yield* Standard({
+yield* Office.Standard({
   opencode: {
     server: {
       url: "http://127.0.0.1:49374",
@@ -380,7 +378,7 @@ Only an OpenCode version mismatch or a verified client takeover triggers reconci
 [Socket Firewall](https://github.com/SocketDev/sfw-free) (`sfw`) runs a package manager behind a local proxy that refuses packages Socket has confirmed as malicious, at any depth of the dependency tree. Every office uses it unless `Standard` turns it off, with `enabled: false` in sfw's entry:
 
 ```ts
-yield* Standard({ tools: { sfw: { track: "release", enabled: false } } });
+yield* Office.Standard({ tools: { sfw: { track: "release", enabled: false } } });
 ```
 
 This controls the managed wrappers, not the firewall required for installing the project.
@@ -426,7 +424,7 @@ The OpenCode server doesn't read your startup files, so its agents' commands get
 Merge jobs and overrides into `Standard`'s `cron` option:
 
 ```ts
-yield* Standard({
+yield* Office.Standard({
   cron: {
     jobs: { "daily-report": { schedule: "0 6 * * *", script: "cron/daily-report.sh" } },
     overrides: {
@@ -473,8 +471,7 @@ The standard selection schedules reference updates at 06:00 UTC, tool maintenanc
 Select `Skills` to deliver standalone skills to `.agents/skills/`. Plugin-provided skills instead follow the [plugin's delivery](docs/opencode-authoring.md). Example inside the selection, with a local `skills/review/SKILL.md` and a Git repository you supply:
 
 ```ts
-// import { Skills } from "@office/core/skills";
-yield* Skills({
+yield* Office.Skills({
   sources: [
     { folder: "skills" },
     {
@@ -548,7 +545,15 @@ export const Notes = Package.declare(import.meta.url, {
 }, definition);
 ```
 
-Import `{ Notes }` from `@me/notes` in `office.ts` and add `yield* Notes({ title: "Field notes" })` to the generator. Run `office install --resolve`, review the lock, then `office typecheck`, `office plan` and `office notes title`. It prints `Field notes` from the current selection. Run `office sync` to publish it; `office settings get notes` now reads the decoded setting. For subsequent source-only edits, typecheck, plan and sync without reinstalling.
+For workspace packages, create `packages.ts` beside `office.ts` and group the factories you use:
+
+```ts
+import { Notes } from "@me/notes";
+
+export const Personal = { Notes } as const;
+```
+
+Add a third import to `office.ts`, `import { Personal } from "./packages";`, then call `yield* Personal.Notes({ title: "Field notes" })` in the generator. Sync tracks edits to `packages.ts` alongside `office.ts`. Run `office install --resolve`, review the lock, then `office typecheck`, `office plan` and `office notes title`. It prints `Field notes` from the current selection. Run `office sync` to publish it; `office settings get notes` now reads the decoded setting. For subsequent source-only edits, typecheck, plan and sync without reinstalling.
 
 **Publishing a collection.** Export each declaration from a separate, non-overlapping folder. Its module must have exactly one runtime export, the result of `Package.declare(import.meta.url, metadata, definition)` from the installed SDK. Its directory is the package root. You can move the definition to `office.ts` in that folder and import its default export, as in the examples below. Export shared handles separately. Include all runtime sources and assets in the Git package's packed files; no install script will build them. Check files and executable modes in a real Git install. A nested `.gitignore` may not survive packing: ship `gitignore.txt` and seed it to the intended `.gitignore` path. A consumer adds the collection as a direct root Git dependency, installs, then imports the desired subpath. See [core's exports and files](package.json).
 
@@ -812,7 +817,7 @@ The following are available from `@office/core`; the selection decides which are
 The `office` package has two settings for skills outside the office that its sessions shouldn't get: `ignore_claude_synced_skills`, on by default, and `ignore_skill_folders`, a list of more folders. OpenCode loads every skill under `~/.config/opencode/skills`, `~/.claude/skills` and `~/.agents/skills` into every session, and its permission rules can only deny a skill by ID, so a folder another program fills, such as the one the Claude desktop app syncs account skills into, has no switch of its own. These are one. `ignore_claude_synced_skills` covers that folder, `~/.claude/skills/synced`, and is on in every office without setting anything; `false` lets those skills load. `ignore_skill_folders` adds folders of your own and never replaces it:
 
 ```ts
-yield* Standard({ office: { ignore_skill_folders: ["~/.agents/skills/unwanted"] } });
+yield* Office.Standard({ office: { ignore_skill_folders: ["~/.agents/skills/unwanted"] } });
 ```
 
 Each folder is an absolute path, one starting with `~` (the home of the server the sessions run on), or one relative to the office root; a folder that doesn't exist hides nothing. After `office sync`, the package's plugin removes every loaded skill whose file is inside one of them, at any depth, from the sessions of the root and every folder below it, while skills beside the folder still load. Nothing lists skill IDs: OpenCode reloads its skills when a folder changes and the plugin removes them again on each load, so a skill added to the folder later never appears, and removing a folder from the settings brings its skills back on the next sync, without a restart either way. A removed skill is gone from the server's skill list for the office's folders, so it is neither offered to the model nor loadable by ID there; sessions outside the office are unaffected.
@@ -1179,7 +1184,7 @@ Office keeps one receipt per unit in `<state>/systemd/<unit>.json`, and nothing 
 
 ### Office's plumbing stays out of Git
 
-Git holds what you author: `office.ts`, `config/`, project manifests, `pnpm-lock.yaml`, `skills.lock` when present, `office.lock`, `packages/<name>/`, `executor-apps/`, `skills/`, docs, your OpenCode config and plugins and skills you manage yourself. It also holds folders that packages declare `committed`, such as `.office/seeds/` (receipts and seed bytes).
+Git holds what you author: `office.ts`, optional `packages.ts`, `config/`, project manifests, `pnpm-lock.yaml`, `skills.lock` when present, `office.lock`, `packages/<name>/`, `executor-apps/`, `skills/`, docs, your OpenCode config and plugins and skills you manage yourself. It also holds folders that packages declare `committed`, such as `.office/seeds/` (receipts and seed bytes).
 
 Sync keeps rebuildable plumbing out of Git with a block in `info/exclude`: `.office/` state except committed folders, `packages/node_modules/`, and the exact paths of Office's plugin and skill deliveries. The plugin receipt records copied folders; the skills receipt records copies and links. Git plugin clone links are recognized by target. Each copy is excluded before its first file. Sync leaves your `.gitignore`, other `info/exclude` lines and Git index alone.
 
@@ -1240,7 +1245,7 @@ The `executor` package manages the office's Executor apps against the Executor t
 - Catalog apps, by catalog ID, in the package's settings:
 
 ```ts
-yield* Executor({ catalog_apps: ["github"] });
+yield* Office.Executor({ catalog_apps: ["github"] });
 ```
 
 `office up` (and so `office setup`) and `office apps deploy` reconcile all three: an app whose upload matches its active version is left alone and not type-checked, so an `office up` with nothing changed deploys nothing; it can still link an app's OpenCode account or print a link to connect another of its accounts. `up` fails when the office has no Executor token yet; `office setup` saves one. Removing a source doesn't uninstall an app or delete its accounts or data. `office check` reports problems only: a missing catalog app, an app not deployed or one on another `apps` version. The package's OpenCode plugin lists the apps in every OpenCode session under "Executor apps", read again on each prompt and sent again only when the list changes: the office's as they are then, the packages' as the last `office sync` recorded them (in `.office/executor/`), and the catalog's. Claude Code sessions don't get the list.
@@ -1294,7 +1299,7 @@ On a new computer, a newly generated identity **cannot** decrypt an existing off
 For a managed OpenCode server, optionally add `server: "secrets/server.enc.json"` (or a `.enc.yaml` path) under `Standard`’s `secrets` option: a flat SOPS file whose values the server gets as environment variables. The `.sops.yaml` rule `office setup` writes, `secrets/.*\.enc\.(json|yaml)$`, covers it. Each variable is an environment secret: declare it with `env: true`, as an office entry of the `secrets` package or a package's `secrets.add`, and set it with `office secrets set`:
 
 ```ts
-yield* Standard({
+yield* Office.Standard({
   opencode: { server: { url: "http://127.0.0.1:49374" } },
   secrets: {
     server: "secrets/server.enc.json",
@@ -1321,7 +1326,7 @@ An environment secret is in the server's environment, so every session's shell, 
 A secret a person provides, such as a service's API key, is kept in the office, encrypted, in one flat SOPS file per owner: `secrets/provided/<package>.enc.json` for a package's, `secrets/provided/office.enc.json` for the office's own. Every file in `secrets/provided/` is such a store, so none is confused with a SOPS file you keep in `secrets/` yourself, such as `office.ts`'s `secrets.server` and `secrets.executor_owner`, whatever a package is called. The `.sops.yaml` rule `office setup` writes, `secrets/.*\.enc\.(json|yaml)$`, covers the folder. The office's own entries and those the required `office` package declares share one owner, `office`, and one store; a name both give is refused when packages load. A package declares the ones it needs (see "Declaring a provided secret"); the office declares its own in the `secrets` package's settings:
 
 ```ts
-yield* Standard({
+yield* Office.Standard({
   secrets: { entries: [{ name: "ROUTER_ADMIN_PASSWORD", label: "Router admin password" }] },
 });
 ```

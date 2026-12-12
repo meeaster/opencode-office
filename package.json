@@ -7,7 +7,7 @@
   "description": "Initialize, sync and run an office: a source-controlled folder of work for OpenCode and Claude Code",
   "officeLauncherProtocol": 1,
   "exports": {
-    ".": "./sdk/selection.ts",
+    ".": "./packages/index.ts",
     "./cli": "./src/project-cli.ts",
     "./sdk": "./sdk/index.ts",
     "./standard": "./packages/standard.ts",

@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { PackageError } from "@office/core/sdk";
-import { Office, withSlot } from "@office/core";
+import { Office, withSlot } from "../sdk/selection.ts";
 import { Cron } from "@office/core/cron";
 import { MiseIntegration } from "@office/core/mise-integration";
 import { Workspace } from "@office/core/office";

@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 test("the authoring fingerprint covers tracked and new paths, bytes and mode, independent of index state", async () => {
-  const inputs = ["office.ts", "config/deep/helper.ts", "package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", "tsconfig.plugins.json",
+  const inputs = ["office.ts", "packages.ts", "config/deep/helper.ts", "package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", "tsconfig.plugins.json",
     "test/plugin-host/package.json", "packages/example/package.json", "packages/example/office.ts", "packages/example/assets/file.ignored"];
   for (const path of inputs) {
     write(path);

@@ -5,7 +5,7 @@ import { runGit } from "../git.ts";
 import { sha256 } from "../lib/hash.ts";
 import { OfficeError } from "../office-error.ts";
 
-const roots = new Set(["office.ts", "package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml"]);
+const roots = new Set(["office.ts", "packages.ts", "package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml"]);
 const generated = new Set([".git", ".office", "node_modules", "target", ".pnpm-store", ".turbo", "coverage"]);
 
 export const realDirectory = Effect.fn("publication.realDirectory")(function* (dir: string) {

@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Effect } from "effect";
 import { Office, loadSelection } from "@office/core";
+import { Standard } from "@office/core/standard";
 import type { Selection } from "@office/core";
 import type { PackageError } from "@office/core/sdk";
 
@@ -13,12 +14,15 @@ test("every official definition selects through its public subpath with resolvab
   const packages = dirname(fileURLToPath(import.meta.resolve("@office/core/standard")));
   const ids = new Set(Array.from(new Bun.Glob("*/office.ts").scanSync(packages), file => file.split("/")[0]));
 
+  expect(Office.Standard).toBe(Standard);
   expect(ids.has("office")).toBe(true);
   for (const id of ids) {
     const exports: Record<string, Factory> = await import(`@office/core/${id}`);
 
     expect(Object.keys(exports), id).toHaveLength(1);
-    const [select] = Object.values(exports);
+    const [[name, select]] = Object.entries(exports);
+
+    expect(Office, id).toHaveProperty(name, select);
     const { packages: selected } = await loadSelection(async () => ({
       default: Office.define({ name: "fixture" }, Effect.asVoid(id === "artifact-share" ? select({ url: "https://example.org" }) : select())),
     }));
