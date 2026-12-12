@@ -11,6 +11,9 @@ pub trait Page: Any {
         &icons::BULLET_LIST
     }
     fn view(&self, ui: &Ui) -> El;
+    fn take_focus(&mut self) -> Option<String> {
+        None
+    }
     fn refresh(&mut self, _api: &mut Api) {}
     fn poll_after(&self) -> Option<Duration> {
         None
@@ -27,6 +30,7 @@ type Action = Box<dyn Fn(&mut dyn Page, &mut Api)>;
 
 pub struct Ui<'a> {
     pub kit: &'a Kit,
+    pub width: f32,
     pub busy: bool,
     package: &'static str,
     dispatch: fn(&'static str, Action) -> TxHandler,
@@ -98,18 +102,26 @@ impl Panel {
         }
     }
 
-    pub fn view<S: Host + 'static>(&self, kit: &Kit) -> El {
+    fn focus_destination(&mut self, tx: &mut Tx) {
+        if let Some(key) = self.page.take_focus() {
+            tx.focus(key, tx.focus_visible());
+        }
+    }
+
+    pub fn view<S: Host + 'static>(&self, kit: &Kit, width: f32) -> El {
         self.page.view(&Ui {
             kit,
+            width,
             busy: self.busy(),
             package: self.package,
             dispatch: |package, action| {
-                TxHandler::new(move |s: &mut S, _| {
+                TxHandler::new(move |s: &mut S, tx| {
                     let panel = s.active();
                     if panel.package != package {
                         return;
                     }
                     action(panel.page.as_mut(), &mut panel.api);
+                    panel.focus_destination(tx);
                     panel.next = None;
                 })
             },
@@ -118,6 +130,9 @@ impl Panel {
 
     pub fn poll(&mut self, visible: bool, now: f64, tx: &mut Tx) -> bool {
         let changed = self.api.drain(self.page.as_mut());
+        if changed && visible {
+            self.focus_destination(tx);
+        }
         if !visible || self.busy() {
             self.next = None;
         } else if let Some(interval) = self.page.poll_after() {

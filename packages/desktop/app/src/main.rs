@@ -95,7 +95,11 @@ impl Desktop {
             .iter()
             .find(|t| t.id == self.theme)
             .map_or_else(|| rune_theme_opencode::kit(dark), |t| t.kit(dark));
-        let mut content = col().grow(1.).shrink().h_full().padding(30.).gap(24.);
+        cx.press_on_return();
+        let (width, _) = cx.window_size();
+        let (rail, padding) = if width < 960. { (180., 16.) } else { (224., 30.) };
+        let page_width = (width - rail - padding * 2.).max(0.);
+        let mut content = col().grow(1.).shrink().h_full().padding(padding).gap(24.);
         if let Some(error) = &self.save_error {
             content = content.child(text(error.clone()).color(k.c.danger.fg));
         }
@@ -122,7 +126,7 @@ impl Desktop {
                         .w_full()
                         .grow(1.)
                         .shrink()
-                        .child(panel.view::<Self>(k)),
+                        .child(panel.view::<Self>(k, page_width)),
                 )
         } else {
             content.child(office_ui::empty(
@@ -131,10 +135,10 @@ impl Desktop {
                 "Enable a package with a desktop page, then run office sync.",
             ))
         };
-        row().w_full().h_full().fill(k.c.bg_base).child(self.sidebar(k)).child(content)
+        row().w_full().h_full().fill(k.c.bg_base).child(self.sidebar(k, rail)).child(content)
     }
 
-    fn sidebar(&self, k: &Kit) -> El {
+    fn sidebar(&self, k: &Kit, width: f32) -> El {
         let mut list =
             col().key("pages").w_full().grow(1.).shrink().gap(4.).scroll(ScrollSpec { stick_bottom: false });
         for (i, panel) in self.panels.iter().enumerate() {
@@ -150,7 +154,7 @@ impl Desktop {
             );
         }
         col()
-            .w(224.)
+            .w(width)
             .h_full()
             .fill(k.c.bg_deep)
             .px(14.)

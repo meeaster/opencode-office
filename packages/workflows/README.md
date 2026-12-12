@@ -22,7 +22,16 @@ reads the same files the plugin writes; no OpenCode connection is needed to
 inspect them. Common credential keys are masked in the configuration view.
 Keep secrets outside workflow files.
 
-Desktop is read-only. Run workflows in OpenCode.
+Desktop is read-only. Run workflows in OpenCode. The catalog filters by
+the latest saved run. Open a workflow for its history and current documents,
+then select a run to inspect its cost by model and role, execution timeline,
+tool calls and individual requests. A narrow window shows the selected
+record in place of its list. Use the named back control to return.
+
+Running totals reflect the latest saved snapshot. A completed run means
+execution finished; check the journal for the outcome. A partial cost covers
+only priced requests. Capture gaps describe missing observations separately
+from missing prices.
 
 ## A workflow
 
