@@ -5,7 +5,6 @@ import type { Skill } from "@opencode/plugin/effect";
 import type { MCPEditor } from "@opencode/plugin/effect/mcp";
 import type { SessionHooks, SessionPrompt } from "@opencode/plugin/effect/session";
 import type { SkillEditor } from "@opencode/plugin/effect/skill";
-import { ensurePluginRuntime } from "@opencode/plugin/runtime";
 import { Effect, Exit, Schema, Scope } from "effect";
 
 import type { AppliedSettings } from "../../sdk/applied-settings.ts";
@@ -55,8 +54,6 @@ const pluginModule = <Host>() => Schema.is(Schema.Struct({
  * `Host` is the plugin's own `Host` type, which a bundle can't carry; without it no context starts the plugin.
  */
 export async function importPlugin<Host = never>(path: string): Promise<HostedPlugin<Host>> {
-  ensurePluginRuntime();
-
   const loaded: unknown = await import(path);
 
   if (!pluginModule<Host>()(loaded)) {

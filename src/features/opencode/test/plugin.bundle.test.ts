@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Version } from "effect";
+import { devDependencies } from "../../../../test/plugin-host/package.json";
 import { failureOf, run } from "../../../../test/support/effect.ts";
 import { importPlugin } from "../../../../test/support/plugin-office.fixture.ts";
 import { writeSdk } from "../../../loader/installed/links.ts";
@@ -37,11 +39,12 @@ async function pulledSet(office: string, plugin: string) {
 
 const plugin = `import { readFileSync } from "node:fs";
 import { Plugin } from "@opencode/plugin/effect";
+import { Effect, Version } from "effect";
 import { officeRootAt } from "@office/sdk/applied-settings";
 import { lib } from "@office/b/lib";
 import { route } from "../route.ts";
 
-export const parts = [lib, route, typeof readFileSync, typeof officeRootAt];
+export const parts = [lib, route, typeof readFileSync, typeof officeRootAt, Version.getCurrentVersion()];
 export default Plugin.define({ id: "a", effect: () => Effect.void });
 `;
 
@@ -55,7 +58,7 @@ test("a pulled plugin bundles the SDK, another package's export and a file outsi
   expect([...files.keys()]).toEqual(["index.js", "rpc.js"]);
   const index = files.get("index.js") ?? "";
 
-  expect([...index.matchAll(/ from "([^"]+)";/g)].map(match => match[1]).sort()).toEqual(["@opencode/plugin/effect", "effect", "fs", "fs", "path"]);
+  expect(new Set([...index.matchAll(/ from "([^"]+)";/g)].map(match => match[1]))).toEqual(new Set(["@opencode/plugin/effect", "effect", "fs", "path"]));
   expect(index).not.toContain(sandbox);
   expect(record.entries).toEqual([".office/packages/a/plugin/index.ts", ".office/packages/a/plugin/rpc.ts"]);
   expect(Object.keys(record.inputs)).toEqual(expect.arrayContaining([".office/node_modules/@office/sdk/applied-settings.ts", ".office/packages/a/route.ts", ".office/packages/b/lib.ts"]));
@@ -65,7 +68,8 @@ test("a pulled plugin bundles the SDK, another package's export and a file outsi
   write(join(delivered, "index.js"), index);
   // Evaluated with only effect and @opencode/plugin supplied, as OpenCode supplies them.
   expect((await importPlugin(join(delivered, "index.js"))).id).toBe("a");
-  expect((await import(join(delivered, "index.js"))).parts).toEqual(["from b", "outside the plugin folder", "function", "function"]);
+  expect(Version.getCurrentVersion()).toBe(devDependencies.effect);
+  expect((await import(join(delivered, "index.js"))).parts).toEqual(["from b", "outside the plugin folder", "function", "function", devDependencies.effect]);
 });
 
 test("the same sources bundle to the same bytes in offices at different paths", async () => {

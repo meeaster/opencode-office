@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Version } from "effect";
 
 import { effectCheck, versionChecks } from "../../../../src/commands/check/repository.ts";
 import type { Office } from "../../../../src/office.ts";
@@ -57,6 +58,7 @@ test("an Executor downgrade is reported as pending and refused", async () => {
 });
 
 test("the executable's effect is an exact version, which the drift check and the install command name", () => {
+  expect(Version.getCurrentVersion()).toBe(effectVersion);
   expect(effectVersion).toMatch(/^\d+\.\d+\.\d+$/);
 });
 

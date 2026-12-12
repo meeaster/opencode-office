@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src", "test", "packages", "sdk", "bin/office", "bin/scratch-office-mise.ts", "bin/trace-tree", "bin/trace-tree.ts", "bin/vendor-artifact-share.ts", "bin/vendor-typescript-lint.ts"],
+  // Executor app sources a package ships: `office apps deploy` type-checks them against the `apps`
+  // version Executor serves. A panel's sources type-check with its own build (`pnpm run typecheck` in its gui/).
+  "exclude": ["packages/*/executor-app", "packages/*/gui", "packages/*/plugin", "test/plugin-host", "test/support/plugin-office.fixture.ts", "**/plugin.*.ts"]
+}

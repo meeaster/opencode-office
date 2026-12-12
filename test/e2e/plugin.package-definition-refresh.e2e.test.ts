@@ -5,12 +5,13 @@ import { Schema } from "effect";
 import { Resolved } from "../../packages/references/resolved.ts";
 import { git } from "../support/git.ts";
 import { definitionFixture } from "../support/package-definition.fixture.ts";
+import { promptEntries } from "../support/plugin.prompt.ts";
 import { definitionText, writePackage } from "../support/test-package.ts";
 
 /** resolved.json as the references package writes it; the decode rejects a field it doesn't write. */
 const ResolvedFile = Schema.fromJsonString(Schema.Struct({ references: Schema.Array(Resolved) }));
 
-const { root, marker, write, read, commit, prompt, promptEntries, fixture, pausedRefresh, published } = definitionFixture();
+const { root, marker, write, read, commit, bin, fixture, pausedRefresh, published } = definitionFixture();
 const handle = 'const references = Registry.define({id:"references",schema:Schema.Struct({})});';
 
 const headOf = (repo: string) => git(["rev-parse", "HEAD"], repo);
@@ -41,7 +42,7 @@ packages: [${[`{name: references, settings: {entries: [{name: ${owner}, url: ${w
   const add = (name: string, url = wanted) => `yield* references.add(ctx, {name:"${name}",url:"${url}"});`;
   const broken = () => definition(`${add("partial")} yield* Effect.promise(() => Promise.resolve()); return yield* new PackageError({message: "collector interrupted"});`);
   const list = () => published(dir);
-  const session = async (folder: string) => (await promptEntries(dir, folder, ["references"])).references ?? "";
+  const session = async (folder: string) => (await promptEntries(bin, dir, folder, ["references"])).references ?? "";
 
   rmSync(applied);
   configure([manual, aws]);
@@ -112,7 +113,7 @@ packages: [${[`{name: references, settings: {entries: [{name: ${owner}, url: ${w
     expect(text).toContain("references/floci/`: ");
     expect(text).toContain("(package aws-emulator)");
     expect(text).toContain("- `references/manual/` (package manual)");
-    expect(await prompt(dir, folder)).not.toContain("references/manual/");
+    expect((await promptEntries(bin, dir, folder)).office ?? "").not.toContain("references/manual/");
   }
 
   expect(await session(nested)).toBe(await session(dir));

@@ -134,7 +134,7 @@ test("the plugin registers workflows out of the skill list and write-workflow in
 
   write(join(office, "workflows/demo-allow/config.json"), '{"value":7}');
   write(join(office, "workflows/demo-allow/tools/measure.ts"), `
-    import { Schema } from "${import.meta.resolve("effect")}"
+    import { Schema } from "effect"
     export default {
       description: "Read the configured value", input: Schema.Struct({}), output: Schema.Int,
       execute: (_, ctx) => ctx.config.value,

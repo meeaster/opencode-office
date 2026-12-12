@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
 import { officePlugin, replacePackage } from "../../../test/support/plugin-office.fixture.ts";
 import type { Host } from "../plugin/index.ts";
-import { startBrowser } from "./session.fixture.ts";
+import { startBrowser } from "./plugin.session.fixture.ts";
 import { run } from "../../../test/support/effect.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "browser-plugin-"));
@@ -38,7 +38,7 @@ test("a host session takes only the activated agent-browser, ignoring a misleadi
   mkdirSync(bin);
   writeFileSync(shim, misleading, { mode: 0o755 });
 
-  const child = Bun.spawn([process.execPath, join(import.meta.dir, "host-tools.fixture.ts"), office], {
+  const child = Bun.spawn([process.execPath, "--preload", join(import.meta.dir, "../../../test/plugin-host/preload.ts"), join(import.meta.dir, "plugin.host-tools.fixture.ts"), office], {
     env: { HOME: office, PATH: bin },
     stderr: "pipe",
   });

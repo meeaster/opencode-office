@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { importPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import type { Host } from "../plugin/index.ts";
-import { startBrowser } from "./session.fixture.ts";
+import { startBrowser } from "./plugin.session.fixture.ts";
 
 const office = process.argv[2];
 const plugin = await importPlugin<Host>(join(office, ".opencode/plugins/browser/index.js"));

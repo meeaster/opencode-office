@@ -136,7 +136,7 @@ test("the office and references plugins' bundles load in a fresh process: the gu
     const out = join(root, `bundle-${name}.txt`);
     const script = `
       (await import(${JSON.stringify(Bun.resolveSync("@opencode/plugin/runtime", import.meta.dir))})).ensurePluginRuntime();
-      const { Effect, Exit, Scope } = await import(${JSON.stringify(Bun.resolveSync("effect", import.meta.dir))});
+      const { Effect, Exit, Scope } = await import("effect");
       const plugin = (await import(${JSON.stringify(join(dir, `.opencode/plugins/${name}/index.js`))})).default;
       const hooks = [];
       let text = "";

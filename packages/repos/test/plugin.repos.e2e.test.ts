@@ -8,9 +8,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, 
 import { join } from "node:path";
 import { git } from "../../../test/support/git.ts";
 import { definitionFixture, miseRelease } from "../../../test/support/package-definition.fixture.ts";
+import { promptEntries } from "../../../test/support/plugin.prompt.ts";
 import { fakeRegistry } from "../../../test/support/test-package.ts";
 
-const { root, bin, write, commit, fixture, promptEntries } = definitionFixture({ second: false });
+const { root, bin, write, commit, fixture } = definitionFixture({ second: false });
 
 /** A bare upstream with a commit on main and, when asked, a `release` branch one commit ahead; its work tree pushes to it. */
 function upstream(name: string, release = false) {
@@ -36,7 +37,7 @@ function upstream(name: string, release = false) {
 
 /** The `repos` entry the office's installed repos plugin attaches to a session in `folder`, or "" for none. */
 async function inventoryOf(dir: string, folder = dir) {
-  return (await promptEntries(dir, folder, ["repos"])).repos ?? "";
+  return (await promptEntries(bin, dir, folder, ["repos"])).repos ?? "";
 }
 
 /** Commands run in `folder` or naming it. */
@@ -261,8 +262,8 @@ test("every session gets the whole inventory, missing local checkouts included, 
   write(o.path("repos/alpha/AGENTS.md"), "# Alpha's own instructions\n");
 
   // The installed plugin attaches the same text at the root and inside a checkout, beside the office guidance.
-  const atRoot = await promptEntries(o.dir, o.dir, ["office", "repos"]);
-  const inside = await promptEntries(o.dir, o.path("repos/alpha"), ["office", "repos"]);
+  const atRoot = await promptEntries(bin, o.dir, o.dir, ["office", "repos"]);
+  const inside = await promptEntries(bin, o.dir, o.path("repos/alpha"), ["office", "repos"]);
 
   expect(atRoot.repos).toContain("# Working repositories");
   expect(atRoot.repos).toContain("- `repos/alpha/`: The alpha project\n- `repos/life/`: Personal planning (local only, missing here)");

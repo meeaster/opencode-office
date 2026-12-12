@@ -12,13 +12,14 @@ import { identity, applyHostSops } from "../../../../packages/secrets/test/sops.
 import { run } from "../../../../test/support/effect.ts";
 import { fakeExecutor } from "../../../../packages/executor/test/fake-executor.ts";
 import { definitionFixture } from "../../../../test/support/package-definition.fixture.ts";
+import { promptEntries } from "../../../../test/support/plugin.prompt.ts";
 import type { DefinitionFixture } from "../../../../test/support/package-definition.fixture.ts";
 import { importPlugin, mcpEditor, startPlugin } from "../../../../test/support/plugin-office.fixture.ts";
 import type { Host as DesignHost } from "../../../../packages/design/plugin/index.ts";
 import { rig } from "../../../../test/support/office-up.fixture.ts";
 import { toolPath } from "../../../tool.ts";
 
-const { exe, write, fixture, promptEntries } = definitionFixture({ second: false });
+const { exe, bin, write, fixture } = definitionFixture({ second: false });
 
 let executor: ReturnType<typeof fakeExecutor>;
 
@@ -72,7 +73,7 @@ function cache(f: DefinitionFixture) {
 
 /** The `executor` entry the office's installed executor plugin attaches to a session, or "" for none. */
 async function appsEntry(f: DefinitionFixture) {
-  return (await promptEntries(f.dir, f.dir, ["executor"])).executor ?? "";
+  return (await promptEntries(bin, f.dir, f.dir, ["executor"])).executor ?? "";
 }
 
 function select(f: DefinitionFixture, entries: string) {

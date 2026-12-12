@@ -1,6 +1,6 @@
 import { mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 const root = process.env.OFFICE_TEST_ROOT;
 
@@ -17,3 +17,8 @@ Object.assign(process.env, {
   OFFICE_MACHINE_RECORD: join(scratch, "machine.json"), OFFICE_MISE_CONFIG_DIR: join(scratch, "mise-config"),
   OFFICE_MACHINE_DIR: join(scratch, "office-data"), OFFICE_SYSTEMD_USER_DIR: join(scratch, "systemd-user"), OFFICE_SYSTEM_PLATFORM: "",
 });
+
+// --isolate runs this before each file's static imports, including the host fakes' Effect.
+if (basename(Bun.main).startsWith("plugin.")) {
+  await import(join(import.meta.dir, "../plugin-host/preload.ts"));
+}

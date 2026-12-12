@@ -11,14 +11,14 @@
     "test": "./bin/test --compile --parallel=8 --path-ignore-patterns='**/*.e2e.test.ts'",
     "test:e2e": "./bin/test --compile --parallel=8 e2e.test",
     "test:all": "./bin/test --compile --parallel=8 --timings=target/test-timings.json --update-timings",
-    "typecheck": "effect-tsgo tsc --noEmit",
+    "typecheck": "effect-tsgo tsc -p tsconfig.office.json --noEmit && effect-tsgo tsc -p tsconfig.plugins.json --noEmit",
     "lint:effect": "pnpm run typecheck",
     "vendor-artifact-share": "bun bin/vendor-artifact-share.ts",
     "vendor-typescript-lint": "bun bin/vendor-typescript-lint.ts"
   },
   "dependencies": {
-    "@effect/platform-bun": "4.1.0",
-    "effect": "4.1.0",
+    "@effect/platform-bun": "4.2.1",
+    "effect": "4.2.1",
     "yaml": "2.9.1"
   },
   "devDependencies": {

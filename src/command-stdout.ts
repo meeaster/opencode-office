@@ -59,7 +59,8 @@ export const writeResult = (text: string, { exact = false }: { exact?: boolean }
 export const divertStdout = Effect.sync((): Effect.Effect<void> => {
   const { dup, dup2, close, lseek } = load().symbols;
   const offset = (fd: number) => Number(lseek(fd, 0, 1));
-  const at = offset(1);
+  // Access stdout before redirecting: Bun duplicates fd 1 and records its terminal type lazily.
+  const at = offset(process.stdout.fd);
   // Descriptors on standard output's file, standard error's among them when it is that file too.
   const candidates = [2, ...readdirSync("/dev/fd").map(Number).filter(fd => fd > 2)].filter(fd => sameFile(fd, 1));
   let shared = candidates;
