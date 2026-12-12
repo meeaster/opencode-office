@@ -23,16 +23,16 @@
   },
   "devDependencies": {
     "@cloudflare/oxlint-config": "0.2.0",
-    "@effect/tsgo": "0.73.7",
+    "@effect/tsgo": "0.76.2",
     "@nkzw/eslint-plugin": "3.0.0",
     "@nkzw/oxlint-config": "4.1.0",
-    "@opencode/plugin": "2.4.2",
-    "@pierre/highlights": "0.5.1",
-    "@types/bun": "1.4.4",
+    "@opencode/plugin": "2.5.0",
+    "@pierre/highlights": "0.7.0",
+    "@types/bun": "1.4.5",
     "eslint-plugin-no-only-tests": "3.4.0",
-    "oxlint": "1.95.0",
+    "oxlint": "1.97.0",
     "pele": "1.13.0",
-    "tsrs": "7.1.0-beta.tsrs6",
+    "tsrs": "7.1.0-rc.2",
     "typescript": "7.0.2"
   }
 }

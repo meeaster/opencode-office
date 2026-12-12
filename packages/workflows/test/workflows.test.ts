@@ -23,6 +23,7 @@ import { text } from "../plugin/index.ts";
 import { afterTheRun, parseWorkflow } from "../workflow.ts";
 
 const caller: Tool.Context = {
+  tool: { call: name => Effect.die(`unexpected tool call: ${name}`) },
   sessionID: Schema.decodeUnknownSync(SessionID)("ses_caller"),
   agent: Schema.decodeUnknownSync(Agent.ID)("build"),
   messageID: Schema.decodeUnknownSync(MessageID)("msg_caller"),

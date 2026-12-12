@@ -6,6 +6,7 @@ import { MessageID, SessionID } from "../../../test/support/plugin-office.fixtur
 import { compactSessionTool } from "../plugin/compact-session.ts";
 
 const caller: Tool.Context = {
+  tool: { call: name => Effect.die(`unexpected tool call: ${name}`) },
   sessionID: Schema.decodeUnknownSync(SessionID)("ses_caller"),
   agent: Schema.decodeUnknownSync(Agent.ID)("build"),
   messageID: Schema.decodeUnknownSync(MessageID)("msg_caller"),

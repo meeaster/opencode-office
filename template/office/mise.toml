@@ -4,4 +4,4 @@
 # The tools the office CLI itself runs (SOPS, age and gh) are
 # the office package's shared tools: pinning one here too only overrides it in the office's folders.
 [tools]
-node = "26.13.1"
+node = "26.14.0"

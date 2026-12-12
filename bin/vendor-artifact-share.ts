@@ -48,7 +48,7 @@ const highlights = pinned("@pierre/highlights");
 const highlightsDir = join(root, "node_modules/@pierre/highlights");
 
 const bundle = await Bun.build({
-  entrypoints: [join(highlightsDir, "dist/default.js")],
+  entrypoints: [join(highlightsDir, "dist/index.js")],
   target: "bun",
   format: "esm",
   banner: `// ${highlights.name} ${highlights.version}, bundled by bin/vendor-artifact-share.ts in opencode-office; don't edit.`,
@@ -194,7 +194,7 @@ Third-party libraries the site build uses, committed here so an office needs not
 | Folder | Package | Version | Licence | npm integrity | How |
 |---|---|---|---|---|---|
 | \`pele/\` | [${pele.name}](https://www.npmjs.com/package/${pele.name}) | ${pele.version} | ${pele.license} (\`pele/LICENSE\`) | \`${pele.integrity}\` | \`dist/pele.js\` copied as published |
-| \`highlights/\` | [${highlights.name}](https://www.npmjs.com/package/${highlights.name}) | ${highlights.version} | ${highlights.license} (\`highlights/LICENSE.md\`, \`highlights/NOTICE.md\`) | \`${highlights.integrity}\` | \`dist/default.js\` bundled by \`Bun.build\` into one module, its WebAssembly inlined as base64 |
+| \`highlights/\` | [${highlights.name}](https://www.npmjs.com/package/${highlights.name}) | ${highlights.version} | ${highlights.license} (\`highlights/LICENSE.md\`, \`highlights/NOTICE.md\`) | \`${highlights.integrity}\` | \`dist/index.js\` bundled by \`Bun.build\` into one module, its WebAssembly inlined as base64 |
 
 The share-artifact skill's diagram references (\`skills/share-artifact/references/\`) are written by the same command: Mermaid's documentation examples from Pele's test corpus, \`tests/corpus/<type>-docs.json\` in [${peleRepo}](https://github.com/${peleRepo}) at tag \`${pele.version}\`, commit \`${peleCommit}\`, each file checked against its blob hash there. An example is kept only when it renders as a page's mermaid block does and sets no colour or theme. Mermaid's documentation and Pele are both MIT licensed; \`references/LICENSE\` holds both notices.
 `,
