@@ -1,5 +1,6 @@
 import { Office as SelectionOffice } from "../sdk/selection.ts";
 import { Standard } from "./standard.ts";
+import { AgentDesktop } from "@office/core/agent-desktop";
 import { ArtifactShare } from "@office/core/artifact-share";
 import { AwsEmulator } from "@office/core/aws-emulator";
 import { Baku } from "@office/core/baku";
@@ -38,6 +39,7 @@ export type { Call, OfficeIdentity, PackageMetadata, SelectedOffice, SelectedPac
 export const Office = {
   ...SelectionOffice,
   Standard,
+  AgentDesktop,
   ArtifactShare,
   AwsEmulator,
   Baku,

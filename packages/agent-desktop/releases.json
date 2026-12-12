@@ -1,0 +1,18 @@
+[
+  {
+    "version": "1.3.0",
+    "published": "2026-11-12T22:31:39Z",
+    "archive": "511d5625a4c5d9e592d161369211f2d53cb36573a5022722bb9831d784c26c68",
+    "digests": {
+      "agent-desktop.exe": "sha256:f7f161f1ddd0b072235d0531f8a3176a99288c7632c1be3aabef21f864457d94"
+    }
+  },
+  {
+    "version": "1.3.1",
+    "published": "2026-11-13T21:02:21Z",
+    "archive": "6ee4b1e078f4e78792e79f16e32e4a78b9919464aa3c55629b7e27ed53a08c13",
+    "digests": {
+      "agent-desktop.exe": "sha256:a7ef5e539fb97287a35eb9ed49d3803b4d6bd705bc4106eb28617229f9be679e"
+    }
+  }
+]

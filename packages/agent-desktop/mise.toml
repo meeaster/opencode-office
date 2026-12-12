@@ -1,0 +1,2 @@
+[tasks.stage]
+run = "bash stage.sh"
