@@ -3,7 +3,8 @@
   "description": "OpenCode's native launcher, installed by its own installer and upgraded daily, and delivery of package plugins, desktop panels and configuration to the managed server.",
   "private": true,
   "exports": {
-    ".": "./handles.ts"
+    ".": "./handles.ts",
+    "./prices": "./prices.ts"
   },
   "office": {
     "definition": "./office.ts",
