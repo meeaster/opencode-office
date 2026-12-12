@@ -34,7 +34,7 @@ const sources = Effect.fnUntraced(function* (root: string) {
 export function unit(port: number): UserUnitOptions {
   return {
     id: "api",
-    restartWhenChanged: ["serve.sh", "server.ts", "office.ts", "handles.ts"],
+    restartWhenChanged: ["serve.sh", "server.ts", "events.ts", "office.ts", "handles.ts"],
     render: (facts, entries) => Effect.gen(function* () {
       const versions = [];
 

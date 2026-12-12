@@ -19,10 +19,26 @@ Select [Desktop](../desktop/README.md) and `systemd` alongside `workflows` to
 get a native Windows page independent of any session. Browse workflows, read
 their README, configuration and journal, and inspect saved runs. The page
 reads the same files the plugin writes; no OpenCode connection is needed to
-inspect them. Common credential keys are masked in the configuration view.
+inspect them. Config highlights JSON using the active theme and masks values
+under common credential keys.
 Keep secrets outside workflow files.
 
-Desktop is read-only. Run workflows in OpenCode.
+Desktop is read-only. Run workflows in OpenCode. The catalog filters by
+the latest saved run. Open a workflow for its history and current documents,
+then select a run to inspect its cost by model and role, execution timeline,
+tool calls and individual requests. A narrow window shows the selected
+record in place of its list. Use the named back control to return.
+
+Desktop watches `workflows/` for catalog, README, config, journal and run
+changes. It follows the snapshots OpenCode saves, including new runs and
+their final status, and file edits made outside OpenCode. The selected tab,
+page and record stay in place. After a service restart Desktop reconnects
+and reads a new snapshot. Use **Refresh** to reload the current view.
+
+Running totals reflect the latest saved snapshot. A completed run means
+execution finished; check the journal for the outcome. A partial cost covers
+only priced requests. Capture gaps describe missing observations separately
+from missing prices.
 
 ## A workflow
 

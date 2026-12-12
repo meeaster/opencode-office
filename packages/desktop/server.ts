@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Effect, FileSystem, Schema } from "effect";
 import { PackageError } from "@office/sdk";
 import type { Lifecycle, PackageServices } from "@office/sdk";
+import { eventHub } from "./events.ts";
 import { desktop } from "./handles.ts";
 import { Port } from "./settings.ts";
 import type { Settings } from "./settings.ts";
@@ -45,7 +46,9 @@ const listen = Effect.fn("desktop.listen")(function* ({ office, entries, setting
     return yield* new PackageError({ message: "desktop connection settings changed; run office sync" });
   }
   const run = Effect.runPromiseWith(yield* Effect.context<PackageServices>());
-  const handlers = new Map(entries(desktop.apis).map(({ owner, value }) => [owner, value.handle]));
+  const apis = entries(desktop.apis);
+  const handlers = new Map(apis.map(({ owner, value }) => [owner, value.handle]));
+  const events = yield* eventHub(office, new Map(apis.flatMap(({ owner, value }) => value.events ? [[owner, value.events]] : [])));
   const { host } = new URL(`http://127.0.0.1:${port}`);
 
   return yield* Effect.acquireRelease(
@@ -71,6 +74,9 @@ const listen = Effect.fn("desktop.listen")(function* ({ office, entries, setting
           }
           if (request.method !== "GET") {
             return Response.json({ error: "Desktop is read-only" }, { status: 405, headers: { Allow: "GET" } });
+          }
+          if (pathname === "/events") {
+            return events(request.signal);
           }
           const match = /^\/api\/([^/]+)(\/.*)?$/.exec(pathname);
           const handle = match && handlers.get(match[1]);

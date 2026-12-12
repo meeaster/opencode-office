@@ -1,9 +1,10 @@
 mod client;
+mod events;
 pub use client::{Api, Reply};
 use rune::{El, Icon, Tx, TxHandler, Waker, col, icon, text};
 use rune_kit_core::{Button, Kit};
 pub use rune_theme_opencode::icons;
-use std::{any::Any, time::Duration};
+use std::{any::Any, collections::BTreeSet};
 
 pub trait Page: Any {
     fn title(&self) -> &'static str;
@@ -11,10 +12,17 @@ pub trait Page: Any {
         &icons::BULLET_LIST
     }
     fn view(&self, ui: &Ui) -> El;
-    fn refresh(&mut self, _api: &mut Api) {}
-    fn poll_after(&self) -> Option<Duration> {
+    fn take_focus(&mut self) -> Option<String> {
         None
     }
+    fn refresh(&mut self, _api: &mut Api) {}
+    fn live(&self) -> bool {
+        false
+    }
+    fn changed(&mut self, _keys: &BTreeSet<String>, api: &mut Api) {
+        self.refresh(api);
+    }
+    fn idle(&mut self, _api: &mut Api) {}
 }
 
 impl dyn Page {
@@ -27,6 +35,7 @@ type Action = Box<dyn Fn(&mut dyn Page, &mut Api)>;
 
 pub struct Ui<'a> {
     pub kit: &'a Kit,
+    pub width: f32,
     pub busy: bool,
     package: &'static str,
     dispatch: fn(&'static str, Action) -> TxHandler,
@@ -79,12 +88,12 @@ pub struct Panel {
     pub package: &'static str,
     pub page: Box<dyn Page>,
     api: Api,
-    next: Option<f64>,
+    inbox: events::Inbox,
 }
 
 impl Panel {
     pub fn new(package: &'static str, page: Box<dyn Page>, wake: Waker) -> Self {
-        Self { package, page, api: Api::new(package, wake), next: None }
+        Self { package, page, api: Api::new(package, wake), inbox: Default::default() }
     }
 
     pub fn busy(&self) -> bool {
@@ -92,47 +101,55 @@ impl Panel {
     }
 
     pub fn refresh(&mut self) {
-        self.next = None;
         if !self.busy() {
+            self.inbox.lock().unwrap().take();
             self.page.refresh(&mut self.api);
         }
     }
 
-    pub fn view<S: Host + 'static>(&self, kit: &Kit) -> El {
+    fn focus_destination(&mut self, tx: &mut Tx) {
+        if let Some(key) = self.page.take_focus() {
+            tx.focus(key, tx.focus_visible());
+        }
+    }
+
+    pub fn view<S: Host + 'static>(&self, kit: &Kit, width: f32) -> El {
         self.page.view(&Ui {
             kit,
+            width,
             busy: self.busy(),
             package: self.package,
             dispatch: |package, action| {
-                TxHandler::new(move |s: &mut S, _| {
+                TxHandler::new(move |s: &mut S, tx| {
                     let panel = s.active();
                     if panel.package != package {
                         return;
                     }
                     action(panel.page.as_mut(), &mut panel.api);
-                    panel.next = None;
+                    panel.focus_destination(tx);
                 })
             },
         })
     }
 
-    pub fn poll(&mut self, visible: bool, now: f64, tx: &mut Tx) -> bool {
+    pub fn poll(&mut self, visible: bool, tx: &mut Tx) -> bool {
         let changed = self.api.drain(self.page.as_mut());
-        if !visible || self.busy() {
-            self.next = None;
-        } else if let Some(interval) = self.page.poll_after() {
-            let due = now + interval.as_secs_f64();
-            let next = *self.next.get_or_insert(due);
-            if now >= next {
-                self.refresh();
-                if !self.busy() {
-                    self.next = Some(due);
-                    tx.wake_at_key(rune::WakeKey::new(1), due);
-                }
-                return true;
-            }
-            tx.wake_at_key(rune::WakeKey::new(1), next);
+        if !visible {
+            return false;
         }
-        changed
+        if changed {
+            self.focus_destination(tx);
+        }
+        if self.busy() {
+            return changed;
+        }
+        let pending = self.inbox.lock().unwrap().take();
+        if let Some(keys) = pending {
+            self.page.changed(&keys, &mut self.api);
+        }
+        if !self.busy() {
+            self.page.idle(&mut self.api);
+        }
+        changed || self.busy()
     }
 }

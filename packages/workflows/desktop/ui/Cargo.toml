@@ -5,6 +5,6 @@ edition = "2024"
 
 [dependencies]
 rune.workspace = true
-rune-kit-core = { workspace = true, features = ["markdown"] }
+rune-kit-core = { workspace = true, features = ["markdown", "syntax"] }
 serde_json.workspace = true
 office-ui.workspace = true

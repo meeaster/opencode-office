@@ -13,6 +13,7 @@ const MODES: [&str; 3] = ["System", "Light", "Dark"];
 
 struct Desktop {
     office: String,
+    bookend: rune::Pixels,
     panels: Vec<Panel>,
     selected: usize,
     settings: bool,
@@ -47,6 +48,7 @@ impl Desktop {
             .map_or_else(|| "opencode".into(), |t| t.id.clone());
         Self {
             office: connection["office"].as_str().unwrap_or("Office").into(),
+            bookend: rune::Pixels::from_rgba(96, 96, include_bytes!(concat!(env!("OUT_DIR"), "/bookend.rgba")).to_vec()),
             panels: vec![],
             selected: 0,
             settings: false,
@@ -63,7 +65,10 @@ impl Desktop {
         self.panels = pages().into_iter().map(|(id, page)| Panel::new(id, page, wake.clone())).collect();
         let saved = read(self.preferences.clone());
         self.selected = self.panels.iter().position(|p| p.package == saved["page"]).unwrap_or(0);
-        if let Some(panel) = self.panels.get_mut(self.selected) {
+        Panel::subscribe(&self.panels, wake);
+        if let Some(panel) = self.panels.get_mut(self.selected)
+            && !panel.page.live()
+        {
             panel.refresh();
         }
     }
@@ -76,10 +81,10 @@ impl Desktop {
             .map(|e| format!("Cannot save preferences: {e}"));
     }
 
-    fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+    fn poll(&mut self, _now: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
         for (i, panel) in self.panels.iter_mut().enumerate() {
-            changed |= panel.poll(!self.settings && self.selected == i, now, tx);
+            changed |= panel.poll(!self.settings && self.selected == i, tx);
         }
         changed
     }
@@ -95,7 +100,11 @@ impl Desktop {
             .iter()
             .find(|t| t.id == self.theme)
             .map_or_else(|| rune_theme_opencode::kit(dark), |t| t.kit(dark));
-        let mut content = col().grow(1.).shrink().h_full().padding(30.).gap(24.);
+        cx.press_on_return();
+        let (width, _) = cx.window_size();
+        let (rail, padding) = if width < 960. { (180., 16.) } else { (224., 30.) };
+        let page_width = (width - rail - padding * 2.).max(0.);
+        let mut content = col().grow(1.).shrink().h_full().padding(padding).gap(24.);
         if let Some(error) = &self.save_error {
             content = content.child(text(error.clone()).color(k.c.danger.fg));
         }
@@ -122,7 +131,7 @@ impl Desktop {
                         .w_full()
                         .grow(1.)
                         .shrink()
-                        .child(panel.view::<Self>(k)),
+                        .child(panel.view::<Self>(k, page_width)),
                 )
         } else {
             content.child(office_ui::empty(
@@ -131,10 +140,10 @@ impl Desktop {
                 "Enable a package with a desktop page, then run office sync.",
             ))
         };
-        row().w_full().h_full().fill(k.c.bg_base).child(self.sidebar(k)).child(content)
+        row().w_full().h_full().fill(k.c.bg_base).child(self.sidebar(k, rail)).child(content)
     }
 
-    fn sidebar(&self, k: &Kit) -> El {
+    fn sidebar(&self, k: &Kit, width: f32) -> El {
         let mut list =
             col().key("pages").w_full().grow(1.).shrink().gap(4.).scroll(ScrollSpec { stick_bottom: false });
         for (i, panel) in self.panels.iter().enumerate() {
@@ -150,7 +159,7 @@ impl Desktop {
             );
         }
         col()
-            .w(224.)
+            .w(width)
             .h_full()
             .fill(k.c.bg_deep)
             .px(14.)
@@ -163,14 +172,7 @@ impl Desktop {
                     .px(8.)
                     .pt(6.)
                     .pb(20.)
-                    .child(
-                        el().w(34.)
-                            .h(34.)
-                            .center()
-                            .radius(9.)
-                            .fill(k.c.bg_inverse)
-                            .child(icon(&icons::WORKSPACE_ISOLATED, 22.).color(k.c.text_inverse)),
-                    )
+                    .child(el().w(34.).h(34.).pixels(&self.bookend))
                     .child(
                         col()
                             .gap(2.)
@@ -299,6 +301,15 @@ fn choice(k: &Kit, label: &str, selected: bool) -> El {
 }
 
 fn main() {
+    if !rune::is_headless() {
+        let exe = std::env::current_exe().expect("Office Desktop executable");
+        let owner = fs::read_to_string(exe.with_file_name(".office-desktop")).unwrap_or_default();
+        if !rune::single_instance(&format!("office.desktop.{owner}")) {
+            return;
+        }
+        #[cfg(windows)]
+        rune::set_app_icon_resource(1);
+    }
     let mut spec = AppSpec::new("Office Desktop", (1080., 720.), Desktop::new, Desktop::view);
     spec.fonts = rune_theme_opencode::FONTS;
     spec.families = rune_theme_opencode::FAMILIES;

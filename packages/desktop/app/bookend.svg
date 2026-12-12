@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Office Desktop — Bookend</title>
+  <defs>
+    <linearGradient id="shelf" x2=".2" y2="1">
+      <stop stop-color="#caaaff"/>
+      <stop offset=".5" stop-color="#9361f7"/>
+      <stop offset="1" stop-color="#6131ce"/>
+    </linearGradient>
+    <linearGradient id="lip">
+      <stop stop-color="#ae87ff"/>
+      <stop offset="1" stop-color="#7040dc"/>
+    </linearGradient>
+    <linearGradient id="spine" x2=".3" y2="1">
+      <stop stop-color="#e1cbff"/>
+      <stop offset="1" stop-color="#9f79ff"/>
+    </linearGradient>
+    <linearGradient id="lean" x2=".2" y2="1">
+      <stop stop-color="#86f7ef"/>
+      <stop offset=".5" stop-color="#25cbd7"/>
+      <stop offset="1" stop-color="#0385b8"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#shelf)" d="M4 9Q4 6 7 6H13Q16 6 16 9V43Q16 48 21 48H57Q60 48 60 51V56Q60 60 56 60H14Q4 60 4 50Z"/>
+  <path fill="url(#lip)" d="M16 42Q16 48 22 48H57Q60 48 60 51H25Q16 51 16 42"/>
+  <rect x="20" y="12" width="12" height="32" rx="3" fill="url(#spine)"/>
+  <rect x="36" y="10" width="13" height="37" rx="3" transform="rotate(-17 36 10)" fill="url(#lean)"/>
+</svg>

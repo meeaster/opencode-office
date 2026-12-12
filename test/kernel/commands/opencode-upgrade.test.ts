@@ -74,7 +74,7 @@ function fixture(): void {
 
   mkdirSync(join(pkg, "scripts"), { recursive: true });
 
-  for (const file of ["office.ts", "floors.ts", "package.json"]) {
+  for (const file of ["office.ts", "floors.ts", "desktop.ts", "package.json"]) {
     copyFileSync(toolPath(`packages/office/${file}`), join(pkg, file));
   }
   cpSync(toolPath("packages/office/scripts"), join(pkg, "scripts"), { recursive: true });

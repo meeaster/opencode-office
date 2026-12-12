@@ -16,7 +16,7 @@ function fixture() {
   return {
     dir, workflow,
     get: (path: string) => run(handle({
-      office: { dir, name: "demo", launcher: "office" }, path, request: new Request("http://fixture/api/workflows" + path),
+      office: { dir, name: "demo", launcher: "office" }, path: path.split("?")[0], request: new Request("http://fixture/api/workflows" + path),
     })),
     [Symbol.dispose]() { rmSync(dir, { recursive: true, force: true }); },
   };
@@ -48,7 +48,7 @@ test("Desktop discovers only local workflows, hides skill bodies and refuses lin
   expect((await get("/release/launch")).status).toBe(404);
 });
 
-test("history polls atomic snapshots, newest first, with execution detail only on the run route", async () => {
+test("history reads atomic snapshots, newest first, with execution detail only on the run route", async () => {
   using office = fixture();
   const { workflow, get } = office;
   const root = execution("ses_release", 42);
@@ -72,4 +72,17 @@ test("history polls atomic snapshots, newest first, with execution detail only o
     status: "completed", durationMs: 33, executions: [{ sessionId: "ses_release" }], requests: [], tools: [], summary: { requests: 0 },
   });
   expect((await get("/release/runs/missing")).status).toBe(404);
+
+  const old = "1970-01-01T00-00-00.001Z_old.json";
+  const latest = "1970-01-01T00-00-00.042Z_new.json";
+  writeFileSync(join(workflow, "runs", old), "not valid JSON");
+  expect((await get("/release")).status).toBe(500);
+  const change = await (await get(`/release?file=${latest}&documents`)).json();
+  expect(change).toMatchObject({ journal: "Started release", runs: [{ runId: "new", status: "completed" }] });
+  expect(await (await get("/release?documents")).json()).not.toHaveProperty("runs");
+  expect((await get("/release?file=../config.json")).status).toBe(404);
+  rmSync(join(workflow, "runs", latest));
+  expect(await (await get(`/release?file=${latest}`)).json()).toEqual({ runs: [] });
+  expect(await (await get("/?id=another")).json()).toEqual({ workflows: [] });
+  expect((await get("/")).status).toBe(500);
 });

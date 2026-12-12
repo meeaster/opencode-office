@@ -4,9 +4,9 @@ import { folder, parseWorkflow, sharedFolder, skillLocation } from "../../workfl
 
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
 const missing = () => json({ error: "Workflow, run or session not found." }, 404);
-const segment = /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/;
+export const segment = /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/;
 
-const kind = Effect.fnUntraced(function* (path: string) {
+export const kind = Effect.fnUntraced(function* (path: string) {
   const fs = yield* FileSystem.FileSystem;
 
   return yield* fs.lstat(path).pipe(
@@ -40,7 +40,7 @@ const workflow = Effect.fnUntraced(function* (root: string, id: string) {
   return { id, name, description: description ?? null, approval };
 });
 
-const runFile = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z_([\w-]+)\.json$/;
+export const runFile = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z_([\w-]+)\.json$/;
 const rows = Schema.Array(Schema.JsonObject);
 const Header = Schema.Struct({
   version: Schema.Literal(1), runId: Schema.String, workflow: Schema.String, sessionId: Schema.String,
@@ -55,16 +55,19 @@ const Run = Schema.Struct({
 const decodeRun = Schema.decodeUnknownEffect(Schema.fromJsonString(Run));
 const decodeHeader = Schema.decodeUnknownEffect(Schema.fromJsonString(Header));
 
-const history = Effect.fnUntraced(function* (root: string, id: string, selection: "latest" | "all" | { runId: string }) {
+const history = Effect.fnUntraced(function* (root: string, id: string, selection: "latest" | "all" | { runId: string; files?: Array<string> } | { files: Array<string> }) {
   const fs = yield* FileSystem.FileSystem;
   const dir = join(root, id, "runs");
   const runs = [];
 
   if ((yield* kind(dir)) === "Directory") {
-    for (const file of (yield* fs.readDirectory(dir)).toSorted().reverse()) {
+    const files = typeof selection === "object" && selection.files ? selection.files : yield* fs.readDirectory(dir);
+    const detail = typeof selection === "object" && "runId" in selection;
+
+    for (const file of files.toSorted().reverse()) {
       const key = runFile.exec(file)?.[1];
 
-      if (!key || (typeof selection === "object" && key !== selection.runId)) {
+      if (!key || (detail && key !== selection.runId)) {
         continue;
       }
       const text = yield* read(join(dir, file));
@@ -72,11 +75,11 @@ const history = Effect.fnUntraced(function* (root: string, id: string, selection
       if (text === null) {
         continue;
       }
-      const run = yield* (typeof selection === "object" ? decodeRun(text) : decodeHeader(text));
+      const run = yield* (detail ? decodeRun(text) : decodeHeader(text));
 
       if (run.workflow === id && run.runId === key) {
         runs.push(run);
-        if (selection !== "all") {
+        if (selection === "latest" || detail) {
           break;
         }
       }
@@ -101,7 +104,7 @@ function redact(value: Schema.Json): Schema.Json {
   return value;
 }
 
-export const workflowsApi = Effect.fn("workflows.desktop")(function* (dir: string, method: string, path: string) {
+export const workflowsApi = Effect.fn("workflows.desktop")(function* (dir: string, method: string, path: string, query: URLSearchParams = new URLSearchParams()) {
   const fs = yield* FileSystem.FileSystem;
   const root = join(dir, folder);
   const exists = (yield* kind(root)) === "Directory";
@@ -111,8 +114,14 @@ export const workflowsApi = Effect.fn("workflows.desktop")(function* (dir: strin
   }
   if (path === "/") {
     const workflows = [];
+    const ids = query.getAll("id");
 
-    for (const id of exists ? (yield* fs.readDirectory(root)).toSorted() : []) {
+    if (!exists) {
+      return json({ workflows: [] });
+    }
+    const names = ids.length ? ids : yield* fs.readDirectory(root);
+
+    for (const id of names.toSorted()) {
       const item = yield* workflow(root, id);
 
       if (item) {
@@ -135,10 +144,20 @@ export const workflowsApi = Effect.fn("workflows.desktop")(function* (dir: strin
   if (!item) {
     return missing();
   }
-  if (key) {
-    const [run] = yield* history(root, id, { runId: key });
+  const files = query.getAll("file");
 
-    return run ? json(run) : missing();
+  if (!files.every(file => runFile.test(file))) {
+    return missing();
+  }
+  if (key) {
+    const [run] = yield* history(root, id, files.length ? { runId: key, files } : { runId: key });
+
+    return run ? json({ ...run, workflowName: item.name }) : missing();
+  }
+  const runs = files.length ? (yield* history(root, id, { files })).map(brief) : undefined;
+
+  if (runs && !query.has("documents")) {
+    return json({ runs });
   }
   const file = (name: string) => read(join(root, id, name));
   const config = yield* file("config.json");
@@ -146,6 +165,6 @@ export const workflowsApi = Effect.fn("workflows.desktop")(function* (dir: strin
   return json({
     ...item, readme: yield* file("README.md"), journal: yield* file("journal.md"),
     config: config === null ? null : redact(yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.JsonObject))(config)),
-    runs: (yield* history(root, id, "all")).map(brief),
+    runs: query.has("documents") ? runs : (yield* history(root, id, "all")).map(brief),
   });
 }, effect => effect.pipe(Effect.catch(() => Effect.succeed(json({ error: "Could not read workflow files." }, 500)))));

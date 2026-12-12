@@ -52,6 +52,21 @@ impl Page for Reports {
 }
 ```
 
-The shell owns navigation, title and Refresh. `Api` scopes each path to the contributor, reads the connection file and performs requests on a worker. Update the page in its completion callback. Keep `view` free of I/O. Keep interactions local; the client only reads data. Poll with `Page::poll_after` only while waiting for changing data. See `app/ui/src/lib.rs` and `app/ui/src/client.rs` in Desktop for exact signatures.
+The shell owns navigation, title and Refresh. `Api` scopes each path to the contributor, reads the connection file and performs requests on a worker. Update the page in its completion callback. Keep `view` free of I/O. Keep interactions local; the client only reads data. See `app/ui/src/lib.rs` and `app/ui/src/client.rs` in Desktop for exact signatures.
+
+Use `ui.width` for the available page width in logical points. The shell has already subtracted its sidebar and padding. Check the default 1080 × 720 window as well as a wider one. For a list and inspector, replace the list with the selected record and a named Back control when both panes would not fit.
+
+Give interactive rows stable keys. A page can return a destination key once through `Page::take_focus` after navigation or a reply. Target a control visible in the new view. Do not move focus on background refresh.
 
 Exercise both the selected and unselected cases: adding your entry to the generated Cargo manifest, and removing the package and confirming its crate and navigation entry disappear. Never edit the generated workspace as the source.
+
+
+For a [live API](api.md), implement `fn live(&self) -> bool { true }`.
+The shell calls `Page::changed(&mut self, keys: &std::collections::BTreeSet<String>, api: &mut Api)`
+on the visible page when its previous requests have finished. The default
+calls `refresh`. Override it to request only affected resources. Empty keys
+mean a fresh snapshot (initial connection, reconnect or overflow). Keep the
+same selection, pagination and scroll keys on updates. Ignore replies for
+a view the user has left. For rapid navigation, remember the latest target
+and start its request in `Page::idle` once the worker is free. Rune calls
+this hook on visible, idle frames; keep it cheap and never poll for data.

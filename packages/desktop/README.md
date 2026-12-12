@@ -2,18 +2,27 @@
 
 Desktop builds one native Windows application per office. The selected packages
 supply pages in its sidebar and operations on its WSL service. Open the application
-without a chat session. For example, Workflows lists procedures and their run
-history. The client and service are read-only: only GET is supported.
+without a chat session. The client and service are read-only: only GET is supported.
+
+**Packages** shows the office's inventory, including packages without a page.
+**OpenCode** reports server status, activity and configured automations.
+Select **Cron** to inspect schedules and overlapping jobs, **Knowledge** to
+follow articles to their evidence, and **Workflows** to inspect procedures
+and their run history. Each page comes from its contributing package.
 
 ## Install
 
 Use Windows x64 with WSL2, Windows interop, localhost forwarding, Windows
 PowerShell and a systemd user manager. Build in WSL with Git, Rust (tested with
 1.100.1), the `x86_64-pc-windows-msvc` Rust target, `cargo-xwin` (tested with
-0.24.2), Clang and LLVM including `llvm-ar` (tested with 18). Provision these
+0.24.2), Clang and LLVM including `llvm-ar` and `llvm-rc` (tested with 18). Provision these
 on the machine before syncing. `cargo xwin` needs the Microsoft SDK and CRT;
 prepare its cache and review its license terms before the first unattended
 build. First use also downloads Rune and Rust dependencies.
+
+Cargo renders [Bookend](app/bookend.svg) for the sidebar and embeds an icon
+with sizes from 16 to 256 pixels in the Windows executable. Explorer, the Start
+shortcut, the taskbar and the window title bar use that same resource.
 
 Select these packages in `office.yaml`:
 
@@ -26,8 +35,10 @@ packages:
 
 Run `office sync` for the build and installation, then `office up` for the user
 service. Run `office check` and `office desktop open`, or find **Office Desktop**
-followed by the office name in Start. Windows needs WSL running for live data.
-Close the application before updating its executable. If API contributors or
+in Start. Additional offices use a shortcut with the office name and a unique
+suffix when the plain name is taken. Windows needs WSL running for live data.
+Opening the same office again brings its existing window forward. Different
+offices can run side by side. If API contributors or
 their code or settings change, sync the new client and run `office up --upgrade` to
 apply the changed service definition. Plain `office up` reports the pending
 change. The running process loads handlers once at startup.
@@ -60,10 +71,21 @@ to this installation.
   published package set. Sync after changing selection or updating built-ins.
   Cargo reuses the workspace lock and target cache under `<state>/data/desktop`.
   `windows-exe.txt` there contains the installed path.
+- Leave Desktop open during development. Both build and sync automatically
+  restart an open window when the executable changes. The selected package
+  and theme persist; navigation within a page starts over. An unchanged build
+  or compilation error leaves the window alone. A closed app stays closed.
+  For edits to built-in packages in this checkout, run
+  `pnpm run install-office && office sync --packages --office <office-folder>`
+  from the repository root. This publishes the edited sources before building.
 - The application and shortcut are per Windows user. The connection file beside
   the executable contains a bearer token; keep it private. The WSL service
   binds only `127.0.0.1`. `GET /health` identifies the running office; requests
-  under `/api/<package>/` require authentication.
+  under `/api/<package>/` and `GET /events` require authentication.
+- Live pages share one background connection to `/events` (server-sent
+  events). The app reads a snapshot on connection and after reconnecting.
+  Only the visible page requests changes. **Refresh** requests a fresh
+  snapshot manually. No OpenCode session needs to be open.
 - `office desktop serve` runs the server in the foreground for development.
   Use it instead of the managed service on the same port. Restart it after
   changing API code. `office down` stops the managed service with the other
@@ -77,7 +99,7 @@ to this installation.
 
 Use the [office-desktop skill](skills/office-desktop/SKILL.md) and the
 [Workflows integration](../workflows/desktop.ts). A package can register
-one native page and one API handler through `office.integrations`. Only
+one native page and one API handler with an optional event source through `office.integrations`. Only
 selected contributors are compiled. The shell owns navigation, appearance
 and authenticated requests; a package owns its page state and business logic.
 Package code runs as the user on the respective machine. A broken page

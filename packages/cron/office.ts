@@ -46,8 +46,15 @@ export default Package.define({
   settings,
   commands: {
     "cron list": {
-      summary: "List the jobs that apply in this office, by id",
+      summary: "List the jobs that apply in this office, by id (--json includes schedules)",
       result: inputs => Effect.gen(function* () {
+        if (inputs.args.length === 1 && inputs.args[0] === "--json") {
+          const declarations = new Map(inputs.entries(cron.jobs).map(({ owner, value }) => [`package.${owner}.${value.name}`, value.schedule]));
+
+          return JSON.stringify((yield* current(inputs)).map(({ id, schedule, calendar }) => ({
+            id, schedule, calendar, declared: declarations.get(id), override: inputs.settings.overrides?.[id]?.schedule !== undefined,
+          })));
+        }
         yield* requireArgs(inputs, 0, "cron list");
 
         return (yield* current(inputs)).map(job => job.id).join("\n");

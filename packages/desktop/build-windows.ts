@@ -16,7 +16,6 @@ $dir = Join-Path $env:LOCALAPPDATA ('Programs\' + $task.title)
 $exe = Join-Path $dir 'office-desktop.exe'
 $config = Join-Path $dir 'connection.json'
 $marker = Join-Path $dir '.office-desktop'
-$link = Join-Path ([Environment]::GetFolderPath('Programs')) ($task.title + '.lnk')
 $installed = Test-Path -LiteralPath $dir
 if ($installed -and (![IO.File]::Exists($marker) -or [IO.File]::ReadAllText($marker) -cne $task.owner)) {
     throw "Not an installation owned by this office: $dir"
@@ -26,7 +25,14 @@ if ($task.action -eq 'open') {
     Start-Process -FilePath $exe -WorkingDirectory $dir
     return
 }
-$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+$shell = New-Object -ComObject WScript.Shell
+$programs = [Environment]::GetFolderPath('Programs')
+$link = Join-Path $programs 'Office Desktop.lnk'
+$qualified = Join-Path $programs ($task.title + '.lnk')
+if ((Test-Path -LiteralPath $qualified) -or ((Test-Path -LiteralPath $link) -and $shell.CreateShortcut($link).TargetPath -ne $exe)) {
+    $link = $qualified
+}
+$shortcut = $shell.CreateShortcut($link)
 $linked = Test-Path -LiteralPath $link
 if ($linked -and (!$installed -or $shortcut.TargetPath -ne $exe)) {
     throw "Not a shortcut owned by this office: $link"
@@ -48,10 +54,29 @@ if (!$installed) {
     [IO.File]::WriteAllText($marker, $task.owner)
 }
 $source = Join-Path $task.data ('target\' + '${target}' + '\debug\office-desktop.exe')
-if (![IO.File]::Exists($exe) -or (Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $exe).Hash) {
-    [IO.File]::Copy($source, $exe, $true)
-}
 [IO.File]::Copy((Join-Path $task.data 'connection.json'), $config, $true)
+if (![IO.File]::Exists($exe)) {
+    [IO.File]::Copy($source, $exe)
+} elseif ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $exe).Hash) {
+    $stage = Join-Path $dir ([IO.Path]::GetRandomFileName())
+    try {
+        [IO.File]::Copy($source, $stage)
+        $windows = @(Get-Process -Name office-desktop -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -eq $exe -and $_.MainWindowHandle -ne 0 })
+        foreach ($window in $windows) {
+            if (!$window.CloseMainWindow() -or !$window.WaitForExit(10000)) {
+                throw "Could not close $exe. Close the window and rebuild."
+            }
+        }
+        [IO.File]::Replace($stage, $exe, "$stage.bak")
+        [IO.File]::Delete("$stage.bak")
+        if ($windows.Count) {
+            Start-Process -FilePath $exe -WorkingDirectory $dir
+        }
+    } finally {
+        [IO.File]::Delete($stage)
+    }
+}
 if (!$linked) {
     $shortcut.TargetPath = $exe
     $shortcut.WorkingDirectory = $dir
