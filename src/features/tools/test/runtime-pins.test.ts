@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { defaultPins, editLock } from "../../../versions.ts";
 import { readApplied, wantedPins, writeApplied } from "../runtime-pins.ts";
-import { readOffice } from "../../../../test/support/office.ts";
+import { fixtureOffice } from "../../../../test/support/office.ts";
 
 let dir: string;
 
@@ -22,9 +22,9 @@ test("wanted pins refuse a lock with no runtime section", async () => {
   await run(editLock(dir, (sections) => {
     sections.tools.set("core:bun", { version: "1.4.4" });
   }));
-  writeFileSync(join(dir, "office.yaml"), `name: t\nopencode: { url: http://127.0.0.1:49374 }\ntools:\n  executor: ${defaultPins.executor.version}\n`);
 
-  expect((await failureOf(wantedPins(await readOffice(dir)))).message).toContain("office.yaml pins versions but office.lock holds no runtime pins: run office pin");
+  const office = await fixtureOffice(dir, { tools: { executor: { version: defaultPins.executor.version } } });
+  expect((await failureOf(wantedPins(office))).message).toContain("office.lock has no matching resolution for executor, mise, sfw; run office pin");
 });
 
 test("applied pins track only the three tools and preserve the highest executor", async () => {

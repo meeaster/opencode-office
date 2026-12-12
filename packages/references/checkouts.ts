@@ -7,8 +7,8 @@ import { isAbsolute, join } from "node:path";
 import { Clock, Effect, FileSystem, Predicate, Stream } from "effect";
 import type { PlatformError } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import type { ItemResult } from "@office/sdk";
-import { redactUrl } from "@office/sdk/redact-url";
+import type { ItemResult } from "@office/core/sdk";
+import { redactUrl } from "@office/core/sdk/redact-url";
 import type { Repository } from "./settings.ts";
 
 /** Where references live, relative to the office root. */

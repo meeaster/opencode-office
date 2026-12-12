@@ -13,11 +13,12 @@ import { ownerRecord, saveOwner } from "../../packages/secrets/owner.ts";
 import { source } from "../../packages/secrets/store.ts";
 import { secretsTools } from "../features/tools/host-tools.ts";
 import { fromPackage } from "../office-error.ts";
-import { connection, writeExecutorAddress } from "../features/executor/executor.ts";
+import { defaultOwner, ownerStore } from "../features/setup/bootstrap.ts";
+import { writeExecutorAddress } from "../features/executor/executor.ts";
 import { atomicWrite } from "../lib/atomic-write.ts";
 import { executorPort } from "../lib/env.ts";
 import { currentReporter, progress, say } from "../report/index.ts";
-import { commandOffice, inReader, OfficeFlag, write } from "./invocation.ts";
+import { commandOffice, OfficeFlag, write } from "./invocation.ts";
 
 const executorUrl = executorPort.pipe(Effect.map(port => `http://localhost:${port}`));
 
@@ -129,7 +130,7 @@ const ownerLogin = Effect.fnUntraced(function* (office: Office, file: string, fr
   const fs = yield* FileSystem.FileSystem;
   const stored = yield* fromPackage(source(office.dir, file));
 
-  if (yield* fs.exists(stored).pipe(Effect.orElseSucceed(() => false))) {
+  if (yield* fs.exists(stored).pipe(Effect.mapError(error => new OfficeError({ message: error.message })))) {
     return yield* fromPackage(ownerRecord(office.dir, file, secretsTools(office), emailPattern));
   }
 
@@ -144,7 +145,7 @@ const ownerLogin = Effect.fnUntraced(function* (office: Office, file: string, fr
   const created = { email, password: yield* newPassword, name: `${office.name} owner`, organization: office.name } satisfies OwnerLogin;
 
   yield* fromPackage(saveOwner(office.dir, file, created, yield* secretsTools(office), emailPattern));
-  yield* say(`Encrypted owner credentials saved to ${file}; review and commit this file with .sops.yaml and office.yaml`);
+  yield* say(`Encrypted owner credentials saved to ${file}; review and commit this file with .sops.yaml`);
 
   // Deliberate terminal-only reveal; never send it to redirected logs or an agent transcript.
   // A reporter on a terminal shows it among the stage's notes.
@@ -182,10 +183,10 @@ export const bootstrapExecutor = Effect.fn("executor.bootstrap")(function* (offi
 
   const configured = yield* successful("/api/auth/self-host/config");
   const configuration = yield* parsed(Configuration, configured.body, "Executor configuration", openDecodeOptions);
-  const file = office.secrets?.executor_owner;
+  const file = yield* ownerStore(office);
 
   if (file === undefined) {
-    return yield* new OfficeError({ message: "Executor needs authentication. Set secrets.executor_owner: secrets/executor-owner.enc.json in office.yaml and configure .sops.yaml; use sops to store the existing owner's email, password, name and organization in that record, then rerun office setup. Alternatively save an existing organization-bound EXECUTOR_TOKEN in the local office-executor.env. Existing accounts were not reset" });
+    return yield* new OfficeError({ message: `Executor needs authentication. Restore ${defaultOwner} or configure Secrets({ executor_owner: "secrets/owner.enc.json" }) in office.ts with the existing encrypted owner login, then rerun office setup. Alternatively save an existing organization-bound EXECUTOR_TOKEN in the local office-executor.env. Existing accounts were not reset` });
   }
 
   const owner = yield* ownerLogin(office, file, configuration.setup, email);
@@ -215,7 +216,7 @@ export const bootstrapExecutor = Effect.fn("executor.bootstrap")(function* (offi
 });
 
 export const credentials = Effect.fn("executor.credentials")(function* (office: Office, passwordOnly: boolean) {
-  const owner = yield* fromPackage(ownerRecord(office.dir, office.secrets?.executor_owner, secretsTools(office), emailPattern));
+  const owner = yield* fromPackage(ownerRecord(office.dir, yield* ownerStore(office), secretsTools(office), emailPattern));
   const password = owner.password;
 
   if (passwordOnly) {
@@ -228,36 +229,15 @@ export const credentials = Effect.fn("executor.credentials")(function* (office: 
 const credentialsCommand = Command.make(
   "credentials",
   { passwordOnly: Flag.Boolean("password-only").pipe(Flag.withoutNegation, Flag.withDescription("write exactly the password's bytes, without a newline, for a clipboard pipe"), Flag.withDefault(false)) },
-  ({ passwordOnly }) => inReader(Effect.gen(function* () {
+  ({ passwordOnly }) => Effect.gen(function* () {
     const office = yield* commandOffice;
 
     yield* credentials(office, passwordOnly);
-  })),
-).pipe(Command.withDescription("deliberately reveal the stored encrypted owner login, even offline"));
-
-/** The key's exact bytes, for a program reading a pipe; refused on a terminal. */
-export const token = Effect.fn("executor.token")(function* (office: Office) {
-  if (yield* Effect.sync(() => process.stdout.isTTY === true)) {
-    return yield* new OfficeError({ message: "office executor token writes the office's Executor key for a program to read, such as the office plugin; pipe it to one instead of a terminal" });
-  }
-
-  const { token } = yield* connection(office);
-
-  yield* write(Redacted.value(token));
-});
-
-// Reads only the office's state, so it runs here, not in a reader: it works with no published
-// package set, or one whose packages fail to load.
-const tokenCommand = Command.make(
-  "token",
-  {},
-  () => Effect.gen(function* () {
-    yield* token(yield* commandOffice);
   }),
-).pipe(Command.withDescription("write the office's Executor key, exactly as stored, for a program to read from a pipe; refused on a terminal"));
+).pipe(Command.withDescription("deliberately reveal the stored encrypted owner login, even offline"));
 
 export const executorCommand = Command.make("executor").pipe(
   Command.withDescription("the office's Executor"),
-  Command.withSubcommands([credentialsCommand, tokenCommand]),
+  Command.withSubcommands([credentialsCommand]),
   Command.withGlobalFlags([OfficeFlag]),
 );

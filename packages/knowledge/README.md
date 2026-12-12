@@ -1,17 +1,12 @@
 # knowledge
 
-This built-in `office` package lists knowledge articles in every session and delivers the `knowledge-base` skill with its checker. The list refreshes on each prompt. The plugin reads files but never writes knowledge.
+This `office` package lists knowledge articles in every session and delivers the `knowledge-base` skill with its checker. The list refreshes on each prompt. The plugin reads files but never writes knowledge.
 
 ## Install
 
-New offices include the package. For another office, add it to `office.yaml`:
+New offices include the package. For another office, import `Knowledge` from `@office/core/knowledge` and add `yield* Knowledge()` to the selection in `office.ts`.
 
-```yaml
-packages:
-  - name: knowledge
-```
-
-Run `office sync`. The package in `.office/packages/knowledge/` follows the executable and is read-only. Its `office.ts` declares the starter files under its `seed/knowledge/` as seeds for `knowledge/`; sync lays one down only when the office has not handled it before, and preserves files already there. When the package changes a seed, sync replaces the office's file only while it is unchanged; an edited one is offered through `office seeds diff`. The office owns `knowledge/`.
+Run `office sync`. The package in `.office/packages/knowledge/` comes from the installed collection and is read-only. Its `office.ts` declares the starter files under its `seed/knowledge/` as seeds for `knowledge/`; sync lays one down only when the office has not handled it before, and preserves files already there. When the package changes a seed, sync replaces the office's file only while it is unchanged; an edited one is offered through `office seeds diff`. The office owns `knowledge/`.
 
 ## Office Desktop
 
@@ -82,21 +77,25 @@ The format, references, and checker are adapted from Cairn's plain-file knowledg
 
 ## Daily maintenance
 
-Set `settings.maintenance` on the knowledge package to have OpenCode maintain articles from session evidence. Without this setting, discovery, authoring and checking work as before.
+Set `maintenance` on the knowledge package to have OpenCode maintain articles from session evidence. Without this setting, discovery, authoring and checking work as before.
 
-```yaml
-- name: knowledge
-  settings:
-    maintenance:
-      enabled: true
-      schedule: "09:00"
-      timezone: local
-      directories: [".", "repos/example"]
-      models:
-        coordinator: openai/gpt-6-luna#high
-        writer: claude-agent/sonnet#high
-        investigator: openai/gpt-6.1-terra#high
+```ts
+yield* Knowledge({
+  maintenance: {
+    enabled: true,
+    schedule: "09:00",
+    timezone: "local",
+    directories: [".", "repos/example"],
+    models: {
+      coordinator: "openai/gpt-6-luna#high",
+      writer: "claude-agent/sonnet#high",
+      investigator: "openai/gpt-6.1-terra#high",
+    },
+  },
+})
 ```
+
+The scheduled prompt points to the plugin's retained copy of `maintenance/RUN.md`. The scanner, checker, model choices and directories come from that same delivery. The review database and the knowledge files stay live across deliveries.
 
 Model references are supplied by the office. Root conversations are matched by exact directory (default: the office root); their descendants follow them. The daily automation prompts a persistent coordinator, starts a fresh writer when material changed, and returns a linked summary. The first window covers the previous day. A failed check leaves the same window open. Checkpoints and receipts are machine-local under `$XDG_STATE_HOME/knowledge-maintenance/` (default `~/.local/state/knowledge-maintenance/`).
 

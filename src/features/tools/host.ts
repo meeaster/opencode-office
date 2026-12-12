@@ -4,7 +4,7 @@
 //   it (none yet, below a raised minimum, or off the owner's hold) gets an eligible one recorded in
 //   office.lock, with one native batch plan behind Socket Firewall. Nothing is installed or
 //   activated, and a sync whose tools are all served asks mise nothing. While the office's Socket
-//   Firewall can't run (office up hasn't installed it yet, office.yaml turns it off, or the file
+//   Firewall can't run (office up hasn't installed it yet, office.ts turns it off, or the file
 //   isn't the one office installed), a tool with no release yet waits, and a recorded release that
 //   no longer serves stops the sync: no package set is published against it.
 // - Up: checks what it can before starting any service (checkTools), then records what is still
@@ -13,13 +13,13 @@
 //
 // Each operation runs one mise, the exact version the office applied, by its real absolute path, for
 // its registry, planning and staging (officeMise), and runs it for planning and staging only behind
-// the office's own Socket Firewall: never bare, whatever office.yaml says. It hands an isolated mise
+// the office's own Socket Firewall: never bare, whatever office.ts says. It hands an isolated mise
 // run the node and pnpm the host's own toolchain resolves, by their folders.
 import { dirname } from "node:path";
 
 import { Effect, Predicate, Schema } from "effect";
 
-import type { Gathered, GatheredPackage } from "../../gather.ts";
+import type { Gathered } from "../../gather.ts";
 import { path as pathVariable } from "../../lib/env.ts";
 import { hostLayout, hostWrappers } from "./sfw.ts";
 import { machineFolders } from "../machine/paths.ts";
@@ -33,6 +33,7 @@ import { Mise } from "./mise/mise.ts";
 import type { MiseOperations } from "./mise/mise.ts";
 import { miseRegistry, officeMise } from "./registry.ts";
 import type { AttestedMise } from "./registry.ts";
+import type { ToolPackage } from "../../runtime-policy.ts";
 import { planTools, selectTools, unmetTools } from "./selection.ts";
 import type { SelectionInputs, ToolSelection } from "./selection.ts";
 
@@ -67,7 +68,7 @@ export class FirewallMissing extends Schema.TaggedError<FirewallMissing>()("Fire
 
 /**
  * The operation's one mise (officeMise) behind the office's Socket Firewall: refused while the
- * firewall is off in office.yaml, or isn't the copy office installed (missing, changed, or a file
+ * firewall is off in office.ts, or isn't the copy office installed (missing, changed, or a file
  * the office's machine record doesn't list). Planning and staging never run mise without it.
  */
 export const firewalledMise = Effect.fn("host.firewalledMise")(function* (office: Office, attested?: AttestedMise) {
@@ -75,7 +76,7 @@ export const firewalledMise = Effect.fn("host.firewalledMise")(function* (office
   const { sfw } = hostLayout(yield* machineFolders, mise.path);
 
   if (!office.tools.socketFirewall) {
-    return yield* new FirewallMissing({ reason: `Socket Firewall is off for this office (sfw enabled: false in office.yaml), and office selects and installs shared tools only behind it; turn it on, then run office up` });
+    return yield* new FirewallMissing({ reason: `Socket Firewall is off for this office (tools.sfw.enabled is false in office.ts), and office selects and installs shared tools only behind it; turn it on, then run office up` });
   }
   const current = yield* claim(office);
   const installed = current.kind === "ours" ? current.record.files.find(file => file.path === sfw) : undefined;
@@ -105,7 +106,7 @@ function counting(mise: MiseOperations, ran: () => void): MiseOperations {
 }
 
 /** Plans a desired release for each tool whose recorded one no longer serves it. */
-export const planUnmet = Effect.fn("host.planUnmet")(function* (office: Office, packages: ReadonlyArray<GatheredPackage>) {
+export const planUnmet = Effect.fn("host.planUnmet")(function* (office: Office, packages: ReadonlyArray<ToolPackage>) {
   const mise = yield* Effect.cached(officeMise(office));
   const unmet = yield* unmetTools(office, packages, Effect.flatMap(mise, found => miseRegistry(found.path)));
 

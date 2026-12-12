@@ -1,7 +1,7 @@
 import { Console, Effect } from "effect";
-import { opencode } from "@office/opencode";
-import { Package, PackageError } from "@office/sdk";
-import type { Entries, ExecutorAccess, Problem } from "@office/sdk";
+import { opencode } from "@office/core/opencode/handles";
+import { Package, PackageError } from "@office/core/sdk";
+import type { Entries, ExecutorAccess, Problem } from "@office/core/sdk";
 
 import { executor } from "./handles.ts";
 import { adoptCatalog } from "./catalog.ts";

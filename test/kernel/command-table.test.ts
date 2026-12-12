@@ -1,15 +1,13 @@
 import { expect, test } from "bun:test";
 import { Effect, Result } from "effect";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { syncLines as sync } from "../support/sync.fixture.ts";
+import { join } from "node:path";
+import { failureOf, expectOfficeError } from "../support/effect.ts";
+import { publishUnit, unitMise, unitPackage, writeUnit } from "../support/typed-unit.ts";
 import { commandWords, declaredCommands, nameProblems, packageRoute as routeOf, reservedSubcommands, reservedWords } from "../../src/command-table.ts";
 import { office } from "../../src/commands/office.ts";
-import { git } from "../support/git.ts";
 import { parseManifest } from "../../src/loader/sources/manifest-schema.ts";
-import { definitionText, writePackage } from "../support/test-package.ts";
-import { readOffice } from "../support/office.ts";
 
 // What the loader reads a handler as; the parser only checks that it is a function.
 const run = () => Effect.void;
@@ -43,12 +41,10 @@ test("a command declares exactly one handler, result or run; sync names the pack
   const office = mkdtempSync(join(tmpdir(), "office-handlers-"));
 
   try {
-    writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: untyped\n");
-    writePackage(join(office, "packages/untyped/office.ts"), definitionText('{commands:{"untyped both":{summary:"Both",result: () => Effect.succeed(""),run: () => Effect.void}}}'));
-    git(["init", "--quiet", office]);
-    const changes = await sync(await readOffice(office), { scope: "packages" });
-
-    expect(changes.filter(line => line.includes("exactly one"))).toEqual(["FAILED package untyped: packages/untyped/office.ts: commands.untyped both: must declare exactly one of result or run"]);
+    unitPackage(office, "untyped", '{ commands: { "untyped both": { summary: "Both", result: () => Effect.succeed(""), run: () => Effect.void } } }');
+    writeUnit(office, { packages: ["untyped"] });
+    const error = await failureOf(publishUnit(office).pipe(Effect.provide(unitMise(office))));
+    expectOfficeError(error, "packages/untyped/index.ts: commands.untyped both: must declare exactly one of result or run");
   } finally {
     rmSync(office, { recursive: true, force: true });
   }
@@ -119,38 +115,37 @@ test("the reserved words are the first words of the commands the CLI declares, a
   const declared = office.subcommands.flatMap(group => group.commands);
   const shared = new Map(reservedSubcommands.map(([family]) => [family, declared.find(command => command.name === family)]));
 
-  expect(declared.map(command => command.name).filter(name => !shared.has(name)).sort()).toEqual(reservedWords.filter(word => word !== "help" && word !== "version").toSorted());
+  const other = ["help", "version", "init", "install", "update", "packages", "settings", "status", "up", "down", "applied"];
+  expect([...other, ...declared.map(command => command.name).filter(name => !shared.has(name))].sort()).toEqual(reservedWords.toSorted());
 
   for (const [family, command] of shared) {
     expect(command?.subcommands.flatMap(group => group.commands.map(sub => [family, sub.name]))).toEqual(reservedSubcommands.filter(([name]) => name === family).map(pair => [...pair]));
   }
 });
 
-test("sync reports a reserved name, or one claimed twice, by command-only packages and by ones that failed, and a registry key two packages add, and publishes nothing", async () => {
+test("admission rejects command claims before setup and duplicate registry keys after setup, publishing neither", async () => {
   const office = mkdtempSync(join(tmpdir(), "office-names-"));
 
-  const write = (path: string, text: string) => {
-    mkdirSync(dirname(join(office, path)), { recursive: true });
-    writeFileSync(join(office, path), text);
-  };
-
   try {
-    write("office.yaml", "name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: notes\n  - name: pages\n  - name: quill\n  - name: alpha\n  - name: beta\n");
-    // Any registry with a key, not only the built-ins': both packages add docs.
-    writePackage(join(office, "packages/alpha/office.ts"), definitionText('{setup: c => Effect.all([c.registry(shared), shared.add(c, {name: "docs"})], {discard: true})}', 'const shared = Registry.define({id: "alpha.shared", key: e => e.name, schema: Schema.Struct({name: Schema.String})});'));
-    writePackage(join(office, "packages/beta/office.ts"), definitionText('{setup: c => c.add({id: "alpha.shared"}, {name: "docs"})}'));
-    // Neither has a setup: their commands are still checked.
-    writePackage(join(office, "packages/notes/office.ts"), definitionText('{commands:{"sync extra":{summary:"Extra",run: () => Effect.void},"shared show":{summary:"Show",run: () => Effect.void}}}'));
-    writePackage(join(office, "packages/pages/office.ts"), definitionText('{commands:{"shared show":{summary:"Show",run: () => Effect.void}}}'));
-    // A failed setup doesn't withdraw a claim.
-    writePackage(join(office, "packages/quill/office.ts"), definitionText('{setup: () => Effect.fail(new PackageError({message: "setup failed"})),commands:{"gui extra":{summary:"Extra",run: () => Effect.void}}}'));
-    git(["init", "--quiet", office]);
-    const changes = await sync(await readOffice(office), { scope: "packages" });
-
-    expect(changes).toContain("FAILED package notes: command sync extra is reserved");
-    expect(changes).toContain("FAILED command shared show claimed by both package notes and package pages");
-    expect(changes).toContain("FAILED package quill: command gui extra is reserved");
-    expect(changes).toContain("FAILED alpha.shared docs claimed by both package alpha and package beta");
+    unitPackage(office, "notes", '{ commands: { "sync extra": { summary: "Extra", run: () => Effect.void }, "shared show": { summary: "Show", run: () => Effect.void } } }');
+    unitPackage(office, "pages", '{ commands: { "shared show": { summary: "Show", run: () => Effect.void } } }');
+    unitPackage(office, "quill", '{ setup: () => Effect.fail(new PackageError({ message: "setup failed" })), commands: { "gui extra": { summary: "Extra", run: () => Effect.void } } }');
+    unitPackage(office, "alpha", '{ setup: c => Effect.all([c.registry(shared), shared.add(c, { name: "docs" })], { discard: true }) }', `
+      import { Registry } from "@office/core/sdk";
+      const shared = Registry.define({ id: "alpha.shared", key: e => e.name, schema: Schema.Struct({ name: Schema.String }) });
+    `);
+    unitPackage(office, "beta", '{ setup: c => c.add({ id: "alpha.shared" }, { name: "docs" }) }', "", ["alpha"]);
+    writeUnit(office, { packages: ["notes", "pages", "quill", "alpha", "beta"] });
+    const sync = publishUnit(office).pipe(Effect.provide(unitMise(office)));
+    const error = await failureOf(sync);
+    expectOfficeError(error, "package notes: command sync extra is reserved");
+    expect(error.message).toContain("command shared show claimed by both package notes and package pages");
+    expect(error.message).toContain("package quill: command gui extra is reserved");
+    expect(error.message).not.toContain("setup failed");
+    writeUnit(office, { packages: ["alpha", "beta"] });
+    expectOfficeError(await failureOf(sync), "alpha.shared docs claimed by both package alpha and package beta");
+    expect(existsSync(join(office, ".office/packages"))).toBe(false);
+    expect(existsSync(join(office, ".office/runtime/settings.json"))).toBe(false);
   } finally {
     rmSync(office, { recursive: true, force: true });
   }

@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { Package } from "@office/sdk";
+import { Package } from "@office/core/sdk";
 import { mockExecutor } from "./handles.ts";
 
 export default Package.define({

@@ -3,7 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { Effect, FileSystem } from "effect";
-import { PackageError } from "@office/sdk";
+import { PackageError } from "@office/core/sdk";
 
 /** How one value is generated, as a definition's `secrets` field declares it. */
 export type Secret = { readonly generate: "hex" | "base64"; readonly bytes: number; readonly prefix?: string };

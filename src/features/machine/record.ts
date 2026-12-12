@@ -3,7 +3,7 @@ import { Clock, Context, Effect, FileSystem, Result, Schema, SchemaGetter, Semap
 
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { sha256 } from "../../lib/hash.ts";
-import { OfficeError, readConfig } from "../../office.ts";
+import { OfficeError } from "../../office-error.ts";
 import type { Office } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { looseStruct } from "../../schema.ts";
@@ -161,11 +161,6 @@ export const writeMachine = Effect.fn("machine.writeMachine")(function* (record:
  */
 export type Claim = { kind: "free" } | { kind: "ours"; record: MachineRecord; movedFrom: string | undefined } | { kind: "other"; record: MachineRecord };
 
-/** Whether `dir` holds an office named `name`: one whose config doesn't read holds none. */
-function officeAt(dir: string, name: string): Effect.Effect<boolean, never, FileSystem.FileSystem> {
-  return readConfig(dir).pipe(Effect.map(config => config.name === name), Effect.orElseSucceed(() => false));
-}
-
 export const claim = Effect.fn("machine.claim")(function* (office: Office) {
   const record = yield* readMachine();
 
@@ -177,9 +172,16 @@ export const claim = Effect.fn("machine.claim")(function* (office: Office) {
     return { kind: "ours", record, movedFrom: undefined } satisfies Claim;
   }
 
-  // The same office in a new folder, when the old folder no longer holds it; a copy beside it is another office.
-  if (record.office.name === office.name && !(yield* officeAt(record.office.dir, office.name))) {
-    return { kind: "ours", record, movedFrom: record.office.dir } satisfies Claim;
+  // Broken or missing owner code is not evidence that the recorded folder moved.
+  if (record.office.name === office.name) {
+    const fs = yield* FileSystem.FileSystem;
+    const previous = yield* fs.lstat(record.office.dir).pipe(
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)),
+      Effect.mapError(error => new OfficeError({ message: error.message })),
+    );
+    if (!previous) {
+      return { kind: "ours", record, movedFrom: record.office.dir } satisfies Claim;
+    }
   }
 
   return { kind: "other", record } satisfies Claim;

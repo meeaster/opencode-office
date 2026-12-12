@@ -9,7 +9,7 @@ import { planServer, restartStaleServer, serverReport, staleServer, startServer 
 import type { ServerPlan } from "../host-server.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { capturingLog, failureOf as cliFailureOf, run as cliRun } from "../../../../test/support/effect.ts";
-import { readOffice } from "../../../../test/support/office.ts";
+import { fixtureOffice } from "../../../../test/support/office.ts";
 import { fakeUserSystemd } from "../../../../test/support/user-systemd.ts";
 
 let root: string;
@@ -60,9 +60,9 @@ function write(path: string, text: string, mode = 0o644): void {
   writeFileSync(join(root, path), text, { mode });
 }
 
-/** A process standing for OpenCode, started under `revision` (and the SDK digest `sdk`), as the unit starts it. */
-function serve(revision: string, sdk?: string): number {
-  const env = sdk === undefined ? { OFFICE_SERVER_REVISION: revision } : { OFFICE_SERVER_REVISION: revision, OFFICE_SERVER_SDK: sdk };
+/** A process standing for OpenCode, started under `revision`, as the unit starts it. */
+function serve(revision: string): number {
+  const env = { OFFICE_SERVER_REVISION: revision };
   const child = Bun.spawn(["sleep", "60"], { env, stdio: ["ignore", "ignore", "ignore"] });
 
   child.unref();
@@ -93,20 +93,20 @@ function relaunch(): number {
 }
 
 /** An office with a managed server whose unit runs a process started under `revision`, on an in-memory user manager. */
-async function fixture(revision: string, sdk?: string) {
-  write("office.yaml", `name: stale\nstate: runtime\nopencode: {url: '${server.url.origin}'}\n`);
+async function fixture(revision: string) {
   write("runtime/secrets.env", "OPENCODE_PASSWORD=fixture-password\n");
   fake = fakeUserSystemd({ launch: relaunch });
   fake.overrides.set(unit, { fragment: join(root, "units", unit) });
 
-  const pid = serve(revision, sdk);
+  const pid = serve(revision);
 
   write("pid", String(pid));
   status(pid);
 
   const plan: ServerPlan = { unit, path: join(root, "units", unit), program: "opencode", text: "", revision: "current", hasSecrets: false };
 
-  return { office: await readOffice(root), plan, pid };
+  const office = await fixtureOffice(root, { name: "stale", state: "runtime", opencode: { url: server.url.origin } });
+  return { office, plan, pid };
 }
 
 test.skipIf(process.platform !== "linux")("a unit process started under an older revision is stale; a current, stopped or foreign one is not", async () => {
@@ -219,65 +219,7 @@ test.skipIf(process.platform !== "linux")("check reports a held unit definition 
   expect((await run(serverReport(office, plan, "different"))).ok).toBe(false);
 });
 
-test.skipIf(process.platform !== "linux")("with a local package's plugin linked, the plan covers the office's SDK copy, and a server started before it changed is pending for that reason", async () => {
-  const { office, plan: unit, pid: first } = await fixture("older");
-  const folders = hostFolders();
-  const service = join(folders.xdg.CONFIG, "opencode/service.json");
-  const opencode = join(folders.opencodeBin, "opencode");
-  // At the unit file the in-memory manager loads.
-  const plan = async () => ({ ...await run(planServer(office)), path: unit.path });
-
-  mkdirSync(dirname(service), { recursive: true });
-  writeFileSync(service, JSON.stringify({ port: Number(new URL(server.url).port), hostname: "127.0.0.1" }));
-  mkdirSync(folders.opencodeBin, { recursive: true });
-  writeFileSync(opencode, "#!/bin/sh\n", { mode: 0o755 });
-
-  try {
-    write(".office/node_modules/@office/sdk/applied-settings.ts", "export const a = 1;\n");
-    // A copied or bundled plugin carries its own SDK: no restart is ever pending for this.
-    write(".opencode/plugins/bundled/index.js", "");
-    const none = await plan();
-
-    expect(none.sdk).toBeUndefined();
-    expect(none.text).not.toContain("OFFICE_SERVER_SDK");
-
-    write("packages/notes/plugin/index.ts", "");
-    symlinkSync("../../packages/notes/plugin", join(root, ".opencode/plugins/notes"));
-    const linked = await plan();
-
-    expect(linked.sdk).toMatch(/^[0-9a-f]{64}$/);
-    expect(linked.text).toContain(`Environment="OFFICE_SERVER_SDK=${linked.sdk}"\n`);
-    expect(linked.revision).not.toBe(none.revision);
-
-    // The server started under this plan is current; after a sync changes the SDK copy it is pending, saying why.
-    process.kill(first);
-    const { office: current, pid } = await fixture(linked.revision, linked.sdk);
-
-    expect(await run(serverReport(current, linked, "current"))).toEqual({ ok: true, detail: expect.not.stringContaining("restart pending") });
-    write(".office/node_modules/@office/sdk/applied-settings.ts", "export const a = 1;\nexport const packageFolderOf = 2;\n");
-    const changed = await plan();
-    const reason = "the server loaded the office SDK before it changed, and local plugins use it";
-
-    expect(changed.sdk).not.toBe(linked.sdk);
-    expect(await run(serverReport(current, changed, "pending"))).toEqual({ ok: "warn", detail: expect.stringContaining(`restart pending (${reason}): office setup offers it`) });
-    expect(await run(staleServer(current, changed))).toMatchObject({ pid });
-
-    const lines: Array<string> = [];
-
-    process.env.OFFICE_SYSTEMD_USER_DIR = join(root, "units");
-
-    await run(capturingLog(startServer(current, changed, false, "held"), lines));
-
-    expect(lines.at(-1)).toContain(`under its previous settings and unit definition (${reason}); office setup offers the restart`);
-    // Other settings that changed alone give no such reason.
-    expect((await run(serverReport(current, { ...linked, revision: "other" }, "current"))).detail).toContain("restart pending: office setup offers it");
-  } finally {
-    rmSync(service, { force: true });
-    rmSync(opencode, { force: true });
-  }
-});
-
-test.skipIf(process.platform !== "linux")("packages' config entries reach the server in OPENCODE_CONFIG_CONTENT and its plan's revision; without them the plan has neither", async () => {
+test.skipIf(process.platform !== "linux")("package config changes the server revision, but plugin bundles and owner links do not", async () => {
   const { office, plan: unit } = await fixture("older");
   const folders = hostFolders();
   const service = join(folders.xdg.CONFIG, "opencode/service.json");
@@ -293,6 +235,13 @@ test.skipIf(process.platform !== "linux")("packages' config entries reach the se
     const none = await plan();
 
     expect(none.text).not.toContain("OPENCODE_CONFIG_CONTENT");
+
+    write(".opencode/plugins/notes/index.js", "export default {};");
+    write("packages/custom/plugin/index.ts", "");
+    symlinkSync("../../packages/custom/plugin", join(root, ".opencode/plugins/custom"));
+    expect(await plan()).toEqual(none);
+    write(".opencode/plugins/notes/index.js", "export default { id: 'notes' };");
+    expect(await plan()).toEqual(none);
 
     write("runtime/data/opencode/config.json", '{ "worktree": { "directory": "/a" } }\n');
     const one = await plan();

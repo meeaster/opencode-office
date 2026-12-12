@@ -6,7 +6,7 @@ import { syncClones } from "../../../commands/sync.ts";
 import { silentStage } from "../../../report/index.ts";
 import { run } from "../../../../test/support/effect.ts";
 import { git } from "../../../../test/support/git.ts";
-import { readOffice } from "../../../../test/support/office.ts";
+import { fixtureOffice } from "../../../../test/support/office.ts";
 
 test("a plugin updates in place, relinks an existing checkout offline, and keeps the link on retry", async () => {
   const root = mkdtempSync(join(tmpdir(), "office-plugin-update-"));
@@ -24,10 +24,7 @@ test("a plugin updates in place, relinks an existing checkout offline, and keeps
     };
     commit("v1");
     mkdirSync(dir);
-    writeFileSync(join(dir, "office.yaml"), JSON.stringify({
-      name: "checkout", opencode: { url: "http://127.0.0.1:1" }, plugins: [{ name: "imported", repo: remote }],
-    }));
-    const office = await readOffice(dir);
+    const office = await fixtureOffice(dir, { name: "checkout", plugins: [{ name: "imported", repo: remote }] });
     const sync = async () => (await run(syncClones(office, silentStage))).changes;
 
     expect(await sync()).toContain("cloned plugin .office/plugins/imported");

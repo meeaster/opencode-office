@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Usage } from "@office/opencode/prices";
+import type { Usage } from "@office/core/opencode/prices";
 import { iso } from "./metrics.ts";
 import type { Call, Execution, Model, Request, Run, Status } from "./metrics.ts";
 

@@ -1,9 +1,9 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Effect, FileSystem } from "effect";
-import { opencode } from "@office/opencode";
-import { Package } from "@office/sdk";
-import { seeds } from "@office/seeds";
+import { opencode } from "@office/core/opencode/handles";
+import { Package } from "@office/core/sdk";
+import { seeds } from "@office/core/seeds/handles";
 import { approvalKey, folder, parseWorkflow, sharedFolder, skillLocation } from "./workflow.ts";
 
 // The skill folders OpenCode reads in the office and the user's home, and the packages' skills/. A

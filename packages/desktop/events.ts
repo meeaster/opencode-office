@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import type { OfficeInfo } from "@office/sdk";
+import type { OfficeInfo } from "@office/core/sdk";
 import type { DesktopEvents } from "./handles.ts";
 
 const encoder = new TextEncoder();

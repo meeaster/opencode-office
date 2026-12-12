@@ -1,21 +1,9 @@
-// `office sync`: makes the office's folders match office.yaml and the tool. It clones and updates
-// plugin clones, installs, updates, restores and removes packages,
-// runs their `sync` functions (and, in a full sync that applied the set whole, their `fullSync`
-// items, src/loader/lifecycle/full-sync.ts), writes packages' mise setup into .office/mise/
-// (src/features/mise-integration/delivery.ts) and, once the user agreed the office may manage its
-// machine, links it and machine.toml into mise's global conf.d
-// (src/features/machine/owned-files.ts), links the server plugins packages register and installs their panels on the
-// desktop app's machine. Office's plugin links are recognized by their target
-// (src/features/opencode/ownership.ts) and kept out of commits through the repository's info/exclude,
-// with the paths packages' sync functions exclude. It never rewrites AGENTS.md, other hand-written
-// content or an existing app; what packages write in the office is their own `sync` functions' work.
-import { Console, Effect, FileSystem, Schema } from "effect";
+import { Effect, FileSystem, Schema } from "effect";
 import { CliError, Command, Flag } from "effect/cli";
 import type { ChildProcessSpawner } from "effect/process";
 import { join, relative } from "node:path";
 import { redactUrl } from "../../sdk/redact-url.ts";
-import { publishPackages } from "../loader/publication/publish.ts";
-import { fullSyncStep } from "../loader/lifecycle/full-sync.ts";
+import { publishProject } from "./publication.ts";
 import { clonePluginStreamed, existingPluginDestination, isClone, PluginCheckoutProblem, pluginCheckoutVerified, refreshCloneStreamed, verifiedHead } from "../git.ts";
 import { clones } from "../layout.ts";
 import type { Clone } from "../layout.ts";
@@ -23,31 +11,10 @@ import { cloneTarget, placeLink, requirePluginDestination, stagingFolder } from 
 import { cloneFolder, entry as entryAt, pluginFolder } from "../features/opencode/ownership.ts";
 import { OfficeError } from "../office.ts";
 import type { Office } from "../office.ts";
-import { silentStage } from "../report/index.ts";
 import type { Stage } from "../report/index.ts";
-import { requirePackageOwnership } from "../loader/sources/selection.ts";
-import { toolFiles, toolPath, writeToolFile } from "../tool.ts";
-import { requireKnownLockKeys } from "../versions.ts";
-import { changeText, failure, isFailure } from "../lib/change.ts";
+import { failure, isFailure } from "../lib/change.ts";
 import type { Change } from "../lib/change.ts";
-import { excludePlumbing } from "../exclude-plumbing.ts";
-import { releaseMachine } from "./compose.ts";
-import { commandOffice, exitStatus, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
-
-function fill(text: string, values: Record<string, string>): string {
-  let result = text;
-
-  for (const [key, value] of Object.entries(values)) {
-    result = result.replaceAll(`__${key}__`, value);
-  }
-
-  return result;
-}
-
-/** Whether `path` exists, as existsSync answers: an error reading it reads as no. */
-const exists = (path: string) => Effect.gen(function* () {
-  return yield* (yield* FileSystem.FileSystem).exists(path);
-}).pipe(Effect.orElseSucceed(() => false));
+import { commandProject, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
 /** What lstat says about `path`, or undefined when nothing is there. */
 const lstatIfAny = (path: string) => Effect.gen(function* () {
@@ -60,35 +27,6 @@ function messageOf(error: unknown): string {
 
 // A clone's failure, whatever it is, a defect included, is that clone's FAILED line.
 const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
-
-const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
-
-/**
- * Copies a tool template folder (such as "template/office"), filling placeholders in file names and
- * contents. Existing files are kept, and so are template paths (after filling) that `include`
- * rejects.
- */
-export const copyTemplate = Effect.fn("sync.copyTemplate")(function* (from: string, to: string, values: Record<string, string>, include: (path: string) => boolean = () => true) {
-  const fs = yield* FileSystem.FileSystem;
-  const written: Array<string> = [];
-
-  for (const file of yield* toolFiles(from)) {
-    const path = fill(file, values);
-    const target = join(to, path);
-
-    if ((yield* exists(target)) || !include(path)) {
-      continue;
-    }
-
-    // Decoded keeping a byte-order mark, as readFileSync's "utf8" did: the copy is the template's text.
-    const text = utf8.decode(yield* fs.readFile(toolPath(`${from}/${file}`)).pipe(Effect.mapError(error => new OfficeError({ message: error.message }))));
-
-    yield* writeToolFile(target, fill(text, values));
-    written.push(target);
-  }
-
-  return written;
-});
 
 const fetchSlots = 8;
 const cloneSlots = 4;
@@ -226,7 +164,7 @@ const syncPlugin = Effect.fnUntraced(function* (office: Office, clone: Clone, pr
 
 /**
  * Clones and updates the office's plugin clones, each reported as a part of `stage` as it runs.
- * Returns one line per change, in office.yaml's order, with a FAILED line for each that failed.
+ * Returns one line per change, in office.ts's order, with a FAILED line for each that failed.
  */
 export const syncClones = Effect.fn("sync.syncClones")(function* (office: Office, stage: Stage) {
   const work = clones(office);
@@ -324,92 +262,6 @@ export function summarize(changes: Array<Change>): string {
   return parts.length === 0 ? "already in sync" : parts.join(", ");
 }
 
-type SyncOptions = {
-  scope?: "all" | "packages";
-  /** Where the sync reports as it goes: each clone as a part, then each change line. */
-  stage?: Stage;
-  /** Ask git for its progress, for a verbose plain run. */
-  verbose?: boolean;
-};
-
-/**
- * Runs the sync and succeeds with one line per change, each also reported to `stage` as it happens
- * (clones as parts, a failure as an error, the rest as notes).
- */
-export const sync = Effect.fn("sync.sync")(function* (loaded: Office, { scope = "all", stage = silentStage, verbose = false }: SyncOptions = {}) {
-  const office = loaded;
-  const reported: Array<Change> = [];
-
-  // Every line reported except the clones', which their parts already showed.
-  const changes = {
-    push: (...lines: Array<Change>) => Effect.forEach(lines, line => {
-      reported.push(line);
-
-      return isFailure(line) ? stage.error(line.failure) : stage.note(line);
-    }, { discard: true }),
-  };
-
-  // Before anything is written: a key office.lock holds that office doesn't know stops the sync.
-  yield* requireKnownLockKeys(office.dir);
-  yield* requirePackageOwnership(office);
-
-  if (scope === "packages") {
-    yield* syncPackages(office, changes);
-
-    return reported;
-  }
-
-  yield* requirePluginDestination(office);
-  yield* stage.detail("installing packages");
-
-  // info/exclude is written once, after the clones, and only from a package set that was applied
-  // whole. A package's sync function that threw stops the sync here.
-  const applied = yield* syncPackages(office, changes, false);
-
-  if (applied.stopped) {
-    return reported;
-  }
-
-  const cloned = yield* syncClones(office, stage);
-
-  reported.push(...cloned.changes);
-
-  // Only after this sync's own admission and application succeeded, every package loaded and no step failed.
-  if (applied.set !== undefined) {
-    const set = applied.set;
-
-    reported.push(...yield* fullSyncStep(office, set, stage, cloned.parts, verbose));
-  } else {
-    yield* stage.note("no package's full-sync work ran: this sync didn't apply the package set whole without a failure");
-  }
-
-  if (applied.committed) {
-    const committed = applied.committed;
-
-    yield* changes.push(...yield* excludePlumbing(office, committed, applied.excluded));
-  }
-
-  return reported;
-});
-
-/**
- * Installs, updates, restores and removes the office's packages at the refs office.yaml pins, then
- * applies them: settings, packages' sync functions, their mise tools (linked machine-wide where the
- * office manages the machine), plugins and desktop panels. `office sync` and `office packages
- * update` both apply packages this way. A rejected candidate applies nothing. Each change goes to
- * `changes`. Succeeds with whether a package's sync function stopped the sync, and, when the set was applied whole, the committed folders.
- */
-const syncPackages = Effect.fnUntraced(function* (office: Office, changes: { push: (...lines: Array<Change>) => Effect.Effect<void> }, exclude: boolean = true) {
-  yield* requirePluginDestination(office);
-  const result = yield* publishPackages(office, exclude);
-
-  yield* changes.push(...result.lines);
-
-  const set = result.lines.some(isFailure) || result.applied === undefined ? undefined : { selection: result.applied, fullSync: result.fullSync !== false };
-
-  return { stopped: result.stopped, committed: result.committed, excluded: result.excluded ?? [], set };
-});
-
 /** A sync stage's end: its summary, or a failure when any change failed. */
 export const finishSync = Effect.fnUntraced(function* (stage: Stage, changes: Array<Change>) {
   const summary = summarize(changes);
@@ -428,35 +280,22 @@ const scopeFlag = (name: string, description: string) => Flag.Boolean(name).pipe
 export const syncCommand = Command.make(
   "sync",
   {
-    packages: scopeFlag("packages", "apply packages at their declared pins without refreshing separately declared plugin clones or running packages' full-sync work, such as cloning and updating references. Each package's package.json names its definition (office.definition)"),
+    packages: scopeFlag("packages", "apply packages without refreshing plugin clones or running full-sync work such as updating references"),
     releaseMachine: scopeFlag("release-machine", "only remove every file the office wrote on this machine, and its consent"),
   },
   ({ packages, releaseMachine: release }) => Effect.gen(function* () {
-    const office = yield* commandOffice;
-
     if (release) {
-      const changes = yield* releaseMachine(office);
-
-      for (const line of changes) {
-        yield* Console.log(changeText(line));
-      }
-
-      if (changes.length === 0) {
-        yield* Console.log("already in sync");
-      }
-
-      if (changes.some(isFailure)) {
-        yield* exitStatus(1);
-      }
-
-      return;
+      return yield* new OfficeError({ message: "Use the launcher to release this machine" });
     }
-
+    const desired = yield* commandProject;
+    const { office } = desired;
     const verbose = yield* VerboseFlag;
 
     yield* withReporter("sync", office, reporter => Effect.gen(function* () {
       const stage = yield* (packages ? reporter.stage("Packages", { key: "packages" }) : reporter.stage("Repositories and packages", { key: "repos" }));
-      const changes = yield* sync(office, { scope: packages ? "packages" : "all", stage, verbose });
+      const changes = yield* publishProject(desired, desired.fingerprintBefore, {
+        packagesOnly: packages, verbose, stage, refreshClones: syncClones(office, stage).pipe(Effect.map(result => result.changes)),
+      });
       yield* finishSync(stage, changes);
       yield* reporter.finish([]);
     }), { verbose });

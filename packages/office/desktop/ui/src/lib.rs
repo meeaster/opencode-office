@@ -64,8 +64,7 @@ fn name(p: &Value) -> &str {
 
 fn origin(p: &Value) -> &'static str {
     match value(p, "origin") {
-        "Core" => "Built-in · Core",
-        "Official" => "Built-in · Official",
+        "Official" => "Official · Git",
         "Local" => "Local",
         "Remote" => "Remote",
         _ => "Unknown source",
@@ -163,6 +162,9 @@ impl Page for Packages {
         let Some(items) = &self.items else {
             return page.child(note(k, "Loading packages…").key("packages-loading"));
         };
+        if let Some(notice) = items.first().map(|p| value(p, "notice")).filter(|s| !s.is_empty()) {
+            page = page.child(note(k, notice).color(k.c.warning.fg));
+        }
         let single = ui.width < 550.;
         let visible = self.visible();
         let selected = visible.iter().find(|p| name(p) == self.selected).or(visible.first()).copied();
@@ -224,7 +226,6 @@ impl Packages {
             self.items.iter().flatten().filter(|p| self.filter.includes(p) && matches(p, &q)).collect();
         if self.grouped() {
             result.sort_by_key(|p| match value(p, "origin") {
-                "Core" => 0,
                 "Local" => 1,
                 "Remote" => 2,
                 "Unknown" => 3,

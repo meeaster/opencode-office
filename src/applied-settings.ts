@@ -1,5 +1,5 @@
 // The office's applied settings snapshot: written by a complete package application, read by
-// runtimes through `@office/sdk/applied-settings` and `office settings get`, compared by check.
+// runtimes through `@office/core/sdk/applied-settings` and `office settings get`, compared by check.
 import { dirname } from "node:path";
 import { Effect, FileSystem } from "effect";
 import { appliedSettingsFile, appliedSettingsPath, canonicalJson, readAppliedSnapshot } from "../sdk/applied-settings.ts";
@@ -76,11 +76,11 @@ export function appliedDifference(state: AppliedState, item: PackageSettings): s
   }
 }
 
-/** Each snapshot entry for a package office.yaml no longer selects. */
+/** Each snapshot entry for a package office.ts no longer selects. */
 export function staleApplied(state: AppliedState, selected: ReadonlySet<string>): Array<string> {
   if (!state.ok) {
     return [];
   }
 
-  return [...state.packages.keys()].filter(name => !selected.has(name)).sort().map(name => `${appliedSettingsPath} holds settings for package ${name}, which office.yaml no longer selects (office sync removes them)`);
+  return [...state.packages.keys()].filter(name => !selected.has(name)).sort().map(name => `${appliedSettingsPath} holds settings for package ${name}, which office.ts no longer selects (office sync removes them)`);
 }

@@ -1,4 +1,4 @@
-import { Package } from "@office/sdk";
+import { Package } from "@office/core/sdk";
 import { diffCommand, settleCommand } from "./commands.ts";
 import { seeds } from "./handles.ts";
 import { applySeeds, seedProblems } from "./seeds.ts";

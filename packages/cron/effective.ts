@@ -1,10 +1,8 @@
-// The jobs that apply to an office now, from the packages' declarations and the cron package's
-// settings. Every reader goes through `effectiveJobs`: sync and check, up and each command. Its
-// inputs are plain data.
-import { join } from "node:path";
+// Sync projects effectiveJobs for scheduled runs. Interactive commands resolve their own inputs.
+import { join, relative } from "node:path";
 
 import { Effect, FileSystem } from "effect";
-import { PackageError } from "@office/sdk";
+import { PackageError } from "@office/core/sdk";
 import { jobProblem, nameProblem } from "./rules.ts";
 import type { Given, GivenSettings, Job } from "./rules.ts";
 import { calendar, parseSchedule } from "./schedule.ts";
@@ -108,6 +106,14 @@ const scriptFile = Effect.fnUntraced(function* (folder: string, script: string) 
 
   return regular ? path : undefined;
 }, Effect.orElseSucceed(() => undefined));
+
+/** Recheck a projected path at execution: owner scripts are live, but redirects never are. */
+export const checkJobScript = Effect.fn("cron.checkJobScript")(function* (folder: string, job: Pick<EffectiveJob, "id" | "script">) {
+  const path = relative(folder, job.script);
+  if (!job.script.startsWith(folder + "/") || (yield* scriptFile(folder, path)) !== job.script) {
+    return yield* new PackageError({ message: `cron ${job.id}: expected a regular script without redirects at ${job.script}; repair it or run office sync` });
+  }
+});
 
 /** The unit name, without its suffix, of the host timer `host.timers` writes for the job: the cron package's timer `id`. */
 export function timerUnit(office: Pick<JobOffice, "name">, id: string): string {

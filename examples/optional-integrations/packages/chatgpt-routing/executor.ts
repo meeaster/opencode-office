@@ -1,6 +1,6 @@
 import { Effect } from "effect";
-import { mockExecutor } from "@office/mock-executor";
-import { Package } from "@office/sdk";
+import { mockExecutor } from "../mock-executor/public.ts";
+import { Package } from "@office/core/sdk";
 import type definition from "./office.ts";
 
 export default Package.integration<typeof definition>()({

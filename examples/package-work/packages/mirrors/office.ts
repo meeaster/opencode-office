@@ -3,8 +3,8 @@
 // stopping the others.
 import { Effect, Stream } from "effect";
 import { ChildProcess } from "effect/process";
-import { Package } from "@office/sdk";
-import type { SyncItem } from "@office/sdk";
+import { Package } from "@office/core/sdk";
+import type { SyncItem } from "@office/core/sdk";
 import { settingsSchema } from "./settings.ts";
 
 const text = <E>(stream: Stream.Stream<Uint8Array, E>) => Stream.mkString(Stream.decodeText(stream));

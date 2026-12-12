@@ -1,48 +1,53 @@
 import { join } from "node:path";
 import { Effect, FileSystem, Queue, Stream } from "effect";
-import { publication } from "./inventory.ts";
+import { isInputFile, inputTrees } from "@office/core/sdk/applied-settings";
 
 export const watchPackages = Effect.fn("office.desktop.events")(function* (dir: string, invalidate: (key?: string) => void) {
   const fs = yield* FileSystem.FileSystem;
   const mounts = yield* Queue.sliding<void>(1);
   const mount = () => { Queue.offerUnsafe(mounts, undefined); };
-  const root = fs.watch(dir).pipe(Stream.runForEach(event => Effect.sync(() => {
-    if (event.path === "office.yaml" || event.path === "office.lock") {
+  const root = fs.watch(dir, { onReady: mount }).pipe(Stream.runForEach(event => Effect.sync(() => {
+    if (isInputFile(event.path)) {
       invalidate("packages");
     }
+    if (["config", "packages", "test", ".office"].includes(event.path)) {
+      mount();
+    }
   })));
-  const published = fs.watch(join(dir, ".office"), { onReady: mount }).pipe(
-    Stream.runForEach(event => Effect.sync(() => {
-      if (["selection.json", "unavailable.json", "packages"].includes(event.path)) {
-        mount();
-      }
-    })),
-  );
-  // Publication swaps whole directories. Watch only the package roots, never local build trees.
-  const metadata = Stream.fromQueue(mounts).pipe(
+  const inputs = Stream.fromQueue(mounts).pipe(
     Stream.switchMap(() => Stream.unwrap(Effect.gen(function* () {
-      const { links, paths } = yield* publication(dir);
-      const folders = [links, ...Array.from(paths.values()).flatMap(path => path ? [join(dir, path)] : [])];
+      const folders: Array<string> = [];
+      for (const path of [...inputTrees, ".office", ".office/runtime", ".office/packages"]) {
+        const folder = join(dir, path);
+        if ((yield* fs.exists(folder)) && (yield* fs.realPath(folder)) === folder) {
+          folders.push(path);
+        }
+      }
       let remaining = folders.length;
       const onReady = () => {
         if (--remaining === 0) {
           invalidate();
         }
       };
+      if (!remaining) {
+        invalidate();
+      }
       return Stream.fromIterable(folders).pipe(
-        Stream.flatMap(folder => fs.watch(folder, { onReady }).pipe(
-          Stream.map(event => ({ folder, path: event.path })),
+        Stream.flatMap(path => fs.watch(join(dir, path), { onReady, recursive: inputTrees.includes(path) }).pipe(
+          Stream.map(event => ({ path, file: event.path })),
         ), { concurrency: "unbounded" }),
       );
     }))),
-    Stream.runForEach(event => Effect.sync(() => {
-      if (event.folder === join(dir, ".office/node_modules/@office")) {
-        mount();
-      } else if (["package.json", ".source.json", "skills", "plugin", "desktop", "executor-app", "compose.yaml", "seed"].includes(event.path)) {
+    Stream.runForEach(({ path, file }) => Effect.sync(() => {
+      if (path === ".office") {
+        if (file === "runtime" || file === "packages") {
+          mount();
+        }
+      } else if (path !== ".office/runtime" || file === "desired.json" || file === "synced.json") {
         invalidate("packages");
       }
     })),
   );
-  yield* Effect.raceAllFirst([root, published, metadata]);
+  yield* Effect.raceAllFirst([root, inputs]);
   return yield* Effect.fail(new Error("Package watcher closed"));
 });

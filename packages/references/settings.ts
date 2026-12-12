@@ -1,8 +1,3 @@
-// The references package's settings: the office's own references, each a read-only checkout at
-// `references/<name>/`, with the same fields as an entry other packages add to its registry.
-// office decodes office.yaml's entry with `settingsSchema` before the definition runs; `readEntries`
-// decodes with the same schema for the access declaration, which gets office.yaml's settings
-// unchecked, before any package set exists.
 import { Effect, Result, Schema, SchemaIssue } from "effect";
 
 function text(message: string, description: string, pattern = /./) {
@@ -43,7 +38,7 @@ function wording(issue: SchemaIssue.Issue): string {
   return field === undefined ? `entries[${index}]: ${message}` : `entries[${index}]: ${String(field)} ${message}`;
 }
 
-/** The entries of office.yaml's unchecked settings, in its order, or the first problem, naming the entry. */
+/** The entries of the access declaration's settings, in its order, or the first problem, naming the entry. */
 export function readEntries(settings: { readonly entries?: unknown }): Result.Result<ReadonlyArray<Repository>, string> {
   const decoded = Schema.decodeUnknownResult(Entries)(settings.entries ?? [], { onExcessProperty: "error" });
 

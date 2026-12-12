@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { Registry } from "@office/sdk";
+import { Registry } from "@office/core/sdk";
 
 /**
  * A seed declares a destination relative to the office and either text or a file or folder

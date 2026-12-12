@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
-import { opencode } from "@office/opencode";
-import { Package } from "@office/sdk";
-import { secrets } from "@office/secrets";
+import { opencode } from "@office/core/opencode/handles";
+import { Package } from "@office/core/sdk";
+import { secrets } from "@office/core/secrets/handles";
 
 export default Package.define({
   namespace: "doop",

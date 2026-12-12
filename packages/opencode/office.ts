@@ -1,17 +1,19 @@
 import { Effect, Result } from "effect";
-import { Package, PackageError } from "@office/sdk";
-import type { Lifecycle, Problem } from "@office/sdk";
-import { cron } from "@office/cron";
-import { mise } from "@office/mise-integration";
-import { tools } from "@office/tools";
+import { Package, PackageError } from "@office/core/sdk";
+import type { Lifecycle, Problem } from "@office/core/sdk";
+import { cron } from "@office/core/cron/handles";
+import { mise } from "@office/core/mise-integration/handles";
+import { tools } from "@office/core/tools/handles";
 import { mergedConfig, writeConfig, writtenConfig } from "./config.ts";
 import { opencode } from "./handles.ts";
+import { Settings } from "./settings.ts";
 
-const merge = ({ office, entries }: Lifecycle) => mergedConfig(office.dir, entries(opencode.config));
+const merge = ({ office, entries }: Lifecycle<typeof Settings.Type>) => mergedConfig(office.dir, entries(opencode.config));
 
 const failure = (error: unknown) => new PackageError({ message: error instanceof PackageError ? error.message : `opencode.config: ${String(error)}` });
 
 export default Package.define({
+  settings: Settings,
   setup: ctx => Effect.gen(function* () {
     yield* ctx.registry(opencode.plugins);
     yield* ctx.registry(opencode.panels);

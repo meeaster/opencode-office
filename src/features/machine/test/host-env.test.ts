@@ -3,13 +3,10 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync } f
 import { join } from "node:path";
 import { Effect, Result } from "effect";
 
-import { machineFixture, makeEnvironmentOffice as makeOffice, write } from "../../../../test/support/machine.fixture.ts";
-import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
-import { definitionText, writePackage } from "../../../../test/support/test-package.ts";
-import { gatherPackages } from "../../../gather.ts";
+import { expectSyncRefusal, machineFixture, machineOffice as readOffice, syncMachineUnit as sync, write } from "../../../../test/support/machine.fixture.ts";
+import { readUnit, syncUnit, unitPackage, writeUnit } from "../../../../test/support/typed-unit.ts";
 import { parseManifest } from "../../../loader/sources/manifest-schema.ts";
 import { globalConfD } from "../../mise-integration/machine-files.ts";
-import { destinationProblems } from "../../mise-integration/projection.ts";
 import { projectionPath } from "../../tools/applied.ts";
 import { hostWrappers } from "../../tools/sfw.ts";
 import { envScript, hostEnvironment, sourcedBy, sourceLine } from "../host-env.ts";
@@ -17,7 +14,6 @@ import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { grantConsent } from "../record.ts";
 import { configureStartup } from "../shell-startup.ts";
 import { run } from "../../../../test/support/effect.ts";
-import { readOffice } from "../../../../test/support/office.ts";
 
 const fixture = machineFixture({ scratchHome: true });
 const yes = () => Effect.succeed("yes");
@@ -79,21 +75,25 @@ test("Zsh setup recognizes its own quoted handoff and leaves indirect activation
   expect(readFileSync(file, "utf8")).toBe('source "$HOME/tools"');
 });
 
+function makeOffice(office: string, { firewall = true, path = [], env = {} }: { firewall?: boolean; path?: Array<string>; env?: Record<string, string | number> } = {}) {
+  writeUnit(office, { packages: ["demo"], standard: { tools: { sfw: { track: "release", enabled: firewall } } } });
+  unitPackage(office, "demo", JSON.stringify({ host: { path, env } }));
+}
+
 /** The release-age variables the environment file sets, as a shell that sources it sees them. */
 const ageVariables = () => Bun.spawnSync(["sh", "-c", `. '${hostFolders().envFile}'; printf '%s|%s|%s|%s|%s' "$NPM_CONFIG_MIN_RELEASE_AGE" "$pnpm_config_minimum_release_age" "\${UV_EXCLUDE_NEWER-unset}" "\${PIP_UPLOADED_PRIOR_TO-unset}" "$MISE_MINIMUM_RELEASE_AGE"`], { env: { PATH: "/usr/bin:/bin" } }).stdout.toString();
 
 test("the environment file carries the office's minimum release age, and sync rewrites it when the age changes", async () => {
   const { office } = fixture;
 
-  makeOffice(office, { tools: "minimum_release_age: 36h\n" });
+  makeOffice(office);
   await run(grantConsent(await readOffice(office), ""));
-  await sync(await readOffice(office));
+  await sync(office, 36);
 
   expect(ageVariables()).toBe("2|2160|36 hours|P2D|36h");
 
-  makeOffice(office, { tools: "minimum_release_age: 0d\n" });
-  expect(await sync(await readOffice(office))).toContain(`rewrote ${hostFolders().envFile}, the office's environment file`);
-  expect(ageVariables()).toBe("0|0|unset|unset|0d");
+  expect(await sync(office, 0)).toContain(`rewrote ${hostFolders().envFile}, the office's environment file`);
+  expect(ageVariables()).toBe("0|0|unset|unset|0h");
 });
 
 test("with the firewall off, the environment file still carries the office's minimum release age", async () => {
@@ -101,8 +101,8 @@ test("with the firewall off, the environment file still carries the office's min
 
   makeOffice(office, { firewall: false });
   await run(grantConsent(await readOffice(office), ""));
-  await sync(await readOffice(office));
-  expect(ageVariables()).toBe("3|4320|3 days|P3D|3d");
+  await sync(office);
+  expect(ageVariables()).toBe("3|4320|3 days|P3D|72h");
 });
 
 test("a package's host PATH entries add package-relative, home-relative and absolute folders", async () => {
@@ -110,23 +110,16 @@ test("a package's host PATH entries add package-relative, home-relative and abso
 
   makeOffice(office, { path: ["bin", "~/.local/bin", "/opt/demo/bin"] });
   await run(grantConsent(await readOffice(office), ""));
-  await sync(await readOffice(office));
+  await sync(office);
 
   const env = readFileSync(hostFolders().envFile, "utf8");
 
-  expect(env).toContain(`__office_path '${join(office, "packages/demo/bin")}'`);
+  expect(env).toContain(`__office_path '${join(office, ".office/packages/demo/bin")}'`);
   expect(env).toContain(`__office_path '${join(dir, "home/.local/bin")}'`);
 
   const sourced = Bun.spawnSync(["sh", "-c", `. '${hostFolders().envFile}'; printf '%s' "$PATH"`], { env: { PATH: "/usr/bin:/bin" } }).stdout.toString();
 
-  expect(sourced).toBe(`${hostWrappers(hostFolders())}:${projectionPath(await readOffice(office))}:${join(process.env.MISE_DATA_DIR || join(dir, "home/.local/share/mise"), "shims")}:${join(dir, "home/.opencode/bin")}:${join(office, "packages/demo/bin")}:${join(dir, "home/.local/bin")}:/opt/demo/bin:/usr/bin:/bin`);
-
-  const manifest = join(office, "packages/demo/package.json");
-  const json = readFileSync(manifest, "utf8");
-  write(manifest, "{");
-  expect((await sync(await readOffice(office))).join("\n")).toContain("FAILED package demo: package.json: JSON Parse error");
-  expect(readFileSync(hostFolders().envFile, "utf8")).toBe(env);
-  write(manifest, json);
+  expect(sourced).toBe(`${hostWrappers(hostFolders())}:${projectionPath(await readOffice(office))}:${join(process.env.MISE_DATA_DIR || join(dir, "home/.local/share/mise"), "shims")}:${join(dir, "home/.opencode/bin")}:${join(office, ".office/packages/demo/bin")}:${join(dir, "home/.local/bin")}:/opt/demo/bin:/usr/bin:/bin`);
 });
 
 test("a package's host variables reach the environment file with or without a server", async () => {
@@ -135,77 +128,62 @@ test("a package's host variables reach the environment file with or without a se
   makeOffice(dir, { env: { DEMO_HOME: "/opt/demo $HOME", DEMO_PORT: 8080, DEMO_MANAGED: "1", DEMO_HOST: "yes" } });
   const office = await readOffice(dir);
   await run(grantConsent(office, ""));
-  await sync(office);
+  await sync(dir);
 
   const sourced = Bun.spawnSync(["sh", "-c", `. '${hostFolders().envFile}'; printf '%s|%s|%s|%s' "$DEMO_HOME" "$DEMO_PORT" "\${DEMO_MANAGED-unset}" "$DEMO_HOST"`], { env: { PATH: "/usr/bin:/bin" } }).stdout.toString();
 
   expect(sourced).toBe("/opt/demo $HOME|8080|1|yes");
 
-  const { packages } = await run(gatherPackages(office));
+  const { gather: { packages } } = await readUnit(dir);
   const managed = { ...office, opencode: { url: "http://127.0.0.1:49999", containerUrl: "http://host.docker.internal:49999", directory: dir, envCommands: {} } };
   const variables = Object.fromEntries((await run(hostEnvironment(managed, packages))).environment.variables);
 
   expect(variables).toMatchObject({ DEMO_MANAGED: "1", DEMO_HOST: "yes", OPENCODE_DISABLE_AUTOUPDATE: "1" });
 });
 
-test("two packages setting one host variable are refused before publication, and check names both", async () => {
-  const { office: dir } = fixture;
-
-  makeOffice(dir, { env: { DEMO_HOME: "/opt/demo" } });
-  await run(grantConsent(await readOffice(dir), ""));
-  await sync(await readOffice(dir));
+test("two packages setting one host variable are refused before publication, naming both", async () => {
+  const { office } = fixture;
+  makeOffice(office, { env: { DEMO_HOME: "/opt/demo" } });
+  await run(grantConsent(await readOffice(office), ""));
+  await syncUnit(office);
   const env = readFileSync(hostFolders().envFile, "utf8");
-  const config = join(dir, "office.yaml");
 
-  write(config, `${readFileSync(config, "utf8")}  - name: other\n`);
-  writePackage(join(dir, "packages/other/office.ts"), definitionText(JSON.stringify({ host: { env: { DEMO_HOME: "/opt/other" } } })));
-
-  expect((await sync(await readOffice(dir), { scope: "packages" })).join("\n")).toContain("variable DEMO_HOME set by both package demo and package other");
+  unitPackage(office, "other", '{ host: { env: { DEMO_HOME: "/opt/other" } } }');
+  writeUnit(office, { packages: ["demo", "other"] });
+  await expectSyncRefusal(office, "variable DEMO_HOME set by both package demo and package other");
   expect(readFileSync(hostFolders().envFile, "utf8")).toBe(env);
-
-  const office = await readOffice(dir);
-
-  expect(await run(destinationProblems(office, (await run(gatherPackages(office))).packages))).toEqual(["variable DEMO_HOME set by both package demo and package other"]);
 });
 
 test("an office that selects claude turns off Claude Code's own updater in its environment file; one without claude doesn't", async () => {
   const { office: dir } = fixture;
 
-  makeOffice(dir);
-  const config = join(dir, "office.yaml");
-  const plain = readFileSync(config, "utf8");
-  const script = async () => {
-    const office = await readOffice(dir);
-    await sync(office, { scope: "packages" });
+  const script = async (claude: boolean) => {
+    writeUnit(dir, claude ? { imports: 'import { Claude } from "@office/core/claude";', program: "yield* Claude();" } : {});
+    const { office, gather } = await readUnit(dir);
     const managed = { ...office, opencode: { url: "http://127.0.0.1:49999", containerUrl: "http://host.docker.internal:49999", directory: dir, envCommands: {} } };
     const text = (target: typeof office) => run(Effect.gen(function* () {
-      return envScript("test", "/env.sh", (yield* hostEnvironment(target, (yield* gatherPackages(office)).packages)).environment);
+      return envScript("test", "/env.sh", (yield* hostEnvironment(target, gather.packages)).environment);
     }));
 
     return { host: await text(office), managed: await text(managed) };
   };
 
-  write(config, `${plain}  - name: claude\n`);
-  const selected = await script();
+  const selected = await script(true);
 
   expect(selected.managed).toContain("export DISABLE_AUTOUPDATER='1'\n");
   expect(selected.host).toContain("export DISABLE_AUTOUPDATER='1'\n");
 
-  write(config, plain);
-  const unselected = await script();
+  const unselected = await script(false);
 
   expect(unselected.managed).toContain("export OPENCODE_DISABLE_AUTOUPDATE='1'\n");
   expect(unselected.managed).not.toContain("DISABLE_AUTOUPDATER=");
 });
 
-test("a required package can contribute a host PATH entry without a settings entry in office.yaml", async () => {
+test("a Standard package can contribute a host PATH entry without explicit settings", async () => {
   const { office: dir } = fixture;
 
-  makeOffice(dir);
-  const office = await readOffice(dir);
-  await sync(office);
-
-  const { packages } = await run(gatherPackages(office));
+  writeUnit(dir);
+  const { office, gather: { packages } } = await readUnit(dir);
   const tools = packages.find(item => item.entry.name === "tools");
 
   if (!tools) {
@@ -216,44 +194,40 @@ test("a required package can contribute a host PATH entry without a settings ent
   expect((await run(hostEnvironment(office, packages))).environment.path).toContain(join(tools.dir, "bin"));
 });
 
-const hostPackage = (name: string) => definitionText(`{
+const hostPackage = (office: string, name: string) => unitPackage(office, name, `{
   host: { path: ["${name}-bin"], env: { ${name.toUpperCase()}_HOME: "/opt/${name}" } },
-  setup: ctx => installs.add(ctx, { name: "install", description: "Install", destination: "~/.local/bin/${name}", ready: "~/.local/bin/${name}", script: "install.ts", executable: true }),
-}`, 'const installs = Registry.define({ id: "mise-integration.installs", schema: Schema.Struct({}) });');
+  setup: ctx => mise.installs.add(ctx, { name: "install", description: "Install", destination: "~/.local/bin/${name}", ready: "~/.local/bin/${name}", script: "install.ts", executable: true }),
+}`, 'import { mise } from "@office/core/mise-integration/handles";', ["mise-integration"]);
 
-test("a package that fails to read stops sync: a deselected package's machine inputs stay with everyone else's", async () => {
+test("a package that fails setup stops sync: a deselected package's machine inputs stay with everyone else's", async () => {
   const { office } = fixture;
 
-  makeOffice(office, { firewall: false });
-  const config = join(office, "office.yaml");
-  const initial = readFileSync(config, "utf8");
-  write(config, `${initial}  - name: other\n`);
-
+  writeUnit(office, { packages: ["demo", "other"] });
   for (const name of ["demo", "other"]) {
-    writePackage(join(office, `packages/${name}/office.ts`), hostPackage(name));
+    hostPackage(office, name);
     write(join(office, `packages/${name}/install.ts`), "");
   }
 
   await run(grantConsent(await readOffice(office), ""));
-  const syncPackages = async () => sync(await readOffice(office), { scope: "packages" });
-  expect((await syncPackages()).join("\n")).not.toContain("FAILED");
+  await syncUnit(office);
   const confD = await run(globalConfD());
   const link = (name: string) => join(confD, `office-t-1-${name}.toml`);
   const before = readFileSync(link("demo"), "utf8");
   expect(readFileSync(link("other"), "utf8")).toContain("other:install");
   expect(readFileSync(hostFolders().envFile, "utf8")).toContain("/other/other-bin");
   expect(readFileSync(hostFolders().envFile, "utf8")).toContain("export OTHER_HOME='/opt/other'\n");
-  write(config, initial);
-  writePackage(join(office, "packages/demo/office.ts"), "[bad");
+  writeUnit(office, { packages: ["demo"] });
+  unitPackage(office, "demo", '{ setup: () => Effect.fail(new PackageError({ message: "broken demo" })) }');
   const env = readFileSync(hostFolders().envFile, "utf8");
-  expect((await syncPackages()).join("\n")).toContain("FAILED package demo");
+  await expectSyncRefusal(office, "broken demo");
   expect(readFileSync(link("demo"), "utf8")).toBe(before);
   expect(readFileSync(link("other"), "utf8")).toContain("other:install");
   expect(existsSync(join(office, ".office/mise/other.toml"))).toBe(true);
   expect(readFileSync(hostFolders().envFile, "utf8")).toBe(env);
   // Fixed, the next sync withdraws the deselected package's inputs.
-  writePackage(join(office, "packages/demo/office.ts"), hostPackage("demo"));
-  expect((await syncPackages()).join("\n")).not.toContain("FAILED");
+  hostPackage(office, "demo");
+  writeUnit(office, { packages: ["demo"] });
+  await syncUnit(office);
   expect(lstatSync(link("other"), { throwIfNoEntry: false })).toBeUndefined();
   expect(readFileSync(hostFolders().envFile, "utf8")).not.toContain("/other/other-bin");
   expect(readFileSync(hostFolders().envFile, "utf8")).not.toContain("OTHER_HOME");

@@ -9,7 +9,7 @@ import { pluginClones } from "./features/opencode/delivery.ts";
 
 export type Clone = { name: string; url: string; ref?: string; kind: "plugin"; dir: string };
 
-/** Every plugin clone office.yaml declares, with the folder it belongs in. */
+/** Every plugin clone office.ts declares, with the folder it belongs in. */
 export function clones(office: Office): Array<Clone> {
   return pluginClones(office);
 }

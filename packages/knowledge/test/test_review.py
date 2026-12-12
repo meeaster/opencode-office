@@ -72,7 +72,8 @@ class ReviewTest(unittest.TestCase):
     def test_cli_reads_a_window_and_finishes_only_after_the_real_checker_passes(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "office"
-            package = root / ".office/packages/knowledge/maintenance"
+            retained = root / ".office/runtime/plugins/knowledge" / ("a" * 64)
+            package = retained / "package/maintenance"
             package.mkdir(parents=True)
             reader = package / "review.py"
             shutil.copyfile(review.__file__, reader)
@@ -87,18 +88,18 @@ class ReviewTest(unittest.TestCase):
             binary = Path(temp) / "opencode"
             binary.write_text(f"#!/bin/sh\nprintf 'db    %s\\n' '{db}'\n")
             binary.chmod(0o700)
-            bin_dir = Path(temp) / "bin"
-            bin_dir.mkdir()
-            office_cli = bin_dir / "office"
-            office_cli.write_text("#!/bin/sh\necho '" + json.dumps({"maintenance": {"directories": ["."]}}) + "'\n")
-            office_cli.chmod(0o700)
-            env = dict(os.environ, XDG_STATE_HOME=temp, PATH=f"{bin_dir}:{temp}:{os.environ['PATH']}")
+            models = {"writer": "fixture/writer", "investigator": "fixture/investigator"}
+            settings = {"maintenance": {"directories": ["."], "models": models}}
+            (retained / "settings.json").write_text(json.dumps({"packages": {"knowledge": settings}}))
+            (root / ".office/runtime/settings.json").write_text("{}")
+            env = dict(os.environ, XDG_STATE_HOME=temp, PATH=f"{temp}:{os.environ['PATH']}")
 
             def run(*args, check=True):
                 result = subprocess.run([sys.executable, reader, *map(str, args)], env=env, cwd=root,
                                         check=check, capture_output=True, text=True)
                 return json.loads(result.stdout) if check else result
 
+            self.assertEqual(run("models"), models)
             scan = run("begin")
             w = scan["window"]
             self.assertEqual(scan["sessions"], 2)
@@ -107,10 +108,10 @@ class ReviewTest(unittest.TestCase):
             self.assertNotEqual(run("read", w, "private", check=False).returncode, 0)
             self.assertNotEqual(run("finish", w, "done", check=False).returncode, 0)
             self.assertEqual(run("begin"), scan)
-            checker = Path(".office/packages/knowledge/skills/knowledge-base/scripts/kb.mjs")
-            (root / checker).parent.mkdir(parents=True)
-            (root / checker).symlink_to(Path(__file__).resolve().parents[1] / "skills/knowledge-base/scripts/kb.mjs")
-            subprocess.run(["bun", root / checker, "init", root / "knowledge"], check=True, capture_output=True)
+            checker = retained / "package/skills/knowledge-base/scripts/kb.mjs"
+            checker.parent.mkdir(parents=True)
+            checker.symlink_to(Path(__file__).resolve().parents[1] / "skills/knowledge-base/scripts/kb.mjs")
+            subprocess.run(["bun", checker, "init", root / "knowledge"], check=True, capture_output=True)
             self.assertEqual(run("finish", w, "no changes"), {"completed": w})
             self.assertEqual(run("begin")["sessions"], 0)
 

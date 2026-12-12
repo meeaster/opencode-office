@@ -1,9 +1,9 @@
 import { dirname, join, relative, sep } from "node:path";
 import { Effect, FileSystem, Result, Schema } from "effect";
-import { PackageError } from "@office/sdk";
-import type { Problem } from "@office/sdk";
-import { planCopy, stagingFolder } from "@office/sdk/copy-tree";
-import type { CopyPlan } from "@office/sdk/copy-tree";
+import { PackageError } from "@office/core/sdk";
+import type { Problem } from "@office/core/sdk";
+import { planCopy, stagingFolder } from "@office/core/sdk/copy-tree";
+import type { CopyPlan } from "@office/core/sdk/copy-tree";
 import { linkFolder } from "./catalog.ts";
 import { entryAt, linkAt } from "./files.ts";
 import { stateFolder } from "./git.ts";
@@ -337,8 +337,3 @@ export function deliveryProblems(changes: ReadonlyArray<Change>): Array<Problem>
     }
   });
 }
-
-/** Whether a copy's exclusion is its link (while one is still there) or its folder. */
-export const copyExcludePath = Effect.fn("skills.copyExcludePath")(function* (office: string, path: string) {
-  return typeof (yield* linkAt(join(office, path))) === "string" ? path : `${path}/`;
-});

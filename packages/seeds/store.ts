@@ -7,7 +7,7 @@ import { basename, dirname, join } from "node:path";
 
 import { Effect, FileSystem, Predicate, Result, Schema } from "effect";
 import type { PlatformError } from "effect";
-import { PackageError } from "@office/sdk";
+import { PackageError } from "@office/core/sdk";
 
 /** The seed store, office-relative. */
 export const seedStore = ".office/seeds";

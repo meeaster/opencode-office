@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { Registry } from "@office/sdk";
+import { Registry } from "@office/core/sdk";
 
 const App = Schema.Struct({ directory: Schema.String.check(Schema.isMinLength(1)) });
 

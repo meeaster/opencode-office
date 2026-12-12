@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { Effect } from "effect";
-import type { AddContext, Entries } from "@office/sdk";
+import type { AddContext, Entries } from "@office/core/sdk";
 
 import type { Office } from "../../../src/office.ts";
 import { parseEntries, problemLines, readEntries } from "../../../src/gather.ts";
@@ -20,7 +20,7 @@ import { precheckUnits, readReceipts, reconcileUnits, removeUnits, unitStatus } 
 import type { UnitInputs, UnitPackage } from "../../../src/features/systemd/units.ts";
 import { systemd } from "../handles.ts";
 import type { UnitFacts, UserUnitOptions } from "../handles.ts";
-import { readOffice } from "../../../test/support/office.ts";
+import { fixtureOffice } from "../../../test/support/office.ts";
 
 const quick = { attempts: 3, interval: 1 };
 
@@ -46,14 +46,14 @@ async function scratchOffice() {
   const units = process.env.OFFICE_SYSTEMD_USER_DIR;
 
   process.env.OFFICE_SYSTEMD_USER_DIR = join(root, "units");
-  write(join(root, "office.yaml"), `name: test\nstate: ${join(root, "state")}\nopencode: { url: http://localhost:4096 }\ntools: { sfw: { enabled: false } }\n`);
 
   const done = () => {
     process.env.OFFICE_SYSTEMD_USER_DIR = units;
     rmSync(root, { recursive: true, force: true });
   };
 
-  return { root, office: await readOffice(root), done };
+  const office = await fixtureOffice(root, { name: "test", state: join(root, "state"), opencode: { url: "http://localhost:4096" }, tools: { sfw: { enabled: false } } });
+  return { root, office, done };
 }
 
 /** Gather package declarations without loading separate fixture modules. */

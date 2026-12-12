@@ -2,6 +2,8 @@
 minimumReleaseAge: 4320
 saveExact: true
 autoInstallPeers: false
+strictPeerDependencies: true
+blockExoticSubdeps: true
 packages:
   - test/plugin-host
 overrides:

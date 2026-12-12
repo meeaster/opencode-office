@@ -4,5 +4,5 @@ import { toolPath } from "../../src/tool.ts";
 export const officeCommand = (): [string, ...Array<string>] => {
   const compiled = process.env.OFFICE_TEST_DISTRIBUTION;
 
-  return compiled ? [compiled] : [process.execPath, "--no-install", toolPath("src/cli.ts")];
+  return compiled ? [compiled] : [process.execPath, "--no-install", "--no-env-file", "--config=/dev/null", toolPath("src/launcher/main.ts")];
 };

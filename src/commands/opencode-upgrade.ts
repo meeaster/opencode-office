@@ -7,9 +7,7 @@ import { OfficeError } from "../office.ts";
 import type { Office } from "../office.ts";
 import { Console, Deferred, Effect, Option, Stream } from "effect";
 import type { PlatformError } from "effect";
-import { Command } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { commandOffice, exitStatus, inReader, OfficeFlag } from "./invocation.ts";
 import { managedAgentEnvironment } from "../schema.ts";
 import { behindSfwVariable, passedOn } from "../lib/env.ts";
 import { compareVersions } from "../versions.ts";
@@ -116,7 +114,7 @@ export const upgradeManagedOpenCode = Effect.fn("opencode-upgrade.run")(function
   }
 
   if (yield* inManagedServer(office)) {
-    return yield* new OfficeError({ message: `run office cron run ${opencodeUpgradeJob} from a separate terminal, not one owned by the managed server` });
+    return yield* new OfficeError({ message: `from the office root, run office --office "$PWD" applied cron run ${opencodeUpgradeJob} from a separate terminal, not one owned by the managed server` });
   }
 
   return yield* withUpgradeLock(Effect.gen(function* () {
@@ -166,10 +164,3 @@ export const upgradeManagedOpenCode = Effect.fn("opencode-upgrade.run")(function
     return yield* upgrade.pipe(Effect.as(0), Effect.catch((error) => Console.error(`office: OpenCode update failed: ${error.message}`).pipe(Effect.as(1))));
   }));
 });
-
-/** The managed server's OpenCode upgrade job, which the job's unit runs; not for people, so not in help. */
-export const opencodeUpgradeCommand = Command.make("host-opencode-upgrade", {}, () => inReader(Effect.gen(function* () {
-  const office = yield* commandOffice;
-
-  yield* exitStatus(yield* upgradeManagedOpenCode(office));
-}))).pipe(Command.unlisted, Command.withGlobalFlags([OfficeFlag]));

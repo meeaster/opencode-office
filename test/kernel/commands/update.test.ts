@@ -18,6 +18,7 @@ const tag = "0.1.0-20261116T163238Z";
 const commit = "7bdbfe502109";
 const original = "#!/bin/sh\necho 'office 0.1.0-20261101T000000Z (commit 000000000000)'\n";
 const good = `#!/bin/sh\necho 'office ${tag} (commit ${commit})'\n`;
+const typed = `#!/bin/sh\necho 'office ${tag} (commit ${commit}) · Bun 1.4.5 · launcher protocols: 1, 2'\n`;
 const failing = "#!/bin/sh\necho broken >&2\nexit 1\n";
 const impostor = `#!/bin/sh\necho 'office ${tag} (commit ffffffffffff)'\n`;
 
@@ -25,6 +26,8 @@ const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
 
 const files = new Map([
   ["/good", good],
+  ["/typed", typed],
+  ["/sums/typed", `${sha256(typed)}  office-test\n`],
   ["/failing", failing],
   ["/impostor", impostor],
   ["/sums/good", `${sha256(good)}  office-test\n`],
@@ -80,6 +83,11 @@ test("replaces the executable with a verified release that reports its version a
 
   expect(readFileSync(executable, "utf8")).toBe(good);
   expect(readdirSync(dir)).toEqual(["office"]);
+});
+
+test("the verified launcher may also report Bun and supported protocols", async () => {
+  await run(replace(download("/typed", "/sums/typed")));
+  expect(readFileSync(executable, "utf8")).toBe(typed);
 });
 
 test("keeps the executable when the download doesn't match SHA256SUMS", async () => {

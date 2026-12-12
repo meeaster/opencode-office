@@ -1,7 +1,7 @@
 // Where Doop opens, by the rule the package's compose file (BETTER_AUTH_URL) and plugin follow too.
 // It imports nothing, so the package's tests check the three agree.
 
-/** The design package's settings this rule reads, as office.yaml may give them. */
+/** The design package's settings this rule reads, as office.ts may give them. */
 export type AddressSettings = { port: number | string; url: string; executor_app: boolean | string; oauth: boolean | string };
 
 /** Whether sessions sign in to Doop through the Executor app. */
@@ -17,7 +17,9 @@ export function oauthOffered(settings: AddressSettings): boolean {
 export function browserAddress(settings: AddressSettings): string {
   const url = settings.url.replace(/\/+$/, "");
 
-  if (url !== "") return url;
+  if (url !== "") {
+    return url;
+  }
 
   return oauthOffered(settings) ? `http://doop.localhost:${settings.port}` : `http://localhost:${settings.port}`;
 }

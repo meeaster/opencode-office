@@ -4,11 +4,10 @@
 // installs the office's tools, and packages' `up` functions, such as cron's timers, run last.
 //
 // `office up` runs the versions it last applied (the state folder's applied.json) and says what
-// office.yaml has moved to since; `office up --upgrade` applies those, after backing up what the
+// office.lock has moved to since; `office up --upgrade` applies those, after backing up what the
 // upgrade migrates. Neither ever runs an older Executor than the office has run.
-import { Cause, Clock, Console, Effect, Exit, FileSystem, Option, Schedule, Schema, Stream } from "effect";
+import { Clock, Effect, Exit, FileSystem, Option, Schedule, Schema, Stream } from "effect";
 import type { PlatformError } from "effect";
-import { Command, Flag } from "effect/cli";
 import { HttpClient } from "effect/http";
 import { ChildProcess } from "effect/process";
 import { join } from "node:path";
@@ -20,8 +19,14 @@ import { releaseMachine as releaseOwnedMachine } from "../features/machine/owned
 import { machineReconciliation } from "../features/machine/plan.ts";
 import { progress, say, streamChecked, warn } from "../report/index.ts";
 import { displayLines } from "../report/reporter.ts";
-import { gatherPackages, problemLines } from "../gather.ts";
+import { publishedView } from "../gather.ts";
 import type { Gathered } from "../gather.ts";
+import { requireSharedPolicy, runtimeOffice } from "../runtime-policy.ts";
+import { recordCompose } from "../features/recovery/native.ts";
+import { pendingHook } from "../loader/lifecycle/shutdown.ts";
+import { requireResolutions } from "../resolutions.ts";
+import type { Completed } from "../typed-publication/record.ts";
+import { packageDigest } from "../typed-publication/stage.ts";
 import { runPackageHooks } from "../lifecycle-inputs.ts";
 import { OfficeError, readEnvFile } from "../office.ts";
 import type { Office } from "../office.ts";
@@ -48,8 +53,6 @@ import { Mise, MiseFailed } from "../features/tools/mise/mise.ts";
 import type { ToolOutcome } from "../features/tools/selection.ts";
 import { runToolPostinstalls } from "../features/tools/postinstall.ts";
 import { buildxNoDefaultAttestations, executorPort } from "../lib/env.ts";
-import { runReader } from "../loader/installed/reader.ts";
-import { commandOffice, exitStatus, inReader, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
 // Where office goes on past a step's failure, that failure, a defect included, is data.
 const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
@@ -61,7 +64,7 @@ function messageOf(error: unknown) {
 /** A file or process failure as the one line the user sees, in the platform's words. */
 const platformFailure = (error: PlatformError.PlatformError) => new OfficeError({ message: error.message });
 
-/** The pins the containers run: the last applied, else what office.yaml asks for, else the tool's defaults. */
+/** The pins the containers run: the last applied, else what office.lock selects, else the tool's defaults. */
 export const runningPins = Effect.fn("compose.runningPins")(function* (office: Office) {
   const applied = yield* readApplied(office);
 
@@ -131,10 +134,13 @@ export const compose = Effect.fn("compose.compose")(function* (office: Office, a
  * `docker compose` for the office without blocking, its output to the running stage (Compose's
  * progress goes to a taskLog on a terminal, and is kept back without one unless it fails).
  */
-const composeStreamed = Effect.fnUntraced(function* (office: Office, args: Array<string>, { pins }: Omit<ComposeOptions, "capture"> = {}) {
+const composeStreamed = Effect.fnUntraced(function* (office: Office, args: Array<string>, { pins, record }: { pins?: Lock; record?: boolean } = {}) {
   const env = yield* environment(office, pins ?? (yield* runningPins(office)));
   const argv = yield* composeArguments(office, args);
 
+  if (record) {
+    yield* recordCompose(office, argv, env);
+  }
   yield* streamChecked("docker", argv, { env });
 });
 
@@ -323,7 +329,7 @@ const guardDowngrade = Effect.fnUntraced(function* (office: Office, pins: Lock) 
   const highest = (yield* readApplied(office))?.highest.executor;
 
   if (highest !== undefined && compareVersions(pins.executor.version, highest) < 0) {
-    return yield* new OfficeError({ message: `refusing executor ${pins.executor.version}: this office has run ${highest}, and its data can't go back to an older version. Set ${highest} or newer in office.yaml and run office pin` });
+    return yield* new OfficeError({ message: `refusing executor ${pins.executor.version}: this office has run ${highest}, and its data can't go back to an older version. Set ${highest} or newer in Standard.tools and run office pin` });
   }
 });
 
@@ -341,7 +347,7 @@ const waitForExecutor = Effect.gen(function* () {
 
 /**
  * Chooses the versions to run. Without `upgrade`: the last applied, saying what is pending. With
- * it, or on an office's first run: what office.yaml asks for.
+ * it, or on an office's first run: what office.lock selects.
  */
 const choosePins = Effect.fnUntraced(function* (office: Office, upgrade: boolean) {
   const applied = yield* readApplied(office);
@@ -381,17 +387,48 @@ const sharedToolsOutcome = Effect.fnUntraced(function* ({ lines, failures }: Too
   }
 });
 
-/**
- * Starts the office's services; succeeds with a one-line summary of what runs. Every selected
- * package is gathered first, and nothing starts unless all of them load: `gathered` is the gathering
- * a finishing reader already made; standalone, `up` gathers itself. Packages' `up` functions run last.
- */
-export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade = false, gathered }: { upgrade?: boolean; gathered?: Gathered } = {}) {
-  const packages = gathered ?? (yield* gatherPackages(office));
-
-  if (!packages.complete) {
-    return yield* new OfficeError({ message: `packages didn't load, so nothing was started: ${problemLines(packages.problems).join("; ") || `not loaded: ${[...packages.unread].join(", ")}`}; fix them and run office sync, then office up` });
+export const runUpHooks = Effect.fn("compose.runUpHooks")(function* (office: Office, packages: Gathered, failed: ReadonlySet<string>, record: Completed) {
+  for (const item of packages.packages) {
+    if (!item.manifest.up) {
+      continue;
+    }
+    if (item.manifest.down) {
+      yield* pendingHook(record, item.entry.name);
+    }
+    const hooks = runPackageHooks(office, { entries: packages.entries, packages: [item] }, {
+      phase: "up", toolPostinstallFailed: name => failed.has(name), starting: name => progress(`running package ${name}'s up`),
+    });
+    yield* Stream.runForEach(hooks, result => result.ok ? Effect.forEach(result.lines, line => say(line), { discard: true }) : Effect.fail(new OfficeError({ message: result.problem })));
   }
+});
+
+export const deliveredPackages = Effect.fn("compose.deliveredPackages")(function* (record: Completed, gathered: Gathered) {
+  if (!gathered.complete || record.packages.length !== gathered.packages.length ||
+      record.packages.some((binding, index) => binding.id !== gathered.packages[index].entry.name)) {
+    return yield* new OfficeError({ message: "Package selection differs from the completed application; run office sync" });
+  }
+  const packages = publishedView(record.office, gathered);
+  for (const { entry, dir } of packages.packages) {
+    const digest = record.deliveries[entry.name];
+    const actual = yield* packageDigest(dir).pipe(Effect.mapError(error => new OfficeError({ message: `package ${entry.name}: ${error.message}; repair delivery and run office sync` })));
+    if (!digest || actual !== digest) {
+      return yield* new OfficeError({ message: `package ${entry.name}: delivery missing or changed; run office sync` });
+    }
+  }
+  packages.entries = registry => gathered.entries(registry).map(row => ({ ...row, folder: row.root }));
+  return packages;
+});
+
+export const prepareAppliedUp = Effect.fn("compose.prepareAppliedUp")(function* (record: Completed, gathered: Gathered) {
+  const packages = yield* deliveredPackages(record, gathered);
+  yield* requireResolutions(record.office, packages, "up");
+  return { office: yield* runtimeOffice(record.office), packages };
+});
+
+/** Start only the verified delivery of a completed application. Package hooks run last. */
+export const up = Effect.fn("compose.up")(function* (source: Office, { upgrade = false, gathered, appliedRecord: record }: { upgrade?: boolean; gathered: Gathered; appliedRecord: Completed }) {
+  const { office, packages } = yield* prepareAppliedUp(record, gathered);
+  yield* requireSharedPolicy(source, record, packages.packages);
   const managed = office.opencode !== undefined;
 
   if (managed) {
@@ -453,7 +490,7 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
   const finishSweep = yield* sweepSpawned(spawns, "removing what stopped packages' services created");
 
   yield* progress("starting the containers");
-  yield* composeStreamed(office, ["up", "-d", "--build", "--remove-orphans"], { pins });
+  yield* composeStreamed(office, ["up", "-d", "--build", "--remove-orphans"], { pins, record: true });
   yield* finishSweep;
   yield* offerExecutorAddress(office);
 
@@ -506,9 +543,7 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
     yield* startServer(office, plan, upgrade, written);
   }
 
-  const hooks = runPackageHooks(office, packages, { phase: "up", toolPostinstallFailed: name => failedPostinstalls.has(name), starting: name => progress(`running package ${name}'s up`) });
-
-  yield* Stream.runForEach(hooks, result => result.ok ? Effect.forEach(result.lines, line => say(line), { discard: true }) : Effect.fail(new OfficeError({ message: result.problem })));
+  yield* runUpHooks(office, packages, failedPostinstalls, record);
 
   const packaged = (yield* serviceFiles(office)).length;
   const executor = `Executor${packaged > 0 ? ` and the services of ${packaged} ${packaged === 1 ? "package" : "packages"}` : ""}`;
@@ -517,7 +552,8 @@ export const up = Effect.fn("compose.up")(function* (office: Office, { upgrade =
 });
 
 /** Setup starts only Executor until its local token exists; OpenCode then starts once. */
-export const startExecutor = Effect.fn("compose.startExecutor")(function* (office: Office) {
+export const startExecutor = Effect.fn("compose.startExecutor")(function* (source: Office) {
+  const office = yield* runtimeOffice(source);
   yield* fromPackage(prepareSecrets(office.dir, office.secrets?.executor_owner, secretsTools(office), emailPattern, { allowMissingOwner: true }));
   yield* prepareState(office);
 
@@ -525,7 +561,7 @@ export const startExecutor = Effect.fn("compose.startExecutor")(function* (offic
 
   yield* guardDowngrade(office, pins);
   yield* progress("starting Executor");
-  yield* composeStreamed(office, ["up", "-d", "executor"], { pins });
+  yield* composeStreamed(office, ["up", "-d", "executor"], { pins, record: true });
   yield* progress("waiting for Executor to answer");
 
   if (!(yield* waitForExecutor)) {
@@ -571,61 +607,3 @@ export const down = Effect.fn("compose.down")(function* (office: Office) {
   yield* stopped;
   yield* removeExecutorAddress(office);
 });
-
-export const upCommand = Command.make(
-  "up",
-  { upgrade: Flag.Boolean("upgrade").pipe(Flag.withoutNegation, Flag.withDescription("apply office.yaml's newer versions; with managed host OpenCode, queue a restart or takeover"), Flag.withDefault(false)) },
-  ({ upgrade }) => inReader(Effect.gen(function* () {
-    const office = yield* commandOffice;
-
-    yield* withReporter("up", office, reporter => Effect.gen(function* () {
-      const stage = yield* reporter.stage("Services", { key: "services" });
-
-      yield* stage.done(yield* up(office, { upgrade }));
-      yield* reporter.finish([]);
-    }), { verbose: yield* VerboseFlag });
-  })),
-).pipe(
-  Command.withDescription("start this office's containers, at the versions it last applied. With managed host OpenCode, up starts it"),
-  Command.withGlobalFlags([OfficeFlag, VerboseFlag]),
-);
-
-/**
- * Runs each package's `down` in a shutdown reader bound to the published package set; returns
- * whether every package took part. Neither a reader that can't start nor one that fails stops the
- * caller, which runs the office's own shutdown next.
- */
-const packageShutdown = Effect.fnUntraced(function* (office: Office) {
-  // Down skips discovery so a broken package set can't stop it; still never pin or import through a redirected folder.
-  const started = yield* Effect.exit(runReader(office.dir, ["--shutdown", office.dir]));
-
-  if (Exit.isFailure(started)) {
-    yield* Console.error(`office: the packages' shutdown couldn't start: ${messageOf(Cause.squash(started.cause))}`);
-
-    return false;
-  }
-
-  if (started.value === undefined) {
-    yield* Console.log("office: no package set is published, so no package took part in the shutdown");
-
-    return true;
-  }
-
-  return started.value === 0;
-});
-
-// Down's own shutdown can't depend on the package set: its reader is started on its own.
-export const downCommand = Command.make("down", {}, () => Effect.gen(function* () {
-  const office = yield* commandOffice;
-  const packaged = yield* packageShutdown(office);
-
-  yield* down(office);
-
-  if (!packaged) {
-    yield* Console.error("office: the office's own shutdown completed, but not every package's (above)");
-    yield* exitStatus(1);
-  }
-})).pipe(
-  Command.withDescription("stop this office's containers; with managed host OpenCode, down stops it"),
-  Command.withGlobalFlags([OfficeFlag]),
-);

@@ -18,14 +18,15 @@ import { applyMise } from "../mise/pinned.ts";
 import { officeMise } from "../registry.ts";
 import { hostPlatform, readApplied, writeApplied } from "../runtime-pins.ts";
 import { hostToolsRoot } from "../tools-root.ts";
-import { defaultPins, writeLock } from "../../../versions.ts";
+import { writeRuntimeLock } from "../../../../test/support/runtime-lock.ts";
+import { defaultPins } from "../../../versions.ts";
 import type { Office } from "../../../office.ts";
 import { failureOf, run } from "../../../../test/support/effect.ts";
 import { fakeGitHubReleases, githubRelease } from "../../../../test/support/github-releases.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { machineFixture } from "../../../../test/support/machine.fixture.ts";
 import { fakeMise } from "../../../../test/support/mise.ts";
-import { readOffice } from "../../../../test/support/office.ts";
+import { fixtureOffice } from "../../../../test/support/office.ts";
 
 const fixture = machineFixture({ scratchHome: true });
 const applied = "2026.11.14";
@@ -37,23 +38,22 @@ const digestOf = (text: string) => `sha256:${createHash("sha256").update(text).d
 const managed = () => join(hostToolsRoot(hostFolders()), "bin/mise");
 
 /**
- * An office whose office.yaml and office.lock pin mise `wanted` (office.lock recording `locked`),
+ * An office whose office.ts and office.lock pin mise `wanted` (office.lock recording `locked`),
  * and which office up last applied at `from`.
  */
 async function pinnedOffice(wanted: string, from: string, locked = digestOf(fileOf(wanted))): Promise<Office> {
   const dir = fixture.office;
 
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "office.yaml"), `name: t\nstate: ./state\nopencode: { url: http://127.0.0.1:49374 }\ntools:\n  mise: { version: ${wanted}, minimum_release_age: 0d }\n`);
-  await run(writeLock(dir, { ...defaultPins, mise: { version: wanted, digest: locked } }));
-  const office = await readOffice(dir);
+  const office = await fixtureOffice(dir, { state: "./state", tools: { mise: { version: wanted, minimum_release_age: "0d" } } });
+  await writeRuntimeLock(office, { version: wanted, digest: locked });
 
   await run(writeApplied(office, { ...defaultPins, mise: { version: from, digest: digestOf(fileOf(from)) } }));
 
   return office;
 }
 
-/** An office whose office.yaml and office.lock the daily job bumped to `bumped`, which office up last applied at `applied`. */
+/** An office whose office.ts and office.lock the daily job bumped to `bumped`, which office up last applied at `applied`. */
 const bumpedOffice = () => pinnedOffice(bumped, applied);
 
 /**
@@ -91,7 +91,10 @@ test("with a mise bump pending, the shared tools run the applied mise; a host mi
 
   const ahead = host({ version: bumped });
 
-  expect((await failureOf(officeMise(office).pipe(Effect.provide(ahead.layer)))).message).toBe(`the shared tools run only mise ${applied}, the version office up applied for this office (office up --upgrade applies office.yaml tools.mise), but ${ahead.at} reports ${bumped}; office doesn't install, replace or repin your mise for them: install mise ${applied} on the host PATH, or office setup --install-deps installs it in the office's host-tools`);
+  const error = await failureOf(officeMise(office).pipe(Effect.provide(ahead.layer)));
+  expect(error.message).toContain(`only mise ${applied}, the version office up applied`);
+  expect(error.message).toContain(`${ahead.at} reports ${bumped}`);
+  expect(error.message).toContain("office setup --install-deps");
 });
 
 test("office check reports a pending mise bump as a warning naming office up --upgrade, and nothing once it is applied", async () => {

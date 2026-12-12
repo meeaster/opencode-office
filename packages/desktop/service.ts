@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { Effect, FileSystem, Schema } from "effect";
-import type { UserUnitOptions } from "@office/systemd";
+import type { UserUnitOptions } from "@office/core/systemd/handles";
 import { desktop } from "./handles.ts";
 
 const health = Schema.decodeUnknownSync(Schema.Struct({ office: Schema.String, launcher: Schema.Int }));

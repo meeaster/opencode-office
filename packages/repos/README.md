@@ -1,23 +1,18 @@
 # repos
 
-This built-in `office` package keeps the office's working repositories: the checkouts under `repos/` that people and agents edit, commit in and push from. Each has a name and a description; one with a URL is cloned and fetched by `office sync`, one without is listed only. Its OpenCode plugin gives every session in the office the whole inventory, missing checkouts included, as the `repos` instruction entry. The inventory is read again on each prompt and sent again only when it changes. Claude Code sessions don't get it.
+This `@office/core` package keeps the office's working repositories: the checkouts under `repos/` that people and agents edit, commit in and push from. Each has a name and a description; one with a URL is cloned and fetched by `office sync`, one without is listed only. Its OpenCode plugin gives every session in the office the whole inventory, missing checkouts included, as the `repos` instruction entry. The plugin checks checkout presence on each prompt. Changes to the list need sync and a plugin reload. Claude Code sessions don't get it.
 
 Read-only checkouts to look things up in are references (the `references` package), not working repositories.
 
 ## Install
 
-Add the package and its entries to `office.yaml`:
+In `office.ts`, add `import { Repos } from "@office/core/repos"` at module scope. Inside the generator after `Standard`, add or edit this call:
 
-```yaml
-packages:
-  - name: repos
-    settings:
-      entries:
-        - name: opencode-office
-          description: Office CLI and shipped packages.
-          url: https://github.com/example/opencode-office.git
-        - name: notes
-          description: Personal notes and planning.
+```ts
+yield* Repos({ entries: [
+  { name: "opencode-office", description: "Office CLI and packages.", url: "https://github.com/example/opencode-office.git" },
+  { name: "notes", description: "Personal notes and planning." },
+] });
 ```
 
 Run `office sync`. It clones `repos/opencode-office/` and leaves `repos/notes/` for you to create: a checkout without a URL has no remote for the office to use, and the office never guesses one from Git config.
@@ -43,7 +38,7 @@ Only a full `office sync` (and the sync `office setup` and `office refresh` run)
 
 A failed item makes `office sync` exit 1 while the other checkouts, references and packages still complete. Sync runs no Git on a local-only entry.
 
-`office setup` plans GitHub access for each entry with a URL as one the office pushes to, from `office.yaml` as it is, before the first sync. `office check` reports a missing checkout, and anything sync wouldn't fetch, without fetching. Every session's inventory says which folders are missing, and which are not a checkout here: the plugin runs no Git, so it counts a folder without `.git` as no checkout, and `office check` says more. A local-only checkout is read, never written: its folder may be a link.
+`office setup` plans GitHub access for each entry with a URL as one the office pushes to, from `office.ts` as it is, before the first sync. `office check` reports a missing checkout, and anything sync wouldn't fetch, without fetching. Every session's inventory says which folders are missing, and which are not a checkout here: the plugin runs no Git, so it counts a folder without `.git` as no checkout, and `office check` says more. A local-only checkout is read, never written: its folder may be a link.
 
 ## Removing an entry or the package
 

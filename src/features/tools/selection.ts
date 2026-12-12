@@ -3,7 +3,7 @@
 // The office's `minimum_release_age` goes under [settings], and each tool whose consumers' strictest
 // age differs gets its own `minimum_release_age` on its [tools] line, keyed by the backend-qualified
 // name admission grouped it under. A consumer's age is its package entry's `minimum_release_age`
-// in office.yaml, else the office's. The planning mise.toml is in a throwaway folder with mise's
+// in office.ts, else the office's. The planning mise.toml is in a throwaway folder with mise's
 // config, data, state and cache folders beside it and no MISE_ variable of the caller's, so no
 // global or project setting, tool or install of the machine reaches the plan. One
 // `mise upgrade --bump --dry-run` there, with no tool arguments and no age flag (a flag would
@@ -15,7 +15,7 @@
 // hold: it stays out of the batch, since --bump rewrites exact pins too, and is recorded once mise
 // lists that version among the tool's releases, at no age limit, as exact requests aren't
 // age-filtered. Each selection must meet every applicable minimum; a selection never lowers what
-// office.lock already records. office.lock records the exact version alone: mise verifies the
+// office.lock already records. office.lock records the exact version and policy: mise verifies the
 // artifact natively when up installs it (src/features/tools/staging.ts). All tools are recorded in one
 // edit of office.lock, or none. Nothing here installs a tool or changes the
 // active mise config; installed paths are machine state (src/features/tools/applied.ts).
@@ -24,11 +24,12 @@ import { join } from "node:path";
 import { Effect, FileSystem, Match, Result } from "effect";
 import type { Types } from "effect";
 
-import type { GatheredPackage } from "../../gather.ts";
+import { bindTools, sharedBinding } from "../../runtime-policy.ts";
+import type { ToolPackage } from "../../runtime-policy.ts";
 import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import type { ToolLock } from "../../lock-schema.ts";
-import { ageHours } from "./sfw.ts";
+import { ageHours } from "../../schema.ts";
 import { editLock, lockFile, lockSections, readLockText } from "../../versions.ts";
 import { machineFile } from "../mise-integration/delivery.ts";
 import { compareToolVersions } from "./versions.ts";
@@ -66,14 +67,14 @@ type Planned = { demand: Demand; age: string };
 // A version with a prerelease part, such as 7.1.0-beta; build metadata after a + doesn't count.
 const prerelease = /^v?\d+(?:\.\d+)*-/;
 
-/** The consumers' strictest effective age: a package's own age in office.yaml replaces the office's for that package only. */
+/** The consumers' strictest effective age: a package's own age in office.ts replaces the office's for that package only. */
 export function effectiveAge(blanket: string, consumers: ReadonlyArray<Consumer>, overrides: ReadonlyMap<string, string>): string {
   const ages = consumers.map(consumer => overrides.get(consumer.package) ?? blanket);
 
   return ages.reduce((strictest, age) => (ageHours(age) > ageHours(strictest) ? age : strictest));
 }
 
-/** Each package entry's own release age in office.yaml. */
+/** Each package entry's own release age in office.ts. */
 export function packageAges(office: Pick<Office, "packages">): Map<string, string> {
   return new Map(office.packages.flatMap(entry => entry.minimumReleaseAge === undefined ? [] : [[entry.name, entry.minimumReleaseAge]]));
 }
@@ -92,13 +93,16 @@ function unmetDemands(admission: Admission, locked: ToolLock): Array<Demand> {
   return admission.managed.filter(demand => unmetBy(locked.get(demand.name)?.version, demand, admission.holds.get(demand.name)?.version));
 }
 
-/** The mise-managed tools whose release office.lock records (if any) no longer serves them, each with that release; empty while admission finds a problem. */
-export const unmetTools = Effect.fn("selection.unmetTools")(function* (office: Office, packages: ReadonlyArray<GatheredPackage>, registry: RegistryRead = officeRegistry(office)) {
+/** The mise-managed tools whose release office.lock records (if any) no longer serves them, each with that release. */
+export const unmetTools = Effect.fn("selection.unmetTools")(function* (office: Office, packages: ReadonlyArray<ToolPackage>, registry: RegistryRead = officeRegistry(office)) {
   const admission = yield* admitTools(office, packages, registry);
   const read = lockSections(yield* readLockText(office.dir)).tools;
 
-  if (admission.problems.length || !read.ok) {
-    return [];
+  if (!read.ok) {
+    return yield* read.error;
+  }
+  if (admission.problems.length) {
+    return yield* new OfficeError({ message: admission.problems.map(problem => problem.message).join("; ") });
   }
 
   return unmetDemands(admission, read.value).map((demand): { name: string; recorded?: string } => {
@@ -214,7 +218,7 @@ type Chosen = { demand: Demand; version: string };
  * them (none, one below a raised minimum, or not the owner's hold), asks mise nothing when there
  * are none, and leaves every other entry as it is.
  */
-export const planTools = Effect.fn("selection.planTools")(function* (office: Office, packages: ReadonlyArray<GatheredPackage>, { mise, registry = officeRegistry(office), runtimes = [], unmet = false }: SelectionInputs & { unmet?: boolean }) {
+export const planTools = Effect.fn("selection.planTools")(function* (office: Office, packages: ReadonlyArray<ToolPackage>, { mise, registry = officeRegistry(office), runtimes = [], unmet = false }: SelectionInputs & { unmet?: boolean }) {
   const lines: Array<string> = [];
   const failed = (line: string): ToolSelection => ({ lines, failures: [`${line}; ${lockFile} is left as it was`] });
   const admission = yield* admitTools(office, packages, registry);
@@ -292,7 +296,7 @@ export const planTools = Effect.fn("selection.planTools")(function* (office: Off
         }
       }
 
-      return tools;
+      return bindTools(tools, sharedBinding(office, packages));
     };
 
     return { lines, failures: [], edit } satisfies ToolSelection;
@@ -300,7 +304,7 @@ export const planTools = Effect.fn("selection.planTools")(function* (office: Off
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Plans the tools' releases (`planTools`) and records them in office.lock in one edit. */
-export const selectTools = Effect.fn("selection.selectTools")(function* (office: Office, packages: ReadonlyArray<GatheredPackage>, inputs: SelectionInputs & { unmet?: boolean }) {
+export const selectTools = Effect.fn("selection.selectTools")(function* (office: Office, packages: ReadonlyArray<ToolPackage>, inputs: SelectionInputs & { unmet?: boolean }) {
   const { lines, failures, edit } = yield* planTools(office, packages, inputs);
 
   if (edit) {

@@ -1,7 +1,7 @@
 import { Effect, FileSystem, Path, Schema } from "effect";
-import { PackageError } from "@office/sdk";
-import type { Entry } from "@office/sdk";
-import { planCopy } from "@office/sdk/copy-tree";
+import { PackageError } from "@office/core/sdk";
+import type { Entry } from "@office/core/sdk";
+import { planCopy } from "@office/core/sdk/copy-tree";
 
 const Manifest = Schema.Struct({ package: Schema.Struct({ name: Schema.NonEmptyString }) });
 

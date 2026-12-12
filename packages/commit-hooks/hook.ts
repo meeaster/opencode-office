@@ -6,8 +6,8 @@ import { isAbsolute, join } from "node:path";
 import { Effect, FileSystem, Stream } from "effect";
 import type { PlatformError } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import type { PackageServices, Problem } from "@office/sdk";
-import { resolveTool } from "@office/tools/applied";
+import type { PackageServices, Problem } from "@office/core/sdk";
+import { resolveTool } from "@office/core/tools/applied";
 
 export const preCommit = { name: "pre-commit", minimum: "4.7.0", bin: "pre-commit" };
 

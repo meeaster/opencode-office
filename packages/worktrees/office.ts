@@ -1,6 +1,6 @@
 import { Effect } from "effect";
-import { opencode } from "@office/opencode";
-import { Package } from "@office/sdk";
+import { opencode } from "@office/core/opencode/handles";
+import { Package } from "@office/core/sdk";
 import { folder, leftovers, unignored } from "./leftovers.ts";
 
 export default Package.define({

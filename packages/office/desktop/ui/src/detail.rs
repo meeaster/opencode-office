@@ -50,7 +50,7 @@ impl Packages {
                     .child(text(status.to_owned()).font(k.ty.ui_medium).color(color)),
             )
             .child(
-                text(p["description"].as_str().unwrap_or("No description available.").to_owned())
+                text(value(p, "collection").to_owned())
                     .font(k.ty.ui)
                     .color(k.c.text_base)
                     .w_full()
@@ -59,44 +59,19 @@ impl Packages {
         for issue in list(p, "issues") {
             panel = panel.child(note(k, issue).color(k.c.warning.fg).w_full());
         }
-        let source = match value(p, "origin") {
-            "Local" if p["installed"] == true => "Local · Live link",
-            "Remote" => "Remote · Git",
-            _ => origin(p),
-        };
         panel = panel
             .child(rule(k))
             .child(label(k, "Installation"))
-            .child(fact(k, "Source", source))
+            .child(fact(k, "Source", origin(p)))
             .child(fact(k, "Selection", value(p, "selection")));
-        if p["repository"].is_string() {
-            for (key, title) in [
-                ("repository", if p["ref"].is_string() { "Requested repo" } else { "Repository" }),
-                ("subpath", if p["ref"].is_string() { "Requested path" } else { "Path" }),
-                ("ref", "Requested ref"),
-                ("track", "Tracking"),
-                ("locked", "Locked commit"),
-                ("installedRepository", "Installed repo"),
-                ("installedPath", "Installed path"),
-                ("installedRef", "Installed ref"),
-                ("commit", "Installed commit"),
-                ("version", "Version"),
-            ] {
-                if key.starts_with("installed") && !p[key].is_string() {
-                    continue;
-                }
-                let fallback = if key == "track" { "No track" } else { "Unavailable" };
-                panel = panel.child(fact(k, title, p[key].as_str().unwrap_or(fallback)));
+        for (key, title) in [
+            ("installedCollection", "Synced collection"),
+            ("planned", "Planned commit"),
+            ("commit", "Synced commit"),
+        ] {
+            if let Some(val) = p[key].as_str() {
+                panel = panel.child(fact(k, title, val));
             }
-        } else if p["origin"] == "Local" {
-            panel = panel.child(fact(k, "Version", p["version"].as_str().unwrap_or("No package pin")));
-        } else {
-            let sha = value(p, "commit");
-            panel = panel.child(fact(
-                k,
-                "CLI at install",
-                if sha.is_empty() { "Unknown" } else { &sha[..sha.len().min(12)] },
-            ));
         }
         if let Some(path) = p["path"].as_str() {
             panel = panel.child(note(k, format!("{path}/")).w_full().selectable(true));

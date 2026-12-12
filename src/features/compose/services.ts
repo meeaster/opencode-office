@@ -3,7 +3,7 @@
 //
 // `office up` runs a copy of each package's compose file kept in the state folder, as it runs the
 // versions it last applied: a package new to the office is applied at once, a changed file waits
-// for `office up --upgrade`, and a package that left office.yaml stops contributing. Each copy is
+// for `office up --upgrade`, and a package that left office.ts stops contributing. Each copy is
 // reached through a generated include file, because Compose resolves relative paths of every `-f`
 // file against the first file's folder; an include gives the copy the package's folder as its
 // project directory, and its own env files (the package's generated secrets and its settings) for
@@ -155,9 +155,9 @@ type ServiceChange = { name: string; from: string | undefined; to: string | unde
 
 /**
  * Which packages' compose files to apply now, and which wait for `--upgrade`. `current` holds each
- * readable package office.yaml lists, with its file or undefined; `listed`, every package it lists,
+ * readable package office.ts lists, with its file or undefined; `listed`, every package it lists,
  * so one that can't be read keeps its applied copy. A package new to the office, and the removal
- * of one that left office.yaml, apply without `--upgrade`.
+ * of one that left office.ts, apply without `--upgrade`.
  */
 export function planServices(current: ReadonlyMap<string, string | undefined>, applied: ReadonlyMap<string, string>, listed: ReadonlySet<string>, upgrade: boolean) {
   const apply: Array<ServiceChange> = [];
@@ -378,7 +378,7 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
         yield* say(
           listed.has(change.name)
             ? `package ${change.name} no longer has a ${packageComposeFile}, so its services stop; their volumes stay`
-            : `package ${change.name} left office.yaml, so its services stop; their volumes and ${environmentPath(change.name)} stay`,
+            : `package ${change.name} left office.ts, so its services stop; their volumes and ${environmentPath(change.name)} stay`,
           "office: ",
         );
 

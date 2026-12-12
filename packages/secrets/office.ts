@@ -1,6 +1,6 @@
 import { Effect, Option, Result } from "effect";
-import { Package } from "@office/sdk";
-import type { CheckInputs, Problem } from "@office/sdk";
+import { Package } from "@office/core/sdk";
+import type { CheckInputs, Problem } from "@office/core/sdk";
 import { decryptCommand, get, remove, set, toolsOf } from "./commands.ts";
 import { declaredSecrets, officeOwner, Settings } from "./declared.ts";
 import { isEnvironment, isGenerated, secrets } from "./handles.ts";
@@ -54,7 +54,7 @@ const check = ({ office, entries, settings, machineData }: CheckInputs<Settings>
 
   if (file === undefined) {
     for (const { owner, secret } of environment) {
-      problems.push({ level: "warning", message: `${whose(owner, secret.name)} is declared env: true, but office.yaml names no secrets.server file to keep it in: add secrets.server: secrets/server.enc.json under secrets: and configure opencode:` });
+      problems.push({ level: "warning", message: `${whose(owner, secret.name)} is declared env: true, but office.ts names no secrets.server file to keep it in: set secrets.server to secrets/server.enc.json and configure opencode.server in Standard()` });
     }
 
     return problems;

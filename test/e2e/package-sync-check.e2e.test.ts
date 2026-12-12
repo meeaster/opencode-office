@@ -1,111 +1,88 @@
-// office check and the readers that finish setup and refresh, in the compiled office: one gathering
-// per run, claims from the packages as they are now, and what check still checks while one fails.
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../support/git.ts";
-import { definitionFixture } from "../support/package-definition.fixture.ts";
-import { definitionText, writePackage } from "../support/test-package.ts";
+import { packageProject, read, write } from "../support/package-project.ts";
+import { commitProject } from "../support/typed-project.ts";
 
-const { root, exe, write, read, commit, fixture } = definitionFixture({ second: false, initialize: false });
-
-/** A package whose setup appends a line to $PROBE each time it runs: `finish` in the reader that finishes refresh. */
-const counted = (extra = "") => definitionText(`{setup: () => Effect.sync(() => { appendFileSync(process.env.PROBE, (process.argv.includes("--finish-refresh") ? "finish" : "run") + "\\n"); ${extra}})}`, 'import {appendFileSync} from "node:fs";');
-
-/** An office.yaml reference to a local repository. */
-function upstream(name: string) {
+function upstream(root: string, name: string) {
   const repo = join(root, name);
   git(["init", "-qb", "main", repo]);
   write(join(repo, "document"), name);
-  commit(repo);
-
+  commitProject(repo);
   return repo;
 }
 
-test("check, standalone up, a named cron run and the reader that finishes refresh each run every setup once", () => {
-  const { dir, env, probe, cli, select } = fixture("counted");
-  writePackage(join(dir, "packages/counter/office.ts"), counted());
-  select("  - name: counter\n");
-  cli(0, "sync");
-  rmSync(probe, { force: true });
-  const lines = () => { try { return read(probe); } catch { return ""; } };
-
-  cli(0, "check");
-  expect(lines()).toBe("run\n");
-  rmSync(probe);
-
-  // Up gathers before it starts anything (its Compose fails here, after that).
-  Bun.spawnSync([exe, "--office", dir, "up"], { cwd: root, env });
-  expect(lines()).toBe("run\n");
-  rmSync(probe);
-
-  // A named run gathers every package, as any package command does.
-  Bun.spawnSync([exe, "--office", dir, "cron", "run", "package.references.update"], { cwd: root, env });
-  expect(lines()).toBe("run\n");
-  rmSync(probe);
-
-  // Refresh syncs (admission gathers too), then its finishing reader gathers once for up and check.
-  Bun.spawnSync([exe, "--office", dir, "refresh"], { cwd: root, env });
-  expect(lines().split("\n").filter(line => line === "finish")).toEqual(["finish"]);
+test("check, applied up, a named cron run and refresh each gather setup once", async () => {
+  using o = await packageProject();
+  const probe = o.path("probe");
+  o.declare("counter", `{setup: () => Effect.sync(() => appendFileSync(${JSON.stringify(probe)}, "run\\n"))}`);
+  o.select(["counter"]);
+  o.write("office.ts", `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(probe)}, "owner\\n");\n` + o.read("office.ts"));
+  o.cli(0, "sync");
+  expect(read(probe)).toBe("owner\nrun\n");
+  for (const args of [["check"], ["up"], ["cron", "run", "package.references.update"], ["refresh"]]) {
+    rmSync(probe);
+    const result = o.invoke(...args);
+    expect(result.status, result.stderr).toBe(args[0] === "check" ? 0 : 1);
+    expect(read(probe), args.join(" ")).toBe(args[0] === "up" ? "run\n" : "owner\nrun\n");
+  }
 }, 60_000);
 
-test("a broken package in check: a failed line naming it, one line for the skipped claim checks, and every other check still runs", () => {
-  const { dir, cli, select } = fixture("broken-check");
-  const repo = upstream("check-origin");
-  const pkg = join(dir, "packages/broken");
-
-  const define = (extra = "") => writePackage(join(pkg, "office.ts"), definitionText(`{setup: c => Effect.gen(function* () {
+test("check diagnoses current tool demands and stops before probing claims of an invalid selection", async () => {
+  using o = await packageProject();
+  const { dir, cli } = o;
+  const repo = upstream(o.root, "check-origin");
+  const define = (extra = "") => o.declare("broken", `{setup: c => Effect.gen(function* () {
     yield* tools.require(c,{name:"bun",minimum:"1.4.4",bin:["bun"]});
     ${extra}
     yield* seeds.add(c,{destination:"notes/broken.md",source:"seed/notes/broken.md"});
-  })}`, 'import {tools} from "@office/tools"; import {seeds} from "@office/seeds";'), { dependencies: ["tools", "seeds"] });
+  })}`, 'import {tools} from "@office/core/tools/handles"; import {seeds} from "@office/core/seeds/handles";', ["tools", "seeds"]);
 
   define();
-  write(join(pkg, "seed/notes/broken.md"), "seed\n");
-  select(`  - name: broken\n  - {name: references, settings: {entries: [{name: docs, url: ${repo}}]}}\n`);
+  o.write("packages/local/broken/seed/notes/broken.md", "seed\n");
+  o.select(["broken"], { references: { entries: [{ name: "docs", url: repo }] } });
   cli(0, "sync");
   cli(0, "check");
 
-  // A requirement added since the last sync shows in check.
   define('yield* tools.require(c,{name:"yq",minimum:"4.44.1",bin:["yq"]});');
-  expect(cli(1, "check")).toMatch(/^FAIL package broken: .*requires tool yq, which mise's registry doesn't name/m);
-
-  writePackage(join(pkg, "office.ts"), definitionText('{setup: () => Effect.fail(new PackageError({message: "broken setup"}))}'));
+  expect(cli(1, "check")).toContain("requires tool yq, which mise's registry doesn't name");
+  o.declare("broken", '{setup: () => Effect.fail(new PackageError({message: "broken setup"}))}');
   // The stored seed the receipt names no longer hashes to it: a seed warning would be due if the seeds package's check ran.
   const stored = readdirSync(join(dir, ".office/seeds"), { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name)).filter(path => read(path) === "seed\n");
   expect(stored).toHaveLength(1);
   write(stored[0], "corrupted\n");
   rmSync(join(dir, "references/docs"), { recursive: true });
   const output = cli(1, "check");
-  expect(output).toMatch(/^FAIL package broken: .*broken setup/m);
-  expect(output.match(/^WARN package claims: not checked while a package doesn't load: .*packages' own check functions/gm)).toHaveLength(1);
+  expect(output).toContain("broken setup");
+  expect(output).toContain("package broken");
   // The references package's check is one of them.
   expect(output).not.toMatch(/broken\.md|\.office\/seeds|references\/docs/);
 }, 60_000);
 
 const referenceLines = (text: string) => text.split("\n").filter(line => /reference|GitHub/.test(line));
 
-test("check's GitHub hosts come from access declarations, a reference-adding package's own included; a references record that doesn't read is reported, the other lines stay", () => {
-  const { dir, home, cli, select } = fixture("applied-check");
-  const repo = upstream("applied-origin");
+test("check's GitHub hosts come from access declarations, a reference-adding package's own included; a references record that doesn't read is reported, the other lines stay", async () => {
+  using o = await packageProject();
+  const { root, dir, home, cli, select } = o;
+  const repo = upstream(root, "applied-origin");
   // A package's reference on a second GitHub host, which Git fetches from a local repository.
   const contributed = "https://ghe.example.test/org/docs.git";
-  const mirror = upstream("contributed-origin");
+  const mirror = upstream(root, "contributed-origin");
   write(join(home, ".gitconfig"), `[url "${mirror}"]\n\tinsteadOf = ${contributed}\n`);
   // gh knows both hosts: only the declared reference narrows the hosts check looks at to its own.
-  write(join(home, ".config/gh/hosts.yml"), "github.com: {}\nghe.example.test: {}\n");
-  writePackage(join(dir, "packages/contrib/office.ts"), definitionText(`{setup: c => references.add(c, {name:"contrib-docs",url:"${contributed}"})}`, 'import { references } from "@office/references";'), { dependencies: ["references"] });
-  write(join(dir, "packages/contrib/access.ts"), `import { Package } from "@office/sdk";\nexport default Package.access(() => [{ name: "contrib-docs", url: "${contributed}", access: "read" }]);\n`);
-  write(join(dir, "packages/contrib/package.json"), JSON.stringify({ name: "@office/contrib", office: { definition: "./office.ts", access: "./access.ts", dependencies: ["@office/references"] } }));
-  select(`  - name: contrib\n  - {name: references, settings: {entries: [{name: docs, url: ${repo}}]}}\n`);
-  write(join(home, "bin/gh"), `#!/bin/sh
+  write(join(o.env.XDG_CONFIG_HOME, "gh/hosts.yml"), "github.com: {}\nghe.example.test: {}\n");
+  o.declare("contrib", `{setup: c => references.add(c, {name:"contrib-docs",url:"${contributed}"})}`, 'import { references } from "@office/core/references/handles";', ["references"], { access: "./access.ts" });
+  o.write("packages/local/contrib/access.ts", `import { Package } from "@office/core/sdk";\nexport default Package.access(() => [{ name: "contrib-docs", url: "${contributed}", access: "read" }]);\n`);
+  select(["contrib"], { references: { entries: [{ name: "docs", url: repo }] } });
+  o.shim("gh", `
 case "$1" in
   --version) echo "gh version 2.104.0 (fixture)";;
   auth) echo '{"hosts":{"github.com":[{"state":"success","active":true,"login":"fixture","tokenSource":"keyring"}]}}';;
   *) exit 1;;
 esac
-`, 0o755);
-  write(join(dir, "office.yaml"), `${read(join(dir, "office.yaml"))}git: {credentials: gh}\n`);
+`);
+  o.write("office.ts", o.read("office.ts").replace('{ name: "studio" }', '{ name: "studio", git: { credentials: "gh" } }'));
   cli(0, "sync");
   expect(git(["rev-parse", "HEAD"], join(dir, "references/contrib-docs"))).toBe(git(["rev-parse", "HEAD"], mirror));
   // The contributed checkout moved to another origin.
@@ -123,11 +100,13 @@ esac
 
 // The office and references plugins' bundles carry their own code: a process that registers only
 // what OpenCode supplies, outside the office, loads each.
-test("the office and references plugins' bundles load in a fresh process: the guidance office instructions prints, and the references with their owners", () => {
-  const { dir, env, cli } = fixture("bundle");
-  write(join(dir, "office.yaml"), "name: bundle\npackages:\n  - name: aws-emulator\n");
+test("the office and references plugins' bundles load in a fresh process: the guidance office instructions prints, and the references with their owners", async () => {
+  using o = await packageProject();
+  const { dir, root, env, cli } = o;
+  o.select([], {}, 'import { AwsEmulator } from "@office/core/aws-emulator";', "yield* AwsEmulator();");
+  o.write("office.lock", o.read("office.lock").replace("tools:\n", "tools:\n  aqua:aws/aws-cli: { version: 2.40.4 }\n"));
   cli(0, "sync", "--packages");
-  expect(read(join(dir, ".opencode/plugins/office/index.js"))).not.toContain("@office/sdk");
+  expect(read(join(dir, ".opencode/plugins/office/index.js"))).not.toMatch(/from ["']@office\/(?:core\/)?sdk/);
 
   /** The entry `key` the bundle of the plugin `name` puts on a session, run in a fresh process. */
   const entry = (name: string, key: string) => {

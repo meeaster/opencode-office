@@ -1,50 +1,36 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Effect } from "effect";
-import { failureOf, run } from "../../../support/effect.ts";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
-import { resolvePackages } from "../../../../src/loader/sources/selection.ts";
-import { validateReplacement } from "../../../../src/loader/definitions/inventory.ts";
-import { definitionText, writePackage } from "../../../support/test-package.ts";
-import { readOffice } from "../../../support/office.ts";
+import { expectOfficeError, failureOf } from "../../../support/effect.ts";
+import { declarations } from "./declarations.fixture.ts";
 
-let dir: string;
-
-beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "office-packages-"));
+test("only a selected optional provider activates its adapter, and an unread provider prevents every setup", async () => {
+  using p = declarations();
+  const marker = join(p.dir, "ran");
+  p.pkg("consumer", `{ setup: () => Effect.sync(() => writeFileSync(${JSON.stringify(marker)}, "setup")) }`,
+    'import { writeFileSync } from "node:fs";', { shared: "./adapter.ts" });
+  p.write("packages/consumer/adapter.ts", 'throw new Error("adapter imported");');
+  p.pkg("shared", '{ setup: "not a function" }');
+  p.select("consumer");
+  const consumer = (await p.inventory()).installed.at(-1);
+  expect(consumer?.integrations).toEqual([{ provider: "shared", module: "./adapter.ts" }]);
+  expect(consumer?.active).toEqual([]);
+  p.select("shared", "consumer");
+  expectOfficeError(await failureOf(p.gather), "packages/shared/index.ts: setup:");
+  expect(existsSync(marker)).toBe(false);
+  p.pkg("shared", "{}");
+  p.select("consumer", "shared");
+  expectOfficeError(await failureOf(p.gather), "adapter imported");
+  expect(existsSync(marker)).toBe(false);
 });
 
-afterEach(() => {
-  rmSync(dir, { recursive: true, force: true });
-});
-
-function write(path: string, content: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, content);
-}
-
-test("a replacement is checked with each selected optional provider it can import, active or not, and not with one office.yaml leaves out", async () => {
-  const office = join(dir, "office");
-  const consumer = join(office, "packages/consumer");
-  const shared = "  - name: shared\n    repo: https://example.com/shared.git\n    path: packages/shared\n    ref: main\n";
-
-  writePackage(join(consumer, "office.ts"), definitionText("{}"));
-  write(join(consumer, "shared.ts"), "");
-  write(join(consumer, "package.json"), JSON.stringify({ name: "@office/consumer", office: { definition: "./office.ts", integrations: { "@office/shared": "./shared.ts" } } }));
-
-  const candidate = async (yaml: string) => {
-    write(join(office, "office.yaml"), `name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: consumer\n${yaml}`);
-    const loaded = await readOffice(office);
-
-    return resolvePackages(loaded).pipe(Effect.flatMap(({ packages }) => {
-      const item = packages.find(pkg => pkg.entry.name === "consumer");
-
-      return item === undefined ? Effect.die("no consumer") : validateReplacement(loaded, item);
-    }));
-  };
-
-  expect((await failureOf(await candidate(shared))).message).toBe("package shared: not synced yet; run office sync");
-  expect((await run(await candidate(""))).entry.name).toBe("consumer");
+test("an invalid compose file or unsafe decoded value fails inventory before setup", async () => {
+  using p = declarations();
+  p.pkg("demo", '{ settings: Schema.Struct({ value: Schema.String }), setup: () => { throw new Error("setup ran"); } }');
+  p.write("packages/demo/compose.yaml", "services:\n  foreign:\n    image: test\n");
+  p.select({ name: "demo", settings: { value: "safe" } });
+  expectOfficeError(await failureOf(p.gather), "foreign");
+  p.select({ name: "demo", settings: { value: "unsafe\nvalue" } });
+  expectOfficeError(await failureOf(p.gather), "setting value holds a quote or a line break");
 });

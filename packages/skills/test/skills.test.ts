@@ -5,13 +5,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import type { BunServices } from "@effect/platform-bun/BunServices";
-import { Effect, Result, Schema } from "effect";
-import { PackageError } from "@office/sdk";
-import type { CommandInputs, Entries, Host, SettingValue, SyncInputs } from "@office/sdk";
+import { Effect, Schema } from "effect";
+import { PackageError } from "@office/core/sdk";
+import type { CommandInputs, Entries, Host, SyncInputs } from "@office/core/sdk";
 import { readEntries } from "../../../src/gather.ts";
-import { schemaSettings } from "../../../src/loader/definitions/settings.ts";
-import { EffectSettings, parseManifest } from "../../../src/loader/sources/manifest-schema.ts";
-import { run } from "../../../test/support/effect.ts";
+import { capturingLog, run } from "../../../test/support/effect.ts";
 import { registryProblem } from "../../../test/support/registries.fixture.ts";
 import { checkoutFolder, ensureCheckout, resolveTrack } from "../git.ts";
 import { skills } from "../handles.ts";
@@ -105,15 +103,13 @@ function syncInputs(settings: Given, offered: Array<Offered> = []) {
   return { inputs, excluded };
 }
 
-const noChange: CommandInputs<Given>["replaceSetting"] = () => Effect.fail(new PackageError({ message: "no settings change expected" }));
-
-function command(name: string, settings: Given, offered: Array<Offered> = [], replaceSetting = noChange) {
+function command(name: string, settings: Given, offered: Array<Offered> = []) {
   const found = definition.commands?.[name];
 
   if (found === undefined) {
     throw new Error(`no command ${name}`);
   }
-  const inputs: CommandInputs<Given> = { office: office_(), machineData: join(office, "state/data/skills"), entries: entriesOf(offered), settings, args: [], replaceSetting, updateExcluded };
+  const inputs: CommandInputs<Given> = { office: office_(), machineData: join(office, "state/data/skills"), entries: entriesOf(offered), settings, args: [], updateExcluded };
 
   return { found, inputs };
 }
@@ -197,26 +193,19 @@ test("skills.add takes a package-relative skill directory or an office-relative 
   expect(added).toEqual([{ directory: "skills/review" }]);
 });
 
-test("settings default to no sources and nothing enabled; a wrong source reads only its own kind's problems, a Git one by its repo", () => {
-  const manifest = parseManifest("skills", { settings: new EffectSettings(settingsSchema) });
+const decode = Schema.decodeUnknownSync(settingsSchema, { onExcessProperty: "error" });
 
-  if (Result.isFailure(manifest)) {
-    throw new Error(manifest.failure.join("; "));
+test("strict source choices and tracked IDs are validated without any lock", () => {
+  const main = tracked("review", "main");
+  const fixed = { repo: main.repo, ref: "a".repeat(40), skills: main.skills };
+
+  expect(decode({})).toEqual({ sources: [], enabled: [] });
+  expect(decode({ sources: [fixed, main, { folder: "skills" }] })).toEqual({ sources: [fixed, main, { folder: "skills" }], enabled: [] });
+  expect(() => decode({ sources: [main, { ...main, track: "stable" }] })).toThrow("duplicate tracked skill source ID review");
+  for (const source of [{ ...fixed, ref: "abc" }, { ...fixed, track: "main" }, { ...main, ref: fixed.ref }, { ...main, repo: "https://user:secret@example.invalid/repo" }, { folder: "../out" }, { folder: "skills", repo: "r" }]) {
+    expect(() => decode({ sources: [source] })).toThrow();
   }
-  const decode = (settings: { [key: string]: SettingValue }) => schemaSettings({ entry: { name: "skills", settings: structuredClone(settings), source: undefined } }, manifest.success, "office.ts");
-  const at = "packages.skills.settings";
-
-  expect(decode({})).toEqual(Result.succeed({ sources: [], enabled: [] }));
-  expect(decode({ sources: [{ repo: "r", ref: "main", skills: [{ name: "x", path: "x" }] }] })).toEqual(Result.fail([`${at}.sources.0.ref: Expected a string matching the RegExp ^[0-9a-f]{40}$`]));
-  expect(decode({ sources: [{ folder: "skills", repo: "r" }] })).toEqual(Result.fail([
-    `${at}.sources.0.folder: the package declares no such setting; remove it from office.yaml`,
-    `${at}.sources.0.ref: is required; add it to office.yaml`,
-    `${at}.sources.0.skills: is required; add it to office.yaml`,
-  ]));
-  expect(decode({ sources: [{ folder: "../out" }], enabled: ["a", "a"] })).toEqual(Result.fail([
-    `${at}.sources.0.folder: Expected a string matching the RegExp ^(?!\\/)(?!(?:.*\\/)?\\.\\.(?:\\/|$))[^\\\\]+$`,
-    `${at}.enabled: Expected an array with unique items`,
-  ]));
+  expect(() => decode({ enabled: ["a", "a"] })).toThrow();
 });
 
 test("list gives every offer's ID, source and status, sorted, from packages, a folder and a Git source, without fetching or writing", async () => {
@@ -362,45 +351,123 @@ test("ties between equally versioned tags use lexical order, as package updates 
   expect(await run(resolveTrack(join(root, "repo"), "*-1.*"))).toEqual({ commit: preferred, via: "tag Z-1.2.3" });
 });
 
-test("update moves a tracked pin and copies at once; a candidate missing a skill keeps the pin and delivery", async () => {
-  const first = commit("repo", { "review/SKILL.md": "one\n", "lint/SKILL.md": "lint\n" });
-  const repo = join(root, "repo");
-  const fixed = { repo, ref: first, skills: [{ name: "fixed", path: "review" }] };
-  const tracked = (ref: string) => ({ repo, ref, track: "main", skills: [{ name: "review", path: "review" }, { name: "lint", path: "lint" }] });
-  let settings: Given = { sources: [tracked(first), fixed], enabled: ["review"] };
-  const edits: Array<[ReadonlyArray<string | number>, string | number | boolean]> = [];
+const lock = () => join(office, "skills.lock");
+const readLock = () => readFileSync(lock(), "utf8");
+const tracked = (id: string, track: string, name = id) => ({ id, repo: join(root, "repo"), track, skills: [{ name, path: name }] });
+const resolve = (settings: Given, lines: Array<string> = []) => capturingLog(update(command("skills update", settings)), lines);
 
-  const replaceSetting: CommandInputs<Given>["replaceSetting"] = (path, value) => Effect.sync(() => {
-    edits.push([path, value]);
-    settings = { ...settings, sources: [tracked(String(value)), fixed] };
-
-    return settings;
-  });
-
-  await sync(settings);
-  updates.length = 0;
-  const second = commit("repo", { "review/SKILL.md": "two\n" });
-  const out = spyOn(console, "log").mockImplementation(() => undefined);
-
-  try {
-    await run(update(command("skills update", settings, [], replaceSetting)));
-    expect(out.mock.calls.map(call => String(call[0]))).toEqual([
-      `${repo}: pinned ${first.slice(0, 12)} → ${second} (branch main); skills review, lint`,
-      `copied skill .agents/skills/review (${repo} at ${second.slice(0, 12)})`,
-      `${repo}: pinned at ${first.slice(0, 12)} with no track, so left there`,
-    ]);
-    expect(edits).toEqual([[["sources", 0, "ref"], second]]);
-    expect(readFileSync(join(link("review"), "SKILL.md"), "utf8")).toBe("two\n");
-    expect(updates).toEqual([{ add: [".agents/skills/review/"] }]);
-
-    // The next candidate drops lint, which isn't even enabled: nothing moves.
-    const third = commit("repo", { lint: null });
-    await failsWith(update(command("skills update", settings, [], replaceSetting)), `skill lint from ${repo} at ${third.slice(0, 12)}: lint has no SKILL.md file at that commit; pin left at ${second.slice(0, 12)} and its skills unchanged`);
-    expect(edits).toHaveLength(1);
-    expect(readFileSync(join(link("review"), "SKILL.md"), "utf8")).toBe("two\n");
-  } finally {
-    out.mockRestore();
+function up(settings: Given) {
+  if (!definition.up) {
+    throw new Error("skills has an up");
   }
+
+  return definition.up({ ...syncInputs(settings).inputs, host });
+}
+
+test("seed without delivery, then restore the same repository's branch and tag by ID after reordering in a cold office", async () => {
+  const one = commit("repo", { "review/SKILL.md": "one", "lint/SKILL.md": "stable" }, "v1.0.0");
+  const two = commit("repo", { "review/SKILL.md": "two", "lint/SKILL.md": "unstable" });
+  const main = { ...tracked("handbook", "main", "review"), repo: "../repo" };
+  const stable = { ...tracked("release", "v1.*", "lint"), repo: "../repo" };
+  const settings = { sources: [main, stable], enabled: ["review", "lint"] };
+  const owner = join(office, "office.ts");
+  const text = `// Keep my comments\nconst sources = ${JSON.stringify(settings.sources)}\n`;
+
+  write(owner, text);
+  expect((await list(settings)).out).toContain("handbook: unresolved");
+  await failsWith(syncEffect(settings), "office skills update");
+  await failsWith(up(settings), "office skills update");
+  expect(await check(settings)).toEqual([{ level: "failed", message: "skills.lock has no matching pin for handbook, release; run office skills update" }]);
+  expect(existsSync(lock())).toBe(false);
+
+  const lines: Array<string> = [];
+
+  await run(resolve(settings, lines));
+  expect(lines.join("\n")).toContain(`${one} (tag v1.0.0)`);
+  expect(readFileSync(owner, "utf8")).toBe(text);
+  expect(existsSync(join(office, ".agents"))).toBe(false);
+  expect(updates).toEqual([]);
+  const seeded = readLock();
+
+  expect(JSON.parse(seeded)).toEqual({
+    handbook: { repo: main.repo, track: "main", commit: two },
+    release: { repo: stable.repo, track: "v1.*", commit: one },
+  });
+  await failsWith(up(settings), "run office sync");
+  await sync(settings);
+  const three = commit("repo", { "review/SKILL.md": "three" }, "v1.1.0");
+
+  office = join(root, "fresh");
+  write(lock(), seeded);
+  const reordered = { ...settings, sources: [stable, main] };
+
+  await sync(reordered);
+  expect(readFileSync(join(link("review"), "SKILL.md"), "utf8")).toBe("two");
+  expect(readFileSync(join(link("lint"), "SKILL.md"), "utf8")).toBe("stable");
+  expect(readLock()).toBe(seeded);
+  expect(await check(reordered)).toEqual([]);
+  await run(up(reordered));
+
+  await run(resolve(reordered, lines));
+  expect(lines.join("\n")).toContain(`${two.slice(0, 12)} → ${three}`);
+  await failsWith(up(reordered), "run office sync");
+  expect(readFileSync(join(link("review"), "SKILL.md"), "utf8")).toBe("two");
+  await sync(reordered);
+  expect(readFileSync(join(link("review"), "SKILL.md"), "utf8")).toBe("three");
+});
+
+test("each validated source advances independently; a missing disabled skill preserves its pin and orphans until every resolution succeeds", async () => {
+  const first = commit("repo", { "review/SKILL.md": "old", "lint/SKILL.md": "old", "gone/SKILL.md": "old" });
+  const main = tracked("review", "main");
+  const lint = tracked("lint", "main");
+  const settings = { sources: [main, lint], enabled: ["review"] };
+
+  await run(resolve({ ...settings, sources: [...settings.sources, tracked("gone", "main")] }));
+  await sync(settings);
+  const second = commit("repo", { "review/SKILL.md": "new", lint: null });
+
+  await failsWith(resolve(settings), "lint has no SKILL.md file at that commit");
+  const old = { repo: main.repo, track: "main", commit: first };
+
+  expect(JSON.parse(readLock())).toEqual({ review: { ...old, commit: second }, lint: old, gone: old });
+  expect(readFileSync(join(link("review"), "SKILL.md"), "utf8")).toBe("old");
+
+  const changed = { ...settings, sources: [main, { ...lint, track: "stable" }] };
+
+  await failsWith(syncEffect(changed), "no matching pin for lint");
+  await failsWith(syncEffect({ ...settings, sources: [{ ...main, repo: "other" }] }), "no matching pin for review");
+  await failsWith(resolve(changed), "has no branch stable");
+  git(["branch", "stable", first], main.repo);
+  await run(resolve(changed));
+  expect(JSON.parse(readLock())).toEqual({ review: { ...old, commit: second }, lint: { ...old, track: "stable" } });
+  await run(resolve({ sources: [], enabled: [] }));
+  expect(JSON.parse(readLock())).toEqual({});
+});
+
+test("even at an unchanged commit, update verifies every requested folder can be copied", async () => {
+  const source = tracked("review", "main");
+  const settings = { sources: [source], enabled: [] };
+
+  commit("repo", { "review/SKILL.md": "one", "extra/SKILL.md": "extra" });
+  symlinkSync("SKILL.md", join(source.repo, "extra/linked"));
+  commit("repo", {});
+  await run(resolve(settings));
+  const before = readLock();
+
+  await failsWith(resolve({ ...settings, sources: [{ ...source, skills: [...source.skills, { name: "extra", path: "extra" }] }] }), "symbolic link");
+  expect(readLock()).toBe(before);
+});
+
+test("a malformed lock or a lock symlink never becomes a new seed", async () => {
+  const settings = { sources: [tracked("review", "main")], enabled: [] };
+
+  write(lock(), JSON.stringify({ review: { repo: "r", track: "main", commit: "abc" } }));
+  await failsWith(syncEffect(settings), "invalid skills.lock");
+  await failsWith(resolve(settings), "invalid skills.lock");
+  rmSync(lock());
+  write(join(office, "office.ts"), "{}");
+  symlinkSync("office.ts", lock());
+  await failsWith(resolve(settings), "skills.lock must be a regular file");
 });
 
 const enablingFolderSkill = (id: string) => ({ sources: [{ folder: "skills" }], enabled: [id] });
@@ -427,26 +494,6 @@ test("sync checks every folder a Git source names, enabled or not, before any li
 
   await failsWith(syncEffect({ sources: [{ repo, ref, skills: [{ name: "review", path: "review" }, { name: "lint", path: "lint" }] }], enabled: ["review"] }), `no skill delivery changed: skill lint from ${repo} at ${ref.slice(0, 12)}: lint has no SKILL.md file at that commit`);
   expect(existsSync(link("review"))).toBe(false);
-});
-
-test("update checks the whole candidate, link conflicts included, before its pin moves", async () => {
-  const first = commit("repo", { "review/SKILL.md": "one\n" });
-  const repo = join(root, "repo");
-  const settings: Given = { sources: [{ repo, ref: first, track: "main", skills: [{ name: "review", path: "review" }] }], enabled: ["review"] };
-
-  // A folder without a receipt belongs to the owner.
-  write(join(link("review"), "SKILL.md"), "the owner's\n");
-  const second = commit("repo", { "review/SKILL.md": "two\n" });
-  const out = spyOn(console, "log").mockImplementation(() => undefined);
-
-  try {
-    await failsWith(update(command("skills update", settings)), `${repo} at ${second.slice(0, 12)} (branch main): no skill delivery changed: .agents/skills/review is already there and isn't a delivery this package recorded; move it aside or disable that skill; pin left at ${first.slice(0, 12)} and its skills unchanged`);
-  } finally {
-    out.mockRestore();
-  }
-
-  expect(readFileSync(join(link("review"), "SKILL.md"), "utf8")).toBe("the owner's\n");
-  expect(updates).toEqual([]);
 });
 
 test("a refused sync releases the exclusion of each recorded link the owner replaced, with a folder, a file or another link, and of no other", async () => {
@@ -502,35 +549,6 @@ test("a sync whose Git source can't be fetched still releases only the exclusion
 
   await failsWith(syncEffect(settings), `could not fetch cccccccccccc from ${repo}; check the repository URL, the commit, the network and this machine's git credentials; stopped excluding /.agents/skills/alpha`);
   expect(updates).toEqual([{ remove: [".agents/skills/alpha"] }]);
-  expect(readFileSync(join(link("alpha"), "SKILL.md"), "utf8")).toBe("the owner's\n");
-  expect(readlinkSync(link("beta"))).toBe("../../skills/beta");
-});
-
-test("an update whose track or checkout fails still releases only the exclusion of a link the owner replaced, then stops with the pin left", async () => {
-  const first = commit("repo", { "review/SKILL.md": "one\n" });
-  const repo = join(root, "repo");
-  const source = (track: string) => ({ repo, ref: first, track, skills: [{ name: "review", path: "review" }] });
-  const out = spyOn(console, "log").mockImplementation(() => undefined);
-
-  try {
-    const missing = command("skills update", await replacedByOwner([source("missing")]));
-
-    await failsWith(update(missing), `${repo}: ${repo} has no branch missing; pin left at ${first.slice(0, 12)}; stopped excluding /.agents/skills/alpha`);
-    expect(updates).toEqual([{ remove: [".agents/skills/alpha"] }]);
-
-    // The track's new commit has a folder there that isn't its checkout.
-    const second = commit("repo", { "review/SKILL.md": "two\n" });
-
-    mkdirSync(join(office, checkoutFolder(repo, second)), { recursive: true });
-    updates = [];
-    const occupied = command("skills update", { ...missing.inputs.settings, sources: [{ folder: "skills" }, source("main")] });
-
-    await failsWith(update(occupied), `${checkoutFolder(repo, second)} isn't a checkout of ${second.slice(0, 12)}; remove it and sync again; stopped excluding /.agents/skills/alpha`);
-    expect(updates).toEqual([{ remove: [".agents/skills/alpha"] }]);
-  } finally {
-    out.mockRestore();
-  }
-
   expect(readFileSync(join(link("alpha"), "SKILL.md"), "utf8")).toBe("the owner's\n");
   expect(readlinkSync(link("beta"))).toBe("../../skills/beta");
 });

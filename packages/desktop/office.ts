@@ -1,8 +1,8 @@
 import { Effect } from "effect";
-import { opencode } from "@office/opencode";
-import { Package, PackageError } from "@office/sdk";
-import type { Command, Lifecycle, PackageServices } from "@office/sdk";
-import { systemd } from "@office/systemd";
+import { opencode } from "@office/core/opencode/handles";
+import { Package, PackageError } from "@office/core/sdk";
+import type { Command, Lifecycle, PackageServices } from "@office/core/sdk";
+import { systemd } from "@office/core/systemd/handles";
 import { build, open, uninstall } from "./build.ts";
 import { desktop } from "./handles.ts";
 import { prepare, serve } from "./server.ts";

@@ -13,7 +13,7 @@ import { officeInfo, packageHost } from "../../../lifecycle-inputs.ts";
 import { machineData } from "../../../office.ts";
 import { officeCommand } from "../../../tool.ts";
 import { writeMachine } from "../../machine/record.ts";
-import { readOffice } from "../../../../test/support/office.ts";
+import { fixtureOffice } from "../../../../test/support/office.ts";
 
 let root: string;
 let saved: NodeJS.ProcessEnv;
@@ -46,7 +46,6 @@ async function prepare() {
   mkdirSync(join(root, "bin"), { recursive: true });
   mkdirSync(dir);
   symlinkSync(git, join(root, "bin/git"));
-  writeFileSync(join(dir, "office.yaml"), `name: bytes\nstate: ./state\nopencode: { url: 'http://127.0.0.1:49374' }\ngit: { name: Office Bot, email: bot@example.com }\n`);
   writeFileSync(join(dir, "run.sh"), "true\n");
 
   for (const key of Object.keys(process.env)) {
@@ -57,7 +56,8 @@ async function prepare() {
     XDG_CONFIG_HOME: join(root, "home/.config"), OFFICE_SYSTEMD_USER_DIR: join(root, "units"),
   });
 
-  return { dir, office: await readOffice(dir) };
+  const office = await fixtureOffice(dir, { name: "bytes", state: "../state", opencode: { url: "http://127.0.0.1:49374" }, git: { name: "Office Bot", email: "bot@example.com" } });
+  return { dir, office };
 }
 
 const units = () => Object.fromEntries(readdirSync(join(root, "units")).sort().map(file => [file, readFileSync(join(root, "units", file), "utf8")]));
@@ -100,7 +100,7 @@ test("a host cron job keeps the same units and Git identity across caller paths 
   const unit = "office-bytes-cron-office.digest";
   const original = units();
   const unitDir = dir.replaceAll("%", "%%");
-  const path = `${data}/sfw/bin:${unitDir}/state/tools/current/bin:${home}/.local/share/mise/shims:${home}/.opencode/bin:${packageBin.replaceAll("%", "%%")}:${dirname(officeCommand())}:${home}/.local/bin:${home}/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
+  const path = `${data}/sfw/bin:${root}/state/tools/current/bin:${home}/.local/share/mise/shims:${home}/.opencode/bin:${packageBin.replaceAll("%", "%%")}:${dirname(officeCommand())}:${home}/.local/bin:${home}/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
 
   expect(original[`${unit}.timer`]).toBe(timer("office.digest", "Mon *-*-* 06:15:00 UTC"));
   expect(original[`${unit}.service`]).toBe(`${header}
@@ -125,12 +125,12 @@ Environment="OFFICE_MACHINE_RECORD=${data}/machine.json"
 Environment="OFFICE_MISE_CONFIG_DIR=${home}/.config/mise"
 Environment="OFFICE_SYSTEMD_USER_DIR=${root}/units"
 Environment="EXECUTOR_PORT=42440"
-Environment="GIT_CONFIG_GLOBAL=${unitDir}/state/cron-gitconfig"
-ExecStart="${officeCommand()}" "--office" "${unitDir.replaceAll("$", "$$$$")}" "cron" "run" "office.digest"
+Environment="GIT_CONFIG_GLOBAL=${root}/state/cron-gitconfig"
+ExecStart="${officeCommand()}" "--office" "${unitDir.replaceAll("$", "$$$$")}" "applied" "cron" "run" "office.digest"
 `);
   expect(fake.reads).toEqual([`state ${unit}.timer`, `state ${unit}.service`]);
   expect(fake.calls).toEqual(["reload", `enable ${unit}.timer, started`]);
-  expect(readFileSync(join(dir, "state/cron-gitconfig"), "utf8")).toBe(`[include]
+  expect(readFileSync(join(root, "state/cron-gitconfig"), "utf8")).toBe(`[include]
 \tpath = ${root}/home/.config/git/config
 \tpath = ${root}/home/.gitconfig
 [user]

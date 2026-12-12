@@ -8,7 +8,7 @@ impl Packages {
             let split = width >= 400.;
             let mut left = col().grow(1.).shrink().gap(14.);
             let mut right = col().grow(1.).shrink();
-            for group in ["Core", "Local", "Remote", "Unknown", "Official"] {
+            for group in ["Local", "Remote", "Official"] {
                 let members: Vec<_> = items.iter().copied().filter(|p| p["origin"] == group).collect();
                 let Some(first) = members.first() else { continue };
                 let mut section = col()
@@ -68,20 +68,6 @@ impl Packages {
             index = index.child(rule(k));
             for problem in list(selected, "issues") {
                 index = index.child(label(k, problem));
-            }
-            if selected["locked"].is_string()
-                && selected["commit"] == selected["locked"]
-                && selected["status"] == "Installed"
-            {
-                index = index.child(label(k, "The installed commit matches office.lock."));
-            }
-            if selected["repository"].is_string() {
-                for (key, title) in
-                    [("ref", "Requested ref"), ("locked", "Locked commit"), ("commit", "Installed commit")]
-                {
-                    index =
-                        index.child(detail::fact(k, title, selected[key].as_str().unwrap_or("Unavailable")));
-                }
             }
         }
         index

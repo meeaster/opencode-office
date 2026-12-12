@@ -1,0 +1,13 @@
+{
+  "name": "@example/local",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./notes-kit": "./notes-kit/index.ts",
+    "./spec-kit": "./spec-kit/index.ts"
+  },
+  "peerDependencies": {
+    "@office/core": "*",
+    "effect": "4.2.1"
+  }
+}

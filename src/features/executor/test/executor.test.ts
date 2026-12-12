@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { Effect } from "effect";
 import { executorAccess } from "../executor.ts";
 import { failureOf, run } from "../../../../test/support/effect.ts";
-import { readOffice } from "../../../../test/support/office.ts";
+import { fixtureOffice } from "../../../../test/support/office.ts";
 
 const access = (...args: Parameters<typeof executorAccess>) => run(executorAccess(...args));
 
@@ -96,7 +96,6 @@ beforeEach(() => {
 
   port = process.env.EXECUTOR_PORT;
   process.env.EXECUTOR_PORT = String(server.port);
-  writeFileSync(join(dir, "office.yaml"), "name: proof\nopencode: { url: http://127.0.0.1:4096 }\nstate: ./custom-state\n");
 });
 
 afterEach(async () => {
@@ -122,7 +121,7 @@ async function withState(files: Record<string, string>) {
     writeFileSync(join(dir, "custom-state", name), text);
   }
 
-  return readOffice(dir);
+  return fixtureOffice(dir, { name: "proof", state: "./custom-state", opencode: { url: "http://127.0.0.1:4096" } });
 }
 
 test("absent when the runtime has no Executor token", async () => {
@@ -230,6 +229,6 @@ test("without a server, access omits OpenCode and only required app accounts fai
   const executor = await access({ ...configured, opencode: undefined });
   expect(executor?.opencode).toBeUndefined();
   expect(await ran(executor?.linkOpenCode("plain"))).toEqual({ outcome: "not-required" });
-  expect((await failure(executor?.linkOpenCode("assistant")))?.message).toContain("opencode: in office.yaml");
+  expect((await failure(executor?.linkOpenCode("assistant")))?.message).toContain("an OpenCode server in office.ts");
   expect(seen.every(item => !item.path.includes("/accounts/app"))).toBe(true);
 });

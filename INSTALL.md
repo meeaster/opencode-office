@@ -39,6 +39,7 @@ Check the prerequisites. If one is missing, the user installs it, because it nee
 
 ```sh
 docker info >/dev/null && docker compose version && docker buildx version && git --version
+command -v sfw && pnpm --version  # external Socket Firewall and pnpm 12.28.0
 command -v python3   # needed for the gitleaks commit hook (the commit-hooks package's pre-commit); see step 5 if missing
 uname -sm            # releases are Linux x86_64 only
 ```
@@ -60,25 +61,22 @@ office init <folder> --name <name>
 cd <folder>
 ```
 
-**Edit `office.yaml` before setup:**
-- If the user named working repositories, add the `repos` package under `packages:` with one entry per repository:
-  ```yaml
-  packages:
-    - name: repos
-      settings:
-        entries:
-          - name: notes
-            description: Reading and research notes.
-            url: https://github.com/<owner>/notes.git
-  ```
-- Add the commit identity, and `credentials: gh` if the user uses private GitHub repositories:
-  ```yaml
-  git:
-    name: <commit name>
-    email: <commit email>
-    # credentials: gh
-  ```
-- Set `opencode:`'s `url` to the user's address, as the comment above it in `office.yaml` shows; for an office with no OpenCode server, remove the `opencode:` block and `executor-apps/opencode/`. Then follow README.md's "OpenCode on the host". The step that copies the OpenCode server's password into the state folder handles a credential, so the user runs it.
+**Review the project before authorizing code execution.** Check the collection URL and ref in `package.json` and the dependency policy in `pnpm-workspace.yaml`. The ref must contain the typed distribution. Arrange access to any private Git collection before installation.
+
+Edit `office.ts` using the [configuration example](README.md#configure-an-office):
+- Set `git.name` and `git.email` on the identity passed to `Office.define`. Include `credentials: "gh"` in `git` for private GitHub repositories.
+- For working repositories, import `Repos` from `@office/core/repos` and add `yield* Repos({ entries: [...] })` to the existing generator. Give each entry a name, description and, when available, URL.
+- Set `opencode.server.url` in the existing `Standard` call. For no server, remove its `server` setting and `executor-apps/opencode/`. For a managed server follow [OpenCode on the host](README.md#opencode-on-the-host); the user handles the server password.
+
+Resolve the new project and inspect the generated lock before running the project:
+
+```sh
+office install --resolve --office .
+git status --short
+# Review pnpm-lock.yaml against the requested sources.
+office typecheck
+office pin
+```
 
 **Run setup once, unattended**, from the office folder:
 
@@ -108,7 +106,7 @@ office check          # every line ok or warn; exit status 0
 git status --short
 ```
 
-Setup never commits. Commit everything it wrote, which includes `office.yaml`, `office.lock`, `.sops.yaml`, `secrets/*.enc.json` and the office's own files. Working repositories under `repos/` are checkouts of their own, which the office's `.gitignore` keeps out. All of it is safe to commit: the secrets are encrypted, and the private age key lives outside the repository. `.office/` is the tool's and stays out of Git, except `.office/seeds/`, the seed store, which is committed with `office.lock`: sync keeps the rest out through the repository's `info/exclude`, so `git add -A` leaves it alone.
+Setup never commits. Commit everything it wrote, which includes `office.ts`, `package.json`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`, `office.lock`, `.sops.yaml`, `secrets/*.enc.json` and the office's own files. Working repositories under `repos/` are checkouts of their own, which the office's `.gitignore` keeps out. All of it is safe to commit: the secrets are encrypted, and the private age key lives outside the repository. `.office/` is the tool's and stays out of Git, except `.office/seeds/`, the seed store, which is committed with `office.lock`: sync keeps the rest out through the repository's `info/exclude`, so `git add -A` leaves it alone.
 
 The commit hook runs the office's gitleaks, which is on PATH only through the environment file setup wrote, so source it in this shell first:
 
@@ -117,7 +115,7 @@ The commit hook runs the office's gitleaks, which is on PATH only through the en
 git add -A && git commit -m "Set up the office"
 ```
 
-`office.yaml`'s `git:` identity applies to the office's cron jobs only. If `git commit` fails with `unable to auto-detect email address` (common on a fresh machine), ask the user whether to set the identity for this repository only. Then use the identity they gave:
+`office.ts`'s `git` identity applies to the office's cron jobs only. If `git commit` fails with `unable to auto-detect email address` (common on a fresh machine), ask the user whether to set the identity for this repository only. Then use the identity they gave:
 
 ```sh
 git config user.name "<commit name>" && git config user.email "<commit email>"

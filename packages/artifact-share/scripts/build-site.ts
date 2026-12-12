@@ -9,11 +9,10 @@
 // An office whose own site publishes more can build into a subfolder of it, such as
 // <site>/artifacts. Files already in <output> are overwritten, never removed.
 //
-// Its settings are the package's entry in the office's applied settings, which `office sync`
-// publishes, read with `office settings get`, so `office` must be on PATH. It imports nothing but
-// Node's built-ins and its own files: `effect` needn't resolve under .office/packages/.
+// --prepare exports the synced renderer and public settings for Pages. --prepared reads
+// that snapshot without Office. An ordinary preview reads the applied settings directly.
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { renderBlocks } from "./blocks.ts";
 import { safeLinks } from "./links.ts";
@@ -26,10 +25,12 @@ import type { Theme } from "./theme.ts";
  */
 type Artifact = { name: string; markdown: string | undefined; title: string; description: string | undefined; date: string | undefined };
 
-const output = process.argv[2];
+const [output, mode, ...extra] = process.argv.slice(2);
+const prepare = output === "--prepare" && mode === undefined;
+const prepared = mode === "--prepared";
 
-if (output === undefined) {
-  console.error("usage: bun --no-install .office/packages/artifact-share/scripts/build-site.ts <output folder>");
+if (!prepare && (!output || output.startsWith("--") || extra.length || (mode !== undefined && !prepared))) {
+  console.error("usage: build-site.ts --prepare | <output folder> [--prepared]");
   process.exit(2);
 }
 
@@ -38,21 +39,26 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-// The office is the nearest folder above the package with an office.yaml: the package is in
-// .office/packages/artifact-share/, or in packages/<name>/ as a copy of the office's own, which
-// its folder names.
 const packageDir = dirname(import.meta.dir);
 
 function officeRootOf(dir: string): string {
   const start = realpathSync(dir);
 
   for (let at = start; ; at = dirname(at)) {
-    if (existsSync(join(at, "office.yaml"))) {
-      return at;
+    const manifest = join(at, "package.json");
+    if (lstatSync(manifest, { throwIfNoEntry: false })?.isFile()) {
+      try {
+        const json: unknown = JSON.parse(readFileSync(manifest, "utf8"));
+        if (json && typeof json === "object" && "office" in json && json.office && typeof json.office === "object" && "format" in json.office && json.office.format === 1) {
+          return at;
+        }
+      } catch {
+        // An unrelated nested manifest need not be valid.
+      }
     }
 
     if (dirname(at) === at) {
-      throw new Error(`no office.yaml above ${start}`);
+      throw new Error(`no package.json marked office.format: 1 above ${start}`);
     }
   }
 }
@@ -145,13 +151,12 @@ function viewable(name: string): Artifact | undefined {
   return { name, markdown: page, title: heading === undefined ? escape(name) : plain(heading), description: firstParagraph(source), date };
 }
 
-/**
- * What the package's settings give the pages, as `office sync` last applied them, and where they
- * came from (`source`), for messages. Before a sync has applied any for the package, the
- * renderer's own defaults apply, with no url, and it says so; an applied settings file that isn't
- * one, or is reached through a link, stops the build.
- */
 function siteSettings() {
+  if (prepared) {
+    const file = join(packageDir, "settings.json");
+    return decodeSettings(readFileSync(file, "utf8"), file, true);
+  }
+
   const read = spawnSync("office", ["settings", "get", packageName, "--office", office], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
   if (read.error !== undefined) {
@@ -163,7 +168,7 @@ function siteSettings() {
 
     // A snapshot that isn't there yet, or has no entry for the package: `office settings get`'s two
     // messages for an office no sync has applied the package in.
-    if (!message.startsWith("no applied settings at ") && !message.includes(` has no settings for package ${packageName}:`)) {
+    if (prepare || (!message.startsWith("no applied settings at ") && !message.includes(` has no settings for package ${packageName}:`))) {
       fail(message || `office settings get exited with status ${read.status}`);
     }
     console.error(`${message}; building with the renderer's defaults`);
@@ -171,18 +176,22 @@ function siteSettings() {
     return { source: "the renderer's defaults", url: undefined, title: "Artifacts", theme: "paper" };
   }
 
-  const settings: unknown = JSON.parse(read.stdout);
-  const source = `package ${packageName}'s applied settings`;
+  return decodeSettings(read.stdout, `package ${packageName}'s applied settings`, prepare);
+}
 
-  if (typeof settings !== "object" || settings === null) {
-    fail(`${source} must be a JSON object; run office sync to publish them again`);
+function decodeSettings(text: string, source: string, required: boolean) {
+  const settings: unknown = JSON.parse(text);
+  if (typeof settings !== "object" || settings === null || Array.isArray(settings)) {
+    fail(`${source} must be a JSON object`);
   }
 
   const field = (key: string, value: unknown) => {
-    if (value !== undefined && typeof value !== "string") {
-      fail(`${source}: ${key} must be a string; run office sync to publish them again`);
+    if (value === undefined && !required) {
+      return undefined;
     }
-
+    if (typeof value !== "string") {
+      fail(`${source}: ${key} must be a string`);
+    }
     return value;
   };
 
@@ -190,7 +199,7 @@ function siteSettings() {
   const title = field("title", "title" in settings ? settings.title : undefined);
   const theme = field("theme", "theme" in settings ? settings.theme : undefined);
 
-  return { source, url: url?.replace(/\/+$/, ""), title: title ?? "Artifacts", theme: theme ?? "paper" };
+  return { source, url, title: title ?? "Artifacts", theme: theme ?? "paper" };
 }
 
 /** The themes in a folder, each file `<id>.json`; `label` names the folder in errors. */
@@ -210,7 +219,8 @@ function readThemes(dir: string, label: string): Array<Theme> {
     });
 }
 
-const site = siteSettings();
+const settings = siteSettings();
+const site = { ...settings, url: settings.url?.replace(/\/+$/, "") };
 const siteTitle = escape(site.title);
 
 // The office's own themes replace the package's of the same id.
@@ -222,6 +232,24 @@ for (const theme of [...readThemes(join(import.meta.dir, "themes"), relative(off
 
 const themeList = [...themes.values()].sort((a, b) => a.name.localeCompare(b.name));
 const defaultTheme = themes.get(site.theme) ?? fail(`${site.source}: theme ${JSON.stringify(site.theme)} isn't one of the site's themes: ${themeList.map((theme) => theme.id).join(", ")}`);
+
+if (prepare) {
+  const parent = join(office, ".github");
+  mkdirSync(parent, { recursive: true });
+  if (!lstatSync(parent).isDirectory()) {
+    fail(`${parent} must be a directory, not a link`);
+  }
+  const destination = join(parent, "artifact-share");
+  if (existsSync(destination)) {
+    fail(`Move ${destination} aside before preparing a new snapshot`);
+  }
+  mkdirSync(destination);
+  cpSync(import.meta.dir, join(destination, "scripts"), { recursive: true });
+  const { url, title, theme } = settings;
+  writeFileSync(join(destination, "settings.json"), JSON.stringify({ url, title, theme }, null, 2) + "\n");
+  console.log(`Prepared ${destination}`);
+  process.exit(0);
+}
 
 function day(date: string): string {
   return new Date(`${date}T00:00:00Z`).toLocaleDateString("en", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });

@@ -181,7 +181,7 @@ const linkOpenCode = Effect.fnUntraced(function* (office: Office, call: Call, sl
     return { outcome: "not-required" } satisfies OpenCodeLink;
   }
   if (office.opencode === undefined) {
-    return yield* new OfficeError({ message: "OpenCode account requires opencode: in office.yaml" });
+    return yield* new OfficeError({ message: "OpenCode account requires an OpenCode server in office.ts" });
   }
   const host = opencodeHost(office.opencode);
   const linked = (id: string) => call("GET", `${base}/apps/${id}/accounts/app`).pipe(Effect.flatMap(answer => parsed(AccountLinks, answer)), Effect.map(links => links.find((link) => link.requirement === "opencode" && accountHost(link.account.label) === host)));

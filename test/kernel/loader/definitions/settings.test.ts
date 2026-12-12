@@ -1,106 +1,70 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-
-import { installedPackages } from "../../../../src/loader/definitions/inventory.ts";
-import { requiredPackages } from "../../../../src/loader/sources/selection.ts";
-import { publishAppliedSettings } from "../../../../src/applied-settings.ts";
+import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { readAppliedSettings } from "../../../../sdk/applied-settings.ts";
-import { definitionText, settingsSchema, writePackage } from "../../../support/test-package.ts";
-import { run } from "../../../support/effect.ts";
-import { readOffice } from "../../../support/office.ts";
+import { publishAppliedSettings } from "../../../../src/applied-settings.ts";
+import { expectOfficeError, failureOf, run } from "../../../support/effect.ts";
+import { declarations } from "./declarations.fixture.ts";
 
-let dir: string;
+const nested = `{ settings: Schema.Struct({
+  port: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(4566))),
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  roles: Schema.optionalKey(Schema.Struct({ review: Schema.optionalKey(Schema.Array(Schema.Literals(["fast", "deep"]))) })),
+}) }`;
 
-beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "office-packages-"));
+test("applied settings contain decoded defaults and nested owner values, while the selected inputs stay encoded", async () => {
+  using p = declarations();
+  p.pkg("demo", nested);
+  p.pkg("shared", `{ settings: Schema.Struct({
+    title: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("Shared"))),
+    url: Schema.String,
+    count: Schema.NumberFromString,
+  }) }`);
+  const demo = { port: 4600, roles: { review: ["fast", "deep"] } };
+  const shared = { url: "https://example.org", count: "7" };
+  p.select({ name: "demo", settings: demo }, { name: "shared", settings: shared });
+  const { office, gather, selection } = await run(p.gather);
+  expect(selection.packages.at(-1)?.input).toEqual(shared);
+  await run(publishAppliedSettings(office, gather.inventory.installed));
+  expect(await run(readAppliedSettings(p.dir, "demo"))).toEqual({ ...demo, enabled: true });
+  expect(await run(readAppliedSettings(p.dir, "shared"))).toEqual({ ...shared, count: 7, title: "Shared" });
 });
 
-afterEach(() => {
-  rmSync(dir, { recursive: true, force: true });
-});
-
-function write(path: string, content: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, content);
+for (const [settings, issues] of [
+  [{ roles: { review: ["other"] } }, ["roles", "review", "[0]", "fast", "deep"]],
+  [{ port: "4600" }, ["port", "number"]],
+  [{ colour: "blue" }, ["colour"]],
+  [{ roles: { other: true } }, ["roles", "other"]],
+] as const) {
+  test(`typed selection reports the settings path for ${JSON.stringify(settings)}`, async () => {
+    using p = declarations();
+    p.pkg("demo", nested);
+    p.select({ name: "demo", settings });
+    const { message } = await failureOf(p.gather);
+    expect(message).toContain("demo");
+    for (const issue of issues) {
+      expect(message).toContain(issue);
+    }
+  });
 }
 
-/** The office's package named `name`, read with its settings. */
-async function read(office: string, name: string) {
-  const loaded = await readOffice(office);
-  // The fixtures exercise one package; the required packages aren't part of this inventory.
-  const skip = new Set(requiredPackages.filter(required => required !== name));
-  const inventory = await run(installedPackages(loaded, skip));
-  const item = inventory.installed.find(candidate => candidate.entry.name === name);
-
-  if (item) {
-    return { loaded, result: { ok: true as const, value: item } };
-  }
-
-  const errors = inventory.problems.filter(problem => problem.packages.includes(name)).map(problem => problem.message);
-  const settings = inventory.invalidSettings.filter(problem => problem.packages.includes(name)).map(problem => problem.message);
-
-  return { loaded, result: { ok: false as const, errors, settings } };
-}
-
-test("settings are one Schema.Struct, decoded with its defaults applied: types, unknown and required settings, nested fields, and none when undeclared", async () => {
-  const path = join(dir, "packages/demo/office.ts");
-
-  const define = (body: string) => {
-    delete require.cache[path];
-    writePackage(path, definitionText(body));
-  };
-
-  const config = (settings: string) => write(join(dir, "office.yaml"), `name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: demo\n    settings: ${settings}\n`);
-
-  const errors = async (settings: string) => {
-    config(settings);
-    const { result } = await read(dir, "demo");
-
-    return result.ok ? [] : result.errors;
-  };
-
-  const nested = `{ settings: Schema.Struct({
-    port: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(4566))),
-    enabled: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
-    roles: Schema.optionalKey(Schema.Struct({ review: Schema.optionalKey(Schema.Array(Schema.Literals(["fast", "deep"]))) })),
-  }) }`;
-
-  define(nested);
-  config("{ port: 4600, roles: { review: [fast, deep] } }");
-
-  const { loaded, result } = await read(dir, "demo");
-
-  if (!result.ok) {
-    throw new Error(result.errors.join("\n"));
-  }
-
-  await run(publishAppliedSettings(loaded, [result.value]));
-  expect(await run(readAppliedSettings(dir, "demo"))).toEqual({ port: 4600, enabled: true, roles: { review: ["fast", "deep"] } });
-  expect(await errors("{ roles: { review: [other] } }")).toEqual(['packages.demo.settings.roles.review.0: Expected "fast" | "deep"']);
-  // A quoted port is text, not a number.
-  expect(await errors('{ port: "4600" }')).toEqual(["packages.demo.settings.port: Expected number"]);
-  expect(await errors("{ colour: blue }")).toEqual(["packages.demo.settings.colour: the package declares no such setting; remove it from office.yaml"]);
-
-  define(`{ settings: ${settingsSchema({ title: "Shared" }, { url: "string" })} }`);
-  expect(await errors("{}")).toEqual(["packages.demo.settings.url: is required; add it to office.yaml"]);
-  expect(await errors("{ url: https://example.com/site }")).toEqual([]);
-  expect((await read(dir, "demo")).result).toMatchObject({ ok: true, value: { settings: { url: "https://example.com/site", title: "Shared" } } });
-
-  // A package that declares no settings accepts none.
-  define("{}");
-  expect(await errors("{ label: x }")).toEqual(["packages.demo.settings.label: the package declares no such setting; remove it from office.yaml"]);
-
-  // Settings that aren't a Schema.Struct name the file; a removed key is an unknown one.
-  const struct = "must be a Schema.Struct from effect";
-
-  define('{ settings: { type: "object" } }');
-  expect(await errors("{}")).toEqual([`packages/demo/office.ts: settings: ${struct}`]);
-  define("{ settings: Schema.String }");
-  expect(await errors("{}")).toEqual([`packages/demo/office.ts: settings: ${struct}`]);
-  define("{ settings: null }");
-  expect((await read(dir, "demo")).result).toMatchObject({ ok: false, errors: [`packages/demo/office.ts: settings: ${struct}`], settings: [`packages/demo/office.ts: settings: ${struct}`] });
-  define('{ settings_schema: Schema.Struct({}) }');
-  expect(await errors("{}")).toEqual([expect.stringContaining("packages/demo/office.ts: settings_schema: must be a mapping of ")]);
+test("a declaration without settings takes no argument, including an empty object", async () => {
+  using p = declarations();
+  p.pkg("demo", "{}");
+  p.select({ name: "demo", settings: {} });
+  expectOfficeError(await failureOf(p.gather), "takes no arguments");
 });
+
+for (const schema of ['{ type: "object" }', "Schema.String", "null"]) {
+  test(`a malformed schema blocks selection: ${schema}`, async () => {
+    using p = declarations();
+    const marker = join(p.dir, "started");
+    p.pkg("first", `{ setup: () => Effect.sync(() => writeFileSync(${JSON.stringify(marker)}, "setup")) }`, 'import { writeFileSync } from "node:fs";');
+    p.pkg("demo", `{ settings: ${schema} }`);
+    p.select("first", "demo");
+    const error = await failureOf(p.gather);
+    expectOfficeError(error, "demo");
+    expect(error.message).toContain("settings must be a Schema.Struct from effect");
+    expect(existsSync(marker)).toBe(false);
+  });
+}

@@ -1,6 +1,6 @@
 import { Effect } from "effect";
-import { desktop } from "@office/desktop";
-import { Package } from "@office/sdk";
+import { desktop } from "@office/core/desktop/handles";
+import { Package } from "@office/core/sdk";
 import type definition from "./office.ts";
 import { knowledgeApi } from "./desktop/server/api.ts";
 import { events } from "./desktop/server/events.ts";

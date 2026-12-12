@@ -24,13 +24,12 @@ Cargo renders [Bookend](app/bookend.svg) for the sidebar and embeds an icon
 with sizes from 16 to 256 pixels in the Windows executable. Explorer, the Start
 shortcut, the taskbar and the window title bar use that same resource.
 
-Select these packages in `office.yaml`:
+In `office.ts`, add `import { Systemd } from "@office/core/systemd"` and `import { Desktop } from "@office/core/desktop"` and `import { Workflows } from "@office/core/workflows"` at module scope. Inside the generator after `Standard`, add or edit these calls:
 
-```yaml
-packages:
-  - name: systemd
-  - name: desktop
-  - name: workflows
+```ts
+yield* Systemd();
+yield* Desktop();
+yield* Workflows();
 ```
 
 Run `office sync` for the build and installation, then `office up` for the user
@@ -68,16 +67,16 @@ to this installation.
 ## Lifecycle
 
 - `office desktop build` rebuilds and installs the selected pages from the
-  published package set. Sync after changing selection or updating built-ins.
+  installed project. Sync after changing selection or updating installed collections.
   Cargo reuses the workspace lock and target cache under `<state>/data/desktop`.
   `windows-exe.txt` there contains the installed path.
 - Leave Desktop open during development. Both build and sync automatically
   restart an open window when the executable changes. The selected package
   and theme persist; navigation within a page starts over. An unchanged build
   or compilation error leaves the window alone. A closed app stays closed.
-  For edits to built-in packages in this checkout, run
-  `pnpm run install-office && office sync --packages --office <office-folder>`
-  from the repository root. This publishes the edited sources before building.
+  For core edits, point the consuming project at a reviewed Git commit,
+  run `office install --resolve`, review the lock and run `office sync`.
+  Rebuilding the launcher alone does not update the installed collection.
 - The application and shortcut are per Windows user. The connection file beside
   the executable contains a bearer token; keep it private. The WSL service
   binds only `127.0.0.1`. `GET /health` identifies the running office; requests
@@ -91,7 +90,7 @@ to this installation.
   changing API code. `office down` stops the managed service with the other
   office services. The Windows installation survives.
 - To remove the app and shortcut (preserving preferences and imported themes), close it and run `office desktop uninstall` **before**
-  removing `desktop` from `office.yaml`. Remove the selection, sync and run
+  removing `desktop` from `office.ts`. Remove the selection, sync and run
   `office up` to reconcile the service. Running sync with Desktop still
   selected installs the app again.
 
@@ -99,7 +98,7 @@ to this installation.
 
 Use the [office-desktop skill](skills/office-desktop/SKILL.md) and the
 [Workflows integration](../workflows/desktop.ts). A package can register
-one native page and one API handler with an optional event source through `office.integrations`. Only
+one native page and one API handler with an optional event source through `integrations` in `Package.declare`. Only
 selected contributors are compiled. The shell owns navigation, appearance
 and authenticated requests; a package owns its page state and business logic.
 Package code runs as the user on the respective machine. A broken page

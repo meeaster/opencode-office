@@ -1,7 +1,7 @@
 import { Effect } from "effect";
-import { opencode } from "@office/opencode";
-import { Package } from "@office/sdk";
-import { tools } from "@office/tools";
+import { opencode } from "@office/core/opencode/handles";
+import { Package } from "@office/core/sdk";
+import { tools } from "@office/core/tools/handles";
 
 export default Package.define({
   setup: ctx => Effect.gen(function* () {

@@ -6,8 +6,16 @@ Select both `cron` and `desktop` for the read-only **Cron** page. The schedule i
 - **Timer checks** compares generated user timer and service files, persistence, calendar and active state. It also lists leftover generated files. A matching timer says nothing about script success. Use `office check` for the authoritative host diagnostics.
 - **Compare starts** intersects the latest observed service intervals for those jobs today. These are service times, including the launcher, not measured script times. A manual run of the service or a persistent timer catching up can start outside the scheduled minute. For repeating schedules the comparison uses the same latest service evidence across occurrences. The page cannot identify the trigger or infer contention.
 
-The authenticated Desktop route is `GET /api/cron/score`. It reads `office cron list --json` in the office so the same registry, settings, overrides and script checks apply as at the CLI. This option returns effective IDs, schedules, systemd calendars, declared package schedules and whether an office schedule override applies. Plain `office cron list` prints IDs. Disabled jobs are absent. Invalid configuration fails the read; a failed refresh marks any retained snapshot stale.
+The authenticated Desktop route is `GET /api/cron/score`. It reads the recorded plan, falling back to synced jobs if the plan failed or is unavailable. Check the source label. Run `office plan` after editing `office.ts`; refreshing the page does not evaluate project code.
 
 The API reads selected properties from user systemd and up to 4,096 matching manager lifecycle entries since UTC midnight. Start and finish must share a service and invocation ID. A running sample also requires the same live invocation and a main process. Missing evidence means unknown. No script output, environment, file paths or journal messages are returned. There is no Cron run archive.
 
-Desktop refreshes on connection, UTC rollover, changes to office.yaml and existing user unit directories, and manager lifecycle events for installed timers and services. Changes to generated units update the journal subscription. Use Refresh for a newer running sample, changes to package code or a host without journal access. There is no idle polling.
+Desktop refreshes on connection, UTC rollover, changes to plan and sync records and existing user unit directories, and manager lifecycle events for installed timers and services. Changes to generated units update the journal subscription. Use Refresh for a newer running sample or a host without journal access. There is no idle polling.
+
+## Running a synced job
+
+From the office root, `office --office "$PWD" applied cron run <id>` runs the same job as the timer. It reads the last completed sync without loading owner TypeScript. Package scripts must match their synced deliveries. Office-owned scripts are live: edits take effect on the next run. Both run through `/bin/sh` from the office root and return the script's exit status.
+
+After changing a schedule, run `office sync` to publish the job and `office up` to replace the timer. Until then an old timer may fire on its old schedule. A job removed or disabled by sync fails as stale.
+
+Inside a script, quote `"$OFFICE_CRON_COMMAND"` as one executable. For example, `exec "$OFFICE_CRON_COMMAND" --office "$PWD" applied references update` uses synced references. The other maintenance commands after `applied` are `upgrade-tools --commit` and `host-opencode-upgrade`. Each requires its corresponding job to be enabled.

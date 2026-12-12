@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { Result, Schema } from "effect";
 
 import { decode, decodeOptions, issueLines, openDecodeOptions, parseJson } from "../../src/parse.ts";
-import { parsePackageLock, parseToolLock } from "../../src/lock-schema.ts";
+import { parseToolLock } from "../../src/lock-schema.ts";
 import { mappingOf } from "../../src/schema.ts";
 import { lockSections } from "../../src/versions.ts";
 
@@ -41,12 +41,8 @@ test("issueLines places an issue decoded inside an Effect under where its value 
   expect(Result.isFailure(result) && issueLines(result.failure.issue, ["packages", 0, "source"])).toEqual(["packages[0].source.url: must be text", "packages[0].source.tags[0]: Expected string"]);
 });
 
-test("office.lock's keyed sections keep any key as an entry, name a bad key, and place an entry's issues under section and key", () => {
-  const commit = "0".repeat(40);
-
-  expect(parsePackageLock({ constructor: { repo: "r", path: "p", ref: "v1", commit } })).toEqual(Result.succeed(new Map([["constructor", { repo: "r", path: "p", ref: "v1", commit }]])));
-  expect(parsePackageLock({ notes: { repo: "r", path: "p", ref: "v1", commit: "abc" } })).toEqual(Result.fail(["packages.notes.commit: must be a full 40-character commit SHA"]));
-  expect(parsePackageLock([])).toEqual(Result.fail(["packages: must be a mapping"]));
+test("office.lock reports invalid tool keys and versions together", () => {
+  expect(parseToolLock([])).toEqual(Result.fail(["tools: must be a mapping"]));
   expect(parseToolLock({ bun: { version: "1.2.3" }, "core:node": { version: "-1" } })).toEqual(Result.fail(["tools.bun: must be a backend-qualified tool, such as core:bun", "tools.core:node.version: must be an exact version"]));
 });
 
@@ -55,6 +51,5 @@ test("office.lock rejects a leftover opencode runtime as an unknown top-level ke
 
   expect(sections.unknown?.message).toContain("top-level key office doesn't know: opencode");
   expect(sections.runtime.ok).toBe(false);
-  expect(sections.packages.ok).toBe(false);
   expect(sections.tools.ok).toBe(false);
 });

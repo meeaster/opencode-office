@@ -1,7 +1,8 @@
+import { join } from "node:path";
 import { Clock, Effect, FileSystem, Stream } from "effect";
-import { desktop } from "@office/desktop";
-import type { DesktopApi, DesktopEvents } from "@office/desktop";
-import { Package } from "@office/sdk";
+import { desktop } from "@office/core/desktop/handles";
+import type { DesktopApi, DesktopEvents } from "@office/core/desktop/handles";
+import { Package } from "@office/core/sdk";
 import type definition from "./office.ts";
 import { followServices, load, unitDir } from "./desktop/server/score.ts";
 import { timerUnit } from "./effective.ts";
@@ -30,8 +31,8 @@ export const events: DesktopEvents = ({ office, invalidate }) => Effect.gen(func
     Stream.tap(() => changed),
   ) : Stream.never;
   yield* Effect.raceAllFirst([
-    fs.watch(office.dir, { onReady: () => invalidate() }).pipe(
-      Stream.filter(event => event.path === "office.yaml"),
+    fs.watch(join(office.dir, ".office/runtime"), { onReady: () => invalidate() }).pipe(
+      Stream.filter(event => event.path === "desired.json" || event.path === "synced.json"),
       Stream.runForEach(() => changed),
     ),
     Stream.make(undefined).pipe(

@@ -10,18 +10,27 @@ import { Effect, Result, Schema } from "effect";
 import type { Entries, RegistryRef, SettingValue } from "../sdk/index.ts";
 import { Settings as SecretsSettings } from "../packages/secrets/declared.ts";
 import { isEnvironment, secrets } from "../packages/secrets/handles.ts";
+import { cron } from "../packages/cron/handles.ts";
+import { mise } from "../packages/mise-integration/handles.ts";
+import { opencode } from "../packages/opencode/handles.ts";
+import { tools } from "../packages/tools/handles.ts";
+import { floors } from "../packages/office/floors.ts";
+import { compareToolVersions } from "./features/tools/versions.ts";
 import { contributedAssets } from "./features/opencode/assets.ts";
 import type { AssetPaths } from "./features/opencode/assets.ts";
-import { machineCollection, project, recipeSystem } from "./features/mise-integration/projection.ts";
+import { destinationProblems, machineCollection, project, recipeSystem } from "./features/mise-integration/projection.ts";
 import type { ProjectedPackage } from "./features/mise-integration/projection.ts";
+import { installRegistryMise } from "./features/tools/mise/pinned.ts";
+import { forAdmission } from "./features/tools/registry.ts";
 import { toolProblems } from "./features/tools/admission.ts";
-import { packageDeliveryDir } from "./bound-paths.ts";
 import { declaredCommands, nameProblems } from "./command-table.ts";
 import { isClaim } from "./registry-claim.ts";
 import type { NameProblem, RegisteredCommand } from "./command-table.ts";
 import type { Office } from "./office.ts";
+import { OfficeError } from "./office.ts";
 import { ServerVariable } from "./schema.ts";
-import { installedPackages, problemLine } from "./loader/definitions/inventory.ts";
+import { packageDeliveryDir } from "./bound-paths.ts";
+import { problemLine } from "./loader/definitions/inventory.ts";
 import type { InstalledPackage, InstalledPackages } from "./loader/definitions/inventory.ts";
 import { registerPackages } from "./loader/definitions/registration.ts";
 import { decodeEntry } from "./loader/definitions/settings.ts";
@@ -48,7 +57,7 @@ export type Entry = Contributor & { id: string; value: unknown };
 export type SetUp = Effect.Success<ReturnType<typeof registerPackages>>[number];
 
 export type Gathered = {
-  /** Every package office.yaml selects, the required built-ins included, loaded or not. */
+  /** Every package selected for this evaluation, loaded or not. */
   selected: Set<string>;
   /** Selected and not read: what each of them registers is unknown. */
   unread: Set<string>;
@@ -104,29 +113,59 @@ export function problemLines(problems: ReadonlyArray<GatherProblem>) {
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-/**
- * Gathers every package office.yaml selects. `skip` is for sync's admission only: the packages this
- * sync failed to fetch, which stay selected and unread and are not reported here. `machine` is for
- * what applies or checks the machine: a contributed recipe's bootstrap file is read for its
- * effective system setup, and a recipe whose file doesn't read is its package's problem.
- */
-export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (office: Office, { skip = new Set<string>(), machine = false }: { skip?: ReadonlySet<string>; machine?: boolean } = {}) {
-  const inventory: InstalledPackages = yield* installedPackages(office, skip, true);
+export const gatherCandidate = Effect.fn("gather.gatherCandidate")(function* (office: Office, inventory: InstalledPackages, setup?: { installDeps: boolean }) {
+  const admission = yield* forAdmission(office);
+  if (setup?.installDeps) {
+    yield* installRegistryMise(admission);
+  }
+  const gather = yield* gatherInventory(admission, inventory);
+  if (!gather.complete) {
+    return yield* new OfficeError({ message: problemLines(gather.problems).join("; ") });
+  }
+  return gather;
+});
+
+export const gatherInventory = Effect.fn("gather.gatherInventory")(function* (office: Office, inventory: InstalledPackages) {
   const problems: Array<GatherProblem> = inventory.problems.map(({ packages, message }) => ({ packages, message }));
   const settings = new Map(inventory.installed.map(item => [item.entry.name, item.settings]));
   const commands = [...inventory.definitions].flatMap(([owner, manifest]) => declaredCommands(manifest).map(command => ({ owner, command, settings: settings.get(owner) })));
   const committed = committedFolders(inventory.definitions);
+  const names = nameProblems(commands);
 
   problems.push(...committed.problems);
+  if (names.length || problems.length) {
+    return yield* new OfficeError({ message: [...names.map(item => item.message), ...problemLines(problems)].join("; ") });
+  }
 
   const setUp = yield* registerPackages(office, inventory, (name, error) => {
     problems.push({ packages: [name], message: message(error) });
   });
 
+  if (problems.length) {
+    return yield* new OfficeError({ message: problemLines(problems).join("; ") });
+  }
+  const required = [tools.requirements, tools.providers, mise.startup, mise.tasks, mise.installs, mise.recipes, opencode.plugins, opencode.panels, opencode.config, secrets];
+  for (const handle of inventory.selected.has("cron") ? [...required, cron.jobs] : required) {
+    const owner = handle.id.split(".")[0];
+    const actual = setUp.find(item => item.name === owner)?.registered.registries.get(handle.id);
+    if (actual !== handle) {
+      return yield* new OfficeError({ message: `${handle.id}: ${actual ? "expected the canonical registry" : "expected registration missing"}; nothing published` });
+    }
+  }
+
   const parsed = parseEntries(setUp, new Map(inventory.installed.map(item => [item.entry.name, item.manifest.secrets])), new Map(inventory.installed.map(item => [item.entry.name, Object.keys(settingProperties(item.manifest.settings)).map(setting => settingVariable(item.manifest.namespace, setting))])));
   const packages: Array<GatheredPackage> = [];
 
   problems.push(...parsed.problems, ...environmentProblems(parsed.entries, setUp, office));
+
+  const requirements = readEntries(parsed.entries, tools.requirements).filter(row => row.owner === "office");
+  for (const [name, minimum] of Object.entries(floors)) {
+    const tool = requirements.find(row => row.value.name === name)?.value;
+    const bins = name === "age" ? [name, "age-keygen"] : [name];
+    if (!tool || (compareToolVersions(tool.minimum, minimum) ?? -1) < 0 || bins.some(bin => !tool.bin.includes(bin))) {
+      problems.push({ packages: ["office"], message: `must require ${name} >= ${minimum} with ${bins.join(", ")}` });
+    }
+  }
 
   // Each package whose additions parsed gets its machine claims; any failure is that package's problem.
   for (const item of inventory.installed) {
@@ -139,7 +178,7 @@ export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (offi
     const projected = yield* Effect.result(Effect.gen(function* () {
       const projection = yield* Effect.fromResult(project(item, rows.filter(row => machineCollection(row.id))));
 
-      if (machine && projection.claims.recipe) {
+      if (projection.claims.recipe) {
         projection.system = yield* recipeSystem(item, projection.claims.recipe).pipe(Effect.mapError(message));
       }
 
@@ -154,7 +193,15 @@ export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (offi
   }
 
   // Shared tools are checked across every package whose claims parsed, before anything uses them.
-  problems.push(...yield* toolProblems(office, packages));
+  if (!problems.length) {
+    problems.push(...yield* toolProblems(office, packages));
+  }
+  if (!problems.length) {
+    const conflicts = yield* destinationProblems(office, packages);
+    if (conflicts.length) {
+      return yield* new OfficeError({ message: conflicts.join("; ") });
+    }
+  }
 
   const added = parsed.entries;
   const failed = new Set(problems.flatMap(problem => problem.packages));
@@ -166,7 +213,7 @@ export const gatherPackages = Effect.fn("gather.gatherPackages")(function* (offi
   const gathered: Gathered = {
     selected: inventory.selected, unread: inventory.unread, inventory, packages, commands, problems, complete,
     blocked: inventory.blocked,
-    names: nameProblems(commands),
+    names,
     committed: committed.folders,
     entries: <T>(registry: RegistryRef<T>) => {
       if (!complete) {

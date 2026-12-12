@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
-import { opencode } from "@office/opencode";
-import { Package } from "@office/sdk";
+import { opencode } from "@office/core/opencode/handles";
+import { Package } from "@office/core/sdk";
 import { margin, parseDuration } from "./duration.ts";
 
 const Duration = Schema.String.check(Schema.makeFilter(text => parseDuration(text) !== undefined || "a positive duration such as 4m30s, 30m or 1h"));

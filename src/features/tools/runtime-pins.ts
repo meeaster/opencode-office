@@ -2,25 +2,20 @@ import { join } from "node:path";
 
 import { Effect, FileSystem, Result, Schema } from "effect";
 
-
 import { Lock } from "../../lock-schema.ts";
 import type { HostPlatform } from "../../lock-schema.ts";
 import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { decode } from "../../parse.ts";
-import { pinnedTools, Version } from "../../schema.ts";
+import { requireRuntimePins } from "../../runtime-policy.ts";
+import { Version } from "../../schema.ts";
 import type { PinnedTool } from "../../schema.ts";
-import { compareVersions, defaultPins, lockFile, readLock } from "../../versions.ts";
+import { compareVersions } from "../../versions.ts";
 import type { Pin } from "../../versions.ts";
 
 /** The tools `office up` applies: Executor, and sfw while Socket Firewall is on, which `office up` installs on the machine. */
 export function toolsFor(office: Office): Array<PinnedTool> {
   return office.socketFirewall ? ["executor", "sfw"] : ["executor"];
-}
-
-/** The version office.yaml asks for: its pin, else the tool's default. */
-export function wantedVersion(office: Office, tool: PinnedTool): string {
-  return office.tools.runtimes[tool].version ?? defaultPins[tool].version;
 }
 
 /** This machine's platform as office.lock names it, or undefined where the office installs nothing. */
@@ -30,31 +25,7 @@ export function hostPlatform(platform = process.platform, arch = process.arch): 
   return name === "linux-x64" || name === "linux-arm64" || name === "darwin-x64" || name === "darwin-arm64" ? name : undefined;
 }
 
-/**
- * The pins office.yaml asks for, verified by office.lock. An office.yaml that pins no versions runs
- * the tool's defaults. Fails, naming `office pin`, when the lock is missing or doesn't match.
- */
-export const wantedPins = Effect.fn("runtimePins.wantedPins")(function* (office: Office) {
-  if (!office.tools.pinsVersions) {
-    return defaultPins;
-  }
-
-  const lock = yield* readLock(office.dir);
-
-  if (lock === undefined) {
-    const present = yield* FileSystem.FileSystem.use(fs => fs.exists(join(office.dir, lockFile))).pipe(Effect.orElseSucceed(() => false));
-
-    return yield* new OfficeError({ message: `office.yaml pins versions but ${present ? `${lockFile} holds no runtime pins` : `there is no ${lockFile}`}: run office pin` });
-  }
-
-  const stale = pinnedTools.filter((tool) => lock[tool].version !== wantedVersion(office, tool));
-
-  if (stale.length > 0) {
-    return yield* new OfficeError({ message: `${lockFile} doesn't match office.yaml for ${stale.map((tool) => `${tool} (${lock[tool].version}, office.yaml ${wantedVersion(office, tool)})`).join(", ")}: run office pin` });
-  }
-
-  return lock;
-});
+export const wantedPins = requireRuntimePins;
 
 /** What `office up` last applied, and the highest Executor this office has run. */
 const Applied = Schema.Struct({

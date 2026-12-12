@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Effect } from "effect";
-import type { Entries, Host, OfficeInfo } from "@office/sdk";
+import type { Entries, Host, OfficeInfo } from "@office/core/sdk";
 import { failureOf, run } from "../../../test/support/effect.ts";
 import { readEntries } from "../../../src/gather.ts";
 import definition from "../office.ts";
@@ -31,10 +31,10 @@ const office = (): OfficeInfo => ({ dir: join(root, "office"), name: "test", lau
 
 const host: Host = { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } };
 
-const syncInputs = (entries: Entries) => ({ office: office(), entries, settings: {}, machineData: machineData(), exclude: () => Effect.void, updateExcluded: () => Effect.succeed([]) });
+const syncInputs = (entries: Entries) => ({ office: office(), entries, settings: { plugins: [] }, machineData: machineData(), exclude: () => Effect.void, updateExcluded: () => Effect.succeed([]) });
 
 const sync = (entries: Entries) => run(definition.sync!(syncInputs(entries)));
-const check = (entries: Entries) => run(definition.check!({ office: office(), entries, settings: {}, machineData: machineData(), host }));
+const check = (entries: Entries) => run(definition.check!({ office: office(), entries, settings: { plugins: [] }, machineData: machineData(), host }));
 
 const worktrees = ["worktrees", { key: "worktree.directory", value: "/office/worktrees" }] as [string, ConfigEntry];
 

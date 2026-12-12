@@ -1,42 +1,30 @@
-// Package commands and their help: every run gathers each package office.yaml selects
-// (src/gather.ts) and works from what the definitions declare and what their setups registered in
-// this process. Runs only in a reader bound to the office's published package set. What package
-// code prints while gathering goes to standard error (src/command-stdout.ts).
+// Package help and dispatch share the same declarations and longest-match rules.
 import { commandNames } from "./command-table.ts";
 import { table, width, wrap } from "./help-layout.ts";
-import { divertStdout, writeResult } from "./command-stdout.ts";
-import { gatherPackages, problemLines } from "./gather.ts";
-import type { DeclaredCommand } from "./gather.ts";
+import { writeResult } from "./command-stdout.ts";
+import { problemLines } from "./gather.ts";
+import type { Office } from "./office.ts";
+import type { DeclaredCommand, Gathered } from "./gather.ts";
 import { executorAccess } from "./features/executor/executor.ts";
 import { exclusionUpdate, officeInfo } from "./lifecycle-inputs.ts";
-import { loadOffice, machineData, OfficeError, replacePackageSetting } from "./office.ts";
-import { schemaSettings } from "./loader/definitions/settings.ts";
-import { relative } from "node:path";
-import type { FileSystem } from "effect";
+import { machineData, OfficeError } from "./office.ts";
 import { Console, Effect, Result, Schema } from "effect";
-import { PackageError } from "../sdk/index.ts";
 import type { CommandInputs } from "../sdk/index.ts";
 
 /** A result written exactly as it is (`ResultText`). */
 const ExactText = Schema.Struct({ exact: Schema.String });
 
-/** A reader process: the office it is bound to (`bindReader` recorded the set's rejected packages). */
-export type Reader = { dir: string };
-
 /** A command's names, each with its usage, as help lists them. */
 const namesWithUsage = (command: DeclaredCommand["command"]) => commandNames(command).map(name => command.usage === undefined ? name : `${name} ${command.usage}`).join(" | ");
 
 /** Help's lines for package commands: one per declared command, per problem and per naming problem. */
-export const commandHelp = Effect.fn("directCommands.commandHelp")(function* ({ dir }: Reader) {
-  const office = yield* loadOffice(dir);
-  const load = yield* Effect.acquireUseRelease(divertStdout, () => gatherPackages(office), restore => restore);
-
+export function packageHelp(load: Gathered) {
   return [
     ...load.commands.map(({ command }) => `  ${namesWithUsage(command)}    ${command.summary}`),
     ...problemLines(load.problems).map(problem => `  ${problem}`),
     ...[...new Set(load.names.map(problem => problem.message))].map(message => `  ${message}`),
   ];
-});
+}
 
 export type Dispatch =
   | { found: true }
@@ -114,12 +102,8 @@ function helpFor(commands: ReadonlyArray<DeclaredCommand>, words: ReadonlyArray<
  * matched command, fails it. A `run` handler gets standard output back; a `result` handler's text
  * is all the command writes there, and nothing when it fails.
  */
-export const dispatchCommand = Effect.fn("directCommands.dispatchCommand")(function* ({ dir }: Reader, words: Array<string>) {
+export const dispatchGathered = Effect.fn("directCommands.dispatchGathered")(function* (office: Office, load: Gathered, words: Array<string>, restore: Effect.Effect<void>) {
   const requested = words.join(" ");
-  const office = yield* loadOffice(dir);
-  // A `result` handler's standard output stays on standard error: only its text is the command's output.
-  const restore = yield* divertStdout;
-  const load = yield* gatherPackages(office);
 
   // With the gate's problems, ownership conflicts too: no package loaded, so the command may be a typo.
   if (load.blocked) {
@@ -149,18 +133,7 @@ export const dispatchCommand = Effect.fn("directCommands.dispatchCommand")(funct
     return yield* new OfficeError({ message: `${match.name}: ${problems.join("; ")}` });
   }
   const [{ owner, command, settings = {} }] = match.matches;
-  const item = load.inventory.installed.find(each => each.entry.name === owner);
-
-  const services = yield* Effect.context<FileSystem.FileSystem>();
-  // Only the owner's own settings entry, validated by its own schema before anything is written.
-  const replaceSetting: CommandInputs["replaceSetting"] = (path, value) => item === undefined
-    ? Effect.fail(new PackageError({ message: `${match.name}: package ${owner} did not read, so its settings can't be changed` }))
-    : replacePackageSetting(dir, owner, path, value, entry => schemaSettings({ entry }, item.manifest, `${relative(dir, item.dir)}/package.json`)).pipe(
-      Effect.mapError(error => new PackageError({ message: error.message })),
-      Effect.provide(services),
-    );
-
-  const inputs: CommandInputs = { office: officeInfo(office), machineData: machineData(office, owner), entries: load.entries, settings: structuredClone(settings), args: match.args, executor: yield* executorAccess(office), replaceSetting, updateExcluded: yield* exclusionUpdate(office) };
+  const inputs: CommandInputs = { office: officeInfo(office), machineData: machineData(office, owner), entries: load.entries, settings: structuredClone(settings), args: match.args, executor: yield* executorAccess(office), updateExcluded: yield* exclusionUpdate(office) };
 
   if (command.run) {
     yield* restore;

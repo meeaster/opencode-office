@@ -3,10 +3,11 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { sync } from "../../../src/commands/sync.ts";
-import { run } from "../../../test/support/effect.ts";
-import { readOffice } from "../../../test/support/office.ts";
-import { recordSharedTools } from "../../../test/support/sync.fixture.ts";
+import { Effect } from "effect";
+import type { Schema } from "effect";
+import { expectOfficeError, failureOf } from "../../../test/support/effect.ts";
+import { sharedToolsLock } from "../../../test/support/test-package.ts";
+import { syncUnit, unitMise, unitProject, writeUnit } from "../../../test/support/typed-unit.ts";
 
 const scratch: Array<string> = [];
 
@@ -16,20 +17,21 @@ afterEach(() => {
   }
 });
 
-function office(settings: string) {
-  const dir = mkdtempSync(join(tmpdir(), "warming-package-"));
-
-  scratch.push(dir);
-  writeFileSync(join(dir, "office.yaml"), `name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: warming\n    settings:\n${settings}`);
-  recordSharedTools(dir);
-
+function office(settings: Partial<Record<string, Schema.Json>>) {
+  const root = mkdtempSync(join(tmpdir(), "warming-package-"));
+  scratch.push(root);
+  const dir = join(root, "office");
+  writeUnit(dir, {
+    imports: 'import { Warming } from "@office/core/warming";',
+    program: `yield* Warming(${JSON.stringify(settings)});`,
+  });
+  writeFileSync(join(dir, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
   return dir;
 }
 
 test("sync delivers the bundled plugin and the panel's built bundle without its sources, and applies the settings with their defaults", async () => {
-  const dir = office("      models:\n        claude-agent/opus: {}\n        amazon-bedrock/claude-sonnet: { window: 1h }\n");
-
-  await run(sync(await readOffice(dir)));
+  const dir = office({ models: { "claude-agent/opus": {}, "amazon-bedrock/claude-sonnet": { window: "1h" } } });
+  await syncUnit(dir);
   expect(existsSync(join(dir, ".opencode/plugins/warming/index.js"))).toBe(true);
   expect(readdirSync(join(dir, ".office/packages/warming/gui"), { recursive: true })).toEqual(["dist", join("dist", "gui-experimental.cjs")]);
   expect(JSON.parse(readFileSync(join(dir, ".office/runtime/settings.json"), "utf8")).packages.warming).toEqual({
@@ -40,11 +42,13 @@ test("sync delivers the bundled plugin and the panel's built bundle without its 
 });
 
 test.each([
-  ["a duration that doesn't read", "      window: 5 minutes\n", "packages.warming.settings.window: a positive duration such as 4m30s, 30m or 1h"],
-  ["a cacheTTL within the 30s margin", "      models:\n        claude-agent/opus: { cacheTTL: 30s }\n", "packages.warming.settings.models.claude-agent/opus.cacheTTL: a duration longer than 30s, such as 5m or 1h"],
-  ["the removed interval", "      interval: 4m30s\n", "packages.warming.settings.interval: the package declares no such setting"],
-])("%s fails the package", async (_case, settings, message) => {
-  const refused: unknown = await run(sync(await readOffice(office(settings)))).catch((error: unknown) => error);
-
-  expect(JSON.stringify(refused)).toContain(`FAILED package warming: ${message}`);
+  { field: "window", settings: { window: "5 minutes" }, reason: "a positive duration" },
+  { field: "cacheTTL", settings: { models: { "claude-agent/opus": { cacheTTL: "30s" } } }, reason: "a duration longer than 30s" },
+  { field: "interval", settings: { interval: "4m30s" }, reason: "Expected no excess property" },
+])("warming rejects invalid $field settings during selection", async ({ field, settings, reason }) => {
+  const dir = office(settings);
+  const error = await failureOf(unitProject(dir).pipe(Effect.provide(unitMise(dir))));
+  expectOfficeError(error, reason);
+  expect(error.message).toContain("warming at");
+  expect(error.message).toContain(`["${field}"]`);
 });

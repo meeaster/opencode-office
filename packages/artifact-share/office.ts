@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
-import { opencode } from "@office/opencode";
-import { Package } from "@office/sdk";
-import { seeds } from "@office/seeds";
+import { opencode } from "@office/core/opencode/handles";
+import { Package } from "@office/core/sdk";
+import { seeds } from "@office/core/seeds/handles";
 
 export default Package.define({
   settings: Schema.Struct({

@@ -1,8 +1,5 @@
-// The workflows package: what sync seeds, what its plugin registers and answers, and what check warns about.
-import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { expect, test } from "bun:test";
+import { join } from "node:path";
 import { Location } from "@opencode/plugin/effect";
 import { Skill } from "@opencode/plugin/effect";
 import type { SessionContext } from "@opencode/plugin/effect/session";
@@ -12,15 +9,11 @@ import type { SkillEditor } from "@opencode/plugin/effect/skill";
 import type { ToolEditor } from "@opencode/plugin/effect/tool";
 import { Effect, Schema, Stream } from "effect";
 
-import { sync } from "../../../src/commands/sync.ts";
-import { run } from "../../../test/support/effect.ts";
-import { readOffice } from "../../../test/support/office.ts";
 import { hookHandler, officePlugin, promptEvent, MessageID, SessionID, settle, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
-import { recordSharedTools } from "../../../test/support/sync.fixture.ts";
-import definition from "../office.ts";
 import type { Host } from "../plugin/index.ts";
 import { text } from "../plugin/index.ts";
 import { afterTheRun, parseWorkflow } from "../workflow.ts";
+import { temporary, workflow, write } from "./workflows.fixture.ts";
 
 const caller: Tool.Context = {
   tool: { call: name => Effect.die(`unexpected tool call: ${name}`) },
@@ -31,31 +24,7 @@ const caller: Tool.Context = {
   progress: () => Effect.void,
 };
 
-const scratch: Array<string> = [];
-
-afterEach(() => {
-  for (const dir of scratch.splice(0)) {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-function temporary() {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "workflows-package-")));
-
-  scratch.push(dir);
-
-  return dir;
-}
-
-function write(path: string, content: string) {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, content);
-}
-
 const toolEditor = (add: (tool: Tool.Info) => void): ToolEditor => ({ add, get: () => undefined, list: () => [], namespace: () => {}, update: () => {}, remove: () => {} });
-
-const workflow = (description: string | undefined, approval?: string) =>
-  ["---", ...(description === undefined ? [] : [`description: ${description}`]), ...(approval === undefined ? [] : ["metadata:", `  office/approval: ${approval}`]), "---", "Steps.", ""].join("\n");
 
 test("a workflow asks unless it allows, takes its name from the frontmatter and its ID from the folder", () => {
   expect(parseWorkflow("demo", workflow("Demo. Use when asked."))).toEqual({ id: "demo", name: "demo", description: "Demo. Use when asked.", approval: "ask", content: "Steps.\n" });
@@ -63,63 +32,6 @@ test("a workflow asks unless it allows, takes its name from the frontmatter and 
   expect(parseWorkflow("demo", workflow("Demo.", "maybe"))).toMatchObject({ approval: "ask", unknownApproval: "maybe" });
   expect(parseWorkflow("demo", "No frontmatter.\n")).toEqual({ id: "demo", name: "demo", approval: "ask", content: "No frontmatter.\n" });
   expect(parseWorkflow("demo", "---\ndescription: [unterminated\n---\nBody\n")).toMatchObject({ approval: "ask", unreadable: expect.any(String) });
-});
-
-test("sync seeds workflows/AGENTS.md in an office without one and leaves an existing one as it is", async () => {
-  const seeded = temporary();
-  const kept = temporary();
-
-  for (const dir of [seeded, kept]) {
-    write(join(dir, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: workflows\n");
-    recordSharedTools(dir);
-  }
-  write(join(kept, "workflows/AGENTS.md"), "# Our own\n");
-
-  await run(sync(await readOffice(seeded)));
-  await run(sync(await readOffice(kept)));
-
-  expect(readFileSync(join(seeded, "workflows/AGENTS.md"), "utf8")).toBe(readFileSync(join(import.meta.dir, "../seed/workflows/AGENTS.md"), "utf8"));
-  expect(readFileSync(join(kept, "workflows/AGENTS.md"), "utf8")).toBe("# Our own\n");
-  expect(readFileSync(join(seeded, ".opencode/plugins/workflows/index.js"), "utf8")).toContain("# Workflows");
-});
-
-test("check warns about a workflow whose ID is another skill's, one without a description and an unknown approval, and passes good ones", async () => {
-  const dir = temporary();
-
-  write(join(dir, "workflows/AGENTS.md"), "# Workflows\n");
-  write(join(dir, "workflows/demo-ask/skill/SKILL.md"), workflow("Ask. Use when asked."));
-  write(join(dir, "workflows/demo-allow/skill/SKILL.md"), workflow("Allow. Use when asked.", "allow"));
-  write(join(dir, "workflows/clash/skill/SKILL.md"), workflow("Clash."));
-  write(join(dir, ".agents/skills/team/clash/SKILL.md"), workflow("A normal skill, grouped in a folder."));
-  write(join(dir, "workflows/write-workflow/skill/SKILL.md"), workflow("Clashes with the package's skill."));
-  write(join(dir, ".office/packages/workflows/skills/write-workflow/SKILL.md"), workflow("Write one."));
-  write(join(dir, "workflows/bare/skill/SKILL.md"), workflow(undefined));
-  write(join(dir, "workflows/odd/skill/SKILL.md"), workflow("Odd.", "maybe"));
-
-  for (const id of ["demo-ask", "demo-allow", "clash", "write-workflow", "bare", "odd"]) {
-
-    write(join(dir, "workflows", id, "README.md"), "Overview.");
-  }
-  write(join(dir, "workflows/old/SKILL.md"), workflow("Old location."));
-  write(join(dir, "workflows/missing/skill/SKILL.md"), workflow("No guide."));
-  write(join(dir, "workflows/_shared/demo-ask/SKILL.md"), workflow("Shared."));
-
-  const problems = await run(definition.check!({
-    office: { dir, name: "test", launcher: "office" },
-    machineData: join(dir, "runtime/data/workflows"),
-    settings: {},
-    entries: () => [],
-    host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
-  }));
-
-  expect(problems).toEqual([
-    { level: "warning", message: "workflows/bare/skill/SKILL.md has no description, so workflow_search can match it only by its ID and name" },
-    { level: "warning", message: `workflows/clash/skill/SKILL.md: the ID clash is also a skill in ${join(dir, ".agents/skills")}; the workflow is left out when OpenCode registers that skill first. Rename the workflow's folder` },
-    { level: "warning", message: "workflows/missing/README.md is missing; explain the workflow in plain English" },
-    { level: "warning", message: "workflows/odd/skill/SKILL.md: metadata.office/approval is \"maybe\", not ask or allow; loading it asks" },
-    { level: "warning", message: "workflows/old/skill/SKILL.md is missing; put the workflow entrypoint here" },
-    { level: "warning", message: `workflows/write-workflow/skill/SKILL.md: the ID write-workflow is also a skill in ${join(dir, ".office/packages/workflows/skills")}; the workflow is left out when OpenCode registers that skill first. Rename the workflow's folder` },
-  ]);
 });
 
 test("the plugin registers workflows out of the skill list and write-workflow in it, searches only workflows, asks before an ask workflow loads, follows edits and adds the Workflows section", async () => {

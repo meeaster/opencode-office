@@ -9,7 +9,8 @@ import { Effect, Exit, Schema, Scope } from "effect";
 
 import type { AppliedSettings } from "../../sdk/applied-settings.ts";
 import { writeAppliedSnapshot } from "../../src/applied-settings.ts";
-import { bundlePlugin, toolPath } from "../../src/tool.ts";
+import { bundleEntry } from "../../src/lib/plugin-bundle.ts";
+import { toolPath } from "../../src/tool.ts";
 import { run } from "./effect.ts";
 
 /** An Effect plugin as a test runs it: its `effect` takes `Host`, the domains and methods the plugin calls. */
@@ -71,19 +72,26 @@ export function mcpEditor(set: MCPEditor["set"]): MCPEditor {
   return { set, get: () => undefined, list: () => [], update: () => {}, remove: () => {} };
 }
 
+export const bundlePlugin = (name: string) => bundleEntry(toolPath(""), toolPath(`packages/${name}/plugin/index.ts`), "// fixture").pipe(Effect.map(bundle => bundle.text));
+
 /** A delivered plugin copy and a separate published package set holding its assets. */
-export async function officePlugin<Host = never>(name: string, office: string, packages: Record<string, AppliedSettings>): Promise<HostedPlugin<Host>> {
-  const packageDir = join(office, ".office/packages", name);
+export async function officePlugin<Host = never>(name: string, office: string, packages: Record<string, AppliedSettings>, digest?: string): Promise<HostedPlugin<Host>> {
+  const retained = digest && join(office, ".office/runtime/plugins", name, digest);
+  const packageDir = retained ? join(retained, "package") : join(office, ".office/packages", name);
   const plugin = join(office, ".opencode/plugins", name);
 
   mkdirSync(packageDir, { recursive: true });
   mkdirSync(plugin, { recursive: true });
-  writeFileSync(join(office, "office.yaml"), `name: test\npackages: [${name}]\n`);
+  writeFileSync(join(office, "package.json"), '{"office":{"format":1}}');
   cpSync(toolPath(`packages/${name}/skills`), join(packageDir, "skills"), { recursive: true });
-  writeFileSync(join(plugin, "index.js"), await run(bundlePlugin(name)));
-  await run(writeAppliedSnapshot(office, packages));
+  const binding = digest ? `const __officePluginBinding = ${JSON.stringify({ id: name, digest })};\n` : "";
+  writeFileSync(join(plugin, "index.js"), binding + await run(bundlePlugin(name)));
+  if (retained) {
+    writeFileSync(join(retained, "settings.json"), JSON.stringify({ packages: { [name]: packages[name] } }));
+  }
+  await run(writeAppliedSnapshot(office, retained ? {} : packages));
 
-  return importPlugin<Host>(join(plugin, "index.js"));
+  return importPlugin<Host>(join(plugin, "index.js") + (digest ? `?${digest}` : ""));
 }
 
 export function replacePackage(office: string, name: string, change: (folder: string) => void): void {

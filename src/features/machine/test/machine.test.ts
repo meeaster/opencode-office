@@ -2,8 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, existsSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { machineFixture, makeOffice, reportMachine as report, write } from "../../../../test/support/machine.fixture.ts";
-import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
+import { machineFixture, makeMachineUnit as makeOffice, machineOffice as readOffice, machineUnitReport as report, syncMachineUnit as sync, write } from "../../../../test/support/machine.fixture.ts";
 import { changeText } from "../../../lib/change.ts";
 import { OfficeError } from "../../../office.ts";
 import { releaseMachine, syncMachine } from "../owned-files.ts";
@@ -11,7 +10,6 @@ import { machineReconciliation } from "../plan.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { claim, grantConsent, readMachine, serviceEnvironment } from "../record.ts";
 import { failureOf, run } from "../../../../test/support/effect.ts";
-import { readOffice } from "../../../../test/support/office.ts";
 
 const fixture = machineFixture();
 const links = () => (existsSync(fixture.confD) ? readdirSync(fixture.confD).sort() : []);
@@ -21,7 +19,7 @@ test("without consent, sync writes nothing outside the office and says what to r
 
   makeOffice(office);
 
-  const changes = await sync(await readOffice(office));
+  const changes = await sync(office);
 
   expect(changes).toContain(`not linking machine.toml and .office/mise/ into ${confD} or writing ${join(dir, "data/env.sh")} yet, so the office's tools apply nowhere: office writes outside its folder only once you agree; run office setup (unattended: office setup --manage-machine)`);
   expect(existsSync(join(dir, "data"))).toBe(false);
@@ -35,7 +33,7 @@ test("office sync --release-machine removes everything and the consent, keeping 
 
   makeOffice(office);
   await run(grantConsent(await readOffice(office), ""));
-  await sync(await readOffice(office));
+  await sync(office);
   unlinkSync(join(confD, "office-t-1-demo.toml"));
   writeFileSync(join(confD, "office-t-1-demo.toml"), "# mine now\n");
 
@@ -49,7 +47,7 @@ test("office sync --release-machine removes everything and the consent, keeping 
 
   expect(await run(releaseMachine(await readOffice(office), await run(machineReconciliation)))).toEqual([expect.stringMatching(/^office t no longer manages this machine/)]);
   expect(await run(readMachine())).toBeUndefined();
-  expect(await sync(await readOffice(office))).toEqual(expect.arrayContaining([expect.stringMatching(/^not linking/)]));
+  expect(await sync(office)).toEqual(expect.arrayContaining([expect.stringMatching(/^not linking/)]));
   expect(links()).toEqual([]);
 });
 
@@ -58,14 +56,14 @@ test("a second office is refused, naming the one that manages the machine", asyn
 
   makeOffice(office);
   await run(grantConsent(await readOffice(office), ""));
-  await sync(await readOffice(office));
+  await sync(office);
 
   const other = join(dir, "other");
 
   makeOffice(other, { name: "u" });
 
   expect(await failureOf(grantConsent(await readOffice(other), ""))).toBeInstanceOf(OfficeError);
-  expect(await sync(await readOffice(other))).toEqual(expect.arrayContaining([expect.stringContaining(`FAILED to link this office's tools on the machine: this machine is managed by office t in ${office}`)]));
+  expect(await sync(other)).toEqual(expect.arrayContaining([expect.stringContaining(`FAILED to link this office's tools on the machine: this machine is managed by office t in ${office}`)]));
   expect(await report(other)).toEqual([{ ok: false, name: "machine", detail: expect.stringContaining("managed by office t") }]);
   expect(links()).toEqual(["office-t-1-demo.toml", "office-t-1-opencode.toml", "office-t-2-machine.toml"]);
 
@@ -77,12 +75,24 @@ test("a second office is refused, naming the one that manages the machine", asyn
   expect((await run(claim(await readOffice(copy)))).kind).toBe("other");
 });
 
+test("a broken owner program cannot transfer consent to a same-name copy", async () => {
+  const { office, dir } = fixture;
+  makeOffice(office);
+  const original = await readOffice(office);
+  await run(grantConsent(original, ""));
+  writeFileSync(join(office, "office.ts"), 'throw new Error("broken")');
+  const copy = { ...original, dir: join(dir, "copy") };
+  expect((await run(claim(copy))).kind).toBe("other");
+  renameSync(office, copy.dir);
+  expect(await run(claim(copy))).toMatchObject({ kind: "ours", movedFrom: office });
+});
+
 test("an office that moved takes its record along and relinks its tools", async () => {
   const { office, dir, confD } = fixture;
 
   makeOffice(office);
   await run(grantConsent(await readOffice(office), ""));
-  await sync(await readOffice(office));
+  await sync(office);
 
   const moved = join(dir, "moved");
 
@@ -96,7 +106,7 @@ test("an office that moved takes its record along and relinks its tools", async 
     [true, "written: the office's environment file"],
   ]);
 
-  const changes = await sync(await readOffice(moved));
+  const changes = await sync(moved);
 
   expect(changes).toContain(`office t moved from ${office}; ${join(dir, "record/machine.json")} now names ${moved}`);
   expect(changes).toContain(`relinked ${confD}/office-t-1-demo.toml to .office/mise/demo.toml (package demo)`);

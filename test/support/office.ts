@@ -1,6 +1,7 @@
 import { loadOffice } from "../../src/office.ts";
-import type { Office } from "../../src/office.ts";
+import type { OfficeConfig } from "../../src/schema.ts";
 import { run } from "./effect.ts";
 
-/** The office at `dir`, read as the CLI reads it. */
-export const readOffice = (dir: string): Promise<Office> => run(loadOffice(dir));
+export function fixtureOffice(dir: string, config: Partial<OfficeConfig> = {}) {
+  return run(loadOffice(dir, { name: "t", plugins: [], packages: [], ...config }));
+}

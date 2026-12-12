@@ -2,8 +2,8 @@
 // `tools.provide` for one a package installs itself. Each gives a handle that names the tool; the
 // office resolves one exact release per tool, which every handle of that tool shares.
 import { Effect, Predicate, Schema } from "effect";
-import { Registry } from "@office/sdk";
-import type { AddContext } from "@office/sdk";
+import { Registry } from "@office/core/sdk";
+import type { AddContext } from "@office/core/sdk";
 
 const ToolName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_.:@/-]+$/));
 const ExactVersion = Schema.String.check(Schema.isPattern(/^v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?$/));

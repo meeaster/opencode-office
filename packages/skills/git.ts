@@ -3,13 +3,13 @@
 // fetched at exactly its commit. `office skills update` finds where a track points with
 // `git ls-remote`.
 import { createHash } from "node:crypto";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { Effect, FileSystem, Option, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { PackageError } from "@office/sdk";
-import { highestTag } from "@office/sdk/git-tags";
-import type { RemoteTag } from "@office/sdk/git-tags";
-import { redactUrl } from "@office/sdk/redact-url";
+import { PackageError } from "@office/core/sdk";
+import { highestTag } from "@office/core/sdk/git-tags";
+import type { RemoteTag } from "@office/core/sdk/git-tags";
+import { redactUrl } from "@office/core/sdk/redact-url";
 import { exists } from "./files.ts";
 
 /** Where the package keeps what it fetches and records, inside the office's uncommitted `.office/`. */
@@ -39,6 +39,11 @@ const git = Effect.fnUntraced(function* (args: ReadonlyArray<string>, cwd?: stri
 /** A commit for messages: its first twelve characters. */
 export function short(commit: string): string {
   return commit.slice(0, 12);
+}
+
+/** Git treats a colon before the first slash as a remote, including scp-style URLs. */
+export function repository(office: string, repo: string): string {
+  return /^[^/]+:/.test(repo) ? repo : resolve(office, repo);
 }
 
 /** The office-relative folder of `repo`'s checkout at `commit`. */
@@ -102,7 +107,7 @@ export const ensureCheckout = Effect.fn("skills.ensureCheckout")(function* (offi
   yield* Effect.scoped(Effect.gen(function* () {
     const staging = yield* fs.makeTempDirectoryScoped({ directory: join(office, stateFolder), prefix: "fetch-" });
 
-    yield* fetchCheckout(repo, commit, staging, dir).pipe(
+    yield* fetchCheckout(repository(office, repo), commit, staging, dir).pipe(
       Effect.mapError(() => new PackageError({ message: `could not fetch ${short(commit)} from ${redactUrl(repo)}; check the repository URL, the commit, the network and this machine's git credentials` })),
     );
   }));

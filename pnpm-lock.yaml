@@ -11,12 +11,6 @@ importers:
 
   .:
     dependencies:
-      '@effect/platform-bun':
-        specifier: 4.2.1
-        version: 4.2.1(effect@4.2.1)
-      effect:
-        specifier: 4.2.1
-        version: 4.2.1
       yaml:
         specifier: 2.9.1
         version: 2.9.1
@@ -24,6 +18,9 @@ importers:
       '@cloudflare/oxlint-config':
         specifier: 0.2.0
         version: 0.2.0(oxlint@1.97.0)(tsrs@7.1.0-rc.2)
+      '@effect/platform-bun':
+        specifier: 4.2.1
+        version: 4.2.1(effect@4.2.1)
       '@effect/tsgo':
         specifier: 0.76.2
         version: 0.76.2
@@ -35,13 +32,16 @@ importers:
         version: 4.1.0(oxlint@1.97.0)(tsrs@7.1.0-rc.2)
       '@opencode/plugin':
         specifier: 2.5.0
-        version: 2.5.0
+        version: 2.5.0(redis@5.11.0)
       '@pierre/highlights':
         specifier: 0.7.0
         version: 0.7.0
       '@types/bun':
         specifier: 1.4.5
         version: 1.4.5
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
       eslint-plugin-no-only-tests:
         specifier: 3.4.0
         version: 3.4.0
@@ -51,6 +51,9 @@ importers:
       pele:
         specifier: 1.13.0
         version: 1.13.0
+      redis:
+        specifier: 5.11.0
+        version: 5.11.0
       tsrs:
         specifier: 7.1.0-rc.2
         version: 7.1.0-rc.2
@@ -521,6 +524,39 @@ packages:
   '@pierre/highlights@0.7.0':
     resolution: {integrity: sha512-ALiK8nPxIRwgJbQonY4xNxIpakVidT9WYsYZ55JQVlI9jGGdpWB/tvllzseU1TMQTxfmJhOT2UISFz2agL2fEw==}
 
+  '@redis/bloom@5.11.0':
+    resolution: {integrity: sha512-KYiVilAhAFN3057afUb/tfYJpsEyTkQB+tQcn5gVVA7DgcNOAj8lLxe4j8ov8BF6I9C1Fe/kwlbuAICcTMX8Lw==}
+    engines: {node: '>= 18'}
+    peerDependencies:
+      '@redis/client': ^5.11.0
+
+  '@redis/client@5.11.0':
+    resolution: {integrity: sha512-GHoprlNQD51Xq2Ztd94HHV94MdFZQ3CVrpA04Fz8MVoHM0B7SlbmPEVIjwTbcv58z8QyjnrOuikS0rWF03k5dQ==}
+    engines: {node: '>= 18'}
+    peerDependencies:
+      '@node-rs/xxhash': ^1.1.0
+    peerDependenciesMeta:
+      '@node-rs/xxhash':
+        optional: true
+
+  '@redis/json@5.11.0':
+    resolution: {integrity: sha512-1iAy9kAtcD0quB21RbPTbUqqy+T2Uu2JxucwE+B4A+VaDbIRvpZR6DMqV8Iqaws2YxJYB3GC5JVNzPYio2ErUg==}
+    engines: {node: '>= 18'}
+    peerDependencies:
+      '@redis/client': ^5.11.0
+
+  '@redis/search@5.11.0':
+    resolution: {integrity: sha512-g1l7f3Rnyk/xI99oGHIgWHSKFl45Re5YTIcO8j/JE8olz389yUFyz2+A6nqVy/Zi031VgPDWscbbgOk8hlhZ3g==}
+    engines: {node: '>= 18'}
+    peerDependencies:
+      '@redis/client': ^5.11.0
+
+  '@redis/time-series@5.11.0':
+    resolution: {integrity: sha512-TWFeOcU4xkj0DkndnOyhtxvX1KWD+78UHT3XX3x3XRBUGWeQrKo3jqzDsZwxbggUgf9yLJr/akFHXru66X5UQA==}
+    engines: {node: '>= 18'}
+    peerDependencies:
+      '@redis/client': ^5.11.0
+
   '@sigstore/bundle@4.0.0':
     resolution: {integrity: sha512-NwCl5Y0V6Di0NexvkTqdoVfmjTaQwoLM236r89KEojGmq/jMls8S+zb7yOwAPdXvbwfKDlP+lmXgAL4vKSQT+A==}
     engines: {node: ^20.17.0 || >=22.9.0}
@@ -842,6 +878,10 @@ packages:
   ci-info@4.5.0:
     resolution: {integrity: sha512-d1uM8k5UZEyPza1n/MG3ko8nKupKN0KJpFsipgPcgaCCvV+IqIfJ+NzTjetlLM+UcXZx3+cLrNr76+eAO7G1Mw==}
     engines: {node: '>=8'}
+
+  cluster-key-slot@1.1.2:
+    resolution: {integrity: sha512-RMr0FhtfXemyinomL4hrWcYJxmX6deFdCxpJzhDttxgO1+bcCnkk+9drydLVDmAMG7NE6aN/fl4F7ucU/90gAA==}
+    engines: {node: '>=0.10.0'}
 
   cmd-shim@8.0.0:
     resolution: {integrity: sha512-Jk/BK6NCapZ58BKUxlSI+ouKRbjH1NLZCgJkYoab+vEHUY3f6OzpNBN9u7HFSv9J6TRDGs4PLOHezoKGaFRSCA==}
@@ -1213,6 +1253,10 @@ packages:
   read-cmd-shim@6.0.0:
     resolution: {integrity: sha512-1zM5HuOfagXCBWMN83fuFI/x+T/UhZ7k+KIzhrHXcQoeX5+7gmaDYjELQHmmzIodumBHeByBJT4QYS7ufAgs7A==}
     engines: {node: ^20.17.0 || >=22.9.0}
+
+  redis@5.11.0:
+    resolution: {integrity: sha512-YwXjATVDT+AuxcyfOwZn046aml9jMlQPvU1VXIlLDVAExe0u93aTfPYSeRgG4p9Q/Jlkj+LXJ1XEoFV+j2JKcQ==}
+    engines: {node: '>= 18'}
 
   run-applescript@7.1.0:
     resolution: {integrity: sha512-DPe5pVFaAsinSaV6QjQ6gdiedWDcRCbUuiQfQa2wmWV7+xC9bGulGI8+TdRmoFkAPaBXk8CrAbnlY2ISniJ47Q==}
@@ -1643,10 +1687,11 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@effect/platform-node@4.1.0(effect@4.1.0)':
+  '@effect/platform-node@4.1.0(effect@4.1.0)(redis@5.11.0)':
     dependencies:
       '@effect/platform-node-shared': 4.1.0(effect@4.1.0)
       effect: 4.1.0
+      redis: 5.11.0
       undici: 8.13.1
     transitivePeerDependencies:
       - bufferutil
@@ -1850,14 +1895,14 @@ snapshots:
     optionalDependencies:
       effect: 4.1.0
 
-  '@opencode/plugin@2.5.0':
+  '@opencode/plugin@2.5.0(redis@5.11.0)':
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@opencode/ai': 2.5.0
       '@opencode/client': 2.5.0(effect@4.1.0)
       '@opencode/protocol': 2.5.0
       '@opencode/schema': 2.5.0
-      '@opencode/util': 2.5.0
+      '@opencode/util': 2.5.0(redis@5.11.0)
       effect: 4.1.0
     transitivePeerDependencies:
       - bufferutil
@@ -1875,9 +1920,9 @@ snapshots:
       '@standard-schema/spec': 1.1.0
       effect: 4.1.0
 
-  '@opencode/util@2.5.0':
+  '@opencode/util@2.5.0(redis@5.11.0)':
     dependencies:
-      '@effect/platform-node': 4.1.0(effect@4.1.0)
+      '@effect/platform-node': 4.1.0(effect@4.1.0)(redis@5.11.0)
       '@effect/platform-node-shared': 4.1.0(effect@4.1.0)
       '@npmcli/arborist': 9.4.0
       '@npmcli/config': 10.8.1
@@ -1953,6 +1998,26 @@ snapshots:
     optional: true
 
   '@pierre/highlights@0.7.0': {}
+
+  '@redis/bloom@5.11.0(@redis/client@5.11.0)':
+    dependencies:
+      '@redis/client': 5.11.0
+
+  '@redis/client@5.11.0':
+    dependencies:
+      cluster-key-slot: 1.1.2
+
+  '@redis/json@5.11.0(@redis/client@5.11.0)':
+    dependencies:
+      '@redis/client': 5.11.0
+
+  '@redis/search@5.11.0(@redis/client@5.11.0)':
+    dependencies:
+      '@redis/client': 5.11.0
+
+  '@redis/time-series@5.11.0(@redis/client@5.11.0)':
+    dependencies:
+      '@redis/client': 5.11.0
 
   '@sigstore/bundle@4.0.0':
     dependencies:
@@ -2213,6 +2278,8 @@ snapshots:
   chownr@3.0.0: {}
 
   ci-info@4.5.0: {}
+
+  cluster-key-slot@1.1.2: {}
 
   cmd-shim@8.0.0: {}
 
@@ -2610,6 +2677,16 @@ snapshots:
   promise-call-limit@3.0.2: {}
 
   read-cmd-shim@6.0.0: {}
+
+  redis@5.11.0:
+    dependencies:
+      '@redis/bloom': 5.11.0(@redis/client@5.11.0)
+      '@redis/client': 5.11.0
+      '@redis/json': 5.11.0(@redis/client@5.11.0)
+      '@redis/search': 5.11.0(@redis/client@5.11.0)
+      '@redis/time-series': 5.11.0(@redis/client@5.11.0)
+    transitivePeerDependencies:
+      - '@node-rs/xxhash'
 
   run-applescript@7.1.0: {}
 

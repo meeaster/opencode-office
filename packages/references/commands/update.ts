@@ -1,6 +1,6 @@
 import { Console, Effect } from "effect";
-import { PackageError } from "@office/sdk";
-import type { CommandInputs, ItemResult } from "@office/sdk";
+import { PackageError } from "@office/core/sdk";
+import type { CommandInputs, ItemResult } from "@office/core/sdk";
 import { checkoutPath, refresh } from "../checkouts.ts";
 import { readResolved } from "../record.ts";
 import type { settingsSchema } from "../settings.ts";
@@ -9,7 +9,7 @@ import type { settingsSchema } from "../settings.ts";
  * Clones and updates every reference the last sync resolved, as a full sync does, printing a line
  * for each; fails naming those that failed. Takes no arguments.
  */
-export const updateReferences = Effect.fn("references.update")(function* ({ args, office }: CommandInputs<typeof settingsSchema.Type>) {
+export const updateReferences = Effect.fn("references.update")(function* ({ args, office }: Pick<CommandInputs<typeof settingsSchema.Type>, "args" | "office">) {
   if (args.length) {
     return yield* new PackageError({ message: `office references update takes no arguments, not ${args.join(" ")}` });
   }

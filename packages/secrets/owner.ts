@@ -1,6 +1,6 @@
-// The Executor owner login, kept encrypted in the office (office.yaml's secrets.executor_owner).
+// The Executor owner login, kept encrypted in the office (office.ts's secrets.executor_owner).
 import { Effect, Redacted, Schema } from "effect";
-import { PackageError } from "@office/sdk";
+import { PackageError } from "@office/core/sdk";
 import { atomicWrite, decrypt, encrypt, exists, parsed, source } from "./store.ts";
 import type { Tools } from "./store.ts";
 

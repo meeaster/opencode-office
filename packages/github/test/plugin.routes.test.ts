@@ -5,9 +5,10 @@ import { join } from "node:path";
 import type { Mcp } from "@opencode/plugin/effect";
 import type { MCPEditor } from "@opencode/plugin/effect/mcp";
 import { Effect, Redacted, Schema } from "effect";
-import type { Host } from "@office/sdk";
+import type { Host } from "@office/core/sdk";
 import { run } from "../../../test/support/effect.ts";
 import { mcpEditor, officePlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import type { HostedPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import type { Host as PluginHost } from "../plugin/index.ts";
 import { storeValue } from "../../secrets/store.ts";
 import { identity, recipient, sopsConfig, applyHostSops } from "../../secrets/test/sops.fixture.ts";
@@ -46,11 +47,7 @@ const store = (office: string, value: string) => run(storeValue(office, "secrets
  */
 async function start(routes: Routes, name: string, { token = "github_pat_stored", recipientFile }: { token?: string; recipientFile?: string } = {}) {
   const office = join(scratch, name);
-  const loaded = await officePlugin<PluginHost>("github", office, { github: applied(routes) });
-  const transforms: Array<(editor: MCPEditor) => void> = [];
-  let skill = "";
-  let reloaded = Promise.withResolvers<void>();
-
+  const loaded = await officePlugin<PluginHost>("github", office, { github: applied(routes) }, "b".repeat(64));
   const { state } = await applyHostSops(office);
 
   if (recipientFile !== undefined) {
@@ -59,6 +56,13 @@ async function start(routes: Routes, name: string, { token = "github_pat_stored"
   if (token !== "") {
     await store(office, token);
   }
+  return connect(office, loaded);
+}
+
+async function connect(office: string, loaded: HostedPlugin<PluginHost>) {
+  const transforms: Array<(editor: MCPEditor) => void> = [];
+  let skill = "";
+  let reloaded = Promise.withResolvers<void>();
 
   const close = await startPlugin(loaded, {
     skill: { transform: add => Effect.sync(() => (add(skillEditor(info => { skill = info.content; })), registered)), reload: () => Effect.void },
@@ -108,11 +112,22 @@ test("by default the github server connects to GitHub's remote MCP server with t
   expect(skill).not.toContain("SENTINEL");
 });
 
-test("readonly adds GitHub's read-only header, and the skill says there are only read tools", async () => {
-  const { servers, connection } = await plugin({ readonly: true }, "readonly");
-
-  expect(servers.get("github")).toEqual({ type: "remote", url: "https://api.githubcopilot.com/mcp/", oauth: false, headers: { Authorization: "Bearer github_pat_stored", "X-MCP-Readonly": "true" } });
-  expect(connection).toContain("read tools only");
+test("a fresh GitHub plugin gets the read-only header and skill together while a held transform keeps its binding", async () => {
+  const held = await start({}, "readonly");
+  try {
+    const next = await officePlugin<PluginHost>("github", held.office, { github: applied({ readonly: true }) }, "c".repeat(64));
+    const fresh = await connect(held.office, next);
+    try {
+      expect(fresh.servers().get("github")).toEqual({ type: "remote", url: "https://api.githubcopilot.com/mcp/", oauth: false, headers: { Authorization: "Bearer github_pat_stored", "X-MCP-Readonly": "true" } });
+      expect(fresh.connection()).toContain("read tools only");
+      expect(held.servers().get("github")).toMatchObject({ headers: { Authorization: "Bearer github_pat_stored" } });
+      expect(held.servers().get("github")).not.toHaveProperty("headers.X-MCP-Readonly");
+    } finally {
+      await fresh.close();
+    }
+  } finally {
+    await held.close();
+  }
 });
 
 test("with no token stored there is no server, and the skill names the command that provides it", async () => {
@@ -180,7 +195,7 @@ interface Added {
 
 const decodeTool = Schema.decodeUnknownSync(Schema.Struct({ name: Schema.String, minimum: Schema.String }));
 
-/** The providers setup requires with `given`, as office.yaml gives them, and what it and the executor adapter add to each registry. */
+/** The providers setup requires with `given`, as office.ts gives them, and what it and the executor adapter add to each registry. */
 async function setUp(given: Routes): Promise<Added & { requires: Array<string> }> {
   const requires: Array<string> = [];
   const added: Added = { secrets: [], apps: [], tools: [] };

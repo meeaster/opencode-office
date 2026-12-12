@@ -4,20 +4,20 @@ An `office` package: its OpenCode plugin keeps the prompt cache of idle main ses
 
 ## Install
 
-It is built into `office`. In `office.yaml`:
+In `office.ts`, add `import { Warming } from "@office/core/warming"` at module scope. Inside the generator after `Standard`, add or edit this call:
 
-```yaml
-packages:
-  - name: warming
-    settings:
-      cacheTTL: 5m                 # how long the provider keeps the cache; ping 30s before it expires
-      window: 30m
-      models:                      # only main sessions on these models are warmed
-        amazon-bedrock/claude-opus: {}
-        claude-agent/opus: { cacheTTL: 1h, window: 4h }
+```ts
+yield* Warming({
+  cacheTTL: "5m",
+  window: "30m",
+  models: {
+    "amazon-bedrock/claude-opus": {},
+    "claude-agent/opus": { cacheTTL: "1h", window: "4h" },
+  },
+});
 ```
 
-Run `office sync`. A settings change reaches the running plugin at the next sync, without restarting OpenCode.
+Run `office sync` after editing settings. The running plugin keeps its previous settings until OpenCode loads the new bundle.
 
 | Setting | |
 |---|---|

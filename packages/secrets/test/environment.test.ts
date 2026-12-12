@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:
 import { join } from "node:path";
 
 import { Effect, Redacted } from "effect";
-import type { CheckInputs, CommandInputs, Entries, OfficeInfo } from "@office/sdk";
+import type { CheckInputs, CommandInputs, Entries, OfficeInfo } from "@office/core/sdk";
 import { failureOf, run } from "../../../test/support/effect.ts";
 import definition from "../office.ts";
 import { readEntries } from "../../../src/gather.ts";
@@ -38,7 +38,7 @@ const refuse = () => Effect.die("not in these tests");
 const host = { timers: { set: refuse, clear: refuse, status: refuse } };
 
 function inputs(args: Array<string>, info: Partial<OfficeInfo> = {}): CommandInputs<Settings> {
-  return { office: { ...managed, dir: office.dir, ...info }, machineData: office.machineData, entries, settings, args, replaceSetting: refuse, updateExcluded: refuse };
+  return { office: { ...managed, dir: office.dir, ...info }, machineData: office.machineData, entries, settings, args, updateExcluded: refuse };
 }
 
 const command = (name: string, args: Array<string>, info: Partial<OfficeInfo> = {}) => {
@@ -125,8 +125,8 @@ test("get and remove reach an environment secret in the server's file; removing 
 test("without secrets.server, set refuses an environment secret before reading a value and get names the file to add", async () => {
   const unset = { serverSecrets: undefined };
 
-  expect((await failureOf(command("set", ["office", "HA_PATH"], unset))).message).toBe("office.yaml names no secrets.server file, so an environment secret has nowhere to go: add secrets.server: secrets/server.enc.json under secrets: and configure opencode:; nothing was stored");
-  expect((await failureOf(command("get", ["office", "HA_PATH"], unset))).message).toContain("office.yaml names no secrets.server file");
+  expect((await failureOf(command("set", ["office", "HA_PATH"], unset))).message).toBe("office.ts names no secrets.server file, so an environment secret has nowhere to go: set secrets.server to secrets/server.enc.json and configure opencode.server in Standard(); nothing was stored");
+  expect((await failureOf(command("get", ["office", "HA_PATH"], unset))).message).toContain("office.ts names no secrets.server file");
 });
 
 test("check warns of an environment secret that isn't in the server's file and of a key there nothing declares; without a server to receive it, of the declaration", async () => {
@@ -140,8 +140,8 @@ test("check warns of an environment secret that isn't in the server's file and o
     { level: "warning", message: `${server} holds LEGACY_THING, which nothing declares; run: office secrets remove office LEGACY_THING, or declare it with env: true` },
   ]);
   expect(await run(check({ serverSecrets: undefined }))).toEqual([
-    { level: "warning", message: "package notes's secret NOTES_HOST is declared env: true, but office.yaml names no secrets.server file to keep it in: add secrets.server: secrets/server.enc.json under secrets: and configure opencode:" },
-    { level: "warning", message: "the office's secret HA_PATH is declared env: true, but office.yaml names no secrets.server file to keep it in: add secrets.server: secrets/server.enc.json under secrets: and configure opencode:" },
+    { level: "warning", message: "package notes's secret NOTES_HOST is declared env: true, but office.ts names no secrets.server file to keep it in: set secrets.server to secrets/server.enc.json and configure opencode.server in Standard()" },
+    { level: "warning", message: "the office's secret HA_PATH is declared env: true, but office.ts names no secrets.server file to keep it in: set secrets.server to secrets/server.enc.json and configure opencode.server in Standard()" },
   ]);
 });
 

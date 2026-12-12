@@ -1,14 +1,16 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { noise, office } from "./package-command-output.fixture.ts";
+
+setDefaultTimeout(30_000);
 
 // More than a pipe holds; the result travels through one.
 const large = `${"x".repeat(1 << 20)}\n`;
 
 for (const launcher of ["compiled", "source"] as const) {
-  test(`${launcher}: a result is all of standard output, whatever package code prints while gathering and after`, () => {
-    const f = office(`result-${launcher}`);
+  test(`${launcher}: a result is all of standard output, whatever package code prints while gathering and after`, async () => {
+    using f = await office();
     const late = { NOISY_LATE: "1" };
     // Nothing a command does needs a temporary folder.
     const missing = { TMPDIR: join(f.home, "missing") };
@@ -53,22 +55,24 @@ for (const launcher of ["compiled", "source"] as const) {
 
     expect({ status: help.status, stderr: help.stderr }).toEqual({ status: 0, stderr: noise });
     expect(help.stdout).toStartWith("usage: office");
+    expect(help.stdout).toContain("up [--upgrade]");
+    expect(help.stdout).toContain("install [--resolve]");
     expect(help.stdout).toContain("  probe text <kind>    Returns text\n  probe act    Runs a script\n");
     expect(f.setups()).toBe(count + 1);
   });
 }
 
-test("the compiled reader restores the caller's Bun options before a package starts a process", () => {
-  const f = office("bun-options");
+test("the compiled worker strips startup options before a package starts a process", async () => {
+  using f = await office();
   const args = ["probe", "text", "bun-options"];
 
-  for (const [env, options] of [[{ BUN_OPTIONS: "--smol" }, "--smol"], [{ BUN_OPTIONS: "" }, "unset"], [{}, "unset"]] as const) {
+  for (const [env, options] of [[{ BUN_OPTIONS: "--smol" }, "unset"], [{ BUN_OPTIONS: "" }, "unset"], [{}, "unset"]] as const) {
     expect(f.streams("compiled", args, env)).toEqual({ status: 0, stdout: `${options}\nunset\n`, stderr: `${noise}handler log\n` });
   }
 });
 
 test("an ordinary command keeps its SIGINT handler while a descendant still holds its result pipe", async () => {
-  const f = office("result-pipe");
+  using f = await office();
   const gate = join(f.home, "result-gate");
   const pidFile = join(f.dir, "reader-pid");
   const child = Bun.spawn([f.exe, "--office", f.dir, "probe", "text", "hold-result"], { cwd: f.root, env: f.env({ RESULT_GATE: gate }), stdout: "pipe", stderr: "pipe" });

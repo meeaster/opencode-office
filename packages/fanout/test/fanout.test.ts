@@ -4,10 +4,8 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { sync } from "../../../src/commands/sync.ts";
-import { run } from "../../../test/support/effect.ts";
-import { readOffice } from "../../../test/support/office.ts";
-import { recordSharedTools } from "../../../test/support/sync.fixture.ts";
+import { sharedToolsLock } from "../../../test/support/test-package.ts";
+import { syncUnit, writeUnit } from "../../../test/support/typed-unit.ts";
 
 const scratch: Array<string> = [];
 
@@ -18,15 +16,17 @@ afterEach(() => {
 });
 
 test("sync delivers the plugin and the skill, and turns on codemode_agents for the managed server", async () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "fanout-package-")));
-
-  scratch.push(dir);
-  writeFileSync(join(dir, "office.yaml"), "name: test\nstate: runtime\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: fanout\n");
-  recordSharedTools(dir);
-  const office = await readOffice(dir);
-
-  await run(sync(office));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "fanout-package-")));
+  scratch.push(root);
+  const dir = join(root, "office");
+  writeUnit(dir, {
+    standard: { opencode: { server: { url: "http://127.0.0.1:49374" } } },
+    imports: 'import { Fanout } from "@office/core/fanout";',
+    program: "yield* Fanout();",
+  });
+  writeFileSync(join(dir, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
+  await syncUnit(dir);
   expect(readFileSync(join(dir, ".opencode/plugins/fanout/index.js"), "utf8")).toContain("skills/fanout/SKILL.md");
   expect(existsSync(join(dir, ".office/packages/fanout/skills/fanout/SKILL.md"))).toBe(true);
-  expect(JSON.parse(readFileSync(join(office.state, "data/opencode/config.json"), "utf8"))).toEqual({ experimental: { codemode_agents: true } });
+  expect(JSON.parse(readFileSync(join(root, "state/data/opencode/config.json"), "utf8"))).toEqual({ experimental: { codemode_agents: true } });
 });

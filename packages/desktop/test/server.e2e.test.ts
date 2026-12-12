@@ -1,13 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
 import { save } from "../../workflows/plugin/store.ts";
 import { execution } from "../../workflows/plugin/tracker.ts";
-import { definitionFixture } from "../../../test/support/package-definition.fixture.ts";
-import { definitionText, writePackage } from "../../../test/support/test-package.ts";
-
-const { exe, fixture } = definitionFixture({ second: false, initialize: false });
+import { standardProgram, typedProject } from "../../../test/support/typed-project.ts";
+import { declaration } from "../../../test/e2e/package-command.fixture.ts";
 
 const event = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Union([
   Schema.Struct({ ready: Schema.Array(Schema.String) }),
@@ -19,31 +17,52 @@ const connection = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct(
 })));
 
 test("compiled desktop serve authenticates package APIs with Office services and lets sync publish while serving", async () => {
-  const f = fixture("desktop-test");
+  using f = await typedProject();
   const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   const port = probe.port;
   await probe.stop(true);
   const url = `http://127.0.0.1:${port}`;
-  const file = join(f.home, ".local/share/office/desktop-test/data/desktop/connection.json");
+  const file = join(f.home, ".local/share/office/studio/data/desktop/connection.json");
 
-  writePackage(join(f.dir, "packages/demo/office.ts"), definitionText(`{
+  // Keep the server, credentials and command dispatch real; the native build cannot run in this fixture.
+  cpSync(join(import.meta.dir, ".."), join(f.dir, "packages/local/desktop"), { recursive: true, filter: path => !path.endsWith("/test") && !path.endsWith("/build.ts") });
+  f.write("packages/local/desktop/build.ts", `
+    import { Effect } from "effect";
+    export const build = () => Effect.void;
+    export const open = () => Effect.die("unexpected Windows action");
+    export const uninstall = open;
+  `);
+  f.write("packages/local/demo/index.ts", declaration("demo", `{
     setup: ctx => desktop.apis.add(ctx, {
       handle: ({ office, request, path }) => Effect.gen(function* () {
         if (path === "/fail") return yield* new PackageError({ message: "private detail" });
         const fs = yield* FileSystem.FileSystem;
-        const config = yield* fs.exists(office.dir + "/office.yaml");
+        const config = yield* fs.exists(office.dir + "/office.ts");
         return Response.json({ config, path, query: new URL(request.url).search });
       }),
     }),
-  }`, 'import { desktop } from "@office/desktop";'), { dependencies: ["desktop"] });
-  // Stop the native build after publication and credential setup, before fetching Rune or touching Windows.
-  f.select(`  - name: systemd\n  - name: desktop\n    settings: {port: ${port}, runeSource: ${f.home}/absent-rune}\n  - name: workflows\n  - name: knowledge\n  - name: demo\n`);
-  expect(f.cli(1, "sync", "--packages")).toContain("absent-rune");
+  }`, 'import { FileSystem } from "effect"; import { desktop } from "@office/core/desktop/handles";', ["desktop"]));
+  f.write("office.ts", standardProgram(`
+    import { Systemd } from "@office/core/systemd";
+    import { Desktop } from "./packages/local/desktop/declaration.ts";
+    import { Workflows } from "@office/core/workflows";
+    import { Knowledge } from "@office/core/knowledge";
+    import Demo from "./packages/local/demo/index.ts";
+  `, `yield* Systemd(); yield* Desktop({ port: ${port} }); yield* Workflows(); yield* Knowledge(); yield* Demo();`));
+  f.cli(0, "sync", "--packages");
   const endpoint = connection(readFileSync(file, "utf8"));
-  expect(endpoint).toMatchObject({ port, office: "desktop-test" });
+  expect(endpoint).toMatchObject({ port, office: "studio" });
   expect(statSync(file).mode & 0o777).toBe(0o600);
   const headers = { authorization: `Bearer ${endpoint.token}` };
-  const child = Bun.spawn([exe, "--office", f.dir, "desktop", "serve"], { cwd: f.dir, env: f.env, stderr: "pipe", stdout: "pipe" });
+  f.write("office.ts", 'throw Error("must not evaluate owner on service restart");');
+  const modules = join(f.dir, "node_modules");
+  const hidden = join(f.root, "hidden-modules");
+  renameSync(modules, hidden);
+  expect(f.cli(1, "applied", "desktop", "serve")).toContain("run office install");
+  renameSync(hidden, modules);
+  const child = Bun.spawn(["/bin/bash", "serve.sh"], {
+    cwd: join(f.dir, ".office/packages/desktop"), env: { ...f.env, DESKTOP_LAUNCHER: f.exe }, stderr: "pipe", stdout: "pipe",
+  });
 
   try {
     const deadline = Date.now() + 5000;
@@ -56,7 +75,7 @@ test("compiled desktop serve authenticates package APIs with Office services and
     if (child.exitCode !== null) {
       throw new Error(await child.stderr.text());
     }
-    expect(await (await fetch(`${url}/health`)).json()).toMatchObject({ office: "desktop-test", launcher: expect.any(Number) });
+    expect(await (await fetch(`${url}/health`)).json()).toMatchObject({ office: "studio", launcher: child.pid });
     expect((await fetch(`${url}/health`, { method: "POST" })).status).toBe(401);
     expect((await fetch(`${url}/api/demo`)).status).toBe(401);
     expect((await fetch(`${url}/api/demo`, { headers: { authorization: "Bearer wrong" } })).status).toBe(401);
@@ -156,11 +175,11 @@ test("compiled desktop serve authenticates package APIs with Office services and
     expect(await reconnected.next()).toEqual(documents);
     await reconnected.close();
 
-    f.select("");
+    f.write("office.ts", standardProgram());
     f.cli(0, "sync", "--packages");
     expect(child.exitCode).toBeNull();
   } finally {
     child.kill();
     await child.exited;
   }
-});
+}, 30_000);

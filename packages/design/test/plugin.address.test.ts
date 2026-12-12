@@ -29,7 +29,7 @@ const cases: Array<{ name: string; settings: AddressSettings; address: string }>
   { name: "Executor with sign-in, the default for the app", settings: { port: 41_461, url: "", executor_app: true, oauth: true }, address: "http://doop.localhost:41461" },
   { name: "Executor with the agent key only", settings: { port: 41_461, url: "", executor_app: true, oauth: false }, address: "http://localhost:41461" },
   { name: "an explicit url, which always wins", settings: { port: 41_461, url: "https://doop.example.ts.net/", executor_app: true, oauth: true }, address: "https://doop.example.ts.net" },
-  { name: "settings given as text in office.yaml", settings: { port: "41462", url: "", executor_app: "true", oauth: "true" }, address: "http://doop.localhost:41462" },
+  { name: "settings given as text in office.ts", settings: { port: "41462", url: "", executor_app: "true", oauth: "true" }, address: "http://doop.localhost:41462" },
 ];
 
 type Compose = { services: { doop: { command: Array<string>; networks: { default: { aliases: Array<string> } } } } };
@@ -128,7 +128,7 @@ test("the outer plugin ignores the nested office's key and uses its own, and a s
 
   await applyHostSops(outer);
   mkdirSync(nested, { recursive: true });
-  writeFileSync(join(nested, "office.yaml"), "name: nested\nopencode: { url: http://127.0.0.1:49374 }\n");
+  writeFileSync(join(nested, "package.json"), '{"office":{"format":1}}');
   await applyHostSops(nested);
   await storeKey(nested, "dpk_nested-fixture");
 

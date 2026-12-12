@@ -1,5 +1,3 @@
-// The mirrors package's settings. Its access declaration runs before office decodes them, on
-// office.yaml's settings as written, so it decodes only the fields it reads, leniently.
 import { Effect, Schema } from "effect";
 
 const Text = (description: string) => Schema.String.annotate({ description }).check(Schema.isMinLength(1));

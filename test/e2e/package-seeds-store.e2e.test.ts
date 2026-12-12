@@ -7,11 +7,8 @@ import { dirname, join, relative } from "node:path";
 import { Result } from "effect";
 import { parseReceipts, receiptsFile, sha256 } from "../../packages/seeds/store.ts";
 import { git } from "../support/git.ts";
-import { definitionFixture } from "../support/package-definition.fixture.ts";
-import { definitionText, writePackage } from "../support/test-package.ts";
+import { packageProject, read, write } from "../support/package-project.ts";
 import { toolPath } from "../../src/tool.ts";
-
-const { exe, write, read, fixture } = definitionFixture({ second: false });
 
 const receipts = (dir: string) => Object.fromEntries(Result.getOrThrow(parseReceipts(read(join(dir, receiptsFile)))));
 
@@ -20,16 +17,22 @@ function tree(folder: string): Record<string, string> {
   return Object.fromEntries(readdirSync(folder, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => [relative(folder, join(entry.parentPath, entry.name)), readFileSync(join(entry.parentPath, entry.name), "latin1")]));
 }
 
-test("the official packages lay down their declared seeds with full receipts, office.lock holds none, an undeclared seed/ file stays put, and the seeds commands are listed and run", () => {
-  const { dir, cli, select } = fixture("official");
+test("the official packages lay down their declared seeds with full receipts, office.lock holds none, an undeclared seed/ file stays put, and the seeds commands are listed and run", async () => {
+  using o = await packageProject();
+  const { dir, cli, select } = o;
   const shipped = toolPath("packages");
   const expected: Record<string, { package: string; sha256: string }> = {};
   const files: Record<string, string> = {};
 
-  writePackage(join(dir, "packages/plain/office.ts"), definitionText("{}"));
-  write(join(dir, "packages/plain/seed/plain.md"), "never laid down\n");
-  // Knowledge, commit-hooks and secret-scanning are already selected in a new office.
-  select("  - name: artifact-share\n    settings: {url: https://example.org}\n  - name: plain\n");
+  o.declare("plain", "{}");
+  o.write("packages/local/plain/seed/plain.md", "never laid down\n");
+  select(["plain"], {}, `
+    import { Knowledge } from "@office/core/knowledge";
+    import { CommitHooks } from "@office/core/commit-hooks";
+    import { SecretScanning } from "@office/core/secret-scanning";
+    import { ArtifactShare } from "@office/core/artifact-share";
+  `, 'yield* Knowledge(); yield* CommitHooks(); yield* SecretScanning(); yield* ArtifactShare({url:"https://example.org"});');
+  o.write("office.lock", o.read("office.lock").replace("tools:\n", "tools:\n  aqua:pre-commit/pre-commit: { version: 4.7.0 }\n  aqua:gitleaks/gitleaks: { version: 8.30.1 }\n"));
   cli(0, "sync", "--packages");
 
   for (const name of ["knowledge", "secret-scanning", "artifact-share"]) {
@@ -57,18 +60,18 @@ test("the official packages lay down their declared seeds with full receipts, of
   expect(cli(1, "seeds", "settle")).toContain("usage: office seeds settle <path>");
 }, 60_000);
 
-test("a clone's first sync keeps the committed receipts and store, an edited file and a deleted one; check writes nothing with pending and missing stored seeds", () => {
-  const { dir, env, cli, select } = fixture("cloned");
+test("a clone's first sync keeps the committed receipts and store, an edited file and a deleted one; check writes nothing with pending and missing stored seeds", async () => {
+  using o = await packageProject({ withInstaller: true });
+  const { dir, env, exe, cli, select } = o;
   const clone = join(dirname(dir), "cloned-clone");
-  const pkg = join(dir, "packages/notes");
+  const pkg = join(dir, "packages/local/notes");
   const store = join(dir, ".office/seeds");
 
-  writePackage(join(pkg, "office.ts"), definitionText('{setup: c => seeds.add(c,{destination:"notes",source:"starter"})}', 'import {seeds} from "@office/seeds";'), { dependencies: ["seeds"] });
+  o.declare("notes", '{setup: c => seeds.add(c,{destination:"notes",source:"starter"})}', 'import {seeds} from "@office/core/seeds/handles";', ["seeds"]);
   write(join(pkg, "starter/edited.md"), "laid down\n");
   write(join(pkg, "starter/deleted.md"), "laid down, then deleted\n");
   write(join(pkg, "starter/kept.md"), "laid down too\n");
-  select("  - name: notes\n");
-  git(["init", "-q", dir]);
+  select(["notes"]);
   cli(0, "sync");
   write(join(dir, "notes/edited.md"), "the owner's edit\n");
   rmSync(join(dir, "notes/deleted.md"));
@@ -78,14 +81,16 @@ test("a clone's first sync keeps the committed receipts and store, an edited fil
   git(["add", "-A"], dir);
   git(["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "office"], dir);
   git(["clone", "-q", dir, clone]);
-  expect(existsSync(join(clone, ".office/selection.json"))).toBe(false);
+  expect(existsSync(join(clone, ".office/runtime/synced.json"))).toBe(false);
   const committed = tree(join(clone, ".office/seeds"));
 
   // The clone syncs on a machine of its own.
   const machine = join(dirname(dir), "cloned-clone-machine");
   const elsewhere = { ...env, OFFICE_MACHINE_RECORD: join(machine, "record.json"), OFFICE_MISE_CONFIG_DIR: join(machine, "mise"), OFFICE_MACHINE_DIR: join(machine, "data") };
 
-  write(elsewhere.OFFICE_MACHINE_RECORD, JSON.stringify({ office: { name: "cloned", dir: clone }, consented: "fixture", files: [] }));
+  write(elsewhere.OFFICE_MACHINE_RECORD, JSON.stringify({ office: { name: "studio", dir: clone }, consented: "fixture", files: [] }));
+  const install = Bun.spawnSync([exe, "--office", clone, "install"], { cwd: clone, env: elsewhere });
+  expect(install.exitCode, install.stderr.toString()).toBe(0);
   const synced = Bun.spawnSync([exe, "--office", clone, "sync"], { cwd: clone, env: elsewhere });
 
   expect(synced.exitCode, synced.stdout.toString() + synced.stderr.toString()).toBe(0);
@@ -105,6 +110,8 @@ test("a clone's first sync keeps the committed receipts and store, an edited fil
   write(join(pkg, "starter/kept.md"), "changed by the package\n");
   write(join(dir, "notes/kept.md"), "the owner's too\n");
   write(join(pkg, "starter/extra.md"), "new\n");
+  expect(o.cli(1, "check")).toContain("run office sync");
+  o.sync();
   const deleted = receipts(dir)["notes/deleted.md"];
 
   if (deleted === undefined || !("sha256" in deleted)) {
@@ -121,14 +128,15 @@ test("a clone's first sync keeps the committed receipts and store, an edited fil
   expect({ store: tree(store), notes: tree(join(dir, "notes")), lock: read(join(dir, "office.lock")) }).toEqual(before);
 }, 60_000);
 
-test("an office.lock that still has a seeds: section stops sync before anything is written or repaired, and office pin, naming the key", () => {
-  const { dir, cli } = fixture("old-lock");
+test("an office.lock that still has a seeds: section stops sync before anything is written or repaired, and office pin, naming the key", async () => {
+  using o = await packageProject();
+  const { dir, cli } = o;
+  o.select([], {}, 'import { Knowledge } from "@office/core/knowledge";', "yield* Knowledge();");
+  o.sync();
   const lock = join(dir, "office.lock");
   const installed = join(dir, ".office/packages/office");
   const before = lstatSync(installed).ino;
 
-  // Runtime pins and no packages: section, as init leaves it; then the old seeds: section, as before
-  // the receipts moved: no receipts file, and knowledge's seeds not yet laid down.
   expect(read(lock)).not.toContain("packages:");
   rmSync(join(dir, ".office/seeds"), { recursive: true });
   rmSync(join(dir, "knowledge"), { recursive: true });

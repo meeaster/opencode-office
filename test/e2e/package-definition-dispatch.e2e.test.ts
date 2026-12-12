@@ -1,199 +1,70 @@
-import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { git } from "../support/git.ts";
-import { definitionFixture } from "../support/package-definition.fixture.ts";
-import { definitionText, writePackage } from "../support/test-package.ts";
+import { commitProject, standardProgram, typedProject } from "../support/typed-project.ts";
+import { declaration } from "./package-command.fixture.ts";
 
-const { root, exe, marker, write, read, commit, fixture } = definitionFixture();
+setDefaultTimeout(60_000);
 
-const browserLine = (output: string) => output.split("\n").find(line => /^(?:ok|FAIL)\s+package browser:/.test(line)) ?? "";
-
-test("consenting host sync and bound check agree on Browser's stable mise fragment", () => {
-  const { dir, home, env, cli } = fixture("browser-mise");
-  const config = join(dir, "office.yaml");
-  const path = join(dir, ".office/mise/browser.toml");
-  const stable = ".office/packages/browser";
-
-  write(config, JSON.stringify({
-    name: "browser-mise",
-    tools: { sfw: { enabled: false } },
-    packages: [{ name: "browser" }],
+function press(f: Awaited<ReturnType<typeof typedProject>>) {
+  const repo = join(f.root, "press-source");
+  git(["init", "-q", "-b", "main", repo]);
+  const pkg = join(repo, "pkg");
+  mkdirSync(pkg);
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({
+    name: "@team/press", version: "1.0.0", type: "module", exports: "./index.ts",
+    peerDependencies: { "@office/core": "*", effect: "4.2.1" },
   }));
-  write(env.OFFICE_MACHINE_RECORD, JSON.stringify({ office: { name: "browser-mise", dir }, consented: "fixture", files: [] }));
-  // Only presence is checked. Don't actually install or invoke Browse.
-  write(join(home, ".local/bin/browse"), "#!/bin/sh\nexit 1\n", 0o755);
-  cli(0, "sync", "--packages");
-  const original = read(path);
+  writeFileSync(join(pkg, "index.ts"), declaration("press", `{
+    commands: { "issue read": { summary: "Print issue", run: () => Effect.sync(edition) } },
+  }`, 'import { edition } from "./edition.ts";'));
+  writeFileSync(join(pkg, "edition.ts"), 'export function edition() { console.log("from Git") }');
+  const spec = `git+${pathToFileURL(repo)}#${commitProject(repo)}&path:/pkg`;
+  f.write("package.json", f.read("package.json").replace('"dependencies": {', `"dependencies": {\n    "@team/press": "${spec}",`));
+  f.cli(0, "install", "--resolve");
+}
 
-  expect(original).toContain(`${stable}/scripts/install-browse.ts`);
-  expect(original).not.toContain(".office/generations/");
-  expect(readlinkSync(join(env.OFFICE_MISE_CONFIG_DIR, "conf.d/office-browser-mise-1-browser.toml"))).toBe(path);
-  // Check exits 1 for unrelated host prerequisites in this fixture; require Browser itself to pass.
-  expect(browserLine(cli(1, "check"))).toMatch(/^ok\s+package browser:.*mise setup in \.office\/mise\/browser\.toml/);
-
-  utimesSync(path, 1, 1);
-  expect(cli(0, "sync", "--packages")).toContain("already in sync");
-  expect(statSync(path).mtimeMs).toBe(1000);
-  expect(read(path)).toBe(original);
-  expect(browserLine(cli(1, "check"))).toMatch(/^ok\s+package browser:.*mise setup in \.office\/mise\/browser\.toml/);
-
-  write(path, original.replaceAll(stable, ".office/tmp/browser"));
-  expect(browserLine(cli(1, "check"))).toMatch(/^FAIL package browser:.*lacks or differs from the package's host install or system setup/);
-  cli(0, "sync", "--packages");
-  expect(read(path)).toBe(original);
-  expect(browserLine(cli(1, "check"))).toMatch(/^ok\s+package browser:.*mise setup in \.office\/mise\/browser\.toml/);
-});
-
-test("sync installs the package layout and refuses a link at the packages folder", () => {
-  const { dir, cli, select } = fixture("installed-layout");
-  const packages = join(dir, ".office/packages");
-  const links = join(dir, ".office/node_modules/@office");
-
-  select("  - name: sample\n");
-  writePackage(join(dir, "packages/sample/office.ts"), definitionText("{}"));
-  cli(0, "sync", "--packages");
-  expect(statSync(join(packages, "office")).isDirectory()).toBe(true);
-  expect(readlinkSync(join(links, "office"))).toBe("../../packages/office");
-  expect(readlinkSync(join(links, "sample"))).toBe("../../../packages/sample");
-  expect(readlinkSync(join(dir, "packages/node_modules/@office"))).toBe("../../.office/node_modules/@office");
-  expect(statSync(join(links, "sdk")).isDirectory()).toBe(true);
-
-  for (const file of ["current", "generations", "publishing.json", "generation-ticket"]) {
-    expect(existsSync(join(dir, ".office", file))).toBe(false);
-  }
-
-  renameSync(packages, `${packages}.saved`);
-  symlinkSync("packages.saved", packages);
-  expect(cli(1, "sync", "--packages")).toContain(`cannot use ${packages}: expected a real folder`);
-  expect(readlinkSync(packages)).toBe("packages.saved");
-  rmSync(packages);
-  renameSync(`${packages}.saved`, packages);
-  cli(0, "references", "list");
-});
-
-test("checking out a tracked package tree blocks writers; switching back restores installed copies and plugins", () => {
-  const { dir, cli } = fixture("tracked-history");
-  const yaml = join(dir, "office.yaml");
-  write(yaml, "name: history\npackages: []\n");
-  cli(0, "sync", "--packages");
-  const packages = join(dir, ".office/packages");
-  const saved = join(packages, "artifact-share/renderer");
-  rmSync(packages, { recursive: true });
-  write(saved, "tracked renderer");
-  write(join(dir, ".gitignore"), read(join(dir, ".gitignore")) + "\n/.office/\n");
-  git(["add", "-f", ".office/packages"], dir);
-  const legacy = commit(dir);
-  git(["rm", "-qr", ".office/packages"], dir);
-  commit(dir);
-  git(["checkout", "-q", legacy], dir);
-  expect(cli(1, "sync", "--packages")).toContain(".office/packages/artifact-share/renderer is tracked in Git");
-  expect(read(saved)).toBe("tracked renderer");
-  const index = join(dir, ".git/index");
-  const good = readFileSync(index);
-
-  try {
-    writeFileSync(index, "invalid index");
-    write(saved, "uncommitted change");
-    expect(cli(1, "sync", "--packages")).toContain("cannot inspect Git's index for installed package files");
-    expect(read(saved)).toBe("uncommitted change");
-  } finally {
-    writeFileSync(index, good);
-    write(saved, "tracked renderer");
-  }
-
-  git(["checkout", "-q", "-"], dir);
-  expect(existsSync(packages)).toBe(false);
-  write(yaml, "name: history\npackages: [{name: knowledge}]\n");
-  cli(0, "sync", "--packages");
-  expect(statSync(packages).isDirectory()).toBe(true);
-  expect(read(join(dir, ".opencode/plugins/knowledge/index.js"))).toBe(read(join(packages, "knowledge/plugin/index.js")));
-});
-
-test("a symlinked office resolves public imports after it moves, and a definition reads assets beside it", () => {
-  const { dir, run, select } = fixture("alias-seed");
-  select("  - name: consumer\n  - name: provider\n");
-
-  const definition = definitionText(`{commands:{"consumer show":{summary:"show",run: () => Effect.sync(() => console.log(tools.requirements.id,token))}}}`, `import {tools} from "@office/tools"; import {token} from "@office/provider/token";`);
-
-  writePackage(join(dir, "packages/consumer/office.ts"), definition, { dependencies: ["provider", "tools"] });
-  writePackage(join(dir, "packages/provider/office.ts"), definitionText('{}'), { exports: { "./token": "./lib/token.ts" } });
-  write(join(dir, "packages/provider/lib/token.ts"), 'import {readFileSync} from "node:fs"; export const token=readFileSync(new URL("../asset",import.meta.url),"utf8");');
-  write(join(dir, "packages/provider/asset"), "source-relative");
-  const nested = join(root, "deep/a/b");
-  mkdirSync(dirname(nested), { recursive: true });
-  renameSync(dir, nested);
-  symlinkSync(nested, dir);
-  run(exe, 0, "--office", dir, "sync", "--packages");
-  const show = (path: string, status = 0) => run(exe, status, "--office", path, "consumer", "show");
-  expect(show(dir)).toContain("tools.requirements source-relative");
-  // Help runs in the reader too, so a package that imports another's public export is listed.
-  expect(run(exe, 0, "--office", dir, "--help")).toContain("consumer show    show");
-  expect(run(exe, 0, "--office", dir)).toContain("consumer show    show");
-  // A consumer that fails to load is named in help, and its command is unknown.
-  const source = join(dir, "packages/consumer/office.ts");
-  write(source, definition.replace('"@office/tools"', '"@office/tools/private"'));
-  expect(show(dir, 2)).toContain("package consumer: ");
-  expect(run(exe, 0, "--office", dir, "--help")).toMatch(/package consumer: .*@office\/tools/);
-  write(source, definition);
-  rmSync(dir);
-  renameSync(nested, dir);
-  expect(show(dir)).toContain("tools.requirements source-relative");
-});
-
-test("a new CLI runs a set whose built-in copies another executable wrote, until its own sync replaces them", () => {
-  const f = fixture("executable-skew");
-  f.newer(0, "sync", "--packages");
-  // Each copy matches its own record, so the other executable's references package runs.
-  expect(f.cli(0, "references", "list")).toContain("variant package handler");
-  expect(f.cli(0, "--help")).toContain("references list");
-  f.cli(0, "sync", "--packages");
-  expect(f.cli(0, "references", "list")).not.toContain("variant package handler");
-}, 60_000);
-
-// The handler prints the setting it is given: office.yaml's value in this run.
 const editionCommand = (name: string, aliases: Array<string>) => `${JSON.stringify(name)}:{aliases:${JSON.stringify(aliases)}, summary:"Print edition", run:({settings}) => Effect.sync(() => print(settings.label))}`;
 
-const inkDefinition = (commands: string, body = "") => definitionText(`{
+const inkDefinition = (commands: string, body = "") => declaration("ink", `{
     settings:Schema.Struct({label:Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("old"))),paper:Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)))}),
     commands:{${commands}},
-    setup: ctx => Effect.gen(function* () {if (ctx.settings.paper) yield* references.add(ctx, {name:"paper",url:"local"}); ${body}})}`, `import {print} from "./edition.ts"; const references = Registry.define({id:"references",schema:Schema.Struct({})});`);
+    setup: ctx => Effect.gen(function* () {if (ctx.settings.paper) yield* references.add(ctx, {name:"paper",url:"local"}); ${body}})}`,
+  'import { print } from "./edition.ts"; import { references } from "@office/core/references/handles";', ["references"]);
 
-test("a package command runs from the packages as they are now: edits, settings, renames and aliases show without a sync", () => {
-  const { dir, cli, select } = fixture("live");
-  const ink = join(dir, "packages/ink");
-  const repo = join(root, "press-source");
-  const saved = join(dir, ".office/data/references/resolved.json");
+test("a package command runs from the packages as they are now: edits, settings, renames and aliases show without a sync", async () => {
+  using f = await typedProject({ withInstaller: true });
+  const { cli, read, write } = f;
+  press(f);
+  const saved = ".office/data/references/resolved.json";
+  const select = (settings = "", include = true) => write("office.ts", standardProgram(
+    `import Ink from "@fixture/local"; ${include ? 'import Press from "@team/press";' : ""}`,
+    `${include ? "yield* Press();" : ""} yield* Ink(${settings});`,
+  ));
 
-  writePackage(join(ink, "office.ts"), inkDefinition(editionCommand("folio show", ["folio read"])));
-  write(join(ink, "edition.ts"), 'export function print(label: string) { console.log("first:" + label) }');
-  git(["init", "-q", repo]);
-  writePackage(join(repo, "pkg/office.ts"), definitionText('{commands:{"issue read":{summary:"Print issue",run: () => Effect.sync(edition)}}}', 'import {edition} from "./edition.ts";'), { name: "press" });
-  write(join(repo, "pkg/edition.ts"), 'export function edition(){console.log("from Git")}');
-  const press = `  - {name: press, repo: ${repo}, ref: ${commit(repo)}, path: pkg}\n`;
-  select(`${press}  - name: ink\n`);
+  write("packages/local/index.ts", inkDefinition(editionCommand("folio show", ["folio read"])));
+  write("packages/local/edition.ts", 'export function print(label: string) { console.log("first:" + label) }');
+  select();
   cli(0, "sync", "--packages");
-  expect(cli(0, "issue", "read")).toContain("from Git");
+  expect(cli(0, "issue", "read")).toBe("from Git\n");
   expect(cli(0, "--help")).toContain("folio show | folio read    Print edition");
   expect(cli(0, "references", "list")).toContain("paper\tlocal\tpackage ink");
 
-  // Settings as office.yaml has them now, and the handler as edited.
-  select(`${press}  - {name: ink, settings: {label: new, paper: false}}\n`);
-  write(join(ink, "edition.ts"), 'export function print(label: string){console.log("edited:" + label)}');
-  expect(cli(0, "folio", "read")).toContain("edited:new");
+  select('{ label: "new", paper: false }');
+  write("packages/local/edition.ts", 'export function print(label: string){console.log("edited:" + label)}');
+  expect(cli(0, "folio", "read")).toBe("edited:new\n");
   expect(cli(0, "references", "list")).not.toContain("paper");
 
-  // A renamed command, a new alias and a new entry; the old name is gone.
-  select(`${press}  - {name: ink, settings: {label: new}}\n`);
-  writePackage(join(ink, "office.ts"), inkDefinition(editionCommand("folio print", ["folio out"]), 'yield* references.add(ctx, {name:"ink-new",url:"added"});'));
+  select('{ label: "new" }');
+  write("packages/local/index.ts", inkDefinition(editionCommand("folio print", ["folio out"]), 'yield* references.add(ctx, {name:"ink-new",url:"added"});'));
   expect(cli(0, "references", "list")).toContain("ink-new\tadded\tpackage ink");
-  expect(cli(0, "folio", "print")).toContain("edited:new");
-  expect(cli(0, "folio", "out")).toContain("edited:new");
-  expect(cli(2, "folio", "show")).toContain('office: Unknown subcommand "folio show" for "office"\nsee office --help\n');
-  // A word with whitespace is never dispatched.
+  expect(cli(0, "folio", "print")).toBe("edited:new\n");
+  expect(cli(0, "folio", "out")).toBe("edited:new\n");
+  expect(cli(2, "folio", "show")).toBe('office: Unknown subcommand "folio show" for "office"\nsee office --help\n');
   expect(cli(2, "folio print")).toContain('Unknown subcommand "folio print"');
 
-  // The saved file holds no command input: text that isn't JSON changes neither help nor a command.
   const listing = cli(0, "references", "list");
   const help = cli(0, "--help");
   const synced = read(saved);
@@ -203,105 +74,38 @@ test("a package command runs from the packages as they are now: edits, settings,
   expect(cli(0)).toBe(help);
   write(saved, synced);
 
-  // A failed package fails every command and is named; an unknown command names it too.
-  writePackage(join(ink, "office.ts"), inkDefinition(editionCommand("folio print", []), 'throw Error("ink setup failed")'));
-  const failed = cli(1, "issue", "read");
-  expect(failed).toMatch(/package ink: .*ink setup failed/);
-  expect(failed).not.toContain("from Git");
-  // Its own declared command is found, and fails the same way.
-  expect(cli(1, "folio", "print")).toMatch(/package ink: .*ink setup failed/);
-  expect(cli(0, "--help")).toMatch(/issue read {4}Print issue\n[\s\S]*package ink: .*ink setup failed/);
+  write("packages/local/index.ts", inkDefinition(editionCommand("folio print", []), 'throw Error("ink setup failed")'));
+  for (const args of [["issue", "read"], ["folio", "print"], ["unknown"], ["--help"]]) {
+    const failed = cli(1, ...args);
+    expect(failed).toMatch(/package ink: .*ink setup failed/);
+    expect(failed).not.toContain("from Git");
+    expect(failed).not.toContain("edited:new");
+  }
 
-  // A package that isn't always selected: deselected, its command is unknown at once.
-  writePackage(join(ink, "office.ts"), inkDefinition(editionCommand("folio print", [])));
-  select("  - name: ink\n");
+  write("packages/local/index.ts", inkDefinition(editionCommand("folio print", [])));
+  select("", false);
   expect(cli(2, "issue", "read")).toContain('Unknown subcommand "issue read"');
-}, 60_000);
+});
 
-test("an edited pulled-in copy, or a file it imports, is refused before any of its code runs", () => {
-  const { dir, cli, select, probe } = fixture("edited-copies");
-  const repo = join(root, "edited-source");
-  git(["init", "-q", repo]);
-  writePackage(join(repo, "pkg/office.ts"), definitionText('{commands:{"press show":{summary:"Show",run: () => Effect.sync(edition)}}}', 'import {edition} from "./edition.ts";'), { name: "press" });
-  write(join(repo, "pkg/edition.ts"), 'export function edition(){console.log("edition A")}');
-  select(`  - {name: press, repo: ${repo}, ref: ${commit(repo)}, path: pkg}\n`);
-  cli(0, "sync", "--packages");
-  expect(cli(0, "press", "show")).toContain("edition A");
-
-  const builtin = join(dir, ".office/packages/knowledge/office.ts");
-  const imported = join(dir, ".office/packages/press/edition.ts");
-
-  for (const [file, name, edited] of [[builtin, "knowledge", "office.ts (edited)"], [imported, "press", "edition.ts (edited)"]]) {
-    const original = read(file);
-    write(file, `${marker} ${original}`);
-    const refused = cli(1, "references", "list");
-    expect(refused).toContain(`package ${name}: `);
-    expect(refused).toContain(`package files edited: ${edited}; office sync restores them`);
+test("edited deliveries never execute: desired commands use installed modules and check and sync refuse changed copies", async () => {
+  using f = await typedProject({ withInstaller: true });
+  press(f);
+  f.write("office.ts", standardProgram('import Press from "@team/press"; import { Knowledge } from "@office/core/knowledge";', "yield* Press(); yield* Knowledge();"));
+  f.cli(0, "sync", "--packages");
+  expect(f.cli(0, "issue", "read")).toBe("from Git\n");
+  const probe = join(f.root, "ran");
+  for (const [name, file] of [["knowledge", "office.ts"], ["press", "edition.ts"]]) {
+    const path = `.office/packages/${name}/${file}`;
+    const original = f.read(path);
+    const edited = `import { writeFileSync as mark } from "node:fs"; mark(${JSON.stringify(probe)}, "ran");\n${original}`;
+    f.write(path, edited);
+    expect(f.cli(0, "references", "list")).toBe("");
+    expect(f.cli(0, "issue", "read")).toBe("from Git\n");
+    expect(f.cli(1, "check")).toContain(`package ${name}: delivery missing or changed`);
+    expect(f.cli(1, "sync", "--packages")).toContain(`Package ${name}: ${join(f.dir, path, "..")} is unowned or changed`);
+    expect(f.read(path)).toBe(edited);
     expect(existsSync(probe)).toBe(false);
-    write(file, original);
+    f.write(path, original);
   }
-
-  expect(cli(0, "press", "show")).toContain("edition A");
-}, 60_000);
-
-test("a name is the CLI's own or has one owner, on every run: such a command never runs", () => {
-  const { dir, cli, select, probe } = fixture("names");
-  const pkg = (name: string, route: string) => writePackage(join(dir, "packages", name, "office.ts"), definitionText(`{commands:{"${route}":{summary:"Run",run: () => Effect.sync(() => appendFileSync(process.env.PROBE,"ran ${name}\\n"))}}}`, `import {appendFileSync} from "node:fs";`));
-  select("  - name: alpha\n  - name: beta\n");
-  pkg("alpha", "demo run");
-  pkg("beta", "beta run");
-  cli(0, "sync", "--packages");
-  const saved = join(dir, ".office/data/references/resolved.json");
-
-  // Edited after the last sync to take a built-in's first word: the CLI's own parser refuses it.
-  pkg("beta", "gui extra");
-  expect(cli(2, "gui", "extra")).toContain('office: Unknown subcommand "extra" for "office gui"');
-  // Help lists the command as the package provides it, then its problem.
-  expect(cli(0, "--help")).toMatch(/ {2}gui extra +Run\n[\s\S]* {2}package beta: command gui extra is reserved/);
-  pkg("beta", "demo run");
-  expect(cli(1, "demo", "run")).toContain("command demo run claimed by both package alpha and package beta");
-  expect(existsSync(probe)).toBe(false);
-
-  // opencode inspect is the CLI's: a package's claim doesn't run, and an unreadable saved file doesn't matter.
-  pkg("beta", "opencode inspect");
-  write(saved, "not json");
-  expect(cli(0, "opencode", "inspect")).toContain("OpenCode sources for");
-  expect(cli(0, "--help")).toContain("package beta: command opencode inspect is reserved");
-  expect(existsSync(probe)).toBe(false);
-
-  // Help still prints the usage when office.yaml is invalid, then names the error and fails.
-  write(join(dir, "office.yaml"), "name: names\npackages: 3\n");
-  const help = cli(1, "--help");
-  expect(help).toStartWith("usage: office <command>");
-  expect(help).toContain("office: office.yaml is not valid:\n  packages: must be a list");
-}, 60_000);
-
-test("nothing loads without a published package set: a fresh clone, or a first sync that stopped before publishing", () => {
-  const { dir, cli, select, probe, run } = fixture("unpublished");
-  select("  - name: notes\n");
-  const definition = join(dir, "packages/notes/office.ts");
-  writePackage(definition, definitionText(`{commands:{"notes show":{summary:"Show",run: () => Effect.void}}}`, `${marker}`));
-  rmSync(join(dir, ".office"), { recursive: true });
-  const builtins = cli(0, "--help");
-
-  for (const stage of ["fresh clone", "unpublished first sync"]) {
-    expect(cli(0, "--help"), stage).toBe(builtins);
-    expect(cli(0), stage).toBe(builtins);
-    expect(builtins).not.toContain("notes show");
-    expect(builtins).not.toContain("references list");
-    expect(cli(2, "references", "list")).toContain("Package commands load once office sync publishes a package set: run office sync");
-    // A reserved first word can never be a package command, so syncing wouldn't help.
-    expect(cli(2, "packages", "bogus"), stage).toBe('office: Unknown subcommand "bogus" for "office packages"\nsee office packages --help\n');
-    expect(existsSync(probe), stage).toBe(false);
-
-    // A first sync that refuses its candidate leaves no installed set.
-    writePackage(definition, definitionText(`{commands:{"sync extra":{summary:"Show",run: () => Effect.void}}}`, `${marker}`));
-    expect(cli(1, "sync", "--packages")).toContain("command sync extra is reserved");
-    expect(existsSync(join(dir, ".office/selection.json"))).toBe(false);
-    rmSync(probe);
-  }
-
-  // Outside any office: the built-in commands, and the plain unknown-command message.
-  expect(run(exe, 0, "--help")).toBe(builtins);
-  expect(run(exe, 2, "folio", "show")).toBe('office: Unknown subcommand "folio show" for "office"\nsee office --help\n');
-}, 60_000);
+  expect(f.cli(0, "issue", "read")).toBe("from Git\n");
+});

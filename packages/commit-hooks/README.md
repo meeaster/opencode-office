@@ -2,9 +2,10 @@
 
 Installs [pre-commit](https://pre-commit.com) and git's pre-commit hook in the office's clone, so every commit runs the hooks in the office's `.pre-commit-config.yaml`.
 
-```yaml
-packages:
-  - name: commit-hooks
+In `office.ts`, add `import { CommitHooks } from "@office/core/commit-hooks"` at module scope. Inside the generator after `Standard`, add or edit this call:
+
+```ts
+yield* CommitHooks();
 ```
 
 `office init` selects it. It has no settings.

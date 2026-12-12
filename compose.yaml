@@ -6,7 +6,7 @@
 
 services:
   executor:
-    # The version office.yaml pins, by the digest in office.lock.
+    # The release and digest resolved in office.lock.
     image: ${OFFICE_EXECUTOR_IMAGE:?run this through office up}
     restart: unless-stopped
     init: true

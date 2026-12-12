@@ -1,4 +1,4 @@
-import { Registry } from "@office/sdk";
+import { Registry } from "@office/core/sdk";
 import { Repository } from "./settings.ts";
 
 export type { Repository } from "./settings.ts";

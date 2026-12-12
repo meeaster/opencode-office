@@ -1,36 +1,43 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { parse } from "yaml";
 
-import { compose, composeArguments } from "../../../commands/compose.ts";
-import type { Office } from "../../../office.ts";
+import { compose, composeArguments, deliveredPackages } from "../../../commands/compose.ts";
+import type { DesiredProject } from "../../../desired.ts";
 import { composeProblems, planServices, settingsEnv as composeVariables } from "../services.ts";
 import { generatedPath, preparePackageServices } from "../package-services.ts";
 import { get } from "../../../../packages/secrets/commands.ts";
-import { gatherPackages } from "../../../gather.ts";
+import { replayProject } from "../../../typed-publication/replay.ts";
 import { machineData } from "../../../office.ts";
 import { EffectSettings, parseManifest } from "../../../loader/sources/manifest-schema.ts";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Layer, Result, Schema } from "effect";
 import { failureOf, run } from "../../../../test/support/effect.ts";
-import { recordRequiredBuiltins } from "../../../../test/support/test-builtin-record.ts";
-import { definitionText, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
-import { readOffice } from "../../../../test/support/office.ts";
+import { fakeGitHubReleases } from "../../../../test/support/github-releases.ts";
+import { publishUnit, readUnit, syncUnit, unitMise, unitPackage, unitProject, writeUnit } from "../../../../test/support/typed-unit.ts";
 
 const refuse = () => Effect.die("not in these tests");
 
-/** What `office secrets get <name> <key>` writes, with the declarations of a fresh gathering. */
-const packageSecret = (office: Office, name: string, key: string) => Effect.gen(function* () {
-  const { entries } = yield* gatherPackages(office);
-  const result = yield* get.result!({ office: { dir: office.dir, name: office.name, launcher: "office" }, machineData: machineData(office, "secrets"), entries, settings: { entries: [] }, args: [name, key], replaceSetting: refuse, updateExcluded: refuse });
+/** What `office secrets get <name> <key>` writes, with the declarations of this selection. */
+const packageSecret = ({ office, gather: { entries } }: DesiredProject, name: string, key: string) => Effect.gen(function* () {
+  const result = yield* get.result!({ office: { dir: office.dir, name: office.name, launcher: "office" }, machineData: machineData(office, "secrets"), entries, settings: { entries: [] }, args: [name, key], updateExcluded: refuse });
 
   return typeof result === "string" ? result : result.exact;
 });
 
-/** Prepares the office's package services and applies them, as `office up` does; the spawns labels it dropped. */
-const applyServices = (office: Office, upgrade: boolean) => run(preparePackageServices(office, upgrade).pipe(Effect.flatMap(services => services.apply)));
+const applyServices = ({ office, gather }: Pick<DesiredProject, "office" | "gather">, upgrade = false) =>
+  run(preparePackageServices(office, upgrade, gather).pipe(Effect.flatMap(services => services.apply)));
+
+const rejected = (root: string) => failureOf(unitProject(root).pipe(Effect.provide(unitMise(root))));
+
+async function publish(root: string) {
+  await syncUnit(root);
+  const project = await readUnit(root);
+  const { record, gather } = await run(replayProject(project.installation, "up").pipe(Effect.provide(unitMise(root))));
+  return { office: record.office, gather: await run(deliveredPackages(record, gather)) };
+}
 
 let dir: string;
 let cache: string | undefined;
@@ -51,14 +58,9 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** Writes `path`; an office.yaml's office gets its required built-ins, as a synced office has. */
 function write(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content);
-
-  if (basename(path) === "office.yaml") {
-    recordRequiredBuiltins(dirname(path));
-  }
 }
 
 test("a package's compose file may name only its own resources and publish only on 127.0.0.1", () => {
@@ -122,57 +124,58 @@ test("a package's secrets carry its namespace, its name by default, and don't ta
 test("a namespaced package's services and settings follow its namespace, and two packages can't claim one", async () => {
   const office = join(dir, "office");
 
-  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: canvas\n    settings:\n      url: https://example.com\n");
-  writePackage(join(office, "packages/canvas/office.ts"), definitionText(`{ namespace: "doop", settings: ${settingsSchema({}, { url: "string" })} }`));
+  const canvas = { name: "canvas", settings: { url: "https://example.com" } };
+  writeUnit(office, { packages: [canvas] });
+  unitPackage(office, "canvas", '{ namespace: "doop", settings: Schema.Struct({ url: Schema.String }) }');
   write(join(office, "packages/canvas/compose.yaml"), "services:\n  design:\n    image: busybox\n");
-  expect((await failureOf(preparePackageServices(await readOffice(office), false))).message).toContain("package canvas: compose.yaml: services.design: must be named doop or doop-*");
+  expect((await rejected(office)).message).toContain("canvas/compose.yaml: services.design: must be named doop or doop-*");
 
   write(join(office, "packages/canvas/compose.yaml"), "services:\n  doop:\n    image: busybox\n  doop-db:\n    image: postgres\n");
-  await applyServices(await readOffice(office), false);
-  expect(readFileSync(join(office, "state/packages/canvas/settings.env"), "utf8")).toBe("DOOP_URL='https://example.com'\n");
+  await applyServices(await readUnit(office));
+  expect(readFileSync(join(dir, "state/packages/canvas/settings.env"), "utf8")).toBe("DOOP_URL='https://example.com'\n");
 
-  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: canvas\n    settings:\n      url: https://example.com\n  - name: doop\n");
-  writePackage(join(office, "packages/doop/office.ts"), definitionText("{}"));
-  expect((await failureOf(preparePackageServices(await readOffice(office), false))).message).toContain("packages canvas and doop claim the same namespace, doop");
+  writeUnit(office, { packages: [canvas, "doop"] });
+  unitPackage(office, "doop", "{}");
+  expect((await rejected(office)).message).toContain("namespace doop claimed by canvas and doop");
 });
 
 test("a package without services gets declared secrets on up, and get reveals only current declarations", async () => {
-  write(join(dir, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: notes\n  - name: plain\n");
-  writePackage(join(dir, "packages/notes/office.ts"), definitionText('{ secrets: { NOTES_KEY: { generate: "hex", bytes: 32 } } }'));
-  writePackage(join(dir, "packages/plain/office.ts"), definitionText("{}"));
-  const office = await readOffice(dir);
+  const root = join(dir, "office");
+  writeUnit(root, { packages: ["notes", "plain"] });
+  unitPackage(root, "notes", '{ secrets: { NOTES_KEY: { generate: "hex", bytes: 32 } } }');
+  unitPackage(root, "plain", "{}");
+  const project = await readUnit(root);
+  const { office } = project;
 
-  expect((await failureOf(packageSecret(office, "notes", "NOTES_KEY"))).message).toContain("run office up");
-  await applyServices(office, false);
-  const key = await run(packageSecret(office, "notes", "NOTES_KEY"));
+  expect((await failureOf(packageSecret(project, "notes", "NOTES_KEY"))).message).toContain("run office up");
+  await applyServices(project);
+  const key = await run(packageSecret(project, "notes", "NOTES_KEY"));
 
   expect(key).toMatch(/^[0-9a-f]{64}$/);
   expect(readFileSync(join(office.state, "data/secrets/generated/notes.env"), "utf8")).toBe(`NOTES_KEY=${key}\n`);
   expect(existsSync(generatedPath(office, "plain"))).toBe(false);
   expect(existsSync(join(office.state, "packages/notes/include.yaml"))).toBe(false);
-  await applyServices(office, false);
-  expect(await run(packageSecret(office, "notes", "NOTES_KEY"))).toBe(key);
-  writePackage(join(dir, "packages/notes/revised.ts"), definitionText("{}"));
-  expect((await failureOf(packageSecret(office, "notes", "NOTES_KEY"))).message).toContain("declares");
+  await applyServices(project);
+  expect(await run(packageSecret(project, "notes", "NOTES_KEY"))).toBe(key);
+  unitPackage(root, "notes", "{}");
+  expect((await failureOf(packageSecret(await readUnit(root), "notes", "NOTES_KEY"))).message).toContain("declares");
 });
 
 test.skipIf(Bun.which("docker") === null)("Compose uses applied package settings despite conflicting shell and project env values", async () => {
   const office = join(dir, "office");
   const before = process.env.CANVAS_PORT;
 
-  write(join(office, "office.yaml"), "name: precedence\nopencode: { url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: canvas\n    settings:\n      port: 43219\n      title: Cost = lunch\n");
-  writePackage(join(office, "packages/canvas/office.ts"), definitionText(`{ settings: ${settingsSchema({ port: 3000, title: "x" })} }`));
+  writeUnit(office, { packages: [{ name: "canvas", settings: { port: 43_219, title: "Cost = lunch" } }] });
+  unitPackage(office, "canvas", "{ settings: Schema.Struct({ port: Schema.Int, title: Schema.String }) }");
   write(join(office, "packages/canvas/compose.yaml"), 'services:\n  canvas:\n    image: busybox\n    environment:\n      TITLE: ${CANVAS_TITLE}\n    ports: ["127.0.0.1:${CANVAS_PORT}:${CANVAS_PORT}"]\n');
   write(join(office, "packages/canvas/.env"), "CANVAS_PORT=11111\n");
-  write(join(office, "state/secrets.env"), "OPENCODE_PASSWORD=test\n");
 
-  const loaded = await readOffice(office);
-
-  await applyServices(loaded, false);
+  const project = await readUnit(office);
+  await applyServices(project);
   process.env.CANVAS_PORT = "22222";
 
   try {
-    const config = JSON.parse(await run(compose(loaded, ["config", "--format", "json"], { capture: true })));
+    const config = JSON.parse(await run(compose(project.office, ["config", "--format", "json"], { capture: true })));
 
     expect(config.services.canvas.ports).toEqual([{ mode: "ingress", host_ip: "127.0.0.1", target: 43_219, published: "43219", protocol: "tcp" }]);
     expect(config.services.canvas.environment.TITLE).toBe("Cost = lunch");
@@ -195,7 +198,7 @@ test("a new package applies at once, a changed file waits for --upgrade, and a r
     ["dropped-file", undefined],
   ]);
 
-  // "broken" is listed but can't be read, so it keeps its copy; "gone" left office.yaml.
+  // "broken" is listed but can't be read, so it keeps its copy; "gone" left the selection.
   const applied = new Map([
     ["changed", "b1"],
     ["same", "c"],
@@ -219,26 +222,26 @@ test("office up runs the applied copy through an include in the package's folder
   const office = join(dir, "office");
   const services = "services:\n  demo:\n    image: busybox\nvolumes:\n  demo-data:\n";
 
-  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: zeta\n  - name: demo\n    settings:\n      url: https://example.com\n");
+  writeUnit(office, { packages: ["zeta", { name: "demo", settings: { url: "https://example.com" } }] });
   write(join(office, "compose.yaml"), "services: {}\n");
 
   for (const name of ["demo", "zeta"]) {
     write(join(office, `packages/${name}/compose.yaml`), services.replaceAll("demo", name));
   }
 
-  writePackage(join(office, "packages/demo/office.ts"), definitionText(`{ settings: ${settingsSchema({}, { url: "string" })}, secrets: { DEMO_KEY: { generate: "hex", bytes: 16 } } }`));
-  writePackage(join(office, "packages/zeta/office.ts"), definitionText("{}"));
+  unitPackage(office, "demo", '{ settings: Schema.Struct({ url: Schema.String }), secrets: { DEMO_KEY: { generate: "hex", bytes: 16 } } }');
+  unitPackage(office, "zeta", "{}");
 
-  const loaded = await readOffice(office);
-  const first = await run(preparePackageServices(loaded, false));
+  const { office: loaded, gather } = await publish(office);
+  const first = await run(preparePackageServices(loaded, false, gather));
 
   expect(first.upgraded).toEqual([]);
   await run(first.apply);
 
-  const state = join(office, "state/packages");
+  const state = join(dir, "state/packages");
   const include = parse(readFileSync(join(state, "demo/include.yaml"), "utf8"));
 
-  expect(include).toEqual({ include: [{ path: join(state, "demo/compose.yaml"), project_directory: join(office, "packages/demo"), env_file: [join(office, "state/data/secrets/generated/demo.env"), join(state, "demo/settings.env")] }] });
+  expect(include).toEqual({ include: [{ path: join(state, "demo/compose.yaml"), project_directory: join(office, ".office/packages/demo"), env_file: [join(dir, "state/data/secrets/generated/demo.env"), join(state, "demo/settings.env")] }] });
   expect(readFileSync(join(state, "demo/settings.env"), "utf8")).toBe("DEMO_URL='https://example.com'\n");
   expect(statSync(state).mode & 0o777).toBe(0o700);
 
@@ -248,31 +251,29 @@ test("office up runs the applied copy through an include in the package's folder
 
   // A change waits: the applied copy stays until --upgrade, which names what to back up.
   write(join(office, "packages/demo/compose.yaml"), `${services}# changed\n`);
-  await applyServices(loaded, false);
+  const changed = await publish(office);
+  await applyServices(changed);
   expect(readFileSync(join(state, "demo/compose.yaml"), "utf8")).toBe(services);
 
-  const upgrade = await run(preparePackageServices(loaded, true));
+  const upgrade = await run(preparePackageServices(changed.office, true, changed.gather));
 
   expect(upgrade.upgraded).toEqual([{ name: "demo", services: ["demo"], volumes: ["office-t_demo-data"] }]);
   await run(upgrade.apply);
   expect(readFileSync(join(state, "demo/compose.yaml"), "utf8")).toBe(`${services}# changed\n`);
 
   // A still-selected package with an unreadable definition is not a service removal.
-  writePackage(join(office, "packages/demo/revised.ts"), 'throw new Error("cannot load demo");');
+  unitPackage(office, "demo", '{ settings: Schema.Struct({ url: Schema.Int }) }');
   rmSync(join(office, "packages/demo/compose.yaml"));
-  await applyServices(loaded, true);
+  expect((await rejected(office)).message).toContain("url");
   expect(readFileSync(join(state, "demo/compose.yaml"), "utf8")).toBe(`${services}# changed\n`);
   expect(readFileSync(join(state, "demo/settings.env"), "utf8")).toBe("DEMO_URL='https://example.com'\n");
 
-  // An invalid file is refused rather than applied.
-  write(join(office, "packages/zeta/compose.yaml"), "services:\n  web:\n    ports: ['80:80']\n");
-  expect((await failureOf(preparePackageServices(loaded, true))).message).toContain("package zeta: compose.yaml: services.web: must be named zeta or zeta-*");
-
-  // A removed package stops contributing; its secrets stay.
-  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: zeta\n");
-  write(join(office, "packages/zeta/compose.yaml"), services.replaceAll("demo", "zeta"));
-  await applyServices(await readOffice(office), false);
-  expect((await run(composeArguments(await readOffice(office), []))).filter((arg) => arg.includes("include.yaml"))).toEqual([join(state, "zeta/include.yaml")]);
+  // Publication cannot withdraw a delivery still used by an applied include.
+  writeUnit(office, { packages: ["zeta"] });
+  const refusal = await failureOf(publishUnit(office).pipe(Effect.provide(Layer.merge(unitMise(office), fakeGitHubReleases().layer))));
+  expect(refusal.message).toContain("Package demo still has applied services");
+  expect((await run(composeArguments(loaded, []))).filter(arg => arg.includes("include.yaml"))).toEqual([join(state, "demo/include.yaml"), join(state, "zeta/include.yaml")]);
+  expect(existsSync(join(office, ".office/packages/demo/compose.yaml"))).toBe(true);
   expect(readFileSync(generatedPath(loaded, "demo"), "utf8")).toMatch(/^DEMO_KEY=[0-9a-f]{32}\n$/);
 });
 
@@ -286,12 +287,12 @@ test("a schema's top-level text, numbers and booleans reach the compose file as 
     tags: ${defaulted("Schema.Array(Schema.String)", ["x"])}, limits: ${defaulted("Schema.Struct({ cpu: Schema.Number })", { cpu: 1 })}, none: ${defaulted("Schema.Null", null)},
   })`;
 
-  write(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\nstate: state\npackages:\n  - name: floci-box\n    settings: {port: 4600}\n");
-  writePackage(join(office, "packages/floci-box/office.ts"), definitionText(`{ settings: ${schema} }`));
+  writeUnit(office, { packages: [{ name: "floci-box", settings: { port: 4600 } }] });
+  unitPackage(office, "floci-box", `{ settings: ${schema} }`);
   write(join(office, "packages/floci-box/compose.yaml"), 'services:\n  floci-box:\n    image: busybox\n    ports: ["127.0.0.1:${FLOCI_BOX_PORT}:${FLOCI_BOX_PORT}"]\n');
-  await applyServices(await readOffice(office), false);
-  // Compose reads the package's variables from this file: office.yaml's port, not the default.
-  expect(readFileSync(join(office, "state/packages/floci-box/settings.env"), "utf8")).toBe("FLOCI_BOX_PORT='4600'\nFLOCI_BOX_ON='true'\nFLOCI_BOX_TITLE='a = b'\n");
+  await applyServices(await readUnit(office));
+  // Compose reads the package's variables from this file: the selected port, not the default.
+  expect(readFileSync(join(dir, "state/packages/floci-box/settings.env"), "utf8")).toBe("FLOCI_BOX_PORT='4600'\nFLOCI_BOX_ON='true'\nFLOCI_BOX_TITLE='a = b'\n");
 });
 
 const variableSource = (settings: Record<string, string>) => ({ name: "demo", namespace: "my-ns", dir, settings });
@@ -310,7 +311,7 @@ test("a variable's name is the namespace and setting in capitals; a single quote
 test("compose omits the server URL when the office has no server", async () => {
   const office = join(dir, "office");
   const bin = join(dir, "bin");
-  write(join(office, "office.yaml"), "name: t\nstate: ./state\n");
+  writeUnit(office);
   write(join(bin, "docker"), '#!/bin/sh\nprintf "%s\\n" "${OFFICE_OPENCODE_URL-unset}" >> "$OFFICE_DIR/compose-env"\nprintf "%s" "${OFFICE_OPENCODE_URL-unset}"\n');
   const { chmodSync } = await import("node:fs");
   chmodSync(join(bin, "docker"), 0o755);
@@ -319,14 +320,14 @@ test("compose omits the server URL when the office has no server", async () => {
   process.env.OFFICE_OPENCODE_URL = "http://stale.example:4096";
   process.env.PATH = `${bin}:${path ?? ""}`;
   try {
-    const loaded = await readOffice(office);
+    const { office: loaded } = await readUnit(office);
 
     expect(await run(compose(loaded, ["ps"], { capture: true }))).toBe("unset");
     await run(compose(loaded, ["ps"]));
     expect(readFileSync(join(office, "compose-env"), "utf8")).toBe("unset\nunset\n");
 
-    write(join(office, "office.yaml"), "name: t\nstate: ./state\nopencode: {url: 'http://127.0.0.1:4096'}\n");
-    expect(await run(compose(await readOffice(office), ["ps"], { capture: true }))).toBe("http://host.docker.internal:4096");
+    writeUnit(office, { standard: { opencode: { server: { url: "http://127.0.0.1:4096" } } } });
+    expect(await run(compose((await readUnit(office)).office, ["ps"], { capture: true }))).toBe("http://host.docker.internal:4096");
   } finally {
     if (path === undefined) {
       delete process.env.PATH;

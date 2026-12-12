@@ -1,6 +1,6 @@
 # Interactive Zsh
 
-Install Zsh first. In `office.yaml`, add `- name: shell` under `packages:`. Run `office setup` from Zsh and accept the startup edit, then open another terminal. Setup respects `$ZDOTDIR`, keeps your login shell and existing settings, and prints the line to add if you decline. If you already use another Oh My Zsh loader, remove that loader before enabling this one.
+Install Zsh first. Select `Shell` in `office.ts` as shown below. Run `office setup` from Zsh and accept the startup edit, then open another terminal. Setup respects `$ZDOTDIR`, keeps your login shell and existing settings, and prints the line to add if you decline. If you already use another Oh My Zsh loader, remove that loader before enabling this one.
 
 For an office that already manages the machine, `office sync` and `office up` install the files. Add this to `.zshrc`, replacing the example path with your office's absolute path, in place of separate mise activation (mise captures its executable at activation time):
 
@@ -14,15 +14,16 @@ The script activates mise if necessary and reapplies the office environment afte
 
 These are the defaults:
 
-```yaml
-packages:
-  - name: shell
-    settings:
-      theme: powerlevel10k
-      plugins: [git, zsh-autosuggestions, zsh-bat, fast-syntax-highlighting]
+In `office.ts`, add `import { Shell } from "@office/core/shell"` at module scope. Inside the generator after `Standard`, add or edit this call:
+
+```ts
+yield* Shell({
+  theme: "powerlevel10k",
+  plugins: ["git", "zsh-autosuggestions", "zsh-bat", "fast-syntax-highlighting"],
+});
 ```
 
-Set `theme: disabled` for no bundled prompt. Choose any subset of those plugins in load order, including `[]`. Only `zsh-bat` requires bat. Run `office sync` and `office up` after changes and open a fresh terminal.
+Set `theme: "disabled"` for no bundled prompt. Choose any subset of those plugins in load order, including `[]`. Only `zsh-bat` requires bat. Run `office sync` and `office up` after changes and open a fresh terminal.
 
 Edit `shell/p10k.zsh` or run `p10k configure` to change the prompt. Decline the wizard’s offer to edit `.zshrc`: the package already loads both the instant prompt and your config. Add functions and aliases to `shell/interactive.zsh`. Both are seeds: sync preserves edits and deletions. Commit your preferences with the office.
 

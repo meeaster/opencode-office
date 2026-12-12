@@ -53,22 +53,22 @@ export const bundleEntry = Effect.fn("pluginBundle.bundleEntry")(function* (base
   return { text: yield* Effect.promise(() => output.text()), inputs: Object.keys(result.metafile?.inputs ?? {}).sort() };
 });
 
-/** What a `--bundle-plugin` child prints: the bundle and its inputs, or why it can't be made. */
+/** What the bundler prints: the bundle and its inputs, or why it can't be made. */
 export const BundleOutcome = Schema.Union([
   Schema.Struct({ text: Schema.String, inputs: Schema.Array(Schema.String) }),
   Schema.Struct({ failure: Schema.String }),
 ]);
 
-/**
- * `office --bundle-plugin <base> <entry> <banner>`: bundles in a process of its own, whose module
- * resolution has seen no earlier state of the folders it reads, and prints the outcome as JSON.
- */
 export const bundleChild = Effect.fn("pluginBundle.bundleChild")(function* (args: ReadonlyArray<string>) {
   const [base = "", entry = "", banner = ""] = args;
   const outcome: typeof BundleOutcome.Type = yield* bundleEntry(base, entry, banner).pipe(Effect.catchTag("PluginBundleError", error => Effect.succeed({ failure: error.message })));
 
   yield* Effect.sync(() => process.stdout.write(JSON.stringify(outcome)));
 });
+
+if (import.meta.main) {
+  await Effect.runPromise(bundleChild(process.argv.slice(2)));
+}
 
 function problem(base: string, log: BuildMessage | ResolveMessage) {
   const file = log.position?.file ? relative(base, resolve(base, log.position.file)) : undefined;

@@ -4,8 +4,8 @@
 // are known, at `office up`, never during setup.
 import { Schema } from "effect";
 import type { Effect, FileSystem, Types } from "effect";
-import { Registry } from "@office/sdk";
-import type { AddContext, Entries, OfficeInfo } from "@office/sdk";
+import { Registry } from "@office/core/sdk";
+import type { AddContext, Entries, OfficeInfo } from "@office/core/sdk";
 
 /** A tool a unit runs: the handle `tools.require` or `tools.provide` returned, described by its shape. */
 export type UnitTool = { readonly name: string; readonly bin: ReadonlyArray<string>; readonly minimum?: string };

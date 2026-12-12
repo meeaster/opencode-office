@@ -29,7 +29,7 @@ import type { GatheredPackage } from "../../gather.ts";
 import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
-import { ageHours } from "./sfw.ts";
+import { ageHours } from "../../schema.ts";
 import { lockFile, lockSections, readLockText } from "../../versions.ts";
 import { machineFile } from "../mise-integration/delivery.ts";
 import { compareToolVersions } from "./versions.ts";

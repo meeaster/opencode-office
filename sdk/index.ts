@@ -1,21 +1,21 @@
-// @office/sdk: what a package imports to be an office package. A package's definition is
-// `export default Package.define({...})`; a registry handle is `Registry.define({...})`.
+// Collections import Package and Registry from @office/core/sdk and export Package.declare calls.
 //
 // Settings and registry entries are Effect Schemas, and every function a package gives office but
 // its access declaration returns an Effect, run with the platform services in `PackageServices`. A
 // capability on its inputs that does work returns an Effect too, which does nothing unless yielded;
 // a pure read is a plain value or function.
 //
-// The office executable registers its own copy of this module under the name `@office/sdk`, and
-// its own `effect` and `effect/process`, before it loads a definition, so a package always gets
-// those copies, whatever is on disk. The copy sync writes beside an office's packages gives editors
-// and tsc these types; loading it throws. Named exports only: there is no default export.
+// Definitions share the installed project’s core and Effect peers.
 import type { Effect, FileSystem, Path } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 import { Schema } from "effect";
 import { markAccess, markDefinition, markIntegration } from "./mark.ts";
+import { declarePackage } from "./selection.ts";
+import { PackageError } from "./package-error.ts";
+export { PackageError };
+export type { Call, PackageMetadata, Selection } from "./selection.ts";
 
-/** A value an office.yaml setting can hold: what YAML and JSON share. */
+/** A JSON value a setting can hold. */
 export type SettingValue = null | boolean | number | string | Array<SettingValue> | { [key: string]: SettingValue };
 
 /** A JSON value as a definition writes it, readonly so a literal fits. */
@@ -30,9 +30,6 @@ export type Failure = { readonly message: string };
 /** What a function a package gives office returns: an Effect that succeeds with `A`. */
 export type Run<A> = Effect.Effect<A, Failure, PackageServices>;
 
-/** A failure for a package that needs no error of its own: office reports its message. */
-export class PackageError extends Schema.TaggedError<PackageError>()("PackageError", { message: Schema.String }) {}
-
 /**
  * An Executor request that failed. `status` holds the error status when Executor answered with one;
  * without it, Executor wasn't reached or didn't answer in time.
@@ -44,7 +41,7 @@ export class ExecutorRequestError extends Schema.TaggedError<ExecutorRequestErro
 
 /**
  * A package's settings: one `Schema.Struct`, whose decoded `Type` is `ctx.settings`. Office decodes
- * office.yaml's settings with it, rejecting a key it doesn't declare and applying its defaults
+ * office.ts's settings with it, rejecting a key it doesn't declare and applying its defaults
  * (`Schema.withDecodingDefaultKey`). Decoded settings are JSON values, as the applied settings hold them.
  */
 export type SettingsSchema = Schema.Struct<{ readonly [field: string]: Schema.Decoder<unknown> }>;
@@ -111,9 +108,9 @@ export type Entry<Value> = {
 export type OfficeInfo = {
   /** The office's folder, absolute. */
   readonly dir: string;
-  /** Its name in office.yaml. */
+  /** Its name in office.ts. */
   readonly name: string;
-  /** The office-relative SOPS file whose values the managed OpenCode server gets as its environment: office.yaml's `secrets.server`, when it names one. */
+  /** The office-relative SOPS file whose values the managed OpenCode server gets as its environment: office.ts's `secrets.server`, when it names one. */
   readonly serverSecrets?: string;
   /** The command that runs office here: the executable, or a checkout's bin/office. For a script or a process a package starts. */
   readonly launcher: string;
@@ -238,11 +235,15 @@ export type SyncItem = {
   run(output: (line: string) => void): Run<ItemResult>;
 };
 
-/** What a package's `fullSync` gets beside `verbose`: the office, its settings and its machine folder. */
+/** The office, decoded settings and machine folder scoped to one package. */
 export type PackageInputs<Settings = Readonly<Record<string, SettingValue>>> = {
   readonly office: OfficeInfo;
   readonly settings: Settings;
 } & MachineData;
+
+export type ResolutionInputs<Settings = Readonly<Record<string, SettingValue>>> = PackageInputs<Settings> & {
+  readonly phase: "sync" | "up" | "check";
+};
 
 /** What a package's `fullSync` gets: its inputs, and whether the sync shows full progress (`--verbose`), such as Git's progress meter, in its items' output. */
 export type FullSyncInputs<Settings = Readonly<Record<string, SettingValue>>> = PackageInputs<Settings> & {
@@ -260,11 +261,8 @@ export type AccessSource = {
 };
 
 /**
- * A package's access declaration: the module its package.json names in `office.access`, whose
- * default export is `Package.access(settings => [...])`. It runs before the package set exists,
- * on a fresh office included, so it imports only `effect`, `@office/sdk` and the package's own
- * files, and decodes the settings it reads itself: they are office.yaml's, not yet decoded with
- * the schema. It is pure: it returns the list, not an Effect.
+ * The module named by Package.declare's access metadata exports Package.access as its default.
+ * Its pure callback receives decoded settings and returns the sources to check before setup.
  */
 export type Access = (settings: Readonly<Record<string, SettingValue>>) => ReadonlyArray<AccessSource>;
 
@@ -293,18 +291,10 @@ export type DownInputs<Settings = Readonly<Record<string, SettingValue>>> = {
 export type Problem = { level: "warning" | "failed"; message: string };
 
 /**
- * What a command's handler gets: the office, the registries to read, its package's settings as
- * office.yaml has them now, and the words after the command's name, exactly as typed.
+ * What a command's handler gets: the office, registries, current decoded settings and arguments.
  */
 export type CommandInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & ExecutorInputs & {
   readonly args: ReadonlyArray<string>;
-  /**
-   * Replaces one scalar that already exists in this package's own settings in office.yaml, such as
-   * `["sources", 0, "ref"]`, keeping every other character of the file. Fails, writing nothing,
-   * for a path outside its settings or to no scalar, or when office.yaml or the package's settings
-   * schema would reject the result. Succeeds with the settings as they now read.
-   */
-  replaceSetting(path: ReadonlyArray<string | number>, value: string | number | boolean): Effect.Effect<Settings, PackageError>;
 } & ExclusionUpdate;
 
 /**
@@ -340,7 +330,7 @@ export type SetupContext<Settings = Readonly<Record<string, SettingValue>>> = {
   /** Which packages the office selects, without loading any of them. */
   readonly providers: {
     /**
-     * Whether office.yaml selects the package `name`, as office.yaml names it (`executor`, not
+     * Whether office.ts selects the package `name`, as office.ts names it (`executor`, not
      * `@office/executor`); a required built-in always is. A selected package that didn't load
      * still is: that is its own failure, never absence.
      */
@@ -378,6 +368,10 @@ export type Definition<S extends SettingsSchema = NoSettings> = {
   /** Its commands, by name. */
   commands?: { readonly [name: string]: Command<S["Type"]> };
   setup?(ctx: SetupContext<S["Type"]>): Run<void>;
+  /** Explicit refresh only: update this package's resolutions, without delivering them. */
+  resolve?(inputs: PackageInputs<S["Type"]>): Run<void>;
+  /** Read-only preflight of the resolutions needed for this phase. */
+  requireResolved?(inputs: ResolutionInputs<S["Type"]>): Run<void>;
   /**
    * Runs at each sync that switches and applies the package set with every selected package loaded,
    * after every `setup`, in the order packages load. Succeeds with the lines to print. A failure stops the sync.
@@ -419,6 +413,8 @@ export type Definition<S extends SettingsSchema = NoSettings> = {
 
 /** Makes package definitions. */
 export const Package = {
+  /** Wrap a definition in a typed, yieldable selection call. */
+  declare: declarePackage,
   /** A package definition, as its definition module's default export. `ctx.settings` is the `Type` of `settings`. */
   define<S extends SettingsSchema = NoSettings>(definition: Definition<S>): Definition<S> {
     return markDefinition(definition);

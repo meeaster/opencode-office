@@ -1,16 +1,16 @@
-// The SDK on disk as sync writes it, and `ctx.settings` typed from a definition's Schema.Struct,
-// checked by tsc against that copy with the office template's compiler settings.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { writeSdk } from "../../src/loader/installed/links.ts";
 import { toolPath } from "../../src/tool.ts";
-import { run } from "../support/effect.ts";
 
 let office: string;
 
-beforeEach(() => { office = mkdtempSync(join(tmpdir(), "office-sdk-types-")); });
+beforeEach(() => {
+  office = mkdtempSync(join(tmpdir(), "office-sdk-types-"));
+  mkdirSync(join(office, "node_modules/@office"), { recursive: true });
+  symlinkSync(toolPath(""), join(office, "node_modules/@office/core"));
+});
 
 afterEach(() => { rmSync(office, { recursive: true, force: true }); });
 
@@ -19,7 +19,7 @@ afterEach(() => { rmSync(office, { recursive: true, force: true }); });
 // an Effect run with office's platform services.
 const definition = `import { Effect, FileSystem, Schema, Terminal } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { Package, PackageError, Registry } from "@office/sdk";
+import { Package, PackageError, Registry } from "@office/core/sdk";
 
 const Render = Schema.declare((value: unknown): value is (count: number) => string => typeof value === "function");
 
@@ -40,7 +40,7 @@ const definition = Package.define({
     "typed list": {
       summary: "List the sources",
       result: Effect.fn("typed.list")(function* ({ settings }) {
-        if (settings.sources.length === 0) return yield* new PackageError({ message: "no sources; add one to office.yaml" });
+        if (settings.sources.length === 0) return yield* new PackageError({ message: "no sources; add one to office.ts" });
         const enabled: boolean = settings.enable;
         // @ts-expect-error a misspelled setting
         void settings.enabel;
@@ -48,7 +48,7 @@ const definition = Package.define({
         return settings.sources.map(source => source.repo).join(String(enabled));
       }),
     },
-    "typed say": { summary: "Say", run: ({ args, replaceSetting }) => Effect.flatMap(replaceSetting(["enable"], false), settings => Effect.log(args.join(" "), settings.enable)) },
+    "typed say": { summary: "Say", run: ({ args, settings }) => Effect.log(args.join(" "), settings.enable) },
     // @ts-expect-error a result succeeds with text
     "typed count": { summary: "Count", result: () => Effect.succeed(7) },
     // @ts-expect-error a handler returns an Effect
@@ -66,6 +66,8 @@ const definition = Package.define({
 
     void enabled;
   }),
+  resolve: ({ office, settings }) => Effect.log(office.dir, settings.sources.map(source => source.repo)),
+  requireResolved: ({ phase, settings }) => Effect.log(phase, settings.enable),
   sync: Effect.fn("typed.sync")(function* ({ office, exclude, entries }) {
     const fs = yield* FileSystem.FileSystem;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -146,29 +148,15 @@ export const none = Package.define({
 });
 `;
 
-test("sync writes the SDK's own source beside the package links: types for editors, a runtime entry that throws", async () => {
-  await run(writeSdk(office));
-  const written = join(office, "node_modules/@office/sdk");
-  const files = readdirSync(written).sort();
+test("the installed core exports the SDK to package definitions at runtime", () => {
+  const loaded = Bun.spawnSync([process.execPath, "--no-install", "-e", 'import { Package } from "@office/core/sdk"; Package.define({});'], { cwd: office });
 
-  expect(files).toEqual(readdirSync(toolPath("sdk")).sort());
-
-  for (const file of files) {
-    expect(readFileSync(join(written, file), "utf8")).toBe(readFileSync(toolPath(`sdk/${file}`), "utf8"));
-  }
-
-  expect(JSON.parse(readFileSync(join(written, "package.json"), "utf8"))).toMatchObject({ name: "@office/sdk", exports: { ".": { types: "./index.ts", default: "./disk.js" } } });
-  // Loaded by ordinary resolution instead of the executable's redirect, it says so.
-  const loaded = Bun.spawnSync([process.execPath, "-e", 'await import("@office/sdk")'], { cwd: office });
-
-  expect(loaded.exitCode).not.toBe(0);
-  expect(loaded.stderr.toString()).toContain("@office/sdk was loaded from disk; the executable's SDK was not registered");
+  expect(loaded.exitCode, loaded.stderr.toString()).toBe(0);
 });
 
-test("ctx.settings has each setting's type, with no annotation and no as const", async () => {
-  await run(writeSdk(office));
-  // An office installs effect for its editor and tsc, as the executable supplies it at run time.
+test("ctx.settings has each setting's type, with no annotation and no as const", () => {
   symlinkSync(toolPath("node_modules/effect"), join(office, "node_modules/effect"));
+  symlinkSync(toolPath("node_modules/@types"), join(office, "node_modules/@types"));
   copyFileSync(toolPath("template/office/tsconfig.json"), join(office, "tsconfig.json"));
   const file = join(office, "packages/typed/office.ts");
 

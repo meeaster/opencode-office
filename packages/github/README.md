@@ -4,25 +4,24 @@ An `office` package: sessions reach GitHub through GitHub's own [remote MCP serv
 
 ## Install
 
-It is built into `office`. In `office.yaml`:
+In `office.ts`, add `import { GitHub } from "@office/core/github"` at module scope. Inside the generator after `Standard`, add or edit this call:
 
-```yaml
-packages:
-  - name: github
+```ts
+yield* GitHub();
 ```
 
-Then run `office sync` and commit what it wrote: the package in `.office/packages/github/`, which updates with `office` and is read-only there. Run `office up`, which installs the workflow tools (see "Workflow tools"). Provide the token (below).
+Run `office sync` and review any changes to `office.lock`. Leave the delivered package out of Git. Run `office up`, which installs the workflow tools (see "Workflow tools"). Provide the token (below).
 
 | Setting | |
 |---|---|
 | `opencode_mcp` | Whether OpenCode registers the `github` MCP server, with the token; `true` by default. See "Connecting sessions directly" |
-| `executor_app` | Whether sessions reach GitHub through the `github` Executor app; `false` by default. `true` needs the `executor` package, and `office sync` stops naming it when `office.yaml` doesn't select it. See "Connecting through Executor" |
+| `executor_app` | Whether sessions reach GitHub through the `github` Executor app; `false` by default. `true` needs the `executor` package, so include `yield* Executor()` in the same program. See "Connecting through Executor" |
 | `readonly` | Whether the `github` MCP server offers only GitHub's read tools; `false` by default. The plugin sends GitHub's `X-MCP-Readonly: true` header. Only read with `opencode_mcp` |
 | `act` | Whether the office installs [act](https://github.com/nektos/act), to run workflows locally in Docker; `true` by default. Set `false` in an office without Docker. See "Workflow tools" |
 
 So an office has the `github` MCP server alone (the default), both (`executor_app: true`), the Executor app alone (`executor_app: true` and `opencode_mcp: false`), or neither. The `github` skill every session gets says which this office has, keeps only the sections for the routes that are on, and, for the server, whether the token is missing or can't be decrypted on this machine. With both, it tells sessions to prefer the server's tools, which are called directly, and use the app for what they don't cover or when the user asks.
 
-A change to any of them reaches sessions when `office sync` writes the resolved settings, without restarting OpenCode. Turning `act` on or off also needs `office up`, which installs act or takes it off sessions' PATH.
+Run `office sync` after editing settings. Sessions pick up the new settings when OpenCode reloads the delivered plugin. Turning `act` on or off also needs `office up`, which installs act or takes it off sessions' PATH.
 
 ## Connecting sessions directly
 
@@ -43,15 +42,13 @@ When there's no token, or this machine can't decrypt the file (another machine's
 
 ## Connecting through Executor
 
-With `executor_app: true` and the `executor` package selected, the package's adapter for `@office/executor` (`executor.ts`) offers `executor-app/`, which `office up` and `office apps deploy` deploy as the `github` app. It mounts GitHub's MCP server under `mcp` and the rest of the GitHub REST API under `api`, asks for approval before every tool that isn't read-only, and uses the GitHub accounts people connect in Executor, by OAuth or a personal access token; see [its README](executor-app/README.md).
+With `executor_app: true` and the `executor` package selected, the package's adapter for `@office/core/executor/handles` (`executor.ts`) offers `executor-app/`, which `office up` and `office apps deploy` deploy as the `github` app. It mounts GitHub's MCP server under `mcp` and the rest of the GitHub REST API under `api`, asks for approval before every tool that isn't read-only, and uses the GitHub accounts people connect in Executor, by OAuth or a personal access token; see [its README](executor-app/README.md).
 
-```yaml
-packages:
-  - name: executor
-  - name: github
-    settings:
-      executor_app: true
-      # opencode_mcp: false  # the Executor app alone
+```ts
+// import { Executor } from "@office/core/executor";
+yield* Executor();
+// import { GitHub } from "@office/core/github";
+yield* GitHub({ executor_app: true, opencode_mcp: false });
 ```
 
 The app's slug is `github`. An office that also has its own `executor-apps/github/`, or lists `github` in the executor package's `catalog_apps`, can't deploy both: deploy and check name the clash. Remove the office's own folder and catalog entry, and delete a `github` app installed from Executor's catalog in Executor's dashboard, before turning the app on here.
@@ -73,11 +70,9 @@ zizmor runs offline: `GITHUB_TOKEN` stays with the `github` MCP server, and the 
 
 act needs a Docker daemon, which the office doesn't manage. With `act` on, the default, `office check` warns when `docker info` fails; an office without Docker sets `act: false`:
 
-```yaml
-packages:
-  - name: github
-    settings:
-      act: false
+```ts
+// import { GitHub } from "@office/core/github";
+yield* GitHub({ act: false });
 ```
 
 ## What it holds
@@ -87,5 +82,5 @@ packages:
 | `office.ts` | The settings above; `GITHUB_TOKEN`, which it declares while the `github` MCP server is on and the owner provides with `office secrets set`; the workflow tools it requires; and the check that warns when act is on and Docker doesn't answer |
 | `executor.ts` | The adapter the `executor` package runs while selected: it offers `executor-app/` while `executor_app` is on |
 | `executor-app/` | The `github` Executor app: GitHub's MCP server and its REST API, with GitHub's OAuth or a personal access token |
-| `plugin/index.ts` | The OpenCode plugin, copied to `.opencode/plugins/github`. It registers the `github` MCP server while `opencode_mcp` is on and the token decrypts, with `readSecret` of `@office/secrets/applied`, adds `X-MCP-Readonly: true` with `readonly`, and gives the skill only the sections for the routes that are on, its act section only with `act`, and the token's state. It decrypts the token again and reloads MCP and the skill when `secrets/provided/github.enc.json` changes, and reloads them when settings or the published package change |
+| `plugin/index.ts` | The OpenCode plugin, bundled into `.opencode/plugins/github`. It registers the `github` MCP server while `opencode_mcp` is on and the token decrypts, with `readSecret` of `@office/core/secrets/applied`, adds `X-MCP-Readonly: true` with `readonly`, and gives the skill only the sections for the routes that are on, its act section only with `act`, and the token's state. It decrypts the token again and reloads MCP and the skill when `secrets/provided/github.enc.json` changes |
 | `skills/github/` | The skill every session gets: which route to use, what to tell the user when the office isn't connected yet, and how to check and run workflows |

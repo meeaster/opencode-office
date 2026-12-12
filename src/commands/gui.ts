@@ -5,39 +5,28 @@ import { changeText } from "../lib/change.ts";
 import { Clock, Console, Deferred, Effect, Exit, FileSystem, Stream } from "effect";
 import { Argument, Command } from "effect/cli";
 import { Digest } from "effect/crypto";
-import { commandOffice, inReader, OfficeFlag } from "./invocation.ts";
+import { commandProject, OfficeFlag } from "./invocation.ts";
 import { basename, dirname, join, relative } from "node:path";
 
+import type { DesiredProject } from "../desired.ts";
 import { installPanel, locate } from "../features/opencode/desktop.ts";
-import { resolvePackages } from "../loader/sources/selection.ts";
-import { loadOffice, OfficeError } from "../office.ts";
-import type { Office } from "../office.ts";
+import { OfficeError } from "../office.ts";
 import { validateAssets } from "../features/opencode/assets.ts";
-import { declarationBinding } from "../features/opencode/delivery.ts";
-import { readDeclarations } from "../features/opencode/declarations.ts";
 
-/** The bundle the last sync applied for the package's panel, read from that record: no package code runs. */
-const panelSource = Effect.fnUntraced(function* (office: Office, name: string) {
-  const resolved = (yield* resolvePackages(office, name)).packages[0];
-
+const panelSource = Effect.fnUntraced(function* (project: DesiredProject, name: string) {
+  const resolved = project.gather.inventory.installed.find(item => item.entry.name === name);
   if (resolved === undefined) {
-    return yield* new OfficeError({ message: `office.yaml lists no package ${name}` });
+    return yield* new OfficeError({ message: `the office selects no package ${name}` });
   }
 
   if (resolved.kind !== "local") {
     return yield* new OfficeError({ message: `${name} is a ${resolved.kind} package; office gui dev works on the office's own packages, in packages/<name>/` });
   }
-  const declared = (yield* readDeclarations(office)).get(name);
-
-  if (declared?.state !== "declared" || !declared.paths.panel) {
-    return yield* new OfficeError({ message: `${name} has no desktop panel registered with opencode.panels.add at the last sync; register one and run office sync --packages` });
+  const panel = project.gather.assets.get(name)?.panel;
+  if (!panel) {
+    return yield* new OfficeError({ message: `${name} has no panel registered with opencode.panels.add` });
   }
-
-  if (declared.binding !== (yield* declarationBinding(resolved))) {
-    return yield* new OfficeError({ message: `${name}'s settings or source changed since the last sync; run office sync --packages` });
-  }
-
-  return { dir: resolved.dir, file: declared.paths.panel };
+  return { dir: resolved.dir, file: panel };
 });
 
 /** Whether `path`, inside the package folder `dir`, is where it says: no folder on the way is a link elsewhere. */
@@ -92,9 +81,10 @@ const interrupted = Effect.gen(function* () {
   return Deferred.await(signal);
 });
 
-export const guiDev = Effect.fn("gui.dev")(function* (office: Office, name: string) {
+export const guiDev = Effect.fn("gui.dev")(function* (project: DesiredProject, name: string) {
+  const { office } = project;
   const fs = yield* FileSystem.FileSystem;
-  const source = yield* panelSource(office, name);
+  const source = yield* panelSource(project, name);
   const bundle = join(source.dir, source.file);
 
   const where = yield* locate();
@@ -109,11 +99,6 @@ export const guiDev = Effect.fn("gui.dev")(function* (office: Office, name: stri
   // A build removes its output as well as writing it: nothing there is no new bundle. What is
   // there must still be the registered, regular file inside the package before it is copied.
   const install = Effect.gen(function* () {
-    const current = yield* panelSource(yield* loadOffice(office.dir), name);
-
-    if (current.dir !== source.dir || current.file !== source.file) {
-      return yield* new OfficeError({ message: "panel registration changed; restart office gui dev for the new source" });
-    }
     yield* watchedFolder(source.dir, source.file);
 
     if (!(yield* present(bundle))) {
@@ -157,11 +142,9 @@ export const guiDev = Effect.fn("gui.dev")(function* (office: Office, name: stri
   }));
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
-const devCommand = Command.make("dev", { name: Argument.String("package") }, ({ name }) => inReader(Effect.gen(function* () {
-  const office = yield* commandOffice;
-
-  yield* guiDev(office, name);
-}))).pipe(Command.withDescription("install a local package's panel on the desktop app's machine each time its build writes the bundle"));
+const devCommand = Command.make("dev", { name: Argument.String("package") }, ({ name }) => Effect.gen(function* () {
+  yield* guiDev(yield* commandProject, name);
+})).pipe(Command.withDescription("install a local package's panel on the desktop app's machine each time its build writes the bundle"));
 
 export const guiCommand = Command.make("gui").pipe(
   Command.withDescription("package panels in the OpenCode desktop app"),

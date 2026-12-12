@@ -2,10 +2,11 @@
 
 Gives agents [gitleaks](https://github.com/gitleaks/gitleaks) wherever they work, and with the [`commit-hooks`](../commit-hooks/README.md) package, a hook that blocks commits that contain secrets.
 
-```yaml
-packages:
-  - name: commit-hooks
-  - name: secret-scanning
+In `office.ts`, add `import { CommitHooks } from "@office/core/commit-hooks"` and `import { SecretScanning } from "@office/core/secret-scanning"` at module scope. Inside the generator after `Standard`, add or edit these calls:
+
+```ts
+yield* CommitHooks();
+yield* SecretScanning();
 ```
 
 `office init` selects both. It has no settings.

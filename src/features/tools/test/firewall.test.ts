@@ -2,10 +2,9 @@ import { expect, test } from "bun:test";
 import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-import { machineFixture, makeEnvironmentOffice as makeOffice, reportMachine as report, write } from "../../../../test/support/machine.fixture.ts";
-import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
-import { definitionText, writePackage } from "../../../../test/support/test-package.ts";
-import { gatherPackages } from "../../../gather.ts";
+import { machineFixture, machineOffice as readOffice, machineUnitReport as report, write } from "../../../../test/support/machine.fixture.ts";
+import { syncUnit, unitMise, unitPackage, unitProject, writeUnit } from "../../../../test/support/typed-unit.ts";
+import { sharedToolsLock } from "../../../../test/support/test-package.ts";
 import { sha256 } from "../../../lib/hash.ts";
 import { defaultPins } from "../../../versions.ts";
 import { hostPlatform } from "../runtime-pins.ts";
@@ -15,13 +14,20 @@ import { machineReconciliation } from "../../machine/plan.ts";
 import { grantConsent, readMachine } from "../../machine/record.ts";
 import { installSfw } from "../firewall.ts";
 import { hostWrappers, wrappedCommands } from "../sfw.ts";
-import { failureOf, run } from "../../../../test/support/effect.ts";
+import { expectOfficeError, failureOf, run } from "../../../../test/support/effect.ts";
 import { Effect, Layer } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import { readOffice } from "../../../../test/support/office.ts";
 import { OfficeError } from "../../../office.ts";
 
 const fixture = machineFixture({ scratchHome: true });
+function makeOffice(office: string, { firewall = true } = {}) {
+  writeUnit(office, { packages: ["demo"], standard: { tools: { sfw: { track: "release", enabled: firewall } } } });
+  unitPackage(office, "demo", "{}");
+  if (!existsSync(join(office, "office.lock"))) {
+    write(join(office, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
+  }
+}
+
 const data = () => join(fixture.dir, "data");
 const sfwPath = () => join(data(), "sfw/sfw");
 
@@ -31,7 +37,7 @@ test.skipIf(hostPlatform() === undefined)("with the firewall on, sync writes the
   makeOffice(office);
   await run(grantConsent(await readOffice(office), ""));
 
-  const changes = await sync(await readOffice(office));
+  const changes = await syncUnit(office);
 
   expect(changes).toContain(`wrote ${join(data(), "env.sh")}, the office's environment file; source it from your shell's startup file (office setup prints the line)`);
   expect(changes).toContain(`wrote ${join(data(), "sfw/package-manager.sh")}, the Socket Firewall wrapper script`);
@@ -46,7 +52,7 @@ test.skipIf(hostPlatform() === undefined)("with the firewall on, sync writes the
 
   expect(env).toContain(`__office_path '${hostWrappers(hostFolders())}'`);
   expect(env).toContain("export NPM_CONFIG_MIN_RELEASE_AGE='3'");
-  expect(await sync(await readOffice(office))).toEqual([]);
+  expect(await syncUnit(office)).toEqual([]);
 
   // Until office up installs it, the wrappers refuse rather than download unchecked.
   const refused = Bun.spawnSync(["sh", "-c", "npm --version"], { env: { PATH: `${hostWrappers(hostFolders())}:/usr/bin:/bin` } });
@@ -80,7 +86,7 @@ test("office up installs sfw checked against the lock, records it, and leaves it
 
   makeOffice(office);
   await run(grantConsent(await readOffice(office), ""));
-  await sync(await readOffice(office));
+  await syncUnit(office);
 
   const { bytes, pin } = fakeSfw(defaultPins.sfw.version);
   const urls: Array<string> = [];
@@ -97,7 +103,7 @@ test("office up installs sfw checked against the lock, records it, and leaves it
   expect(urls.at(-1)).toStartWith(`https://github.com/SocketDev/sfw-free/releases/download/v${pin.version}/sfw-free-`);
   expect((await run(readMachine()))?.files.find((file) => file.path === sfwPath())).toEqual({ kind: "file", path: sfwPath(), package: null, sha256: pin.digest.replace("sha256:", "") });
   expect(await run(await install(office, pin, bytes, urls))).toEqual([]);
-  expect(await sync(await readOffice(office))).toEqual([]);
+  expect(await syncUnit(office)).toEqual([]);
 });
 
 test.skipIf(hostPlatform() === undefined)("while a package doesn't load, check still checks each recorded file against the record, and sfw against office.lock", async () => {
@@ -105,20 +111,18 @@ test.skipIf(hostPlatform() === undefined)("while a package doesn't load, check s
 
   makeOffice(office);
   await run(grantConsent(await readOffice(office), ""));
-  await sync(await readOffice(office));
+  await syncUnit(office);
   const { bytes, pin } = fakeSfw(defaultPins.sfw.version);
   await run(await install(office, pin, bytes));
-  rmSync(join(office, "packages/demo"), { recursive: true });
-  writePackage(join(office, "packages/demo/office.ts"), definitionText('{setup: () => Effect.fail(new PackageError({message: "broken setup"}))}'));
+  const config = await readOffice(office);
+  unitPackage(office, "demo", '{setup: () => Effect.fail(new PackageError({message: "broken setup"}))}');
   const script = join(data(), "sfw/package-manager.sh");
   rmSync(hostFolders().envFile);
   write(script, "# edited\n");
   rmSync(sfwPath());
-  const config = await readOffice(office);
-  const gathered = await run(gatherPackages(config, { machine: true }));
-  expect(gathered.complete).toBe(false);
+  expectOfficeError(await failureOf(unitProject(office).pipe(Effect.provide(unitMise(office)))), "broken setup");
   // As office check passes it: no claims while the gathering is incomplete.
-  const lines = await run(machineReport(config, await run(machineReconciliation), gathered.complete ? gathered : undefined));
+  const lines = await run(machineReport(config, await run(machineReconciliation), undefined));
   const line = (path: string) => lines.find((entry) => entry.name === `machine ${path}`);
 
   expect(line(hostFolders().envFile)).toEqual({ ok: false, name: `machine ${hostFolders().envFile}`, detail: "missing since office wrote it; office sync settles it once every package loads" });
@@ -132,17 +136,17 @@ test("turning the firewall off removes sfw and its wrappers and rewrites the env
 
   makeOffice(office);
   await run(grantConsent(await readOffice(office), ""));
-  await sync(await readOffice(office));
+  await syncUnit(office);
 
   const { bytes, pin } = fakeSfw("1.16.0");
 
   await run(await install(office, pin, bytes));
   makeOffice(office, { firewall: false });
 
-  const changes = await sync(await readOffice(office));
+  const changes = await syncUnit(office);
 
-  expect(changes).toContain(`removed ${sfwPath()}, as office.yaml turns Socket Firewall off`);
-  expect(changes).toContain(`removed ${join(hostWrappers(hostFolders()), "npm")}, as office.yaml turns Socket Firewall off`);
+  expect(changes).toContain(`removed ${sfwPath()}, as office.ts turns Socket Firewall off`);
+  expect(changes).toContain(`removed ${join(hostWrappers(hostFolders()), "npm")}, as office.ts turns Socket Firewall off`);
   expect(changes).toContain(`rewrote ${hostFolders().envFile}, the office's environment file`);
   expect(existsSync(join(data(), "sfw"))).toBe(false);
   expect(readFileSync(hostFolders().envFile, "utf8")).not.toContain(hostWrappers(hostFolders()));
@@ -150,7 +154,7 @@ test("turning the firewall off removes sfw and its wrappers and rewrites the env
   expect((await run(readMachine()))?.files.map((file) => file.path)).toEqual([join(fixture.confD, "office-t-1-opencode.toml"), hostFolders().envFile]);
 
   makeOffice(office, { firewall: true });
-  await sync(await readOffice(office));
+  await syncUnit(office);
   await run(await install(office, pin, bytes));
 
   expect(await run(releaseMachine(await readOffice(office), await run(machineReconciliation)))).toEqual(expect.arrayContaining([`removed ${sfwPath()}, as office sync --release-machine asked`, expect.stringMatching(/^office t no longer manages this machine/)]));

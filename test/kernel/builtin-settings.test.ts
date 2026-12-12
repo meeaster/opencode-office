@@ -1,42 +1,34 @@
-// Each built-in's settings schema accepts the office.yaml settings its README shows, resolving them
-// as the earlier forms did, and its setup does what those settings ask.
-import { Result } from "effect";
+import { Result, Schema } from "effect";
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { loadSelection, Office, replayDeclaration } from "../../sdk/selection.ts";
 import { project } from "../../src/features/mise-integration/projection.ts";
-import { installedDefinition } from "../../src/loader/definitions/inventory.ts";
+import { typedInventory } from "../../src/loader/definitions/inventory.ts";
 import type { InstalledPackage, InstalledPackages } from "../../src/loader/definitions/inventory.ts";
 import { registerPackages } from "../../src/loader/definitions/registration.ts";
-import { schemaSettings } from "../../src/loader/definitions/settings.ts";
 import { defaultOffSetting } from "../../src/loader/sources/manifest-schema.ts";
+import { OfficeConfig } from "../../src/schema.ts";
 import type { SettingValue } from "../../src/schema.ts";
 import { toolPath } from "../../src/tool.ts";
 import { run } from "../support/effect.ts";
-import { readOffice } from "../support/office.ts";
+import { loadOffice } from "../../src/office.ts";
 
 const office = mkdtempSync(join(tmpdir(), "office-builtin-settings-"));
 
 afterAll(() => rmSync(office, { recursive: true, force: true }));
 
-/** The checkout's copy of built-in `name`, read with `settings` from office.yaml. */
 async function read(name: string, settings: Record<string, SettingValue>): Promise<InstalledPackage> {
-  writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\n");
-  const item = { entry: { name, settings, source: undefined }, kind: "local" as const, dir: toolPath(`packages/${name}`) };
-  const result = await run(installedDefinition(await readOffice(office), item));
-
-  if (Result.isFailure(result)) {
-    throw new Error(result.failure.join("\n"));
-  }
-  const { manifest, integrations, file } = result.success;
-  const validated = schemaSettings(item, manifest, file);
-
-  if (Result.isFailure(validated)) {
-    throw new Error(validated.failure.join("\n"));
-  }
-
-  return { ...item, manifest, integrations, settings: validated.success };
+  const path = toolPath(`packages/${name}/declaration.ts`);
+  const selection = await loadSelection(async () => ({
+    default: Office.define({ name: "t" }, replayDeclaration(pathToFileURL(path).href, await import(path), settings)),
+  }));
+  const config = Schema.decodeUnknownSync(OfficeConfig)({ name: "t", packages: [{ name, settings }] });
+  const host = await run(loadOffice(office, config));
+  const { inventory } = await run(typedInventory(host, selection.packages, [{ name: "@office/core", folder: toolPath("packages") }]));
+  return inventory.installed[0];
 }
 
 async function additions(item: InstalledPackage) {
@@ -89,7 +81,7 @@ test("github: the Executor app alone, read-only, without act; the direct route a
 test("artifact-share: the site's address is required; a title and theme replace the defaults", async () => {
   expect((await read("artifact-share", { url: "https://owner.github.io/site", title: "Notes", theme: "dracula" })).settings).toEqual({ url: "https://owner.github.io/site", title: "Notes", theme: "dracula" });
   expect((await read("artifact-share", { url: "https://owner.github.io/site" })).settings).toEqual({ url: "https://owner.github.io/site", title: "Artifacts", theme: "paper" });
-  expect(read("artifact-share", {})).rejects.toThrow("packages.artifact-share.settings.url: is required");
+  expect(read("artifact-share", {})).rejects.toThrow('Missing key\n  at ["url"]');
 });
 
 test("claude and codex: no settings; Bun, the vendor's installer for the launcher and a daily update", async () => {
@@ -119,14 +111,14 @@ test("references: the office's own entries, none by default; a wrong one is name
 
   expect((await read("references", { entries })).settings).toEqual({ entries });
   expect((await read("references", {})).settings).toEqual({ entries: [] });
-  expect(read("references", { entries: [{ name: "Docs", url: "u" }] })).rejects.toThrow("packages.references.settings.entries.0.name: must be lowercase letters, digits and dashes, starting with a letter or digit");
-  expect(read("references", { entries: [{ name: "docs", url: "u", branch: "main" }] })).rejects.toThrow("packages.references.settings.entries.0.branch: the package declares no such setting; remove it from office.yaml");
+  expect(read("references", { entries: [{ name: "Docs", url: "u" }] })).rejects.toThrow('must be lowercase letters, digits and dashes, starting with a letter or digit\n  at ["entries"][0]["name"]');
+  expect(read("references", { entries: [{ name: "docs", url: "u", branch: "main" }] })).rejects.toThrow('is not a field; use name, url, ref and description\n  at ["entries"][0]["branch"]');
 });
 
-test("knowledge, tools, mise-integration, claude and codex accept no settings", async () => {
-  for (const name of ["knowledge", "tools", "mise-integration", "claude", "codex"]) {
+test("knowledge, mise-integration, claude and codex accept no settings", async () => {
+  for (const name of ["knowledge", "mise-integration", "claude", "codex"]) {
     expect((await read(name, {})).settings).toEqual({});
-    expect(read(name, { extra: true })).rejects.toThrow(`packages.${name}.settings.extra: the package declares no such setting`);
+    expect(read(name, { extra: true })).rejects.toThrow(/takes no arguments|Expected no excess property\s+at \["extra"\]/);
   }
 });
 
@@ -140,14 +132,14 @@ test("cron: the office's own jobs and overrides of packages' jobs; a wrong shape
   expect((await read("cron", {})).settings).toEqual({});
 
   for (const [wrong, message] of [
-    [{ jobs: { heartbeat: { schedule: "@hourly" } } }, "packages.cron.settings.jobs.heartbeat.script: is required"],
-    [{ jobs: { heartbeat: { schedule: "@hourly", script: "../outside.sh" } } }, "packages.cron.settings.jobs.heartbeat.script: Expected a string matching the RegExp"],
-    [{ jobs: { heartbeat: { schedule: "@hourly\n* * * * *", script: "a.sh" } } }, "packages.cron.settings.jobs.heartbeat.schedule: Expected a string matching the RegExp"],
-    [{ jobs: { Heartbeat: { schedule: "@hourly", script: "a.sh" } } }, "packages.cron.settings.jobs.Heartbeat: Expected a string matching the RegExp ^[a-z0-9][a-z0-9-]*$"],
-    [{ jobs: { constructor: { schedule: "@hourly", script: "a.sh" } } }, "packages.cron.settings.jobs.constructor: must not be constructor, prototype or __proto__"],
-    [{ overrides: { "package.office.upgrade-tools": { when: "host" } } }, "packages.cron.settings.overrides.package.office.upgrade-tools.when: the package declares no such setting"],
-    [{ overrides: { "package.office.upgrade-tools": { enabled: "no" } } }, "packages.cron.settings.overrides.package.office.upgrade-tools.enabled: Expected boolean"],
-    [{ heartbeat: {} }, "packages.cron.settings.heartbeat: the package declares no such setting"],
+    [{ jobs: { heartbeat: { schedule: "@hourly" } } }, 'Missing key'],
+    [{ jobs: { heartbeat: { schedule: "@hourly", script: "../outside.sh" } } }, 'Expected a string matching the RegExp'],
+    [{ jobs: { heartbeat: { schedule: "@hourly\n* * * * *", script: "a.sh" } } }, 'Expected a string matching the RegExp'],
+    [{ jobs: { Heartbeat: { schedule: "@hourly", script: "a.sh" } } }, 'Expected a string matching the RegExp'],
+    [{ jobs: { constructor: { schedule: "@hourly", script: "a.sh" } } }, 'must not be constructor, prototype or __proto__'],
+    [{ overrides: { "package.office.upgrade-tools": { when: "host" } } }, 'Expected no excess property'],
+    [{ overrides: { "package.office.upgrade-tools": { enabled: "no" } } }, 'Expected boolean'],
+    [{ heartbeat: {} }, 'Expected no excess property'],
   ] as const) {
     expect(read("cron", wrong)).rejects.toThrow(message);
   }

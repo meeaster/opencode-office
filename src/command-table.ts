@@ -2,11 +2,12 @@ import { Result } from "effect";
 
 import type { PackageManifest } from "./loader/sources/manifest-schema.ts";
 
-/**
- * The first words of the CLI's own commands (src/cli.ts declares them; a test keeps the two equal),
- * with help and version: no package command starts with one.
- */
-export const reservedWords: ReadonlyArray<string> = ["help", "version", "init", "setup", "executor", "settings", "sync", "packages", "check", "refresh", "instructions", "context", "up", "down", "pin", "pair", "gui", "bump", "upgrade-tools", "update", "env", "host-opencode-upgrade"];
+/** First words owned by the launcher, applied dispatcher or installed command parser. */
+export const reservedWords: ReadonlyArray<string> = [
+  "help", "version", "init", "install", "update", "packages", "settings", "status", "up", "down", "applied",
+  "typecheck", "plan", "setup", "executor", "sync", "check", "refresh", "instructions", "context",
+  "pin", "pair", "gui", "bump", "upgrade-tools", "env",
+];
 
 /** The CLI's commands under a first word packages may use too: packages can name others under it. */
 export const reservedSubcommands: ReadonlyArray<readonly [string, string]> = [["opencode", "inspect"], ["tools", "postinstall"]];

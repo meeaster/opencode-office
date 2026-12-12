@@ -1,0 +1,54 @@
+import { expect, test } from "bun:test";
+import { existsSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { lifecycleProject } from "./lifecycle-project.fixture.ts";
+
+const stop = '{down: () => Effect.succeed(["stopped"])}';
+
+test("preflight skips drift, redirected providers and failed imports transitively before importing consumers; optional adapters never load during down", async () => {
+  using o = await lifecycleProject();
+  const probe = join(o.home, "probe");
+  const traced = 'appendFileSync(join(process.env.HOME,"probe"),"imported");';
+  o.pkg("provider", "{}");
+  o.pkg("consumer", stop, traced, 'requires: ["provider"]');
+  o.pkg("lender", "{}", 'if (existsSync(join(process.env.HOME,"fail"))) throw Error("lender on import");');
+  o.pkg("borrower", stop, traced, 'integrations: { lender: "./adapter.ts" }');
+  o.write("packages/local/borrower/adapter.ts", `
+    import { Package } from "@office/core/sdk";
+    import { Effect } from "effect";
+    import { appendFileSync } from "node:fs";
+    appendFileSync(process.env.HOME+"/probe","adapter");
+    export default Package.integration()({setup: () => Effect.void});
+  `);
+  o.pkg("third", stop);
+  o.select(["consumer", "borrower", "provider", "lender", "third"]);
+  o.sync();
+  expect(o.read("../home/probe")).toContain("adapter");
+  rmSync(probe);
+  const provider = join(o.dir, "packages/local/provider/index.ts");
+  const saved = join(o.home, "saved");
+  renameSync(provider, saved);
+  symlinkSync(saved, provider);
+  writeFileSync(join(o.home, "fail"), "");
+  const output = o.cli(1, "down");
+  expect(output).toContain("package provider: left out of shutdown");
+  expect(output).toContain("package consumer: left out of shutdown: depends on package provider");
+  expect(output).toContain("package lender: left out of shutdown: lender on import");
+  expect(output).toContain("package borrower: left out of shutdown: depends on package lender");
+  expect(output).toContain("package third: stopped");
+  expect(existsSync(probe)).toBe(false);
+  renameSync(saved, provider);
+  o.write("packages/local/provider/edited", "changed");
+  expect(o.cli(1, "down")).toContain("package contents changed");
+  expect(existsSync(probe)).toBe(false);
+  rmSync(join(o.dir, "packages/local/provider/edited"));
+  rmSync(join(o.home, "fail"));
+  expect(o.cli(0, "down")).toContain("package borrower: stopped");
+  expect(o.read("../home/probe")).toBe("importedimported");
+  o.select(["borrower"]);
+  o.sync();
+  rmSync(probe);
+  o.write("packages/local/lender/index.ts", 'throw Error("not selected")');
+  expect(o.cli(0, "down")).toContain("package borrower: stopped");
+  expect(o.read("../home/probe")).toBe("imported");
+}, 40_000);

@@ -17,9 +17,9 @@ import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { Mcp } from "@opencode/plugin/effect";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import type { MCPDomain } from "@opencode/plugin/effect/mcp";
-import { officeRootOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/sdk/applied-settings";
-import { readSecret, watchSecret } from "@office/secrets/applied";
-import type { SecretState } from "@office/secrets/applied";
+import { officeRootOf, packageFolderOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/core/sdk/applied-settings";
+import { readSecret, watchSecret } from "@office/core/secrets/applied";
+import type { SecretState } from "@office/core/secrets/applied";
 
 class DesignFileError extends Schema.TaggedError<DesignFileError>()("DesignFileError", {
   path: Schema.String,
@@ -69,7 +69,7 @@ const bothConnection =
   "Sessions reach it two ways: as the `doop` MCP server, with the agent key the office keeps encrypted, and through Executor, as the `doop` app's tools; both are described below. Use the `doop` MCP server's tools when this session has them: they are called directly, without Executor's search and approvals. Use the Executor app when the server has no tools and the user doesn't want to save a key, or when they ask for it. Keep to one of them within a task: they may connect different Doop accounts, and Doop attributes edits to the account that made them.";
 
 const noConnection =
-  "This office connects no sessions to it: there is no `doop` MCP server and no `doop` Executor app, so this session has no Doop tools. The user designs in the browser. To give sessions the tools, the office turns on `opencode_mcp` (the `doop` MCP server, with an agent key) or `executor_app` (the `doop` Executor app, with the executor package) in the design package's settings in office.yaml, and runs office sync.";
+  "This office connects no sessions to it: there is no `doop` MCP server and no `doop` Executor app, so this session has no Doop tools. The user designs in the browser. To give sessions the tools, the office turns on `opencode_mcp` (the `doop` MCP server, with an agent key) or `executor_app` (the `doop` Executor app, with the executor package) in the design package's settings in office.ts, and runs office sync.";
 
 interface Route {
   readonly connection: string;
@@ -157,8 +157,9 @@ export interface Host {
 export default Plugin.define({
   id: "design",
   effect: (ctx: Host) => Effect.gen(function* () {
+    const folder = yield* Effect.orDie(packageFolderOf(import.meta.dirname, "design"));
     const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
-    const skillFile = join(office, ".office/packages/design/skills/doop/SKILL.md");
+    const skillFile = join(folder, "skills/doop/SKILL.md");
     // Without applied settings there is no address to give yet: the skill and server are
     // registered once a sync applies them.
     const settings = yield* Ref.make(Option.none<Settings>());

@@ -1,5 +1,3 @@
-// How the repos package reads office.yaml's entries before anything checks them, as its access
-// declaration does: in order, each problem naming the entry, its field and the rule.
 import { expect, test } from "bun:test";
 import { Result } from "effect";
 import { readEntries } from "../settings.ts";
@@ -10,7 +8,7 @@ const problem = (entries: unknown) => {
   return Result.isFailure(read) ? read.failure : undefined;
 };
 
-test("entries are read in office.yaml's order; none is an empty list", () => {
+test("entries keep their declared order and default to an empty list", () => {
   const entries = [{ name: "site", description: "The website", url: "https://example.invalid/site.git", ref: "main" }, { name: "notes", description: "Notes" }];
 
   expect(readEntries({ entries })).toEqual(Result.succeed(entries));

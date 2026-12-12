@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { redactUrl } from "@office/sdk/redact-url";
+import { redactUrl } from "@office/core/sdk/redact-url";
 import { git } from "../../../test/support/git.ts";
 import { run } from "../../../test/support/effect.ts";
 import { inspect, syncCheckout } from "../checkouts.ts";

@@ -10,8 +10,9 @@ import type { Office } from "../office.ts";
 import { requestOpenCode } from "../features/opencode/opencode-request.ts";
 import type { OpenCodeAnswer } from "../features/opencode/opencode-request.ts";
 import { openDecodeOptions } from "../parse.ts";
+import { callerDirectory } from "../lib/env.ts";
 import { looseStruct } from "../schema.ts";
-import { commandOffice, exitStatus, inReader, OfficeFlag } from "./invocation.ts";
+import { commandOffice, exitStatus, Invocation, OfficeFlag } from "./invocation.ts";
 
 /** Every probe session's title. A run first deletes sessions with exactly this title, left by a crashed run. */
 export const probeTitle = "office context probe";
@@ -316,16 +317,16 @@ export const contextCommand = Command.make(
       Flag.atLeast(1),
     ),
   },
-  ({ models }) => inReader(Effect.gen(function* () {
+  ({ models }) => Effect.gen(function* () {
     const office = yield* commandOffice;
-    const report = yield* contextReport(office, process.cwd(), models);
+    const report = yield* contextReport(office, (yield* callerDirectory) ?? (yield* Invocation).projectDir, models);
 
     yield* Console.log(report.text);
 
     if (report.failed) {
       yield* exitStatus(1);
     }
-  })),
+  }),
 ).pipe(
   Command.withDescription("measure the tokens the office adds to the first request of a session in the current folder, against an empty folder, on the running OpenCode server. Repeat --model to compare models"),
   Command.withShortDescription("measure the tokens the office adds to the first request of a session in the current folder"),

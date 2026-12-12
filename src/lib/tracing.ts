@@ -6,7 +6,7 @@ import type { ChildProcessSpawner } from "effect/process";
 import { ChildProcess } from "effect/process";
 import { redactUrl } from "../../sdk/redact-url.ts";
 import { OfficeError } from "../office.ts";
-import { build } from "../tool.ts";
+import manifest from "../../package.json";
 import { traceParent, traceParentVariable } from "./env.ts";
 import { ActiveTrace, runAttributes, signalDeath } from "./trace.ts";
 import type { TraceTarget } from "./trace.ts";
@@ -194,7 +194,7 @@ export const withTracing = <A, E, R>(target: TraceTarget, program: Effect.Effect
   return yield* Effect.scoped(Effect.gen(function* () {
     const otlp = yield* OtlpTracer.make({
       url: `${target.url}/v1/traces`,
-      resource: { serviceName: "office", serviceVersion: (yield* build()).version, attributes },
+      resource: { serviceName: "office", serviceVersion: manifest.version, attributes },
       shutdownTimeout: "5 seconds",
     });
     const flusher = yield* OtlpExporter.Flusher;

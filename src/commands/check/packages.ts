@@ -7,19 +7,17 @@ import { packageComposeFile } from "../../features/compose/services.ts";
 import { executorAccess } from "../../features/executor/executor.ts";
 import { fragmentNotes, orphanFragments, strayFragments } from "../../features/mise-integration/delivery.ts";
 import { destinationProblems } from "../../features/mise-integration/projection.ts";
-import { cloneTarget, pluginClones, pluginProblem } from "../../features/opencode/delivery.ts";
+import { cloneTarget, pluginClones } from "../../features/opencode/delivery.ts";
+import { bundleChecks } from "../../features/opencode/inspect.ts";
 import { configFile, installedPanelNames, locate, panelDir, panelId, panelState, readPanelRecord, removalNote } from "../../features/opencode/desktop.ts";
 import { cloneFolder, entries as pluginEntries, entry as entryAt, pluginFolder, readCopies } from "../../features/opencode/ownership.ts";
 import type { Gathered } from "../../gather.ts";
 import { clones, unignoredFolders } from "../../layout.ts";
 import { officeInfo, packageHost } from "../../lifecycle-inputs.ts";
-import { packageLockProblems } from "../../loader/publication/publish.ts";
-import { sourceDrift } from "../../loader/sources/drift.ts";
-import { localFolders, pulledFolders, resolvePackages } from "../../loader/sources/selection.ts";
+import { pulledFolders } from "../../loader/sources/selection.ts";
 import { machineData, OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { decode } from "../../parse.ts";
-import { builtinPackages } from "../../tool.ts";
 import { anyFailure, messageOf } from "./context.ts";
 import type { Context, Report } from "./context.ts";
 import type { servicesRunning } from "./services.ts";
@@ -28,7 +26,7 @@ const exists = (path: string) => Effect.gen(function* () {
   return yield* (yield* FileSystem.FileSystem).exists(path);
 }).pipe(Effect.orElseSucceed(() => false));
 
-export const drift = Effect.fn("check.drift")(function* (office: Office, { loaded, claims, applied: appliedSettings }: Context) {
+export const drift = Effect.fn("check.drift")(function* (office: Office, { loaded, gathered: { selected }, applied: appliedSettings }: Context) {
   const problems: Array<string> = [];
   problems.push(...yield* unignoredFolders(office.dir));
 
@@ -42,13 +40,13 @@ export const drift = Effect.fn("check.drift")(function* (office: Office, { loade
   const cloned = new Set(office.plugins.map(plugin => plugin.name));
 
   for (const name of copies) {
-    if (!loaded.unread.has(name) && !loaded.plugins.has(name)) {
+    if (!loaded.plugins.has(name)) {
       problems.push(`${pluginFolder}/${name} is a copy of no declared package plugin (office sync removes it)`);
     }
   }
 
   for (const { name, office: owned, target, copied } of yield* pluginEntries(office, copies)) {
-    if (copied || !owned || target === undefined || loaded.unread.has(name) || loaded.plugins.has(name) || (cloned.has(name) && target === cloneTarget(name))) {
+    if (copied || !owned || target === undefined || loaded.plugins.has(name) || (cloned.has(name) && target === cloneTarget(name))) {
       continue;
     }
     problems.push(`${pluginFolder}/${name} links to ${target}, the plugin of no declared package or clone (office sync removes it)`);
@@ -62,26 +60,15 @@ export const drift = Effect.fn("check.drift")(function* (office: Office, { loade
     }
   }
 
-  const { packages } = yield* resolvePackages(office);
-  const builtins = yield* builtinPackages();
-
-  for (const folder of yield* localFolders(office)) {
-    if (builtins.includes(folder)) {
-      problems.push(`packages/${folder}/ has the name of a built-in package, which an entry without repo always means; rename the folder and the package name in its definition and office.yaml`);
-    } else if (!packages.some((item) => item.kind === "local" && item.entry.name === folder)) {
-      problems.push(`packages/${folder}/ is not a package in office.yaml, so its plugin isn't linked`);
-    }
-  }
-
   for (const folder of yield* pulledFolders(office)) {
-    if (!loaded.unread.has(folder) && !packages.some((item) => item.kind !== "local" && item.entry.name === folder)) {
-      problems.push(`.office/packages/${folder}/ is a package office.yaml no longer lists (office sync removes it)`);
+    if (!selected.has(folder)) {
+      problems.push(`.office/packages/${folder}/ is not in the current selection`);
     }
   }
 
-  const listed = [...loaded.selected];
+  const listed = [...selected];
 
-  problems.push(...yield* orphanFragments(office, listed), ...yield* strayFragments(office), ...yield* packageLockProblems(office), ...staleApplied(appliedSettings, loaded.selected));
+  problems.push(...yield* orphanFragments(office, listed), ...yield* strayFragments(office), ...staleApplied(appliedSettings, selected));
 
   return problems;
 });
@@ -104,40 +91,17 @@ export const withdrawnClones = Effect.fn("check.withdrawnClones")(function* (off
   }
 });
 
-/**
- * One line per package: its kind and where it came from, whether a pulled-in copy was edited,
- * whether its settings are valid and applied, its mise tools, and its delivered plugin.
- */
-export const packageChecks = Effect.fn("check.packageChecks")(function* (office: Office, report: Report, { gathered, loaded, claims, applied }: Context, running: ReturnType<typeof servicesRunning>) {
-  const { installed, plugins } = loaded;
-  const problems = [...gathered.problems, ...loaded.problems.filter(problem => !gathered.problems.some(known => known.message === problem.message))];
-  const shared = sharedNamespaces(installed);
-  const copies = yield* readCopies(office);
-  const { packages } = yield* resolvePackages(office);
-  const reported = new Set<string>();
-  // Asked of Docker only when a package has services; without Docker, nothing runs.
+export const packageChecks = Effect.fn("check.packageChecks")(function* (office: Office, report: Report, { desired, gathered, loaded, applied }: Context, running: ReturnType<typeof servicesRunning>) {
+  const shared = sharedNamespaces(gathered.packages);
+  const verify = yield* bundleChecks(office, yield* readCopies(office));
   const runningServices = anyFailure(running).pipe(Effect.orElseSucceed((): Array<string> => []));
 
-  for (const resolved of packages) {
-    const { entry, kind, dir } = resolved;
-
-    reported.add(entry.name);
-
-    const item = installed.find((candidate) => candidate.entry.name === entry.name);
-    const own = problems.flatMap(problem => problem.packages.includes(entry.name) ? [problem.message] : []);
-
-    if (item === undefined) {
-      yield* report(false, `package ${entry.name}`, own.join("; ") || (loaded.blocked ? "not loaded: other selected packages failed the checks before loading" : ""));
-
-      continue;
-    }
-
-    const notes: Array<string> = [kind === "local" ? `the office's own, in ${relative(office.dir, dir)}/` : `${kind}, in ${relative(office.dir, dir)}/`];
-    const { ok: sourceOk, copyNotes } = yield* sourceDrift(resolved);
+  for (const [index, item] of gathered.packages.entries()) {
+    const { entry } = item;
     const difference = appliedDifference(applied, item);
-
-    notes.push(...copyNotes, difference === undefined ? "settings valid and applied" : `settings valid, but ${difference}`);
-    let ok = sourceOk && own.length === 0 && difference === undefined;
+    const notes = [desired.origins[index].collection, "delivery verified",
+      difference === undefined ? "settings valid and applied" : `settings valid, but ${difference}`];
+    let ok = difference === undefined;
 
     const services = yield* serviceStatus(office, item);
     const sharing = shared.get(entry.name);
@@ -165,54 +129,28 @@ export const packageChecks = Effect.fn("check.packageChecks")(function* (office:
 
     // A version the office changed is its own pin, not drift: only a missing tool, or one below
     // what the package needs, is.
-    const claimed = claims?.packages.find((candidate) => candidate.entry.name === entry.name);
-
-    if (claimed) {
-      const tools = yield* fragmentNotes(office, claimed);
-
-      notes.push(...tools.notes);
-
-      if (!tools.ok) {
-        ok = false;
-      }
+    const tools = yield* fragmentNotes(office, item);
+    notes.push(...tools.notes);
+    if (!tools.ok) {
+      ok = false;
     }
 
-    const plugin = plugins.get(entry.name);
-
-    if (plugin) {
-      const problem = yield* pluginProblem(office, entry.name, plugin, copies);
-
-      notes.push(problem ?? `plugin ${{ copy: "copied to", bundle: "bundled to", link: "linked as" }[plugin.kind]} ${pluginFolder}/${entry.name} (office-wide discovery)`);
-
+    if (loaded.plugins.has(entry.name)) {
+      const problem = yield* verify(entry.name);
+      notes.push(problem ?? `plugin bundled to ${pluginFolder}/${entry.name} (office-wide discovery)`);
       if (problem) {
         ok = false;
       }
     }
 
-    notes.push(...own);
     yield* report(ok, `package ${entry.name}`, notes.join("; "));
   }
 
-  // Entries that resolve to no package, such as a required built-in listed by name.
-  for (const problem of problems) {
-    for (const name of problem.packages) {
-      if (!reported.has(name)) {
-        yield* report(false, `package ${name}`, problem.message);
-      }
-    }
-  }
-
-  if (!claims) {
-    yield* report("warn", "package claims", `not checked while a package doesn't load: the fragments in .office/mise/, machine destinations, and packages' own check functions; fix the packages above, then office check`);
-
-    return;
-  }
-
-  for (const error of yield* destinationProblems(office, claims.packages)) {
+  for (const error of yield* destinationProblems(office, gathered.packages)) {
     yield* report(false, "machine destinations", error);
   }
 
-  yield* packageCheckFunctions(office, report, claims);
+  yield* packageCheckFunctions(office, report, gathered);
 });
 
 /** What a `check` function may return: a list of problems. */
@@ -320,8 +258,7 @@ export const panelChecks = Effect.fn("check.panelChecks")(function* (office: Off
   for (const name of yield* installedPanelNames(machine)) {
     const record = yield* readPanelRecord(machine, name);
 
-    // An unread package is still selected; its registration is unknown, so give no removal advice.
-    if (panels.some((panel) => panel.name === name) || plan.unread.has(name) || record?.dir !== office.dir || record.office !== office.name) {
+    if (panels.some((panel) => panel.name === name) || record?.dir !== office.dir || record.office !== office.name) {
       continue;
     }
 

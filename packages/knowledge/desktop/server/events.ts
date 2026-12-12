@@ -1,6 +1,6 @@
 import { dirname, join, relative } from "node:path";
 import { Effect, FileSystem, Queue, Stream } from "effect";
-import type { DesktopEvents } from "@office/desktop";
+import type { DesktopEvents } from "@office/core/desktop/handles";
 import { kind, reviewFolder } from "./api.ts";
 
 const watch = Effect.fnUntraced(function* (root: string, review: boolean, invalidate: () => void) {

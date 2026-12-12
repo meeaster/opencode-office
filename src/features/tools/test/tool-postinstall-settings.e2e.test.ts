@@ -1,0 +1,36 @@
+import { expect, test } from "bun:test";
+import { existsSync, renameSync } from "node:fs";
+import { join } from "node:path";
+import { lifecycleProject } from "../../../../test/e2e/lifecycle-project.fixture.ts";
+import { example, ran, read, script } from "./tool-postinstall.fixture.ts";
+
+test("published settings and scripts invalidate receipts, failed generation leaves the delivered skill intact", async () => {
+  using f = await lifecycleProject();
+  const { original, select, folder, receipt, delivery } = await example(f);
+  f.sync();
+  expect(f.cli(0, "up")).toContain(ran);
+  expect(f.cli(0, "up")).not.toContain(ran);
+  f.write(script, original + "\n");
+  f.sync();
+  expect(f.cli(0, "up")).toContain(ran);
+  select("revised");
+  f.sync();
+  expect(f.cli(0, "up")).toContain(ran);
+  expect(read(join(delivery, "SKILL.md"))).toContain('profile: "revised"');
+  const goodKey = read(receipt);
+  f.write(script, `${original.replace("Review profile:", "Replacement profile:")}\nthrow new Error("collection failed");\n`);
+  f.sync();
+  const failure = f.cli(0, "up");
+  expect(failure).toContain("postinstall scripts/spec-review.ts failed: exited 1");
+  expect(failure).toContain("Executor running");
+  expect(read(receipt)).toBe(goodKey);
+  expect(read(join(folder, "spec-review/SKILL.md"))).toContain("Replacement profile:");
+  expect(read(join(delivery, "SKILL.md"))).toContain('Review profile: "revised"');
+  expect(f.cli(1, "tools", "postinstall", "spec-kit")).toContain("failed: exited 1");
+  renameSync(folder, folder + ".away");
+  expect(f.sync()).toContain("enabled skills spec-review are deferred");
+  expect(existsSync(delivery)).toBe(true);
+  renameSync(folder + ".away", folder);
+  select("revised", ["spec-review", "typo"]);
+  expect(f.cli(1, "sync", "--packages")).toContain("skill typo is enabled, but no source offers it");
+}, 60_000);

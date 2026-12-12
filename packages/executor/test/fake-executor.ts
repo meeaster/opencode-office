@@ -4,7 +4,7 @@ import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
 import { Effect, Redacted, Schema } from "effect";
-import type { ExecutorAccess, OpenCodeLink } from "@office/sdk";
+import type { ExecutorAccess, OpenCodeLink } from "@office/core/sdk";
 import { client } from "../../../src/features/executor/executor.ts";
 import type { Call } from "../../../src/features/executor/executor.ts";
 import { httpClient } from "../../../src/lib/http.ts";

@@ -1,9 +1,9 @@
 import { join } from "node:path";
 import { Effect, FileSystem, Schema } from "effect";
-import { mise } from "@office/mise-integration";
-import { Package, PackageError } from "@office/sdk";
-import { seeds } from "@office/seeds";
-import { tools } from "@office/tools";
+import { mise } from "@office/core/mise-integration/handles";
+import { Package, PackageError } from "@office/core/sdk";
+import { seeds } from "@office/core/seeds/handles";
+import { tools } from "@office/core/tools/handles";
 import { marker } from "./pins.ts";
 
 const plugins = ["git", "zsh-autosuggestions", "zsh-bat", "fast-syntax-highlighting"] as const;
@@ -34,7 +34,14 @@ export default Package.define({
     const fs = yield* FileSystem.FileSystem;
     const dir = join(office.dir, ".office/data/shell");
     const theme = settings.theme === "disabled" ? "" : "powerlevel10k/powerlevel10k";
+    const path = join(dir, "settings.zsh");
+    const text = `ZSH_THEME='${theme}'\nplugins=(${settings.plugins.join(" ")})\n`;
+    const current = yield* fs.lstat(path).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
+    if (current?.type === "File" && Buffer.from(text).equals(yield* fs.readFile(path))) {
+      return;
+    }
+
     yield* fs.makeDirectory(dir, { recursive: true });
-    yield* fs.writeFileString(join(dir, "settings.zsh"), `ZSH_THEME='${theme}'\nplugins=(${settings.plugins.join(" ")})\n`);
+    yield* fs.writeFileString(path, text);
   }).pipe(Effect.catchTag("PlatformError", error => Effect.fail(new PackageError({ message: error.message })))),
 });

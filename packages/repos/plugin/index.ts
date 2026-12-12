@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { Effect, Ref, Schema } from "effect";
 import { Plugin } from "@opencode/plugin/effect";
 import type { SessionDomain } from "@opencode/plugin/effect/session";
-import { officeRootOf, readAppliedSettingsAs } from "@office/sdk/applied-settings";
+import { officeRootOf, readAppliedSettingsAs } from "@office/core/sdk/applied-settings";
 import { checkoutPath, checkoutRoot, settingsSchema } from "../settings.ts";
 import type { Entry } from "../settings.ts";
 
@@ -45,7 +45,7 @@ const found = Effect.fn("repos.found")(function* (office: string, entry: Entry) 
   });
 });
 
-/** The session text: every entry, in office.yaml's order, with whether its checkout is here; "" without entries. */
+/** The session text: every entry, in the last sync's order, with whether its checkout is here; "" without entries. */
 const inventory = Effect.fn("repos.inventory")(function* (office: string, entries: ReadonlyArray<Entry>) {
   if (entries.length === 0) {
     return "";
@@ -59,7 +59,7 @@ const inventory = Effect.fn("repos.inventory")(function* (office: string, entrie
   return [
     "# Working repositories",
     "",
-    `The office's working repositories, declared under the \`repos\` package's \`settings.entries\` in \`office.yaml\`: checkouts under \`${checkoutRoot}/\` to edit, commit and push in. Paths are relative to the office root. Full \`office sync\` clones a missing one that has a URL and fetches the others without changing their branch, index or files; one without a URL is the owner's to create. A checkout's own instructions apply in sessions started inside it.`,
+    `The office's working repositories, from the last sync of \`Repos({ entries })\` in \`office.ts\`: checkouts under \`${checkoutRoot}/\` to edit, commit and push in. Paths are relative to the office root. Full \`office sync\` clones a missing one that has a URL and fetches the others without changing their branch, index or files; one without a URL is the owner's to create. A checkout's own instructions apply in sessions started inside it.`,
     "",
     ...lines,
   ].join("\n");

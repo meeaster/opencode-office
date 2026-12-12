@@ -1,139 +1,81 @@
-import { officeCommand } from "../../support/cli.ts";
-import { Result } from "effect";
 import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Effect } from "effect";
 
-import { parse } from "yaml";
+import { ageFor, upgradeTools } from "../../../src/commands/upgrade.ts";
+import { toolInputs } from "../../../src/runtime-policy.ts";
+import { defaultPins } from "../../../src/versions.ts";
+import { silentStage } from "../../../src/report/index.ts";
+import { fakeMise, miseFailure } from "../../support/mise.ts";
+import { failureOf, run } from "../../support/effect.ts";
+import { writeRuntimeLock } from "../../support/runtime-lock.ts";
+import { sharedToolsLock } from "../../support/test-package.ts";
+import { readUnit, unitMise, unitProject, writeUnit } from "../../support/typed-unit.ts";
 
-import { decode } from "../../../src/parse.ts";
-import { OfficeConfig, resolveTools } from "../../../src/schema.ts";
-import { ageFor, setVersions } from "../../../src/commands/upgrade.ts";
-import { readOffice } from "../../support/office.ts";
+const capture = (lines: Array<string>) => (line: string) => Effect.sync(() => { lines.push(line); });
 
-/** `setVersions`' text, for an edit it can make. */
-const edited = (...args: Parameters<typeof setVersions>) => Result.getOrThrow(setVersions(...args));
-
-/** The runtimes' versions an office.yaml asks for, read back through the schema (with a server, which these texts leave out). */
-function versionsOf(text: string) {
-  const result = decode(OfficeConfig, { opencode: { url: "http://127.0.0.1:49374" }, ...parse(text) });
-
-  if (Result.isFailure(result)) {
-    throw new Error(result.failure.join("\n"));
-  }
-
-  return Object.fromEntries(Object.entries(resolveTools(result.success).runtimes).map(([tool, runtime]) => [tool, runtime.version]));
-}
-
-test("upgrade-tools changes only the version of each form of a tools entry, keeping comments, quotes and layout", () => {
-  const text = `name: t
-# The tools.
-tools:
-  mise: '2026.11.9'  # short, quoted
-  executor:
-    # Betas almost daily.
-    minimum_release_age: 7d
-    version: "2.0.0-beta.49"
-  sfw: { version: 1.16.0, enabled: false }
-# After tools.
-plugins: []
-`;
-
-  const result = edited(text, [
-    { tool: "executor", to: "2.0.0-beta.52" },
-    { tool: "mise", to: "2026.11.10" },
-    { tool: "sfw", to: "1.17.0" },
-  ]);
-
-  expect(result).toBe(`name: t
-# The tools.
-tools:
-  mise: '2026.11.10'  # short, quoted
-  executor:
-    # Betas almost daily.
-    minimum_release_age: 7d
-    version: "2.0.0-beta.52"
-  sfw: { version: 1.17.0, enabled: false }
-# After tools.
-plugins: []
-`);
-  expect(versionsOf(result)).toEqual({ executor: "2.0.0-beta.52", mise: "2026.11.10", sfw: "1.17.0" });
-
-  const block = "name: t\ntools:\n  mise: 2026.11.9\n  sfw:\n    minimum_release_age: 1d\nplugins: []\n";
-
-  expect(edited(block, [{ tool: "mise", to: "2026.11.10" }, { tool: "sfw", to: "1.17.0" }])).toBe("name: t\ntools:\n  mise: 2026.11.10\n  sfw:\n    version: 1.17.0\n    minimum_release_age: 1d\nplugins: []\n");
-});
-
-test("a runtime tools doesn't list is added after its last entry, in the short form", () => {
-  const text = "name: t\ntools:\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n# Next.\nplugins: []\n";
-
-  expect(edited(text, [{ tool: "sfw", to: "1.17.0" }])).toBe("name: t\ntools:\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n  sfw: 1.17.0\n# Next.\nplugins: []\n");
-  expect(edited("name: t\ntools:\n    mise: 2026.11.9", [{ tool: "sfw", to: "1.17.0" }])).toBe("name: t\ntools:\n    mise: 2026.11.9\n    sfw: 1.17.0\n");
-});
-
-test("a tools block the writer can't edit safely is left for the user", () => {
-  expect(setVersions("name: t\ntools: { mise: 2026.11.9 }\n", [{ tool: "sfw", to: "1.17.0" }])).toEqual(Result.fail("set tools.sfw to 1.17.0 in office.yaml by hand"));
-});
-
-test("batch lookup honors the age and leaves ranges and failed installs alone; machine.toml waits until the packages load", () => {
-  const dir = mkdtempSync(join(tmpdir(), "office-upgrade-"));
+test("batch lookup honors the age and leaves ranges and failed installs alone; a stale shared policy holds machine.toml", async () => {
+  const root = mkdtempSync(join(tmpdir(), "office-upgrade-"));
+  const dir = join(root, "studio");
   const project = '[tools]\nnode = "20"\njq = "1.7.1" # required\ngh = "2.75.0"\n';
   const machine = '[tools]\nnode = "18.0.0"\n';
 
   try {
-    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\nminimum_release_age: 5d\n");
+    writeUnit(dir, { standard: { tools: {
+      executor: { pin: defaultPins.executor.version }, mise: { pin: defaultPins.mise.version }, sfw: { pin: defaultPins.sfw.version },
+    } } });
+    const { office, gather } = await run(unitProject(dir, 120).pipe(Effect.provide(unitMise(dir))));
+    writeFileSync(join(dir, "office.lock"), sharedToolsLock());
+    await writeRuntimeLock(office);
     writeFileSync(join(dir, "mise.toml"), project);
     writeFileSync(join(dir, "machine.toml"), machine);
-    writeFileSync(join(dir, "mise"), `#!/bin/sh
-case "$1" in
-  --version) echo 9999.1.0 ;;
-  outdated)
-    echo "$MISE_MINIMUM_RELEASE_AGE $*" >> batches
-    case "$*" in
-      *node@20*) echo '{"node":{"requested":"20","current":"20.5.0","latest":"24.0.0"},"jq":{"requested":"1.7.1","current":"1.7.1","latest":"1.8.0"},"gh":{"requested":"2.75.0","current":"2.75.0","latest":"2.80.0"}}' ;;
-      *) echo '{"node":{"requested":"18.0.0","current":null,"latest":"24.0.0"}}' ;;
-    esac ;;
-  latest) [ "$2" = node@18.0.0 ] && echo 18.0.0 ;;
-  install) [ "$2" != gh@2.80.0 ] ;;
-  *) exit 1 ;;
-esac
-`, { mode: 0o755 });
-
-    const result = Bun.spawnSync([...officeCommand(), "upgrade-tools"], {
-      cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, XDG_DATA_HOME: dir },
+    const mise = fakeMise({ executable: "mise" }, {
+      outdated: () => Effect.succeed({ unchecked: [], rows: {
+        node: { requested: "20", current: "20.5.0", latest: "24.0.0" },
+        jq: { requested: "1.7.1", current: "1.7.1", latest: "1.8.0" },
+        gh: { requested: "2.75.0", current: "2.75.0", latest: "2.80.0" },
+      } }),
+      install: (_command, _dir, specs) => specs.includes("gh@2.80.0") ? Effect.fail(miseFailure("install failed")) : Effect.void,
     });
-
-    expect(result.exitCode).toBe(1);
-    expect(result.stdout.toString()).toContain("gh 2.75.0 → 2.80.0: install failed");
-    expect(result.stdout.toString()).toContain("so their shared tools aren't bumped and machine.toml is left as it is");
-    expect(readFileSync(join(dir, "batches"), "utf8").trim().split("\n")).toEqual([
-      "5d outdated --bump --json -- node@20 jq@1.7.1 gh@2.75.0",
-    ]);
+    const errors: Array<string> = [];
+    const warnings: Array<string> = [];
+    const stage = { ...silentStage, error: capture(errors), warn: capture(warnings) };
+    const options = { commit: false, applied: true, packages: toolInputs(gather.packages) };
+    await failureOf(upgradeTools(office, stage, options).pipe(Effect.provide(mise.layer)));
+    expect(errors).toEqual([expect.stringContaining("gh 2.75.0 → 2.80.0: install failed")]);
+    expect(warnings.join("\n")).toContain("Skipped shared tools and machine.toml: office.lock no longer matches the applied tool demands");
+    expect(mise.asked("outdated").map(call => call.args)).toEqual([["mise", dir, ["node@20", "jq@1.7.1", "gh@2.75.0"], "120h"]]);
     expect(readFileSync(join(dir, "mise.toml"), "utf8")).toBe(project.replace("1.7.1", "1.8.0"));
     expect(readFileSync(join(dir, "machine.toml"), "utf8")).toBe(machine);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
 test("upgrade-tools waits a runtime's own age, else the office's, and the office's for every mise tool", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "office-upgrade-ages-"));
+  const root = mkdtempSync(join(tmpdir(), "office-upgrade-ages-"));
+  const dir = join(root, "studio");
 
   try {
-    writeFileSync(join(dir, "office.yaml"), "name: ages\nopencode: { url: http://127.0.0.1:49374 }\n");
-    expect(ageFor(await readOffice(dir))).toBe("3d");
-    expect(ageFor(await readOffice(dir), "sfw")).toBe("3d");
+    writeUnit(dir);
+    const defaults = (await readUnit(dir)).office;
+    expect(ageFor(defaults)).toBe("72h");
+    expect(ageFor(defaults, "sfw")).toBe("72h");
+    expect(ageFor(defaults, "executor")).toBe("7d");
 
-    writeFileSync(join(dir, "office.yaml"), "name: ages\nopencode: { url: http://127.0.0.1:49374 }\nminimum_release_age: 1d\ntools:\n  sfw: { version: 1.16.0, minimum_release_age: 0d }\n  executor:\n    version: 2.0.0-beta.49\n    minimum_release_age: 7d\n  mise: 2026.11.9\n");
-
-    const office = await readOffice(dir);
-
-    expect(ageFor(office)).toBe("1d");
+    writeUnit(dir, { standard: { tools: {
+      sfw: { track: "release", minimum_release_age: "0d" },
+      executor: { track: "release", minimum_release_age: "9d" },
+      mise: { pin: defaultPins.mise.version },
+    } } });
+    const { office } = await run(unitProject(dir, 24).pipe(Effect.provide(unitMise(dir))));
+    expect(ageFor(office)).toBe("24h");
     expect(ageFor(office, "sfw")).toBe("0d");
-    expect(ageFor(office, "executor")).toBe("7d");
-    expect(ageFor(office, "mise")).toBe("1d");
+    expect(ageFor(office, "executor")).toBe("9d");
+    expect(ageFor(office, "mise")).toBe("24h");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 });

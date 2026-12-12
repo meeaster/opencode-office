@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 
-OFFICE = Path(__file__).resolve().parents[4]
+PACKAGE = Path(__file__).resolve().parents[1]
 DAY = 86_400_000
 PAGE_SIZE = 12_000
 
@@ -159,7 +159,7 @@ def complete(state, finish, receipt, office):
     with state:
         state.execute("BEGIN IMMEDIATE")
         window(state, finish)
-        checker = office / ".office/packages/knowledge/skills/knowledge-base/scripts/kb.mjs"
+        checker = PACKAGE / "skills/knowledge-base/scripts/kb.mjs"
         subprocess.run(["bun", checker, "check", office / "knowledge"], check=True, stdout=sys.stderr)
         state.execute("UPDATE review SET receipt=?, sessions='[]' WHERE finish=?", (receipt, finish))
 
@@ -168,6 +168,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("begin")
+    commands.add_parser("models")
     listing = commands.add_parser("list")
     listing.add_argument("window", type=int)
     listing.add_argument("--index", type=int, default=0)
@@ -187,15 +188,20 @@ def main():
     finish.add_argument("window", type=int)
     finish.add_argument("receipt")
     args = parser.parse_args()
-    with closing(state_db(OFFICE)) as state:
+    office = next((path.parent for path in PACKAGE.parents if path.name == ".office"), None)
+    if office is None or PACKAGE.parent.parent != office / ".office/runtime/plugins/knowledge":
+        raise ValueError("run the scanner from the retained knowledge plugin")
+    if args.action in ("begin", "models"):
+        settings = json.loads((PACKAGE.parent / "settings.json").read_text())["packages"]["knowledge"]["maintenance"]
+        if args.action == "models":
+            return settings["models"]
+    with closing(state_db(office)) as state:
         if args.action == "finish":
-            complete(state, args.window, args.receipt, OFFICE)
+            complete(state, args.window, args.receipt, office)
             return {"completed": args.window}
         with closing(open_history()) as history:
             if args.action == "begin":
-                settings = json.loads(subprocess.check_output(
-                    ["office", "settings", "get", "knowledge", "--office", OFFICE], text=True))
-                directories = [str((OFFICE / path).resolve()) for path in settings["maintenance"]["directories"]]
+                directories = [str((office / path).resolve()) for path in settings["directories"]]
                 end = begin(state, history, directories, int(time.time() * 1000) - 1000)
                 start, sessions = window(state, end)
                 return {"window": end, "since": start, "sessions": len(sessions)}

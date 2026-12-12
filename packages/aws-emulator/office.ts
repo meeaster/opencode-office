@@ -1,8 +1,8 @@
 import { Effect, Schema } from "effect";
-import { opencode } from "@office/opencode";
-import { Package } from "@office/sdk";
-import { references } from "@office/references";
-import { tools } from "@office/tools";
+import { opencode } from "@office/core/opencode/handles";
+import { Package } from "@office/core/sdk";
+import { references } from "@office/core/references/handles";
+import { tools } from "@office/core/tools/handles";
 import { flociSource } from "./source.ts";
 
 const settings = Schema.Struct({

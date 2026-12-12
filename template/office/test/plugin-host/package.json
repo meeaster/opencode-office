@@ -1,0 +1,8 @@
+{
+  "name": "office-plugin-tests",
+  "private": true,
+  "devDependencies": {
+    "@effect/platform-bun": "4.1.0",
+    "effect": "4.1.0"
+  }
+}

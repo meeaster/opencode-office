@@ -1,6 +1,5 @@
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { Effect, FileSystem, Option, Result, Schema } from "effect";
-import { editorLinks } from "./loader/installed/links.ts";
 import { git, runGit } from "./git.ts";
 import { officeFailure } from "./features/opencode/files.ts";
 import { officeEntries } from "./features/opencode/ownership.ts";
@@ -65,7 +64,7 @@ const unlocated = "could not locate the office repository's info/exclude; Office
  */
 export const excludePlumbing = Effect.fn("excludePlumbing")(function* (office: Office, committed: ReadonlyArray<string>, excluded: ReadonlyArray<string> = []) {
   const paths = [...new Set([...yield* officeEntries(office), ...excluded])].sort();
-  const wanted = ["/.office/*", runtimeLine, ...[...committed].sort().map(folder => `!/${folder}`), `/${dirname(editorLinks)}/`, ...paths.map(literal)];
+  const wanted = ["/.office/*", runtimeLine, ...[...committed].sort().map(folder => `!/${folder}`), ...paths.map(literal)];
 
   return yield* editExcludeBlock(office, () => wanted);
 }, officeFailure);

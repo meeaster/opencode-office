@@ -5,9 +5,9 @@
 // session the inventory, missing checkouts included. Withdrawing an entry, or the package, leaves its checkout.
 import { join } from "node:path";
 import { Effect, Result } from "effect";
-import { opencode } from "@office/opencode";
-import { Package, PackageError } from "@office/sdk";
-import type { Problem } from "@office/sdk";
+import { opencode } from "@office/core/opencode/handles";
+import { Package, PackageError } from "@office/core/sdk";
+import type { Problem } from "@office/core/sdk";
 import { inspect, originProblem, syncCheckout } from "./checkouts.ts";
 import { checkoutPath, checkoutRoot, settingsSchema, uniqueEntries } from "./settings.ts";
 import type { Entry } from "./settings.ts";

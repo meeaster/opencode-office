@@ -1,130 +1,100 @@
-// What a package gets from @office/sdk in the compiled office: the executable's own SDK.
-import { expect, test } from "bun:test";
-import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { definitionFixture } from "../support/package-definition.fixture.ts";
-import { definitionText, settingsSchema, writePackage } from "../support/test-package.ts";
+import { standardProgram, typedProject } from "../support/typed-project.ts";
+import { declaration } from "./package-command.fixture.ts";
 
-const { exe, write, fixture } = definitionFixture({ second: false });
-const read = (path: string) => readFileSync(path, "utf8");
+setDefaultTimeout(30_000);
 
-test("a package gets the executable's SDK, not a working stand-in on disk", () => {
-  const { dir, env, probe, cli, select } = fixture("sdk-stand-in");
-  const sdk = join(dir, ".office/node_modules/@office/sdk");
+test("a package named sdk can use the installed core SDK, but a stand-in definition cannot be selected", async () => {
+  using f = await typedProject();
+  f.write("office.ts", standardProgram('import Sdk from "@fixture/local";', "yield* Sdk();"));
+  f.write("packages/local/index.ts", declaration("sdk", `{
+    commands: { "sdk show": { summary: "Show SDK", result: () => Effect.succeed("real SDK") } },
+  }`));
+  f.cli(0, "sync", "--packages");
+  expect(f.cli(0, "sdk", "show")).toBe("real SDK\n");
+  expect(f.cli(0, "--help")).toMatch(/sdk show\s+Show SDK/);
+  const applied = f.read(".office/packages/sdk/index.ts");
 
-  select("  - name: notes\n");
-  writePackage(join(dir, "packages/notes/office.ts"), definitionText('{commands:{"notes show":{summary:"Show notes",run: () => Effect.sync(() => console.log("notes shown"))}}}'));
-  cli(0, "sync");
-
-  // A working SDK whose Package.define leaves a marker, in place of the copy sync wrote.
-  rmSync(sdk, { recursive: true });
-  write(join(sdk, "package.json"), JSON.stringify({ name: "@office/sdk", type: "module", exports: { ".": "./index.js" } }));
-  write(join(sdk, "index.js"), String.raw`import {appendFileSync} from "node:fs"; export const Package = {define(d){appendFileSync(process.env.PROBE,"stand-in\n"); return d}}; export const Registry = {define: r => r};`);
-  // It does work when it is what loads.
-  const direct = Bun.spawnSync([process.execPath, "-e", `(await import(${JSON.stringify(join(sdk, "index.js"))})).Package.define({})`], { env });
-  expect(direct.exitCode, direct.stderr.toString()).toBe(0);
-  expect(existsSync(probe)).toBe(true);
-  rmSync(probe);
-
-  expect(cli(0, "notes", "show")).toContain("notes shown");
-  expect(cli(0, "--help").split("\n")).toContainEqual(expect.stringMatching(/^\s+notes show\s+Show notes$/));
-  const check = cli(0, "check");
-  expect(check).toMatch(/^ok\s+package notes\b/m);
-  expect(check).not.toMatch(/^FAIL\s+package/m);
-  cli(0, "sync");
-  expect(existsSync(probe)).toBe(false);
+  f.write("packages/local/index.ts", `
+    import { Package } from "@office/core/sdk";
+    const standIn = { define: definition => definition };
+    export default Package.declare(import.meta.url, { id: "sdk", description: "Stand-in" }, standIn.define({}));
+  `);
+  expect(f.cli(1, "sync", "--packages")).toContain("Package.declare requires a Package.define from the same SDK");
+  expect(f.read(".office/packages/sdk/index.ts")).toBe(applied);
 });
 
-test("with one package's setting made invalid after a sync, no setup runs: its command and sync fail, nothing is published, help lists the commands", () => {
-  const { dir, env, select } = fixture("sdk-settings");
-  const marker = join(dir, "first-setup");
-  const installed = join(dir, ".office/packages/office");
+test("invalid settings stop selection before setup or publication, including for help and commands", async () => {
+  using f = await typedProject();
+  const marker = join(f.dir, "first-setup");
+  f.write("packages/local/first/index.ts", declaration("first", `{
+    setup: () => Effect.sync(() => writeFileSync(${JSON.stringify(marker)}, "setup")),
+    commands: { "first show": { summary: "Show first", result: () => Effect.succeed("first shown") } },
+  }`, 'import { writeFileSync } from "node:fs";'));
+  const second = "packages/local/second/index.ts";
+  f.write(second, declaration("second", "{ settings: Schema.Struct({ port: Schema.Number }) }"));
+  const select = (port: number | string) => f.write("office.ts", standardProgram(`
+    import First from "./packages/local/first/index.ts";
+    import Second from "./packages/local/second/index.ts";
+  `, `yield* First(); yield* Second({ port: ${JSON.stringify(port)} });`));
 
-  writePackage(join(dir, "packages/first/office.ts"), definitionText(String.raw`{setup: () => Effect.sync(() => appendFileSync(process.env.FIRST_MARKER,"set up\n")),commands:{"first show":{summary:"Show first",run: () => Effect.sync(() => console.log("first shown"))}}}`, 'import {appendFileSync} from "node:fs";'));
-  writePackage(join(dir, "packages/second/office.ts"), definitionText(`{settings:${settingsSchema({ port: 4566 })}}`));
-  select("  - name: first\n  - name: second\n    settings: {port: 4600}\n");
-
-  const run = (status: number, ...args: Array<string>) => {
-    const result = Bun.spawnSync([exe, "--office", dir, ...args], { cwd: dir, env: { ...env, FIRST_MARKER: marker } });
-    const output = result.stdout.toString() + result.stderr.toString();
-
-    expect(result.exitCode, output).toBe(status);
-
-    return output;
-  };
-
-  run(0, "sync");
-  expect(existsSync(marker)).toBe(true);
+  select(4600);
+  f.cli(0, "sync", "--packages");
+  expect(f.read("first-setup")).toBe("setup");
   rmSync(marker);
-  const before = lstatSync(installed).ino;
-
-  select("  - name: first\n  - name: second\n    settings: {port: \"4600\"}\n");
-  const problem = "packages.second.settings.port: Expected number";
-
-  expect(run(1, "first", "show")).toContain(`package second: ${problem}`);
-  const synced = run(1, "sync");
-
-  expect(synced).toContain(`FAILED package second: ${problem}`);
-  // Stopped at the settings check, before any setup or collection.
-  expect(synced).toContain("no package was set up and no package set was published");
-  expect(lstatSync(installed).ino).toBe(before);
-  const help = run(0, "--help").split("\n");
-
-  expect(help).toContainEqual(expect.stringMatching(/^\s+first show\s+Show first$/));
-  expect(help).toContainEqual(expect.stringMatching(new RegExp(`^\\s+package second: ${problem}$`)));
+  const applied = f.read(".office/runtime/settings.json");
+  select("4600");
+  for (const args of [["first", "show"], ["sync", "--packages"], ["--help"]]) {
+    const problem = f.cli(1, ...args);
+    expect(problem).toContain("second");
+    expect(problem).toContain("port");
+    expect(problem).toContain("Expected number");
+  }
+  expect(f.read(".office/runtime/settings.json")).toBe(applied);
   expect(existsSync(marker)).toBe(false);
 
-  // A settings schema that isn't a mapping stops it the same way, and its own commands are listed.
-  writePackage(join(dir, "packages/second/office.ts"), definitionText('{settings:null,commands:{"second show":{summary:"Show second",run: () => Effect.void}}}'));
-  select("  - name: first\n  - name: second\n");
-  const malformed = "packages/second/office.ts: settings: must be a Schema.Struct from effect";
-  const failed = run(1, "sync");
-
-  expect(failed).toContain(`FAILED package second: ${malformed}`);
-  expect(failed).toContain("no package was set up and no package set was published");
-  expect(lstatSync(installed).ino).toBe(before);
-  const listed = run(0, "--help").split("\n");
-
-  expect(listed).toContainEqual(expect.stringMatching(/^\s+second show\s+Show second$/));
-  expect(listed).toContainEqual(expect.stringMatching(new RegExp(`^\\s+package second: ${malformed}$`)));
+  f.write(second, declaration("second", "{ settings: Schema.String }"));
+  select(4600);
+  expect(f.cli(1, "sync", "--packages")).toContain("second");
+  expect(f.read(".office/runtime/settings.json")).toBe(applied);
   expect(existsSync(marker)).toBe(false);
 });
 
-test("an entry comes with its owner's name and the folder its definition was loaded from", () => {
-  const { dir, cli, select } = fixture("sdk-folder");
-
-  write(join(dir, "packages/provider/items.ts"), 'import {Registry} from "@office/sdk"; import {Schema} from "effect"; export const provider = {items: Registry.define({id: "provider.items", schema: Schema.Struct({name: Schema.String, path: Schema.String})})};');
-  writePackage(join(dir, "packages/provider/office.ts"), definitionText('{setup: c => c.registry(provider.items),commands:{"provider show":{summary:"Show",run: ({entries}) => Effect.sync(() => {for (const e of entries(provider.items)) console.log([e.owner, e.folder, existsSync(join(e.folder, e.value.path))].join("|"))})}}}', 'import {existsSync} from "node:fs"; import {join} from "node:path"; import {provider} from "./items.ts";'), { exports: { ".": "./items.ts" } });
-  writePackage(join(dir, "packages/consumer/office.ts"), definitionText('{setup: c => provider.items.add(c, {name:"doc",path:"data/doc.txt"})}', 'import {provider} from "@office/provider";'), { dependencies: ["provider"] });
-  write(join(dir, "packages/consumer/data/doc.txt"), "doc\n");
-  select("  - name: provider\n  - name: consumer\n");
-  cli(0, "sync");
-
-  // A bound reader loads each definition through its package set's link.
-  const [owner, folder, exists] = cli(0, "provider", "show").trim().split("|");
-
-  expect(owner).toBe("consumer");
-  expect(folder).toBe(join(dir, ".office/node_modules/@office/consumer"));
-  expect(exists).toBe("true");
+test("a registry entry identifies its contributor, live source and separate published root", async () => {
+  using f = await typedProject();
+  f.write("packages/local/provider/items.ts", `
+    import { Registry } from "@office/core/sdk";
+    import { Schema } from "effect";
+    export const items = Registry.define({ id: "provider.items", schema: Schema.Struct({ name: Schema.String, path: Schema.String }) });
+  `);
+  f.write("packages/local/provider/index.ts", declaration("provider", `{
+    setup: ctx => ctx.registry(items),
+    commands: { "provider show": { summary: "Show", result: ({ entries }) => Effect.sync(() => {
+      const [item] = entries(items);
+      return [item.owner, item.folder, item.root, readFileSync(join(item.folder, item.value.path), "utf8")].join("|");
+    }) } },
+  }`, 'import { readFileSync } from "node:fs"; import { join } from "node:path"; import { items } from "./items.ts";'));
+  f.write("packages/local/consumer/index.ts", declaration("consumer", `{
+    setup: ctx => items.add(ctx, { name: "doc", path: "data/doc.txt" }),
+  }`, 'import { items } from "../provider/items.ts";', ["provider"]));
+  f.write("office.ts", standardProgram(`
+    import Provider from "./packages/local/provider/index.ts";
+    import Consumer from "./packages/local/consumer/index.ts";
+  `, "yield* Consumer(); yield* Provider();"));
+  f.write("packages/local/consumer/data/doc.txt", "published");
+  f.cli(0, "sync", "--packages");
+  f.write("packages/local/consumer/data/doc.txt", "edited");
+  expect(f.cli(0, "provider", "show").trim().split("|")).toEqual([
+    "consumer", join(f.dir, "packages/local/consumer"), join(f.dir, ".office/packages/consumer"), "edited",
+  ]);
+  expect(f.read(".office/packages/consumer/data/doc.txt")).toBe("published");
 });
 
-test("a package called sdk fails sync, and the set's @office/sdk stays the SDK", () => {
-  const { dir, cli, select } = fixture("sdk-name");
-  const sdk = join(dir, ".office/node_modules/@office/sdk");
-  const before = { inode: lstatSync(sdk).ino, index: readFileSync(join(sdk, "index.ts"), "utf8") };
-
-  writePackage(join(dir, "packages/sdk/office.ts"), definitionText("{}"));
-  select("  - name: sdk\n");
-  expect(cli(1, "sync")).toContain("the name sdk is reserved for @office/sdk; rename the package");
-  expect(lstatSync(sdk).ino).toBe(before.inode);
-  expect(lstatSync(sdk).isDirectory()).toBe(true);
-  expect(readFileSync(join(sdk, "index.ts"), "utf8")).toBe(before.index);
-});
-
-test("a package gets effect and effect/process from the executable, with no copy on disk", () => {
-  const { dir, env, cli, select } = fixture("sdk-effect");
-
-  writePackage(join(dir, "packages/notes/office.ts"), definitionText(`{
+test("the project's Effect peer provides filesystem, processes, settings and command results", async () => {
+  using f = await typedProject();
+  f.write("packages/local/index.ts", declaration("notes", `{
     settings: Schema.Struct({ label: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("plain"))) }),
     commands: {
       "notes show": { summary: "Show the label", result: ({ settings }) => Effect.succeed("label " + settings.label) },
@@ -140,23 +110,13 @@ test("a package gets effect and effect/process from the executable, with no copy
 
       return ["wrote notes.local"];
     }),
-  }`));
-  select("  - name: notes\n    settings: {label: edited}\n");
-
-  expect(cli(0, "sync")).toContain("package notes: wrote notes.local");
-  expect(read(join(dir, "notes.local"))).toBe("spawned\n");
-  expect(read(join(dir, ".git/info/exclude")).split("\n")).toContain("/notes.local");
-
-  for (const modules of ["node_modules", ".office/node_modules", "packages/node_modules"]) {
-    expect(existsSync(join(dir, modules, "effect"))).toBe(false);
-  }
-
-  const run = (...args: Array<string>) => Bun.spawnSync([exe, "--office", dir, ...args], { cwd: dir, env });
-  const shown = run("notes", "show");
-
-  expect({ status: shown.exitCode, stdout: shown.stdout.toString() }).toEqual({ status: 0, stdout: "label edited\n" });
-  const failed = run("notes", "fail");
-
-  expect({ status: failed.exitCode, stdout: failed.stdout.toString() }).toEqual({ status: 1, stdout: "" });
-  expect(failed.stderr.toString()).toContain("no notes yet");
+  }`, 'import { FileSystem } from "effect"; import { ChildProcess, ChildProcessSpawner } from "effect/process";'));
+  f.write("office.ts", standardProgram('import Notes from "@fixture/local";', 'yield* Notes({ label: "edited" });'));
+  expect(f.cli(0, "sync", "--packages")).toContain("package notes: wrote notes.local");
+  expect(f.read("notes.local")).toBe("spawned\n");
+  expect(f.read(".git/info/exclude").split("\n")).toContain("/notes.local");
+  expect(f.invoke("notes", "show")).toMatchObject({ status: 0, stdout: "label edited\n" });
+  const failed = f.invoke("notes", "fail");
+  expect(failed).toMatchObject({ status: 1, stdout: "" });
+  expect(failed.stderr).toContain("no notes yet");
 });

@@ -1,137 +1,27 @@
-import { join } from "node:path";
-import { Effect, FileSystem, Schema, Stream } from "effect";
-import { linkForEditors } from "../installed/links.ts";
+import { Effect, Schema, Stream } from "effect";
 import type { Gathered } from "../../gather.ts";
-import { runPackageHooks } from "../../lifecycle-inputs.ts";
+import { officeInfo, runPackageHooks } from "../../lifecycle-inputs.ts";
 import { installPanel, locate, panelId, removalNote } from "../../features/opencode/desktop.ts";
-import { syncMachine } from "../../features/machine/owned-files.ts";
+import { claim } from "../../features/machine/record.ts";
+import { fileState, occupied, syncMachine } from "../../features/machine/owned-files.ts";
 import { machineReconciliation } from "../../features/machine/plan.ts";
-import { deliverPlugins, withPluginPlan } from "../../features/opencode/delivery.ts";
-import { readDeclarations } from "../../features/opencode/declarations.ts";
-import type { Declaration } from "../../features/opencode/declarations.ts";
 import { syncTools } from "../../features/mise-integration/delivery.ts";
-import { OfficeError } from "../../office.ts";
+import { machineData, OfficeError } from "../../office.ts";
+import type { Called } from "../sources/manifest-schema.ts";
 import type { Office } from "../../office.ts";
-import { removePackage } from "../sources/copies.ts";
-import { prepareAppliedSettings, publishAppliedSettings } from "../../applied-settings.ts";
+import { publishAppliedSettings } from "../../applied-settings.ts";
 import { publishToolsLocation } from "../../features/tools/applied.ts";
 import { failure, isFailure } from "../../lib/change.ts";
 import type { Change } from "../../lib/change.ts";
-import { appliedSettingsPath } from "../../../sdk/applied-settings.ts";
 import { PackageError } from "../../../sdk/index.ts";
-import { excludeAppliedSettings, excludedPath, excludePlumbing, updateExcluded } from "../../exclude-plumbing.ts";
-
-/**
- * Applies a published package set from its gathering. While a selected package is unread (this
- * sync couldn't fetch it), what it claims is unknown, so the applied settings aren't published, no
- * package's sync function runs and no package's tools or machine files are reconciled; the
- * others' OpenCode plugins and panels are still delivered, and the unread package's stay as the
- * last sync left them. Succeeds with the paths the sync functions excluded from commits.
- */
-export const applyPackages = Effect.fn("publication.applyPackages")(function* (office: Office, gathered: Gathered, changes: Array<Change>, exclude: boolean, withdrawals: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const installed = gathered.inventory;
-
-  // Before any plugin is linked, so a plugin can watch for settings even before they're published.
-  yield* prepareAppliedSettings(office);
-
-  // .office/packages/ holds only what sync pulled in, so a folder no package wants goes. Its panel
-  // stays on the app's machine, where other offices may use it.
-  const removedPanels: Array<string> = [];
-  let declarations: Map<string, Declaration> | undefined;
-
-  for (const name of yield* fs.readDirectory(withdrawals)) {
-    if (installed.unread.has(name) || installed.selected.has(name)) {
-      continue;
-    }
-
-    // The last synced registration names the bundle.
-    const claim = (declarations ??= yield* readDeclarations(office)).get(name);
-    const bundle = claim?.state === "declared" ? claim.paths.panel : undefined;
-
-    if (bundle !== undefined && (yield* fs.exists(join(withdrawals, name, bundle)))) {
-      removedPanels.push(name);
-    }
-
-    changes.push(...yield* removePackage(office, name, join(withdrawals, name)));
-    yield* fs.remove(join(withdrawals, name), { recursive: true });
-  }
-
-  // The machine is reconciled, and packages' sync functions run, only once every selected package
-  // loaded. A sync function that fails stops the rest, plugins and panels included.
-  const paths = new Set<string>();
-
-  if (gathered.unread.size) {
-    const unknown = [...gathered.unread].join(", ");
-
-    changes.push(`not publishing the applied settings: package ${unknown} is selected but unread, so they would be incomplete`, `not running any package's sync function: what package ${unknown} registers is unknown until a sync loads it`, `not reconciling any package's tools or machine files: what package ${unknown} claims is unknown until a sync loads it`);
-  } else {
-    // Before any hook or delivery, so each sees the settings it is applied with. A hook that
-    // fails later leaves them published, and excluded from commits. Settings Git wouldn't
-    // ignore aren't published: the application stops, any earlier snapshot left as it was.
-    const exclusion = yield* excludeAppliedSettings(office);
-
-    changes.push(...exclusion);
-
-    if (exclusion.some(isFailure)) {
-      return yield* new OfficeError({ message: `not publishing the applied settings: ${appliedSettingsPath} isn't kept out of commits (above)` });
-    }
-    // Each step's lines are recorded as it completes, so a later failure still reports them.
-    for (const step of [publishAppliedSettings(office, installed.installed), publishToolsLocation(office)]) {
-      changes.push(...yield* step);
-    }
-
-    const exclude = (additions: ReadonlyArray<string>) => Effect.forEach(additions, path => Effect.fromResult(excludedPath(path)).pipe(Effect.tap(checked => Effect.sync(() => paths.add(checked)))), { discard: true }).pipe(Effect.mapError(error => new PackageError({ message: error.message })));
-    const hooks = runPackageHooks(office, gathered, { phase: "sync", exclude });
-
-    // One package's sync function at a time, in load order; the first that fails stops the rest.
-    yield* Stream.runForEach(hooks, result => result.ok ? Effect.sync(() => changes.push(...result.lines)) : Effect.fail(new SyncStopped({ message: result.problem, step: "hook" })));
-
-    changes.push(...yield* syncTools(office, gathered.packages, [...gathered.selected]), ...yield* syncMachine(office, yield* machineReconciliation, gathered));
-  }
-
-  // Any failure while planning or delivering plugins stops the application there.
-  const plan = yield* anyFailure(Effect.gen(function* () {
-    const plan = yield* withPluginPlan(office, { ...installed, problems: [] }, gathered.assets);
-
-    changes.push(...plan.problems.map((problem) => failure(`FAILED package ${problem.packages.join(", ")}: ${problem.message}`)));
-
-    if (plan.conflict) {
-      return yield* new OfficeError({ message: "a plugin destination belongs to the owner" });
-    }
-    changes.push(...yield* deliverPlugins(office, plan, path => updateExcluded(office, { add: [path] })));
-
-    return plan;
-  })).pipe(Effect.mapError(error => new SyncStopped({ message: error instanceof Error ? error.message : String(error), step: "plugins" })));
-
-  for (const step of [installPanels(office, plan.panels, removedPanels), linkForEditors(office.dir)]) {
-    changes.push(...yield* step);
-  }
-
-  const excluded = [...paths].sort();
-
-  if (exclude && !gathered.unread.size) {
-    changes.push(...yield* excludePlumbing(office, gathered.committed, excluded));
-  }
-
-  return excluded;
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
-
-/** A package's sync function failed (`hook`), or plugin delivery did (`plugins`): a full sync runs none of its later steps. */
-export class SyncStopped extends Schema.TaggedError<SyncStopped>()("SyncStopped", {
-  message: Schema.String,
-  step: Schema.Literals(["hook", "plugins"]),
-}) {}
-
-/** Any failure, a defect included, stops plugin delivery. */
-const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
+import { excludedPath } from "../../exclude-plumbing.ts";
 
 /**
  * Installs each package's desktop app panel on the machine the app runs on, and says how to remove
- * the panel of a package that left office.yaml. The app machine is looked up only when there is a
+ * the panel of a package that was deselected. The app machine is looked up only when there is a
  * panel to handle; when it can't be reached, nothing is installed.
  */
-const installPanels = Effect.fnUntraced(function* (office: Office, bundles: ReadonlyMap<string, string>, removed: Array<string>) {
+export const installPanels = Effect.fn("publication.installPanels")(function* (office: Office, bundles: ReadonlyMap<string, string>, removed: Array<string>) {
   const panels = [...bundles].map(([name, bundle]) => ({ name, bundle }));
 
   if (panels.length === 0 && removed.length === 0) {
@@ -156,4 +46,86 @@ const installPanels = Effect.fnUntraced(function* (office: Office, bundles: Read
   }
 
   return changes;
+});
+
+export const checkMachine = Effect.fn("publication.checkMachine")(function* (office: Office, gather: Gathered) {
+  const current = yield* claim(office);
+  if (current.kind === "free") {
+    return;
+  }
+  const { record } = current;
+  if (current.kind === "other") {
+    return yield* new OfficeError({ message: `Machine already managed by ${record.office.dir}` });
+  }
+  const { wanted, problems } = yield* (yield* machineReconciliation).plan({ office, record, packages: gather.packages, unread: gather.unread });
+  for (const { file } of wanted) {
+    const existing = record.files.find(entry => entry.path === file.path);
+    if (existing ? (yield* fileState(existing)) === "changed" : yield* occupied(file.path)) {
+      problems.push(`Refusing to replace changed or foreign machine file ${file.path}`);
+    }
+  }
+  if (problems.length) {
+    return yield* new OfficeError({ message: problems.join("; ") });
+  }
+});
+
+export const applyHooks = Effect.fn("publication.applyHooks")(function* (office: Office, gathered: Gathered, changes: Array<Change>, paths: Set<string>) {
+  // Each step's lines are recorded as it completes, so a later failure still reports them.
+  for (const step of [publishAppliedSettings(office, gathered.inventory.installed), publishToolsLocation(office)]) {
+    changes.push(...yield* step);
+  }
+
+  const exclude = (additions: ReadonlyArray<string>) => Effect.forEach(additions, path => Effect.fromResult(excludedPath(path)).pipe(Effect.tap(checked => Effect.sync(() => paths.add(checked)))), { discard: true }).pipe(Effect.mapError(error => new PackageError({ message: error.message })));
+  const hooks = runPackageHooks(office, gathered, { phase: "sync", exclude });
+
+  // One package's sync function at a time, in load order; the first that fails stops the rest.
+  yield* Stream.runForEach(hooks, result => result.ok ? Effect.sync(() => changes.push(...result.lines)) : Effect.fail(new OfficeError({ message: result.problem })));
+
+  changes.push(...yield* syncTools(office, gathered.packages, [...gathered.selected]));
+  if (!changes.some(isFailure)) {
+    changes.push(...yield* syncMachine(office, yield* machineReconciliation, gathered));
+  }
+});
+
+type RunItem = (output: (line: string) => void) => Called;
+const Items = Schema.Array(Schema.Struct({
+  item: Schema.NonEmptyString,
+  run: Schema.declare((value: unknown): value is RunItem => typeof value === "function"),
+})).check(Schema.makeFilter(items => new Set(items.map(item => item.item)).size === items.length, { message: "duplicate full-sync item" }));
+const ItemResult = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true), summary: Schema.optional(Schema.String) }),
+  Schema.Struct({ ok: Schema.Literal(false), reason: Schema.NonEmptyString }),
+]);
+
+/** The installed project already has its callbacks; running another reader would evaluate a different selection. */
+export const fullSyncHooks = Effect.fn("publication.fullSyncHooks")(function* (office: Office, gathered: Gathered, verbose: boolean) {
+  const changes: Array<Change> = [];
+  const work: Array<{ name: string; item: string; run: RunItem }> = [];
+
+  for (const { entry: { name }, manifest, settings } of gathered.packages) {
+    if (manifest.fullSync) {
+      yield* manifest.fullSync({ office: officeInfo(office), machineData: machineData(office, name), settings: structuredClone(settings), verbose }).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(Items)),
+        Effect.match({
+          onFailure: error => { changes.push(failure(`FAILED package ${name}: ${error.message}`)); },
+          onSuccess: items => { work.push(...items.map(item => ({ ...item, name }))); },
+        }),
+      );
+    }
+  }
+  const lines = yield* Effect.forEach(work, ({ name, item, run }) => Effect.gen(function* () {
+    const output: Array<Change> = [];
+    const label = `package ${name}: ${item}`;
+    const failed = (reason: string) => failure(`FAILED ${label}: ${reason}`);
+    const result = yield* run(line => output.push(`${label}: ${line}`)).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(ItemResult)),
+      Effect.match({
+        onFailure: error => failed(error.message),
+        onSuccess: value => value.ok ? value.summary && `${label}: ${value.summary}` : failed(value.reason),
+      }),
+    );
+    return result ? [...output, result] : output;
+  }), { concurrency: 8 });
+
+  return [...changes, ...lines.flat()];
 });

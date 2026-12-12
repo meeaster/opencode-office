@@ -2,17 +2,17 @@
 // rejected before any request when a contribution leaves its package, lacks package.json, or
 // shares a slug.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { Effect } from "effect";
-import type { Entry } from "@office/sdk";
+import type { Entry } from "@office/core/sdk";
 import { run } from "../../../test/support/effect.ts";
 import type { App } from "../handles.ts";
 import { appFolders as folders } from "../inventory.ts";
 import { recordContributed } from "../record.ts";
-import { sessionText } from "../session.ts";
+import { contributedFile, sessionText } from "../session.ts";
 
 let dir: string;
 
@@ -88,6 +88,24 @@ test("an adoption marker needs its folder's catalog ID, listed in catalog_apps",
 
   expect((await appFolders(dir, ["github"], [])).map(folder => folder.adopted)).toEqual([true]);
   expect(await refusal(dir, [], [])).toContain("an adopted Executor app must be in executor-apps/<catalog-id> and listed in the executor package's catalog_apps setting");
+});
+
+test("sync only rewrites contributed apps when their session text changes", async () => {
+  const path = join(dir, contributedFile);
+  const manifest = join(dir, "packages/demo/executor-app/package.json");
+  const sync = () => run(recordContributed(dir, [contribution()]));
+  write(manifest, '{"description":"First"}');
+  await sync();
+  chmodSync(path, 0o600);
+  utimesSync(path, 1, 1);
+  const before = statSync(path);
+  write(manifest, '{"description":"First","version":"2.0.0"}');
+  await sync();
+  expect(statSync(path)).toMatchObject({ ino: before.ino, mtimeMs: before.mtimeMs, mode: before.mode });
+  write(manifest, '{"description":"Other"}');
+  await sync();
+  expect(await Effect.runPromise(sessionText(dir, []))).toContain("(package demo): Other");
+  expect(statSync(path)).toMatchObject({ ino: before.ino, mode: before.mode });
 });
 
 test("a session lists the office's apps as they are now, the contributed apps the last sync recorded inside their package with a package.json, and catalog-only apps", async () => {

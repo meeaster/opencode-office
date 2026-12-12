@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 
 die() {
   printf 'scratch-office: %s\n' "$*" >&2
@@ -9,8 +9,12 @@ die() {
 require_outside_office() {
   local parent=$1
   while :; do
-    if [[ -e $parent/office.yaml || -L $parent/office.yaml ]]; then
-      die "$dir is inside an office: $parent/office.yaml"
+    if [[ -e $parent/office.ts || -L $parent/office.ts || -e $parent/office.yaml || -L $parent/office.yaml ]]; then
+      die "$dir is inside an office: $parent"
+    fi
+    if [[ -f $parent/package.json ]]; then
+      /usr/bin/python3 -I -c 'import json,sys; sys.exit("office" in json.load(open(sys.argv[1])))' "$parent/package.json" ||
+        die "$dir is inside an office or unreadable project: $parent"
     fi
     [[ $parent != / ]] || break
     parent=$(dirname -- "$parent")
@@ -19,16 +23,16 @@ require_outside_office() {
 
 identify() {
   local id=${dir##*.}
-  [[ ${dir##*/} == "office-scratch.$id" && $id =~ ^[a-zA-Z0-9]{4}$ ]] ||
+  [[ ${dir##*/} == "office-scratch.$id" && $id =~ ^[a-z0-9]{4}$ ]] ||
     die "expected an office-scratch.XXXX directory: $dir"
-  name=s${id,,}
+  name=s$id
   project=office-$name
   label=com.docker.compose.project=$project
 }
 
 snapshot() (
   set -e
-  /usr/bin/python3 - "$dir/baseline-paths" <<'PY' || exit 1
+  /usr/bin/python3 -I - "$dir/baseline-paths" <<'PY' || exit 1
 import hashlib
 import os
 import stat
@@ -71,7 +75,7 @@ write_baseline() {
     "${OFFICE_MISE_CONFIG_DIR:-${MISE_CONFIG_DIR:-$config/mise}}/conf.d" \
     "${MISE_STATE_DIR:-$state/mise}/trusted-configs" \
     "$HOME/.local/share/office" "${OFFICE_MACHINE_DIR:-$data/office}" \
-    "$HOME/.local/bin/office" "$unit_dir" > "$dir/baseline-paths"
+    "$state/office" "$HOME/.local/bin/office" "$unit_dir" > "$dir/baseline-paths"
   snapshot | LC_ALL=C sort -u > "$dir/baseline"
 }
 
@@ -79,36 +83,91 @@ export_line() {
   printf 'export %s=%q\n' "$1" "$2"
 }
 
-# The caller's PATH without the live user's mise shims and the live office's Socket Firewall
-# wrappers: the scratch office's isolated mise runs take node and pnpm from PATH outside its own
-# shims and wrappers, and would take the live ones.
-scratch_path() {
-  local data=${XDG_DATA_HOME:-$HOME/.local/share} entry name found filtered kept=() runtimes=()
-  local shims=${MISE_DATA_DIR:-$data/mise}/shims wrappers=${OFFICE_MACHINE_DIR:-$data/office}/sfw/bin
-  local IFS=:
-  for entry in $PATH; do
-    [[ $entry == "$shims" || $entry == "$wrappers" ]] || kept+=("$entry")
+# Don't start the caller's mise shims or inherit entire bin directories.
+stage_tools() {
+  local mise=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}
+  local machine=${OFFICE_MACHINE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/office}
+  local tool found version
+  version=$(sed -n 's/.*"packageManager": "pnpm@\([^"]*\)".*/\1/p' "$repo/template/office/package.json")
+  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "missing starter pnpm version"
+  for tool in docker systemctl bun node jq pnpm sfw sops age age-keygen; do
+    found=$(type -P "$tool" || :)
+    case $tool in
+      sfw) [[ ! -x $machine/sfw/sfw ]] || found=$machine/sfw/sfw ;;
+      pnpm) [[ ! -x $mise/installs/pnpm/$version/pnpm ]] || found=$mise/installs/pnpm/$version/pnpm ;;
+    esac
+    if [[ $found == */shims/* ]]; then
+      found=$mise/installs/${tool%-keygen}/global/bin/$tool
+      [[ -x $found ]] || found=$mise/installs/${tool%-keygen}/global/$tool
+    fi
+    [[ -f $found && -x $found && $(realpath "$found") != */package-manager.sh ]] || die "missing bootstrap $tool (requires pnpm $version and Socket Firewall)"
+    ln -s -- "$(realpath "$found")" "$dir/tools/$tool"
   done
-  filtered=${kept[*]}
-  for name in node pnpm; do
-    found=$(PATH="$filtered" command -v "$name") ||
-      found=$(mise which "$name" 2>/dev/null) || die "could not resolve the caller's $name installation"
-    runtimes+=("$(dirname -- "$found")")
-  done
-  kept=("${runtimes[@]}" "${kept[@]}")
-  printf '%s' "${kept[*]}"
+}
+
+build_snapshot() (
+  cd -- "$repo"
+  git ls-files -co --exclude-standard -z -- LICENSE README.md compose.yaml package.json sdk src packages template bin/scratch-office-mise.ts |
+    while IFS= read -r -d '' file; do
+      if [[ -f $file || -L $file ]]; then printf '%s\0' "$file"; fi
+    done | xargs -0 cp -P --parents -t "$dir/core"
+  cd -- "$dir/core"
+  git init -q -b main
+  git add -f .
+  git -c user.name=Scratch -c user.email=scratch@example.invalid commit -qm snapshot --no-gpg-sign
+  printf '/node_modules\n/target\n' >> .git/info/exclude
+  ln -s -- "$repo/node_modules" node_modules
+  bun --no-install --no-env-file src/build.ts
+  install -m 755 target/office "$HOME/.local/bin/office"
+  bun --no-install --no-env-file bin/scratch-office-mise.ts
+  unlink node_modules
+)
+
+configure_project() {
+  /usr/bin/python3 -I - "$name" "$opencode_port" "$1" <<'PY'
+import json, pathlib, sys
+name, port, source = sys.argv[1:]
+owner = pathlib.Path("office.ts")
+text = owner.read_text()
+identity = '{ name: "' + name + '" }'
+url = "http://127.0.0.1:49374"
+if text.count(identity) != 1 or text.count(url) != 1:
+    sys.exit("Unexpected starter identity or OpenCode URL")
+owner.write_text(text.replace(identity, '{ name: "' + name + '", state: "../state" }')
+                     .replace(url, "http://127.0.0.1:" + port))
+manifest = pathlib.Path("package.json")
+data = json.loads(manifest.read_text())
+if data["name"] != name or "@office/core" not in data["dependencies"]:
+    sys.exit("Unexpected starter manifest")
+data["dependencies"]["@office/core"] = source
+manifest.write_text(json.dumps(data, indent=2) + "\n")
+PY
 }
 
 write_env() {
   local home=$dir/home
   {
-    printf '%s\n' \
-      'unset OFFICE_DIR OFFICE_STATE OFFICE_NAME OFFICE_ENV_FILE' \
-      'unset OFFICE_EXECUTOR_URL EXECUTOR_URL EXECUTOR_TOKEN EXECUTOR_ORGANIZATION' \
-      'unset MISE_CONFIG_FILE MISE_GLOBAL_CONFIG_FILE MISE_ENV_FILE MISE_SYSTEM_CONFIG_DIR MISE_TRUSTED_CONFIG_PATHS' \
-      'unset SOPS_AGE_KEY SOPS_AGE_KEY_FILE SOPS_AGE_KEY_CMD GH_CONFIG_DIR GIT_CONFIG_GLOBAL GIT_CONFIG_COUNT' \
-      'unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_ENV_FILES COMPOSE_PROFILES' \
-      'unset OPENCODE_CONFIG OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT OPENCODE_STATE_DIR OPENCODE_PASSWORD OPENCODE_SERVER_PASSWORD'
+    cat <<'ENV'
+while IFS= read -r scratch_key; do unset "$scratch_key"; done < <(
+  /usr/bin/python3 -I - <<'PY'
+import os, re
+for key in os.environ:
+    if re.fullmatch(r"(OFFICE|EXECUTOR|OPENCODE|MISE|SOPS|AGE|GH|GITHUB|GIT|COMPOSE|DOCKER|BUILDX|BUN|NODE|NPM|PNPM|COREPACK|SFW|SOCKET|SSH|XDG|PYTHON)(_[a-z0-9_]+)?", key, re.I) and key != "XDG_RUNTIME_DIR":
+        print(key)
+PY
+)
+unset scratch_key BUNFIG TMP TEMP
+ENV
+    export_line GIT_CONFIG_NOSYSTEM 1
+    export_line GIT_CONFIG_GLOBAL "$home/.gitconfig"
+    export_line GIT_TERMINAL_PROMPT 0
+    export_line GIT_OPTIONAL_LOCKS 0
+    export_line BUN_INSTALL "$home/.bun"
+    export_line BUN_INSTALL_CACHE_DIR "$home/.bun/install/cache"
+    export_line PNPM_HOME "$home/.local/share/pnpm"
+    export_line pnpm_config_store_dir "$home/.local/share/pnpm/store"
+    export_line NPM_CONFIG_USERCONFIG "$home/.npmrc"
+    export_line NPM_CONFIG_CACHE "$home/.npm"
     export_line HOME "$home"
     export_line XDG_CONFIG_HOME "$home/.config"
     export_line XDG_DATA_HOME "$home/.local/share"
@@ -124,29 +183,43 @@ write_env() {
     export_line OFFICE_APP_CONFIG_DIR "$home/.config/opencode"
     export_line OFFICE_APP_PANELS_DIR "$home/.local/share/opencode/panels"
     export_line OFFICE_SYSTEMD_USER_DIR "$unit_dir"
-    export_line DOCKER_CONFIG "${DOCKER_CONFIG:-$HOME/.docker}"
-    export_line DOCKER_CONTEXT "${DOCKER_CONTEXT:-}"
+    export_line DOCKER_CONFIG "$home/.docker"
     export_line DOCKER_HOST "${DOCKER_HOST:-}"
     export_line TMPDIR "$dir/tmp"
-    export_line PATH "$home/.local/bin:$path"
+    export_line PATH "$home/.local/bin:$home/.local/share/office/sfw/bin:$dir/tools:/usr/bin:/bin"
     export_line OPENCODE_PORT "$opencode_port"
     export_line EXECUTOR_PORT "$executor_port"
     printf 'if [[ -d %q ]]; then cd -- %q || return; fi\n' "$dir/office" "$dir/office"
   } > "$dir/env.sh"
 }
 
+enter_run() {
+  local key
+  while IFS= read -r key; do
+    case $key in
+      PATH|HOME|SHELL|LANG|TERM|USER|LOGNAME|XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS) ;;
+      *) export -n "${key?}" ;;
+    esac
+  done < <(compgen -e)
+  cd -- "$dir"
+  # shellcheck source=/dev/null
+  source "$dir/env.sh"
+}
+
 up() {
-  local repo caller_home=$HOME unit_dir parent occupied ports opencode_port executor_port password path
+  local repo caller_home=$HOME unit_dir parent occupied ports opencode_port executor_port password revision office
   repo=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
   [[ -x $caller_home/.opencode/bin/opencode ]] || die "no executable OpenCode at $caller_home/.opencode/bin/opencode"
-  path=$(scratch_path)
+  [[ ${DOCKER_CONTEXT:-default} == default && ${DOCKER_HOST:-unix:///var/run/docker.sock} == unix://* ]] || die "requires local Docker on the default context"
   unit_dir=${OFFICE_SYSTEMD_USER_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}
   # Check before mktemp: a rejected parent should have no run to tear down.
   dir=$(realpath -e -- "${TMPDIR:-/tmp}")
   require_outside_office "$dir"
+  [[ $dir =~ ^[a-zA-Z0-9_./-]+$ ]] || die "TMPDIR must be usable in a git+file URL"
   parent=$dir
   while :; do
     dir=$(mktemp -d "$parent/office-scratch.XXXX")
+    export DOCKER_CONFIG=$dir/home/.docker
     if [[ ${dir##*.} =~ ^[a-z0-9]{4}$ ]]; then
       identify
       if ! occupied=$(remaining); then
@@ -164,7 +237,7 @@ up() {
   fi
   trap 'printf "scratch-office: up failed; inspect %s (cleanup: bin/scratch-office down %q)\n" "$dir" "$dir" >&2' ERR
 
-  ports=$(/usr/bin/python3 - <<'PY'
+  ports=$(/usr/bin/python3 -I - <<'PY'
 import socket
 
 with socket.socket() as opencode, socket.socket() as executor:
@@ -175,33 +248,25 @@ PY
   )
   read -r opencode_port executor_port <<< "$ports"
   write_env
-  mkdir -p -- "$dir/home/.local/bin" "$dir/home/.opencode/bin" "$dir/tmp" "$repo/target"
+  sha256sum "$dir/env.sh" > "$dir/owner"
+  mkdir -p -- "$dir/home/.local/bin" "$dir/home/.opencode/bin" "$dir/tmp" "$dir/core" "$dir/tools" "$dir/state"
+  stage_tools
   ln -s /usr/bin/python3 "$dir/home/.local/bin/python3"
   cp -- "$caller_home/.opencode/bin/opencode" "$dir/home/.opencode/bin/opencode"
-  (
-    source "$dir/env.sh"
-    cd -- "$repo"
-    flock 9
-    bun src/build.ts >&2
-    install -m 755 target/office "$HOME/.local/bin/office"
-  ) 9>"$repo/target/scratch-office-build.lock"
-  (
-    source "$dir/env.sh"
-    cd -- "$repo"
-    bun --no-install --no-env-file bin/scratch-office-mise.ts >&2
-  )
-  cd -- "$dir"
-  source "$dir/env.sh"
-  "$dir/home/.local/bin/office" init "$dir/office" --name "$name" >&2
-  sed -i "s|^  url: http://127.0.0.1:49374$|  url: http://127.0.0.1:$opencode_port|" office/office.yaml
-  grep -qx "  url: http://127.0.0.1:$opencode_port" office/office.yaml || die "could not set the OpenCode server's url in $dir"
-
+  enter_run
+  build_snapshot >&2
+  revision=$(git -C "$dir/core" rev-parse HEAD)
+  office=$HOME/.local/bin/office
+  "$office" init "$dir/office" --name "$name" >&2
+  cd -- "$dir/office"
+  configure_project "git+file://$dir/core#$revision"
+  "$office" install --resolve --office "$dir/office" >&2
+  grep -Fq "$revision" pnpm-lock.yaml || die "missing scratch revision in pnpm-lock.yaml"
+  "$office" pin --office "$dir/office" >&2
   "$HOME/.opencode/bin/opencode" service set port "$opencode_port" >&2
   password=$("$HOME/.opencode/bin/opencode" service get password)
-  mkdir -p state
-  printf '\nstate: %s\n' ../state >> office/office.yaml
-  (umask 077; printf 'OPENCODE_PASSWORD=%s\n' "$password" > state/secrets.env)
-  "$dir/home/.local/bin/office" setup --office "$dir/office" --manage-machine --generate-age-key --owner-email scratch@example.com </dev/null >&2
+  (umask 077; printf 'OPENCODE_PASSWORD=%s\n' "$password" > "$dir/state/secrets.env")
+  "$office" setup --office "$dir/office" --manage-machine --generate-age-key --owner-email scratch@example.com </dev/null >&2
 
   printf 'scratch office: %s/office (name: %s)\n' "$dir" "$name"
   printf 'opencode: http://127.0.0.1:%s (unit %s-opencode.service)\nexecutor: %s\n' "$opencode_port" "$project" "$executor_port"
@@ -219,25 +284,76 @@ remaining() (
     awk -v prefix="$project" 'index($0, prefix) == 1 {print "image " $0}'
 )
 
+# The owner program may be broken or missing. Only trust the run's private native records.
+ownership() {
+  /usr/bin/python3 -I - "$dir" "$name" <<'PY'
+import hashlib, json, pathlib, sys
+base = pathlib.Path(sys.argv[1])
+root, state, home = base/"office", base/"state", base/"home"
+name = sys.argv[2]
+records = home/".local/state/office"
+machine = home/".local/share/office/machine.json"
+key = hashlib.sha256(str(root).encode()).hexdigest() + ".json"
+
+def verify(path, ok):
+    if not ok:
+        sys.exit(f"Refusing cleanup: wrong scratch ownership at {path}")
+
+for path in [root, state, home, machine, records, home/".local/bin/office"]:
+    verify(path, path.resolve() == path)
+
+if machine.exists():
+    owner = json.loads(machine.read_text())["office"]
+    verify(machine, owner["dir"] == str(root) and owner["name"] == name)
+
+shutdown = False
+for kind in ["applied", "compose", "timers", "pending-hooks"]:
+    path = records/kind/key
+    verify(path, path.resolve() == path)
+    if not path.exists():
+        continue
+    data = json.loads(path.read_text())
+    if kind == "applied":
+        verify(path, data["root"] == str(root) and data["identity"]["name"] == name and data["office"]["state"] == str(state))
+    elif kind == "pending-hooks":
+        verify(path, data["root"] == str(root) and all(run["identity"]["name"] == name and run["state"] == str(state) for run in data["runs"]))
+    else:
+        verify(path, data["dir"] == str(root) and data["name"] == name and data["state"] == str(state))
+    shutdown = True
+print("shutdown" if shutdown else "release" if machine.exists() else "none")
+PY
+}
+
 down() {
   local failed=0 stopped='' volumes removed=0 leftovers changes
   dir=$(realpath -e -- "$1")
   identify
   require_outside_office "$(dirname -- "$dir")"
-  [[ -O $dir && -f $dir/env.sh && -s $dir/baseline ]] || die "not a scratch office: $dir"
-  cd -- "$dir"
-  source "$dir/env.sh"
-  if [[ -f $dir/office/office.yaml ]]; then
-    grep -Fxq "name: $name" "$dir/office/office.yaml" || die "office.yaml no longer names $name; refusing office down"
+  local action file
+  [[ -O $dir && $(stat -c %a "$dir") == 700 && -s $dir/baseline ]] || die "not a scratch office: $dir"
+  for file in owner env.sh baseline baseline-paths; do
+    [[ -O $dir/$file && -f $dir/$file && ! -L $dir/$file ]] || die "unsafe scratch $file"
+  done
+  sha256sum "$dir/env.sh" | cmp -s - "$dir/owner" || die "scratch environment changed or moved"
+  action=$(ownership)
+  enter_run
+  if [[ $action == shutdown ]]; then
     if "$dir/home/.local/bin/office" down --office "$dir/office"; then stopped='office down'; else failed=1; fi
+  fi
+  if [[ $action != none ]]; then
     if "$dir/home/.local/bin/office" sync --release-machine --office "$dir/office"; then stopped="${stopped:+$stopped, }machine released"; else failed=1; fi
   fi
   printf 'stopped: %s\n' "${stopped:-none}"
 
   volumes=$(docker volume ls --filter "label=$label" --format '{{.Name}}')
-  if [[ -n $volumes ]]; then
+  if [[ $action == shutdown && $failed == 0 && -n $volumes ]]; then
     while IFS= read -r volume; do
-      if docker volume rm "$volume" >/dev/null; then removed=$((removed + 1)); else failed=1; fi
+      if [[ $volume != "${project}_"* ]] || grep -Fxq "volume $volume" "$dir/baseline"; then
+        printf 'refusing unowned volume: %s\n' "$volume" >&2
+        failed=1
+        continue
+      fi
+      if docker volume rm -- "$volume" >/dev/null; then removed=$((removed + 1)); else failed=1; fi
     done <<< "$volumes"
   fi
 

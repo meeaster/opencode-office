@@ -118,18 +118,24 @@ test("installedVersion prefers the native installation, falls back to PATH, and 
 test("serverVersion asks <url>/api/info with the password OpenCode registered for that server, and is undefined without a release version", async () => {
   const state = temporary();
   let version = "2.4.4";
+  let calls = 0;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: (request) =>
-      new URL(request.url).pathname === "/opencode/api/info" && request.headers.get("authorization") === `Basic ${btoa("opencode:secret")}`
+    fetch: (request) => {
+      calls++;
+      return new URL(request.url).pathname === "/api/info" && request.headers.get("authorization") === `Basic ${btoa("opencode:secret")}`
         ? Response.json({ version, pid: 2 })
-        : new Response("", { status: 401 }),
+        : new Response("", { status: 401 });
+    },
   });
-  const url = `http://localhost:${server.port}/opencode`;
+  const url = `http://localhost:${server.port}`;
 
   try {
     expect(await serverVersion(url, state)).toBeUndefined();
+    write(join(state, "opencode/service.json"), JSON.stringify({ url: "http://127.0.0.1:1", password: "other" }));
+    expect(await serverVersion(url, state)).toBeUndefined();
+    expect(calls).toBe(0);
     write(join(state, "opencode/service.json"), JSON.stringify({ url: `http://127.0.0.1:${server.port}`, password: "secret", version }));
     expect(await serverVersion(url, state)).toBe("2.4.4");
     version = "../../escape";
@@ -141,13 +147,21 @@ test("serverVersion asks <url>/api/info with the password OpenCode registered fo
   expect(await serverVersion(url, state)).toBeUndefined();
 });
 
-test("officeSettings reads the server URL from the nearest office.yaml above a folder", () => {
+const settings = (url: string) => JSON.stringify({ packages: { opencode: { server: { url } } } });
+
+test("officeSettings discovers only the nearest format-1 office's applied loopback address", () => {
   const office = temporary();
-
-  write(join(office, "office.yaml"), "opencode:\n  url: http://127.0.0.1:4096\ntools:\n  opencode: { version: 2.4.3, minimum_release_age: 0d }\n");
-  mkdirSync(join(office, "packages/projects"), { recursive: true });
-
-  expect(officeSettings(join(office, "packages/projects"))).toEqual({ url: "http://127.0.0.1:4096" });
-  write(join(office, "packages/office.yaml"), "tools:\n  opencode: 2.4.3\n");
-  expect(officeSettings(join(office, "packages/projects"))).toEqual({});
+  const folder = join(office, "packages/projects");
+  write(join(office, "package.json"), '{"office":{"format":1}}');
+  write(join(office, "office.ts"), 'throw new Error("never evaluate")');
+  write(join(folder, "package.json"), '{"name":"@me/projects"}');
+  write(join(office, ".office/runtime/settings.json"), settings("http://127.0.0.1:4096"));
+  expect(officeSettings(folder)).toEqual({ url: "http://127.0.0.1:4096" });
+  write(join(office, "packages/package.json"), '{"office":{"format":1}}');
+  expect(officeSettings(folder)).toEqual({});
+  write(join(office, "packages/.office/runtime/settings.json"), settings("http://remote.invalid"));
+  expect(officeSettings(folder)).toEqual({});
+  rmSync(join(office, "packages/.office"), { recursive: true });
+  symlinkSync(join(office, ".office"), join(office, "packages/.office"));
+  expect(officeSettings(folder)).toEqual({});
 });

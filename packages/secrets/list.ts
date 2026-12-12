@@ -2,8 +2,8 @@
 // from the stores' plain key names and the generated env files. A store is decrypted only to tell
 // whether this machine can; no value is ever shown.
 import { Effect, Option, Result } from "effect";
-import { PackageError } from "@office/sdk";
-import type { Command } from "@office/sdk";
+import { PackageError } from "@office/core/sdk";
+import type { Command } from "@office/core/sdk";
 import { toolsOf } from "./commands.ts";
 import { declaredSecrets, officeOwner } from "./declared.ts";
 import type { Settings } from "./declared.ts";

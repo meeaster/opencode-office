@@ -1,18 +1,14 @@
-// A pulled package's plugin as sync delivers it: each part OpenCode loads from the registered
-// folder bundled into one module, and a record of what each bundle was made from, so a sync with
-// nothing changed bundles nothing.
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Effect, FileSystem, Result, Schema, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { BundleOutcome, PluginBundleError } from "../../lib/plugin-bundle.ts";
-import { evaluator } from "../../loader/worker.ts";
 import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { decode, parseJson } from "../../parse.ts";
 import { keysAre, Name } from "../../schema.ts";
-import { build } from "../../tool.ts";
+import { toolPath } from "../../tool.ts";
 import { officeFailure, readText, typeAt } from "./files.ts";
 import { copyFolder } from "./ownership.ts";
 
@@ -20,8 +16,9 @@ const recordFile = `${copyFolder}/bundles.json`;
 
 const Hashes = Schema.Record(Schema.String, Schema.String);
 
+const digest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 const BundleRecord = Schema.Struct({
-  /** The office and Bun that bundled it: another may bundle the same sources differently. */
+  /** The bundler version, since different versions can output different code. */
   build: Schema.String,
   /** The parts' sources, office-relative. */
   entries: Schema.Array(Schema.String),
@@ -29,13 +26,14 @@ const BundleRecord = Schema.Struct({
   inputs: Hashes,
   /** Each delivered file by its SHA-256. */
   files: Hashes,
+  binding: Schema.optionalKey(Schema.Struct({ key: digest, digest, content: digest })),
 });
 
 export type BundleRecord = typeof BundleRecord.Type;
 
 const BundleRecords = Schema.Record(Schema.String, BundleRecord).check(keysAre(Name));
 
-/** The parts of a plugin folder OpenCode loads, as its `Host.resolve` finds them in a folder without package exports: the server's (`server`, else `index`), `tui` and `rpc`, each delivered as `<part>.js`. */
+/** The parts of a plugin folder OpenCode loads, as its `Host.resolve` finds them in a folder without package exports: the server's (`server`, else `index`), `tui` and `rpc`, delivered as `index.js`, `tui.js` and `rpc.js`. */
 const parts = [["server", "index"], ["tui"], ["rpc"]];
 
 const pluginParts = (directory: string) => {
@@ -51,7 +49,7 @@ const pluginParts = (directory: string) => {
       const path = relative(directory, resolved.success);
 
       if (path && path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path)) {
-        found.set(`${part}.js`, resolved.success);
+        found.set(part === "server" ? "index.js" : `${part}.js`, resolved.success);
       }
       break;
     }
@@ -60,22 +58,15 @@ const pluginParts = (directory: string) => {
   return found;
 };
 
-const buildIdentity = Effect.gen(function* () {
-  const { version, commit, dirty } = yield* build();
+const buildIdentity = `bun ${Bun.version}`;
 
-  return `office ${version} ${commit}${dirty ? "+uncommitted" : ""}, bun ${Bun.version}`;
-});
-
-/**
- * `bundleEntry` in a child office process. Sync bundles right after it moves a new package set into
- * place, and Bun's module resolution keeps what each process saw of a folder, the set's links
- * included, for the life of the process (a worker thread shares it).
- */
+// Bun caches resolution for the life of a process. Start the installed core's bundler in a
+// fresh Bun outside the project, then change directory only for office-relative output.
 const bundleInChild = Effect.fnUntraced(function* (base: string, entry: string, banner: string) {
-  const program = yield* evaluator;
-  const [file, ...args] = [...program.command, "--bundle-plugin", base, entry, banner] as const;
-  // Started outside the office, so a run from source reads no bunfig.toml or .env of the office's; it changes into `base` itself.
-  const child = yield* ChildProcess.make(file, args, { cwd: "/", extendEnv: true, detached: false, stdin: "ignore" });
+  const args = ["--no-install", "--no-env-file", "--config=/dev/null", toolPath("src/lib/plugin-bundle.ts"), base, entry, banner];
+  const child = yield* ChildProcess.make(Bun.isStandaloneExecutable ? "bun" : process.execPath, args, {
+    cwd: "/", extendEnv: true, detached: false, stdin: "ignore",
+  });
   const [stdout, stderr, status] = yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr)), child.exitCode], { concurrency: "unbounded" });
   const parsed = parseJson(stdout);
   const outcome = Result.isSuccess(parsed) ? decode(BundleOutcome, parsed.success) : undefined;
@@ -119,7 +110,7 @@ export const bundlePackagePlugin = Effect.fn("opencode.bundlePackagePlugin")(fun
   }
 
   const record: BundleRecord = {
-    build: yield* buildIdentity,
+    build: buildIdentity,
     entries: [...found.values()].map(source => relative(officeDir, source)),
     inputs: Object.fromEntries(yield* Effect.forEach([...inputs].sort(), input => Effect.map(hashFile(resolve(officeDir, input)), hash => [input, hash] as const))),
     files: Object.fromEntries([...files].map(([file, text]) => [file, sha256(text)])),
@@ -128,9 +119,9 @@ export const bundlePackagePlugin = Effect.fn("opencode.bundlePackagePlugin")(fun
   return { files, record };
 }, officeFailure);
 
-/** Whether `record` still describes what bundling `directory` would read: the same office and Bun, parts and inputs. */
+/** Whether `record` still describes what bundling `directory` would read: the same Bun, parts and inputs. */
 export const recordCurrent = Effect.fn("opencode.recordCurrent")(function* (officeDir: string, directory: string, record: BundleRecord) {
-  if (record.build !== (yield* buildIdentity)) {
+  if (record.build !== buildIdentity) {
     return false;
   }
 
@@ -159,7 +150,7 @@ export const deliveredDifferences = Effect.fn("opencode.deliveredDifferences")(f
     return Object.keys(files).sort();
   }
   const present = yield* fs.readDirectory(at);
-  const differences = present.filter(name => !(name in files));
+  const differences = present.filter(name => !Object.hasOwn(files, name));
 
   for (const [name, hash] of Object.entries(files)) {
     const info = yield* fs.lstat(join(at, name)).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));

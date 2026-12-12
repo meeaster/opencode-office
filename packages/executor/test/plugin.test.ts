@@ -6,9 +6,8 @@ import type { SessionHooks } from "@opencode/plugin/effect/session";
 import { Effect } from "effect";
 
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
-import { bundlePlugin } from "../../../src/tool.ts";
 import { run } from "../../../test/support/effect.ts";
-import { hookHandler, importPlugin, promptEvent, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { bundlePlugin, hookHandler, importPlugin, promptEvent, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import type { Host } from "../plugin/index.ts";
 
 const scratch: Array<string> = [];
@@ -28,7 +27,7 @@ test("the plugin attaches the office's Executor apps as the executor entry, from
   const office = mkdtempSync(join(tmpdir(), "executor-plugin-"));
 
   scratch.push(office);
-  write(join(office, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages: [executor]\n");
+  write(join(office, "package.json"), '{"office":{"format":1}}');
   write(join(office, ".opencode/plugins/executor/index.js"), await run(bundlePlugin("executor")));
   write(join(office, "executor-apps/assistant/package.json"), '{"description":"Briefs and reports."}');
   write(join(office, ".office/executor/contributed.json"), '[{"slug":"widget","owner":"demo","description":"Widget"}]\n');

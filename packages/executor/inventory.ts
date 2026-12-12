@@ -4,8 +4,8 @@
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { Effect, FileSystem, Schema } from "effect";
-import { PackageError } from "@office/sdk";
-import type { Entry, SettingValue } from "@office/sdk";
+import { PackageError } from "@office/core/sdk";
+import type { Entry, SettingValue } from "@office/core/sdk";
 import type { App } from "./handles.ts";
 import { AppManifest, rootFolder } from "./session.ts";
 

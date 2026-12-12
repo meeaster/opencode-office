@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { Registry } from "@office/sdk";
+import { Registry } from "@office/core/sdk";
 import { assetPath } from "./paths.ts";
 
 const Asset = Schema.String.check(Schema.isPattern(assetPath));

@@ -4,11 +4,10 @@ An `office` package: the office runs [Floci](https://github.com/floci-io/floci),
 
 ## Install
 
-It is built into `office`. In `office.yaml`:
+In `office.ts`, add `import { AwsEmulator } from "@office/core/aws-emulator"` at module scope. Inside the generator after `Standard`, add or edit this call:
 
-```yaml
-packages:
-  - name: aws-emulator
+```ts
+yield* AwsEmulator();
 ```
 
 Run `office sync`, then commit the AWS CLI pin in `office.lock`. Sync manages the read-only copy in `.office/packages/aws-emulator/`. Run `office up` to start Floci and its console.
@@ -21,13 +20,13 @@ Run `office sync`, then commit the AWS CLI pin in `office.lock`. Sync manages th
 | `source_reference` | Include Floci's `main` branch under `references/floci/` (default `true`). |
 
 If the `references` package's settings already declare `floci`, either keep that declaration and set
-`settings: { source_reference: false }` on `aws-emulator`, or remove the owner declaration to adopt
+`yield* AwsEmulator({ source_reference: false })`, or remove the owner declaration to adopt
 the package's URL, ref and description. Then run `office sync`. Duplicate claims fail the references
 package's sync, even if their URLs match. Turning off the reference leaves any checkout on disk. The
 package's access declaration (`access.ts`) names the Floci repository while the reference is on, so
 `office setup` reads it before the first clone.
 
-A change reaches sessions (the addresses the skill gives them) when `office sync` writes the resolved settings, without restarting OpenCode; run `office up` to apply it to Floci.
+Run `office sync` after editing settings. Sessions pick up the new settings when OpenCode reloads the delivered plugin; run `office up` to apply it to Floci.
 
 ## One endpoint name
 
@@ -46,7 +45,7 @@ Floci needs no real credentials: sessions pass `AWS_ENDPOINT_URL` and `test` key
 |---|---|
 | `compose.yaml` | The `floci` service (`floci/floci:2.5.0`) and the `floci-ui` console (`floci/floci-ui:0.7.0`), both pinned by digest, and the `floci-data` volume. Floci gets the host's Docker socket, its own console launcher off (the console is `floci-ui`), every loopback bind-address setting it documents, and the resource namespace `office-<office name>-floci`, which prefixes and labels (`floci_namespace`) everything it starts, so it never collides with another Floci on the same Docker daemon. EC2's port-forwarding sidecar, which Floci would pull as `alpine/socat:latest`, is pinned by digest. Service images Floci chooses per resource (RDS's Postgres, EKS's k3s, MSK's Redpanda and the like) are left at Floci's defaults |
 | `office.ts` | The settings above, the source reference, `aws-cli` as a package tool at the version it was tested with, and the `spawns` label Floci puts on what it starts (see "Cleaning up") |
-| `plugin/index.ts` | The OpenCode plugin, copied to `.opencode/plugins/aws-emulator`. It registers the skill below with this office's endpoint, console address and storage mode, and reloads it when settings or the published package change |
+| `plugin/index.ts` | The OpenCode plugin, bundled into `.opencode/plugins/aws-emulator`. It registers the skill below with this office's endpoint, console address and storage mode |
 | `skills/floci/` | The skill every session gets: pointing the CLI and SDKs at Floci without touching real AWS, health and reset, EC2 instances, and where Floci's docs are |
 
 Services Floci reaches through proxies inside its own container (RDS, ElastiCache, MemoryDB, Neptune) listen on ports this package doesn't publish: they answer on the compose network at `floci:<port>`, not on the host.
@@ -69,8 +68,8 @@ What Floci itself starts isn't part of the compose project: containers (EC2 inst
 
 So **EC2 instances don't survive `office down`**, in any storage mode: a persistent mode keeps Floci's records of them, but their containers are gone. The volumes stay, as `floci-data` does: they hold EBS volumes and the databases of persistent storage modes. Nothing in `office` removes a package's volumes; delete them with `docker volume rm` once you no longer want them (`docker volume ls --filter label=floci_namespace=office-<office name>-floci` lists Floci's).
 
-Removing the package from `office.yaml` and running `office up` does the same for it. Stopping only its services by hand (`docker compose stop`) leaves what Floci started; `office check` warns about such containers and networks while `floci` and `floci-ui` are stopped, and `office down` removes them. Floci's docs say it also removes, when it next starts, the instance containers and VPC networks of its own that its state no longer holds.
+Removing the package from `office.ts` and running `office sync` then `office up` does the same for it. Stopping only its services by hand (`docker compose stop`) leaves what Floci started; `office check` warns about such containers and networks while `floci` and `floci-ui` are stopped, and `office down` removes them. Floci's docs say it also removes, when it next starts, the instance containers and VPC networks of its own that its state no longer holds.
 
 ## Upgrading Floci
 
-The releases are pinned in `compose.yaml`, so a new `office` with a newer Floci changes it in `.office/packages/aws-emulator/` on `office sync`. `office up` keeps running the applied copy until `office up --upgrade`, which backs up `floci-data` and starts the new release. The `aws-cli` version is the office's from the start: `office upgrade-tools` moves it, and sync only raises it to the version the package declares.
+The releases are pinned in `compose.yaml`, so a new `@office/core` installation with a newer Floci changes it in `.office/packages/aws-emulator/` on `office sync`. `office up` keeps running the applied copy until `office up --upgrade`, which backs up `floci-data` and starts the new release. The `aws-cli` version is the office's from the start: `office upgrade-tools` moves it, and sync only raises it to the version the package declares.

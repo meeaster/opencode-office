@@ -1,5 +1,3 @@
-// The git operations sync needs: plugin clones of a ref, kept current by fetching that ref, and
-// copies of one folder of a repository.
 import { lstatSync, rmdirSync } from "node:fs";
 import type { BigIntStats } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
@@ -225,71 +223,7 @@ export const isClone = Effect.fn("git.isClone")(function* (dir: string) {
   return yield* new OfficeError({ message: `${dir} holds ${found}, not a clone; move it away so office sync can clone there` });
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
-/**
- * Clones `url` at `ref` (a branch, tag or commit; the default branch when undefined) into `dir`,
- * shallowly. Succeeds with "cloned"; a failed clone leaves nothing behind.
- */
-export const cloneShallow = Effect.fn("git.cloneShallow")(function* (url: string, ref: string | undefined, dir: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const existed = yield* exists(dir);
-
-  yield* fs.makeDirectory(dirname(dir), { recursive: true });
-
-  yield* Effect.gen(function* () {
-    yield* git(["init", "--quiet", dir]);
-    yield* git(["remote", "add", "origin", url], dir);
-    yield* git(["fetch", "--quiet", "--depth", "1", "origin", ref ?? "HEAD"], dir);
-    yield* git(["checkout", "--quiet", "--detach", "FETCH_HEAD"], dir);
-  }).pipe(Effect.onError(() => fs.remove(existed ? join(dir, ".git") : dir, { recursive: true, force: true }).pipe(Effect.ignore)));
-
-  return "cloned" as const;
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
-
-const licenseNames = ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"];
-
-/**
- * Copies the folder `path` of `repo` at `ref` into `to`, with the repository's licence when the
- * folder has none of its own, and succeeds with the commit copied. `ref` is a branch, a tag or a
- * full commit SHA: git fetches nothing by an abbreviated SHA.
- */
-export const copyFromRepository = Effect.fn("git.copyFromRepository")(function* ({ repo, ref, path }: { repo: string; ref?: string; path: string }, to: string) {
-  const checkout = yield* shallowCheckout(repo, ref);
-
-  yield* copyFolder(checkout, path, to);
-
-  return yield* headOf(checkout);
-}, Effect.scoped, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
-
-/**
- * A shallow checkout of `repo` at `ref` in a temporary folder, removed when the scope closes. A
- * failed fetch of what looks like an abbreviated SHA says so.
- */
-const shallowCheckout = Effect.fnUntraced(function* (repo: string, ref: string | undefined) {
-  const checkout = yield* FileSystem.FileSystem.use(fs => fs.makeTempDirectoryScoped({ prefix: "office-copy-" }));
-  const hint = ref !== undefined && /^[0-9a-f]{4,39}$/.test(ref) ? ` (${ref} looks like an abbreviated commit; use the full 40-character SHA)` : "";
-
-  yield* cloneShallow(repo, ref, checkout).pipe(Effect.mapError(error => new OfficeError({ message: `${error.message.trim()}${hint}` })));
-
-  return checkout;
-});
-
-const licensesIn = (folder: string) => Effect.forEach(licenseNames, name => exists(join(folder, name)).pipe(Effect.map(found => (found ? [name] : [])))).pipe(Effect.map(found => found.flat()));
-
-/** Copies the folder `path` of a checkout into `to`, with the repository's licence when the folder has none of its own. */
-const copyFolder = Effect.fnUntraced(function* (checkout: string, path: string, to: string) {
-  const fs = yield* FileSystem.FileSystem;
-
-  // Overwriting, as cpSync does.
-  yield* fs.copy(join(checkout, path), to, { overwrite: true });
-
-  const [license] = yield* licensesIn(checkout);
-
-  if (license !== undefined && (yield* licensesIn(to)).length === 0) {
-    yield* fs.copyFile(join(checkout, license), join(to, license));
-  }
-});
-
-// The same operations without blocking, for sync, which runs several at once while a spinner
+// Sync runs several Git commands at once while a spinner
 // shows them. Each line git prints goes to `line`; on failure the error carries git's stderr, as
 // execFileSync's does. `verbose` asks git for its progress meter, which it prints only on request
 // when its output isn't a terminal; otherwise git stays quiet and prints only what went wrong.

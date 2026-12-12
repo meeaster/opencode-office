@@ -1,13 +1,13 @@
 // Every skill the declared sources offer, enabled or not, read without fetching anything.
 import { isAbsolute, join, posix, relative, sep } from "node:path";
 import { Effect, FileSystem } from "effect";
-import type { Entries } from "@office/sdk";
-import { redactUrl } from "@office/sdk/redact-url";
+import type { Entries } from "@office/core/sdk";
+import { redactUrl } from "@office/core/sdk/redact-url";
 import { entryAt, exists, realPathOf } from "./files.ts";
 import { checkoutFolder, short } from "./git.ts";
 import { skills } from "./handles.ts";
-import { isGit, skillId } from "./settings.ts";
-import type { SkillSettings } from "./settings.ts";
+import { skillId } from "./settings.ts";
+import type { GitSource, ResolvedSettings } from "./settings.ts";
 
 /** Where enabled skills are delivered, from the office root. */
 export const linkFolder = ".agents/skills";
@@ -20,7 +20,14 @@ export type Offer = { id: string; source: string; bundle: string; within: string
 
 const portable = (path: string) => path.split(sep).join("/");
 
-export const catalog = Effect.fn("skills.catalog")(function* (office: string, settings: SkillSettings, entries: Entries, toolPostinstallFailed?: (owner: string) => boolean) {
+export function gitOffers(source: GitSource): Array<Offer> {
+  const within = checkoutFolder(source.repo, source.ref);
+  const label = `${redactUrl(source.repo)} at ${short(source.ref)}`;
+
+  return source.skills.map(skill => ({ id: skill.name, source: label, bundle: posix.join(within, skill.path), within, git: true, copy: true }));
+}
+
+export const catalog = Effect.fn("skills.catalog")(function* (office: string, settings: ResolvedSettings, entries: Entries, toolPostinstallFailed?: (owner: string) => boolean) {
   const fs = yield* FileSystem.FileSystem;
   const offers: Array<Offer> = [];
   const notes: Array<string> = [];
@@ -74,14 +81,8 @@ export const catalog = Effect.fn("skills.catalog")(function* (office: string, se
   }
 
   for (const source of settings.sources) {
-    if (isGit(source)) {
-      const within = checkoutFolder(source.repo, source.ref);
-      const label = `${redactUrl(source.repo)} at ${short(source.ref)}`;
-
-      for (const skill of source.skills) {
-        offers.push({ id: skill.name, source: label, bundle: posix.join(within, skill.path), within, git: true, copy: true });
-      }
-
+    if ("repo" in source) {
+      offers.push(...gitOffers(source));
       continue;
     }
 
@@ -141,7 +142,7 @@ export const bundleProblem = Effect.fn("skills.bundleProblem")(function* (office
  * enabled ID no source offers. While a package's offered folder is unavailable, any unoffered
  * ID may come from it, so it is deferred rather than a problem.
  */
-export function selection(settings: SkillSettings, offers: ReadonlyArray<Offer>, deferring: boolean) {
+export function selection(settings: ResolvedSettings, offers: ReadonlyArray<Offer>, deferring: boolean) {
   const byId = Map.groupBy(offers, offer => offer.id);
   const problems: Array<string> = [];
 

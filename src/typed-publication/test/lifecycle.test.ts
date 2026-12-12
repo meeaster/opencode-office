@@ -1,0 +1,181 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
+import { ConfigProvider, Effect, Layer, Schema } from "effect";
+
+import { loadSelection, Office, replayDeclaration } from "../../../sdk/selection.ts";
+import { failureOf, run } from "../../../test/support/effect.ts";
+import { fakeMise, pinnedWorld } from "../../../test/support/mise.ts";
+import { fakeUserSystemd } from "../../../test/support/user-systemd.ts";
+import { pin } from "../../commands/pin.ts";
+import { deliveredPackages, prepareAppliedUp, runUpHooks } from "../../commands/compose.ts";
+import { sha256 } from "../../lib/hash.ts";
+import { pendingHook, shutdownApplied } from "../../loader/lifecycle/shutdown.ts";
+import { loadOffice } from "../../office.ts";
+import type { Installation } from "../../project/receipt.ts";
+import { OfficeConfig } from "../../schema.ts";
+import { gatherProject } from "../../typed-gather.ts";
+import { fingerprint } from "../inputs.ts";
+import { checkRetirement, runAppliedUp } from "../lifecycle.ts";
+import { beginApplication, completeApplication, readCompleted } from "../record.ts";
+import { replayProject } from "../replay.ts";
+import { stagePackages } from "../stage.ts";
+
+let home: string;
+let root: string;
+let local: string;
+let installation: Installation;
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "office-lifecycle-"));
+  root = join(home, "project");
+  local = join(root, "packages/local");
+  mkdirSync(local, { recursive: true });
+  mkdirSync(join(root, "node_modules/@office"), { recursive: true });
+  symlinkSync(resolve("."), join(root, "node_modules/@office/core"));
+  symlinkSync(resolve("node_modules/effect"), join(root, "node_modules/effect"));
+  writeFileSync(join(root, "office.ts"), 'throw new Error("must not evaluate owner");');
+  const target = { version: "1.0.0", peers: {}, manifest: sha256("manifest") };
+  const coreRevision = "a".repeat(40);
+  installation = {
+    root, coreRevision, minimumReleaseAgeHours: 72, graph: sha256("installed"),
+    collections: [
+      { ...target, name: "@office/core", folder: resolve("."), commit: coreRevision },
+      { ...target, name: "@me/local", folder: local },
+    ],
+  };
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+function isolated<A, E, R>(effect: Effect.Effect<A, E, R>) {
+  const config = ConfigProvider.fromEnv({ env: { HOME: home, XDG_STATE_HOME: join(home, "state") } });
+  return effect.pipe(
+    Effect.provide(Layer.merge(fakeMise(pinnedWorld(join(root, "office.ts"))).layer, fakeUserSystemd().layer)),
+    Effect.provideService(ConfigProvider.ConfigProvider, config),
+  );
+}
+
+function declaration(id: string, metadata = "", fields = "") {
+  const folder = join(local, id);
+  mkdirSync(folder);
+  writeFileSync(join(folder, "index.ts"), `
+    import { appendFileSync, existsSync } from "node:fs";
+    import { Package } from "@office/core/sdk";
+    import { Effect, Schema } from "effect";
+    export const Feature = Package.declare(import.meta.url, {
+      id: "${id}", description: "fixture", ${metadata}
+    }, Package.define({
+      settings: Schema.Struct({ count: Schema.NumberFromString }),
+      setup: () => { throw new Error("setup was evaluated"); },
+      down: ({ settings, office }) => Effect.sync(() => {
+        appendFileSync(office.dir + "/log", "${id}:" + settings.count + "\\n");
+        if (existsSync(office.dir + "/fail-${id}")) throw new Error("failed shutdown");
+      }),
+      ${fields}
+    }));
+  `);
+}
+
+async function complete(ids: Array<string>, count = "1") {
+  const identity = { name: "studio", state: join(home, "runtime") };
+  const selection = await loadSelection(async () => {
+    const calls = [];
+    for (const id of ids) {
+      const url = pathToFileURL(join(local, id, "index.ts")).href;
+      calls.push(replayDeclaration(url, await import(url), { count }));
+    }
+    return { default: Office.define(identity, Effect.all(calls, { discard: true })) };
+  }, root);
+  const office = await run(isolated(loadOffice(root, Schema.decodeUnknownSync(OfficeConfig)({
+    ...identity, packages: ids.map(name => ({ name, settings: { count } })),
+  }))));
+  const pending = await run(isolated(beginApplication({ installation, office, selection, fingerprint: sha256("inputs") })));
+  await run(isolated(completeApplication(pending)));
+  return run(isolated(readCompleted(installation)));
+}
+
+test("down skips drift and transitive optional dependents, runs independent hooks without setup or adapters, and retries after repair", async () => {
+  declaration("consumer", 'integrations: { provider: "./adapter.ts" }');
+  writeFileSync(join(local, "consumer/adapter.ts"), 'throw new Error("adapter was evaluated");');
+  declaration("provider");
+  declaration("dependent", 'requires: ["consumer"]');
+  declaration("independent");
+  const record = await complete(["dependent", "consumer", "provider", "independent"]);
+  await run(isolated(pendingHook(record, "dependent")));
+  const changed = join(local, "provider/edited");
+  writeFileSync(changed, "");
+  const failed = await failureOf(isolated(shutdownApplied(installation)));
+  expect(failed.message).toContain("package dependent: left out");
+  expect(failed.message).toContain("package consumer: left out");
+  expect(failed.message).toContain("package provider: left out");
+  expect(readFileSync(join(root, "log"), "utf8")).toBe("independent:1\n");
+  expect((await failureOf(isolated(checkRetirement(root, new Set())))).message).toContain("dependent");
+  rmSync(changed);
+  await run(isolated(shutdownApplied(installation)));
+  expect(readFileSync(join(root, "log"), "utf8")).toContain("consumer:1");
+  await run(isolated(checkRetirement(root, new Set())));
+});
+
+test("last start wins over a later sync and only successful stops clear pending evidence", async () => {
+  declaration("one");
+  declaration("two");
+  const first = await complete(["one", "two"]);
+  await run(isolated(pendingHook(first, "one")));
+  await run(isolated(pendingHook(first, "two")));
+  await complete(["one", "two"], "9");
+  writeFileSync(join(root, "fail-one"), "");
+  expect((await failureOf(isolated(shutdownApplied(installation)))).message).toContain("failed shutdown");
+  expect(readFileSync(join(root, "log"), "utf8")).toBe("one:1\ntwo:1\n");
+  await run(isolated(checkRetirement(root, new Set(["one"]))));
+  expect((await failureOf(isolated(checkRetirement(root, new Set())))).message).toContain("one");
+  rmSync(join(root, "fail-one"));
+  await run(isolated(shutdownApplied(installation)));
+  expect(readFileSync(join(root, "log"), "utf8")).toEndWith("one:1\ntwo:9\n");
+});
+
+test("up requires current resolutions and records a down binding before a partially failed start", async () => {
+  declaration("sample", "", `
+    setup: () => Effect.void,
+    requireResolved: ({ office, phase }) => existsSync(office.dir + "/ready")
+      ? Effect.void : Effect.fail(new Error("not resolved for " + phase)),
+    up: () => Effect.fail(new Error("partial start")),
+  `);
+  writeFileSync(join(root, "office.ts"), `
+    import { Office } from "@office/core";
+    import { Standard } from "@office/core/standard";
+    import { Effect } from "effect";
+    import { Feature } from "./packages/local/sample/index.ts";
+    export default Office.define({ name: "studio" }, Effect.gen(function* () {
+      yield* Feature({ count: "7" });
+      yield* Standard();
+    }));
+  `);
+  const project = await run(isolated(gatherProject(installation)));
+  await run(isolated(pin(project.office)));
+  const stage = join(home, "stage");
+  mkdirSync(stage);
+  const staged = await run(isolated(stagePackages(project.office, project.gather.packages, stage)));
+  const pending = await run(isolated(beginApplication({
+    ...project, installation, staged, fingerprint: await run(isolated(fingerprint(root))),
+  })));
+  renameSync(join(stage, "packages"), join(root, ".office/packages"));
+  await run(isolated(completeApplication(pending)));
+  const { record, gather } = await run(isolated(replayProject(installation, "up")));
+  expect((await failureOf(isolated(prepareAppliedUp(record, gather)))).message).toContain("not resolved for up");
+  await run(isolated(checkRetirement(root, new Set())));
+  writeFileSync(join(root, "ready"), "");
+  const packages = await run(isolated(deliveredPackages(record, gather)));
+  expect(packages.packages[0].dir).toBe(join(root, ".office/packages/sample"));
+  const error = await failureOf(isolated(runUpHooks(record.office, packages, new Set(), record)));
+  expect(error.message).toContain("partial start");
+  expect((await failureOf(isolated(checkRetirement(root, new Set())))).message).toContain("sample");
+  expect(existsSync(join(root, "log"))).toBe(false);
+  writeFileSync(join(root, ".office/packages/sample/index.ts"), "edited");
+  expect((await failureOf(isolated(deliveredPackages(record, gather)))).message).toContain("delivery missing or changed");
+});
+
+test("up refuses unknown options before accessing an installation", async () => {
+  expect((await failureOf(isolated(runAppliedUp(root, ["--force"])))).message).toContain("Usage: office up");
+});

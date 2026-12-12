@@ -60,7 +60,7 @@ impl Page for Cron {
                 s.error = Some(if e.starts_with("HTTP 422:") {
                     (
                         "Schedule unavailable",
-                        "Check the settings and scripts with office cron list, then Refresh.",
+                        "Run office plan, then Refresh.",
                     )
                 } else {
                     (
@@ -102,6 +102,7 @@ impl Page for Cron {
         if self.data.is_null() {
             return page.child(note(k, "Loading schedule…"));
         }
+        page = page.child(note(k, field(&self.data, "source")));
         let jobs = rows(&self.data["jobs"]);
         let screen = self.stack.last().map(|(screen, _)| screen);
         let mut body = col().w_full().gap(16.);

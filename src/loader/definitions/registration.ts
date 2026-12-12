@@ -1,12 +1,11 @@
 import { Effect, Result, Schema } from "effect";
 import { PackageError } from "../../../sdk/index.ts";
 import type { SettingValue, SetupContext } from "../../../sdk/index.ts";
-import { definitionRoot, packageDeliveryDir } from "../../bound-paths.ts";
 import type { Office } from "../../office.ts";
 import type { PackageManifest } from "../sources/manifest-schema.ts";
 import type { RegistryHandle } from "../sources/manifest-schema.ts";
-import { loadIntegrations, selectedIntegrations } from "./integrations.ts";
 import type { Integration } from "./integrations.ts";
+import { packageDeliveryDir } from "../../bound-paths.ts";
 import type { InstalledPackages } from "./inventory.ts";
 
 
@@ -29,13 +28,10 @@ export const registerPackages = Effect.fn("registration.registerPackages")(funct
 
   for (const item of inventory.installed) {
     const name = item.entry.name;
-    const folder = definitionRoot(office.dir, item);
-
-    const registered = yield* Effect.gen(function* () {
-      const integrations = yield* Effect.try({ try: () => selectedIntegrations(item.integrations, inventory), catch: error => error }).pipe(Effect.flatMap(active => loadIntegrations(name, folder, active)));
-
-      return yield* registerPackage({ name, manifest: item.manifest, settings: item.settings, integrations, selected: inventory.selected });
-    }).pipe(Effect.result);
+    const folder = item.dir;
+    const registered = yield* Effect.result(registerPackage({
+      name, manifest: item.manifest, settings: item.settings, integrations: item.active, selected: inventory.selected, source: "office.ts",
+    }));
 
     if (Result.isSuccess(registered)) {
       setUp.push({ name, namespace: item.manifest.namespace, settings: item.settings, folder, root: packageDeliveryDir(office.dir, item), registered: registered.success });
@@ -49,6 +45,7 @@ export const registerPackages = Effect.fn("registration.registerPackages")(funct
 
 type SetupInput = {
   name: string;
+  source: string;
   manifest: PackageManifest;
   /** The validated settings with defaults applied, as `ctx.settings`. */
   settings: Record<string, SettingValue>;
@@ -62,13 +59,13 @@ type SetupInput = {
  * Runs `setup`, then each given integration's, and gathers their registrations. Fails when a setup
  * or a registration call fails, with what it failed with.
  */
-const registerPackage = Effect.fnUntraced(function* ({ name, manifest, settings, integrations, selected }: SetupInput) {
+const registerPackage = Effect.fnUntraced(function* ({ name, manifest, settings, integrations, selected, source }: SetupInput) {
   const registries = new Map<string, RegistryHandle>();
   const additions: Registered["additions"] = [];
 
   function isSelected(provider: string, method: "selected" | "require"): boolean {
     if (typeof provider !== "string" || provider.startsWith("@")) {
-      throw new Error(`providers.${method}: name a package as office.yaml does, such as executor, not ${JSON.stringify(provider)}`);
+      throw new Error(`providers.${method}: name a package as ${source} does, such as executor, not ${JSON.stringify(provider)}`);
     }
 
     return selected.has(provider);
@@ -96,7 +93,7 @@ const registerPackage = Effect.fnUntraced(function* ({ name, manifest, settings,
     }),
     providers: {
       selected: provider => isSelected(provider, "selected"),
-      require: (provider, what) => Effect.suspend(() => isSelected(provider, "require") ? Effect.void : Effect.fail(new PackageError({ message: `${what} needs package ${provider}, which office.yaml doesn't select; add ${provider} to office.yaml, or turn it off` }))),
+      require: (provider, what) => Effect.suspend(() => isSelected(provider, "require") ? Effect.void : Effect.fail(new PackageError({ message: `${what} needs package ${provider}, which ${source} doesn't select; add ${provider} to ${source}, or turn it off` }))),
     },
   };
 

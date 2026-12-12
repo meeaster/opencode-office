@@ -6,9 +6,8 @@ import type { SessionHooks } from "@opencode/plugin/effect/session";
 import { Effect } from "effect";
 
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
-import { bundlePlugin } from "../../../src/tool.ts";
 import { run } from "../../../test/support/effect.ts";
-import { hookHandler, importPlugin, promptEvent, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { bundlePlugin, hookHandler, importPlugin, promptEvent, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import type { Host } from "../plugin/index.ts";
 
 const scratch: Array<string> = [];
@@ -24,7 +23,7 @@ async function office() {
   const dir = mkdtempSync(join(tmpdir(), "repos-plugin-"));
 
   scratch.push(dir);
-  writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages: [repos]\n");
+  writeFileSync(join(dir, "package.json"), '{"office":{"format":1}}');
   mkdirSync(join(dir, ".opencode/plugins/repos"), { recursive: true });
   writeFileSync(join(dir, ".opencode/plugins/repos/index.js"), await run(bundlePlugin("repos")));
 
@@ -95,7 +94,7 @@ test("the plugin attaches the applied inventory as the repos entry, says which c
     expect(store.changes).toEqual([["ses_1", "repos", [
       "# Working repositories",
       "",
-      "The office's working repositories, declared under the `repos` package's `settings.entries` in `office.yaml`: checkouts under `repos/` to edit, commit and push in. Paths are relative to the office root. Full `office sync` clones a missing one that has a URL and fetches the others without changing their branch, index or files; one without a URL is the owner's to create. A checkout's own instructions apply in sessions started inside it.",
+      "The office's working repositories, from the last sync of `Repos({ entries })` in `office.ts`: checkouts under `repos/` to edit, commit and push in. Paths are relative to the office root. Full `office sync` clones a missing one that has a URL and fetches the others without changing their branch, index or files; one without a URL is the owner's to create. A checkout's own instructions apply in sessions started inside it.",
       "",
       "- `repos/alpha/`: The alpha project",
       "- `repos/life/`: Personal planning (local only, missing here)",

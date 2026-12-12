@@ -9,8 +9,8 @@ import { isAbsolute, join, resolve, sep } from "node:path";
 import { Clock, Effect, FileSystem, Predicate, Semaphore, Stream } from "effect";
 import type { PlatformError } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import type { ItemResult } from "@office/sdk";
-import { redactUrl } from "@office/sdk/redact-url";
+import type { ItemResult } from "@office/core/sdk";
+import { redactUrl } from "@office/core/sdk/redact-url";
 import { checkoutPath, checkoutRoot } from "./settings.ts";
 import type { Entry } from "./settings.ts";
 
@@ -148,7 +148,7 @@ export const originProblem = Effect.fn("repos.originProblem")(function* (office:
   const configured = values.slice(values.lastIndexOf("") + 1)[0];
 
   if (configured === undefined) {
-    return `has no origin remote; office.yaml declares ${redactUrl(url)}`;
+    return `has no origin remote; office.ts declares ${redactUrl(url)}`;
   }
 
   if ((yield* location(configured, dir)) !== (yield* location(url, office))) {

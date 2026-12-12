@@ -1,27 +1,21 @@
-import { Effect, FileSystem, Result, Schema } from "effect";
+import { Effect, FileSystem, Result } from "effect";
 import { join } from "node:path";
 
 import { describeIgnoredSkills, ignoredFolders, ignoredSkills } from "../../../packages/office/plugin/ignored-skills.ts";
-import { changes, describeMove, readApplied, toolsFor, wantedPins } from "../../features/tools/runtime-pins.ts";
+import { changes, describeMove, readApplied, wantedPins } from "../../features/tools/runtime-pins.ts";
 import { claudeNote, describeOutside, scanOutside, sessionPlaces, shadowing, withLoaded } from "../../features/opencode/outside.ts";
 import type { Loaded, Provided } from "../../features/opencode/outside.ts";
 import { ghLogin, githubHosts, gitHelper, isGhHelper, loginProblem } from "../../github.ts";
-import { declaredAccess } from "../../loader/access.ts";
-import type { DeclaredAccess } from "../../loader/access.ts";
-import { resolvePackages } from "../../loader/sources/selection.ts";
+import type { DeclaredAccess } from "../../github.ts";
 import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
-import { issueLines } from "../../parse.ts";
-import { effectVersion } from "../../tool.ts";
-import type { defaultPins } from "../../versions.ts";
+import { pinnedTools } from "../../schema.ts";
 import { anyFailure, messageOf } from "./context.ts";
 import type { Context, Report, RootAnswer } from "./context.ts";
 import type { OfficeToolLookup } from "./host.ts";
 
-/** The versions office.yaml pins, whether office.lock matches, and what is pending. */
+/** The versions the project pins, whether office.lock matches, and what is pending. */
 export const versionChecks = Effect.fn("check.versionChecks")(function* (office: Office, report: Report) {
-  const tools = toolsFor(office);
-  const list = (pins: typeof defaultPins) => tools.map((tool) => `${tool} ${pins[tool].version}`).join(", ");
   const read = yield* Effect.result(anyFailure(wantedPins(office)));
 
   if (Result.isFailure(read)) {
@@ -29,7 +23,13 @@ export const versionChecks = Effect.fn("check.versionChecks")(function* (office:
   }
   const wanted = read.success;
 
-  yield* report(true, "versions", office.tools.pinsVersions ? `${list(wanted)}, matching office.lock` : `office.yaml pins no versions, so the tool's defaults apply: ${list(wanted)}`);
+  const list = pinnedTools.map(tool => {
+    const runtime = office.tools.runtimes[tool];
+    const policy = runtime.version === undefined ? `track release, ${runtime.minimumReleaseAge}` : "pinned";
+    return `${tool} ${wanted[tool].version} (${policy})`;
+  });
+
+  yield* report(true, "versions", `${list.join(", ")}, matching office.lock`);
 
   const applied = yield* readApplied(office);
   const pending = applied === undefined ? [] : changes(office, applied.pins, wanted);
@@ -41,57 +41,8 @@ export const versionChecks = Effect.fn("check.versionChecks")(function* (office:
   }
 });
 
-const EffectManifest = Schema.fromJsonString(Schema.Struct({ version: Schema.String }));
-
 /**
- * Whether the `effect` installed at the office's root, which `tsc`, the editor and the office's
- * scripts use, is the executable's. A difference is a warning: definitions always get the
- * executable's copy. No copy is a warning only when the office writes packages of its own.
- */
-export const effectCheck = Effect.fn("check.effectCheck")(function* (office: Office, report: Report) {
-  const fs = yield* FileSystem.FileSystem;
-  const file = join(office.dir, "node_modules/effect/package.json");
-  const fix = `pnpm add --save-dev --save-exact effect@${effectVersion}`;
-
-  if (!(yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false)))) {
-    const { packages } = yield* resolvePackages(office, undefined, true).pipe(Effect.orElseSucceed(() => ({ packages: [] })));
-    const own = yield* Effect.filter(packages, item => item.kind === "local" ? fs.exists(join(item.dir, "office.ts")).pipe(Effect.orElseSucceed(() => false)) : Effect.succeed(false));
-
-    if (own.length > 0) {
-      yield* report("warn", "effect", `not installed at the office's root, which tsc and the editor need for the office's own packages; ${fix} installs the executable's ${effectVersion}`);
-    }
-
-    return;
-  }
-
-  const read = yield* Effect.result(fs.readFileString(file).pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(EffectManifest)),
-    Effect.catchTag("SchemaError", error => Effect.fail(issueLines(error.issue).join("; "))),
-    Effect.catchTag("PlatformError", error => Effect.fail(error.message)),
-  ));
-
-  if (Result.isFailure(read)) {
-    return yield* report("warn", "effect", `can't read node_modules/effect/package.json (${read.failure}); ${fix} installs the executable's ${effectVersion}`);
-  }
-  const installed = read.success.version;
-
-  if (installed === effectVersion) {
-    yield* report(true, "effect", `${installed} at the office's root, the executable's`);
-  } else {
-    yield* report("warn", "effect", `the office's root has ${installed} and the executable carries ${effectVersion}; ${fix} installs the executable's`);
-  }
-});
-
-/** The repositories packages declare, each declaration that fails a failed check. */
-export const accessChecks = Effect.fn("check.accessChecks")(function* (office: Office, report: Report) {
-  return yield* anyFailure(declaredAccess(office)).pipe(Effect.matchEffect({
-    onSuccess: ({ sources, problems }) => Effect.as(Effect.forEach(problems, problem => report(false, "package access", problem), { discard: true }), sources),
-    onFailure: (error): Effect.Effect<Array<DeclaredAccess>> => Effect.as(report(false, "package access", messageOf(error)), []),
-  }));
-});
-
-/**
- * The office's commit identity, and when office.yaml shares the host's gh login, whether it is
+ * The office's commit identity, and when the project shares the host's gh login, whether it is
  * ready. An office without it isn't failed.
  */
 export const gitChecks = Effect.fn("check.gitChecks")(function* (office: Office, report: Report, declared: ReadonlyArray<DeclaredAccess>, lookup: OfficeToolLookup) {
@@ -99,12 +50,12 @@ export const gitChecks = Effect.fn("check.gitChecks")(function* (office: Office,
     true,
     "git identity",
     office.git?.name === undefined
-      ? "none in office.yaml: upgrade-tools commits as office cron, other commits use git's own config"
+      ? "none in the project: upgrade-tools commits as office cron, other commits use git's own config"
       : `${office.git.name} <${office.git.email}>, the default for the office's cron jobs (a host server's agents use the host's own git config)`,
   );
 
   if (office.git?.credentials !== "gh") {
-    yield* report(true, "GitHub", "office.yaml doesn't use the host's gh login; only sources that read without a login clone, and agents can't push over HTTPS (add credentials: gh under git: to use it)");
+    yield* report(true, "GitHub", "the project doesn't use the host's gh login; only sources that read without a login clone, and agents can't push over HTTPS (set git.credentials to 'gh' to use it)");
 
     return;
   }
@@ -117,7 +68,7 @@ export const gitChecks = Effect.fn("check.gitChecks")(function* (office: Office,
   const gh = found.success;
 
   if (gh === undefined) {
-    yield* report(false, "GitHub", "office.yaml shares the host's gh login, but gh isn't installed on this host (office setup --install-deps)");
+    yield* report(false, "GitHub", "the project shares the host's gh login, but gh isn't installed on this host (office setup --install-deps)");
 
     return;
   }
@@ -165,7 +116,7 @@ const officeSkills = Effect.fnUntraced(function* (office: Office) {
  * come from the server's answer when there is one, the rest from reading the session's home. The
  * one warning is an outside skill or plugin with the name of one the office provides.
  */
-export const outsideSection = Effect.fn("check.outsideSection")(function* (office: Office, report: Report, root: RootAnswer | undefined, info: (line: string) => Effect.Effect<void>, { loaded: installed, applied }: Context) {
+export const outsideSection = Effect.fn("check.outsideSection")(function* (office: Office, report: Report, root: RootAnswer | undefined, info: (line: string) => Effect.Effect<void>, { loaded: { plugins }, gathered, applied }: Context) {
   const places = yield* sessionPlaces(office);
   const onHost = (path: string) => places.fromSession(path);
 
@@ -211,7 +162,7 @@ export const outsideSection = Effect.fn("check.outsideSection")(function* (offic
 
   const provided: Provided = {
     skills: yield* officeSkills(office),
-    plugins: new Map([...installed.plugins.keys()].map((name) => [name, `package ${name}'s plugin`])),
+    plugins: new Map([...plugins].map((name) => [name, `package ${name}'s plugin`])),
   };
 
   for (const warning of shadowing(items, provided, places.home, office.dir, loaded)) {
@@ -220,7 +171,7 @@ export const outsideSection = Effect.fn("check.outsideSection")(function* (offic
 
   // What the office package's skill-folder settings hide from sessions, and what it can't: as
   // sync last applied them, which is what its plugin reads, with the plugin's default before then.
-  const officePackage = installed.installed.find((item) => item.entry.name === "office");
+  const officePackage = gathered.packages.find((item) => item.entry.name === "office");
   const ignored = officePackage === undefined ? [] : ignoredFolders(applied.ok ? applied.packages.get("office") : undefined);
 
   if (ignored.length === 0) {

@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { Effect, FileSystem, Schema } from "effect";
-import { PackageError } from "@office/sdk";
-import type { Lifecycle, PackageServices } from "@office/sdk";
+import { PackageError } from "@office/core/sdk";
+import type { Lifecycle, PackageServices } from "@office/core/sdk";
 import { eventHub } from "./events.ts";
 import { desktop } from "./handles.ts";
 import { Port } from "./settings.ts";

@@ -1,7 +1,0 @@
-{
-  "name": "@office/mock-executor",
-  "description": "A stand-in app host: a registry of apps and their tools, listed without calling a service",
-  "private": true,
-  "exports": { ".": "./handles.ts" },
-  "office": { "definition": "./office.ts" }
-}

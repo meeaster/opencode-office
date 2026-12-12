@@ -9,7 +9,7 @@
 import { Effect, Ref } from "effect";
 import { Plugin } from "@opencode/plugin/effect";
 import type { SessionDomain } from "@opencode/plugin/effect/session";
-import { officeRootOf, readAppliedSettingsAs } from "@office/sdk/applied-settings";
+import { officeRootOf, readAppliedSettingsAs } from "@office/core/sdk/applied-settings";
 import { sessionText } from "../session.ts";
 import { settingsSchema } from "../settings.ts";
 

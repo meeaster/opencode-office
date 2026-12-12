@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import type { Effect, Scope } from "effect";
-import { Registry } from "@office/sdk";
-import type { OfficeInfo, PackageServices } from "@office/sdk";
+import { Registry } from "@office/core/sdk";
+import type { OfficeInfo, PackageServices } from "@office/core/sdk";
 
 /** `path` starts with `/` after removing `/api/<package>`. The original request carries the query and body. */
 export type DesktopApi = (inputs: {

@@ -7,10 +7,9 @@ import { join } from "node:path";
 
 import { Effect } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { sync } from "../../../src/commands/sync.ts";
 import { run } from "../../../test/support/effect.ts";
-import { readOffice } from "../../../test/support/office.ts";
-import { recordSharedTools } from "../../../test/support/sync.fixture.ts";
+import { sharedToolsLock } from "../../../test/support/test-package.ts";
+import { syncUnit, writeUnit } from "../../../test/support/typed-unit.ts";
 import { leftovers } from "../leftovers.ts";
 import definition from "../office.ts";
 
@@ -41,15 +40,17 @@ const check = (dir: string) => run(definition.check!({
 }));
 
 test("sync delivers the plugin and sets worktree.directory to the office's worktrees/ for the managed server", async () => {
-  const dir = temporary();
-
-  writeFileSync(join(dir, "office.yaml"), "name: test\nstate: runtime\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: worktrees\n");
-  recordSharedTools(dir);
-  const office = await readOffice(dir);
-
-  await run(sync(office));
+  const root = temporary();
+  const dir = join(root, "office");
+  writeUnit(dir, {
+    standard: { opencode: { server: { url: "http://127.0.0.1:49374" } } },
+    imports: 'import { Worktrees } from "@office/core/worktrees";',
+    program: "yield* Worktrees();",
+  });
+  writeFileSync(join(dir, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
+  await syncUnit(dir);
   expect(readFileSync(join(dir, ".opencode/plugins/worktrees/index.js"), "utf8")).toContain("# Worktrees");
-  expect(JSON.parse(readFileSync(join(office.state, "data/opencode/config.json"), "utf8"))).toEqual({ worktree: { directory: join(dir, "worktrees") } });
+  expect(JSON.parse(readFileSync(join(root, "state/data/opencode/config.json"), "utf8"))).toEqual({ worktree: { directory: join(dir, "worktrees") } });
 });
 
 test("check warns while worktrees/ isn't ignored, and not once it is", async () => {

@@ -12,8 +12,8 @@ import { dirname, join } from "node:path";
 
 import { Effect, FileSystem, Result } from "effect";
 import type { PlatformError } from "effect";
-import { PackageError } from "@office/sdk";
-import type { Entry, Problem } from "@office/sdk";
+import { PackageError } from "@office/core/sdk";
+import type { Entry, Problem } from "@office/core/sdk";
 import type { Seed } from "./handles.ts";
 import { atomicWrite, byPath, entryAt, keepSeedAttributes, plainPath, readReceipts, readStoredSeed, receiptsFile, sameReceipts, seedsCommand, seedStore, sha256, storedSeedFault, storeSeed, writeReceipts } from "./store.ts";
 import type { Receipt, Receipts } from "./store.ts";

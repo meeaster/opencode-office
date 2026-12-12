@@ -7,9 +7,8 @@ import type { SessionDomain, SessionHooks } from "@opencode/plugin/effect/sessio
 import { DateTime, Effect, Queue, Schema, Stream } from "effect";
 
 import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
-import { bundlePlugin } from "../../../src/tool.ts";
 import { run } from "../../../test/support/effect.ts";
-import { hookHandler, importPlugin, MessageID, promptEvent, SessionID, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { bundlePlugin, hookHandler, importPlugin, MessageID, promptEvent, SessionID, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import type { Host } from "../plugin/index.ts";
 
 type SessionInfo = Effect.Success<ReturnType<SessionDomain["get"]>>;
@@ -56,7 +55,7 @@ test("the plugin follows the applied settings and pings an idle main session wit
     };
   };
 
-  writeFileSync(join(office, "office.yaml"), "name: test\npackages: [warming]\n");
+  writeFileSync(join(office, "package.json"), '{"office":{"format":1}}');
   mkdirSync(join(office, ".office/packages/warming"), { recursive: true });
   mkdirSync(delivered, { recursive: true });
   writeFileSync(join(delivered, "index.js"), await run(bundlePlugin("warming")));

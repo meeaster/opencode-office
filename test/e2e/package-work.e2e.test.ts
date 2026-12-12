@@ -1,157 +1,73 @@
-// Packages' full-sync work in the compiled office, with the example `mirrors` package: only a full
-// sync runs it, after its own admission and application succeed; one item's failure is named and
-// fails the sync while other packages' items and reference work complete; a fatal admission or
-// sync function runs none of it.
 import { expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { git } from "../support/git.ts";
-import { definitionFixture } from "../support/package-definition.fixture.ts";
-import { definitionText, pluginDefinition, writePackage } from "../support/test-package.ts";
 import { toolPath } from "../../src/tool.ts";
+import { git } from "../support/git.ts";
+import { commitProject, standardProgram, typedProject } from "../support/typed-project.ts";
 
-const { root, bin, write, commit, fixture } = definitionFixture({ second: false, initialize: false });
-const example = toolPath("examples/package-work/packages/mirrors");
-
-/** A bare repository with one commit, as a file URL. */
-function upstream(name: string) {
-  const work = join(root, `${name}-work`);
-  const bare = join(root, `${name}.git`);
-
-  mkdirSync(work, { recursive: true });
-  git(["init", "-q", "-b", "main", work]);
-  writeFileSync(join(work, "README.md"), `${name}\n`);
-  commit(work);
-  git(["clone", "-q", "--bare", work, bare]);
-
-  return `file://${bare}`;
-}
-
-/** An office selecting the example and a package whose sync and full-sync work leave a trace in PROBE. */
-function office(name: string) {
-  const f = fixture(name);
-  const log = join(f.home, "git.log");
-
-  cpSync(example, join(f.dir, "packages/mirrors"), { recursive: true });
-  writePackage(join(f.dir, "packages/tracer/office.ts"), definitionText(`{
-    sync: () => Effect.sync(() => { appendFileSync(process.env.PROBE, "sync\\n"); }),
-    fullSync: () => Effect.succeed([{ item: "trace", run: output => Effect.sync(() => { output("traced"); appendFileSync(process.env.PROBE, "full\\n"); return { ok: true, summary: "traced" }; }) }]),
-  }`, 'import { appendFileSync } from "node:fs";'));
-  // Every Git command of every process, so a test sees which ran.
-  write(join(f.home, "bin/git"), `#!/bin/sh\necho "$*" >> "${log}"\nexec "${bin}/git" "$@"\n`, 0o755);
-
-  const manual = upstream(`${name}-manual`);
-
-  const yaml = (mirrors: string, extra = "") => writeFileSync(join(f.dir, "office.yaml"), `name: ${name}\ntools: {sfw: {enabled: false}}\npackages:\n  - {name: references, settings: {entries: [{name: manual, url: '${manual}', ref: main, description: A reference}]}}\n  - name: mirrors\n    settings:\n      mirrors:\n${mirrors}  - name: tracer\n${extra}`);
-
-  const trace = () => existsSync(f.probe) ? readFileSync(f.probe, "utf8").trim().split("\n") : [];
-
-  // The mirrors' checks: ls-remote of a mirror's repository, not of a package's or a reference's.
-  const lsRemotes = () => existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(line => /^ls-remote .*(healthy|absent)\.git HEAD$/.test(line)).length : 0;
-
-  return { ...f, yaml, trace, lsRemotes };
-}
-
-test("only a full sync runs packages' full-sync work; a failed item is named and fails the sync while other items, references among them, complete", () => {
-  const o = office("full-work");
-  const healthy = upstream("healthy");
-
-  // A Git package that follows a branch, so `office packages update` has something to apply.
-  const remote = join(root, "remote-work");
-
-  mkdirSync(remote);
-  git(["init", "-q", "-b", "main", remote]);
-  writePackage(join(remote, "pkg/office.ts"), definitionText("{}"), { name: "remote-kit" });
-  const first = commit(remote);
-  const selected = `  - name: remote-kit\n    repo: 'file://${remote}'\n    path: pkg\n    ref: ${first}\n    track: main\n`;
-
-  o.yaml(`        - {name: healthy, url: '${healthy}'}\n        - {name: gone, url: 'file://${root}/absent.git'}\n        - {name: notes}\n`, selected);
-
-  const full = o.cli(1, "sync");
-
-  expect(full).toContain("mirrors: gone: FAILED: fatal: '");
-  expect(full).toMatch(/FAILED: \d+ other changes, 1 failed/);
-  expect(full).toContain("references: references/manual/: cloned at main");
-  expect(full).toMatch(/mirrors: healthy[^\n]*reachable/);
-  expect(full).toMatch(/tracer: trace[^\n]*traced/);
-  expect(existsSync(join(o.dir, "references/manual/README.md"))).toBe(true);
-  expect(o.trace()).toEqual(["sync", "full"]);
-  expect(o.lsRemotes()).toBe(2);
-
-  // Package-only operations run the packages' sync functions but no full-sync work.
+test("failed and malformed items fail full sync but peers and reference clones complete", async () => {
+  using o = await typedProject();
+  const origin = join(o.dir, "origin");
+  git(["init", "-qb", "main", origin]);
+  o.write("origin/document", "manual");
+  commitProject(origin);
+  cpSync(toolPath("examples/package-work/packages/mirrors"), join(o.dir, "packages/local/mirrors"), { recursive: true });
+  o.write("packages/local/index.ts", `
+    export { default as Mirrors } from "./mirrors/index.ts";
+    export { Invalid } from "./invalid/index.ts";
+  `);
+  o.write("packages/local/invalid/index.ts", `
+    import { Effect } from "effect";
+    import { Package } from "@office/core/sdk";
+    export const Invalid = Package.declare(import.meta.url, { id: "invalid", description: "Malformed result" }, Package.define({
+      fullSync: () => Effect.succeed([{ item: "unfinished", run: () => Effect.succeed({ ok: false }) }]),
+    }));
+  `);
+  const select = (fail: boolean) => o.write("office.ts", standardProgram(
+    'import { Mirrors, Invalid } from "@fixture/local";',
+    `yield* Mirrors({ mirrors: [{ name: "healthy", url: "${origin}" }${fail ? `, { name: "gone", url: "${origin}/missing" }` : ""}] }); ${fail ? "yield* Invalid();" : ""}`,
+    '{ references: { entries: [{ name: "manual", url: "../../origin" }] } }',
+  ));
+  select(true);
   o.cli(0, "sync", "--packages");
-  writePackage(join(remote, "pkg/office.ts"), definitionText("{ committed: [] }"), { name: "remote-kit" });
-  const second = commit(remote);
-
-  expect(o.cli(0, "packages", "update")).toContain(second);
-  expect(readFileSync(join(o.dir, "office.yaml"), "utf8")).toContain(`ref: ${second}`);
-  expect(o.trace()).toEqual(["sync", "full", "sync", "sync"]);
-  expect(o.lsRemotes()).toBe(2);
-
-  // Without the failing mirror, the same full sync succeeds.
-  o.yaml(`        - {name: healthy, url: '${healthy}'}\n`, selected.replace(first, second));
-  o.cli(0, "sync");
-  expect(o.lsRemotes()).toBe(3);
-});
-
-test("a fatal admission or sync function runs no full-sync work, from this set or the one before", () => {
-  const o = office("fatal-work");
-  const healthy = upstream("fatal-healthy");
-
-  o.yaml(`        - {name: healthy, url: '${healthy}'}\n`);
-  o.cli(0, "sync");
-  expect(o.trace()).toEqual(["sync", "full"]);
-
-  // A setting the schema rejects: admission fails, so the published set's work must not run.
-  o.yaml(`        - {name: healthy, url: '${healthy}', push: sometimes}\n`);
-  const rejected = o.cli(1, "sync");
-
-  expect(rejected).toContain("no package set was published");
-  expect(rejected).toContain("no package's full-sync work ran");
-  expect(o.trace()).toEqual(["sync", "full"]);
-  expect(o.lsRemotes()).toBe(1);
-
-  // A sync function that throws keeps stopping the sync there, as before.
-  o.yaml(`        - {name: healthy, url: '${healthy}'}\n`, "  - name: breaker\n");
-  writePackage(join(o.dir, "packages/breaker/office.ts"), definitionText('{ sync: () => Effect.fail(new PackageError({ message: "breaker broke" })) }'));
-  const stopped = o.cli(1, "sync");
-
-  expect(stopped).toContain("package breaker: its sync failed: breaker broke; the new package set is active and the rest of this sync did not run");
-  expect(o.lsRemotes()).toBe(1);
-  expect(o.trace()).toEqual(["sync", "full", "sync"]);
-});
-
-test("a failed plugin delivery runs no full-sync work, the references package's included", () => {
-  const o = office("failed-apply");
-  const healthy = upstream("failed-apply-healthy");
-
-  // A package plugin whose link destination holds the owner's own plugin folder: application fails there.
-  writePackage(join(o.dir, "packages/plugged/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
-  write(join(o.dir, "packages/plugged/plugin/index.js"), "export default {};\n");
-  write(join(o.dir, ".opencode/plugins/plugged/index.js"), "// the owner's own\n");
-  o.yaml(`        - {name: healthy, url: '${healthy}'}\n`, "  - name: plugged\n");
-
-  const output = o.cli(1, "sync");
-
-  expect(output).toContain("no Office copy or link owns it");
-  expect(output).toContain("no later plugin delivery ran");
-  expect(o.trace()).toEqual(["sync"]);
-  expect(o.lsRemotes()).toBe(0);
   expect(existsSync(join(o.dir, "references/manual"))).toBe(false);
-  expect(readFileSync(join(o.dir, ".opencode/plugins/plugged/index.js"), "utf8")).toBe("// the owner's own\n");
-});
+  const full = o.cli(1, "sync");
+  expect(full).toContain("FAILED package mirrors: gone: fatal:");
+  expect(full).toContain("mirrors: healthy: reachable");
+  expect(full).toContain("FAILED package invalid: unfinished:");
+  expect(o.read("references/manual/document")).toBe("manual");
+  select(false);
+  expect(o.cli(0, "sync")).toContain("mirrors: healthy: reachable");
+}, 20_000);
 
-test("full-sync work that leaves a line sync can't read, or an item unsettled, fails the sync", () => {
-  const o = office("unsettled-work");
-
-  writePackage(join(o.dir, "packages/garbler/office.ts"), definitionText(`{
-    fullSync: () => Effect.succeed([{ item: "garble", run: () => Effect.sync(() => { writeSync(4, "not an event\\n"); return { ok: true }; }) }]),
-  }`, 'import { writeSync } from "node:fs";'));
-  o.yaml("        - {name: diary}\n", "  - name: garbler\n");
-  expect(o.cli(1, "sync")).toContain("FAILED packages' full-sync work: the package reader sent a line sync can't read");
-
-  writePackage(join(o.dir, "packages/garbler/office.ts"), definitionText(`{
-    fullSync: () => Effect.succeed([{ item: "quit", run: output => Effect.sync(() => { output("leaving"); process.exit(0); }) }]),
-  }`));
-  expect(o.cli(1, "sync")).toContain("garbler: quit: FAILED: it stopped before it finished");
-});
+test("sync and plugin delivery failures stop full-sync work and preserve the owner's plugin", async () => {
+  using o = await typedProject();
+  o.write("office.ts", standardProgram('import { Probe } from "@fixture/local";', "yield* Probe();",
+    '{ references: { entries: [{ name: "manual", url: "../../absent" }] } }'));
+  const select = (fail: boolean) => o.write("packages/local/index.ts", `
+    import { Effect } from "effect";
+    import { appendFileSync } from "node:fs";
+    import { Package, PackageError } from "@office/core/sdk";
+    import { opencode } from "@office/core/opencode/handles";
+    const trace = step => appendFileSync(new URL("../../trace", import.meta.url), step + "\\n");
+    export const Probe = Package.declare(import.meta.url, { id: "probe", description: "Probe" }, Package.define({
+      ${fail ? "" : 'setup: ctx => opencode.plugins.add(ctx, { directory: "plugin" }),'}
+      sync: () => Effect.gen(function* () {
+        trace("sync");
+        ${fail ? 'return yield* new PackageError({ message: "breaker broke" });' : ""}
+      }),
+      fullSync: () => Effect.sync(() => { trace("full"); return []; }),
+    }));
+  `);
+  select(true);
+  expect(o.cli(1, "sync")).toContain("breaker broke");
+  expect(o.read("trace")).toBe("sync\n");
+  select(false);
+  o.write("packages/local/plugin/index.ts", "export default { id: 'probe', setup() {} };");
+  const plugin = ".opencode/plugins/probe/index.js";
+  o.write(plugin, "// the owner's own\n");
+  expect(o.cli(1, "sync")).toContain("cannot replace unowned or changed plugin .opencode/plugins/probe");
+  expect(o.read("trace")).toBe("sync\n");
+  expect(existsSync(join(o.dir, "references/manual"))).toBe(false);
+  expect(o.read(plugin)).toBe("// the owner's own\n");
+}, 20_000);

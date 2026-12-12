@@ -1,0 +1,17 @@
+import { Effect } from "effect";
+import type { ResolutionInputs } from "../sdk/index.ts";
+import type { Gathered } from "./gather.ts";
+import { officeInfo } from "./lifecycle-inputs.ts";
+import { machineData, OfficeError } from "./office.ts";
+import type { Office } from "./office.ts";
+
+/** Only consuming phases need complete pins. Selection, plan and resolution must admit new policies. */
+export const requireResolutions = Effect.fn("resolutions.requireResolutions")(function* (office: Office, gathered: Pick<Gathered, "packages">, phase: ResolutionInputs["phase"]) {
+  for (const { entry: { name }, manifest, settings } of gathered.packages) {
+    if (manifest.requireResolved) {
+      yield* manifest.requireResolved({ office: officeInfo(office), machineData: machineData(office, name), settings: structuredClone(settings), phase }).pipe(
+        Effect.mapError(error => new OfficeError({ message: `package ${name}: ${error.message}` })),
+      );
+    }
+  }
+});

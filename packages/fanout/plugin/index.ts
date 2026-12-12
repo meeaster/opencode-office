@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Effect, Option, Ref, Result, Schema } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
-import { packageFolderOf } from "@office/sdk/applied-settings";
+import { packageFolderOf } from "@office/core/sdk/applied-settings";
 
 class SkillFileError extends Schema.TaggedError<SkillFileError>()("SkillFileError", {
   path: Schema.String,

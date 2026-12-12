@@ -1,37 +1,33 @@
 // The office and fake mise the tool-staging test files share: each file calls stagingOffice() once,
 // at the top level, so each of its tests gets its own office folder.
-import { afterEach, beforeEach, expect } from "bun:test";
+import { beforeEach, expect } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Effect } from "effect";
 
+import { machineFixture } from "../../../../test/support/machine.fixture.ts";
+import type { UnitPackage } from "../../../../test/support/typed-unit.ts";
+import { readUnit, unitPackage, writeUnit } from "../../../../test/support/typed-unit.ts";
 import { applyTools } from "../apply.ts";
 import { activeRecord, currentLink, readRecord, resolveIn } from "../../../../packages/tools/applied.ts";
 import { toolsState } from "../applied.ts";
 import type { Isolation, MiseOperations } from "../mise/mise.ts";
 import { fakeMise as fakeMemory, fixtureRegistry, isolationOf, miseFailure } from "../../../../test/support/mise.ts";
-import { gatherPackages } from "../../../gather.ts";
 import { grantConsent } from "../../machine/record.ts";
 import type { LockedTool } from "../../../lock-schema.ts";
-import { applyOfficeTools, definitionText, settingsSchema, builtinTools, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
+import { applyOfficeTools, settingsSchema, builtinTools, officeTools, sharedToolsLock } from "../../../../test/support/test-package.ts";
 import { editLock } from "../../../versions.ts";
 import { run } from "../../../../test/support/effect.ts";
-import { readOffice } from "../../../../test/support/office.ts";
 
 export let dir: string;
 
 export let office: string;
 
 export function stagingOffice(): void {
+  const fixture = machineFixture();
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "office-tool-staging-"));
-    office = join(dir, "office");
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
+    ({ dir, office } = fixture);
   });
 }
 
@@ -44,8 +40,8 @@ export function write(path: string, content: string): void {
   writeFileSync(path, content);
 }
 
-export function toolPackage(name: string, body: string, settings = "", prelude = 'import { tools } from "@office/tools";'): void {
-  writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{${settings ? `settings:${settings},` : ""}setup: ctx => ${body}}`, prelude), { dependencies: ["tools", "mise-integration"] });
+export function toolPackage(name: string, body: string, settings = "", prelude = 'import { tools } from "@office/core/tools/handles";'): void {
+  unitPackage(office, name, `{${settings ? `settings:${settings},` : ""}setup: ctx => ${body}}`, prelude, ["tools", "mise-integration"]);
 }
 
 export function requires(name: string, tool: string, minimum: string, bin: string): void {
@@ -63,11 +59,11 @@ export function provides(name: string, tool: string, version: string, listed: Re
 
   write(join(office, `packages/${name}/mise.toml`), '[tasks.stage]\nrun = "true"\n');
 
-  toolPackage(name, `tools.provide(ctx,{name:${JSON.stringify(tool)},versionSetting:"version",install:mise.task("stage"),releases:function(){if (this !== undefined) throw Error("unexpected receiver"); return ${JSON.stringify(releases)}},bin:${JSON.stringify(bin)}})`, settingsSchema({ version }), 'import { tools } from "@office/tools";\nimport { mise } from "@office/mise-integration";');
+  toolPackage(name, `tools.provide(ctx,{name:${JSON.stringify(tool)},versionSetting:"version",install:mise.task("stage"),releases:function(){if (this !== undefined) throw Error("unexpected receiver"); return ${JSON.stringify(releases)}},bin:${JSON.stringify(bin)}})`, settingsSchema({ version }), 'import { tools } from "@office/core/tools/handles";\nimport { mise } from "@office/core/mise-integration/handles";');
 }
 
-export function select(...entries: Array<string>): void {
-  write(join(office, "office.yaml"), `name: t\nstate: ${join(dir, "state")}\nopencode: {url: 'http://127.0.0.1:49999'}\nminimum_release_age: 3d\npackages: [${entries.map(entry => `{name: ${entry}}`).join(", ")}]\n`);
+export function select(...packages: Array<UnitPackage>): void {
+  writeUnit(office, { packages });
 }
 
 /** An office selecting no package yet, with the office package's tools recorded and applied and consent to manage the machine; each test syncs once it has selected its packages. */
@@ -75,8 +71,9 @@ export async function seeded({ bunReady = false } = {}): Promise<void> {
   mkdirSync(join(office, "packages"), { recursive: true });
   select();
   write(join(office, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
-  await applyOfficeTools((await readOffice(office)).state, bunReady ? builtinTools.filter(tool => tool.tool === "core:bun") : []);
-  await run(grantConsent(await readOffice(office), ""));
+  const { office: config } = await readUnit(office);
+  await applyOfficeTools(config.state, bunReady ? builtinTools.filter(tool => tool.tool === "core:bun") : []);
+  await run(grantConsent(config, ""));
 }
 
 export function lock(tools: Record<string, LockedTool>, { withoutBun = false } = {}): Promise<void> {
@@ -146,8 +143,7 @@ export function installsOf(mise: ReturnType<typeof fakeMise>) {
 }
 
 export async function apply(mise: ReturnType<typeof fakeMise>, upgrade = false) {
-  const config = await readOffice(office);
-  const gathered = await run(gatherPackages(config, { machine: true }));
+  const { office: config, gather: gathered } = await readUnit(office);
 
   expect(gathered.problems).toEqual([]);
 
@@ -156,14 +152,14 @@ export async function apply(mise: ReturnType<typeof fakeMise>, upgrade = false) 
 
 /** What activation owns: the applied record and the generation the current link names. */
 export async function active() {
-  const tools = toolsState(await readOffice(office));
+  const tools = toolsState({ state: join(dir, "state") });
 
   return { record: existsSync(activeRecord(tools)) ? readFileSync(activeRecord(tools), "utf8") : undefined, projection: existsSync(currentLink(tools)) ? join(tools, readlinkSync(currentLink(tools))) : undefined };
 }
 
 /** What `bin` of `name` resolves to for a consumer needing `minimum`. */
 export async function resolved(name: string, bin: string, minimum: string) {
-  const tools = toolsState(await readOffice(office));
+  const tools = toolsState({ state: join(dir, "state") });
 
   return run(readRecord(tools).pipe(Effect.flatMap(record => resolveIn(record, { name, minimum, bin }, tools))));
 }

@@ -1,179 +1,129 @@
-// What sync does with what packages register in its run, in the compiled office: a package that
-// fails to load stops package sync and changes nothing a package set applies; a package that fails to
-// fetch doesn't stop the others, but freezes every package's tools and machine files.
 import { expect, test } from "bun:test";
-import { existsSync, lstatSync, readlinkSync, renameSync, rmSync } from "node:fs";
+import { lstatSync, readlinkSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { git } from "../support/git.ts";
-import { definitionFixture } from "../support/package-definition.fixture.ts";
-import { definitionText, pluginDefinition, writePackage } from "../support/test-package.ts";
+import { packageProject, read } from "../support/package-project.ts";
 
-const { root, write, read, commit, fixture } = definitionFixture({ second: false });
+type Project = Awaited<ReturnType<typeof packageProject>>;
+const imports = `
+  import { opencode } from "@office/core/opencode/handles";
+  import { references } from "@office/core/references/handles";
+  import { tools } from "@office/core/tools/handles";
+  import { mise } from "@office/core/mise-integration/handles";
+`;
 
-const imports = 'import {opencode} from "@office/opencode"; import { references } from "@office/references"; import {tools} from "@office/tools"; import { mise } from "@office/mise-integration"; import {mkdirSync, writeFileSync} from "node:fs"; import {join} from "node:path";';
-const dependencies = ["opencode", "references", "tools", "mise-integration"];
-
-/**
- * A definition that requires `tool`, adds the task `task` and the reference `reference`, and whose
- * `sync` writes `mark` to `notes/<file>` when both are given.
- */
-function claims({ tool, task, reference, extra = "", file, mark }: { tool: string; task: string; reference: string; extra?: string; file?: string; mark?: string }) {
-  const [name, version] = tool.split("@");
-  const sync = file === undefined ? "" : `, sync: ({office}) => Effect.sync(() => { mkdirSync(join(office.dir, "notes"), {recursive: true}); writeFileSync(join(office.dir, "notes/${file}"), ${JSON.stringify(mark)}); })`;
-
-  return definitionText(`{setup: c => Effect.gen(function* () {
-    yield* tools.require(c,{name:"${name}",minimum:"${version}",bin:["${name}"]});
-    yield* mise.tasks.add(c, {name:"hello",script:"hello.sh",description:"${task}"});
-    yield* references.add(c, {name:"${reference}",url:"https://example.invalid/${reference}.git"});
-    ${extra}
-  })${sync}}`, imports);
+function claims(o: Project, edited = false) {
+  o.declare("first", `{
+    setup: c => Effect.gen(function* () {
+      yield* tools.require(c, {name:"bun",minimum:"1.4.4",bin:["bun"]});
+      yield* mise.tasks.add(c, {name:"hello",script:"hello.sh",description:"Say ${edited ? "goodbye" : "hello"}"});
+      yield* references.add(c, {name:"first-${edited ? "guide" : "docs"}",url:"https://example.invalid/docs.git"});
+      ${edited ? "" : 'yield* opencode.plugins.add(c, {directory: "plugin"});'}
+    }),
+    sync: ({office}) => Effect.sync(() => writeFileSync(join(office.dir, "first.md"), "${edited ? "edited" : "first"}")),
+  }`, imports, ["opencode", "references", "tools", "mise-integration"]);
+  o.write("packages/local/first/hello.sh", "echo hello\n");
+  o.write("packages/local/first/plugin/index.ts", 'export default { id: "first", async setup() {} };');
 }
 
-/** office.yaml selecting `packages`. */
-const host = (packages: string) => `name: applied\ntools: {sfw: {enabled: false}}\npackages:\n${packages}`;
+function plugin(o: Project, id: string, directory = "plugin") {
+  o.declare(id, `{setup: c => opencode.plugins.add(c, {directory:"${directory}"})}`, imports, ["opencode"]);
+  o.write(`packages/local/${id}/plugin/index.ts`, `export default { id: "${id}", async setup() {} };`);
+}
 
-test("a setup that throws stops package sync and changes nothing it applies; fixed, the next sync applies every edit", () => {
-  const { dir, cli } = fixture("setup-throws");
-  const yaml = join(dir, "office.yaml");
-  const first = join(dir, "packages/first");
-  const second = join(dir, "packages/second/office.ts");
-  const third = join(dir, "packages/third");
-  writePackage(join(first, "office.ts"), claims({ tool: "bun@1.4.4", task: "Say hello", reference: "first-docs", extra: 'yield* opencode.plugins.add(c, {directory: "plugin"});', file: "first.md", mark: "first\n" }), { dependencies });
-  write(join(first, "hello.sh"), "echo hello\n");
-  write(join(first, "plugin/index.ts"), "export default { id: \"first\", async setup() {} };\n");
-  writePackage(second, definitionText("{setup: () => Effect.void}"));
-  writePackage(join(third, "office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
-  write(join(third, "plugin/index.ts"), "export default { id: \"third\", async setup() {} };\n");
-  write(yaml, host("  - name: first\n  - name: second\n  - name: third\n"));
-  cli(0, "sync", "--packages");
+const fragment = ".office/mise/first.toml";
+const applied = ".office/data/references/resolved.json";
 
-  const outputs = {
-    installed: () => lstatSync(join(dir, ".office/packages/office")).ino,
-    fragment: () => read(join(dir, ".office/mise/first.toml")),
-    plugin: () => readlinkSync(join(dir, ".opencode/plugins/first")),
-    marker: () => read(join(dir, "notes/first.md")),
-    lock: () => read(join(dir, "office.lock")),
-    applied: () => read(join(dir, ".office/data/references/resolved.json")),
-    deselected: () => readlinkSync(join(dir, ".opencode/plugins/third")),
+function snapshot(o: Project) {
+  const machine = join(o.env.OFFICE_MISE_CONFIG_DIR, "conf.d");
+  return {
+    links: readdirSync(machine).sort().map(file => [file, readlinkSync(join(machine, file))]),
+    record: read(o.env.OFFICE_MACHINE_RECORD),
+    files: [fragment, applied, "office.lock", "first.md", ".office/runtime/settings.json", ".office/opencode/copies.json",
+      ".opencode/plugins/first/index.js", ".opencode/plugins/third/index.js",
+      ".office/packages/first/index.ts", ".office/packages/third/index.ts"].map(path => [o.read(path), lstatSync(o.path(path)).ino]),
   };
+}
 
-  const snapshot = () => Object.fromEntries(Object.entries(outputs).map(([name, output]) => [name, output()]));
-  const before = snapshot();
-  expect(before.fragment).toContain("Say hello");
-  expect(before.applied).toContain("first-docs");
+test("failed setup keeps tasks, tools, plugins, hooks, references and withdrawals together until repair", async () => {
+  using o = await packageProject();
+  claims(o);
+  o.declare("second", "{}");
+  plugin(o, "third");
+  o.select(["first", "second", "third"]);
+  o.sync();
+  const before = snapshot(o);
+  expect(o.read(fragment)).toContain("Say hello");
+  expect(o.read(applied)).toContain("first-docs");
 
-  writePackage(second, definitionText('{setup: () => Effect.fail(new PackageError({message: "second is broken"}))}'));
-  writePackage(join(first, "office.ts"), claims({ tool: "bun@1.4.4", task: "Say goodbye", reference: "first-guide", file: "first.md", mark: "edited\n" }), { dependencies });
-  rmSync(join(first, "plugin"), { recursive: true });
-  write(yaml, host("  - name: first\n  - name: second\n"));
-  expect(cli(1, "sync", "--packages")).toContain("FAILED package second: second is broken");
-  expect(snapshot()).toEqual(before);
+  o.declare("second", '{setup: () => Effect.fail(new PackageError({message:"second is broken"}))}');
+  claims(o, true);
+  rmSync(o.path("packages/local/first/plugin"), { recursive: true });
+  o.select(["first", "second"]);
+  expect(o.sync(1)).toContain("second is broken");
+  expect(snapshot(o)).toEqual(before);
 
-  writePackage(second, definitionText("{setup: () => Effect.void}"));
-  cli(0, "sync", "--packages");
-  expect(outputs.installed()).not.toBe(before.installed);
-  expect(outputs.fragment()).toContain("Say goodbye");
-  expect(outputs.applied()).toContain("first-guide");
-  expect(outputs.applied()).not.toContain("first-docs");
-  expect(outputs.marker()).toBe("edited\n");
-  expect(lstatSync(join(dir, ".opencode/plugins/first"), { throwIfNoEntry: false })).toBeUndefined();
-  expect(lstatSync(join(dir, ".opencode/plugins/third"), { throwIfNoEntry: false })).toBeUndefined();
-
-  // Still selected, first drops its task: its fragment goes.
-  writePackage(join(first, "office.ts"), definitionText('{setup: c => references.add(c, {name:"first-guide",url:"https://example.invalid/first-guide.git"})}', imports), { dependencies });
-  cli(0, "sync", "--packages");
-  expect(existsSync(join(dir, ".office/mise/first.toml"))).toBe(false);
-}, 60_000);
-
-test("a Git package that can't be fetched doesn't stop the others, but no package's tools or machine files are reconciled; the others' plugins still are", () => {
-  const { dir, cli } = fixture("fetch-fails");
-  const yaml = join(dir, "office.yaml");
-  const repo = join(root, "unreachable-source");
-  const local = join(dir, "packages/local");
-  git(["init", "-qb", "main", repo]);
-  writePackage(join(repo, "remote/office.ts"), definitionText('{setup: c => Effect.gen(function* () {yield* c.registry(Registry.define({id:"remote.items",schema:Schema.Struct({name: Schema.String})})); yield* mise.tasks.add(c, {name:"hello",script:"hello.sh",description:"Remote hello"}); yield* opencode.plugins.add(c, {directory: "plugin"})})}', 'import { mise } from "@office/mise-integration"; import {opencode} from "@office/opencode";'), { name: "remote", dependencies: ["mise-integration", "opencode"] });
-  write(join(repo, "remote/hello.sh"), "echo hello\n");
-  write(join(repo, "remote/plugin/index.ts"), "export default { id: \"remote\", async setup() {} };\n");
-  const pinned = commit(repo);
-  writePackage(join(local, "office.ts"), claims({ tool: "bun@1.4.4", task: "Local hello", reference: "local-docs", file: "local.md", mark: "v1\n" }), { dependencies });
-  write(join(local, "hello.sh"), "echo hello\n");
-  writePackage(join(dir, "packages/leaving/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
-  write(join(dir, "packages/leaving/plugin/index.ts"), "export default { id: \"leaving\", async setup() {} };\n");
-  write(yaml, host(`  - {name: remote, repo: ${repo}, path: remote, ref: ${pinned}}\n  - name: local\n  - name: leaving\n`));
-  cli(0, "sync", "--packages");
-  expect(readlinkSync(join(dir, ".opencode/plugins/leaving"))).toBe("../../packages/leaving/plugin");
-  const installed = () => lstatSync(join(dir, ".office/packages/office")).ino;
-  const before = installed();
-  const fragments = ["remote", "local"].map(name => read(join(dir, `.office/mise/${name}.toml`)));
-  const lock = read(join(dir, "office.lock"));
-  const plugin = join(dir, ".opencode/plugins/remote/index.js");
-  const bytes = read(plugin);
-  const receipt = join(dir, ".office/opencode/copies.json");
-
-  renameSync(repo, `${repo}-gone`);
-  rmSync(join(dir, ".office/packages/remote"), { recursive: true });
-  writePackage(join(local, "office.ts"), claims({ tool: "bun@1.4.4", task: "Local hello", reference: "local-docs", extra: `
-    yield* references.add(c, {name:"local-guide",url:"https://example.invalid/guide.git"});
-    yield* tools.require(c,{name:"aws-cli",minimum:"2.40.4",bin:["aws"]});
-    yield* mise.tasks.add(c, {name:"more",script:"hello.sh",description:"Local more"});
-    yield* opencode.plugins.add(c, {directory: "plugin"});`, file: "local.md", mark: "v2\n" }), { dependencies });
-  write(join(local, "plugin/index.ts"), "export default { id: \"local\", async setup() {} };\n");
-  // Leaving stops registering its plugin.
-  writePackage(join(dir, "packages/leaving/office.ts"), definitionText("{}"));
-
-  const output = cli(1, "sync", "--packages");
-  expect(output).toContain("FAILED .office/packages/remote");
-  expect(output).toContain("not reconciling any package's tools or machine files: what package remote claims is unknown");
-  // OpenCode delivery of the packages that read goes on: a new link, a withdrawn one, remote's kept.
-  expect(readlinkSync(join(dir, ".opencode/plugins/local"))).toBe("../../packages/local/plugin");
-  expect(lstatSync(join(dir, ".opencode/plugins/leaving"), { throwIfNoEntry: false })).toBeUndefined();
-  expect(installed()).not.toBe(before);
-  // No package's sync runs, so the references package's record stays the last sync's.
-  expect(read(join(dir, ".office/data/references/resolved.json"))).not.toContain("local-guide");
-  expect(["remote", "local"].map(name => read(join(dir, `.office/mise/${name}.toml`)))).toEqual(fragments);
-  expect(output).toContain("not running any package's sync function: what package remote registers is unknown");
-  expect(read(join(dir, "notes/local.md"))).toBe("v1\n");
-  expect(read(join(dir, "office.lock"))).toBe(lock);
-  expect(read(plugin)).toBe(bytes);
-  expect(JSON.parse(read(receipt)).copies).toContain(".opencode/plugins/remote");
-  expect(cli(1, "references", "list")).toContain("package remote: rejected by the last sync; run office sync");
-
-  // The unfetched package is the only provider of a registry the local one adds to: nothing publishes.
-  const published = installed();
-  writePackage(join(local, "office.ts"), definitionText('{setup: c => items.add(c, {name:"entry"})}', 'const items = Registry.define({id:"remote.items",schema:Schema.Struct({name: Schema.String})});'));
-  expect(cli(1, "sync", "--packages")).toContain("FAILED package local: no provider registered remote.items");
-  expect(installed()).toBe(published);
-  expect(existsSync(join(dir, ".office/mise/local.toml"))).toBe(true);
-}, 60_000);
-
-test("while a Git package can't be fetched, another's changed copy is still admitted only with OpenCode registrations naming its own files", () => {
-  const { dir, cli } = fixture("unread-admission");
-  const gone = join(root, "unread-admission-gone");
-  const moving = join(root, "unread-admission-moving");
-
-  for (const repo of [gone, moving]) {
-    git(["init", "-qb", "main", repo]);
+  o.declare("second", "{}");
+  o.sync();
+  expect(o.read(".office/packages/first/index.ts")).toContain("Say goodbye");
+  expect(o.read(fragment)).toContain("Say goodbye");
+  expect(o.read(applied)).toContain("first-guide");
+  expect(o.read(applied)).not.toContain("first-docs");
+  expect(o.read("first.md")).toBe("edited");
+  for (const name of ["first", "third"]) {
+    expect(lstatSync(o.path(`.opencode/plugins/${name}`), { throwIfNoEntry: false })).toBeUndefined();
   }
-  writePackage(join(gone, "gone/office.ts"), definitionText("{}"), { name: "gone" });
-  writePackage(join(moving, "moving/office.ts"), pluginDefinition(), { name: "moving", dependencies: ["opencode"] });
-  write(join(moving, "moving/plugin/index.ts"), "export default { id: \"moving\", async setup() {} };\n");
-  const [kept, first] = [commit(gone), commit(moving)];
-  const select = (ref: string) => write(join(dir, "office.yaml"), host(`  - {name: gone, repo: ${gone}, path: gone, ref: ${kept}}\n  - {name: moving, repo: ${moving}, path: moving, ref: ${ref}}\n`));
+  expect(o.has(".office/packages/third")).toBe(false);
+  o.declare("first", '{setup: c => references.add(c,{name:"first-guide",url:"https://example.invalid/docs.git"})}', imports, ["references"]);
+  o.sync();
+  expect(o.has(fragment)).toBe(false);
+}, 60_000);
 
-  select(first);
-  cli(0, "sync", "--packages");
-  const plugin = join(dir, ".opencode/plugins/moving/index.js");
-  const bytes = read(plugin);
-  rmSync(gone, { recursive: true });
-  rmSync(join(dir, ".office/packages/gone"), { recursive: true });
-  writePackage(join(moving, "moving/office.ts"), pluginDefinition("missing"), { name: "moving", dependencies: ["opencode"] });
-  select(commit(moving));
-  const installed = () => lstatSync(join(dir, ".office/packages/office")).ino;
-  const before = installed();
+test("missing declarations or registry providers cannot partially withdraw or deliver another package", async () => {
+  using o = await packageProject();
+  claims(o);
+  plugin(o, "third");
+  o.declare("provider", '{setup: c => c.registry(Registry.define({id:"provider.items",schema:Schema.Struct({name:Schema.String})}))}');
+  o.select(["provider", "first", "third"]);
+  o.sync();
+  const before = snapshot(o);
+  o.write("office.ts", o.read("office.ts").replace("yield* Local2();", "Local2();"));
+  expect(o.sync(1)).toContain("Unyielded selection: third");
+  expect(snapshot(o)).toEqual(before);
 
-  const output = cli(1, "sync", "--packages");
-  expect(output).toContain("FAILED package moving: OpenCode registration: OpenCode server asset must be an existing directory inside the package");
-  expect(output).toContain("no package set was published");
-  expect(installed()).toBe(before);
-  expect(read(plugin)).toBe(bytes);
+  claims(o, true);
+  plugin(o, "incoming");
+  o.select(["provider", "first", "incoming"]);
+  rmSync(o.path("packages/local/provider/index.ts"));
+  expect(o.sync(1)).toContain("provider");
+  expect(snapshot(o)).toEqual(before);
+  expect(o.has(".opencode/plugins/incoming")).toBe(false);
+
+  o.declare("incoming", '{setup: c => items.add(c,{name:"entry"})}', 'const items = Registry.define({id:"provider.items",schema:Schema.Struct({name:Schema.String})});');
+  o.select(["first", "incoming"]);
+  expect(o.sync(1)).toContain("no provider registered provider.items");
+  expect(snapshot(o)).toEqual(before);
+  expect(o.has(".office/packages/provider")).toBe(true);
+}, 60_000);
+
+test("an invalid OpenCode asset blocks replacement and withdrawal, and unknown delivery files survive", async () => {
+  using o = await packageProject();
+  plugin(o, "moving");
+  o.declare("leaving", "{}");
+  o.select(["leaving", "moving"]);
+  o.sync();
+  const pluginFile = ".opencode/plugins/moving/index.js";
+  const bytes = o.read(pluginFile);
+  const original = o.read(".office/packages/moving/index.ts");
+  plugin(o, "moving", "missing");
+  o.select(["moving"]);
+  expect(o.sync(1)).toContain("existing directory inside the package");
+  expect(o.read(".office/packages/moving/index.ts")).toBe(original);
+  expect(o.read(pluginFile)).toBe(bytes);
+  expect(o.has(".office/packages/leaving")).toBe(true);
+
+  plugin(o, "moving");
+  o.write(".office/packages/leaving/unknown", "owner");
+  expect(o.sync(1)).toContain("unowned or changed");
+  expect(o.read(".office/packages/leaving/unknown")).toBe("owner");
+  expect(o.read(pluginFile)).toBe(bytes);
 }, 60_000);

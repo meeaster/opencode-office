@@ -1,6 +1,6 @@
 import { Effect } from "effect";
-import { executor } from "@office/executor";
-import { Package } from "@office/sdk";
+import { executor } from "@office/core/executor/handles";
+import { Package } from "@office/core/sdk";
 import type definition from "./office.ts";
 
 // The github app, offered while the office routes GitHub through Executor; office.ts refuses that route without executor.

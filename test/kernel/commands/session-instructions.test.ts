@@ -10,7 +10,7 @@ import { requestOpenCode } from "../../../src/features/opencode/opencode-request
 import { sessionInstructions } from "../../../src/commands/session-instructions.ts";
 import { httpClient } from "../../../src/lib/http.ts";
 import { failureOf, run } from "../../support/effect.ts";
-import { readOffice } from "../../support/office.ts";
+import { fixtureOffice } from "../../support/office.ts";
 
 test("reads only the requested session's stored entries, preserving custom keys and multiline text", async () => {
   const dir = mkdtempSync(join(tmpdir(), "office-session-instructions-"));
@@ -41,9 +41,8 @@ test("reads only the requested session's stored entries, preserving custom keys 
   });
 
   try {
-    writeFileSync(join(dir, "office.yaml"), `name: proof\nstate: .\nopencode: { url: "${server.url.origin}" }\n`);
     writeFileSync(join(dir, "secrets.env"), "OPENCODE_PASSWORD=fixture\n");
-    const office = await readOffice(dir);
+    const office = await fixtureOffice(dir, { name: "proof", state: ".", opencode: { url: server.url.origin } });
     const read = (id: string) => sessionInstructions(office, id).pipe(Effect.provide(httpClient));
 
     expect(await run(read("ses_full"))).toBe("## custom\n\nFirst line\n\n  indented\n\n\n## extra\n\nLast");
@@ -59,9 +58,8 @@ test("reads only the requested session's stored entries, preserving custom keys 
 test("requests without an opencode block name the missing configuration", async () => {
   const dir = mkdtempSync(join(tmpdir(), "office-no-server-"));
   try {
-    writeFileSync(join(dir, "office.yaml"), "name: proof\n");
-    const office = await readOffice(dir);
-    expect(await failureOf(requestOpenCode(office, "GET", "/api/info"))).toEqual(new OfficeError({ message: "no OpenCode server configured; add opencode: to office.yaml" }));
+    const office = await fixtureOffice(dir, { name: "proof" });
+    expect(await failureOf(requestOpenCode(office, "GET", "/api/info"))).toEqual(new OfficeError({ message: "no OpenCode server configured; set opencode.server in Standard() in office.ts" }));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

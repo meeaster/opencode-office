@@ -1,30 +1,29 @@
-import { expect, test } from "bun:test";
-import { join } from "node:path";
-import { definitionText, writePackage } from "../support/test-package.ts";
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { declaration } from "./package-command.fixture.ts";
 import { noise, office } from "./package-command-output.fixture.ts";
 
+setDefaultTimeout(30_000);
+
 // Declares two cron jobs and two references, through handles with the registries' ids, when its setup runs with REPORT_FULL.
-const report = definitionText(`{
+const report = declaration("report", `{
   setup: c => Effect.gen(function* () {
     if (!process.env.REPORT_FULL) return;
-    yield* jobs.add(c, { name: "digest", schedule: "@daily", script: "scripts/job.sh" });
-    yield* jobs.add(c, { name: "hourly", schedule: "@hourly", script: "scripts/job.sh" });
+    yield* cron.jobs.add(c, { name: "digest", schedule: "@daily", script: "scripts/job.sh" });
+    yield* cron.jobs.add(c, { name: "hourly", schedule: "@hourly", script: "scripts/job.sh" });
     yield* references.add(c, { name: "zeta", url: "https://example.invalid/zeta.git", ref: "main" });
     yield* references.add(c, { name: "alpha", url: "https://example.invalid/alpha.git" });
   }),
-}`, 'const jobs = Registry.define({ id: "cron.jobs", schema: Schema.Struct({}) });\nconst references = Registry.define({ id: "references", schema: Schema.Struct({}) });');
+}`, 'import { cron } from "@office/core/cron/handles";\nimport { references } from "@office/core/references/handles";', ["cron", "references"]);
 
 const clean = (stdout: string) => ({ status: 0, stdout, stderr: noise });
 
 for (const launcher of ["compiled", "source"] as const) {
-  test(`${launcher}: cron list and references list print only their text beside a noisy package`, () => {
-    const f = office(`converted-${launcher}`);
-    const quiet = "  - name: cron\n    settings: {overrides: {package.references.update: {enabled: false}, package.office.upgrade-tools: {enabled: false}, package.opencode.upgrade: {enabled: false}}}\n";
-
-    writePackage(join(f.dir, "packages/report/office.ts"), report);
-    f.write(join(f.dir, "packages/report/scripts/job.sh"), "true\n");
-    f.select(`  - name: noisy\n  - name: probe\n  - name: report\n${quiet}`);
-    f.cli(0, "sync");
+  test(`${launcher}: cron list and references list print only their text beside a noisy package`, async () => {
+    using f = await office(report, `{ cron: { overrides: {
+      "package.references.update": { enabled: false },
+      "package.office.upgrade-tools": { enabled: false },
+      "package.opencode.upgrade": { enabled: false },
+    } } }`);
     const full = { REPORT_FULL: "1" };
 
     expect(f.streams(launcher, ["cron", "list"], full)).toEqual(clean("package.report.digest\npackage.report.hourly\n"));

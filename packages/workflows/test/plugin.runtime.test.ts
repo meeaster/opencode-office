@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { modelsDevPrices } from "@office/opencode/prices";
+import { modelsDevPrices } from "@office/core/opencode/prices";
 import { snapshot } from "../plugin/metrics.ts";
 import type { Run } from "../plugin/metrics.ts";
 import { mapJobs } from "../plugin/operations.ts";

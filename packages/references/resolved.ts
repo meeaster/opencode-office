@@ -1,9 +1,9 @@
-// The references the last sync resolved: the package's own settings first, owned by office.yaml,
+// The references the last sync resolved: the package's own settings first, owned by office.ts,
 // then what other packages added to its registry, each with the package that added it. The
 // package's `sync` writes the list whole (record.ts); `fullSync`, `office references update` and the
 // plugin read it. Pure, so the plugin's bundle takes only this.
 import { Result, Schema } from "effect";
-import type { Entry } from "@office/sdk";
+import type { Entry } from "@office/core/sdk";
 import { Repository } from "./settings.ts";
 
 /** Where the list is, relative to the office root. */
@@ -11,18 +11,19 @@ export const resolvedFolder = ".office/data/references/";
 
 export const resolvedPath = `${resolvedFolder}resolved.json`;
 
-/** A reference and who declared it: `office.yaml` for the package's settings, else the package that added it. */
+/** A reference and who declared it: `office.ts` for the package's settings, else the package that added it. */
 export const Resolved = Schema.Struct({ ...Repository.fields, owner: Schema.String.check(Schema.isMinLength(1)) });
 
 export type Resolved = typeof Resolved.Type;
 
 const ResolvedFile = Schema.fromJsonString(Schema.Struct({ references: Schema.Array(Resolved) }));
 
-const claimant = (owner: string) => (owner === "office.yaml" ? "office.yaml" : `package ${owner}`);
+export const officeOwner = "office.ts";
+export const claimant = (owner: string) => owner === officeOwner ? officeOwner : `package ${owner}`;
 
 /** The settings' entries, then the registry's, or the first name given twice, said. */
 export function combine(own: ReadonlyArray<Repository>, added: ReadonlyArray<Entry<Repository>>): Result.Result<ReadonlyArray<Resolved>, string> {
-  const rows: Array<Resolved> = [...own.map(entry => ({ ...entry, owner: "office.yaml" })), ...added.map(({ value, owner }) => ({ ...value, owner }))];
+  const rows: Array<Resolved> = [...own.map(entry => ({ ...entry, owner: officeOwner })), ...added.map(({ value, owner }) => ({ ...value, owner }))];
   const seen = new Map<string, string>();
 
   for (const { name, owner } of rows) {

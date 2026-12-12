@@ -8,13 +8,8 @@ import type { Skill } from "@opencode/plugin/effect";
 import type { SessionHooks } from "@opencode/plugin/effect/session";
 import { Effect, Schema } from "effect";
 
-import { hookHandler, importPlugin, promptEvent, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { hookHandler, importPlugin, officePlugin, promptEvent, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import type { Host } from "../plugin/index.ts";
-import { sync } from "../../../src/commands/sync.ts";
-import { builtinFiles } from "../../../src/tool.ts";
-import { run as runEffect } from "../../../test/support/effect.ts";
-import { recordSharedTools, unmanaged } from "../../../test/support/sync.fixture.ts";
-import { readOffice } from "../../../test/support/office.ts";
 
 const scratch: Array<string> = [];
 const checker = resolve(import.meta.dir, "../skills/knowledge-base/scripts/kb.mjs");
@@ -60,25 +55,14 @@ test("distributed plugin registers its installed skill and discovers only articl
   const office = temporary();
   const legacy = "---\ndescription: Older export guidance\n---\n# Export\n";
 
-  write(join(office, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: knowledge\n");
-  recordSharedTools(office);
   write(join(office, "knowledge/old/export.md"), legacy);
-  write(join(office, "knowledge/AGENTS.md"), "# Existing local rules\n");
-  await runEffect(sync(await readOffice(office)));
+  const digest = "a".repeat(64);
+  await officePlugin<Host>("knowledge", office, { knowledge: {} }, digest);
 
-  expect(readFileSync(join(office, "knowledge/old/export.md"), "utf8")).toBe(legacy);
-  expect(readFileSync(join(office, "knowledge/AGENTS.md"), "utf8")).toBe("# Existing local rules\n");
-  expect((await runEffect(sync(await readOffice(office)))).map(String)).toEqual([expect.stringMatching(unmanaged)]);
-
-  const files = await runEffect(builtinFiles("knowledge"));
-
-  expect(files.has("skills/knowledge-base/scripts/kb.mjs")).toBe(true);
-  expect([...files.keys()].some((path) => path.startsWith("test/"))).toBe(false);
-
-  const installed = join(office, ".office/packages/knowledge");
+  const installed = join(office, ".office/runtime/plugins/knowledge", digest, "package");
   const link = join(office, "linked-plugin");
 
-  symlinkSync(join(installed, "plugin"), link);
+  symlinkSync(join(office, ".opencode/plugins/knowledge"), link);
 
   const plugin = await importPlugin<Host>(join(link, "index.js"));
   const prompts: Array<(events: Partial<SessionHooks>) => Effect.Effect<void>> = [];

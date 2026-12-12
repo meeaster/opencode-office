@@ -1,12 +1,12 @@
 # Package API
 
-In the contributor's `package.json`, add `"@office/desktop": "./desktop.ts"` to `office.integrations`. A package with no selected Desktop must still load. Keep imports of the provider in the integration and its own supporting modules. The application name, package directory and URL prefix come from the registration, not the client.
+In the contributor’s `Package.declare` metadata, add `integrations: { desktop: "./desktop.ts" }`. A package with no selected Desktop must still load. Keep imports of the provider in the integration and its own supporting modules. The application name, package directory and URL prefix come from the registration, not the client.
 
 ```ts
 import { Effect } from "effect";
-import { Package } from "@office/sdk";
-import { desktop } from "@office/desktop";
-import type { DesktopApi } from "@office/desktop";
+import { Package } from "@office/core/sdk";
+import { desktop } from "@office/core/desktop/handles";
+import type { DesktopApi } from "@office/core/desktop/handles";
 import type definition from "./office.ts";
 
 const handle: DesktopApi = ({ office, path, request }) => Effect.gen(function* () {

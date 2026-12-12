@@ -4,11 +4,10 @@ An `office` package that gives the office's Git worktrees a folder of their own,
 
 ## Install
 
-It is built into `office`. In `office.yaml`:
+In `office.ts`, add `import { Worktrees } from "@office/core/worktrees"` at module scope. Inside the generator after `Standard`, add or edit this call:
 
-```yaml
-packages:
-  - name: worktrees
+```ts
+yield* Worktrees();
 ```
 
 Add `/worktrees/` to the office's `.gitignore` (a new office's template has it), run `office sync`, then `office up --upgrade` to restart the managed OpenCode server with the new setting. It has no settings: the folder is always `worktrees/`.

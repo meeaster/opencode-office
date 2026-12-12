@@ -7,7 +7,7 @@ import type { ModelDomain } from "@opencode/plugin/effect/model";
 import type { RpcHandlers, RpcRegistration } from "@opencode/plugin/effect/rpc";
 import type { SessionDomain } from "@opencode/plugin/effect/session";
 import type { StorageDomain } from "@opencode/plugin/effect/storage";
-import { officeRootOf, packageFolderOf, watchAppliedSettingsAs } from "@office/sdk/applied-settings";
+import { officeRootOf, packageFolderOf, watchAppliedSettingsAs } from "@office/core/sdk/applied-settings";
 import { ledgerOf, loadModelsDev, pricesFor, withLedger } from "./cost.ts";
 import type { Price } from "./cost.ts";
 import { WarmingRpc } from "./rpc.ts";

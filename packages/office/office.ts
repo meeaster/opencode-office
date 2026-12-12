@@ -1,8 +1,8 @@
 import { Effect, Schema } from "effect";
-import { cron } from "@office/cron";
-import { opencode } from "@office/opencode";
-import { Package } from "@office/sdk";
-import { tools } from "@office/tools";
+import { cron } from "@office/core/cron/handles";
+import { opencode } from "@office/core/opencode/handles";
+import { Package } from "@office/core/sdk";
+import { tools } from "@office/core/tools/handles";
 import { floors } from "./floors.ts";
 
 export default Package.define({

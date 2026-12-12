@@ -21,9 +21,10 @@ import { atTime, capturingLog, failureOf, run } from "../../../../test/support/e
 import { fakeMise as inMemory, miseFailure } from "../../../../test/support/mise.ts";
 import { Effect, Layer } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import { readOffice } from "../../../../test/support/office.ts";
+import { fixtureOffice } from "../../../../test/support/office.ts";
 import { hostPlatform, writeApplied } from "../runtime-pins.ts";
-import { defaultPins, writeLock } from "../../../versions.ts";
+import { writeRuntimeLock } from "../../../../test/support/runtime-lock.ts";
+import { defaultPins } from "../../../versions.ts";
 
 let dir: string;
 const previous = { PATH: process.env.PATH, XDG_DATA_HOME: process.env.XDG_DATA_HOME };
@@ -66,9 +67,10 @@ async function office(): Promise<Office> {
   const root = join(dir, "office");
 
   mkdirSync(root, { recursive: true });
-  writeFileSync(join(root, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\n");
 
-  return readOffice(root);
+  const host = await fixtureOffice(root);
+  await writeRuntimeLock(host);
+  return host;
 }
 
 /** Setup's dependencies step, six days after `candidate()` was published, when GitHub lists it as mise's only release, with `mise`. */
@@ -192,13 +194,12 @@ async function pinningOffice(version: string, digest: string): Promise<Office> {
   const root = join(dir, "office");
 
   mkdirSync(root, { recursive: true });
-  writeFileSync(join(root, "office.yaml"), `name: t\nstate: ./state\nopencode: { url: http://127.0.0.1:49374 }\ntools:\n  mise: ${version}\n`);
-  await run(writeLock(root, { ...defaultPins, mise: { version, digest } }));
-
-  return readOffice(root);
+  const host = await fixtureOffice(root, { state: "./state", tools: { mise: { version } } });
+  await writeRuntimeLock(host, { version, digest });
+  return host;
 }
 
-test.skipIf(hostPlatform() !== "linux-x64")("setup installs the mise the office's shared tools run, office.yaml's pin before anything is applied, not the newest release, checked against office.lock", async () => {
+test.skipIf(hostPlatform() !== "linux-x64")("setup installs the mise the office's shared tools run, office.ts's pin before anything is applied, not the newest release, checked against office.lock", async () => {
   const pinned = miseDownload("2026.11.15");
   const github = fakeGitHubReleases({ releases: { "jdx/mise": [miseDownload("2026.11.16").release, pinned.release] } });
   const managed = join(hostToolsRoot(hostFolders()), "bin/mise");
@@ -219,7 +220,7 @@ test.skipIf(hostPlatform() !== "linux-x64")("setup installs the mise the office'
   expect(mise.asked("installHost").map(call => call.args[0])).toEqual([{ argv: [managed] }]);
 });
 
-test.skipIf(hostPlatform() !== "linux-x64")("once office up applied a mise, setup installs that one, with applied.json's digest, while office.yaml's bump waits for office up --upgrade", async () => {
+test.skipIf(hostPlatform() !== "linux-x64")("once office up applied a mise, setup installs that one, with applied.json's digest, while office.ts's bump waits for office up --upgrade", async () => {
   const applied = miseDownload("2026.11.14");
   const bump = miseDownload("2026.11.15");
   const github = fakeGitHubReleases({ releases: { "jdx/mise": [bump.release, applied.release] } });
@@ -257,7 +258,7 @@ test("until the shared tools apply one, the newest copy mise installed or on PAT
   expect((await run(officeTool(await office(), "age-keygen")))).toEqual({ path: older, version: "1.2.0", managed: false });
 
   // No shims, PATH entry or session-local selection: a new process from another folder finds it too.
-  const child = Bun.spawnSync([process.execPath, "-e", `import {requireOfficeTool} from ${JSON.stringify(toolPath("src/features/tools/host-tools.ts"))}; import {readOffice} from ${JSON.stringify(toolPath("test/support/office.ts"))}; import {run} from ${JSON.stringify(toolPath("test/support/effect.ts"))}; console.log(await run(requireOfficeTool(await readOffice(${JSON.stringify(join(dir, "office"))}), "age-keygen")));`], { env: process.env, cwd: tmpdir() });
+  const child = Bun.spawnSync([process.execPath, "-e", `import {requireOfficeTool} from ${JSON.stringify(toolPath("src/features/tools/host-tools.ts"))}; import {fixtureOffice} from ${JSON.stringify(toolPath("test/support/office.ts"))}; import {run} from ${JSON.stringify(toolPath("test/support/effect.ts"))}; console.log(await run(requireOfficeTool(await fixtureOffice(${JSON.stringify(join(dir, "office"))}), "age-keygen")));`], { env: process.env, cwd: tmpdir() });
 
   expect(new TextDecoder().decode(child.stdout).trim()).toBe(older);
 
@@ -436,8 +437,8 @@ test("setup leaves to the shared tools a tool they apply, and the CLI runs their
 
   await run(activate({ state }, { tools: new Map([["shared", { version: "9.9.9", identity: "test", names: [], bin }]]), highest: new Map([["shared", "9.9.9"]]) }));
   mkdirSync(root, { recursive: true });
-  writeFileSync(join(root, "office.yaml"), `name: t\nstate: ${state}\nopencode: {url: 'http://127.0.0.1:49999'}\n`);
-  const host = await readOffice(root);
+  const host = await fixtureOffice(root, { state, opencode: { url: "http://127.0.0.1:49999" } });
+  await writeRuntimeLock(host);
 
   await run(onboarding(host, false, () => Effect.die(new Error("unexpected prompt")), mise));
 

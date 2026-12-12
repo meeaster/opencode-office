@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { Package } from "@office/sdk";
+import { Package } from "@office/core/sdk";
 import { directConnectors } from "./routes.ts";
 
 const Routes = Schema.Struct({

@@ -1,80 +1,61 @@
 import { expect, test } from "bun:test";
-import { Effect } from "effect";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { installedSelection, selectionFile } from "../../../../src/loader/installed/paths.ts";
-import { selectionText } from "../../../../src/loader/installed/reader.ts";
-import { fullSyncStep, runFullSync } from "../../../../src/loader/lifecycle/full-sync.ts";
-import { silentStage } from "../../../../src/report/index.ts";
-import { run } from "../../../support/effect.ts";
-import { readOffice } from "../../../support/office.ts";
+import { Effect, FileSystem } from "effect";
+import { existsSync, rmSync } from "node:fs";
+import { readSynced } from "../../../../sdk/inspection.ts";
+import { checkApplication } from "../../../../src/commands/check/project.ts";
+import { cliLayer } from "../../../../src/lib/services.ts";
+import { expectOfficeError, failureOf, run } from "../../../support/effect.ts";
+import { project } from "../publication/project.fixture.ts";
 
-test("full sync refuses work when the office selection differs from the installed set", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "office-full-sync-"));
+const mark = `fullSync: ({ office }) => Effect.sync(() => {
+  appendFileSync(office.dir + "/called", "full");
+  return [];
+})`;
 
-  try {
-    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages: [{name: skills}]\n");
-    mkdirSync(join(dir, ".office"));
-    writeFileSync(join(dir, ".office/selection.json"), "[]");
-    const messages: Array<string> = [];
-
-    await run(runFullSync(await readOffice(dir), false, event => Effect.sync(() => {
-      if (event.type === "problem") {
-        messages.push(event.text);
-      }
-    })));
-    expect(messages).toEqual(["office.yaml's packages changed after this sync applied its package set, so no package's full-sync work ran; run office sync again"]);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test("an owner edit after admission prevents full-sync work and leaves the prior application current", async () => {
+  using p = project();
+  p.demo(mark);
+  const desired = await run(p.candidate);
+  await run(p.publish(desired));
+  const first = await run(p.current);
+  p.write("office.ts", 'throw new Error("changed");');
+  expectOfficeError(await failureOf(p.publish(desired, false)), "superseded");
+  expect(existsSync(p.path("called"))).toBe(false);
+  expect((await run(p.current)).token).toBe(first.token);
 });
 
-test("full sync starts no worker when another sync has installed a set under the same pins", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "office-full-sync-"));
-
-  try {
-    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\n");
-    mkdirSync(join(dir, ".office"));
-    writeFileSync(selectionFile(dir), "[]");
-    const applied = await run(installedSelection(dir));
-
-    if (applied === undefined) {
-      throw new Error("missing fixture selection");
-    }
-    const incoming = join(dir, ".office/selection.new");
-    writeFileSync(incoming, "[]");
-    renameSync(incoming, selectionFile(dir));
-
-    expect(await run(fullSyncStep(await readOffice(dir), { selection: applied, fullSync: true }, silentStage, 0))).toEqual([
-      { failure: "FAILED packages' full-sync work: another sync replaced this sync's package set before it ran; run office sync again" },
-    ]);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test("another publication under identical pins supersedes staged full-sync work", async () => {
+  using p = project();
+  p.demo(mark);
+  const desired = await run(p.candidate);
+  await run(p.publish(desired));
+  const first = await run(p.current);
+  const error = await failureOf(Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const makeTempDirectoryScoped: FileSystem.FileSystem["makeTempDirectoryScoped"] = options =>
+      fs.makeTempDirectoryScoped(options).pipe(Effect.tap(() => p.publish(desired).pipe(Effect.provide(cliLayer), Effect.orDie)));
+    return yield* p.publish(desired, false).pipe(Effect.provideService(FileSystem.FileSystem, { ...fs, makeTempDirectoryScoped }));
+  }));
+  expectOfficeError(error, "superseded");
+  expect(existsSync(p.path("called"))).toBe(false);
+  expect((await run(p.current)).token).not.toBe(first.token);
 });
 
-test("a full sync starts no reader for a set without full-sync work while office.yaml still selects it, and one that reports a changed office.yaml", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "office-full-sync-"));
-
-  try {
-    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\npackages: [{name: skills}]\n");
-    mkdirSync(join(dir, ".office"));
-    const office = await readOffice(dir);
-    writeFileSync(selectionFile(dir), selectionText(office));
-    const applied = await run(installedSelection(dir));
-
-    if (applied === undefined) {
-      throw new Error("missing fixture selection");
-    }
-    // A reader would fail here: no package of the selection is installed.
-    expect(await run(fullSyncStep(office, { selection: applied, fullSync: false }, silentStage, 0))).toEqual([]);
-
-    writeFileSync(join(dir, "office.yaml"), "name: test\nopencode: { url: http://127.0.0.1:49374 }\n");
-    expect(await run(fullSyncStep(office, { selection: applied, fullSync: false }, silentStage, 0))).toEqual([
-      { failure: "FAILED office.yaml's packages changed after this sync applied its package set, so no package's full-sync work ran; run office sync again" },
-    ]);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test("a failed full-only item leaves the package application complete, runs independent work and reports failure until repaired", async () => {
+  using p = project();
+  p.demo(`fullSync: ({ office }) => Effect.succeed([
+    { item: "fetch", run: () => Effect.succeed(existsSync(office.dir + "/offline") ? { ok: false, reason: "offline" } : { ok: true }) },
+    { item: "index", run: output => Effect.sync(() => { output("done"); return { ok: true }; }) },
+  ])`);
+  const desired = await run(p.candidate);
+  p.write("offline", "");
+  const lines = await run(p.publish(desired, false));
+  expect(lines).toContainEqual({ failure: "FAILED package demo: fetch: offline" });
+  expect(lines).toContain("package demo: index: done");
+  expect(await run(readSynced(p.root))).toMatchObject({ phase: "complete", fullSync: "failed" });
+  expectOfficeError(await failureOf(p.isolated(checkApplication(desired))), "last sync did not complete");
+  rmSync(p.path("offline"));
+  await run(p.publish(desired, false));
+  expect(await run(readSynced(p.root))).toMatchObject({ phase: "complete", fullSync: "complete" });
+  await run(p.isolated(checkApplication(desired)));
 });

@@ -3,8 +3,8 @@
 import { dirname, join } from "node:path";
 
 import { Effect, FileSystem, Predicate, Schema } from "effect";
-import { PackageError } from "@office/sdk";
-import type { ExecutorAccess } from "@office/sdk";
+import { PackageError } from "@office/core/sdk";
+import type { ExecutorAccess } from "@office/core/sdk";
 import { adoptionMarker, openDecodeOptions } from "./inventory.ts";
 import type { AppFolder } from "./inventory.ts";
 import { rootFolder } from "./session.ts";
@@ -167,7 +167,7 @@ export const adoptCatalog = Effect.fn("executor.adoptCatalog")(function* (office
   const fs = yield* FileSystem.FileSystem;
 
   if (!catalogApps.includes(id)) {
-    return yield* new PackageError({ message: `list ${id} in the executor package's catalog_apps setting in office.yaml first` });
+    return yield* new PackageError({ message: `list ${id} in the executor package's catalog_apps setting in office.ts first` });
   }
 
   const base = yield* organizationPath(executor);

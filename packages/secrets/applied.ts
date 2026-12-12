@@ -8,8 +8,8 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync, watch } from "node:fs";
 import { join, resolve } from "node:path";
 import { Cause, Effect, Queue, Redacted, Result, Schema, Stream } from "effect";
-import { resolveTool } from "@office/tools/applied";
-import { floors } from "@office/office/floors";
+import { resolveTool } from "@office/core/tools/applied";
+import { floors } from "@office/core/office/floors";
 
 /** Which secret: the package that declares it, or `office` for the office's own entries, and its name. */
 export type SecretRef = { readonly package: string; readonly name: string };

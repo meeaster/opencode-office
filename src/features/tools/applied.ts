@@ -17,6 +17,7 @@ import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
 
+export { toolsLocationPath };
 export type { AppliedExecutable, AppliedTool } from "../../../packages/tools/applied.ts";
 
 /** The applied tools, and the highest version ever applied of each tool. */

@@ -31,15 +31,17 @@ test("scope credentials to the registered loopback origin and refuse redirects",
   });
   yield* Effect.addFinalizer(() => Effect.promise(() => server.stop(true)));
   const root = { ...office, dir };
-  const config = join(dir, "office.yaml");
+  yield* fs.makeDirectory(join(dir, ".office/runtime"), { recursive: true });
+  const apply = (url: string) => fs.writeFileString(join(dir, ".office/runtime/settings.json"), JSON.stringify({ packages: { opencode: { server: { url } } } }));
+  yield* fs.writeFileString(join(dir, "office.ts"), "throw new Error()");
   const origin = `http://127.0.0.1:${server.port}`;
   yield* fs.makeDirectory(join(dir, "opencode"));
   yield* fs.writeFileString(join(dir, "opencode/service.json"), JSON.stringify({ url: origin, pid: 123, password: "fixture" }));
-  yield* fs.writeFileString(config, "opencode: {url: http://example.com}");
+  yield* apply("http://example.com");
   expect(Result.isFailure(yield* Effect.result(connection(root, dir)))).toBe(true);
-  yield* fs.writeFileString(config, "opencode: {url: http://127.0.0.1:1}");
+  yield* apply("http://127.0.0.1:1");
   expect((yield* connection(root, dir))?.get).toBeUndefined();
-  yield* fs.writeFileString(config, `opencode: {url: ${origin}}`);
+  yield* apply(origin);
   const local = yield* connection(root, dir);
   if (!local?.get) {
     return yield* Effect.fail(new Error("Missing fixture registration"));

@@ -1,4 +1,4 @@
-// Looks up the releases of the three tools office.yaml pins, on GitHub and (for Executor's image)
+// Looks up the releases of the three tools office.lock pins, on GitHub and (for Executor's image)
 // its registry, without a login. Each tool's releases are filtered by tag to the line the office
 // runs, aged against the office's minimum release age, and the highest version wins.
 import { Clock, Effect } from "effect";

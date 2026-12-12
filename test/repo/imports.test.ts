@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, realpathSync } from "node:fs";
 import { join, posix } from "node:path";
-import { compilerOptions } from "../../tsconfig.json";
+import manifest from "../../package.json";
 import { toolPath } from "../../src/tool.ts";
 
 type Feature = `features/${string}`;
@@ -38,13 +39,32 @@ const allowed: ReadonlyArray<Allowed> = [
   { from: "src/loader/publication/application.ts", to: "features/mise-integration", needsApi: true },
   { from: "src/loader/publication/application.ts", to: "features/opencode", needsApi: true },
   { from: "src/loader/publication/application.ts", to: "features/tools", needsApi: true },
-  { from: "src/loader/publication/admission.ts", to: "features/mise-integration", needsApi: true },
-  { from: "src/loader/publication/admission.ts", to: "features/opencode", needsApi: true },
-  { from: "src/loader/publication/admission.ts", to: "features/tools", needsApi: true },
   { from: "src/loader/definitions/inventory.ts", to: "features/compose", needsApi: true },
   { from: "src/features/mise-integration/projection.ts", to: "packages/tools" },
   { from: "src/features/systemd/units.ts", to: "packages/tools" },
 ];
+
+// The distribution wires the host contracts and applied records to these specific modules.
+const distributionImports = [
+  ["src/desired.ts", "packages/cron/effective.ts"],
+  ["src/desired.ts", "packages/cron/handles.ts"],
+  ["src/gather.ts", "packages/cron/handles.ts"],
+  ["src/gather.ts", "packages/mise-integration/handles.ts"],
+  ["src/gather.ts", "packages/office/floors.ts"],
+  ["src/gather.ts", "packages/opencode/handles.ts"],
+  ["src/gather.ts", "packages/tools/handles.ts"],
+  ["src/project/pnpm.ts", "src/features/machine/paths.ts"],
+  ["src/project/receipt.ts", "src/features/machine/paths.ts"],
+  ["src/typed-gather.ts", "packages/opencode/settings.ts"],
+  ["src/typed-gather.ts", "packages/secrets/declared.ts"],
+  ["src/typed-gather.ts", "packages/tools/settings.ts"],
+  ["src/typed-publication/jobs.ts", "packages/cron/effective.ts"],
+  ["src/typed-publication/jobs.ts", "packages/cron/runner.ts"],
+  ["src/typed-publication/jobs.ts", "packages/references/commands/update.ts"],
+  ["src/typed-publication/record.ts", "packages/cron/effective.ts"],
+  ["src/typed-publication/record.ts", "packages/cron/handles.ts"],
+  ["src/typed-publication/record.ts", "packages/cron/rules.ts"],
+] as const;
 
 // Read tokens rather than matching lines: type imports, comments between tokens and semicolon-free
 // declarations all count. The scanner only needs to distinguish code from literals and comments.
@@ -253,9 +273,9 @@ function importSpecifiers(source: string): Array<Specifier> {
   return specifiers;
 }
 
-const aliases = new Map(Object.entries(compilerOptions.paths));
+const publicPaths = new Map(Object.entries(manifest.exports).map(([key, path]) => [manifest.name + key.slice(1), path]));
 
-function targetPath(from: string, specifier: string, requireAlias = true): string | undefined {
+function targetPath(from: string, specifier: string, requireExport = true): string | undefined {
   if (specifier.startsWith("./") || specifier.startsWith("../")) {
     return posix.join(posix.dirname(from), specifier);
   }
@@ -264,11 +284,11 @@ function targetPath(from: string, specifier: string, requireAlias = true): strin
     return undefined;
   }
 
-  const path = aliases.get(specifier)?.[0];
+  const path = publicPaths.get(specifier);
 
   if (path === undefined) {
-    if (requireAlias) {
-      throw new Error(`${from}: ${specifier} has no tsconfig.json path`);
+    if (requireExport) {
+      throw new Error(`${from}: ${specifier} is not exported by ${manifest.name}`);
     }
 
     return undefined;
@@ -279,11 +299,11 @@ function targetPath(from: string, specifier: string, requireAlias = true): strin
 
 type ResolvedImport = { to: string; kind: ImportKind };
 
-function resolvedImports(from: string, source: string, files: ReadonlySet<string>, requireAlias: boolean): Array<ResolvedImport> {
+function resolvedImports(from: string, source: string, files: ReadonlySet<string>, requireExport: boolean): Array<ResolvedImport> {
   const imports: Array<ResolvedImport> = [];
 
   for (const { specifier, kind } of importSpecifiers(source)) {
-    const path = targetPath(from, specifier, requireAlias);
+    const path = targetPath(from, specifier, requireExport);
 
     if (path === undefined || path.startsWith("sdk/")) {
       continue;
@@ -350,6 +370,20 @@ function cycleProblems(graph: ReadonlyMap<string, ReadonlySet<string>>): Array<s
 }
 
 const root = toolPath(".");
+
+test("the plugin host checks against its own Effect without pulling in the project evaluator", () => {
+  const files = execFileSync(join(root, "node_modules/.bin/tsc"), ["-p", "tsconfig.plugins.json", "--listFilesOnly"], {
+    cwd: root, encoding: "utf8", maxBuffer: 4 * 1024 * 1024,
+  }).trim().split("\n");
+
+  expect(files).toContain(join(root, "test/plugin-host/preload.ts"));
+  expect(files.filter(file => file.endsWith("/node_modules/effect/dist/index.d.ts"))).toEqual([
+    realpathSync(join(root, "test/plugin-host/node_modules/effect/dist/index.d.ts")),
+  ]);
+  const evaluator = /^src\/(?:(?:typed-gather|desired|project-cli|gather)\.ts$|typed-publication\/|commands\/|loader\/(?:definitions|publication)\/)/;
+  expect(files.map(file => posix.relative(root, file)).filter(file => evaluator.test(file))).toEqual([]);
+});
+
 const typescript = new Bun.Glob("{src,packages,test,sdk,bin,examples}/**/*.ts");
 const testFolders = /^(?:src\/features|packages)\/[^/]+\/test\//;
 
@@ -382,13 +416,11 @@ function isFeature(folder: Location): folder is Feature {
 }
 
 const loaderEntries = new Map<string, ReadonlyArray<string>>([
-  ["sources", ["sources/selection.ts", "sources/manifest.ts", "sources/manifest-schema.ts", "sources/copies.ts", "sources/drift.ts"]],
-  ["definitions", ["definitions/inventory.ts", "definitions/settings.ts", "definitions/registration.ts", "definitions/sdk.ts"]],
-  ["access", ["access.ts"]],
-  ["worker", ["worker.ts"]],
-  ["installed", ["installed/paths.ts", "installed/reader.ts", "installed/links.ts"]],
-  ["publication", ["publication/publish.ts", "publication/admission.ts", "publication/install.ts"]],
-  ["lifecycle", ["lifecycle/full-sync.ts", "lifecycle/shutdown.ts"]],
+  ["sources", ["sources/selection.ts", "sources/manifest-schema.ts"]],
+  ["definitions", ["definitions/inventory.ts", "definitions/settings.ts", "definitions/registration.ts"]],
+  ["installed", ["installed/paths.ts"]],
+  ["publication", ["publication/publish.ts"]],
+  ["lifecycle", ["lifecycle/shutdown.ts"]],
 ]);
 
 function loaderModule(path: string) {
@@ -407,9 +439,7 @@ function privateLoaderImport(from: string, to: string): boolean {
 }
 
 function workerImportsHandler(from: string, to: string): boolean {
-  const module = loaderModule(to);
-
-  return from === "src/loader/worker.ts" && (module === "access" || module === "installed" || module === "publication" || module === "lifecycle");
+  return from === "src/launcher/worker.ts" && (loaderModule(to) !== undefined || to.startsWith("src/commands/") || to === "src/project-cli.ts");
 }
 
 const machineCore = new Set([
@@ -434,7 +464,7 @@ function violation(from: string, origin: Location, destination: Location, pkg: P
     return pkg;
   }
 
-  if (origin === "kernel" && from !== "src/cli.ts" && isFeature(destination)) {
+  if (origin === "kernel" && isFeature(destination)) {
     return destination;
   }
 
@@ -454,7 +484,10 @@ test("imports follow loader entry points, and production imports follow the layo
   const seen = new Set(files);
   const problems: Array<string> = [];
   const graph = new Map<string, ReadonlySet<string>>();
-  const exceptions = new Set(allowed.map(entry => edgeKey(entry.from, entry.to)));
+  const exceptions = new Set([
+    ...allowed.map(entry => edgeKey(entry.from, entry.to)),
+    ...distributionImports.map(([from, to]) => edgeKey(from, to)),
+  ]);
   const matched = new Set<string>();
 
   for (const from of files) {
@@ -495,7 +528,7 @@ test("imports follow loader entry points, and production imports follow the layo
         continue;
       }
 
-      const edge = edgeKey(from, forbidden);
+      const edge = exceptions.has(edgeKey(from, to)) ? edgeKey(from, to) : edgeKey(from, forbidden);
 
       if (exceptions.has(edge)) {
         matched.add(edge);
@@ -511,7 +544,7 @@ test("imports follow loader entry points, and production imports follow the layo
     }
   }
 
-  if (exceptions.size !== allowed.length) {
+  if (exceptions.size !== allowed.length + distributionImports.length) {
     problems.push("duplicate allowlist entries");
   }
 
@@ -575,21 +608,14 @@ test("only loader entry files can be imported from outside their module", () => 
   expect(privateLoaderImport("src/gather.ts", "src/loader/unlisted/entry.ts")).toBe(true);
   expect(privateLoaderImport("src/gather.ts", "src/loader/unlisted.ts")).toBe(true);
   expect(privateLoaderImport("src/loader/definitions/inventory.ts", "src/loader/installed/paths.ts")).toBe(false);
-  expect(privateLoaderImport("src/loader/lifecycle/full-sync.ts", "src/loader/publication/stage.ts")).toBe(true);
-  expect(privateLoaderImport("src/loader/lifecycle/full-sync.ts", "src/loader/publication/publish.ts")).toBe(false);
-  expect(privateLoaderImport("src/loader/publication/publish.ts", "src/loader/publication/stage.ts")).toBe(false);
+  expect(privateLoaderImport("src/loader/lifecycle/shutdown.ts", "src/loader/publication/application.ts")).toBe(true);
+  expect(privateLoaderImport("src/loader/lifecycle/shutdown.ts", "src/loader/publication/publish.ts")).toBe(false);
+  expect(privateLoaderImport("src/loader/publication/publish.ts", "src/loader/publication/application.ts")).toBe(false);
 });
 
 test("worker transport cannot import handlers even through their entry files", () => {
-  const from = "src/loader/worker.ts";
-
-  expect(loaderModule(from)).toBe("worker");
-  expect(loaderModule("src/loader/access.ts")).toBe("access");
-
-  for (const entry of ["access.ts", "installed/reader.ts", "publication/admission.ts", "lifecycle/shutdown.ts"]) {
-    const to = `src/loader/${entry}`;
-
-    expect(privateLoaderImport(from, to)).toBe(false);
+  const from = "src/launcher/worker.ts";
+  for (const to of ["src/project-cli.ts", "src/commands/office.ts", "src/loader/publication/publish.ts", "src/loader/lifecycle/shutdown.ts"]) {
     expect(workerImportsHandler(from, to)).toBe(true);
     expect(workerImportsHandler(to, from)).toBe(false);
   }

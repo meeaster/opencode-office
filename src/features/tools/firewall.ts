@@ -24,7 +24,7 @@ import { behindSfw, behindSfwVariable, path as pathVariable } from "../../lib/en
 import { downloadFile } from "./download.ts";
 import { runCommand } from "./process.ts";
 
-/** The sfw pin `office up` runs: the one it last applied, else office.yaml's, else the tool's default. */
+/** The sfw pin `office up` runs: the one it last applied, else office.lock's, else the tool's default. */
 const appliedSfw = Effect.fnUntraced(function* (office: Office) {
   const applied = (yield* readApplied(office))?.pins.sfw;
 
@@ -121,7 +121,7 @@ export const removeEmptyFirewallFolders = Effect.fn("firewall.removeEmptyFirewal
 
 export const firewallRemovalReason = Effect.fn("firewall.firewallRemovalReason")(function* (office: Office, file: MachineFile) {
   if (file.path.startsWith(`${hostLayout(yield* machineFolders, "").root}/`)) {
-    return office.socketFirewall ? "as office no longer writes it" : "as office.yaml turns Socket Firewall off";
+    return office.socketFirewall ? "as office no longer writes it" : "as office.ts turns Socket Firewall off";
   }
 
   return undefined;
@@ -145,7 +145,7 @@ export const missingSfw = Effect.fn("firewall.missingSfw")(function* (office: Of
   return undefined;
 });
 
-/** sfw's line: the version installed against the one office up applied and the one office.yaml pins. */
+/** sfw's line: the version installed against the one office up applied and the one office.lock pins. */
 export const sfwLine = Effect.fn("firewall.sfwLine")(function* (office: Office, file: MachineFile, mode: "record-only" | "wanted") {
   if (!isSfw(yield* machineFolders)(file) || (mode === "record-only" && !office.socketFirewall)) {
     return undefined;
@@ -169,7 +169,7 @@ export const sfwLine = Effect.fn("firewall.sfwLine")(function* (office: Office, 
   }
 
   const wanted = yield* Effect.result(wantedPins(office));
-  const pending = Result.isFailure(wanted) ? `; ${wanted.failure.message}` : wanted.success.sfw.version !== applied.version ? `; office.yaml pins ${wanted.success.sfw.version}, which office up --upgrade installs` : "";
+  const pending = Result.isFailure(wanted) ? `; ${wanted.failure.message}` : wanted.success.sfw.version !== applied.version ? `; office.lock pins ${wanted.success.sfw.version}, which office up --upgrade installs` : "";
 
   return { ok: pending === "" ? true : "warn", name, detail: `Socket Firewall ${installed}, matching office.lock's SHA-256 for this machine${pending}` } satisfies MachineLine;
 });
@@ -195,7 +195,7 @@ export const installSfw = Effect.fn("firewall.installSfw")(function* (office: Of
   const url = platform === undefined ? undefined : platformAsset("sfw", pin.version, platform);
 
   if (platform === undefined || digest === undefined || url === undefined) {
-    return yield* new OfficeError({ message: `office installs Socket Firewall on Linux and macOS, x64 and arm64, not ${process.platform}-${process.arch}; give sfw enabled: false under tools in office.yaml` });
+    return yield* new OfficeError({ message: `office installs Socket Firewall on Linux and macOS, x64 and arm64, not ${process.platform}-${process.arch}; set tools.sfw.enabled to false in Standard() in office.ts` });
   }
 
   const folders = yield* machineFolders;

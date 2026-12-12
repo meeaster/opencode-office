@@ -1,82 +1,58 @@
 import { expect, test } from "bun:test";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { Effect, FileSystem, Queue } from "effect";
-import { requiredPackages } from "../../../src/loader/sources/selection.ts";
+import { inspectionFingerprint, writeDesired, writeSynced } from "../../../src/inspection.ts";
 import { run } from "../../../test/support/effect.ts";
 import { handle } from "../desktop.ts";
 import { watchPackages } from "../desktop/server/events.ts";
-import { core, inventory } from "../desktop/server/inventory.ts";
+import { inventory } from "../desktop/server/inventory.ts";
 
-test("the package index includes every implicit name", () => {
-  expect(core.toSorted()).toEqual(requiredPackages.toSorted());
-});
-
-test("joins current selection, links and receipts without exposing settings, credentials or foreign paths", () => run(Effect.scoped(Effect.gen(function* () {
+test("a failed or stale plan never withdraws the synced selection or exposes private inputs", () => run(Effect.scoped(Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const dir = yield* fs.makeTempDirectoryScoped();
-  const links = join(dir, ".office/node_modules/@office");
-  yield* fs.makeDirectory(join(links, "sdk"), { recursive: true });
-  const remote = { name: "reports", repo: "https://me:PRIVATE@example.org/team/repo?token=PRIVATE", path: "reports", ref: "v1", track: "v*" };
-  const settings = { token: "PRIVATE" };
-  const write = (file: string, value: unknown) => fs.writeFileString(join(dir, file), JSON.stringify(value));
-  yield* write("office.yaml", { packages: [remote, { name: "secrets", settings }, { name: "preview" }, { name: "absent" }, { name: "foreign" }] });
-  yield* write(".office/selection.json", [{ name: "preview", settings }, remote, { name: "old" }]);
-  yield* write(".office/unavailable.json", ["rejected"]);
-  yield* write("office.lock", { packages: { reports: { ...remote, commit: "a".repeat(40) } } });
-  for (const name of ["office", "tools", "old", "preview", "reports", "foreign"]) {
-    const folder = name === "foreign" ? "outside" : name === "preview" ? "packages/preview" : `.office/packages/${name}`;
-    yield* fs.makeDirectory(join(dir, folder), { recursive: true });
-    yield* fs.symlink(relative(links, join(dir, folder)), join(links, name));
-    yield* write(`${folder}/package.json`, {
-      name: `@office/${name}`, description: name === "foreign" ? "PRIVATE" : "Example",
-      office: { definition: "./office.ts", integrations: { "@office/desktop": "./desktop.ts" }, dependencies: name === "tools" ? [] : ["@office/tools"] },
-    });
-    yield* write(`${folder}/.source.json`, name === "reports" ? { ...remote, commit: "b".repeat(40) } : { office: "1", commit: "abc1234" });
-  }
-  yield* fs.makeDirectory(join(dir, "packages/preview/skills/review"), { recursive: true });
-  yield* write("packages/preview/skills/review/SKILL.md", "PRIVATE");
-  yield* write("packages/preview/plugin", "not a directory");
-  yield* fs.symlink(join(dir, "outside"), join(dir, "packages/preview/desktop"));
-  yield* fs.makeDirectory(join(dir, "outside/ui"));
-  yield* write("outside/ui/Cargo.toml", "PRIVATE");
-  const data = yield* inventory(dir);
-  const get = (name: string) => data.find(p => p.name === name);
-  expect(JSON.stringify(data)).not.toContain("PRIVATE");
-  expect(get("sdk")).toBeUndefined();
-  expect(get("secrets")).toMatchObject({ selection: "office.yaml", origin: "Core" });
-  expect(get("office")).toMatchObject({ selection: "Implicit core", commit: "abc1234", status: "Installed" });
-  expect(get("reports")).toMatchObject({ repository: "example.org/team/repo", issues: ["Installed commit differs from office.lock."], track: "v*" });
-  expect(get("preview")).toMatchObject({ origin: "Local", dependencies: ["tools"], integrations: ["desktop"], contributions: ["Skill · review"] });
-  expect(get("old")).toMatchObject({ installed: true, status: "Review" });
-  expect(get("foreign")?.status).toBe("Missing");
-  expect(get("absent")?.status).toBe("Missing");
-  expect(get("rejected")?.status).toBe("Rejected");
-  yield* write(".office/packages/reports/.source.json", { ...remote, commit: "a".repeat(40) });
-  expect((yield* inventory(dir)).find(p => p.name === "reports")?.issues).toEqual([]);
-  yield* write("office.yaml", { packages: [{ ...remote, repo: "git@new.example:team/repo", path: "new", ref: "v2" }] });
-  yield* fs.remove(join(links, "tools"));
-  const changed = yield* inventory(dir);
-  expect(JSON.stringify(changed)).not.toContain("PRIVATE");
-  expect(changed.find(p => p.name === "reports")).toMatchObject({
-    status: "Drift", repository: "new.example/team/repo", installedRepository: "example.org/team/repo",
-    installedPath: "reports", installedRef: "v1",
+  yield* fs.makeDirectory(join(dir, ".office/packages/old"), { recursive: true });
+  yield* fs.makeDirectory(join(dir, ".office/packages/demo/skills/review"), { recursive: true });
+  yield* fs.writeFileString(join(dir, ".office/packages/demo/skills/review/SKILL.md"), "PRIVATE");
+  yield* fs.writeFileString(join(dir, "office.ts"), 'throw new Error("PRIVATE")');
+  yield* fs.makeDirectory(join(dir, "config"));
+  const fingerprint = yield* inspectionFingerprint(dir);
+  const demo = { id: "demo", collection: "@office/core", slot: "Standard.demo", origin: "git" as const, commit: "a".repeat(40), settings: { token: "PRIVATE" } };
+  const jobs = [{ id: "office.daily", schedule: "@daily", calendar: "daily", override: false, script: "PRIVATE" }];
+  yield* writeSynced(dir, {
+    name: "studio", minimumReleaseAge: "3d", socketFirewall: true, phase: "complete", fullSync: "complete", warnings: 0,
+    fingerprint, packages: [demo, { ...demo, id: "old" }], jobs,
   });
-  expect(changed.find(p => p.name === "office")?.issues).toContain("Required package tools is not installed.");
+  yield* writeDesired(dir, {
+    ok: true, fingerprint, jobs, packages: [{ ...demo, commit: "b".repeat(40) }, { id: "new", collection: "@me/new", origin: "workspace" }],
+  });
+  const rows = yield* inventory(dir);
+  expect(rows.map(row => [row.name, row.status, row.notice])).toEqual([["demo", "Changed", ""], ["new", "Missing", ""], ["old", "Withdrawn", ""]]);
+  expect(rows[0]).toMatchObject({ contributions: ["Skill · review"], selection: "Standard.demo" });
+  expect(JSON.stringify(rows)).not.toContain("PRIVATE");
+  yield* fs.writeFileString(join(dir, "config/helper.ts"), "throw new Error()");
+  expect((yield* inventory(dir))[0].notice).toContain("Edited");
+  const failure = { ok: false as const, phase: "import" as const, message: "PRIVATE" };
+  yield* writeDesired(dir, failure);
+  const failed = yield* inventory(dir);
+  expect(failed.map(row => row.status)).toEqual(["Installed", "Installed"]);
+  expect(failed[0].notice).toContain("Plan failed during import");
+  for (const file of ["desired", "synced"]) {
+    expect(yield* fs.readFileString(join(dir, `.office/runtime/${file}.json`))).not.toContain("PRIVATE");
+  }
 }))));
 
-test("package watches follow newly published links and their local manifests", () => run(Effect.scoped(Effect.gen(function* () {
+test("package watches follow projection replacements and helper edits", () => run(Effect.scoped(Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const dir = yield* fs.makeTempDirectoryScoped();
-  const links = join(dir, ".office/node_modules/@office");
-  const folder = join(dir, "packages/demo");
-  yield* fs.makeDirectory(links, { recursive: true });
-  yield* fs.makeDirectory(folder, { recursive: true });
+  yield* fs.makeDirectory(join(dir, "config/sub"), { recursive: true });
+  yield* fs.makeDirectory(join(dir, ".office/runtime"), { recursive: true });
   const events = yield* Queue.unbounded<string>();
   yield* watchPackages(dir, key => { Queue.offerUnsafe(events, key ?? "ready"); }).pipe(Effect.forkScoped());
   expect(yield* Queue.take(events)).toBe("ready");
-  yield* fs.symlink(relative(links, folder), join(links, "demo"));
-  expect(yield* Queue.take(events)).toBe("ready");
-  yield* fs.writeFileString(join(folder, "package.json"), "{}");
+  yield* fs.writeFileString(join(dir, "config/sub/helper.ts"), "export {}");
+  expect(yield* Queue.take(events)).toBe("packages");
+  yield* Queue.takeAll(events);
+  yield* writeDesired(dir, { ok: false, phase: "validation" });
   expect(yield* Queue.take(events)).toBe("packages");
 }))));
 
@@ -88,12 +64,9 @@ test("only GET on the fixed inventory path can read, and broken metadata fails c
   expect((yield* read("/packages", "POST")).status).toBe(405);
   expect((yield* read("/packages/office")).status).toBe(404);
   expect((yield* read("/packages?path=outside")).status).toBe(404);
-  yield* fs.makeDirectory(join(dir, ".office/node_modules/@office"), { recursive: true });
-  yield* fs.writeFileString(join(dir, ".office/selection.json"), "[]");
-  yield* fs.writeFileString(join(dir, ".office/unavailable.json"), "[]");
-  yield* fs.writeFileString(join(dir, "office.yaml"), "name: demo");
+  yield* writeDesired(dir, { ok: true, fingerprint: yield* inspectionFingerprint(dir), packages: [], jobs: [] });
   expect((yield* read("/packages")).status).toBe(200);
-  yield* fs.writeFileString(join(dir, "office.yaml"), "packages: [PRIVATE");
+  yield* fs.writeFileString(join(dir, ".office/runtime/desired.json"), "PRIVATE");
   const response = yield* read("/packages");
   expect(response.status).toBe(503);
   expect(yield* Effect.promise(() => response.text())).not.toContain("PRIVATE");

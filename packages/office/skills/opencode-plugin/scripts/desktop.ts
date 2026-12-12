@@ -9,7 +9,7 @@
 // downloaded on first use from the anomalyco/opencode GitHub release, checked against that release's SHA256SUMS and
 // kept in $XDG_CACHE_HOME/office/opencode-desktop/, beside a copy whose debug gate is patched open. Runs with nothing but Bun.
 import { spawn } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { arch, homedir, platform, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -58,24 +58,43 @@ function isRun(value: unknown): value is Run {
   return isObject(value) && "root" in value && typeof value.root === "string" && "bundle" in value && typeof value.bundle === "string" && "panel" in value && typeof value.panel === "string" && "cdpPort" in value && typeof value.cdpPort === "number";
 }
 
-/** What office.yaml says of OpenCode's server URL. */
 export interface OfficeSettings {
   readonly url?: string;
+  readonly listenHost?: "0.0.0.0";
 }
 
-/** From the nearest office.yaml at or above `from`: the server's URL (`opencode.url`). */
+function jsonFile(path: string): object | undefined {
+  try {
+    const data: unknown = lstatSync(path).isFile() ? JSON.parse(readFileSync(path, "utf8")) : undefined;
+    return isObject(data) ? data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Use only the applied server in the nearest marked office. */
 export function officeSettings(from: string): OfficeSettings {
   for (let dir = resolve(from); ; dir = dirname(dir)) {
-    const file = join(dir, "office.yaml");
-
-    if (existsSync(file)) {
-      const office: unknown = Bun.YAML.parse(readFileSync(file, "utf8"));
-      const server = isObject(office) && "opencode" in office ? office.opencode : undefined;
-      const url = isObject(server) && "url" in server ? server.url : undefined;
-
-      return typeof url === "string" ? { url } : {};
+    const manifest = jsonFile(join(dir, "package.json"));
+    const marker = manifest && "office" in manifest ? manifest.office : undefined;
+    if (isObject(marker) && "format" in marker && marker.format === 1) {
+      const runtime = join(dir, ".office/runtime");
+      if (!lstatSync(join(dir, ".office"), { throwIfNoEntry: false })?.isDirectory() || !lstatSync(runtime, { throwIfNoEntry: false })?.isDirectory()) {
+        return {};
+      }
+      const snapshot = jsonFile(join(runtime, "settings.json"));
+      const packages = snapshot && "packages" in snapshot ? snapshot.packages : undefined;
+      const opencode = isObject(packages) && "opencode" in packages ? packages.opencode : undefined;
+      const server = isObject(opencode) && "server" in opencode ? opencode.server : undefined;
+      if (!isObject(server) || !("url" in server) || typeof server.url !== "string") {
+        return {};
+      }
+      const url = loopbackOrigin(server.url);
+      if (!url) {
+        return {};
+      }
+      return "listen_host" in server && server.listen_host === "0.0.0.0" ? { url, listenHost: server.listen_host } : { url };
     }
-
     if (dirname(dir) === dir) {
       return {};
     }
@@ -107,37 +126,27 @@ export function installedVersion(): string | undefined {
   return undefined;
 }
 
-/** A server URL's origin, with `localhost` as `127.0.0.1` as office compares them. */
-function loopbackOrigin(url: string): string {
-  const parsed = new URL(url);
-
-  if (parsed.hostname === "localhost") {
+function loopbackOrigin(url: string, listenHost?: "0.0.0.0"): string | undefined {
+  const parsed = URL.parse(url);
+  if (parsed?.protocol !== "http:" || parsed.href !== parsed.origin + "/") {
+    return undefined;
+  }
+  if (parsed.hostname === "localhost" || parsed.hostname === listenHost) {
     parsed.hostname = "127.0.0.1";
   }
-
-  return parsed.origin;
+  return ["127.0.0.1", "[::1]"].includes(parsed.hostname) ? parsed.origin : undefined;
 }
 
-/**
- * The version the OpenCode server at `url` reports on `/api/info`, or undefined when it doesn't answer with one. It
- * signs in with the password OpenCode registers in `<stateHome>/opencode/service.json` when that registration is for `url`.
- */
-export async function serverVersion(url: string, stateHome: string): Promise<string | undefined> {
-  let authorization: string | undefined;
-
-  try {
-    const registration: unknown = JSON.parse(readFileSync(join(stateHome, "opencode/service.json"), "utf8"));
-
-    if (isRegistration(registration) && loopbackOrigin(registration.url) === loopbackOrigin(url)) {
-      authorization = `Basic ${btoa(`opencode:${registration.password}`)}`;
-    }
-  } catch {
-    // No registration: ask without signing in.
+/** Probe only a registered listener at the applied loopback origin. */
+export async function serverVersion(url: string, stateHome: string, listenHost?: "0.0.0.0"): Promise<string | undefined> {
+  const origin = loopbackOrigin(url);
+  const registration = jsonFile(join(stateHome, "opencode/service.json"));
+  if (!origin || !isRegistration(registration) || !registration.password || loopbackOrigin(registration.url, listenHost) !== origin) {
+    return undefined;
   }
-
   try {
-    const info: unknown = await (await answers(`${url.replace(/\/+$/, "")}/api/info`, authorization === undefined ? {} : { headers: { authorization } }))?.json();
-
+    const authorization = `Basic ${btoa(`opencode:${registration.password}`)}`;
+    const info: unknown = await (await answers(`${origin}/api/info`, { headers: { authorization }, redirect: "error" }))?.json();
     return isObject(info) && "version" in info && typeof info.version === "string" && releaseVersion.test(info.version) ? info.version : undefined;
   } catch {
     return undefined;
@@ -354,13 +363,13 @@ function stagePanel(root: string, packageDir: string) {
   return { bundle, panel };
 }
 
-/** A test office under the root: an office.yaml and the package's plugin linked as office sync links it. */
+/** A test office under the root: a format marker and a link to the plugin under test. */
 function stageProject(root: string, packageDir: string): string {
   const project = join(root, "project");
   const plugin = join(packageDir, "plugin");
 
   mkdirSync(join(project, ".opencode/plugins"), { recursive: true });
-  writeFileSync(join(project, "office.yaml"), "name: panel-check\n");
+  writeFileSync(join(project, "package.json"), '{"name":"panel-check","private":true,"office":{"format":1}}\n');
 
   if (existsSync(plugin)) {
     symlinkSync(plugin, join(project, ".opencode/plugins", basename(packageDir)));
@@ -396,10 +405,10 @@ async function start(flags: { package?: string; version?: string; project?: stri
 
   const packageDir = resolve(flags.package);
   const office = flags.version === undefined ? officeSettings(packageDir) : {};
-  const server = office.url === undefined ? undefined : await serverVersion(office.url, process.env.XDG_STATE_HOME ?? join(homedir(), ".local/state"));
+  const server = office.url === undefined ? undefined : await serverVersion(office.url, process.env.XDG_STATE_HOME ?? join(homedir(), ".local/state"), office.listenHost);
   const installed = flags.version === undefined && server === undefined ? installedVersion() : undefined;
   const choice = chooseVersion({ flag: flags.version, server, installed });
-  const version = choice.version ?? fail("no server answering with a release version at opencode.url and no installed opencode release version; pass --version <x.y.z>");
+  const version = choice.version ?? fail("no server answering with a release version at the applied OpenCode URL and no installed opencode release version; pass --version <x.y.z>");
 
   if (!releaseVersion.test(version)) {
     fail(`${version} isn't an OpenCode release version (x.y.z)`);

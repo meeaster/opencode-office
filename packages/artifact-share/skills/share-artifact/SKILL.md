@@ -9,15 +9,16 @@ An artifact is one folder in the office root's `artifacts/`, published to a GitH
 
 1. **Folder.** `artifacts/<name>/`, with `<name>` in lowercase words and dashes naming what it explains (`q3-latency-findings`, not `report-2`); `themes` is taken by the site's own themes. To update an artifact, change its existing folder; its link stays the same.
 2. **Page.** Write a self-contained `index.html`: styles and scripts inline, a `<title>` and a `<meta name="description">` (the index shows both on the artifact's card), nothing loaded from other sites. Images and other files go beside it, linked by relative paths. A Markdown file (`index.md`) also works: the site renders it to an HTML page titled by its first heading, with the `.md` file beside it, and the index shows its first paragraph as the description, so open with a sentence that says what the artifact is. Raw HTML in it shows as text and links other than http, https, mailto and relative ones are dropped, so anything needing markup or scripts is an `index.html`. In Markdown, a ```` ```mermaid ```` block becomes a diagram (see [Diagrams](#diagrams)), a ```` ```diff ```` block shows added and removed lines, and a block tagged with its language (` ```ts `, ` ```python `, ` ```sh `, ` ```sql `, ` ```json ` and most others) is highlighted, all in the reader's theme. Rendered pages and the index follow the theme the reader picks; an `index.html` is shown exactly as written.
-3. **Preview.** From the office root, build the site into a new temporary folder and open its `index.html`, checking the index entry and the page:
+3. **Preview.** From the office root, check that `.github/artifact-share/` exists and the workflow uses `--prepared`. If either is missing, follow the preparation steps in `artifacts/README.md` before publishing. Preview the actual Pages inputs, checking the index entry and page:
 
    ```sh
-   bun --no-install .office/packages/artifact-share/scripts/build-site.ts "$(mktemp -d)/site"
+   preview=$(mktemp -d)
+   bun --no-install --no-env-file --config=/dev/null .github/artifact-share/scripts/build-site.ts "$preview/site" --prepared
    ```
 
-   A Mermaid block that doesn't parse stops the build with the artifact's file, the block's number among the page's mermaid blocks (the first is block 1) and the line and column within it to fix. Where `bun` isn't installed, `BUN_BE_BUN=1 office --no-install .office/packages/artifact-share/scripts/build-site.ts "$(mktemp -d)/site"` runs it with the `office` executable.
-4. **Publish.** Commit the folder. A push to `main` publishes it through the `publish-artifacts` workflow; push only when the user asks to publish.
-5. **Link.** Give the user `<url>/<name>/`, with `url` from `office settings get artifact-share --office <office root>`, the package's settings as `office sync` last applied them. It works once the workflow has deployed the push.
+   A Mermaid block that doesn't parse stops the build with the artifact's file, the block's number among the page's mermaid blocks (the first is block 1) and the line and column within it to fix. Open `$preview/site/index.html`.
+4. **Publish.** Compare `.github/artifact-share/settings.json` with `office settings get artifact-share` from the office root. If the synced settings or renderer differ, flag the need to refresh the snapshot before publishing. Commit the folder. A push to `main` triggers the workflow; push only when the user asks to publish.
+5. **Link.** Give the user `<url>/<name>/`, with `url` from the committed `.github/artifact-share/settings.json`, trimming trailing slashes. It works once the workflow has deployed the push.
 
 The site may be public: on a personal GitHub account it is, even when the repository is private. Share only what the user chose to share.
 

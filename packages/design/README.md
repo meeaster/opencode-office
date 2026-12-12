@@ -4,20 +4,19 @@ An `office` package: the office runs its own [Doop](https://github.com/kgoedecke
 
 ## Install
 
-It is built into `office`. In `office.yaml`:
+In `office.ts`, add `import { Design } from "@office/core/design"` at module scope. Inside the generator after `Standard`, add or edit this call:
 
-```yaml
-packages:
-  - name: design
+```ts
+yield* Design();
 ```
 
-Then run `office sync` and commit what it wrote: the package in `.office/packages/design/`, which updates with `office` and is read-only there. Run `office up`, which builds Doop's image (the first build takes a few minutes), generates its secrets and starts Doop and its database. Doop opens at `http://localhost:41441`.
+Run `office sync` and review any changes to `office.lock`. Leave the delivered package out of Git. Run `office up`, which builds Doop's image (the first build takes a few minutes), generates its secrets and starts Doop and its database. Doop opens at `http://localhost:41441`.
 
 | Setting | |
 |---|---|
 | `port` | The loopback port Doop is published on; `41441` by default. Doop listens on the same port inside its container. This setting is authoritative: shell `DOOP_PORT` does not override it. Read with either route, and with neither |
 | `url` | The exact address the browser opens, when a reverse proxy such as a Tailscale Service fronts Doop, such as `https://doop.<tailnet>.ts.net`, without a trailing slash. Empty by default, for `http://localhost:<port>`, or `http://doop.localhost:<port>` with the Executor app's sign-in (see "One address for the browser and Executor"). Doop builds sign-in and every link it hands out on this address, so use exactly it. Read with either route, and with neither |
-| `executor_app` | Whether sessions reach Doop through the `doop` Executor app; `false` by default. `true` needs the `executor` package, and `office sync` stops naming it when `office.yaml` doesn't select it. See "Connecting through Executor" |
+| `executor_app` | Whether sessions reach Doop through the `doop` Executor app; `false` by default. `true` needs the `executor` package, so include `yield* Executor()` in the same program. See "Connecting through Executor" |
 | `opencode_mcp` | Whether OpenCode registers the `doop` MCP server, with the agent key; left out, the opposite of `executor_app`. See "Connecting sessions directly" |
 | `oauth` | Whether the Executor app offers signing in to Doop beside the agent key; `true` by default, and only read with `executor_app`. `false` offers the agent key alone |
 
@@ -30,7 +29,7 @@ So an office has the `doop` MCP server alone (the default), the Executor app alo
 | Both | Both sections. Prefer the `doop` MCP server's tools when the session has them, since they are called directly, without Executor's search and approvals; use the app when the server has no tools and the user doesn't want to provide a key, or when they ask for it; keep to one within a task, since the two may connect different Doop accounts and Doop attributes edits to the one that made them |
 | Neither | Only where Doop opens, that the session has no Doop tools, and which setting gives sessions them |
 
-A change to any of them reaches sessions (their connection, and the address the skill gives them) when `office sync` writes the resolved settings, without restarting OpenCode. Run `office up` afterward to apply it to Doop too. If MCP tried the new address before Doop started listening there, reconnect `doop` in OpenCode's `/mcps` menu.
+Run `office sync` after editing settings. Sessions pick up the new settings when OpenCode reloads the delivered plugin. Run `office up` afterward to apply it to Doop too. If MCP tried the new address before Doop started listening there, reconnect `doop` in OpenCode's `/mcps` menu.
 
 ## Connecting sessions directly
 
@@ -54,15 +53,13 @@ Doop's browser sign-in for MCP clients (OAuth) isn't used here: OpenCode would h
 
 ## Connecting through Executor (prototype)
 
-With `executor_app: true` and the `executor` package selected, sessions reach Doop through the package's `doop` Executor app: the package's adapter for `@office/executor` (`executor.ts`) offers `executor-app/`, which deploys as `doop`, and the skill tells agents to find the tools with `office-executor`. Unless `opencode_mcp: true` keeps it, the plugin stops registering the `doop` MCP server, and the package stops declaring its key (a key still stored is then reported by `office check` for removal). The app proxies Doop's own MCP tools, with Doop's server instructions, and asks for approval before the tools Doop marks destructive, such as `delete_frame`. It has one Doop account linked for everyone (an app-scope account), so every session designs as the person who connected it, and no key lands in the office folder.
+With `executor_app: true` and the `executor` package selected, sessions reach Doop through the package's `doop` Executor app: the package's adapter for `@office/core/executor/handles` (`executor.ts`) offers `executor-app/`, which deploys as `doop`, and the skill tells agents to find the tools with `office-executor`. Unless `opencode_mcp: true` keeps it, the plugin stops registering the `doop` MCP server, and the package stops declaring its key (a key still stored is then reported by `office check` for removal). The app proxies Doop's own MCP tools, with Doop's server instructions, and asks for approval before the tools Doop marks destructive, such as `delete_frame`. It has one Doop account linked for everyone (an app-scope account), so every session designs as the person who connected it, and no key lands in the office folder.
 
-```yaml
-packages:
-  - name: executor
-  - name: design
-    settings:
-      executor_app: true
-      # opencode_mcp: true  # keeps the doop MCP server too
+```ts
+// import { Executor } from "@office/core/executor";
+yield* Executor();
+// import { Design } from "@office/core/design";
+yield* Design({ executor_app: true, opencode_mcp: true });
 ```
 
 With both on, the server and the app are separate connections: the agent key's account and the app's account, which may be different people. Doop's address follows `executor_app` and `oauth` alone, and the server connects at `http://localhost:<port>/mcp` with its key at any address, so the two don't interfere.
@@ -113,9 +110,9 @@ Turning `executor_app` off, with `opencode_mcp` left out, brings the `doop` MCP 
 | `office.ts` | The settings above, `DOOP_AGENT_KEY`, which it declares while the `doop` MCP server is on and the owner provides with `office secrets set`, and the secrets `office up` generates once into the state folder's `data/secrets/generated/design.env`: `DOOP_BETTER_AUTH_SECRET` (signs sessions), `DOOP_SECRETS_ENCRYPTION_KEYS` (encrypts the model keys and tokens people connect) and `DOOP_DB_PASSWORD` (Postgres; set only when the database is created, so deleting its line breaks the connection rather than rotating it) |
 | `executor.ts` | The adapter the `executor` package runs while selected: it offers `executor-app/` while `executor_app` is on |
 | `executor-app/` | The `doop` Executor app the `executor` package deploys while `executor_app` is on: `address.ts` holds the address rule, `doop.ts` declares the Doop provider (agent key, and OAuth when `oauth` is on) with an MCP health check, `index.ts` proxies Doop's MCP tools with approval for destructive ones, and `package.ts` holds the settings' defaults, which deploy replaces with the office's |
-| `plugin/index.ts` | The OpenCode plugin, copied to `.opencode/plugins/design`. It registers the `doop` MCP server while `opencode_mcp` is on (by default, while `executor_app` is off) and the agent key decrypts, with `readSecret` of `@office/secrets/applied`, and gives the skill only the sections for the routes that are on and the key's state. It decrypts the key again and reloads MCP and the skill when `secrets/provided/design.enc.json` changes, and reloads them when settings or the published package change |
+| `plugin/index.ts` | The OpenCode plugin, bundled into `.opencode/plugins/design`. It registers the `doop` MCP server while `opencode_mcp` is on (by default, while `executor_app` is off) and the agent key decrypts, with `readSecret` of `@office/core/secrets/applied`, and gives the skill only the sections for the routes that are on and the key's state. It decrypts the key again and reloads MCP and the skill when `secrets/provided/design.enc.json` changes |
 | `skills/doop/` | The skill every session gets: when to use Doop, to load Doop's own guide first, where the user opens the canvas, and what to tell the user when the office isn't connected yet, one section per route |
 
 ## Upgrading Doop
 
-The release is pinned in `compose.yaml`, so a new `office` with a newer Doop changes it in `.office/packages/design/` on `office sync`. `office up` keeps running the applied copy until `office up --upgrade`, which stops Doop, backs up `doop-pg` and `doop-assets` to the state folder's `backups/`, builds the new release and starts it; Doop migrates its database when it starts.
+The release is pinned in `compose.yaml`, so a new `@office/core` installation with a newer Doop changes it in `.office/packages/design/` on `office sync`. `office up` keeps running the applied copy until `office up --upgrade`, which stops Doop, backs up `doop-pg` and `doop-assets` to the state folder's `backups/`, builds the new release and starts it; Doop migrates its database when it starts.

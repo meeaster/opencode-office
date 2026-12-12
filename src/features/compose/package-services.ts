@@ -1,6 +1,3 @@
-// CLI adapter: both definition readers already resolve to InstalledPackage. Compose receives
-// native package inputs and applied state; the secrets package generates and keeps the values
-// packages declare, which Compose reads from its files.
 import { Effect } from "effect";
 
 import { prepareServices, serviceStatus as composeStatus, sharedNamespaces as composeNamespaces } from "./services.ts";
@@ -8,7 +5,6 @@ import type { ComposeSource } from "./services.ts";
 import { ensureGenerated, generatedFile } from "../../../packages/secrets/generated.ts";
 import type { Secret } from "../../../packages/secrets/generated.ts";
 import { isGenerated, secrets } from "../../../packages/secrets/handles.ts";
-import { gatherPackages } from "../../gather.ts";
 import type { Gathered } from "../../gather.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
 import { machineData } from "../../office.ts";
@@ -33,19 +29,14 @@ export const serviceStatus = Effect.fn("packageServices.serviceStatus")(function
   return yield* composeStatus(office, source(item));
 });
 
-/**
- * `gathered` is the caller's gathering, made here when it has none. `apply` writes the definitions,
- * the generated values the secrets registry declares and the includes. Only a complete gathering's
- * registry can be read, and `office up` starts nothing without one; an incomplete one generates nothing.
- */
-export const preparePackageServices = Effect.fn("packageServices.preparePackageServices")(function* (office: Office, upgrade: boolean, gathered?: Pick<Gathered, "inventory" | "entries" | "complete">) {
-  const packages = gathered ?? (yield* gatherPackages(office));
-  const { installed, selected } = packages.inventory;
+/** Use the same selection for service definitions and generated secrets. */
+export const preparePackageServices = Effect.fn("packageServices.preparePackageServices")(function* (office: Office, upgrade: boolean, gathered: Gathered) {
+  const { packages: installed, selected, entries } = gathered;
   const plan = yield* prepareServices(office, installed.map(source), selected, upgrade);
   const envFile = (name: string) => generatedPath(office, name);
   const declared = new Map<string, Record<string, Secret>>();
 
-  for (const { owner, value } of packages.complete ? packages.entries(secrets) : []) {
+  for (const { owner, value } of entries(secrets)) {
     if (!isGenerated(value)) {
       continue;
     }

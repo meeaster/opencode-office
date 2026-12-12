@@ -1,140 +1,107 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { Deferred, Effect, Fiber, FileSystem } from "effect";
-import { OfficeError } from "../../../../src/office.ts";
-import { checkoutLease, publicationLease } from "../../../../src/checkout-lease.ts";
-import { installPackages } from "../../../../src/loader/publication/install.ts";
-import { defaultPins, editLock, publicationBusy, readLock, readLockSection, readLockText, writeLock } from "../../../../src/versions.ts";
+import { expect, test } from "bun:test";
+import { Deferred, Effect, Exit, Fiber, FileSystem } from "effect";
+import { existsSync, rmSync, symlinkSync } from "node:fs";
+
+import { publicationLease } from "../../../../src/checkout-lease.ts";
+import { publicationBusy, readLock } from "../../../../src/versions.ts";
 import { expectOfficeError, failureOf, run } from "../../../support/effect.ts";
 import { holdLease } from "../../../support/lease.ts";
+import { project } from "./project.fixture.ts";
 
-let dir: string;
-const original = "name: test\n";
-const updated = "name: test\n# updated\n";
-const packages = new Map([["notes", { repo: "https://example.com/packages.git", path: "notes", ref: "v1", commit: "a".repeat(40) }]]);
-
-beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "office-install-"));
-  writeFileSync(join(dir, "office.yaml"), original);
+test("replacing a package retires stale assets without rewriting owner inputs or runtime resolutions", async () => {
+  using p = project();
+  p.write("packages/local/demo/obsolete", "old");
+  p.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+  p.write("skills.lock", "skills: {}\n");
+  const inputs = () => ["office.ts", "pnpm-lock.yaml", "skills.lock"].map(p.read);
+  const before = inputs();
+  await run(p.sync);
+  const pins = await run(readLock(p.root));
+  expect(p.read(".office/packages/demo/obsolete")).toBe("old");
+  rmSync(p.path("packages/local/demo/obsolete"));
+  p.write("packages/local/demo/current", "new");
+  p.write(".office/packages/unrelated/user", "mine");
+  await run(p.sync);
+  expect(p.read(".office/packages/demo/current")).toBe("new");
+  expect(existsSync(p.path(".office/packages/demo/obsolete"))).toBe(false);
+  expect(p.read(".office/packages/unrelated/user")).toBe("mine");
+  expect(await run(readLock(p.root))).toEqual(pins);
+  expect(inputs()).toEqual(before);
 });
 
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-async function stage() {
-  const folder = join(dir, ".office/tmp/stage");
-
-  for (const path of ["packages/notes", "installed-links/node_modules/@office", "withdrawals"]) {
-    mkdirSync(join(folder, path), { recursive: true });
+test("interruption during the first retirement finishes the folder switch but does not certify the application", async () => {
+  using p = project("yield* Demo(); yield* Other();", "", 'import { Other } from "./packages/local/other/index.ts";');
+  p.write("packages/local/other/index.ts", `
+    import { Package } from "@office/core/sdk";
+    export const Other = Package.declare(import.meta.url, { id: "other", description: "Other" }, Package.define({}));
+  `);
+  const names = ["demo", "other"];
+  for (const name of names) {
+    p.write(`packages/local/${name}/edition`, "old");
   }
-
-  for (const file of ["selection.json", "unavailable.json"]) {
-    writeFileSync(join(folder, file), "[]");
+  await run(p.sync);
+  for (const name of names) {
+    p.write(`packages/local/${name}/edition`, "new");
   }
-  writeFileSync(join(folder, "packages/notes/edition"), "incoming");
-
-  return { dir, folder, original, lock: await run(readLockText(dir)) };
-}
-
-test("install replaces package folders and merges only the packages lock section", async () => {
-  const installed = join(dir, ".office/packages");
-  mkdirSync(join(installed, "notes"), { recursive: true });
-  mkdirSync(join(installed, "retired"), { recursive: true });
-  mkdirSync(join(installed, "unknown"), { recursive: true });
-  writeFileSync(join(installed, "notes/edition"), "old");
-  writeFileSync(join(installed, "retired/.source.json"), JSON.stringify({ office: "old", commit: "old", files: {} }));
-  writeFileSync(join(installed, "unknown/edition"), "owner");
-  const candidate = await stage();
-
-  await run(writeLock(dir, defaultPins));
-  await run(editLock(dir, lock => { lock.tools.set("core:node", { version: "26.13.1" }); }));
-  await run(installPackages(candidate, updated, packages, tools => new Map([...tools, ["core:bun", { version: "1.4.5" }]])));
-
-  expect(readFileSync(join(installed, "notes/edition"), "utf8")).toBe("incoming");
-  expect(existsSync(join(installed, "retired"))).toBe(false);
-  expect(readFileSync(join(installed, "unknown/edition"), "utf8")).toBe("owner");
-  expect(await run(readLock(dir))).toEqual(defaultPins);
-  expect(await run(readLockSection(dir, "packages"))).toEqual(packages);
-  expect(await run(readLockSection(dir, "tools"))).toEqual(new Map([
-    ["core:bun", { version: "1.4.5" }],
-    ["core:node", { version: "26.13.1" }],
-  ]));
-  expect(readFileSync(join(dir, "office.yaml"), "utf8")).toBe(updated);
-});
-
-test("an install interrupted once it starts moving folders finishes moving them first", async () => {
-  const installed = join(dir, ".office/packages");
-  mkdirSync(join(installed, "notes"), { recursive: true });
-  writeFileSync(join(installed, "notes/edition"), "old");
-  const candidate = await stage();
+  const next = await run(p.candidate);
 
   await run(Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const moving = yield* Deferred.make<void>();
     const gate = yield* Deferred.make<void>();
-
-    // The first move waits for the gate, so the interruption arrives while it is held.
-    const held: FileSystem.FileSystem["rename"] = (from, to) => Deferred.succeed(moving, undefined).pipe(
-      Effect.andThen(Deferred.await(gate)),
-      Effect.andThen(fs.rename(from, to)),
-    );
-
-    const fiber = yield* installPackages(candidate, updated, packages).pipe(Effect.provideService(FileSystem.FileSystem, { ...fs, rename: held }), Effect.forkChild);
-
-    yield* Deferred.await(moving);
-    const interrupted = yield* Fiber.interrupt(fiber).pipe(Effect.forkChild);
-
+    const rename: FileSystem.FileSystem["rename"] = (from, to) => from === p.path(".office/packages/demo")
+      ? Deferred.succeed(moving, undefined).pipe(Effect.andThen(Deferred.await(gate)), Effect.andThen(fs.rename(from, to)))
+      : fs.rename(from, to);
+    const fiber = yield* p.publish(next).pipe(Effect.provideService(FileSystem.FileSystem, { ...fs, rename }), Effect.forkChild);
+    yield* Effect.raceFirst(Deferred.await(moving), Fiber.join(fiber).pipe(Effect.andThen(Effect.die("no retirement"))));
+    const interrupted = yield* Fiber.interrupt(fiber).pipe(Effect.forkChild({ startImmediately: true }));
     yield* Deferred.succeed(gate, undefined);
     yield* Fiber.join(interrupted);
+    expect(Exit.hasInterrupts(yield* Fiber.await(fiber))).toBe(true);
   }));
 
-  expect(readFileSync(join(installed, "notes/edition"), "utf8")).toBe("incoming");
-  expect(readFileSync(join(dir, ".office/selection.json"), "utf8")).toBe("[]");
-  expect(readFileSync(join(dir, "office.yaml"), "utf8")).toBe(updated);
-  expect(await run(readLockSection(dir, "packages"))).toEqual(packages);
+  expect(names.map(name => p.read(`.office/packages/${name}/edition`))).toEqual(["new", "new"]);
+  expectOfficeError(await failureOf(p.current), "incomplete");
+  await run(p.publish(next));
+  expect((await run(p.current)).phase).toBe("complete");
 });
 
-test("install refuses independently changed config and lock entries, before moving any folders", async () => {
-  const candidate = await stage();
-  const installed = join(dir, ".office/packages");
-
-  writeFileSync(join(dir, "office.yaml"), updated);
-  expectOfficeError(await failureOf(installPackages(candidate, original, packages)), "package publication superseded");
-  expect(existsSync(installed)).toBe(false);
-
-  writeFileSync(join(dir, "office.yaml"), original);
-  await run(editLock(dir, lock => { lock.packages = packages; }));
-  expectOfficeError(await failureOf(installPackages(candidate, updated, new Map())), "package publication superseded");
-  expect(existsSync(installed)).toBe(false);
-  expect(await run(readLockSection(dir, "packages"))).toEqual(packages);
+test("a native lock edit during staging supersedes publication and survives it", async () => {
+  using p = project();
+  const desired = await run(p.candidate);
+  const edited = p.read("office.lock") + "# owner edit\n";
+  const error = await failureOf(Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const makeTempDirectoryScoped: FileSystem.FileSystem["makeTempDirectoryScoped"] = options =>
+      fs.makeTempDirectoryScoped(options).pipe(Effect.tap(() => fs.writeFileString(p.path("office.lock"), edited)));
+    return yield* p.publish(desired).pipe(Effect.provideService(FileSystem.FileSystem, { ...fs, makeTempDirectoryScoped }));
+  }));
+  expectOfficeError(error, "superseded");
+  expect(p.read("office.lock")).toBe(edited);
+  expect(existsSync(p.path(".office/packages/demo"))).toBe(false);
 });
 
-test("install checks destination types and unknown lock keys before moving any folders", async () => {
-  const candidate = await stage();
-  const installed = join(dir, ".office/packages");
-
-  symlinkSync(candidate.folder, installed);
-  expectOfficeError(await failureOf(installPackages(candidate, updated, packages)), `cannot use ${installed}: expected a real folder`);
+test("redirected destinations and unknown lock keys fail before switching any package", async () => {
+  using p = project();
+  const desired = await run(p.candidate);
+  const installed = p.path(".office/packages");
+  symlinkSync(p.path("packages/local"), installed);
+  expectOfficeError(await failureOf(p.publish(desired)), "expected a real folder");
+  expect(existsSync(p.path("packages/local/office"))).toBe(false);
   rmSync(installed);
-
-  writeFileSync(join(dir, "office.lock"), "extra: true\n");
-  expectOfficeError(await failureOf(installPackages(candidate, updated, packages)), "office.lock has a top-level key office doesn't know: extra");
+  p.write("office.lock", "extra: true\n");
+  expectOfficeError(await failureOf(p.publish(desired)), "extra");
   expect(existsSync(installed)).toBe(false);
-  expect(readFileSync(join(dir, "office.yaml"), "utf8")).toBe(original);
 });
 
-test("install holds the publication lease only while it runs, refused or not", async () => {
-  const candidate = await stage();
-
+test("publication respects the lock writer's lease and releases the application lease on refusal", async () => {
+  using p = project();
+  const desired = await run(p.candidate);
   {
-    await using _held = await holdLease(dir, publicationLease);
-
-    expect(await failureOf(installPackages(candidate, updated, packages))).toEqual(new OfficeError({ message: `${publicationBusy} (the filesystem must support flock)` }));
+    await using _held = await holdLease(p.root, publicationLease);
+    expectOfficeError(await failureOf(p.publish(desired)), publicationBusy);
+    expect(existsSync(p.path(".office/packages/demo"))).toBe(false);
   }
-
-  writeFileSync(join(dir, "office.yaml"), updated);
-  expectOfficeError(await failureOf(installPackages(candidate, original, packages)), "package publication superseded");
-
-  expect(await run(Effect.scoped(checkoutLease(dir, publicationLease, publicationBusy)))).toMatchObject({ fd: expect.any(Number) });
+  await run(p.publish(desired));
+  expect((await run(p.current)).phase).toBe("complete");
 });

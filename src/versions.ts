@@ -6,8 +6,8 @@ import { parse, stringify } from "yaml";
 
 import { checkoutLease, publicationLease } from "./checkout-lease.ts";
 import { atomicWrite } from "./lib/atomic-write.ts";
-import { Lock, parsePackageLock, parseToolLock } from "./lock-schema.ts";
-import type { LockedPackage, PackageLock, ToolLock } from "./lock-schema.ts";
+import { Lock, parseToolLock } from "./lock-schema.ts";
+import type { ToolLock } from "./lock-schema.ts";
 import { OfficeError } from "./office.ts";
 import { decode } from "./parse.ts";
 import { pinnedTools } from "./schema.ts";
@@ -15,7 +15,7 @@ import type { PinnedTool } from "./schema.ts";
 
 export type Pin = Lock[PinnedTool];
 
-/** What a new office starts at, and what a runtime office.yaml gives no version runs. */
+/** Tested initial releases for the first explicit resolution. */
 export const defaultPins: Lock = {
   executor: { version: "2.0.0-beta.49", digest: "sha256:cc693691db13635ad5abb456fa132634816ec7acc73f04bd6b8932e0a8c45038" },
   mise: { version: "2026.11.7", digest: "sha256:8f5426d9971eaf713b37509749174ca69cf2f08b8b25e389168dcfcab9cd1a4d" },
@@ -82,8 +82,8 @@ function invalidLock(fix: string, errors: Array<string>): OfficeError {
   return new OfficeError({ message: `${lockFile} is not valid (${fix}):\n${errors.map((line) => `  ${line}`).join("\n")}` });
 }
 
-/** office.lock's sections: runtime pins (undefined: none), Git packages and mise-managed tools' desired releases. */
-export type Sections = { runtime: Lock | undefined; packages: PackageLock; tools: ToolLock };
+/** office.lock's sections: runtime pins (undefined: none) and mise-managed tools' desired releases. */
+export type Sections = { runtime: Lock | undefined; tools: ToolLock };
 
 /**
  * Each section of office.lock as read, or why it can't be: each section is read on its own.
@@ -94,12 +94,11 @@ type SectionReads = { [Key in keyof Sections]: { ok: true; value: Sections[Key] 
 
 export type ReadSections = SectionReads & { unknown?: OfficeError };
 
-const knownKeys = new Set<string>([...pinnedTools, "packages", "tools"]);
+const knownKeys = new Set<string>([...pinnedTools, "tools"]);
 
 /** The remedy each section's error names. */
 const fixes: Record<keyof Sections, string> = {
   runtime: "run office pin to rewrite it",
-  packages: "restore it from Git, or remove its packages: section for office sync to rewrite",
   tools: "restore it from Git, or remove its tools: section and run office bump",
 };
 
@@ -123,40 +122,29 @@ export function lockSections(text: string | null): ReadSections {
   const document: unknown = text === null ? {} : parse(text) ?? {};
 
   if (!isMapping(document)) {
-    return { runtime: sectionFailure("runtime", ["the file: must be a mapping"]), packages: sectionFailure("packages", ["the file: must be a mapping"]), tools: sectionFailure("tools", ["the file: must be a mapping"]) };
+    return { runtime: sectionFailure("runtime", ["the file: must be a mapping"]), tools: sectionFailure("tools", ["the file: must be a mapping"]) };
   }
 
   // Each section is validated below.
-  const { packages, tools, ...pins } = document;
+  const { tools, ...pins } = document;
   const unknownKeys = Object.keys(document).filter(key => !knownKeys.has(key));
 
   if (unknownKeys.length) {
-    const unknown = new OfficeError({ message: `${lockFile} has a top-level key office doesn't know: ${unknownKeys.join(", ")}. Nothing was read from it or written; remove the key (an earlier release's adoption step may move it), then run the command again` });
+    const unknown = new OfficeError({ message: `${lockFile} has a top-level key office doesn't know: ${unknownKeys.join(", ")}. Nothing was read from it or written; remove the key, then run the command again` });
     const refused = { ok: false as const, error: unknown };
 
-    return { runtime: refused, packages: refused, tools: refused, unknown };
+    return { runtime: refused, tools: refused, unknown };
   }
 
   const runtime = Object.keys(pins).length === 0 ? Result.succeed(undefined) : decode(Lock, pins);
 
-  const locked = packages === undefined ? Result.succeed(new Map()) : parsePackageLock(packages);
   const desired = tools === undefined ? Result.succeed(new Map()) : parseToolLock(tools);
 
   return {
     runtime: Result.isSuccess(runtime) ? { ok: true as const, value: runtime.success } : sectionFailure("runtime", runtime.failure),
-    packages: Result.isSuccess(locked) ? { ok: true as const, value: locked.success } : sectionFailure("packages", locked.failure),
     tools: Result.isSuccess(desired) ? { ok: true as const, value: desired.success } : sectionFailure("tools", desired.failure),
   };
 }
-
-/** Fails when the office's office.lock has a top-level key office doesn't know; a missing or otherwise unreadable lock passes. */
-export const requireKnownLockKeys = Effect.fn("versions.requireKnownLockKeys")(function* (dir: string) {
-  const { unknown } = lockSections(yield* readLockText(dir));
-
-  if (unknown) {
-    return yield* unknown;
-  }
-});
 
 /** One section of office.lock in the office at `dir`; fails, naming its remedy, when it can't be read. */
 export function readLockSection<Key extends keyof Sections>(dir: string, key: Key): Effect.Effect<Sections[Key], OfficeError, FileSystem.FileSystem> {
@@ -172,19 +160,13 @@ export function readLockSection<Key extends keyof Sections>(dir: string, key: Ke
 }
 
 const runtimeHeader = [
-  "# Written by `office pin` from office.yaml's versions; don't edit. For each tool, the SHA-256 GitHub",
+  "# Written by `office pin` and `office upgrade-tools`; don't edit. Each digest is the SHA-256 GitHub",
   "# reports for its linux-x64 release file (Executor: the digest of the image office up runs), and",
   "# for sfw, which office up installs and verifies on the machine, that of each platform's file.",
 ];
 
-const packagesHeader = [
-  "# Written by `office sync` and `office packages update`; don't edit. For each package from a Git",
-  "# repository, the commit its ref resolved to, which sync installs on every machine while the",
-  "# package's repo, path and ref in office.yaml match.",
-];
-
 const toolsHeader = [
-  "# Written by `office bump`; don't edit. The exact release selected for each mise tool the",
+  "# Managed by Office; don't edit. The exact release and policy for each mise tool the",
   "# packages require, by its backend; mise verifies its artifact when office up installs it. A",
   "# selection installs nothing; machine.toml's exact pins are held.",
 ];
@@ -193,17 +175,8 @@ function byKey<T>(entries: Iterable<[string, T]>): Array<[string, T]> {
   return [...entries].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
 }
 
-function sortedPackages(packages: PackageLock): Array<[string, LockedPackage]> {
-  return byKey(packages).map(([name, { repo, path, ref, commit }]) => [name, { repo, path, ref, commit }]);
-}
-
-/** A canonical form of a `packages:` section, equal for equal sections however they were written. */
-export function packageSectionKey(packages: PackageLock): string {
-  return JSON.stringify(sortedPackages(packages));
-}
-
 /** office.lock's text for its sections, or null when all are empty. Entries are sorted by key. */
-function renderLock({ runtime: pins, packages, tools }: Sections): string | null {
+function renderLock({ runtime: pins, tools }: Sections): string | null {
   const runtime = pins === undefined ? [] : [
     ...runtimeHeader,
     ...pinnedTools.flatMap((tool) => {
@@ -212,16 +185,14 @@ function renderLock({ runtime: pins, packages, tools }: Sections): string | null
       if (pin === undefined) {
         return [];
       }
-      const { version: pinned, digest, platforms } = pin;
+      const { version: pinned, digest, platforms, policy } = pin;
 
-      return [`${tool}:`, `  version: ${pinned}`, `  digest: ${digest}`, ...(platforms === undefined ? [] : ["  platforms:", ...Object.entries(platforms).map(([platform, value]) => `    ${platform}: ${value}`)])];
+      return [`${tool}:`, `  version: ${pinned}`, `  digest: ${digest}`, ...(policy ? [`  policy: ${policy}`] : []), ...(platforms === undefined ? [] : ["  platforms:", ...Object.entries(platforms).map(([platform, value]) => `    ${platform}: ${value}`)])];
     }),
   ];
 
-  // Object.fromEntries defines own keys, so every package name survives.
-  const section = packages.size === 0 ? [] : [...packagesHeader, stringify({ packages: Object.fromEntries(sortedPackages(packages)) }, { lineWidth: 0 }).trimEnd()];
   const desired = tools.size === 0 ? [] : [...toolsHeader, stringify({ tools: Object.fromEntries(byKey(tools)) }, { lineWidth: 0 }).trimEnd()];
-  const parts = [runtime, section, desired].filter((part) => part.length > 0);
+  const parts = [runtime, desired].filter((part) => part.length > 0);
 
   if (parts.length === 0) {
     return null;
@@ -255,7 +226,7 @@ export function editLock<T, E = never, R = never>(
     }
 
     // An unreadable section is refused, or starts empty when `edit` replaces it.
-    for (const key of ["runtime", "packages", "tools"] as const) {
+    for (const key of ["runtime", "tools"] as const) {
       const section = read[key];
 
       if (key !== replacing && !section.ok) {
@@ -265,7 +236,6 @@ export function editLock<T, E = never, R = never>(
 
     const sections: Sections = {
       runtime: read.runtime.ok ? read.runtime.value : undefined,
-      packages: read.packages.ok ? read.packages.value : new Map(),
       tools: read.tools.ok ? read.tools.value : new Map(),
     };
 
@@ -292,29 +262,10 @@ export function editLock<T, E = never, R = never>(
   return leased ? edited : Effect.scoped(checkoutLease(dir, publicationLease, publicationBusy).pipe(Effect.andThen(edited)));
 }
 
-/** One line per package whose office.lock entry a publication adds, moves or removes. */
-export function packageLockChanges(before: PackageLock, after: PackageLock): Array<string> {
-  const names = [...new Set([...before.keys(), ...after.keys()])].sort();
-
-  return names.flatMap((name) => {
-    const [from, to] = [before.get(name), after.get(name)];
-
-    if (to === undefined) {
-      return [`${lockFile}: removed ${name}`];
-    }
-
-    if (from !== undefined && packageSectionKey(new Map([[name, from]])) === packageSectionKey(new Map([[name, to]]))) {
-      return [];
-    }
-
-    return [`${lockFile}: locked ${name} at ${to.commit.slice(0, 12)}`];
-  });
-}
-
 /** office.lock's runtime pins, or undefined when the office has none. */
 export const readLock = (dir: string) => readLockSection(dir, "runtime");
 
-/** Writes office.lock's runtime pins, keeping its other sections; refuses, with that section's message, when one can't be read. */
+/** Writes office.lock's runtime pins, preserving tools or refusing if they can't be read. */
 export const writeLock = (dir: string, lock: Lock) => editLock(dir, (sections) => {
   sections.runtime = lock;
 }, { replacing: "runtime" });

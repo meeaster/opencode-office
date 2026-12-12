@@ -1,4 +1,4 @@
-import type { PackageServices } from "@office/sdk";
+import type { PackageServices } from "@office/core/sdk";
 import { Clock, Effect, Result, Schema, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import { Active, Automations, Info, schedules, Session, session, stamp } from "./model.ts";

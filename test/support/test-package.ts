@@ -1,37 +1,12 @@
-// Writes a package for a test: its definition and the package.json that names it.
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { join, relative, sep } from "node:path";
 
 import { floors } from "../../packages/office/floors.ts";
 import { activate } from "../../src/features/tools/applied.ts";
 import type { AppliedExecutable, AppliedTool } from "../../src/features/tools/applied.ts";
 import { defaultPins } from "../../src/versions.ts";
 import { run } from "./effect.ts";
-
-export type PackageOptions = {
-  /** The name the office selects it under; defaults to the folder's name. */
-  name?: string;
-  dependencies?: Array<string>;
-  exports?: unknown;
-};
-
-/** The package.json of a package selected as `name` whose definition is `definition`. */
-type PackageJson = { name: string; exports?: unknown; office: { definition: string; dependencies?: Array<string> } };
-
-export function packageJsonText(name: string, definition = "office.ts", { dependencies, exports }: Omit<PackageOptions, "name"> = {}) {
-  const json: PackageJson = { name: `@office/${name}`, office: { definition: `./${definition}` } };
-
-  if (exports !== undefined) {
-    json.exports = exports;
-  }
-
-  if (dependencies) {
-    json.office.dependencies = dependencies.map(dep => `@office/${dep}`);
-  }
-
-  return `${JSON.stringify(json, null, 2)}\n`;
-}
 
 type SettingType = "string" | "number" | "boolean";
 
@@ -48,53 +23,6 @@ export function settingsSchema(defaults: Record<string, string | number | boolea
   ];
 
   return `Schema.Struct({ ${fields.join(", ")} })`;
-}
-
-/**
- * The source of a definition module whose default export is `Package.define(<body>)`: it imports
- * `effect` and `effect/process` as a package does, from the executable, and `prelude` holds any
- * statements before it (imports, a marker).
- */
-export function definitionText(body: string, prelude = "") {
-  return `import { Console, Effect, FileSystem, Schema } from "effect";\nimport { ChildProcess, ChildProcessSpawner } from "effect/process";\nimport { Package, PackageError, Registry } from "@office/sdk";\n${prelude}\nexport default Package.define(${body});\n`;
-}
-
-/**
- * Writes the definition `file` with `text` (usually from `definitionText`) and the package.json
- * that names it.
- */
-export function writePackage(file: string, text: string, options: PackageOptions = {}) {
-  const dir = dirname(file);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(file, text);
-  writeFileSync(join(dir, "package.json"), packageJsonText(options.name ?? basename(dir), basename(file), options));
-}
-
-/** A seed as a test package declares it to the seeds package: a destination and one of source and text. */
-export type TestSeed = { destination: string; source: string } | { destination: string; text: string };
-
-/**
- * A definition that declares `seeds` in its setup, through a handle with the seeds registry's id
- * (handles match by id), so a package run from source needs no `@office/seeds` import.
- */
-export function seedingDefinition(seeds: Array<TestSeed>) {
-  return definitionText(`{ setup: ctx => Effect.forEach(${JSON.stringify(seeds)}, seed => seeds.add(ctx, seed), { discard: true }) }`, 'const seeds = Registry.define({ id: "seeds", schema: Schema.Struct({}) });');
-}
-
-/** A definition whose `sync` writes `text` to `file` in the office, so a test sees whether, and from which version, it ran. */
-export function markingDefinition(file: string, text: string, fields = "") {
-  return definitionText(`{ ${fields}${fields ? ", " : ""}sync: ({ office }) => Effect.sync(() => { mkdirSync(dirname(join(office.dir, ${JSON.stringify(file)})), { recursive: true }); writeFileSync(join(office.dir, ${JSON.stringify(file)}), ${JSON.stringify(text)}); }) }`, 'import { mkdirSync, writeFileSync } from "node:fs"; import { dirname, join } from "node:path";');
-}
-
-/**
- * A definition that registers its `directory` as its OpenCode server plugin and, with `panel`, that
- * bundle as its desktop panel; `fields` are more of its fields, each followed by a comma. Write it
- * with `{ dependencies: ["opencode"] }`; from source, its office must have synced once before.
- */
-export function pluginDefinition(directory = "plugin", { panel, fields = "" }: { panel?: string; fields?: string } = {}) {
-  const calls = [`opencode.plugins.add(ctx, ${JSON.stringify({ directory })})`, ...(panel === undefined ? [] : [`opencode.panels.add(ctx, ${JSON.stringify({ file: panel })})`])];
-
-  return definitionText(`{ ${fields} setup: ctx => Effect.all([${calls.join(", ")}], { discard: true }) }`, 'import { opencode } from "@office/opencode";');
 }
 
 /** The office package's shared tools by the backends mise's registry names, each at its floor, with the executables it exposes. */

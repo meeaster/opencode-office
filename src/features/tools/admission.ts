@@ -17,7 +17,7 @@ import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 import { machineFile, withoutTools } from "../mise-integration/delivery.ts";
-import type { ProjectedPackage } from "../mise-integration/projection.ts";
+import type { ToolPackage } from "../../runtime-policy.ts";
 import { compareToolVersions } from "./versions.ts";
 import { canonicalTool, officeRegistry } from "./registry.ts";
 import type { RegistryRead, ToolRegistry } from "./registry.ts";
@@ -45,7 +45,7 @@ type Provided = { name: string; package: string; version: SettingValue | undefin
 // One exact version as mise writes one: no range, prefix (`prefix:`), `latest`, `lts` or ref.
 const exactVersion = /^v?\d[0-9A-Za-z._+-]*$/;
 
-function byName(packages: ReadonlyArray<ProjectedPackage>): Array<ProjectedPackage> {
+function byName(packages: ReadonlyArray<ToolPackage>): Array<ToolPackage> {
   return packages.toSorted((a, b) => a.entry.name.localeCompare(b.entry.name));
 }
 
@@ -116,7 +116,7 @@ function parts(version: string): number {
  * Everything admission establishes about the packages' `@office/tools` claims. `registry` reads
  * mise's registry; it is called only when a short name must be resolved.
  */
-export const admitTools = Effect.fn("admission.admitTools")(function* (office: Office, packages: ReadonlyArray<ProjectedPackage>, registry: RegistryRead = officeRegistry(office)) {
+export const admitTools = Effect.fn("admission.admitTools")(function* (office: Office, packages: ReadonlyArray<ToolPackage>, registry: RegistryRead = officeRegistry(office)) {
   const problems: Array<ToolProblem> = [];
   const provided: Array<Provided> = byName(packages).flatMap(item => item.claims.provided.map(provision => ({ name: provision.name, package: item.entry.name, version: item.settings[provision.versionSetting], setting: provision.versionSetting, bin: provision.bin })));
   const providedNames = new Set(provided.map(provider => provider.name));
@@ -272,11 +272,11 @@ export const admitTools = Effect.fn("admission.admitTools")(function* (office: O
 });
 
 /** The keys of the owner's machine.toml entries that hold shared tools the packages require. */
-export const heldKeys = Effect.fn("admission.heldKeys")(function* (office: Office, packages: ReadonlyArray<ProjectedPackage>) {
+export const heldKeys = Effect.fn("admission.heldKeys")(function* (office: Office, packages: ReadonlyArray<ToolPackage>) {
   return new Set([...(yield* admitTools(office, packages)).holds.values()].map(hold => hold.key));
 });
 
 /** Every problem across the packages' `@office/tools` claims, each naming everyone involved. */
-export const toolProblems = Effect.fn("admission.toolProblems")(function* (office: Office, packages: ReadonlyArray<ProjectedPackage>, registry: RegistryRead = officeRegistry(office)) {
+export const toolProblems = Effect.fn("admission.toolProblems")(function* (office: Office, packages: ReadonlyArray<ToolPackage>, registry: RegistryRead = officeRegistry(office)) {
   return (yield* admitTools(office, packages, registry)).problems;
 });

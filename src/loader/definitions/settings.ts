@@ -1,22 +1,5 @@
 import { Predicate, Result, Schema, SchemaIssue } from "effect";
 import type { EntrySchema } from "../../../sdk/index.ts";
-import type { EffectSettings, PackageManifest } from "../sources/manifest-schema.ts";
-import { jsonValue } from "../../schema.ts";
-import type { SettingValue } from "../../schema.ts";
-import type { ResolvedPackage } from "../sources/selection.ts";
-
-/**
- * The package's settings in office.yaml checked against its own schema only, with the schema's
- * defaults applied: what `office down` gives a package's `down`, without the checks for its
- * compose file and system setup.
- */
-export function schemaSettings({ entry }: Pick<ResolvedPackage, "entry">, manifest: PackageManifest, file: string): Result.Result<Record<string, SettingValue>, Array<string>> {
-  if (Predicate.isTagged(manifest.settings, "MalformedSettings")) {
-    return Result.fail([`${file}: settings: ${manifest.settings.problem}`]);
-  }
-
-  return decodeSettings(manifest.settings, entry.settings ?? {}, `packages.${entry.name}.settings`);
-}
 
 const strict = { onExcessProperty: "error", errors: "all" } as const;
 
@@ -28,37 +11,6 @@ const leaves = SchemaIssue.makeFormatterStandardSchemaV1({ leafHook: issue => Pr
 /** Each issue at the leaves of a decoding failure: Effect's message, or a marker for the two kinds, and its path joined with dots. */
 function issues(issue: SchemaIssue.Issue) {
   return leaves(issue).issues.map(({ path = [], message }) => ({ message, at: path.map(key => String(typeof key === "object" ? key.key : key)).join(".") }));
-}
-
-// A struct without fields accepts any object, so it gets a rest that no key matches: every key is unexpected.
-const noFields = Schema.StructWithRest(Schema.Struct({}), [Schema.Record(Schema.String.check(Schema.makeFilter(() => false)), Schema.Never)]);
-
-/** office.yaml's `settings` decoded with a definition's struct: every issue, each naming its path in office.yaml. */
-function decodeSettings({ schema }: EffectSettings, settings: Record<string, SettingValue>, path: string): Result.Result<Record<string, SettingValue>, Array<string>> {
-  const decoded = Object.keys(schema.fields).length === 0 ? Schema.decodeUnknownResult(noFields)(settings, strict) : Schema.decodeUnknownResult(schema)(settings, strict);
-
-  if (Result.isFailure(decoded)) {
-    return Result.fail(issues(decoded.failure.issue).map(({ message, at }) => {
-      if (message === unexpected) {
-        return `${path}.${at}: the package declares no such setting; remove it from office.yaml`;
-      }
-
-      if (message === missing) {
-        return `${path}.${at}: is required; add it to office.yaml`;
-      }
-
-      return `${path}${at ? `.${at}` : ""}: ${message}`;
-    }));
-  }
-
-  const value = decoded.success;
-
-  // The applied settings and every package's `Entry.settings` hold them as JSON.
-  if (!jsonValue(value) || typeof value !== "object" || value === null || Array.isArray(value)) {
-    return Result.fail([`${path}: its schema must decode to JSON values`]);
-  }
-
-  return Result.succeed(value);
 }
 
 /**

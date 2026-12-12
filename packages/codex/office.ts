@@ -1,10 +1,10 @@
 import { Effect, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { join } from "node:path";
-import { cron } from "@office/cron";
-import { mise } from "@office/mise-integration";
-import { Package, PackageError } from "@office/sdk";
-import { tools } from "@office/tools";
+import { cron } from "@office/core/cron/handles";
+import { mise } from "@office/core/mise-integration/handles";
+import { Package, PackageError } from "@office/core/sdk";
+import { tools } from "@office/core/tools/handles";
 
 const text = <E>(stream: Stream.Stream<Uint8Array, E>) => Stream.mkString(Stream.decodeText(stream));
 

@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Config, Effect, Schema } from "effect";
-import { appliedSettingsFile } from "@office/sdk/applied-settings";
+import { appliedSettingsFile } from "@office/core/sdk/applied-settings";
 
 class SpecReviewError extends Schema.TaggedError<SpecReviewError>()("SpecReviewError", { message: Schema.String }) {}
 

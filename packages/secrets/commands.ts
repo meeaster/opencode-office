@@ -5,10 +5,10 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Config, Console, Effect, Option, Redacted, Stream } from "effect";
 import { ChildProcess } from "effect/process";
-import { PackageError } from "@office/sdk";
-import type { Command, OfficeInfo } from "@office/sdk";
-import { resolveTool } from "@office/tools/applied";
-import { floors } from "@office/office/floors";
+import { PackageError } from "@office/core/sdk";
+import type { Command, OfficeInfo } from "@office/core/sdk";
+import { resolveTool } from "@office/core/tools/applied";
+import { floors } from "@office/core/office/floors";
 import { declaredSecrets, officeOwner } from "./declared.ts";
 import type { Declared, Settings } from "./declared.ts";
 import { generatedValue } from "./generated.ts";
@@ -57,7 +57,7 @@ const providedOf = Effect.fnUntraced(function* (declared: ReadonlyArray<Declared
   const secret = declarationOf(declared, owner, name);
 
   if (secret === undefined) {
-    return yield* new PackageError({ message: owner === officeOwner ? `the office declares no secret ${name}: add it to the secrets package's entries in office.yaml` : `no installed package ${owner} declares ${name}` });
+    return yield* new PackageError({ message: owner === officeOwner ? `the office declares no secret ${name}: add it to the secrets package's entries in office.ts` : `no installed package ${owner} declares ${name}` });
   }
 
   if (isGenerated(secret)) {
@@ -120,7 +120,7 @@ export const restartPending = "Restart pending: run office up --upgrade to apply
 
 /** The file the managed OpenCode server's environment comes from, or why there is none, writing nothing. */
 const serverFile = (office: OfficeInfo) => office.serverSecrets === undefined
-  ? Effect.fail(new PackageError({ message: "office.yaml names no secrets.server file, so an environment secret has nowhere to go: add secrets.server: secrets/server.enc.json under secrets: and configure opencode:; nothing was stored" }))
+  ? Effect.fail(new PackageError({ message: "office.ts names no secrets.server file, so an environment secret has nowhere to go: set secrets.server to secrets/server.enc.json and configure opencode.server in Standard(); nothing was stored" }))
   : Effect.succeed(office.serverSecrets);
 
 /** The file `owner`'s declared `secret` is kept in: the server's file for an environment secret, else the owner's store. */

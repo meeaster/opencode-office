@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { Registry } from "@office/sdk";
+import { Registry } from "@office/core/sdk";
 
 const Tool = Schema.Struct({ name: Schema.String, readOnly: Schema.Boolean });
 

@@ -16,9 +16,9 @@ import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { Mcp } from "@opencode/plugin/effect";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import type { MCPDomain } from "@opencode/plugin/effect/mcp";
-import { officeRootOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/sdk/applied-settings";
-import { readSecret, watchSecret } from "@office/secrets/applied";
-import type { SecretState } from "@office/secrets/applied";
+import { officeRootOf, packageFolderOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/core/sdk/applied-settings";
+import { readSecret, watchSecret } from "@office/core/secrets/applied";
+import type { SecretState } from "@office/core/secrets/applied";
 
 class GitHubFileError extends Schema.TaggedError<GitHubFileError>()("GitHubFileError", {
   path: Schema.String,
@@ -50,7 +50,7 @@ const both =
   "Sessions reach it two ways: as the `github` MCP server, with the token the office keeps encrypted, and through Executor, as the `github` app's tools; both are described above. Use the `github` MCP server's tools when this session has them: they are called directly, without Executor's search and approvals. Use the Executor app when the server has no tools, when they don't cover the task, or when the user asks for it.";
 
 const neither =
-  "This office connects no sessions to it: there is no `github` MCP server and no `github` Executor app, so this session has no tools for GitHub's API. To give sessions those tools, the office turns on `opencode_mcp` (the `github` MCP server, with a token) or `executor_app` (the `github` Executor app, with the executor package) in the github package's settings in office.yaml, and runs office sync.";
+  "This office connects no sessions to it: there is no `github` MCP server and no `github` Executor app, so this session has no tools for GitHub's API. To give sessions those tools, the office turns on `opencode_mcp` (the `github` MCP server, with a token) or `executor_app` (the `github` Executor app, with the executor package) in the github package's settings in office.ts, and runs office sync.";
 
 interface Route {
   readonly connection: string;
@@ -144,8 +144,9 @@ export interface Host {
 export default Plugin.define({
   id: "github",
   effect: (ctx: Host) => Effect.gen(function* () {
+    const folder = yield* Effect.orDie(packageFolderOf(import.meta.dirname, "github"));
     const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
-    const skillFile = join(office, ".office/packages/github/skills/github/SKILL.md");
+    const skillFile = join(folder, "skills/github/SKILL.md");
     // Until a sync applies settings, the skill and server wait for them.
     const settings = yield* Ref.make(Option.none<Settings>());
     const key = yield* Ref.make<SecretState>({ state: "missing" });

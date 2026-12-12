@@ -1,0 +1,12 @@
+{
+  "name": "@example/local",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./mirrors": "./mirrors/index.ts"
+  },
+  "peerDependencies": {
+    "@office/core": "*",
+    "effect": "4.2.1"
+  }
+}

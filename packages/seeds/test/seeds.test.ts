@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 
 import type { BunServices } from "@effect/platform-bun/BunServices";
 import { Effect } from "effect";
-import type { Entry } from "@office/sdk";
+import type { Entry } from "@office/core/sdk";
 import { run } from "../../../test/support/effect.ts";
 import { registryProblem } from "../../../test/support/registries.fixture.ts";
 import { seeds } from "../handles.ts";

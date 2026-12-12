@@ -84,7 +84,7 @@ export const officeToolChecks = Effect.fn("check.officeToolChecks")(function* (o
   }
 });
 
-/** An age as hours when it is one office.yaml can hold (36h, 3d, 2w), else undefined. */
+/** An age as hours when it is one the project can hold (36h, 3d, 2w), else undefined. */
 function hours(age: string): number | undefined {
   const match = /^(\d+)([hdw])$/.exec(age);
 
@@ -94,7 +94,7 @@ function hours(age: string): number | undefined {
 const MiseSettings = Schema.Struct({ settings: Schema.Struct({ minimum_release_age: Schema.String }) });
 
 /**
- * Notes on office.yaml's `tools`, none a failure: a `[settings] minimum_release_age` in the office's machine.toml or mise.toml
+ * Notes on the project's `tools`, none a failure: a `[settings] minimum_release_age` in the office's machine.toml or mise.toml
  * other than the office's, which MISE_MINIMUM_RELEASE_AGE in the office's environment overrides.
  */
 export const toolsNotes = Effect.fn("check.toolsNotes")(function* (office: Office) {
@@ -125,7 +125,7 @@ export const toolsNotes = Effect.fn("check.toolsNotes")(function* (office: Offic
       continue;
     }
 
-    notes.push(`${name} sets minimum_release_age = "${setting}" under [settings], but the office's environment sets MISE_MINIMUM_RELEASE_AGE=${tools.minimumReleaseAge} (minimum_release_age in office.yaml), which wins wherever it is loaded; remove the setting or change the office's age`);
+    notes.push(`${name} sets minimum_release_age = "${setting}" under [settings], but the office's environment sets MISE_MINIMUM_RELEASE_AGE=${tools.minimumReleaseAge}, which wins wherever it is loaded; remove the setting or change the office's age`);
   }
 
   return notes;
@@ -137,13 +137,13 @@ export const firewallChecks = Effect.fn("check.firewallChecks")(function* (offic
   const ages = hours(age) === 0 ? "package managers and mise take releases as soon as they're published (minimum_release_age: 0)" : `package managers and mise take only releases at least ${age} old`;
 
   if (!office.socketFirewall) {
-    yield* report("warn", "Socket Firewall", `off (enabled: false for sfw under tools in office.yaml): package downloads aren't checked; ${ages}`);
+    yield* report("warn", "Socket Firewall", `off: package downloads aren't checked; ${ages}`);
 
     return;
   }
 
   if ((yield* claim(office)).kind !== "ours") {
-    yield* report("warn", "Socket Firewall", "on in office.yaml, but nothing is installed on this machine until the office may manage it (see the machine line), so package downloads here aren't checked");
+    yield* report("warn", "Socket Firewall", "on in the project, but nothing is installed on this machine until the office may manage it (see the machine line), so package downloads here aren't checked");
 
     return;
   }

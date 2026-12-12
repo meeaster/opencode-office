@@ -1,6 +1,6 @@
 # opencode
 
-This required built-in package is how other packages reach OpenCode. It owns three registries, which packages add to in their `setup` with handles from `@office/opencode`:
+`OpenCode` (selected by `Standard`) is how other packages reach OpenCode. It owns three registries, which packages add to in their `setup` with handles from `@office/core/opencode/handles`:
 
 | Registry | Adds | What office does with it |
 |---|---|---|
@@ -10,8 +10,8 @@ This required built-in package is how other packages reach OpenCode. It owns thr
 
 ```ts
 import { Effect } from "effect";
-import { opencode } from "@office/opencode";
-import { Package } from "@office/sdk";
+import { opencode } from "@office/core/opencode/handles";
+import { Package } from "@office/core/sdk";
 
 export default Package.define({
   setup: ctx => Effect.gen(function* () {
@@ -21,13 +21,13 @@ export default Package.define({
 });
 ```
 
-A package that adds to them lists `@office/opencode` in its `package.json`'s `office.dependencies`.
+A package that adds to them sets `requires: ["opencode"]` in `Package.declare`.
 
 ## Install and daily upgrade
 
 - **Installs** OpenCode's native launcher, `~/.opencode/bin/opencode`, with `mise.installs.add`. Sync writes `.office/mise/opencode.toml` with a `postinstall` hook that runs `scripts/install.ts` while the launcher is missing, and an `opencode:install` task that runs it on demand (`mise run opencode:install`). The package requires Bun to run the script. It downloads <https://opencode.ai/v2/install> to a temporary file and runs it with `bash` and `--no-modify-path`, so no shell startup file changes. Office doesn't pin a version.
-- **Upgrades** it with a daily job, `package.opencode.upgrade`, at 07:30 UTC: `scripts/upgrade.sh` runs `office host-opencode-upgrade`, which upgrades the managed server through OpenCode's own updater and verifies it (see "Managed OpenCode" in the [README](../../README.md)). In an office without `opencode:` it prints that there is nothing to upgrade and exits 0. Reschedule or disable it in the `cron` package's settings, `overrides: { package.opencode.upgrade: { schedule: '15 9 * * *' } }` or `{ enabled: false }`, then `office up`.
-- The package is required, so every office whose machine consents gets the install and the timer, also without `opencode:`.
+- **Upgrades** it with a daily job, `package.opencode.upgrade`, at 07:30 UTC: `scripts/upgrade.sh` uses the applied `host-opencode-upgrade` route, which upgrades the managed server through OpenCode's own updater and verifies it (see "Managed OpenCode" in the [README](../../README.md)). In an office without a configured `opencode.server` it prints that there is nothing to upgrade and exits 0. In `Standard`’s `cron` options set `overrides: { "package.opencode.upgrade": { schedule: "15 9 * * *" } }` or use `{ enabled: false }` for that job. Run `office sync` then `office up`.
+- The launcher installation and upgrade job are separate from configuring a server.
 
 ## Config entries
 
@@ -35,13 +35,13 @@ A package that adds to them lists `@office/opencode` in its `package.json`'s `of
 - The owner's own `.opencode/opencode.jsonc` or `.opencode/opencode.json` wins: an entry for a key it sets is left out, and `office check` warns, naming the key, the package and the file. It wins `experimental` whole: OpenCode reads that block from the highest-priority document that sets it, and the merged document ranks above the owner's files, so an `experimental.<key>` entry is left out whenever the owner's file sets `experimental`. An entry the owner's file sets to the same value is left out without a warning.
 - The merged document also ranks above the user's global config, so a package's `experimental` entry replaces a global `experimental` block on the managed server.
 - The merged document is part of the managed server's plan. A change shows as a pending restart; `office up --upgrade` or `office setup` restarts the server with it. With no entries, no document is written and the server gets no `OPENCODE_CONFIG_CONTENT`.
-- Only the office's managed server receives them. An office without `opencode:` has none.
+- Only the office's managed server receives them. An office without a configured `opencode.server` has none.
 
 See [Register a package's OpenCode assets](../../docs/opencode-authoring.md) for the plugin and panel contract and the details.
 
 ## Office Desktop · OpenCode
 
-Select Desktop to see **Now & next**, **Automations** and **Server**. The page is read-only. With no `opencode:` entry, it reports that this office has no managed server.
+Select Desktop to see **Now & next**, **Automations** and **Server**. The page is read-only. With no configured `opencode.server`, it reports that this office has no managed server.
 
 - **Now & next** plots each active timer’s next reported slot in the snapshot’s UTC hour. Nearby labels combine; open the list for individual times. Times are never advanced locally. Event watches appear separately. The active session count includes children.
 - **Automations** lists the OpenCode automations visible across this server’s projects, separate from Office Cron. Switch between active and paused or done. Select a row to see its expression, zone, next due time, action type, last outcome, last run and count. Active is a lifecycle state; Running requires an explicit signal. Fired means triggered, not completed. Outcomes can change without another run.

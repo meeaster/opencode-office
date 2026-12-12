@@ -13,7 +13,7 @@ import { keyOrganization } from "../executor.ts";
 import { anyFailure, messageOf } from "./context.ts";
 import type { Context, Report } from "./context.ts";
 import type { OfficeToolLookup } from "./host.ts";
-import { accessChecks, gitChecks } from "./repository.ts";
+import { gitChecks } from "./repository.ts";
 import { getJson, rootSession, settle } from "./server.ts";
 import type { servicesRunning } from "./services.ts";
 
@@ -24,7 +24,7 @@ export const runtime = Effect.fn("check.runtime")(function* (office: Office, rep
   yield* stage?.detail("containers and Executor") ?? Effect.void;
   const running = yield* asked.running;
   // Only a shared gh login has hosts to check, the ones packages' declared repositories are on included.
-  const declared = office.git?.credentials === "gh" ? yield* accessChecks(office, report) : [];
+  const declared = office.git?.credentials === "gh" ? run.desired.access : [];
 
   if (!running.includes("executor")) {
     yield* report(true, "containers", `not running (start them with office up)`);

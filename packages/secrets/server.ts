@@ -1,6 +1,6 @@
 // The managed OpenCode server's secrets: a flat SOPS file whose values `sops exec-env` gives the server.
 import { Effect, Schema } from "effect";
-import { PackageError } from "@office/sdk";
+import { PackageError } from "@office/core/sdk";
 import { decrypt, parsed } from "./store.ts";
 import type { Tools } from "./store.ts";
 

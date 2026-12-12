@@ -22,7 +22,7 @@ if (settings === undefined) {
 }
 const declared = settings;
 
-test("opencode_mcp is left out unless office.yaml gives it, so the plugin's default applies", () => {
+test("opencode_mcp is left out unless office.ts gives it, so the plugin's default applies", () => {
   expect(Schema.decodeUnknownSync(declared)({})).not.toHaveProperty("opencode_mcp");
   expect(Schema.decodeUnknownSync(declared)({ opencode_mcp: false })).toMatchObject({ opencode_mcp: false, executor_app: false });
 });
@@ -108,7 +108,7 @@ test("neither route: no server even with a stored key, and the skill names no to
   expect(connection).toContain("`executor_app`");
 });
 
-/** The providers the package's setup requires with `settings`, as office.yaml gives them, and what it adds to the secrets registry. */
+/** The providers the package's setup requires with `settings`, as office.ts gives them, and what it adds to the secrets registry. */
 async function setUp(given: Partial<Routes>): Promise<{ requires: Array<string>; secrets: Array<unknown> }> {
   const requires: Array<string> = [];
   const added: Array<unknown> = [];

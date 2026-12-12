@@ -1,10 +1,10 @@
 // `office update`: replaces this compiled `office` with a release from the tool's GitHub releases,
 // read without a login. By default it takes the newest eligible release without waiting.
-// --minimum-release-age sets a wait for this update; office.yaml's ages don't apply, since one
+// --minimum-release-age sets a wait for this update; project ages don't apply, since one
 // executable serves several offices. Only --version can install an older release.
 // The new executable is downloaded beside the old one, checked against the release's SHA256SUMS,
 // run once to confirm it reports the release's version and commit, and only then renamed over the
-// old one. It changes no office: each office picks it up with `office sync` and `office up`.
+// old one. The launcher and project collections update independently.
 import { dirname } from "node:path";
 
 import { Clock, Console, Effect, FileSystem, Option, Result, Stream } from "effect";
@@ -43,13 +43,6 @@ export type Download = {
 };
 
 export type UpdateOptions = { check: boolean; age: string; version: string | undefined };
-
-// Timers and cron scripts run this file, so they use the new `office` right away.
-const nextSteps = `Offices still hold the previous office's plugins. In each office:
-  office sync    refresh its copies of the tool's plugins, then commit them
-  office up      restart with this office. It keeps the applied Executor version; only
-                 office up --upgrade applies pending ones from office.yaml
-  office check   confirm nothing drifted`;
 
 function uploaded(release: Release, name: string) {
   return release.assets.find((asset) => asset.name === name && asset.state === "uploaded");
@@ -248,9 +241,8 @@ export const replaceExecutable = Effect.fn("update.replaceExecutable")(function*
     sha256: { expected, mismatch: (actual) => new OfficeError({ message: `the downloaded ${download.name} has SHA-256 ${actual}, but ${download.tag}'s ${sumsName} lists ${expected}; ${unchanged}` }) },
     check: (staged) => Effect.gen(function* () {
       const reported = yield* reportedVersion(staged).pipe(Effect.mapError((reason) => new OfficeError({ message: `the downloaded office didn't run (${reason}); ${unchanged}` })));
-      const identity = `office ${download.tag} (commit ${download.commit ?? ""}`;
-
-      if (!(download.commit === undefined ? reported.startsWith(identity) : reported === `${identity})`)) {
+      const identity = /^office (\S+) \(commit ([0-9a-f]{12})\)(?: · Bun \d+\.\d+\.\d+ · launcher protocols: [1-9]\d*(?:, [1-9]\d*)*)?$/.exec(reported);
+      if (!identity || identity[1] !== download.tag || (download.commit !== undefined && identity[2] !== download.commit)) {
         return yield* new OfficeError({ message: `the downloaded office reports "${reported}", not ${download.tag}${download.commit === undefined ? "" : ` at commit ${download.commit}`}; ${unchanged}` });
       }
     }),
@@ -280,8 +272,9 @@ export const update = Effect.fn("update.run")(function* ({ check, age, version: 
     return yield* Console.log(wanted === undefined ? `office update --minimum-release-age ${age} would install ${download.tag}; office update --version ${download.tag} installs exactly that release` : `office update --version ${wanted} would install ${download.tag}`);
   }
 
+  yield* Console.log(`Replacing ${executable} affects every office and scheduled job that uses it.`);
   yield* replaceExecutable(executable, download);
-  yield* Console.log(`installed office ${download.tag} at ${executable}\n\n${nextSteps}`);
+  yield* Console.log(`installed office ${download.tag} at ${executable}`);
 });
 
 // `office update`'s --version names a release; the global --version prints this one's.
@@ -296,6 +289,6 @@ export const updateCommand = Command.make(
 ).pipe(
   Command.validate(({ age, release }) =>
     Option.isSome(age) && Option.isSome(release) ? Effect.fail(new CliError.ValidationError({ message: "--version installs that exact release, whatever its age, so it takes no --minimum-release-age" })) : Effect.void),
-  Command.withDescription("replace this office executable with the newest eligible release (minimum age: 0d by default), or exactly <release>; --check only reports. Offices pick it up with office sync and office up; it never changes office.yaml's tools"),
+  Command.withDescription("replace the launcher for every office using it with the newest eligible release (minimum age: 0d by default), or exactly <release>; --check only reports. Project locks are independent"),
   Command.withShortDescription("replace this office executable with the newest eligible release, or exactly one"),
 );

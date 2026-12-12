@@ -10,48 +10,36 @@ import type { Secret } from "../../packages/secrets/generated.ts";
 import type { Secret as AddedSecret } from "../../packages/secrets/handles.ts";
 import { opencode } from "../../packages/opencode/handles.ts";
 import { contributedAssets } from "../../src/features/opencode/assets.ts";
-import { commandHelp, dispatchCommand } from "../../src/direct-commands.ts";
+import { commandHelp, dispatchCommand } from "../support/direct-commands.fixture.ts";
 import { runPackageHooks } from "../../src/lifecycle-inputs.ts";
-import { gatherPackages, parseEntries, readEntries } from "../../src/gather.ts";
+import { parseEntries, readEntries } from "../../src/gather.ts";
 import type { SetUp } from "../../src/gather.ts";
-import { definitionGate } from "../../src/loader/definitions/inventory.ts";
 import type { Registered } from "../../src/loader/definitions/registration.ts";
-import type { ResolvedPackage } from "../../src/loader/sources/selection.ts";
-import { fixtureFileHashes, recordRequiredBuiltins } from "../support/test-builtin-record.ts";
 import { registryProviders } from "../support/registries.fixture.ts";
-import { definitionText, settingsSchema, writePackage } from "../support/test-package.ts";
+import { settingsSchema } from "../support/test-package.ts";
 import { capturingLog, expectOfficeError, run, failureOf } from "../support/effect.ts";
-import { readOffice } from "../support/office.ts";
+import { readUnit, unitPackage, writeUnit } from "../support/typed-unit.ts";
 
+let root: string;
 let dir: string;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "office-commands-"));
-  writeFileSync(join(dir, "office.yaml"), "name: paper\nopencode: { url: http://127.0.0.1:49374 }\n");
+  root = mkdtempSync(join(tmpdir(), "office-commands-"));
+  dir = join(root, "paper");
 });
 
-afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 
 function write(path: string, text: string) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
 }
 
-/** A local package in its own folder (Bun caches a required office.ts by path). */
-function local(name: string, definition: string, settings: ResolvedPackage["entry"]["settings"] = {}): ResolvedPackage {
-  writePackage(join(dir, "packages", name, "office.ts"), definition);
-
-  return { entry: { name, settings, source: undefined }, kind: "local", dir: join(dir, "packages", name) };
-}
-
-/** A synced office (its required built-ins as fixtures) selecting `entries`, each a package with its definition body and settings. */
-function office(packages: Record<string, { body: string; prelude?: string; settings?: string }>) {
-  write(join(dir, "office.yaml"), `name: paper\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n${Object.entries(packages).map(([name, { settings }]) => `  - name: ${name}\n${settings ? `    settings: ${settings}\n` : ""}`).join("")}`);
-  recordRequiredBuiltins(dir);
-
-  for (const [name, { body, prelude }] of Object.entries(packages)) {
-    writePackage(join(dir, "packages", name, "office.ts"), definitionText(body, prelude));
+function office(packages: Record<string, { body: string; prelude?: string; settings?: object; requires?: Array<string> }>) {
+  for (const [name, { body, prelude = "", requires }] of Object.entries(packages)) {
+    unitPackage(dir, name, body, `import { Console } from "effect"; import { Registry } from "@office/core/sdk"; ${prelude}`, requires);
   }
+  writeUnit(dir, { packages: Object.entries(packages).map(([name, { settings }]) => settings ? { name, settings } : name) });
 }
 
 /** What the package commands printed. */
@@ -63,25 +51,24 @@ async function printed(words: Array<string>) {
   return lines;
 }
 
-/** A prelude whose `mark()` leaves a marker file for package `name`, under $OFFICE_TEST_MARKER. */
-const marker = (name: string) => `import {appendFileSync} from "node:fs"; const mark = () => appendFileSync(process.env.OFFICE_TEST_MARKER + ${JSON.stringify(`-${name}`)}, "set up\\n");`;
+const marker = (name: string) => `import {writeFileSync} from "node:fs"; const mark = () => writeFileSync(${JSON.stringify(join(root, name))}, "set up");`;
 
 const whereBody = (name: string) => `{commands:{"${name} where":{summary:"Where",run: ({machineData}) => Console.log(machineData)}},sync: ({machineData}) => Effect.succeed([machineData])}`;
 
 test("each package's commands and lifecycle functions get its own machine folder, never another's", async () => {
   office({ alpha: { body: whereBody("alpha") }, beta: { body: whereBody("beta") } });
-  const loaded = await readOffice(dir);
+  const { office: loaded, gather } = await readUnit(dir);
 
   expect(await printed(["alpha", "where"])).toEqual([join(loaded.state, "data/alpha")]);
   expect(await printed(["beta", "where"])).toEqual([join(loaded.state, "data/beta")]);
 
-  const gathered = await run(gatherPackages(loaded));
-  const synced = await run(Stream.runCollect(runPackageHooks(loaded, gathered, { phase: "sync", exclude: () => Effect.void })));
+  const packages = gather.packages.filter(item => ["alpha", "beta"].includes(item.entry.name));
+  const synced = await run(Stream.runCollect(runPackageHooks(loaded, { packages, entries: gather.entries }, { phase: "sync", exclude: () => Effect.void })));
 
   expect(synced).toEqual([{ ok: true, lines: [`package alpha: ${join(loaded.state, "data/alpha")}`] }, { ok: true, lines: [`package beta: ${join(loaded.state, "data/beta")}`] }]);
 });
 
-test("a definition's commands run by name or alias with its settings as office.yaml has them, and help lists them, with or without a setup", async () => {
+test("a definition's commands run by name or alias with the selected settings, and help lists them, with or without a setup", async () => {
   const label = settingsSchema({ label: "plain" });
 
   office({
@@ -90,7 +77,7 @@ test("a definition's commands run by name or alias with its settings as office.y
 
   expect(await run(commandHelp({ dir }))).toContain("  notes list | notes ls    List notes");
   expect(await printed(["notes", "ls"])).toEqual(["label:plain"]);
-  write(join(dir, "office.yaml"), readFileSync(join(dir, "office.yaml"), "utf8").replace("  - name: notes\n", "  - name: notes\n    settings: {label: edited}\n"));
+  writeUnit(dir, { packages: [{ name: "notes", settings: { label: "edited" } }] });
   expect(await printed(["notes", "list"])).toEqual(["label:edited"]);
 });
 
@@ -106,7 +93,7 @@ test("the longest declared name or alias starting the words runs, with the rest 
   expect(await printed(["notes", "show"])).toEqual([`show [] ${dir}`]);
   expect(await printed(["notes", "showing"])).toEqual([`notes ["showing"] ${dir}`]);
   expect(await run(dispatchCommand({ dir }, ["note", "show"]))).toEqual({ found: false, failures: [] });
-  expect(await run(commandHelp({ dir }))).toEqual(["  notes    Notes", "  notes show <path> | notes cat <path>    Show a note"]);
+  expect((await run(commandHelp({ dir }))).filter(line => line.startsWith("  notes"))).toEqual(["  notes    Notes", "  notes show <path> | notes cat <path>    Show a note"]);
 });
 
 test("--help or -h before -- and a group's words alone print help from the declarations, and run no handler", async () => {
@@ -138,94 +125,70 @@ test("two packages may declare a name and a longer one starting with it; two dec
     long: { body: '{commands:{"notes show":{summary:"Show",run: ({args}) => Console.log("long", args.join(","))}},committed:[".office/notes/",".office/alpha/"]}' },
   });
 
-  const gathered = await run(gatherPackages(await readOffice(dir)));
-
-  expect(gathered.names).toEqual([]);
-  expect(gathered.committed).toEqual([".office/alpha/", ".office/notes/"]);
-  expect(gathered.problems).toEqual([{ packages: ["short", "long"], named: true, message: ".office/notes/ is declared committed by both package short and package long" }]);
-  expect(gathered.complete).toBe(false);
+  expectOfficeError(await failureOf(commandHelp({ dir })), ".office/notes/ is declared committed by both package short and package long");
+  unitPackage(dir, "long", '{commands:{"notes show":{summary:"Show",run: () => Console.log("long")}},committed:[".office/alpha/"]}', 'import { Console } from "effect";');
+  const { gather } = await readUnit(dir);
+  expect(gather.committed).toContain(".office/alpha/");
+  expect(gather.committed).toContain(".office/notes/");
+  expect(await printed(["notes", "show"])).toEqual(["long"]);
+  expect(await printed(["notes", "other"])).toEqual(["short other"]);
 });
 
 test("a committed folder that isn't one plain folder under .office/, or is one office keeps, fails its package's load naming it", async () => {
   const paths = ["notes/", ".office/withdrawals/", ".office/Packages/", ".office/a/b/", ".office/*/", ".office/notes"];
 
-  office(Object.fromEntries(paths.map((path, index) => [`p${index}`, { body: `{committed:[${JSON.stringify(path)}]}` }])));
-  const { problems } = await run(gatherPackages(await readOffice(dir)));
-
-  expect(problems.map(({ packages }) => packages)).toEqual(paths.map((_, index) => [`p${index}`]));
-  for (const [index, path] of paths.entries()) {
-    expect(problems[index]?.message).toContain(JSON.stringify(path));
+  for (const path of paths) {
+    office({ notes: { body: `{committed:[${JSON.stringify(path)}]}` } });
+    const error = await failureOf(commandHelp({ dir }));
+    expectOfficeError(error, "notes");
+    expect(error.message).toContain(JSON.stringify(path));
   }
 });
 
-test("a package that can't load fails with its reason, and the others' commands are still listed", async () => {
+test("a module or setup failure blocks help and commands from other packages", async () => {
+  const ink = { body: '{commands:{"ink show":{summary:"Show",run: () => Effect.die("should not run")}}}' };
+  office({ ink, broken: { body: "{}", prelude: 'throw Error("module failed");' } });
+  expectOfficeError(await failureOf(commandHelp({ dir })), "module failed");
+
   office({
-    module: { body: "{}", prelude: 'throw Error("module failed");' },
-    setup: { body: '{setup: () => Effect.fail(new PackageError({message: "setup failed"}))}' },
+    ink,
+    broken: { body: '{setup: () => Effect.fail(new PackageError({message: "setup failed"}))}' },
     removed: { body: '{setup: c => c.booleanSetting("on",{default:true,description:"On"})}' },
-    ink: { body: '{commands:{"ink show":{summary:"Show",run: () => Effect.void}}}' },
   });
-
-  const help = await run(commandHelp({ dir }));
-
-  expect(help).toContain("  ink show    Show");
-  expect(help).toContainEqual(expect.stringMatching(/^ {2}package module: .*packages\/module\/office\.ts: module failed$/));
-  expect(help).toContain("  package setup: setup failed");
-  // A removed setup call is a call to something that isn't there, named with the package.
-  expect(help).toContainEqual(expect.stringMatching(/^ {2}package removed: .*booleanSetting/));
-  expectOfficeError(await failureOf(dispatchCommand({ dir }, ["ink", "show"])), "package setup: setup failed");
+  const failure = await failureOf(dispatchCommand({ dir }, ["ink", "show"]));
+  expectOfficeError(failure, "package broken: setup failed");
+  expect(failure.message).toContain("package removed:");
+  expect(failure.message).toContain("booleanSetting");
 });
 
-test("with any package's settings invalid no setup runs: a command fails naming them, and help lists every declared command and the problem", async () => {
-  const markers = join(dir, "marker");
-
-  process.env.OFFICE_TEST_MARKER = markers;
-
-  try {
-    office({
-      first: { body: '{setup: () => Effect.sync(mark),commands:{"first show":{summary:"Show first",run: () => Effect.void}}}', prelude: marker("first") },
-      second: { body: `{settings:${settingsSchema({ port: 4566 })},setup: () => Effect.sync(mark),commands:{"second show":{summary:"Show second",run: () => Effect.void}}}`, prelude: marker("second"), settings: '{port: "4600"}' },
-    });
-
-    const help = await run(commandHelp({ dir }));
-
-    expect(help).toEqual(["  first show    Show first", "  second show    Show second", "  package second: packages.second.settings.port: Expected number"]);
-    expectOfficeError(await failureOf(dispatchCommand({ dir }, ["first", "show"])), "first show: package second: packages.second.settings.port: Expected number");
-    expect(existsSync(`${markers}-first`)).toBe(false);
-    expect(existsSync(`${markers}-second`)).toBe(false);
-    // Valid again, every setup runs.
-    write(join(dir, "office.yaml"), readFileSync(join(dir, "office.yaml"), "utf8").replace('{port: "4600"}', "{port: 4600}"));
-    await run(dispatchCommand({ dir }, ["first", "show"]));
-    expect([existsSync(`${markers}-first`), existsSync(`${markers}-second`)]).toEqual([true, true]);
-  } finally {
-    delete process.env.OFFICE_TEST_MARKER;
+test("invalid settings stop every setup before help and dispatch; correcting them admits both packages", async () => {
+  office({
+    first: { body: '{setup: () => Effect.sync(mark),commands:{"first show":{summary:"Show first",run: () => Effect.void}}}', prelude: marker("first") },
+    second: { body: `{settings:${settingsSchema({ port: 4566 })},setup: () => Effect.sync(mark),commands:{"second show":{summary:"Show second",run: () => Effect.void}}}`, prelude: marker("second"), settings: { port: "4600" } },
+  });
+  for (const failure of [await failureOf(commandHelp({ dir })), await failureOf(dispatchCommand({ dir }, ["first", "show"]))]) {
+    expectOfficeError(failure, "second");
+    expect(failure.message).toContain("port");
+    expect(failure.message).toContain("Expected number");
   }
+  const names = ["first", "second"];
+  const ran = () => names.filter(name => existsSync(join(root, name)));
+  expect(ran()).toEqual([]);
+  writeUnit(dir, { packages: ["first", { name: "second", settings: { port: 4600 } }] });
+  expect(await printed(["first", "show"])).toEqual([]);
+  expect(ran()).toEqual(names);
 });
 
-test("settings that aren't a Schema.Struct (null, a JSON Schema and another Schema included) stop every setup; each package's commands are still listed", async () => {
-  const markers = join(dir, "marker");
+test("malformed settings schemas stop every setup", async () => {
   const malformed = { nulled: "null", off: "false", number: "3", text: '"object"', list: '[{type:"object"}]', json: '{type:"object",properties:{port:{type:"number"}}}', schema: "Schema.String" };
-
-  process.env.OFFICE_TEST_MARKER = markers;
-
-  try {
+  for (const [name, settings] of Object.entries(malformed)) {
     office({
       first: { body: '{setup: () => Effect.sync(mark),commands:{"first show":{summary:"Show first",run: () => Effect.void}}}', prelude: marker("first") },
-      ...Object.fromEntries(Object.entries(malformed).map(([name, settings]) => [name, { body: `{settings:${settings},setup: () => Effect.sync(mark),commands:{"${name} show":{summary:"Show ${name}",run: () => Effect.void}}}`, prelude: marker(name) }])),
+      [name]: { body: `{settings:${settings},setup: () => Effect.sync(mark)}`, prelude: marker(name) },
     });
-
-    const help = await run(commandHelp({ dir }));
-    const names = Object.keys(malformed);
-
-    expect(help).toEqual([
-      "  first show    Show first",
-      ...names.map(name => `  ${name} show    Show ${name}`),
-      ...names.map(name => `  package ${name}: packages/${name}/office.ts: settings: must be a Schema.Struct from effect`),
-    ]);
-    expectOfficeError(await failureOf(dispatchCommand({ dir }, ["first", "show"])), "package nulled: packages/nulled/office.ts: settings: must be a Schema.Struct from effect");
-    expect(["first", ...names].filter(name => existsSync(`${markers}-${name}`))).toEqual([]);
-  } finally {
-    delete process.env.OFFICE_TEST_MARKER;
+    expectOfficeError(await failureOf(dispatchCommand({ dir }, ["first", "show"])), name);
+    expect(existsSync(join(root, "first"))).toBe(false);
+    expect(existsSync(join(root, name))).toBe(false);
   }
 });
 
@@ -238,59 +201,44 @@ test("a package command runs even when an unregistered skills path is a file", a
 
   const help = await run(commandHelp({ dir }));
 
-  expect(help).toEqual(["  skilled show    Show skilled"]);
+  expect(help).toContain("  skilled show    Show skilled");
   expect(await run(dispatchCommand({ dir }, ["skilled", "show"]))).toEqual({ found: true });
 });
 
-test("a selected package named sdk loads nothing, and is named once", async () => {
-  const imported = join(dir, "imported");
+test("reserved ids and duplicate selections of Standard packages fail before setup", async () => {
+  const ink = { body: '{setup: () => Effect.sync(mark), commands:{"ink show":{summary:"Show ink",run: () => Effect.void}}}', prelude: marker("ink") };
+  office({ ink, machine: { body: "{}" } });
+  expectOfficeError(await failureOf(commandHelp({ dir })), "reserved package id");
+  expect(existsSync(join(root, "ink"))).toBe(false);
 
-  office({ ink: { body: '{commands:{"ink show":{summary:"Show ink",run: () => Effect.void}}}', prelude: `import {writeFileSync} from "node:fs"; writeFileSync(${JSON.stringify(imported)}, "x");` } });
-  write(join(dir, "office.yaml"), `${readFileSync(join(dir, "office.yaml"), "utf8")}  - name: sdk\n`);
-  const reserved = "package sdk: the name sdk is reserved for @office/sdk; rename the package";
-
-  expect(await run(commandHelp({ dir }))).toEqual([`  ${reserved}`]);
-  expectOfficeError(await failureOf(dispatchCommand({ dir }, ["ink", "show"])), `no package loaded: ${reserved}`);
-  expect(existsSync(imported)).toBe(false);
+  office({ ink, references: { body: "{}" } });
+  expectOfficeError(await failureOf(dispatchCommand({ dir }, ["ink", "show"])), "duplicate selection of references");
+  expect(existsSync(join(root, "ink"))).toBe(false);
 });
 
-test("a selected built-in whose ownership is in conflict loads nothing: no other package can import its copy", async () => {
-  const imported = join(dir, "imported");
-
-  office({ ink: { body: '{commands:{"ink show":{summary:"Show ink",run: () => Effect.void}}}', prelude: `import {writeFileSync} from "node:fs"; writeFileSync(${JSON.stringify(imported)}, "x");` } });
-  mkdirSync(join(dir, "packages/references"));
-  const conflict = "package references: built-in package references conflicts with local packages/references; rename one before syncing";
-
-  const help = await run(commandHelp({ dir }));
-
-  expect(existsSync(imported)).toBe(false);
-  expect(help).toEqual([`  ${conflict}`]);
-  expectOfficeError(await failureOf(dispatchCommand({ dir }, ["ink", "show"])), `no package loaded: ${conflict}`);
-  expect(existsSync(imported)).toBe(false);
-});
-
-test("a command reads a contributed system recipe without its bootstrap file; only a gathering for the machine reads that file", async () => {
-  writePackage(join(dir, ".office/packages/mise-integration/office.ts"), definitionText('{setup: c => c.registry(recipes)}', 'const recipes = Registry.define({id: "mise-integration.recipes", schema: Schema.Record(Schema.String, Schema.Unknown)});'));
+test("a command reads its contributed system recipe only once its bootstrap file is valid", async () => {
   const recipe = { name: "giver", setting: "system", description: "Giver", platforms: ["ubuntu-24.04-amd64-wsl"], bootstrap: "system/bootstrap.toml", ready: ["/opt/giver"], env: {} };
   const settings = settingsSchema({ system: false });
-
-  office({ giver: { body: `{settings:${settings},setup: c => recipes.add(c, ${JSON.stringify(recipe)}),commands:{"giver show":{summary:"Show",run: ({entries}) => Effect.forEach(entries(recipes), e => Console.log(e.value.name, e.value.bootstrap), {discard: true})}}}`, prelude: 'const recipes = Registry.define({id: "mise-integration.recipes", schema: Schema.Struct({})});' } });
-
+  office({ giver: {
+    body: `{settings:${settings},setup: c => mise.recipes.add(c, ${JSON.stringify(recipe)}),commands:{"giver show":{summary:"Show",run: ({entries}) => Effect.forEach(entries(mise.recipes), e => Console.log(e.value.name, e.value.bootstrap), {discard: true})}}}`,
+    prelude: 'import { mise } from "@office/core/mise-integration/handles";', requires: ["mise-integration"],
+  } });
+  expectOfficeError(await failureOf(dispatchCommand({ dir }, ["giver", "show"])), "system/bootstrap.toml must be a file inside package giver");
+  write(join(dir, "packages/giver/system/bootstrap.toml"), '[bootstrap.packages]\n"apt:giver" = "latest"\n');
   expect(await printed(["giver", "show"])).toEqual(["giver system/bootstrap.toml"]);
-  expect((await run(gatherPackages(await readOffice(dir), { machine: true }))).problems).toEqual([{ packages: ["giver"], message: "system/bootstrap.toml must be a file inside package giver" }]);
 });
 
-test("a command claimed twice is reported with the packages that failed", async () => {
+test("duplicate command claims name both owners before setup", async () => {
   office({
-    notes: { body: '{setup: () => Effect.fail(new PackageError({message: "setup failed"})),commands:{"shared show":{summary:"Show",run: () => Effect.void}}}' },
+    notes: { body: '{setup: () => Effect.sync(mark),commands:{"shared show":{summary:"Show",run: () => Effect.void}}}', prelude: marker("notes") },
     pages: { body: '{commands:{"shared show":{summary:"Show",run: () => Effect.void}}}' },
   });
-
-  expectOfficeError(await failureOf(dispatchCommand({ dir }, ["shared", "show"])), "shared show: package notes: setup failed; command shared show claimed by both package notes and package pages");
+  expectOfficeError(await failureOf(dispatchCommand({ dir }, ["shared", "show"])), "command shared show claimed by both package notes and package pages");
+  expect(existsSync(join(root, "notes"))).toBe(false);
 });
 
 test("every setup finishes before validation, even when the consumer adds first through a different handle with the same id", async () => {
-  write(join(dir, "packages/provider/items.ts"), 'import {Effect, Schema} from "effect"; import {Registry} from "@office/sdk"; export const finished = {count: 0}; export const items = Registry.define({id: "provider.items", schema: Schema.Struct({name: Schema.String, seen: Schema.Number.pipe(Schema.withDecodingDefaultKey(Effect.succeed(2)))}).check(Schema.makeFilter(entry => entry.seen === finished.count || "setup not finished"))});');
+  write(join(dir, "packages/provider/items.ts"), 'import {Effect, Schema} from "effect"; import {Registry} from "@office/core/sdk"; export const finished = {count: 0}; export const items = Registry.define({id: "provider.items", schema: Schema.Struct({name: Schema.String, seen: Schema.Number.pipe(Schema.withDecodingDefaultKey(Effect.succeed(2)))}).check(Schema.makeFilter(entry => entry.seen === finished.count || "setup not finished"))});');
   office({
     // The consumer is set up first and adds through its own handle object with the provider's id.
     consumer: { body: '{setup: c => Effect.suspend(() => { finished.count++; return items.add(c, {name: "entry"}); })}', prelude: 'import {finished} from "../provider/items.ts"; const items = Registry.define({id: "provider.items", schema: Schema.Struct({})});' },
@@ -300,20 +248,22 @@ test("every setup finishes before validation, even when the consumer adds first 
   expect(await printed(["provider", "show"])).toEqual([JSON.stringify([{ name: "entry", seen: 2 }, "consumer"])]);
 });
 
-test("setup asks which packages office.yaml selects, as it names them, without loading them: a required built-in and a selected package that didn't load are selected", async () => {
+test("setup sees the complete selection, including later packages, and rejects scoped names", async () => {
   office({
-    asker: { body: '{setup: c => Effect.gen(function* () {process.env.OFFICE_TEST_SELECTED = JSON.stringify(["references", "broken", "absent"].map(name => c.providers.selected(name))); yield* c.providers.require("broken", "the test"); c.providers.selected("@office/broken")})}' },
-    broken: { body: "{}", prelude: 'throw Error("broken on import");' },
+    asker: {
+      body: `{setup: c => Effect.gen(function* () {
+        writeFileSync(${JSON.stringify(join(root, "selected"))}, JSON.stringify(["references", "later", "absent"].map(name => c.providers.selected(name))));
+        yield* c.providers.require("later", "the test");
+        c.providers.selected("@office/later");
+      })}`,
+      prelude: 'import { writeFileSync } from "node:fs";',
+    },
+    later: { body: '{setup: () => Effect.fail(new PackageError({message: "later failed"}))}' },
   });
-
-  const { problems } = await run(gatherPackages(await readOffice(dir)));
-
-  expect(process.env.OFFICE_TEST_SELECTED).toBe("[true,true,false]");
-  delete process.env.OFFICE_TEST_SELECTED;
-  expect(problems.map(({ packages, message }) => [packages, message])).toEqual([
-    [["broken"], expect.stringContaining("broken on import")],
-    [["asker"], 'providers.selected: name a package as office.yaml does, such as executor, not "@office/broken"'],
-  ]);
+  const failure = await failureOf(commandHelp({ dir }));
+  expect(readFileSync(join(root, "selected"), "utf8")).toBe("[true,true,false]");
+  expectOfficeError(failure, 'providers.selected: name a package as office.ts does, such as executor, not "@office/later"');
+  expect(failure.message).toContain("package later: later failed");
 });
 
 test("adding to a registry no selected package registered fails, naming the adder and the id; a handle is matched by its id alone", async () => {
@@ -323,11 +273,7 @@ test("adding to a registry no selected package registered fails, naming the adde
 
   expectOfficeError(await failureOf(dispatchCommand({ dir }, ["adder", "show"])), "package adder: no provider registered nobody.items");
 
-  // An incomplete gathering's read throws, rather than answering with what did register.
-  const gathered = await run(gatherPackages(await readOffice(dir)));
-
-  expect(gathered.complete).toBe(false);
-  expect(() => gathered.entries({ id: "nobody.items" })).toThrow("cannot read nobody.items: the packages' registrations are incomplete: package adder: no provider registered nobody.items");
+  expectOfficeError(await failureOf(commandHelp({ dir })), "package adder: no provider registered nobody.items");
 });
 
 test("invalid entries fail a command with the owner, registry, usable key and invalid field", async () => {
@@ -358,31 +304,16 @@ test("invalid entries fail a command with the owner, registry, usable key and in
   expect(failure).not.toContain("must not run");
 });
 
-test("the selection is checked without importing: rejected, uncopied and edited copies, package.json and declared dependencies, @office/sdk among them", async () => {
-  const pulled = (name: string): ResolvedPackage => ({ entry: { name, settings: {}, source: undefined }, kind: "built-in", dir: join(dir, ".office/packages", name) });
-  const marker = `import {writeFileSync} from "node:fs"; writeFileSync(${JSON.stringify(join(dir, "imported"))}, "x");`;
-  writePackage(join(dir, ".office/packages/rejected/office.ts"), marker);
-  writePackage(join(dir, ".office/packages/recorded/office.ts"), marker);
-  writeFileSync(join(dir, ".office/packages/recorded/.source.json"), JSON.stringify({ office: "fixture", commit: "fixture", files: fixtureFileHashes(join(dir, ".office/packages/recorded")) }));
-  const clean = [pulled("recorded"), local("consumer", marker), local("needs", marker)];
-  // office.yaml selects, not what resolved: "broken" is selected even though it failed resolution.
-  const office = { dir, packages: ["recorded", "consumer", "needs", "broken", "absent"].map(name => ({ name, settings: {}, source: undefined })) };
-  writePackage(join(dir, "packages/needs/office.ts"), marker, { dependencies: ["references", "consumer", "broken"] });
-
-  expect(await run(definitionGate(office, clean))).toEqual([]);
-  writePackage(join(dir, "packages/needs/office.ts"), marker, { dependencies: ["references", "missing", "sdk"] });
-  write(join(dir, ".office/packages/recorded/office.ts"), `${marker}// edited`);
-  rmSync(join(dir, "packages/consumer/package.json"));
-
-  // A skipped package isn't checked: the gate names a rejected one on its own.
-  expect((await run(definitionGate(office, [...clean, pulled("rejected"), pulled("absent")], new Set(["rejected"])))).map(problem => [problem.packages, problem.message])).toEqual([
-    [["recorded"], "package files edited: office.ts (edited); office sync restores them"],
-    [["consumer"], 'no package.json; add a package.json with "name": "@office/consumer", an optional "description" and "office": { "definition": "./office.ts" }'],
-    [["needs"], "depends on @office/missing, which isn't selected; add it to office.yaml"],
-    [["needs"], "lists @office/sdk in office.dependencies; @office/sdk is always available, so remove it"],
-    [["absent"], "not synced yet; run office sync"],
-  ]);
-  expect(existsSync(join(dir, "imported"))).toBe(false);
+test("a missing declared dependency blocks setup even when its module exists on disk", async () => {
+  office({
+    consumer: { body: '{setup: () => Effect.sync(mark)}', prelude: marker("consumer"), requires: ["references", "extra"] },
+  });
+  unitPackage(dir, "extra", "{}");
+  expectOfficeError(await failureOf(commandHelp({ dir })), "consumer requires extra");
+  expect(existsSync(join(root, "consumer"))).toBe(false);
+  writeUnit(dir, { packages: ["consumer", "extra"] });
+  await run(commandHelp({ dir }));
+  expect(existsSync(join(root, "consumer"))).toBe(true);
 });
 
 const registered = (part: Partial<Registered>): Registered => ({ registries: new Map(), additions: [], ...part });

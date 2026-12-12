@@ -16,6 +16,9 @@ const optional = (name: string): Effect.Effect<string | undefined> => Config.opt
 
 const text = (name: string): Effect.Effect<string> => Effect.map(optional(name), value => value ?? "");
 
+/** The invocation folder before the launcher starts its worker in /. */
+export const callerDirectory = optional("OFFICE_CALLER_DIR");
+
 /** `name` as the environment holds it now, set-but-empty included, whatever provider the program has. */
 const preservingEmpty = (name: string): Effect.Effect<Option.Option<string>> =>
   Effect.suspend(() => Config.option(Config.String(name)).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ preserveEmptyStrings: true })), Effect.orDie));
@@ -167,21 +170,6 @@ export const appPanelsDir = optional(appPanelsDirVariable);
 
 /** Whether `docker compose` builds add provenance attestations; office's default, `1`, leaves them out, as they change cached builds' image IDs. */
 export const buildxNoDefaultAttestations = Effect.map(optional("BUILDX_NO_DEFAULT_ATTESTATIONS"), value => value ?? "1");
-
-/** The caller's Bun flags, which the compiled evaluator keeps under its own. */
-export const bunOptions = optional("BUN_OPTIONS");
-
-/** A compiled office executable that a run from source starts its workers with, as `bin/test --compile` sets it. */
-export const evaluatorVariable = "OFFICE_EVALUATOR";
-
-/** The `evaluatorVariable` executable, an absolute path, when set. */
-export const evaluatorExecutable: Effect.Effect<string | undefined, OfficeError> = Effect.flatMap(optional(evaluatorVariable), value => {
-  if (value === undefined || value.startsWith("/")) {
-    return Effect.succeed(value);
-  }
-
-  return Effect.fail(new OfficeError({ message: `${evaluatorVariable} is ${JSON.stringify(value)}, not an absolute path` }));
-});
 
 /**
  * The variables of `names` that are set, unset or empty ones left out: for a child that gets these

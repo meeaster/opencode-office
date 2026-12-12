@@ -1,10 +1,10 @@
 import { Effect, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { join } from "node:path";
-import { opencode } from "@office/opencode";
-import { Package, PackageError } from "@office/sdk";
-import { mise } from "@office/mise-integration";
-import { tools } from "@office/tools";
+import { opencode } from "@office/core/opencode/handles";
+import { Package, PackageError } from "@office/core/sdk";
+import { mise } from "@office/core/mise-integration/handles";
+import { tools } from "@office/core/tools/handles";
 import { agentBrowser } from "./tool.ts";
 
 const chrome = "/usr/bin/google-chrome-stable";

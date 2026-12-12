@@ -360,8 +360,8 @@ const sectionChanges = Effect.fnUntraced(function* (office: Office, item: Projec
 
 /**
  * Makes each installed package's fragment hold its setup where that applies, and deletes the
- * fragment of a package with none or that office.yaml no longer lists. `declared` names every
- * package office.yaml lists, so a package that fails to read keeps its fragment.
+ * fragment of a package with none or that office.ts no longer lists. `declared` names every
+ * package office.ts lists, so a package that fails to read keeps its fragment.
  */
 const syncFragments = Effect.fnUntraced(function* (office: Office, installed: Array<ProjectedPackage>, declared: Array<string>) {
   const fs = yield* FileSystem.FileSystem;
@@ -419,7 +419,7 @@ const syncFragments = Effect.fnUntraced(function* (office: Office, installed: Ar
     }
 
     yield* fs.remove(path);
-    changes.push(`deleted ${relative(office.dir, path)}, the mise setup of package ${owner}, which office.yaml no longer lists`);
+    changes.push(`deleted ${relative(office.dir, path)}, the mise setup of package ${owner}, which office.ts no longer lists`);
   }
 
   yield* removeEmptyFolders(office);
@@ -428,7 +428,7 @@ const syncFragments = Effect.fnUntraced(function* (office: Office, installed: Ar
 });
 
 /**
- * Writes the packages' setup to their fragments. `declared` names every package office.yaml lists.
+ * Writes the packages' setup to their fragments. `declared` names every package office.ts lists.
  * Returns one line per change; a refusal starts with FAILED.
  */
 export const syncTools = Effect.fn("mise.syncTools")(function* (office: Office, installed: Array<ProjectedPackage>, declared: Array<string>) {
@@ -495,9 +495,9 @@ export const fragmentNotes = Effect.fn("mise.fragmentNotes")(function* (office: 
   return { ok: parts.every((part) => part.ok) && Result.isSuccess(composed), notes: [...parts.flatMap((part) => part.notes), ...(Result.isSuccess(composed) ? [] : composed.failure)] } satisfies FragmentReport;
 }, Effect.catchTag("PlatformError", platformFailure));
 
-/** Fragments of packages office.yaml no longer lists, for `office check`. */
+/** Fragments of packages office.ts no longer lists, for `office check`. */
 export const orphanFragments = Effect.fn("mise.orphanFragments")(function* (office: Office, declared: Array<string>) {
-  return [...yield* packageFragments(office)].flatMap(([path, owner]) => (declared.includes(owner) ? [] : [`${relative(office.dir, path)} holds the mise setup of package ${owner}, which office.yaml no longer lists (office sync deletes it)`]));
+  return [...yield* packageFragments(office)].flatMap(([path, owner]) => (declared.includes(owner) ? [] : [`${relative(office.dir, path)} holds the mise setup of package ${owner}, which office.ts no longer lists (office sync deletes it)`]));
 }, Effect.catchTag("PlatformError", platformFailure));
 
 /**

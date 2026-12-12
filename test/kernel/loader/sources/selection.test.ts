@@ -1,63 +1,21 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { expect, test } from "bun:test";
+import { expectOfficeError, failureOf, run } from "../../../support/effect.ts";
+import { project } from "../publication/project.fixture.ts";
 
-import { resolvePackages } from "../../../../src/loader/sources/selection.ts";
-import { run } from "../../../support/effect.ts";
-import { readOffice } from "../../../support/office.ts";
-
-let dir: string;
-
-beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "office-packages-"));
+test("source identity follows the installed collection, regardless of a shadow folder or workspace name", async () => {
+  using p = project();
+  p.write("packages/office/index.ts", 'throw new Error("shadow package ran");');
+  const { gather, origins } = await run(p.gather);
+  expect(gather.packages.filter(item => item.entry.name === "office").map(item => item.kind)).toEqual(["remote"]);
+  expect(origins.find(origin => origin.module.startsWith("packages/office/"))).toMatchObject({
+    collection: "@office/core", revision: "a".repeat(40),
+  });
+  expect(gather.packages.at(-1)).toMatchObject({ kind: "local", dir: p.path("packages/local/demo") });
+  expect(origins.at(-1)).toEqual({ collection: "@test/local", module: "demo/index.ts", revision: undefined });
 });
 
-afterEach(() => {
-  rmSync(dir, { recursive: true, force: true });
-});
-
-function write(path: string, content: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, content);
-}
-
-test("an entry without repo is built-in when shipped and local otherwise; the required office package appears only once, a built-in can't come from another repository and no package is called sdk", async () => {
-  const office = join(dir, "office");
-
-  write(
-    join(office, "office.yaml"),
-    [
-      "name: t",
-      "opencode: { url: http://127.0.0.1:49374 }",
-      "packages:",
-      "  - name: knowledge",
-      "  - name: mine",
-      "  - name: office",
-      "  - name: shared",
-      "    repo: https://example.com/shared.git",
-      "    path: packages/shared",
-      "    ref: main",
-      "  - name: sdk",
-      "",
-    ].join("\n"),
-  );
-
-  const { packages, problems } = await run(resolvePackages(await readOffice(office)));
-
-  expect(packages.map((item) => [item.entry.name, item.kind, item.dir.slice(office.length + 1)])).toEqual([
-    ["tools", "built-in", ".office/packages/tools"],
-    ["mise-integration", "built-in", ".office/packages/mise-integration"],
-    ["opencode", "built-in", ".office/packages/opencode"],
-    ["office", "built-in", ".office/packages/office"],
-    ["references", "built-in", ".office/packages/references"],
-    ["seeds", "built-in", ".office/packages/seeds"],
-    ["cron", "built-in", ".office/packages/cron"],
-    ["secrets", "built-in", ".office/packages/secrets"],
-    ["knowledge", "built-in", ".office/packages/knowledge"],
-    ["mine", "local", "packages/mine"],
-    ["shared", "remote", ".office/packages/shared"],
-  ]);
-  // A package called sdk would take @office/sdk's place in the package set.
-  expect(problems).toEqual([{ packages: ["sdk"], message: "the name sdk is reserved for @office/sdk; rename the package" }]);
+test("a local declaration cannot claim a slot already selected by Standard", async () => {
+  using p = project();
+  p.write("packages/local/demo/index.ts", p.read("packages/local/demo/index.ts").replace('id: "demo"', 'id: "office"'));
+  expectOfficeError(await failureOf(p.gather), "duplicate selection of office");
 });

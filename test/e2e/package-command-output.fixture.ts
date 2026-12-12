@@ -1,16 +1,15 @@
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { definitionFixture } from "../support/package-definition.fixture.ts";
-import { definitionText, writePackage } from "../support/test-package.ts";
+import { standardProgram, typedProject } from "../support/typed-project.ts";
+import { declaration } from "./package-command.fixture.ts";
 import { toolPath } from "../../src/tool.ts";
 
-const { root, exe, write, fixture } = definitionFixture({ second: false, initialize: false });
 const checkout = toolPath(".");
 
 // Prints every way package code can reach descriptor 1 while it is imported and set up, counts its
 // setups, and once a handler has run (the probe's handler emits probe-handled), with NOISY_LATE prints
 // again, and with NOISY_FAIL throws.
-const noisy = definitionText(`{
+const noisy = declaration("noisy", `{
   setup: () => Effect.tryPromise({ try: async () => {
     appendFileSync(process.env.PROBE + ".setups", "setup\\n");
     console.log("setup log");
@@ -28,7 +27,7 @@ const noisy = definitionText(`{
   }, catch: error => new PackageError({ message: error.message }) }),
 }`, 'import { appendFileSync, writeSync } from "node:fs";\nconsole.log("module log");');
 
-const probe = definitionText(`{
+const probe = declaration("probe", `{
   commands: {
     "probe text": {
       summary: "Returns text",
@@ -64,23 +63,34 @@ const probe = definitionText(`{
 
 export const noise = "module log\nsetup log\nsetup write\nsetup fd\nhelper stdout\n";
 
-export function office(name: string) {
-  const f = fixture(name);
+export async function office(report?: string, options = "") {
+  const f = await typedProject();
+  const { root, exe } = f;
+  const counter = join(root, "probe");
+  Object.assign(f.env, { PROBE: counter });
   const gate = join(f.home, "gate");
   const bun = join(f.home, "bun");
 
   // The checkout's bin/office starts with `env bun`: only Bun is added to PATH.
   mkdirSync(bun);
   symlinkSync(process.execPath, join(bun, "bun"));
-  f.select("  - name: noisy\n  - name: probe\n");
-  writePackage(join(f.dir, "packages/noisy/office.ts"), noisy);
-  writePackage(join(f.dir, "packages/probe/office.ts"), probe);
-  f.cli(0, "sync");
+  f.write("packages/local/noisy/index.ts", noisy);
+  f.write("packages/local/probe/index.ts", probe);
+  if (report) {
+    f.write("packages/local/report/index.ts", report);
+    f.write("packages/local/report/scripts/job.sh", "true\n");
+  }
+  f.write("office.ts", standardProgram(`
+    import Noisy from "./packages/local/noisy/index.ts";
+    import Probe from "./packages/local/probe/index.ts";
+    ${report ? 'import Report from "./packages/local/report/index.ts";' : ""}
+  `, `yield* Noisy(); yield* Probe(); ${report ? "yield* Report();" : ""}`, options));
+  f.cli(0, "sync", "--packages");
   writeFileSync(gate, "");
 
   const launchers = { compiled: [exe], source: [join(checkout, "bin/office")] };
   const env = (extra: Record<string, string> = {}) => ({ ...f.env, PATH: `${bun}:${f.env.PATH}`, GATE: gate, ...extra });
-  const setups = () => readFileSync(`${f.probe}.setups`, "utf8").split("\n").length - 1;
+  const setups = () => readFileSync(`${counter}.setups`, "utf8").split("\n").length - 1;
 
   /** Runs office with standard output and standard error as separate pipes. */
   const streams = (launcher: keyof typeof launchers, args: Array<string>, extra: Record<string, string> = {}) => {
@@ -123,5 +133,5 @@ export function office(name: string) {
     return { status: result.exitCode, file: readFileSync(path, "utf8") };
   };
 
-  return { ...f, exe, root, write, gate, launchers, env, setups, streams, terminal, separate };
+  return { ...f, gate, launchers, env, setups, streams, terminal, separate };
 }

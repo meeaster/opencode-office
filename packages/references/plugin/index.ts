@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { Effect, Result, Schema } from "effect";
 import { Plugin } from "@opencode/plugin/effect";
 import type { SessionDomain } from "@opencode/plugin/effect/session";
-import { officeRootOf } from "@office/sdk/applied-settings";
-import { parseResolved, resolvedPath } from "../resolved.ts";
+import { officeRootOf } from "@office/core/sdk/applied-settings";
+import { officeOwner, parseResolved, resolvedPath } from "../resolved.ts";
 import type { Resolved } from "../resolved.ts";
 
 class ReferencesFileError extends Schema.TaggedError<ReferencesFileError>()("ReferencesFileError", {
@@ -24,19 +24,19 @@ const readList = Effect.fn("references.readList")(function* (path: string) {
 function line({ name, description, owner }: Resolved): string {
   const entry = description === undefined ? `- \`references/${name}/\`` : `- \`references/${name}/\`: ${description}`;
 
-  return owner === "office.yaml" ? entry : `${entry} (package ${owner})`;
+  return owner === officeOwner ? entry : `${entry} (package ${owner})`;
 }
 
 /** The session text: each reference, or why there is no list. */
-export function listing(text: string | undefined): string {
+function listing(office: string, text: string | undefined): string {
   const rows = text === undefined ? Result.succeed([]) : parseResolved(text);
 
   return [
-    "# References (desired read-only checkouts; `office sync` updates them, `office check` verifies origins)",
+    "# References (read-only checkouts declared at the last sync; `office sync` updates them, `office check` verifies origins)",
     "",
     ...Result.match(rows, {
       onFailure: message => [`${message}; office sync writes it again`],
-      onSuccess: list => (list.length === 0 ? ["None listed."] : list.map(line)),
+      onSuccess: list => (list.length === 0 ? ["None listed."] : list.map(row => existsSync(join(office, "references", row.name, ".git")) ? line(row) : `${line(row)} (not checked out here)`)),
     }),
   ].join("\n");
 }
@@ -55,7 +55,7 @@ export default Plugin.define({
     const attached = new Map<string, string>();
 
     yield* ctx.session.hook("prompt", ({ sessionID }) => readList(path).pipe(
-      Effect.map(listing),
+      Effect.map(text => listing(office, text)),
       Effect.flatMap(text => attached.get(sessionID) === text
         ? Effect.void
         : ctx.session.instructions.entry.put({ sessionID, key: "references", value: text }).pipe(Effect.andThen(Effect.sync(() => attached.set(sessionID, text))))),

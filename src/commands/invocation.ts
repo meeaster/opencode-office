@@ -1,13 +1,10 @@
-// What the built-in commands' handlers share: the global flags, the office a command acts on, the
-// process it runs in (the first one or a reader), and how a command reports progress.
 import { Context, Effect, Option } from "effect";
 import { CliError, Flag, GlobalFlag } from "effect/cli";
 
-import type { Reader } from "../direct-commands.ts";
+import { Desired } from "../desired.ts";
 import { home as homeFolder } from "../lib/env.ts";
-import { runReader } from "../loader/installed/reader.ts";
-import { currentOffice, findOffice } from "../office.ts";
-import type { Office, OfficeError } from "../office.ts";
+import { OfficeError } from "../office-error.ts";
+import type { Office } from "../office.ts";
 import { reported } from "../report/index.ts";
 import type { Reporter } from "../report/index.ts";
 
@@ -15,7 +12,7 @@ import type { Reporter } from "../report/index.ts";
 export const OfficeFlag = GlobalFlag.Setting("office")({
   flag: Flag.String("office").pipe(
     Flag.withMetavar("dir"),
-    Flag.withDescription("the office's folder, or a folder inside it; by default the office at or above the current folder"),
+    Flag.withDescription("the office root; by default the office at or above the current folder"),
     Flag.optional,
   ),
 });
@@ -29,23 +26,22 @@ export const VerboseFlag = GlobalFlag.Setting("verbose")({
   ),
 });
 
-/** This process: a reader bound to the office's published package set, or the first process, and the words it was given. */
-export class Invocation extends Context.Service<Invocation, { readonly reader: Reader | undefined; readonly args: ReadonlyArray<string> }>()("office/Invocation") {}
+export class Invocation extends Context.Service<Invocation, { readonly projectDir: string; readonly launcherRevision?: string }>()("office/Invocation") {}
 
-/** The office a command acts on: the one at or above `--office`, or the current folder. */
-export const commandOffice = Effect.gen(function* () {
-  const office = Option.getOrUndefined(yield* OfficeFlag);
-
-  return yield* currentOffice({ office });
+export const commandProject = Effect.gen(function* () {
+  const desired = yield* Effect.serviceOption(Desired);
+  if (Option.isNone(desired)) {
+    return yield* new OfficeError({ message: "This command requires an evaluated office project" });
+  }
+  return desired.value;
 });
+
+export const commandOffice = commandProject.pipe(Effect.map(project => project.office));
 
 /** A flag this command needs that wasn't given, refused as the parser refuses a missing one. */
 export function missingFlag(commandPath: ReadonlyArray<string>, option: string) {
   return Effect.fail(new CliError.ShowHelp({ commandPath, errors: [new CliError.MissingOption({ option })] }));
 }
-
-/** The office at or above `start`, or undefined when there is none. */
-export const foundOffice = (start: string) => findOffice(start).pipe(Effect.orElseSucceed(() => undefined));
 
 export const write = (text: string) => Effect.sync(() => {
   process.stdout.write(text);
@@ -54,31 +50,6 @@ export const write = (text: string) => Effect.sync(() => {
 export const exitStatus = (status: number) => Effect.sync(() => {
   process.exitCode = status;
 });
-
-/**
- * Runs `handler` bound to the office's published package set: the first process finds the office
- * and runs the same words in a reader, taking its exit status. In a reader, outside an office, or
- * in an office with no published set, the handler runs here.
- */
-export function inReader<E, R>(handler: Effect.Effect<void, E, R>) {
-  return Effect.gen(function* () {
-    const { reader, args } = yield* Invocation;
-
-    if (reader === undefined) {
-      const dir = yield* foundOffice(Option.getOrElse(yield* OfficeFlag, () => process.cwd()));
-
-      if (dir !== undefined) {
-        const status = yield* runReader(dir, [...args]);
-
-        if (status !== undefined) {
-          return yield* exitStatus(status);
-        }
-      }
-    }
-
-    return yield* handler;
-  });
-}
 
 /** What progress commands show first: the office and its folder. */
 function officeContext(office: Office, home: string): string {

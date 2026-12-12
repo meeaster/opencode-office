@@ -16,7 +16,7 @@ export type OpenCodeAnswer = { status: number; ok: boolean; body: string; server
 /** Contact the office's running OpenCode server at its configured address. */
 export const requestOpenCode = Effect.fn("opencode.request")(function* (office: Office, method: "GET" | "POST" | "DELETE", path: string, options: OpenCodeRequestOptions = {}) {
   if (office.opencode === undefined) {
-    return yield* new OfficeError({ message: "no OpenCode server configured; add opencode: to office.yaml" });
+    return yield* new OfficeError({ message: "no OpenCode server configured; set opencode.server in Standard() in office.ts" });
   }
   const server = office.opencode.url;
   const secrets = join(office.state, "secrets.env");

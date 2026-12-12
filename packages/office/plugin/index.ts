@@ -2,20 +2,19 @@
 //
 // - the office's guidance for the session's folder, from instructions.ts, which `office
 //   instructions [folder]` also runs. It is attached as a session instruction entry, refreshed on
-//   each prompt, so it follows office.yaml and reaches every provider (claude-agent included);
+//   each prompt, so it follows the applied guidance and reaches every provider (claude-agent included);
 // - every skill in this package's skills/ directory;
 // - the `office-executor` MCP server, the office's Executor;
 // - the `compact_session` tool, from compact-session.ts, which compacts the session calling it;
 // - none of the skills in the folders the office's `ignore_claude_synced_skills` and `ignore_skill_folders` settings name.
 //
-// The office package is built into the `office` tool, which bundles this plugin with what it
-// imports into the one index.js delivered to OpenCode, leaving `effect` and `@opencode/plugin` to
+// `office sync` bundles this plugin and its imports into index.js, leaving `effect` and `@opencode/plugin` to
 // OpenCode; `office sync` restores that copy. OpenCode gives a plugin no platform services, so its
 // file reads are Node's, inside named Effects.
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Config, Deferred, Effect, Option, Queue, Ref, Result, Schema, Scope, Semaphore, Stream } from "effect";
+import { Config, Effect, Option, Queue, Ref, Schema, Scope, Semaphore, Stream } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { Registration } from "@opencode/plugin/effect/registration";
 import type { Location } from "@opencode/plugin/effect";
@@ -23,7 +22,7 @@ import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import type { MCPDomain } from "@opencode/plugin/effect/mcp";
 import type { SessionDomain } from "@opencode/plugin/effect/session";
 import type { ToolDomain } from "@opencode/plugin/effect/tool";
-import { officeRootAt, officeRootOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/sdk/applied-settings";
+import { officeRootAt, officeRootOf, packageFolderOf, readAppliedSettingsAs } from "@office/core/sdk/applied-settings";
 import { compactSessionTool } from "./compact-session.ts";
 import { serveExecutor } from "./executor.ts";
 import { expandFolder, ignoredFolders, inFolders } from "./ignored-skills.ts";
@@ -36,8 +35,6 @@ class OfficeFileError extends Schema.TaggedError<OfficeFileError>()("OfficeFileE
 
 /** The skill-folder settings, as `office sync` applies them with their defaults. */
 const Settings = Schema.Struct({ ignore_claude_synced_skills: Schema.Boolean, ignore_skill_folders: Schema.Array(Schema.String) });
-
-type Settings = typeof Settings.Type;
 
 const Header = Schema.Struct({ description: Schema.String.check(Schema.makeFilter(text => text.trim() !== "")) });
 
@@ -76,7 +73,7 @@ const listSkills = Effect.fn("office.listSkills")(function* (skillsDir: string) 
 /** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
 export interface Host {
   readonly location: Pick<Location.Info, "directory">;
-  readonly skill: Pick<SkillDomain, "transform" | "reload" | "list">;
+  readonly skill: Pick<SkillDomain, "transform" | "list">;
   readonly mcp: Pick<MCPDomain, "transform" | "reload">;
   readonly session: Pick<SessionDomain, "hook" | "compact"> & { readonly instructions: { readonly entry: Pick<SessionDomain["instructions"]["entry"], "put"> } };
   readonly tool: Pick<ToolDomain, "transform">;
@@ -86,36 +83,15 @@ export default Plugin.define({
   id: "office",
   effect: (ctx: Host) => Effect.gen(function* () {
     const settingsOffice = yield* Effect.orDie(officeRootOf(import.meta.dirname));
-    const skillsDir = join(settingsOffice, ".office/packages/office/skills");
+    const folder = yield* Effect.orDie(packageFolderOf(import.meta.dirname, "office"));
+    const settings = yield* Effect.orDie(readAppliedSettingsAs(settingsOffice, "office", Settings));
+    const skillsDir = join(folder, "skills");
     const office = Option.getOrUndefined(yield* officeRootAt(ctx.location.directory));
     // Node's homedir() is HOME when it is set.
     const home = yield* Config.String("HOME").pipe(Effect.orElseSucceed(() => homedir()));
     const scope = yield* Effect.scope;
     // OpenCode calls a transform synchronously; its reads run there, logging through OpenCode's logger.
     const run = Effect.runSyncWith(yield* Effect.context<never>());
-
-    // The skill-folder settings as `office sync` last applied them; until a sync has applied them,
-    // the Claude app's folder is ignored.
-    const settings = yield* Ref.make(Option.none<Settings>());
-    const registered = yield* Deferred.make<void>();
-    const reload = Effect.when(ctx.skill.reload(), Deferred.isDone(registered));
-
-    // The setting as the next `office sync` applies it takes effect at once, a folder taken out of
-    // it included; another package's settings reload nothing.
-    if (office !== undefined) {
-      const read = yield* Deferred.make<void>();
-
-      yield* watchAppliedSettingsAs(settingsOffice, "office", Settings).pipe(
-        Stream.runForEach(result => Result.match(result, {
-          onFailure: error => Effect.logError(`office plugin: cannot read the applied settings: ${error.message}`),
-          onSuccess: next => Ref.set(settings, Option.some(next)).pipe(Effect.andThen(reload)),
-        }).pipe(Effect.andThen(Deferred.succeed(read, undefined)))),
-        Effect.catch(error => Effect.logError(`office plugin: stopped following the applied settings: ${error.message}`)),
-        Effect.ensuring(Deferred.succeed(read, undefined)),
-        Effect.forkScoped({ startImmediately: true }),
-      );
-      yield* Deferred.await(read);
-    }
 
     // The text last attached to each session, so an unchanged text isn't announced again.
     const attached = new Map<string, string>();
@@ -135,7 +111,7 @@ export default Plugin.define({
         return [];
       }
 
-      const folders = ignoredFolders(Option.getOrUndefined(yield* Ref.get(settings))).map((folder) => expandFolder(folder, home, office));
+      const folders = ignoredFolders(settings).map((folder) => expandFolder(folder, home, office));
 
       if (folders.length === 0) {
         return [];
@@ -231,17 +207,9 @@ export default Plugin.define({
       return;
     }
 
-    yield* watchPackageFolder(settingsOffice, "office").pipe(
-      Stream.runForEach(() => reload),
-      Effect.catch(error => Effect.logError(`office plugin: stopped following the package's replacement: ${error.message}`)),
-      Effect.forkScoped({ startImmediately: true }),
-    );
-
     // A prompt never starts with one still listed.
     yield* ctx.session.hook("prompt", () => removeIgnored);
 
     yield* serveExecutor(ctx.mcp, office);
-
-    yield* Deferred.succeed(registered, undefined);
   }),
 });

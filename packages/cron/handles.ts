@@ -1,4 +1,4 @@
-import { Registry } from "@office/sdk";
+import { Registry } from "@office/core/sdk";
 import { Job } from "./rules.ts";
 
 export type { GivenSettings, Job } from "./rules.ts";

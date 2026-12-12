@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { Package } from "@office/sdk";
+import { Package } from "@office/core/sdk";
 
 export default Package.define({
   settings: Schema.Struct({

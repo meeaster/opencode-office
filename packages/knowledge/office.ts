@@ -1,7 +1,7 @@
-import { opencode } from "@office/opencode";
-import { Package, PackageError } from "@office/sdk";
+import { opencode } from "@office/core/opencode/handles";
+import { Package, PackageError } from "@office/core/sdk";
 import { Effect } from "effect";
-import { seeds } from "@office/seeds";
+import { seeds } from "@office/core/seeds/handles";
 import { Settings } from "./settings.ts";
 
 export default Package.define({

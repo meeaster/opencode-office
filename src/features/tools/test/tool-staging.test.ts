@@ -1,18 +1,16 @@
 import { expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { readUnit, syncUnit, writeUnit } from "../../../../test/support/typed-unit.ts";
 import { applyTools } from "../apply.ts";
 import { reconcileTools } from "../host.ts";
 import { Effect } from "effect";
 import { activeRecord, AppliedToolsError, currentLink, resolveTool } from "../../../../packages/tools/applied.ts";
 import { projectionPath, toolsState } from "../applied.ts";
-import { gatherPackages } from "../../../gather.ts";
-import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
-import { defaultPins } from "../../../versions.ts";
+import { pin } from "../../../commands/pin.ts";
 import { active, apply, dir, fakeMise, installsOf, lock, measured, office, openspec, provides, registry, requires, resolved, script, seeded, select, sha, stagingOffice, write } from "./tool-staging.fixture.ts";
 import { fakeMise as fakeMemory, isolationOf, pinnedWorld } from "../../../../test/support/mise.ts";
 import { run } from "../../../../test/support/effect.ts";
-import { readOffice } from "../../../../test/support/office.ts";
 
 stagingOffice();
 
@@ -24,9 +22,9 @@ test("plain apply installs what is missing, verified against office.lock, and a 
   requires("alpha", "core:bun", "1.4.4", "bun");
   requires("beta", openspec, "2.1.0", "openspec");
   select("alpha", "beta");
-  await sync(await readOffice(office), { scope: "packages" });
+  await syncUnit(office);
   await lock({ "core:bun": { version: "1.4.4" }, [openspec]: { version: "2.1.1" } });
-  const config = await readOffice(office);
+  const config = (await readUnit(office)).office;
 
   expect(await resolved("core:bun", "bun", "1.4.4")).toEqual({ status: "missing" });
 
@@ -64,7 +62,7 @@ test("a provider's task must be its own package's, and it runs behind the firewa
   const fixture = await active();
   provides("alpha", "widget", "1.0.0", ["1.0.0"]);
   select("alpha");
-  await sync(await readOffice(office), { scope: "packages" });
+  await syncUnit(office);
   write(join(office, "mise.toml"), '[tasks.stage]\nrun = "true"\n');
 
   const foreign = await apply(fakeMise({ foreign: true }));
@@ -83,9 +81,9 @@ test("a handle resolves through the office's tools as sync located them: an alia
   await seeded();
   requires("alpha", "bun", "1.4.4", "bun");
   select("alpha");
-  await sync(await readOffice(office), { scope: "packages" });
+  await syncUnit(office);
   await lock({ "core:bun": { version: "1.4.4" } });
-  const config = await readOffice(office);
+  const config = (await readUnit(office)).office;
 
   expect(resolveBun()).toEqual({ status: "missing" });
   expect((await apply(fakeMise())).failures).toEqual([]);
@@ -114,7 +112,7 @@ test("an applied executable that changed, went missing or resolves outside the t
   await seeded();
   requires("alpha", "bun", "1.4.4", "bun");
   select("alpha");
-  await sync(await readOffice(office), { scope: "packages" });
+  await syncUnit(office);
   await lock({ "core:bun": { version: "1.4.4" } });
   expect((await apply(fakeMise())).failures).toEqual([]);
   const ready = resolveBun();
@@ -123,7 +121,7 @@ test("an applied executable that changed, went missing or resolves outside the t
     throw new Error(`bun isn't ready: ${ready.status}`);
   }
   const { path, identity } = ready;
-  const tools = toolsState(await readOffice(office));
+  const tools = toolsState((await readUnit(office)).office);
   const recorded = sha(script("core:bun", "1.4.4"));
   const fixed = await active();
   const ambient = join(dir, "ambient/bun");
@@ -164,15 +162,16 @@ test("an applied executable that changed, went missing or resolves outside the t
     expect(await apply(fakeMise())).toEqual({ lines: [], failures: [] });
     expect(await active()).toEqual(fixed);
 
-    // With Socket Firewall off in office.yaml, up that has nothing to select or stage runs no mise and succeeds.
-    write(join(office, "office.yaml"), readFileSync(join(office, "office.yaml"), "utf8").replace("minimum_release_age: 3d\n", `minimum_release_age: 3d\ntools:\n  sfw: { version: ${defaultPins.sfw.version}, enabled: false }\n`));
-    const config = await readOffice(office);
+    // With Socket Firewall off in Standard.tools, up that has nothing to select or stage runs no mise and succeeds.
+    writeUnit(office, { packages: ["alpha"], standard: { tools: { sfw: { track: "release", enabled: false } } } });
+    const { office: config, gather } = await readUnit(office);
+    await run(pin(config));
     const pinned = join(dir, "pinned-mise");
 
     write(pinned, "");
     const quiet = fakeMemory(pinnedWorld(pinned));
 
-    expect(await run(reconcileTools(config, await run(gatherPackages(config, { machine: true })), { upgrade: true }).pipe(Effect.provide(quiet.layer)))).toEqual({ lines: [], failures: [] });
+    expect(await run(reconcileTools(config, gather, { upgrade: true }).pipe(Effect.provide(quiet.layer)))).toEqual({ lines: [], failures: [] });
     expect(quiet.calls.map(call => call.operation).filter(operation => !["executable", "version", "registry"].includes(operation))).toEqual([]);
   } finally {
     process.env.PATH = saved;
@@ -207,7 +206,7 @@ test("a managed install is fresh and contained: mise naming a file outside its n
   await seeded();
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
-  await sync(await readOffice(office), { scope: "packages" });
+  await syncUnit(office);
   await lock({ "core:bun": { version: "1.4.4" } });
   const before = await active();
   const outside = join(dir, "outside/bun");
@@ -215,8 +214,7 @@ test("a managed install is fresh and contained: mise naming a file outside its n
   write(outside, script("core:bun", "1.4.4"));
   chmodSync(outside, 0o755);
   const mise = fakeMise({}, { toolExecutable: () => Effect.succeed(outside) });
-  const config = await readOffice(office);
-  const gathered = await run(gatherPackages(config, { machine: true }));
+  const { office: config, gather: gathered } = await readUnit(office);
   const result = await run(applyTools(config, gathered.packages, { mise: { argv: ["sfw", "mise"] }, registry, upgrade: false }).pipe(Effect.provide(mise.layer)));
   const [{ isolation }] = installsOf(mise);
 
@@ -230,16 +228,16 @@ test("activation switches one link: the record and PATH name the same generation
   await seeded();
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
-  await sync(await readOffice(office), { scope: "packages" });
+  await syncUnit(office);
   await lock({ "core:bun": { version: "1.4.4" } });
-  const tools = toolsState(await readOffice(office));
+  const tools = toolsState((await readUnit(office)).office);
   const fixture = await active();
 
   expect((await apply(fakeMise())).failures).toEqual([]);
   const generation = realpathSync(currentLink(tools));
 
   expect(dirname(realpathSync(activeRecord(tools)))).toBe(generation);
-  expect(realpathSync(projectionPath(await readOffice(office)))).toBe(join(generation, "bin"));
+  expect(realpathSync(projectionPath((await readUnit(office)).office))).toBe(join(generation, "bin"));
   // The generation replaced is removed; nothing else in the tools folder is.
   expect(existsSync(fixture.projection ?? "")).toBe(false);
   expect(existsSync(join(tools, "fixture"))).toBe(true);
@@ -249,7 +247,7 @@ test("activation switches one link: the record and PATH name the same generation
   mkdirSync(currentLink(tools));
   requires("beta", "aqua:sharkdp/bat", "0.26.1", "bat");
   select("alpha", "beta");
-  await sync(await readOffice(office), { scope: "packages" });
+  await syncUnit(office);
   await lock({ "core:bun": { version: "1.4.4" }, "aqua:sharkdp/bat": { version: "0.26.1" } });
   const generations = readdirSync(join(tools, "generations"));
   const refused = fakeMise();

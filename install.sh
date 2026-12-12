@@ -115,5 +115,5 @@ case ":$PATH:" in
 esac
 
 say ""
-say "Next: office init <folder> --name <name>, review its office.yaml, then office setup in that folder."
+say "Next: office init <folder> --name <name>, review office.ts and the dependency policy, then run office install --resolve --office . and office pin in that folder."
 say "With an AI agent: https://github.com/$repo/blob/main/INSTALL.md"

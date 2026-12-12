@@ -1,8 +1,8 @@
 import { join } from "node:path";
-import { watchAppliedSettingsAs } from "@office/sdk/applied-settings";
+import { readAppliedSettingsAs } from "@office/core/sdk/applied-settings";
 import type { Plugin } from "@opencode/plugin/effect";
 import { Agent, Model } from "@opencode/plugin/effect";
-import { Cause, Effect, Result, Stream } from "effect";
+import { Cause, Effect } from "effect";
 import type { Maintenance } from "../settings.ts";
 import { Settings } from "../settings.ts";
 
@@ -17,7 +17,7 @@ export interface MaintenanceHost {
   readonly session: Pick<Plugin.Context["session"], "list" | "create" | "switchModel">;
 }
 
-export const startMaintenance = (ctx: MaintenanceHost, root: string) =>
+export const startMaintenance = (ctx: MaintenanceHost, root: string, packageDir: string) =>
   Effect.gen(function* () {
     const { directory, workspaceID } = ctx.location;
     if (directory !== root || workspaceID !== undefined) {
@@ -30,7 +30,7 @@ export const startMaintenance = (ctx: MaintenanceHost, root: string) =>
       return;
     }
 
-    const folder = join(root, ".office/packages/knowledge/maintenance");
+    const folder = join(packageDir, "maintenance");
     const prompt = [
       coordinatorInstruction,
       `Read ${JSON.stringify(join(folder, "RUN.md"))} and follow its instructions for this run.`,
@@ -106,11 +106,9 @@ export const startMaintenance = (ctx: MaintenanceHost, root: string) =>
       }
     });
 
-    yield* watchAppliedSettingsAs(root, packageName, Settings).pipe(
-      Stream.runForEach(result => Result.isFailure(result)
-        ? Effect.logWarning("knowledge_maintenance.settings_failed", result.failure)
-        : reconcile(result.success.maintenance).pipe(Effect.catch(error => Effect.logError("knowledge_maintenance.reconcile_failed", error)))),
-      Effect.catchCauseIf(cause => !Cause.hasInterrupts(cause), cause => Effect.logError("knowledge_maintenance.watch_failed", cause)),
+    yield* readAppliedSettingsAs(root, packageName, Settings).pipe(
+      Effect.flatMap(settings => reconcile(settings.maintenance)),
+      Effect.catchCauseIf(cause => !Cause.hasInterrupts(cause), cause => Effect.logError("knowledge_maintenance.reconcile_failed", cause)),
       Effect.forkScoped({ startImmediately: true }),
     );
   });

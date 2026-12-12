@@ -2,15 +2,17 @@ import { afterEach, beforeEach } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Schema } from "effect";
+import { Effect, Layer } from "effect";
 
-import { gatherPackages } from "../../src/gather.ts";
-import { machineReport } from "../../src/features/machine/owned-files.ts";
+import { publishUnit, readUnit, unitMise, unitPackage, unitProject, writeUnit } from "./typed-unit.ts";
+import { publishedView } from "../../src/gather.ts";
+import { syncTools } from "../../src/features/mise-integration/delivery.ts";
+import { changeText } from "../../src/lib/change.ts";
+import { machineReport, syncMachine } from "../../src/features/machine/owned-files.ts";
 import { machineDirVariable, machineRecordVariable, miseConfigVariable } from "../../src/lib/env.ts";
 import { machineReconciliation } from "../../src/features/machine/plan.ts";
-import { definitionText, sharedToolsLock, writePackage } from "./test-package.ts";
-import { run } from "./effect.ts";
-import { readOffice } from "./office.ts";
+import { fakeGitHubReleases } from "./github-releases.ts";
+import { expectOfficeError, failureOf, run } from "./effect.ts";
 
 export function machineFixture({ scratchHome = false } = {}) {
   const fixture = { dir: "", office: "", confD: "" };
@@ -58,29 +60,36 @@ export function write(path: string, content: string): void {
   writeFileSync(path, content);
 }
 
-export async function reportMachine(at: string) {
-  const config = await readOffice(at);
-  const gathered = await run(gatherPackages(config, { machine: true }));
-
-  return run(machineReport(config, await run(machineReconciliation), gathered.complete ? gathered : undefined));
+export async function machineOffice(dir: string) {
+  return (await readUnit(dir)).office;
 }
 
-export const host = "opencode:\n  url: http://127.0.0.1:49999\n";
-
-/** A local package demo with a mise fragment, and an owner machine.toml. */
-export function makeOffice(at: string, { name = "t", opencode = "", packages = "packages:\n  - name: demo\n", firewall = false } = {}): void {
-  write(join(at, "office.yaml"), `name: ${name}\n${opencode}${firewall ? "" : "tools:\n  sfw: { enabled: false }\n"}${packages}`);
-  writePackage(join(at, "packages/demo/office.ts"), definitionText(`{
-    setup: ctx => installs.add(ctx, { name: "install", description: "Demo", destination: "~/.local/bin/demo", ready: "~/.local/bin/demo", script: "scripts/install.ts", executable: true }),
-  }`, 'const installs = Registry.define({ id: "mise-integration.installs", schema: Schema.Struct({}) });'));
-  write(join(at, "packages/demo/scripts/install.ts"), "");
-  write(join(at, "machine.toml"), '# The office\'s own.\n[tools]\njq = "1.8.0"\n');
-  write(join(at, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
+export async function machineUnitReport(dir: string) {
+  const { office, gather } = await readUnit(dir);
+  return run(machineReport(office, await run(machineReconciliation), publishedView(office, gather)));
 }
 
-/** An office with an optional demo host block and no demo tools. */
-export function makeEnvironmentOffice(office: string, { firewall = true, path = [], env = {}, tools = "" }: { firewall?: boolean; path?: Array<string>; env?: Record<string, Schema.Json>; tools?: string } = {}): void {
-  write(join(office, "office.yaml"), `name: t\n${firewall ? tools : `tools:\n${tools.replace(/^tools:\n/, "")}  sfw: { enabled: false }\n`}packages:\n  - name: demo\n`);
-  writePackage(join(office, "packages/demo/office.ts"), definitionText(JSON.stringify({ host: { path, env } })));
-  write(join(office, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
+export function makeMachineUnit(dir: string, { name = "t", demo = true } = {}) {
+  writeUnit(dir, {
+    identity: { name, state: join(dirname(dir), "state") },
+    standard: { tools: { sfw: { track: "release", enabled: false } } },
+    packages: demo ? ["demo"] : [],
+  });
+  unitPackage(dir, "demo", `{
+    setup: ctx => mise.installs.add(ctx, { name: "install", description: "Demo", destination: "~/.local/bin/demo", ready: "~/.local/bin/demo", script: "scripts/install.ts", executable: true }),
+  }`, 'import { mise } from "@office/core/mise-integration/handles";', ["mise-integration"]);
+  write(join(dir, "packages/demo/scripts/install.ts"), "");
+  write(join(dir, "machine.toml"), '# The office\'s own.\n[tools]\njq = "1.8.0"\n');
+}
+
+export async function syncMachineUnit(dir: string, minimumReleaseAgeHours = 72) {
+  const { office, gather } = await run(unitProject(dir, minimumReleaseAgeHours).pipe(Effect.provide(unitMise(dir))));
+  const published = publishedView(office, gather);
+  const fragments = await run(syncTools(office, published.packages, [...published.selected]));
+  const machine = await run(syncMachine(office, await run(machineReconciliation), published));
+  return [...fragments, ...machine].map(changeText);
+}
+
+export async function expectSyncRefusal(dir: string, message: string) {
+  expectOfficeError(await failureOf(publishUnit(dir).pipe(Effect.provide(Layer.merge(unitMise(dir), fakeGitHubReleases().layer)))), message);
 }

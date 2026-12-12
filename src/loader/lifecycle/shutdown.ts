@@ -1,41 +1,22 @@
-// `office down`'s part for packages, run in a reader bound to the published package set: the one
-// exception to "nothing loads from a set that fails its checks". Every check made before an import
-// runs on the whole selection as for any reader; a package that fails one, and every package that
-// depends on it at any depth (through a selected optional provider too), is left out unimported. The rest are imported providers first, a
-// package whose provider failed to import is left out unimported too, and each that has a `down`
-// gets its settings, checked against its own schema, and the host helpers. No `setup` runs, so
-// there are no registries. Every package left out is named, and the reader exits 1; the kernel's
-// own shutdown runs in the process that started this one, whatever happens here.
-import { Effect, Result } from "effect";
+import { pathToFileURL } from "node:url";
+import { Effect, Result, Schema } from "effect";
 
+import { canonicalJson } from "../../../sdk/applied-settings.ts";
+import { loadSelection, Office as Project, replayDeclaration } from "../../../sdk/selection.ts";
+import { Identity } from "../../../sdk/selection-data.ts";
+import { absolute, digest, reader, savePrivate } from "../../launcher/records.ts";
+import { sha256 } from "../../lib/hash.ts";
 import { officeInfo, packageHost, packageLines } from "../../lifecycle-inputs.ts";
-import { machineData } from "../../office.ts";
-import type { Office } from "../../office.ts";
-import { definitionGate, installedDefinition } from "../definitions/inventory.ts";
-import { schemaSettings } from "../definitions/settings.ts";
-import { importEdges, readPackageJson } from "../sources/manifest.ts";
-import { resolvePackages, selectedNames } from "../sources/selection.ts";
-import type { ResolvedPackage } from "../sources/selection.ts";
+import { loadOffice, machineData, OfficeError } from "../../office.ts";
+import type { Installation } from "../../project/receipt.ts";
+import { Name } from "../../schema.ts";
+import { authoringPaths } from "../../typed-publication/inputs.ts";
+import { Binding, bindingSource, matchesBinding, readCompleted } from "../../typed-publication/record.ts";
+import type { Completed } from "../../typed-publication/record.ts";
+import { effectDefinition, sameEffect } from "../definitions/inventory.ts";
 import type { PackageManifest } from "../sources/manifest-schema.ts";
+import { parseManifest } from "../sources/manifest-schema.ts";
 import { say } from "../../report/index.ts";
-
-/**
- * Each package's import edges, for those whose package.json reads: its optional providers office.yaml
- * `selected` included, even one resolution left out for an ownership conflict.
- */
-const dependencies = Effect.fnUntraced(function* (packages: Array<ResolvedPackage>, selected: ReadonlySet<string>) {
-  const declared = new Map<string, Array<string>>();
-
-  for (const item of packages) {
-    const json = yield* readPackageJson(item.dir, item.entry.name, item.kind);
-
-    if (Result.isSuccess(json)) {
-      declared.set(item.entry.name, importEdges(json.success, selected));
-    }
-  }
-
-  return declared;
-});
 
 /** Adds to `left` every package that depends on one in it, at any depth, with why. */
 function dependents(left: Map<string, string>, declared: ReadonlyMap<string, ReadonlyArray<string>>): void {
@@ -55,18 +36,18 @@ function dependents(left: Map<string, string>, declared: ReadonlyMap<string, Rea
 }
 
 /** `packages` providers first where their declarations allow; a cycle keeps selection order. */
-function loadingOrder(packages: Array<ResolvedPackage>, declared: ReadonlyMap<string, ReadonlyArray<string>>): Array<ResolvedPackage> {
-  const byName = new Map(packages.map(item => [item.entry.name, item]));
-  const ordered: Array<ResolvedPackage> = [];
+function loadingOrder<T>(packages: ReadonlyArray<T>, declared: ReadonlyMap<string, ReadonlyArray<string>>, name: (item: T) => string): Array<T> {
+  const byName = new Map(packages.map(item => [name(item), item]));
+  const ordered: Array<T> = [];
   const seen = new Set<string>();
 
-  const visit = (item: ResolvedPackage) => {
-    if (seen.has(item.entry.name)) {
+  const visit = (item: T) => {
+    if (seen.has(name(item))) {
       return;
     }
-    seen.add(item.entry.name);
+    seen.add(name(item));
 
-    for (const dependency of declared.get(item.entry.name) ?? []) {
+    for (const dependency of declared.get(name(item)) ?? []) {
       const provider = byName.get(dependency);
 
       if (provider) {
@@ -84,86 +65,185 @@ function loadingOrder(packages: Array<ResolvedPackage>, declared: ReadonlyMap<st
   return ordered;
 }
 
-/**
- * Runs each loadable package's `down`; succeeds with whether every package took part: false when
- * any was left out or its `down` failed or returned something other than lines.
- */
-export const shutdownPackages = Effect.fn("shutdown.shutdownPackages")(function* (office: Office) {
-  const resolved = yield* resolvePackages(office, undefined, true);
+const HookRun = Schema.Struct({
+  token: Schema.NonEmptyString, graph: digest, coreRevision: Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/)),
+  identity: Identity, state: absolute, server: Schema.optionalKey(Schema.NonEmptyString),
+  packages: Schema.Array(Binding), owners: Schema.Array(Name),
+});
+type HookRun = typeof HookRun.Type;
+
+const Stops = Schema.Struct({ format: Schema.Literal(1), root: absolute, runs: Schema.Array(HookRun), checksum: digest });
+const readStops = reader("pending-hooks", Stops);
+const invalid = (message: string) => new OfficeError({ message });
+
+function snapshot(record: Completed, owners: ReadonlyArray<string>): HookRun {
+  const { token, graph, coreRevision, identity, packages, office } = record;
+  const run = { token, graph, coreRevision, identity, packages, state: office.state, owners };
+  return office.secrets?.server ? { ...run, server: office.secrets.server } : run;
+}
+
+const pending = Effect.fnUntraced(function* (root: string) {
+  const data = yield* readStops(root);
+  const runs = data?.runs ?? [];
+  const owners = runs.flatMap(run => run.owners);
+  if ((data && (data.root !== root || data.checksum !== sha256(canonicalJson(runs)))) || owners.length !== new Set(owners).size || runs.some(run => {
+    const ids = new Set(run.packages.map(pkg => pkg.id));
+    return run.state === root || run.state.startsWith(root + "/") || run.packages.length !== ids.size ||
+      run.owners.some(name => !ids.has(name)) || run.packages.some(pkg => pkg.id !== pkg.metadata.id ||
+        [...pkg.requires, ...pkg.active.map(edge => edge.provider)].some(name => !ids.has(name)));
+  })) {
+    return yield* invalid(`Inconsistent pending hook record for ${root}`);
+  }
+  return runs;
+});
+
+const save = (root: string, runs: ReadonlyArray<HookRun>) => savePrivate(root, "pending-hooks", {
+  format: 1, root, runs, checksum: sha256(canonicalJson(runs)),
+});
+const without = (runs: ReadonlyArray<HookRun>, owner: string) => runs.flatMap(run => {
+  const owners = run.owners.filter(name => name !== owner);
+  return owners.length ? [{ ...run, owners }] : [];
+});
+
+/** Record the binding before the hook, including when the hook only partly starts. */
+export const pendingHook = Effect.fn("shutdown.pendingHook")(function* (record: Completed, owner: string) {
+  if (!record.packages.some(item => item.id === owner)) {
+    return yield* invalid(`Cannot bind unrecorded package ${owner} for shutdown`);
+  }
+  const runs = without(yield* pending(record.root), owner);
+  const current = runs.find(run => run.token === record.token);
+  const owners = [...(current?.owners ?? []), owner];
+  yield* save(record.root, [...runs.filter(run => run !== current), snapshot(record, owners)]);
+});
+
+export const checkRetirement = Effect.fn("shutdown.checkRetirement")(function* (dir: string, selected: ReadonlySet<string>) {
+  const retired = (yield* pending(dir)).flatMap(run => run.owners.filter(owner => !selected.has(owner)));
+  if (retired.length) {
+    return yield* invalid(`Cannot retire ${retired.join(", ")} with pending down hooks; restore matching code and run office down before removing them`);
+  }
+});
+
+const restoreOne = Effect.fnUntraced(function* (root: string, run: HookRun, item: typeof Binding.Type, file: string, ids: ReadonlySet<string>) {
+  const url = pathToFileURL(file).href;
+  const selection = yield* Effect.tryPromise({
+    try: () => loadSelection(async () => ({
+      default: Project.define(run.identity, Effect.asVoid(replayDeclaration(url, await import(url), item.input))),
+    }), root),
+    catch: cause => invalid(cause instanceof Error ? cause.message : String(cause)),
+  });
+  const [actual] = selection.packages;
+  if (!actual || selection.packages.length !== 1 || !matchesBinding(actual, item, ids)) {
+    return yield* invalid("declaration or settings changed");
+  }
+  const parsed = yield* Effect.try({
+    try: () => parseManifest(item.id, effectDefinition(item.id, actual.definition)),
+    catch: cause => invalid(String(cause)),
+  });
+  return yield* Effect.fromResult(Result.mapError(parsed, errors => invalid(errors.join("; "))));
+});
+
+const stopRun = Effect.fnUntraced(function* (installation: Installation, run: HookRun, paths: ReadonlySet<string> | undefined, fallback?: Completed) {
+  const { root } = installation;
+  const ids = new Set(run.packages.map(item => item.id));
+  const declared = new Map(run.packages.map(item => [item.id, [...item.requires, ...item.active.map(edge => edge.provider)]]));
+  const needed = new Set(run.owners);
+  for (const owner of needed) {
+    for (const dependency of declared.get(owner) ?? []) {
+      needed.add(dependency);
+    }
+  }
+  const items = run.packages.filter(item => needed.has(item.id));
   const left = new Map<string, string>();
-  const leave = (name: string, why: string) => left.set(name, left.has(name) ? `${left.get(name)}; ${why}` : why);
-
-  for (const problem of [...resolved.problems, ...yield* definitionGate(office, resolved.packages)]) {
-    for (const name of problem.packages) {
-      leave(name, problem.message);
-    }
-  }
-
-  const declared = yield* dependencies(resolved.packages, selectedNames(office));
-
-  dependents(left, declared);
-  const imported: Array<{ item: ResolvedPackage; manifest: PackageManifest; file: string }> = [];
-
-  for (const item of loadingOrder(resolved.packages, declared)) {
-    const name = item.entry.name;
-
-    if (left.has(name)) {
-      continue;
-    }
-    const provider = (declared.get(name) ?? []).find(dependency => left.has(dependency));
-
-    // Its provider didn't import: importing it would load the provider again.
-    if (provider !== undefined) {
-      left.set(name, `depends on package ${provider}, which is left out`);
-      continue;
-    }
-
-    const read = yield* installedDefinition(office, item);
-
-    if (Result.isSuccess(read)) {
-      imported.push({ item, ...read.success });
+  const files = new Map<string, string>();
+  const manifests = new Map<string, PackageManifest>();
+  for (const item of items) {
+    const checked = yield* Effect.result(Effect.gen(function* () {
+      if (installation.graph !== run.graph || installation.coreRevision !== run.coreRevision) {
+        return yield* invalid("installed graph changed");
+      }
+      const source = yield* bindingSource(installation, item, paths);
+      if (source.digest !== item.digest) {
+        return yield* invalid("package contents changed");
+      }
+      yield* sameEffect(source.file);
+      return source.file;
+    }));
+    if (Result.isFailure(checked)) {
+      left.set(item.id, checked.failure.message);
     } else {
-      left.set(name, read.failure.join("; "));
+      files.set(item.id, checked.success);
     }
   }
-
-  // A provider that failed after its dependent imported (a cycle): no dependent's `down` runs either.
   dependents(left, declared);
-  let ok = left.size === 0;
-
-  // What a package left out installed, such as its host timers, stays until its down runs.
-  for (const [name, why] of left) {
-    yield* say(`package ${name}: left out of shutdown, so what it installed, such as its timers, stays installed: ${why}`);
+  for (const item of loadingOrder(items, declared, pkg => pkg.id)) {
+    const file = files.get(item.id);
+    if (!file || left.has(item.id)) {
+      continue;
+    }
+    const read = yield* Effect.result(restoreOne(root, run, item, file, ids));
+    if (Result.isFailure(read)) {
+      left.set(item.id, read.failure.message);
+      dependents(left, declared);
+    } else {
+      manifests.set(item.id, read.success);
+    }
   }
 
-  for (const { item, manifest, file } of imported) {
-    const name = item.entry.name;
-    const down = manifest.down?.bind(manifest);
-
-    if (!down || left.has(name)) {
+  const office = yield* loadOffice(root, {
+    name: run.identity.name, state: run.state, plugins: [], packages: [], secrets: run.server ? { server: run.server } : {},
+  });
+  const problems = [...left].flatMap(([id, why]) => needed.has(id) ? [`package ${id}: left out of shutdown: ${why}`] : []);
+  for (const item of items) {
+    const name = item.id;
+    if (!run.owners.includes(name) || left.has(name)) {
       continue;
     }
-    const settings = schemaSettings(item, manifest, file);
-
-    if (Result.isFailure(settings)) {
-      yield* say(`package ${name}: its down didn't run: ${settings.failure.join("; ")}`);
-      ok = false;
+    const down = manifests.get(name)?.down;
+    if (!down) {
+      if (!fallback) {
+        problems.push(`package ${name}: missing recorded down hook`);
+      }
       continue;
     }
-
     const host = yield* packageHost(office, name);
-    const result = yield* packageLines(name, "down", () => down({ office: officeInfo(office), machineData: machineData(office, name), settings: settings.success, host }));
-
+    const result = yield* packageLines(name, "down", () => down({
+      office: officeInfo(office), machineData: machineData(office, name), settings: structuredClone(item.settings), host,
+    }));
     if (!result.ok) {
-      yield* say(result.problem);
-      ok = false;
+      if (fallback) {
+        yield* pendingHook(fallback, name);
+      }
+      problems.push(result.problem);
       continue;
     }
-
+    if (!fallback) {
+      yield* save(root, without(yield* pending(root), name));
+    }
     for (const line of result.lines) {
       yield* say(line);
     }
   }
+  return problems;
+});
 
-  return ok;
+/** The launcher always attempts its independent native shutdown, even on failure here. */
+export const shutdownApplied = Effect.fn("shutdown.applied")(function* (installation: Installation) {
+  const { root } = installation;
+  const runs = yield* pending(root);
+  const started = new Set(runs.flatMap(run => run.owners));
+  const completed = yield* Effect.result(readCompleted(installation));
+  const paths = installation.collections.some(item => !item.commit) ? yield* authoringPaths(root) : undefined;
+  const problems: Array<string> = [];
+  for (const run of runs) {
+    problems.push(...yield* stopRun(installation, run, paths));
+  }
+  if (Result.isFailure(completed)) {
+    problems.push(completed.failure.message);
+  } else {
+    const others = completed.success.packages.map(item => item.id).filter(id => !started.has(id));
+    problems.push(...yield* stopRun(installation, snapshot(completed.success, others), paths, completed.success));
+  }
+  if (problems.length) {
+    return yield* invalid(`${problems.join("; ")}; restore matching code and run office down again`);
+  }
 });

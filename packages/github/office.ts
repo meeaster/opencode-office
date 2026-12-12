@@ -1,9 +1,9 @@
 import { Effect, Schema } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { opencode } from "@office/opencode";
-import { Package } from "@office/sdk";
-import { secrets } from "@office/secrets";
-import { tools } from "@office/tools";
+import { opencode } from "@office/core/opencode/handles";
+import { Package } from "@office/core/sdk";
+import { secrets } from "@office/core/secrets/handles";
+import { tools } from "@office/core/tools/handles";
 
 /** Whether a Docker daemon answers `docker info`; act runs workflows in it, and the office doesn't manage it. */
 const dockerAnswers = Effect.gen(function* () {

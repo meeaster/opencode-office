@@ -1,4 +1,4 @@
-import type { OfficeInfo } from "@office/sdk";
+import type { OfficeInfo } from "@office/core/sdk";
 
 export const powershell = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
 export const target = "x86_64-pc-windows-msvc";

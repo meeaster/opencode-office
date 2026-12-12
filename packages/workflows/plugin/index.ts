@@ -6,7 +6,7 @@ import type { PermissionDomain } from "@opencode/plugin/effect/permission";
 import type { SessionDomain } from "@opencode/plugin/effect/session";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import type { ToolDomain } from "@opencode/plugin/effect/tool";
-import { officeRootOf, packageFolderOf } from "@office/sdk/applied-settings";
+import { officeRootOf, packageFolderOf } from "@office/core/sdk/applied-settings";
 import { runtime } from "./runtime.ts";
 import type { Observation, followed } from "./tracker.ts";
 import type { ModelDomain } from "@opencode/plugin/effect/model";

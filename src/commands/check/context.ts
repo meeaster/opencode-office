@@ -1,10 +1,9 @@
+import { join } from "node:path";
 import { Effect, Schema } from "effect";
 
 import { appliedState } from "../../applied-settings.ts";
 import type { AppliedState } from "../../applied-settings.ts";
-import { contributedAssets } from "../../features/opencode/assets.ts";
-import { withPluginPlan } from "../../features/opencode/delivery.ts";
-import type { PluginPlan } from "../../features/opencode/delivery.ts";
+import type { DesiredProject } from "../../desired.ts";
 import type { Gathered } from "../../gather.ts";
 import type { Office } from "../../office.ts";
 
@@ -22,19 +21,27 @@ export type Report = (ok: boolean | "warn", name: string, detail: string) => Eff
 /** One check as `office check` prints it. */
 export const checkLine = (ok: boolean | "warn", name: string, detail: string) => `${ok === "warn" ? "WARN" : ok ? "ok  " : "FAIL"} ${name}: ${detail}`;
 
-/**
- * What one `office check` gathered, shared by every check: the packages with their plugin plan
- * (what they register now when the gathering is complete, else what the last sync applied),
- * and `claims` only when the gathering is complete (what every package claims is known).
- */
-export type Context = { gathered: Gathered; loaded: PluginPlan; claims?: Gathered; applied: AppliedState };
+type Selection = Pick<DesiredProject, "access" | "origins">;
+export type Context = { desired: Selection; gathered: Gathered; loaded: ReturnType<typeof typedPlan>; applied: AppliedState };
 
-export const context = Effect.fn("check.context")(function* (office: Office, gathered: Gathered) {
-  const assets = gathered.complete ? contributedAssets(gathered.entries) : undefined;
+function typedPlan(gathered: Gathered) {
+  const plugins = new Set<string>();
+  const panels = new Map<string, string>();
+  for (const { entry: { name }, dir } of gathered.packages) {
+    const assets = gathered.assets.get(name);
+    if (assets?.server) {
+      plugins.add(name);
+    }
+    if (assets?.panel) {
+      panels.set(name, join(dir, assets.panel));
+    }
+  }
+  return { plugins, panels };
+}
 
+export const context = Effect.fn("check.context")(function* (office: Office, gathered: Gathered, desired: Selection) {
   return {
-    gathered, loaded: yield* withPluginPlan(office, gathered.inventory, assets),
-    claims: gathered.complete ? gathered : undefined,
+    gathered, desired, loaded: typedPlan(gathered),
     // Read once, for every report about what sessions get; check never writes it.
     applied: yield* appliedState(office),
   } satisfies Context;

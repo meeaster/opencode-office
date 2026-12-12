@@ -1,8 +1,3 @@
-// The repos package's settings: the office's working repositories, each a checkout at
-// `repos/<name>/`. office decodes office.yaml's entry with `settingsSchema` before the definition
-// runs; `readEntries` decodes with the same schema, in the package's own words, and adds the one
-// rule the schema leaves out (each name once), because the access declaration gets office.yaml's
-// settings unchecked, before any package set exists.
 import { Effect, Predicate, Result, Schema, SchemaIssue } from "effect";
 
 /** Where working checkouts live, relative to the office root. */
@@ -79,7 +74,7 @@ function wording(issue: SchemaIssue.Issue, list: unknown): string {
   return field === undefined ? `${where}: ${message}` : `${where}: ${String(field)} ${message}`;
 }
 
-/** The entries of office.yaml's unchecked settings, in its order, or the first problem, naming the entry. */
+/** The entries of the access declaration's settings, in its order, or the first problem, naming the entry. */
 export function readEntries(settings: { readonly entries?: unknown }): Result.Result<ReadonlyArray<Entry>, string> {
   const list = settings.entries ?? [];
   const decoded = Schema.decodeUnknownResult(Entries)(list, { onExcessProperty: "error" });

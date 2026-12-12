@@ -55,7 +55,7 @@ export const rootSession = Effect.fn("check.rootSession")(function* (office: Off
       }
     }
 
-    const plugins = [...run.loaded.plugins.keys(), ...linkedClones.map((plugin) => plugin.name)];
+    const plugins = [...run.loaded.plugins, ...linkedClones.map((plugin) => plugin.name)];
     const folder = `${base}/.opencode/plugins/`;
 
     // Each plugin OpenCode loaded from the root's .opencode/plugins/, by folder name.
@@ -74,7 +74,7 @@ export const rootSession = Effect.fn("check.rootSession")(function* (office: Off
       return state === undefined ? [`${name} not loaded`] : state.status === "active" ? [] : [`${name} failed: ${state.error ?? "no error given"}`];
     });
 
-    const movedLinks = plugins.filter(name => !states.has(name) && (run.loaded.plugins.get(name)?.kind === "link" || linkedClones.some(clone => clone.name === name)));
+    const movedLinks = linkedClones.map(clone => clone.name).filter(name => !states.has(name));
     const hint = movedLinks.length ? `; if sync just moved a link for ${movedLinks.join(", ")}, restart OpenCode to pick up its new target` : "";
 
     yield* report(pluginProblems.length === 0, "root: plugins", pluginProblems.length === 0 ? `${plugins.join(", ")} active` : pluginProblems.join("; ") + hint);

@@ -1,50 +1,52 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { sources } from "../../src/github.ts";
-import { updateConfig } from "../../src/office.ts";
-import { declaredAccess } from "../../src/loader/access.ts";
-import { failureOf, run } from "../support/effect.ts";
-import { readOffice } from "../support/office.ts";
+import { githubStep, planGithub, sources, unreachableSources } from "../../src/github.ts";
+import { resolveTools } from "../../src/schema.ts";
+import { capturingLog, run } from "../support/effect.ts";
 
-let dir: string;
+test("setup uses selected read and write declarations, leaves native credentials in place and explains an inaccessible source", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "office-github-"));
+  const original = process.env.GIT_ALLOW_PROTOCOL;
+  try {
+    process.env.GIT_ALLOW_PROTOCOL = "file";
+    const source = 'throw new Error("must not evaluate the owner again");\n';
+    writeFileSync(join(dir, "office.ts"), source);
+    const office = {
+      name: "demo", dir, state: dir, git: undefined, opencode: undefined,
+      plugins: [], packages: [], socketFirewall: true, tools: resolveTools({}),
+    };
+    const read = "https://github.com/example/handbook.git";
+    const write = "https://github.com/example/project.git";
+    const access = [
+      { owner: "skills", name: "source 2", url: read, access: "read" },
+      { owner: "repos", name: "project", url: write, access: "read-write" },
+    ] as const;
+    expect(sources(office)).toEqual([]);
+    const plan = await run(planGithub(office, access));
+    expect(plan.private).toEqual([
+      { what: "skills source 2", url: read, pushes: false },
+      { what: "repos project", url: write, pushes: true },
+    ]);
+    expect(plan.pushes).toEqual([{ what: "repos project", url: write, pushes: true }]);
 
-beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "office-github-"));
-});
-
-afterEach(() => {
-  rmSync(dir, { recursive: true, force: true });
-});
-
-test("office.yaml edits change only the fields they set, and an invalid value is never written", async () => {
-  const text = "# The office.\nname: demo # its name\nopencode: { url: http://127.0.0.1:49374 }\n\n# Plugins.\nplugins: []\n";
-
-  writeFileSync(join(dir, "office.yaml"), text);
-
-  const office = await run(updateConfig(await readOffice(dir), [[["git", "name"], "Demo: Person"], [["git", "email"], "demo@example.com"]]));
-
-  expect(office.git).toEqual({ name: "Demo: Person", email: "demo@example.com" });
-  expect(readFileSync(join(dir, "office.yaml"), "utf8")).toBe(`${text}git:\n  name: "Demo: Person"\n  email: demo@example.com\n`);
-
-  writeFileSync(join(dir, "office.yaml"), `${text}git:\n  name: "Demo: Person"\n  email: demo@example.com # who commits\n`);
-  await run(updateConfig(office, [[["git", "credentials"], "gh"], [["git", "email"], "other@example.com"]]));
-  expect(readFileSync(join(dir, "office.yaml"), "utf8")).toBe(`${text}git:\n  name: "Demo: Person"\n  email: other@example.com # who commits\n  credentials: gh\n`);
-
-  const saved = readFileSync(join(dir, "office.yaml"), "utf8");
-
-  expect((await failureOf(updateConfig(office, [[["git", "email"], "not an email"]]))).message).toContain("git.email");
-  expect(readFileSync(join(dir, "office.yaml"), "utf8")).toBe(saved);
-});
-
-test("setup reads the skills package's Git sources, from its access declaration, with the others; a folder source or no skills package adds none", async () => {
-  writeFileSync(join(dir, "office.yaml"), "name: demo\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: skills\n    settings:\n      sources:\n        - folder: skills\n        - { repo: https://example.com/handbook.git, ref: abc, skills: [{ name: review, path: review }] }\n");
-  const declared = await run(declaredAccess(await readOffice(dir)));
-
-  expect(declared).toEqual({ sources: [{ owner: "skills", name: "source 2", url: "https://example.com/handbook.git", access: "read" }], problems: [] });
-  expect(sources(await readOffice(dir), declared.sources)).toEqual([{ what: "skills source 2", url: "https://example.com/handbook.git", pushes: false }]);
-  writeFileSync(join(dir, "office.yaml"), "name: demo\nopencode: { url: http://127.0.0.1:49374 }\n");
-  expect(await run(declaredAccess(await readOffice(dir)))).toEqual({ sources: [], problems: [] });
+    const lines: Array<string> = [];
+    await run(capturingLog(githubStep(office, plan, undefined), lines));
+    expect(lines.join("\n")).toContain("native Git credentials");
+    await run(capturingLog(githubStep(office, { ...plan, private: [] }, undefined), lines));
+    expect(lines.join("\n")).toContain("repos project reads without a login, but agents can't push");
+    const problems = await run(unreachableSources(office, access));
+    expect(problems[0]).toContain(`skills source 2 (${read})`);
+    expect(problems[1]).toContain('git: { credentials: "gh" } in Office.define in office.ts');
+    expect(readFileSync(join(dir, "office.ts"), "utf8")).toBe(source);
+  } finally {
+    if (original === undefined) {
+      delete process.env.GIT_ALLOW_PROTOCOL;
+    } else {
+      process.env.GIT_ALLOW_PROTOCOL = original;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

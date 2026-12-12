@@ -1,6 +1,6 @@
 import { Effect, Result, Schema } from "effect";
-import { Package, PackageError } from "@office/sdk";
-import type { CommandInputs, Lifecycle, Problem } from "@office/sdk";
+import { Package, PackageError } from "@office/core/sdk";
+import type { CommandInputs, Lifecycle, Problem } from "@office/core/sdk";
 import { effectiveJobs, timerUnit } from "./effective.ts";
 import { cron } from "./handles.ts";
 import { JobName, ScriptPath } from "./rules.ts";

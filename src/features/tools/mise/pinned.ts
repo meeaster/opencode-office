@@ -1,28 +1,24 @@
-// The mise the office runs its shared tools with is a pinned runtime like the others: office.yaml's
-// `tools.mise` (and office.lock's digest) is what the office wants next, applied.json's is what it
-// runs (src/features/tools/registry.ts). `office setup --install-deps` installs the version it runs;
-// `office up --upgrade` installs a bump in host-tools and only then records it as applied.
+// Setup installs the applied mise, or the verified lock on a new machine.
+// Only up --upgrade switches an existing installation.
 import { Effect } from "effect";
 
 import type { Lock } from "../../../lock-schema.ts";
 import { OfficeError } from "../../../office.ts";
 import type { Office } from "../../../office.ts";
-import { progress } from "../../../report/index.ts";
+import { progress, say } from "../../../report/index.ts";
 import { claim, consentCommand } from "../../machine/record.ts";
 import { machineFolders } from "../../machine/paths.ts";
 import { GitHubReleases } from "../github-releases.ts";
 import { installMise } from "../mise-bootstrap.ts";
-import { hostMise, misePin } from "../registry.ts";
+import { hostMise } from "../registry.ts";
 import { hostPlatform, readApplied, wantedPins, writeApplied } from "../runtime-pins.ts";
-import { managedMisePath } from "../tools-root.ts";
+import { hostToolsRoot, managedMisePath } from "../tools-root.ts";
 
-/** The mise the shared tools of `office` run (`misePin`), with the digest office.lock or applied.json records for it, when one does. */
 export const pinnedMise = Effect.fn("pinnedMise.pinnedMise")(function* (office: Office) {
-  const { version } = yield* misePin(office);
-  const applied = (yield* readApplied(office))?.pins.mise;
-  const wanted = yield* wantedPins(office).pipe(Effect.map(pins => pins.mise), Effect.orElseSucceed(() => undefined));
+  const wanted = yield* wantedPins(office);
+  const applied = yield* readApplied(office);
 
-  return { version, digest: [applied, wanted].find(pin => pin?.version === version)?.digest };
+  return applied?.pins.mise ?? wanted.mise;
 });
 
 /** The SHA-256 a pin records for this machine's mise file, in hex: office.lock records linux-x64's only. */
@@ -69,4 +65,14 @@ export const applyMise = Effect.fn("pinnedMise.applyMise")(function* (office: Of
   }
 
   return lines;
+});
+
+/** Only setup with explicit install consent can reach this before shared-tool admission. */
+export const installRegistryMise = Effect.fn("pinnedMise.installRegistryMise")(function* (office: Office) {
+  const pin = yield* pinnedMise(office);
+  if ((yield* hostMise()).version === pin.version) {
+    return;
+  }
+  yield* say(`Installing verified mise ${pin.version} in ${hostToolsRoot(yield* machineFolders)} to read its registry`);
+  yield* installMise(yield* miseRelease(pin.version), lockedDigest(pin));
 });

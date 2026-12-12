@@ -1,18 +1,9 @@
-// The compiled-office fixture the opencode-scope end-to-end files share. Each file calls
-// scopeFixture() once, at the top level: it registers that file's own beforeAll/afterAll, so files
-// run in parallel each get their own executable and scratch folder.
-import { afterAll, beforeAll, expect, setDefaultTimeout } from "bun:test";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { expect, setDefaultTimeout } from "bun:test";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fixtureExecutable } from "../../../../test/support/compiled.fixture.ts";
-import { pinnedMise, pluginDefinition, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
+import { standardProgram, typedProject } from "../../../../test/support/typed-project.ts";
 
-/** Opt-in: an absolute OpenCode V2 launcher for the native check. */
-export const launcher = process.env.OFFICE_TEST_OPENCODE;
-
-/** Opt-in control: the compiled CLI from before plugin delivery refused owner folders (567252f). */
-export const control = process.env.OFFICE_TEST_PLUGIN_CONTROL;
+setDefaultTimeout(30_000);
 
 export function write(path: string, text: string) {
   mkdirSync(dirname(path), { recursive: true });
@@ -70,75 +61,69 @@ export function snapshot(dir: string) {
   return { ino, mode, entries };
 }
 
-export function scopeFixture() {
-  // An end-to-end test spawns the compiled office many times; under a parallel run it gets 30s, not Bun's 5s.
-  setDefaultTimeout(30_000);
+export async function fixture() {
+  const project = await typedProject();
+  const { dir, home, env } = project;
+  const builder = join(dir, "repos/builder");
+  const repo = join(builder, "sample");
+  const imports = join(home, "imports");
+  Object.assign(env, { SCOPE_IMPORTS: imports });
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(join(dir, "repos/sibling"), { recursive: true });
 
-  const sandbox = mkdtempSync(join(tmpdir(), "office-opencode-scope-"));
-  const office = join(sandbox, "bin/office");
-
-  beforeAll(async () => {
-    mkdirSync(dirname(office));
-    await fixtureExecutable(office);
-  }, 60_000);
-
-  afterAll(() => rmSync(sandbox, { recursive: true, force: true }));
-
-  function fixture(name: string, endpoint: string) {
-    const home = join(sandbox, name, "home");
-    const dir = join(sandbox, name, "office");
-    const builder = join(dir, "repos/builder");
-    const repo = join(builder, "sample");
-    const imports = join(home, "imports");
-    const registry = join(home, "registry");
-
-    const env = {
-      HOME: home, TMPDIR: tmpdir(), PATH: `${registry}:/usr/bin:/bin`, NO_COLOR: "1", GIT_CONFIG_NOSYSTEM: "1", GIT_ALLOW_PROTOCOL: "file",
-      XDG_DATA_HOME: join(home, "data"), XDG_CONFIG_HOME: join(home, "config"), XDG_CACHE_HOME: join(home, "cache"), XDG_STATE_HOME: join(home, "state"),
-      OFFICE_MACHINE_RECORD: join(home, "machine.json"), OFFICE_MACHINE_DIR: join(home, "machine"), OFFICE_MISE_CONFIG_DIR: join(home, "mise"),
-      OFFICE_APP_CONFIG_DIR: join(home, "app"), OFFICE_APP_PANELS_DIR: join(home, "panels"), OFFICE_SYSTEMD_USER_DIR: join(home, "units"),
-      DOCKER_HOST: `unix://${home}/absent.sock`, DBUS_SESSION_BUS_ADDRESS: `unix:path=${home}/no-bus`,
-      SCOPE_IMPORTS: imports,
-    };
-
-    pinnedMise(registry);
-    mkdirSync(repo, { recursive: true });
-    mkdirSync(join(dir, "repos/sibling"), { recursive: true });
-
-    // Two working repositories at the office's root, and a repository nested in one of them.
-    for (const checkout of [builder, repo, join(dir, "repos/sibling")]) {
-      expect(Bun.spawnSync(["git", "init", "-q", checkout], { env }).exitCode).toBe(0);
-    }
-
-    const yaml = `name: sample\nstate: ${home}/office-state\nopencode: {url: ${endpoint}}\n`;
-    const select = (selection: string) => write(join(dir, "office.yaml"), yaml + selection);
-    // The office package's shared tools recorded, so sync asks mise for no release.
-    write(join(dir, "office.lock"), sharedToolsLock());
-    select("packages: [{name: common}]\n");
-    writePackage(join(dir, "packages/common/office.ts"), pluginDefinition(), { dependencies: ["opencode"] });
-    write(join(dir, "packages/common/plugin/index.js"), command("shared-command"));
-    write(join(dir, ".opencode/opencode.jsonc"), rootConfig);
-    write(join(builder, ".opencode/opencode.jsonc"), repoConfig);
-    write(join(builder, "extensions/local/index.js"), command("builder-command"));
-    write(join(builder, ".opencode/plugins/independent.js"), command("native-command"));
-    write(join(repo, "opencode.json"), '{"commands":{"scope-setting":{"description":"direct-repo","template":"Repo"}}}');
-
-    const run = async (args: Array<string>, status = 0, executable = office) => {
-      const proc = Bun.spawn([executable, ...args], { cwd: dir, env: args.includes("inspect") ? { ...env, PATH: join(home, "empty") } : env, stdout: "pipe", stderr: "pipe" });
-      const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-
-      expect(code, stdout + stderr).toBe(status);
-
-      return stdout + stderr;
-    };
-
-    return { home, dir, builder, repo, imports, env, select, run };
+  // Two working repositories at the office's root, and a repository nested in one of them.
+  for (const checkout of [builder, repo, join(dir, "repos/sibling")]) {
+    expect(Bun.spawnSync(["git", "init", "-q", checkout], { env }).exitCode).toBe(0);
   }
 
-  return { sandbox, office, fixture };
+  const select = (edition?: string, remote?: string, endpoint?: string) => {
+    const opencode = {
+      plugins: remote ? [{ name: "imported", repo: remote }] : [],
+      server: endpoint ? { url: endpoint } : undefined,
+    };
+    project.write("office.ts", standardProgram(
+      edition ? 'import { Common } from "@fixture/local";' : "",
+      edition ? `yield* Common({ edition: ${JSON.stringify(edition)} });` : "",
+      JSON.stringify({ opencode }),
+    ));
+  };
+  select();
+  project.write("packages/local/index.ts", `
+    import { Effect, Schema } from "effect";
+    import { Package } from "@office/core/sdk";
+    import { opencode } from "@office/core/opencode/handles";
+    import { appendFileSync } from "node:fs";
+    export const Common = Package.declare(import.meta.url, { id: "common", description: "Fixture" }, Package.define({
+      settings: Schema.Struct({ edition: Schema.String }),
+      setup: ctx => Effect.gen(function* () {
+        appendFileSync(process.env.SCOPE_IMPORTS, "setup\\n");
+        const { edition } = ctx.settings;
+        if (edition === "none") return;
+        if (edition !== "panel") yield* opencode.plugins.add(ctx, { directory: edition === "basic" ? "plugin" : "extensions/server" });
+        if (edition === "duplicate") yield* opencode.plugins.add(ctx, { directory: "plugin" });
+        if (edition !== "basic" && edition !== "server") yield* opencode.panels.add(ctx, { file: edition === "escape" ? "../outside.cjs" : edition === "missing" ? "missing.cjs" : "desktop/built.cjs" });
+      }),
+    }));
+  `);
+  write(join(dir, "packages/local/plugin/index.js"), command("shared-command"));
+  write(join(dir, "packages/local/extensions/server/index.js"), command("custom-command"));
+  write(join(dir, "packages/local/desktop/built.cjs"), "// custom panel");
+  write(join(dir, ".opencode/opencode.jsonc"), rootConfig);
+  write(join(builder, ".opencode/opencode.jsonc"), repoConfig);
+  write(join(builder, "extensions/local/index.js"), command("builder-command"));
+  write(join(builder, ".opencode/plugins/independent.js"), command("native-command"));
+  write(join(repo, "opencode.json"), '{"commands":{"scope-setting":{"description":"direct-repo","template":"Repo"}}}');
+
+  const run = async (args: Array<string>, status = 0, cwd = dir) => {
+    const proc = Bun.spawn([project.exe, ...args], { cwd, env, stdout: "pipe", stderr: "pipe" });
+    const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    expect(code, stdout + stderr).toBe(status);
+    return stdout + stderr;
+  };
+  return { ...project, builder, repo, imports, select, run };
 }
 
-export type ScopeFixture = ReturnType<ReturnType<typeof scopeFixture>["fixture"]>;
+export type ScopeFixture = Awaited<ReturnType<typeof fixture>>;
 
 /** A Git remote holding `files` in one commit, selected as the plugins: entry `imported`. */
 export function pluginRemote(f: ScopeFixture, files: Record<string, string>) {
@@ -150,7 +135,7 @@ export function pluginRemote(f: ScopeFixture, files: Record<string, string>) {
   gitAt(remote, f.env, "init", "-q");
   gitAt(remote, f.env, "add", ".");
   gitAt(remote, f.env, "commit", "-qm", "plugin");
-  f.select(`plugins: [{name: imported, repo: ${remote}}]\n`);
+  f.select(undefined, remote);
 
   return remote;
 }

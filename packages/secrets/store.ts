@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { Effect, FileSystem, Option, Redacted, Result, Schema, Stream } from "effect";
 import type { SchemaAST } from "effect";
 import { ChildProcess } from "effect/process";
-import { PackageError } from "@office/sdk";
+import { PackageError } from "@office/core/sdk";
 
 /** Where an office is: its folder, and its state folder on this machine. */
 export type Place = { readonly dir: string; readonly state: string };
@@ -188,7 +188,7 @@ export const initializeIdentity = Effect.fn("secrets.initializeIdentity")(functi
 
 /**
  * The folder of the values the office's owner provides: every file in it is one owner's store, so
- * none is taken for a SOPS file the owner keeps in `secrets/` themselves, such as office.yaml's.
+ * none is taken for a SOPS file the owner keeps in `secrets/` themselves, such as office.ts's.
  */
 export const providedFolder = "secrets/provided";
 

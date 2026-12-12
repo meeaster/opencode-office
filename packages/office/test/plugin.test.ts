@@ -10,11 +10,9 @@ import type { SkillEditor } from "@opencode/plugin/effect/skill";
 import type { ToolEditor } from "@opencode/plugin/effect/tool";
 import { Effect, Schema } from "effect";
 
-import { writeAppliedSnapshot } from "../../../src/applied-settings.ts";
 import { hookHandler, mcpEditor, officePlugin, promptEvent, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import type { Host } from "../plugin/index.ts";
 import { officeInstructions } from "../plugin/instructions.ts";
-import { run } from "../../../test/support/effect.ts";
 
 let dir: string;
 let office: string;
@@ -42,10 +40,10 @@ const next = (waiting: Array<() => void>) => new Promise<void>(resolve => {
 
 /** The office plugin started with fake domains that apply skill transforms in registration order, as OpenCode does. */
 async function started(settings: { ignore_claude_synced_skills: boolean; ignore_skill_folders: Array<string> }) {
-  const plugin = await officePlugin<Host>("office", office, { office: settings });
+  const digest = "a".repeat(64);
+  const plugin = await officePlugin<Host>("office", office, { office: settings }, digest);
   const transforms: Array<(editor: SkillEditor) => void> = [];
   const registrations: Array<() => void> = [];
-  const reloads: Array<() => void> = [];
   const mcpReloads: Array<() => void> = [];
   const prompts: Array<(events: Partial<SessionHooks>) => Effect.Effect<void>> = [];
   const puts: Array<{ key: string; value: unknown }> = [];
@@ -81,7 +79,6 @@ async function started(settings: { ignore_claude_synced_skills: boolean; ignore_
         return { dispose: Effect.sync(() => void transforms.splice(transforms.indexOf(callback), 1)) };
       }),
       list: () => Effect.sync(() => ({ data: [...load().values()], location })),
-      reload: () => Effect.sync(() => reloads.splice(0).forEach(resolve => resolve())),
     },
     session: {
       hook: (name, handler) => Effect.sync(() => (prompts.push(hookHandler(name, handler)), { dispose: Effect.void })),
@@ -99,7 +96,6 @@ async function started(settings: { ignore_claude_synced_skills: boolean; ignore_
     transforms,
     load,
     registered: () => next(registrations),
-    reloaded: () => next(reloads),
     mcpReloaded: () => next(mcpReloads),
     prompt: (sessionID: string) => Effect.runPromise(Effect.forEach(prompts, hook => hook({ prompt: promptEvent(sessionID) }), { discard: true })),
     puts,
@@ -113,17 +109,16 @@ async function started(settings: { ignore_claude_synced_skills: boolean; ignore_
   };
 }
 
-test("skills in the ignored folders are removed after a load, even ones a later transform adds, and the folders follow a sync", async () => {
+test("skills in the ignored folders are removed after a load, even ones a later transform adds, using the bound settings and skill assets", async () => {
   const synced = join(dir, "synced");
-  const other = join(dir, "other");
   const plugin = await started({ ignore_claude_synced_skills: false, ignore_skill_folders: [synced] });
 
-  expect(plugin.load().has("opencode-plugin")).toBe(true);
+  expect(plugin.load().get("opencode-plugin")?.path).toContain(`.office/runtime/plugins/office/${"a".repeat(64)}/package/skills/`);
 
   // OpenCode reads the global skill folders in a transform registered after the plugin's.
   plugin.transforms.push(editor => {
     editor.add(skill("docx", join(synced, "bucket/docx/SKILL.md")));
-    editor.add(skill("mine", join(other, "mine/SKILL.md")));
+    editor.add(skill("mine", join(dir, "mine/SKILL.md")));
   });
 
   const registered = plugin.registered();
@@ -132,13 +127,6 @@ test("skills in the ignored folders are removed after a load, even ones a later 
   await registered;
   expect([...plugin.load().keys()]).toContain("mine");
   expect(plugin.load().has("docx")).toBe(false);
-
-  const reloaded = plugin.reloaded();
-
-  await run(writeAppliedSnapshot(office, { office: { ignore_claude_synced_skills: false, ignore_skill_folders: [other] } }));
-  await reloaded;
-  expect(plugin.load().has("docx")).toBe(true);
-  expect(plugin.load().has("mine")).toBe(false);
 });
 
 test("a session gets the office's guidance once while it is unchanged and the compact_session tool", async () => {

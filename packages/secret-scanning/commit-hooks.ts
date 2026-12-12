@@ -1,5 +1,5 @@
-import { Package } from "@office/sdk";
-import { seeds } from "@office/seeds";
+import { Package } from "@office/core/sdk";
+import { seeds } from "@office/core/seeds/handles";
 import type definition from "./office.ts";
 
 // The gitleaks hook, which runs only where commit-hooks installs pre-commit's git hook.

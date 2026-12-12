@@ -1,7 +1,7 @@
 import { Effect, Queue } from "effect";
-import { desktop } from "@office/desktop";
-import type { DesktopApi } from "@office/desktop";
-import { Package } from "@office/sdk";
+import { desktop } from "@office/core/desktop/handles";
+import type { DesktopApi } from "@office/core/desktop/handles";
+import { Package } from "@office/core/sdk";
 import type definition from "./office.ts";
 import { snapshot } from "./desktop/server/api.ts";
 import type { Get } from "./desktop/server/api.ts";

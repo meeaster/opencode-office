@@ -1,15 +1,14 @@
-// The Git repositories the skills package reads, which `office setup` reads with this host's
-// credentials before the package's sync fetches them. It runs before any package set exists, on
-// office.yaml's settings as written, so it takes only what it can read and leaves the rest to the
-// schema check sync runs.
-import { Package } from "@office/sdk";
+import { Package } from "@office/core/sdk";
 
 export default Package.access((settings) => {
   const sources = Array.isArray(settings.sources) ? settings.sources : [];
 
   return sources.flatMap((source, index) => {
-    const repo = typeof source === "object" && source !== null && !Array.isArray(source) ? source.repo : undefined;
+    if (typeof source !== "object" || source === null || Array.isArray(source)) {
+      return [];
+    }
+    const { repo, id } = source;
 
-    return typeof repo === "string" ? [{ name: `source ${index + 1}`, url: repo, access: "read" as const }] : [];
+    return typeof repo === "string" ? [{ name: typeof id === "string" ? id : `source ${index + 1}`, url: repo, access: "read" as const }] : [];
   });
 });

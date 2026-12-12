@@ -7,19 +7,22 @@
 // package, so they are adopted in place), an owner line under the header for one whose name has a
 // dash, so `a` and `a-b` can't reach each other's units. A file at a wanted name that another owner
 // or nobody wrote is refused, as is a unit systemd loaded from another file. With a git identity in
-// office.yaml, each service's GIT_CONFIG_GLOBAL is a generated file that includes the user's global
+// office.ts, each service's GIT_CONFIG_GLOBAL is a generated file that includes the user's global
 // git config and then sets that identity, so an unattended run commits as the office without the
 // host's global identity changing.
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import { Effect, FileSystem, Result, Schema } from "effect";
 
 import type { TimerState } from "../../../sdk/index.ts";
+import { readTimers, recordTimers } from "../recovery/native.ts";
+import { atomicWrite } from "../../lib/atomic-write.ts";
 import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { argument, quoted, requireLocalUnit } from "./systemd.ts";
 import { UserSystemd } from "./user-systemd.ts";
+import { ownershipProblem, running } from "./user-units.ts";
 import { officeCommand } from "../../tool.ts";
 import { runGit } from "../../git.ts";
 import { appConfigDirVariable, appPanelsDirVariable, executorPort, gitConfigGlobal, miseConfigOverride, miseConfigVariable, tmpdir, unitDirVariable, variablesNamed } from "../../lib/env.ts";
@@ -268,6 +271,22 @@ const writeTimers = Effect.fnUntraced(function* (office: Office, owner: TimerOwn
   const dir = (yield* machineFolders).systemdUser;
   const own = yield* ownedUnits(office, owner);
   const keep = wanted.flatMap(({ unit }) => [`${unit}.timer`, `${unit}.service`]);
+  const prior = yield* readTimers(office.dir);
+  if (prior && (prior.name !== office.name || prior.state !== office.state)) {
+    return yield* new OfficeError({ message: "Run office down before changing the timer owner" });
+  }
+  const recorded = prior && Object.hasOwn(prior.owners, owner.package) ? prior.owners[owner.package] : [];
+  for (const file of recorded) {
+    const name = basename(file.path);
+    const state = yield* UserSystemd.use(manager => manager.state(name));
+    const issue = yield* ownershipProblem(dir, name, file.sha256, state);
+    if (issue) {
+      return yield* new OfficeError({ message: issue });
+    }
+    if (wanted.length && !own.includes(name) && !keep.includes(name) && (state.fragment || running(state))) {
+      return yield* new OfficeError({ message: `${name} is missing but still loaded; restore it and run office down before replacing it` });
+    }
+  }
 
   for (const name of keep) {
     const there = yield* fs.lstat(join(dir, name)).pipe(Effect.as(true), Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)));
@@ -279,8 +298,18 @@ const writeTimers = Effect.fnUntraced(function* (office: Office, owner: TimerOwn
     yield* requireLocalUnit(name);
   }
 
+  for (const [other, files] of Object.entries(prior?.owners ?? {})) {
+    if (other !== owner.package && files.some(file => keep.includes(basename(file.path)) || own.includes(basename(file.path)))) {
+      return yield* new OfficeError({ message: `Timer ownership overlaps package ${other}; run office down before reusing its units` });
+    }
+  }
+
   if (wanted.length === 0) {
-    return yield* removeUnits(own);
+    const lines = yield* removeUnits(own);
+    if (recorded.length && recorded.every(file => own.includes(basename(file.path)))) {
+      yield* recordTimers(office, owner.package, []);
+    }
+    return lines;
   }
   const lines = yield* stopUnits(own.filter((file) => !keep.includes(file)));
   const gitConfig = yield* serviceGitConfig(office);
@@ -293,7 +322,7 @@ const writeTimers = Effect.fnUntraced(function* (office: Office, owner: TimerOwn
   for (const timer of wanted) {
     const description = `Description=office ${office.name}: ${timer.description}`;
 
-    yield* fs.writeFileString(
+    yield* atomicWrite(
       join(dir, `${timer.unit}.service`),
       [
         ...head,
@@ -305,19 +334,23 @@ const writeTimers = Effect.fnUntraced(function* (office: Office, owner: TimerOwn
         // Pass the office as an argument instead: WorkingDirectory= does not use ExecStart quoting.
         ...environment.map((variable) => `Environment=${quoted(variable)}`),
         ...(gitConfig === undefined ? [] : [`Environment=${quoted(`GIT_CONFIG_GLOBAL=${gitConfig}`)}`]),
-        `ExecStart=${[officeCommand(), "--office", office.dir, ...timer.args].map(argument).join(" ")}`,
+        `ExecStart=${[officeCommand(), "--office", office.dir, "applied", ...timer.args].map(argument).join(" ")}`,
         "",
       ].join("\n"),
+      0o644,
     );
 
-    yield* fs.writeFileString(
+    yield* atomicWrite(
       join(dir, `${timer.unit}.timer`),
       [...head, "[Unit]", description, "", "[Timer]", `OnCalendar=${timer.calendar}`, "Persistent=true", "", "[Install]", "WantedBy=timers.target", ""].join("\n"),
+      0o644,
     );
   }
 
   const systemd = yield* UserSystemd;
 
+  // A reload can change a running timer even if enable subsequently fails.
+  yield* recordTimers(office, owner.package, wanted.map(timer => timer.unit));
   yield* systemd.reload;
   yield* systemd.enable(wanted.map((timer) => `${timer.unit}.timer`), { start: true });
 
@@ -391,7 +424,7 @@ export function hostTimers(office: Office, name: string) {
       return yield* writeTimers(office, owner, wanted);
     }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message })))),
     clear: Effect.fn("timers.clear")(function* () {
-      return yield* removeUnits(yield* ownedUnits(office, owner));
+      return yield* writeTimers(office, owner, []);
     }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message })))),
     status: Effect.fn("timers.status")(function* () {
       return yield* timerStatus(office, owner);

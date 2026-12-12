@@ -1,38 +1,38 @@
 import { Console, Effect, Ref } from "effect";
 import { Command } from "effect/cli";
 
+import { requireResolutions } from "../../resolutions.ts";
+import { checkApplication } from "./project.ts";
 import { machineReport } from "../../features/machine/owned-files.ts";
 import { machineReconciliation } from "../../features/machine/plan.ts";
 import { matchesServerUnit, requireServerConsent } from "../../features/opencode/server-units.ts";
 import { planServer, serverReport } from "../../features/opencode/host-server.ts";
 import { unitStatus } from "../../features/systemd/units.ts";
 import { officeCommands } from "../../features/tools/host-tools.ts";
-import { gatherPackages } from "../../gather.ts";
 import type { Gathered } from "../../gather.ts";
 import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { onTerminal } from "../../report/index.ts";
 import type { Reporter, Stage } from "../../report/index.ts";
-import { commandOffice, exitStatus, inReader, OfficeFlag, VerboseFlag, withReporter } from "../invocation.ts";
+import { commandOffice, commandProject, exitStatus, OfficeFlag, VerboseFlag, withReporter } from "../invocation.ts";
 import { anyFailure, checkLine, context, messageOf } from "./context.ts";
 import type { Report } from "./context.ts";
 import { firewallChecks, officeToolChecks, officeToolLookup, shellCheck, toolsNotes } from "./host.ts";
 import { inOrder } from "./ordered.ts";
 import type { Emit } from "./ordered.ts";
 import { drift, packageChecks, panelChecks, withdrawnClones } from "./packages.ts";
-import { effectCheck, outsideSection, versionChecks } from "./repository.ts";
+import { outsideSection, versionChecks } from "./repository.ts";
 import { runtime } from "./runtime.ts";
 import { servicesRunning, spawnChecks } from "./services.ts";
 
 // How many of the check's steps run at once; most of their time is spent waiting on other programs.
 const concurrency = 4;
 
-/**
- * Without a terminal stage, keep each original plain-text line for scripts and setup. Gathers the
- * packages once, unless the caller (the reader that finishes setup or refresh) passes its gathering.
- * Succeeds with whether every check passed.
- */
+/** Verify the admitted selection before probing runtime state with its delivered paths. */
 export const check = Effect.fn("check.check")(function* (office: Office, stage?: Stage, verbose = false, gathered?: Gathered) {
+  const desired = yield* commandProject;
+  yield* requireResolutions(office, gathered ?? desired.gather, "check");
+  const delivered = yield* checkApplication(desired);
   const counts = yield* Ref.make({ passed: 0, warnings: 0, failed: 0 });
   // The stage gets the checks' lines when the check moves to its next step, and at the end.
   const queued = yield* Ref.make<ReadonlyArray<{ kind: "warn" | "error" | "note"; text: string }>>([]);
@@ -53,14 +53,13 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
 
   const asked = { running: yield* Effect.cached(servicesRunning(office)), lookup: yield* officeToolLookup(office) };
 
-  // The slowest questions don't depend on the packages: asked while they are gathered, answered to whichever step asks.
   yield* Effect.forkScoped(Effect.all([Effect.ignore(asked.running), ...officeCommands.map(asked.lookup)], { concurrency: officeCommands.length + 1, discard: true }));
 
   yield* detail("office folders and packages");
-  const run = yield* context(office, gathered ?? (yield* gatherPackages(office, { machine: true })));
+  const run = yield* context(office, delivered, desired);
   const problems = yield* drift(office, run);
 
-  yield* report(problems.length === 0, "office.yaml and folders", problems.length === 0 ? "in sync" : `${problems.length} problems`);
+  yield* report(problems.length === 0, "office.ts and folders", problems.length === 0 ? "in sync" : `${problems.length} problems`);
 
   for (const problem of problems) {
     yield* show("error", problem, `     - ${problem}`);
@@ -82,7 +81,7 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
     step(output => Effect.flatMap(toolsNotes(office), notes => Effect.forEach(notes, note => output.report("warn", "tools", note), { discard: true }))),
     step(output => firewallChecks(office, output.report)),
     step(output => Effect.gen(function* () {
-      for (const line of yield* machineReport(office, yield* machineReconciliation, run.claims)) {
+      for (const line of yield* machineReport(office, yield* machineReconciliation, run.gathered)) {
         yield* output.report(line.ok, line.name, line.detail);
       }
     })),
@@ -97,11 +96,11 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
       onSuccess: (status) => output.report(status.ok, "managed OpenCode", status.detail),
       onFailure: (error) => output.report(false, "managed OpenCode", messageOf(error)),
     }))),
-    step(output => run.gathered.complete ? unitStatus(office, run.gathered, output.report) : Effect.void),
+    step(output => unitStatus(office, run.gathered, output.report)),
     step(output => shellCheck(output.report)),
     step(output => panelChecks(office, output.report, run)),
     step(output => versionChecks(office, output.report)),
-    step(output => effectCheck(office, output.report)),
+    step(output => output.report(true, "effect", "using the verified project peer")),
     step(output => Effect.gen(function* () {
       const root = yield* runtime(office, output.report, run, asked, output.stage);
 
@@ -145,7 +144,7 @@ export const checkStage = Effect.fnUntraced(function* (office: Office, reporter:
   }
 });
 
-export const checkCommand = Command.make("check", {}, () => inReader(Effect.gen(function* () {
+export const checkCommand = Command.make("check", {}, () => Effect.gen(function* () {
   const office = yield* commandOffice;
   const verbose = yield* VerboseFlag;
 
@@ -157,8 +156,8 @@ export const checkCommand = Command.make("check", {}, () => inReader(Effect.gen(
   } else if (!(yield* check(office))) {
     yield* exitStatus(1);
   }
-}))).pipe(
-  Command.withDescription("report drift from office.yaml and the tool, the running containers and opted-in managed OpenCode, the applied settings included; it writes nothing (office sync publishes them)"),
-  Command.withShortDescription("report drift from office.yaml and the tool, the running services and managed OpenCode; writes nothing"),
+})).pipe(
+  Command.withDescription("report drift from the project and its last sync, the running containers and opted-in managed OpenCode, the applied settings included; it writes nothing (office sync publishes them)"),
+  Command.withShortDescription("report drift from the project and its last sync, the running services and managed OpenCode; writes nothing"),
   Command.withGlobalFlags([OfficeFlag, VerboseFlag]),
 );

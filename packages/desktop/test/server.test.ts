@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { Effect, FileSystem, Schema } from "effect";
-import { desktop } from "@office/desktop";
+import { desktop } from "@office/core/desktop/handles";
 import { parseEntries } from "../../../src/gather.ts";
 import { run } from "../../../test/support/effect.ts";
 import { registryProviders } from "../../../test/support/registries.fixture.ts";

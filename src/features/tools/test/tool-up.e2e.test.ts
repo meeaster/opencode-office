@@ -1,54 +1,43 @@
-// office up and the packages' shared tools, end to end: a refusal office can tell from this
-// machine's files stops up before any service starts, and a tool up can't install (here, with
-// Socket Firewall off, which no shared tool installs without) stops it after the containers, before
-// anything that would use the tools, with a failing exit status either way. Native stage failures
-// are the unit tests' and the compiled acceptance's.
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { lifecycleProject } from "../../../../test/e2e/lifecycle-project.fixture.ts";
+import { fakeRegistry } from "../../../../test/support/test-package.ts";
+import { defaultPins } from "../../../versions.ts";
 
-import { hostMode, mode, rig, take } from "../../../../test/support/office-up.fixture.ts";
-import { definitionFixture } from "../../../../test/support/package-definition.fixture.ts";
-import { definitionText, fakeRegistry, settingsSchema, writePackage } from "../../../../test/support/test-package.ts";
-
-const { write, read, fixture } = definitionFixture({ second: false });
-
-test("a refusal office sees in its own files stops up before any service; a tool it can't install with Socket Firewall off stops it after the containers, before installs, timers and package up hooks", async () => {
-  const f = fixture("toolsup");
-  const config = join(f.dir, "office.yaml");
-  const settings = settingsSchema({ version: "1.0.0" });
-
-  write(config, `${read(config)}  - name: needsbat\n  - name: widget\n`);
-  await rig(f, write);
-  mode(f, write, hostMode);
-  writePackage(join(f.dir, "packages/needsbat/office.ts"), definitionText('{setup: ctx => tools.require(ctx,{name:"aqua:sharkdp/bat",minimum:"0.26.1",bin:"bat"}), up: () => Effect.sync(() => { writeFileSync(process.env.HOME + "/up-ran", ""); return []; })}', 'import { tools } from "@office/tools";\nimport { writeFileSync } from "node:fs";'), { dependencies: ["tools"] });
-  // A provider whose own list doesn't have the version its setting asks for.
-  writePackage(join(f.dir, "packages/widget/office.ts"), definitionText(`{settings:${settings},setup: ctx => tools.provide(ctx,{name:"widget",versionSetting:"version",install:mise.task("stage"),releases:()=>[],bin:"widget"})}`, 'import { tools } from "@office/tools";\nimport { mise } from "@office/mise-integration";'), { dependencies: ["tools", "mise-integration"] });
-  write(join(f.dir, "packages/widget/mise.toml"), '[tasks.stage]\nrun = "true"\n');
-  write(join(f.dir, "office.lock"), `${read(join(f.dir, "office.lock"))}  aqua:sharkdp/bat: { version: 0.26.1 }\n`);
-  // mise logs each call, so the test can tell that it installed nothing.
-  write(join(f.home, "bin/mise"), `#!/bin/sh\n${fakeRegistry}case "$1" in --version) echo 2026.11.7 ;; *) echo "mise $*" >> "$HOME/calls" ;; esac\n`, 0o755);
-  f.cli(0, "sync", "--packages");
-  take(f);
-
-  const refused = f.cli(1, "up");
-
-  expect(refused).toContain("tool widget 1.0.0 isn't among the releases its provider lists");
-  expect(take(f).filter(line => line.startsWith("docker") || line.startsWith("systemctl"))).toEqual([]);
+test("provider readiness stops up before services; a missing tool with SFW off stops it after Compose and before hooks", async () => {
+  using f = await lifecycleProject();
+  const tools = 'import { tools } from "@office/core/tools/handles";';
+  f.pkg("needsbat", `{
+    setup: ctx => tools.require(ctx, { name: "aqua:sharkdp/bat", minimum: "0.26.1", bin: "bat" }),
+    up: () => Effect.sync(() => { writeFileSync(process.env.HOME + "/up-ran", ""); return []; }),
+  }`, tools, 'requires: ["tools"]');
+  f.pkg("widget", `{
+    settings: Schema.Struct({ version: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("1.0.0"))) }),
+    setup: ctx => tools.provide(ctx, { name: "widget", versionSetting: "version", install: mise.task("stage"), releases: () => [], bin: "widget" }),
+  }`, `${tools} import { mise } from "@office/core/mise-integration/handles";`, 'requires: ["tools", "mise-integration"]');
+  f.write("packages/local/widget/mise.toml", '[tasks.stage]\nrun = "true"\n');
+  writeFileSync(join(f.bin, "mise"), `#!/bin/sh
+${fakeRegistry}
+case "$1" in --version) echo ${defaultPins.mise.version} ;; *) echo "mise $*" >> "$HOME/calls" ;; esac
+`);
+  f.select(["needsbat", "widget"]);
+  f.cli(0, "pin");
+  f.sync();
+  f.take();
+  expect(f.cli(1, "up")).toContain("tool widget 1.0.0 isn't among the releases its provider lists");
+  expect(f.take().filter(line => /^(docker|systemctl) /.test(line))).toEqual([]);
   expect(existsSync(join(f.home, "up-ran"))).toBe(false);
 
-  write(config, read(config).replace("  - name: widget\n", ""));
-  f.cli(0, "sync", "--packages");
-  take(f);
+  f.select(["needsbat"]);
+  expect(f.sync()).toContain("not selecting releases of tool aqua:sharkdp/bat yet");
+  f.take();
   const failed = f.cli(1, "up");
-  const calls = take(f);
-
-  expect(failed).toContain("the packages' shared tools stopped office up: Socket Firewall is off for this office (sfw enabled: false in office.yaml), and office selects and installs shared tools only behind it; turn it on, then run office up; no shared tool was selected, installed or switched");
+  const calls = f.take();
+  expect(failed).toContain("Socket Firewall is off");
+  expect(failed).toContain("no shared tool was selected, installed or switched");
   expect(calls.some(line => / up -d /.test(line))).toBe(true);
-  expect(calls.filter(line => /^mise (install|upgrade|use) /.test(line))).toEqual([]);
-  // No host timer is enabled after the failure.
-  expect(calls.some(line => /^systemctl .*\benable\b/.test(line))).toBe(false);
+  expect(calls.filter(line => /^mise (install|upgrade|use) |^systemctl .*\benable\b/.test(line))).toEqual([]);
   expect(existsSync(join(f.home, "up-ran"))).toBe(false);
-  // The containers it started are recorded as running, so the next up doesn't take them for pending.
-  expect(JSON.parse(readFileSync(join(f.dir, "state/applied.json"), "utf8")).pins).toBeDefined();
-}, 60_000);
+  expect(JSON.parse(readFileSync(join(f.state, "applied.json"), "utf8")).pins.executor.version).toBe(defaultPins.executor.version);
+}, 30_000);

@@ -11,11 +11,10 @@ OpenCode runs on the machine itself, so it has what the machine has: agent-brows
 
 ## Install
 
-It is built into `office`, and `office init` lists it. In `office.yaml`:
+In `office.ts`, add `import { Browser } from "@office/core/browser"` at module scope. Inside the generator after `Standard`, add or edit this call:
 
-```yaml
-packages:
-  - name: browser
+```ts
+yield* Browser();
 ```
 
 Run `office sync`, then commit the changed `office.lock`. Sync also manages the package copy in `.office/packages/browser/` and the package's mise setup in `.office/mise/browser.toml`.
@@ -27,7 +26,7 @@ Run `office sync`, then commit the changed `office.lock`. Sync also manages the 
 | `deadbolt` | `false` by default. Under WSL, manage the Deadbolt CLI and Windows Chrome native extension, independently of Browse |
 | `system_chrome` | `false` by default. `true` in an office on Ubuntu 24.04 or 26.04 amd64 under WSL: agent-browser launches Google Chrome Stable from Google's apt repository, which the user installs once (see "System Chrome"). Independent of `browse`. No effect on another machine |
 
-A change reaches sessions when `office sync` writes the resolved settings, without restarting OpenCode.
+Run `office sync` after editing settings. Sessions pick up the new settings when OpenCode reloads the delivered plugin.
 
 ### Deadbolt in Windows Chrome
 

@@ -7,7 +7,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import type { Skill } from "@opencode/plugin/effect";
 import { Effect, Logger } from "effect";
 
-import { builtinFiles } from "../../../src/tool.ts";
+import { shippedFile, toolFiles } from "../../../src/tool.ts";
 import { run } from "../../../test/support/effect.ts";
 import { officePlugin, skillEditor } from "../../../test/support/plugin-office.fixture.ts";
 import type { Host } from "../plugin/index.ts";
@@ -138,14 +138,14 @@ function lint(args: Array<string>, path = [tools, process.env.PATH].join(delimit
 }
 
 test("offices get the skill's script and vendored code, without the package's tests", async () => {
-  const files = [...(await run(builtinFiles("typescript-lint"))).keys()];
+  const files = (await run(toolFiles("packages/typescript-lint"))).filter(shippedFile);
 
   expect(files).toContain("skills/typescript-lint/SKILL.md");
   expect(files).toContain("skills/typescript-lint/scripts/typescript-lint.mjs");
   expect(files).toContain("skills/typescript-lint/vendor/packages/@cloudflare/oxlint-config/index.js");
   expect(files).toContain("skills/typescript-lint/vendor/packages/@nkzw/oxlint-config/quality/LICENSE");
   expect(files).toContain("skills/typescript-lint/vendor/effect/index.js");
-  expect(files).toContain("plugin/index.js");
+  expect(files).toContain("plugin/index.ts");
   expect(files.filter(file => file.startsWith("test/"))).toEqual([]);
 });
 

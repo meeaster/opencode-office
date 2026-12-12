@@ -1,7 +1,7 @@
 import { Effect } from "effect";
-import { desktop } from "@office/desktop";
-import type { DesktopApi } from "@office/desktop";
-import { Package } from "@office/sdk";
+import { desktop } from "@office/core/desktop/handles";
+import type { DesktopApi } from "@office/core/desktop/handles";
+import { Package } from "@office/core/sdk";
 import type definition from "./office.ts";
 import { inventory } from "./desktop/server/inventory.ts";
 import { watchPackages } from "./desktop/server/events.ts";

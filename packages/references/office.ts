@@ -5,10 +5,10 @@
 // --packages` touches none. Its plugin lists them in every session. Withdrawing an entry leaves its checkout.
 import { join } from "node:path";
 import { Effect, Result } from "effect";
-import { cron } from "@office/cron";
-import { opencode } from "@office/opencode";
-import { Package, PackageError } from "@office/sdk";
-import type { Entries, Problem } from "@office/sdk";
+import { cron } from "@office/core/cron/handles";
+import { opencode } from "@office/core/opencode/handles";
+import { Package, PackageError } from "@office/core/sdk";
+import type { Entries, Problem } from "@office/core/sdk";
 import { checkoutPath, checkoutRoot, inspect, originProblem, refresh } from "./checkouts.ts";
 import { listReferences } from "./commands/list.ts";
 import { updateReferences } from "./commands/update.ts";

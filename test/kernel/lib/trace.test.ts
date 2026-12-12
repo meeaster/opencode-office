@@ -5,11 +5,10 @@ import { basename, join } from "node:path";
 import { Effect, Schema, Stream } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess } from "effect/process";
-import { sync } from "../../../src/commands/sync.ts";
 import { OfficeError } from "../../../src/office.ts";
 import { git } from "../../support/git.ts";
-import { readOffice } from "../../support/office.ts";
-import { definitionText, writePackage } from "../../support/test-package.ts";
+import { sharedToolsLock } from "../../support/test-package.ts";
+import { writeUnit } from "../../support/typed-unit.ts";
 import { failureOf, run } from "../../support/effect.ts";
 import { ActiveTrace, flushTrace, signalDeath } from "../../../src/lib/trace.ts";
 import { UserSystemd } from "../../../src/features/systemd/user-systemd.ts";
@@ -177,29 +176,38 @@ test("an HTTP request is a client span with its URL, never its authorization hea
   expect(text).not.toContain("token@");
 });
 
-test("a sync's admission evaluator joins the first process's trace under the span that runs it", async () => {
+test("typed sync admission and publication share the worker trace under its parent process span", async () => {
   const dir = folder();
   const file = join(dir, "trace.jsonl");
   const office = join(dir, "office");
-
   git(["init", "--quiet", office]);
-  writeFileSync(join(office, "office.yaml"), "name: t\nopencode: { url: http://127.0.0.1:49374 }\npackages:\n  - name: notes\n");
-  writePackage(join(office, "packages/notes/office.ts"), definitionText("{}"));
+  writeUnit(office);
+  writeFileSync(join(office, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
   process.env.OFFICE_TRACE = file;
 
-  const read = await readOffice(office);
-
-  await run(withTracing({ kind: "file", path: file }, sync(read, { scope: "packages" })));
+  const script = `
+    import { Effect } from "effect";
+    import { run } from "./test/support/effect.ts";
+    import { publishUnit, unitMise } from "./test/support/typed-unit.ts";
+    import { traced } from "./src/lib/traced.ts";
+    const dir = ${JSON.stringify(office)};
+    await run(traced(publishUnit(dir).pipe(Effect.provide(unitMise(dir)))));
+  `;
+  const child = ChildProcess.make(process.execPath, ["--no-install", "--no-env-file", "-e", script], {
+    cwd: toolPath(""), stdin: "ignore", stderr: "inherit",
+  });
+  const result = await run(withTracing({ kind: "file", path: file }, Effect.scoped(Effect.flatMap(child, handle => handle.exitCode))));
+  expect(Number(result)).toBe(0);
   const written = spans(file);
-  const admission = written.find(span => span.name === "office" && span.role === "admission");
-  const runs = written.find(span => span.spanId === admission?.parentSpanId);
-
+  const worker = written.find(span => span.name === "office" && span.pid !== process.pid);
+  expect(worker).toMatchObject({ status: "ok" });
   expect(new Set(written.map(span => span.traceId)).size).toBe(1);
-  expect(admission?.pid).not.toBe(process.pid);
-  // From sources the program is Bun, and its arguments the CLI's path; OFFICE_EVALUATOR when set.
-  const program = process.env.OFFICE_EVALUATOR ? basename(process.env.OFFICE_EVALUATOR) : "bun";
-
-  expect(runs).toMatchObject({ name: "process.run", pid: process.pid, role: "first", attributes: { "process.command": program } });
+  expect(written.find(span => span.spanId === worker?.parentSpanId)).toMatchObject({
+    name: "process.run", pid: process.pid, role: "first", attributes: { "process.command": basename(process.execPath) },
+  });
+  for (const name of ["typed.gatherProject", "publication.publishProject"]) {
+    expect(written.find(span => span.name === name)).toMatchObject({ pid: worker?.pid, status: "ok" });
+  }
 });
 
 test("the CLI's services built on the platform run in the trace: UserSystemd's systemctl, Mise's runs and GitHubReleases' requests", async () => {

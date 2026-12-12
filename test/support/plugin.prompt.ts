@@ -45,7 +45,7 @@ export async function promptEntries(bin: string, dir: string, folder: string, pl
       } },
       compact: () => Effect.die("not called"),
     },
-    skill: { transform: () => Effect.succeed(registered), list: () => Effect.succeed({ data: [], location }), reload: () => Effect.void },
+    skill: { transform: () => Effect.succeed(registered), list: () => Effect.succeed({ data: [], location }) },
     mcp: { transform: () => Effect.succeed(registered), reload: () => Effect.void },
     tool: { transform: () => Effect.succeed(registered) },
   };

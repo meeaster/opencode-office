@@ -2,20 +2,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { Clock, Effect, FileSystem, Option, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import type { OfficeInfo } from "@office/sdk";
+import type { OfficeInfo } from "@office/core/sdk";
+import { readDesired, readSynced } from "@office/core/sdk/applied-settings";
 import { timerUnit } from "../../effective.ts";
 import { calendar as calendarOf, parseSchedule } from "../../schedule.ts";
 
-const Job = Schema.Struct({
-  id: Schema.String.check(Schema.isPattern(/^(office|package\.[a-z0-9-]+)\.[a-z0-9-]+$/)),
-  schedule: Schema.String,
-  calendar: Schema.String,
-  declared: Schema.optionalKey(Schema.String),
-  override: Schema.Boolean,
-});
-type Job = typeof Job.Type;
+type Job = Effect.Success<ReturnType<typeof readSynced>>["jobs"][number];
 
-const decode = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Job)));
 const day = 86_400_000;
 
 const includes = (set: ReadonlySet<number>, n: number) => !set.size || set.has(n);
@@ -198,7 +191,7 @@ const score = Effect.fn("cron.score")(function* (office: OfficeInfo, jobs: Reado
 });
 
 export const load = Effect.fn("cron.desktop")(function* (office: OfficeInfo) {
-  const output = yield* read(office.launcher, ["--office", office.dir, "cron", "list", "--json"], office.dir);
-  const jobs = yield* decode(output);
-  return yield* score(office, jobs);
+  const desired = yield* readDesired(office.dir).pipe(Effect.orElseSucceed(() => undefined));
+  const jobs = desired?.ok ? desired.jobs : (yield* readSynced(office.dir)).jobs;
+  return { ...yield* score(office, jobs), source: desired?.ok ? "Last plan" : desired ? "Last sync · plan failed" : "Last sync · plan unavailable" };
 });

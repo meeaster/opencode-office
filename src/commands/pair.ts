@@ -5,7 +5,7 @@
 import { Console, Effect, Option, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 
-import { commandOffice, inReader, OfficeFlag } from "./invocation.ts";
+import { commandOffice, OfficeFlag } from "./invocation.ts";
 
 import { OfficeError } from "../office.ts";
 import type { Office } from "../office.ts";
@@ -34,11 +34,11 @@ export const pair = Effect.fn("pair.link")(function* (office: Office, origin: st
 export const pairCommand = Command.make(
   "pair",
   { origin: Flag.String("origin").pipe(Flag.withMetavar("url"), Flag.withDescription("the address the link uses in place of the server's"), Flag.optional) },
-  ({ origin }) => inReader(Effect.gen(function* () {
+  ({ origin }) => Effect.gen(function* () {
     const office = yield* commandOffice;
 
     yield* Console.log(yield* pair(office, Option.getOrUndefined(origin)));
-  })),
+  }),
 ).pipe(
   Command.withDescription("print a one-time link that connects the OpenCode app or a browser"),
   Command.withGlobalFlags([OfficeFlag]),

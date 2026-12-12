@@ -1,9 +1,9 @@
 // A stand-in for the package's runtime, such as a bridge: it reads the settings the last sync
-// applied, never office.yaml, and prints what it would serve. Run it with `bun --no-install`; it
+// applied, never office.ts, and prints what it would serve. Run it with `bun --no-install`; it
 // imports `effect` from the office's own install.
 import { dirname } from "node:path";
 import { Console, Effect, Schema } from "effect";
-import { officeRootOf, readAppliedSettingsAs } from "@office/sdk/applied-settings";
+import { officeRootOf, readAppliedSettingsAs } from "@office/core/sdk/applied-settings";
 import { directConnectors } from "./routes.ts";
 
 const Settings = Schema.Struct({

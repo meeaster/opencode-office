@@ -1,248 +1,73 @@
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, readlinkSync, renameSync, rmSync } from "node:fs";
+import { existsSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { git } from "../support/git.ts";
 import { readAppliedSettings } from "../../sdk/applied-settings.ts";
-import { run as runEffect } from "../support/effect.ts";
-import { toolPath } from "../../src/tool.ts";
-import { definitionFixture } from "../support/package-definition.fixture.ts";
-import { definitionText, writePackage } from "../support/test-package.ts";
+import { run } from "../support/effect.ts";
+import { standardProgram, typedProject } from "../support/typed-project.ts";
 
-const { root, exe, marker, write, read, commit, fixture, collector, published } = definitionFixture({ initialize: false });
-
-test("a built-in's bytes and a Git contributor's resolved commit survive separate executable processes", () => {
-  const { dir, env, cli, newer, probe, select } = fixture("reference-repair");
-  select("  - {name: aws-emulator, settings: {port: 14566, storage: hybrid}}\n");
-  cli(0, "sync", "--packages");
-  const delivered = [...["office.ts", ".source.json", "compose.yaml"].map(path => join(dir, ".office/packages/aws-emulator", path)), join(dir, ".office/runtime/settings.json")];
-  const before = delivered.map(read);
-
-  // Exercise setup's real planner, on the packages' access declarations, with Git restricted to file
-  // transport. The only HTTPS source is aws-emulator's, so it must be reported as requiring access, never push access.
-  const planning = Bun.spawnSync([process.execPath, "--no-install", "-e", `
-    import {planGithub} from ${JSON.stringify(toolPath("src/github.ts"))};
-    import {declaredAccess} from ${JSON.stringify(toolPath("src/loader/access.ts"))};
-    import {run} from ${JSON.stringify(toolPath("test/support/effect.ts"))};
-    import {readOffice} from ${JSON.stringify(toolPath("test/support/office.ts"))};
-    const office = await readOffice(process.cwd());
-    const declared = await run(declaredAccess(office));
-    if (declared.problems.length) throw new Error(declared.problems.join("; "));
-    console.log(JSON.stringify(await run(planGithub(office, declared.sources))));
-  `], { cwd: dir, env });
-
-  expect(planning.exitCode, planning.stderr.toString()).toBe(0);
-  expect(JSON.parse(planning.stdout.toString())).toEqual({
-    hosts: ["github.com"], private: [{ what: "aws-emulator floci", url: "https://github.com/floci-io/floci.git", pushes: false }], pushes: [], needed: true,
+test("fresh imports change defaults; broken imports, conflicting IDs and foreign peers leave the last delivery intact", async () => {
+  using o = await typedProject();
+  const select = () => o.write("office.ts", standardProgram('import { Notes } from "@fixture/local";', "yield* Notes({});"));
+  const notes = `
+    import { Effect, Schema } from "effect";
+    import { Package } from "@office/core/sdk";
+    import { opencode } from "@office/core/opencode/handles";
+    import { tools } from "@office/core/tools/handles";
+    import { count } from "./defaults.ts";
+    import { appendFileSync } from "node:fs";
+    export const Notes = Package.declare(import.meta.url, { id: "notes", description: "Notes" }, Package.define({
+      settings: Schema.Struct({ count: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(count))) }),
+      setup: ctx => Effect.gen(function* () {
+        yield* tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: ["bun"] });
+        yield* opencode.plugins.add(ctx, { directory: "plugin" });
+      }),
+      sync: ({ office }) => Effect.sync(() => appendFileSync(office.dir + "/trace", "ran\\n")),
+    }));
+  `;
+  select();
+  o.write("packages/local/index.ts", notes);
+  const defaults = "packages/local/defaults.ts";
+  o.write(defaults, "export const count: number = 3;");
+  o.write("packages/local/plugin/index.ts", 'export default { id: "notes", setup() {} };');
+  o.write("packages/local/compose.yaml", "services:\n  notes:\n    image: example/notes\n");
+  o.cli(0, "sync");
+  const settings = () => run(readAppliedSettings(o.dir, "notes"));
+  expect(await settings()).toEqual({ count: 3 });
+  expect(existsSync(join(o.dir, "packages/local/.settings.json"))).toBe(false);
+  expect(o.cli(1, "check")).toMatch(/^ok +package notes: .*compose.yaml contributes services notes/m);
+  o.write(defaults, "export const count: number = 7;");
+  o.cli(0, "sync", "--packages");
+  const plugin = ".opencode/plugins/notes/index.js";
+  const state = () => ({
+    pin: o.read("office.lock"), trace: o.read("trace"), plugin: o.read(plugin),
+    delivered: o.read(".office/packages/notes/defaults.ts"),
+    inode: statSync(join(o.dir, ".office/packages/notes")).ino,
   });
-  expect(newer(1, "sync", "--packages")).toContain("FAILED package aws-emulator: changed built-in collector");
-  // A broken replacement leaves the installed native definition and its delivered settings in place.
-  expect(delivered.map(read)).toEqual(before);
-  // The set's built-in copies came from the other executable; each matches its own record, so it loads.
-  expect(newer(0, "references", "list")).toMatch(/floci\t.*main\tpackage aws-emulator\n/);
-  expect(cli(0, "references", "list")).toMatch(/floci\t.*main\tpackage aws-emulator\n/);
-  const repo = join(root, "tags");
-  const installed = join(dir, ".office/packages/docs");
-  git(["init", "-qb", "main", repo]);
-  writePackage(join(repo, "pkg/office.ts"), collector("approved:A"), { name: "docs" });
-  const first = commit(repo);
-  git(["tag", "v1"], repo);
-  const pin = (ref: string) => select(`  - {name: docs, repo: ${repo}, path: pkg, ref: ${ref}}\n`);
-  pin("v1");
-  cli(0, "sync", "--packages");
-  writePackage(join(repo, "pkg/office.ts"), `${marker} ${collector("unapproved:B", "main", 'return yield* new PackageError({ message: "refused B" });')}`, { name: "docs" });
-  git(["tag", "-f", "v1", commit(repo)], repo);
-  rmSync(installed, { recursive: true });
-  // An update to where the tag points now is refused, and never repairs the lost copy at its commit.
-  expect(cli(1, "packages", "update")).toContain("refused B");
-  expect(existsSync(installed)).toBe(false);
-  rmSync(probe);
-  // Sync repairs it at the locked commit, without importing the tag's.
-  cli(0, "sync", "--packages");
-  expect(JSON.parse(read(join(installed, ".source.json")))).toMatchObject({ commit: first, ref: "v1" });
-  expect(cli(0, "references", "list")).toContain("approved:A");
-  expect(existsSync(probe)).toBe(false);
-  pin(first);
-  cli(0, "sync", "--packages");
-  rmSync(installed, { recursive: true });
-  renameSync(repo, repo + "-offline");
-  expect(cli(1, "sync", "--packages")).toContain(`${repo}:pkg @ ${first} (revision ${first})`);
-  // The set publishes without the package it couldn't fetch, whose references are then unknown: no
-  // package's sync runs, so the references package's record stays the last sync's.
-  expect(published(dir)).toContain("approved:A");
-  expect(cli(1, "references", "list")).toContain("package docs: rejected by the last sync; run office sync");
-  expect(existsSync(installed)).toBe(false);
-}, 60_000);
-
-test("an overlapping or interrupted collector cannot republish an explicitly withdrawn reference", async () => {
-  const { dir, cli, env, select } = fixture("overlap");
-  const repo = join(root, "overlap-origin");
-  git(["init", "-qb", "main", repo]);
-  write(join(repo, "document"), "original");
-  commit(repo);
-  const checkout = join(dir, "references/docs/document");
-  const module = join(dir, "packages/docs/office.ts");
-  select("  - name: docs\n");
-  writePackage(module, collector(repo));
-  cli(0, "sync");
-  write(checkout, "keep after withdrawal");
-  writePackage(module, collector(repo, "main", 'yield* Effect.promise(async () => { console.log("collection-paused"); await Bun.stdin.text(); });'));
-
-  const pause = async () => {
-    // Its own process group: the collector runs in a child `office`.
-    const child = Bun.spawn([exe, "--office", dir, "sync", "--packages"], { env, cwd: root, stdin: "pipe", stdout: "pipe", stderr: "pipe", detached: true });
-    const reader = child.stdout.getReader();
-    let output = "";
-
-    while (!output.includes("collection-paused")) {
-      const chunk = await reader.read();
-
-      if (chunk.done) {
-        throw new Error(`collector exited before barrier: ${output}${await new Response(child.stderr).text()}`);
-      }
-      output += Buffer.from(chunk.value).toString();
-    }
-
-    reader.releaseLock();
-
-    return child;
-  };
-
-  // Kill the whole command, as a crashed terminal would, and wait until none of its processes (and
-  // so no holder of the lease) is left: killing only the parent leaves its collector running.
-  const killed = await pause();
-  process.kill(-killed.pid, "SIGKILL");
-  await killed.exited;
-
-  for (let i = 0; ; i++) {
-    try { process.kill(-killed.pid, 0); } catch { break; }
-
-    if (i === 250) {
-      throw new Error("the killed sync's processes did not exit");
-    }
-    await Bun.sleep(20);
+  const prior = state();
+  expect(prior.pin).toContain("core:bun:");
+  expect(prior.trace).toBe("ran\nran\n");
+  expect(prior.delivered).toContain("= 7;");
+  o.write(defaults, 'export const count = 8; throw new Error("bad notes import");');
+  for (const args of [["sync", "--packages"], ["check"]]) {
+    expect(o.cli(1, ...args)).toContain("bad notes import");
+    expect(state()).toEqual(prior);
   }
-
-  const old = await pause();
-
-  try {
-    select("");
-    cli(0, "sync", "--packages");
-    await old.stdin.end();
-    expect(await old.exited).toBe(1);
-    expect(cli(0, "references", "list")).not.toContain("docs\t");
-    cli(0, "references", "update");
-    expect(read(checkout)).toBe("keep after withdrawal");
-  } finally {
-    old.kill();
-  }
-
-  // Even identical YAML can produce a newer explicit empty result after editing office.ts.
-  select("  - name: docs\n");
-  const empty = definitionText('{setup: () => Effect.void}');
-  const paused = read(module);
-  writePackage(module, empty);
-  cli(0, "sync", "--packages");
-  const unchanged = read(join(dir, ".office/data/references/resolved.json"));
-  writePackage(module, paused);
-  const superseded = await pause();
-
-  try {
-    writePackage(module, empty);
-    cli(0, "sync", "--packages");
-    expect(read(join(dir, ".office/data/references/resolved.json"))).toBe(unchanged);
-    await superseded.stdin.end();
-    expect(await superseded.exited).toBe(1);
-    expect(cli(0, "references", "list")).not.toContain("docs\t");
-    cli(0, "references", "update");
-    expect(read(checkout)).toBe("keep after withdrawal");
-  } finally {
-    superseded.kill();
-  }
-}, 60_000);
-
-test.skipIf(process.getuid?.() === 0)("an unreadable record fails the update closed, touching no checkout; references list never reads it", async () => {
-  const { dir, cli, select } = fixture("read-errors");
-  const folder = join(dir, ".office/data/references");
-  const repo = join(root, "legacy-origin");
-  git(["init", "-qb", "main", repo]);
-  write(join(repo, "document"), "legacy");
-  commit(repo);
-  select(`  - {name: references, settings: {entries: [{name: legacy, url: ${repo}}]}}\n`);
-  cli(0, "sync", "--packages");
-  const listing = cli(0, "references", "list");
-  expect(listing).toContain(`legacy\t${repo}\toffice.yaml`);
-  chmodSync(folder, 0);
-
-  try {
-    expect(cli(0, "references", "list")).toBe(listing);
-    expect(cli(1, "references", "update")).toContain("PermissionDenied");
-    expect(existsSync(join(dir, "references/legacy"))).toBe(false);
-  } finally {
-    chmodSync(folder, 0o700);
-  }
-
-  write(join(folder, "resolved.json"), "{");
-  expect(cli(0, "references", "list")).toBe(listing);
-  expect(cli(1, "references", "update")).toContain(".office/data/references/resolved.json: ");
-  expect(existsSync(join(dir, "references/legacy"))).toBe(false);
-  // Before the first sync there is no record, and nothing to update.
-  rmSync(join(folder, "resolved.json"));
-  cli(0, "references", "update");
-  expect(existsSync(join(dir, "references/legacy"))).toBe(false);
-  cli(0, "sync", "--packages");
-  cli(0, "references", "update");
-  expect(read(join(dir, "references/legacy/document"))).toBe("legacy");
-}, 60_000);
-
-test("the executable keeps applied state when a selected definition cannot be read", async () => {
-  const { dir, cli, select } = fixture("keep-applied");
-  const pkg = join(dir, "packages/notes");
-  const link = join(dir, ".opencode/plugins/notes");
-  const pins = join(dir, "office.lock");
-
-  const module = definitionText(`{
-    settings: Schema.Struct({ count: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(count))) }),
-    setup: ctx => Effect.gen(function* () {
-      yield* tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: ["bun"] });
-      yield* opencode.plugins.add(ctx, { directory: "plugin" });
-    }),
-    sync: ({ office }) => Effect.sync(() => {
-      mkdirSync(join(office.dir, "notes"), { recursive: true });
-      appendFileSync(join(office.dir, "notes/example"), "ran\\n");
-    }),
-  }`, 'import { count } from "./defaults.ts"; import { opencode } from "@office/opencode"; import { tools } from "@office/tools"; import { appendFileSync, mkdirSync } from "node:fs"; import { join } from "node:path";');
-
-  select("  - name: notes\n");
-  writePackage(join(pkg, "office.ts"), module, { dependencies: ["opencode", "tools"] });
-  write(join(pkg, "defaults.ts"), "export const count: number = 3;");
-  write(join(pkg, "plugin/index.ts"), 'export default { id: "notes", setup() {} }');
-  write(join(pkg, "compose.yaml"), "services:\n  notes:\n    image: example/notes\n");
-  cli(0, "sync");
-  expect(read(join(dir, "notes/example"))).toBe("ran\n");
-  expect(await runEffect(readAppliedSettings(dir, "notes"))).toEqual({ count: 3 });
-  expect(existsSync(join(pkg, ".settings.json"))).toBe(false);
-  expect(cli(0, "check")).toMatch(/ok {3}package notes: .*compose.yaml contributes services notes/);
-  write(join(pkg, "defaults.ts"), "export const count: number = 7;");
-  cli(0, "sync", "--packages");
-  const applied = read(pins);
-  const marked = read(join(dir, "notes/example"));
-
-  expect(marked).toBe("ran\nran\n");
-  expect(applied).toContain("core:bun: { version: 1.4.4 }");
-
-  // Every unreadable definition fails the same way (test/kernel/loader/definitions/definition.test.ts covers the kinds).
-  const reason = "packages/notes/office.ts: bad notes import";
-  writePackage(join(pkg, "office.ts"), 'throw new Error("bad notes import")');
-  expect(cli(1, "sync", "--packages")).toContain(reason);
-  expect(cli(1, "check")).toContain(reason);
-  expect(readlinkSync(link)).toBe("../../packages/notes/plugin");
-  expect(read(pins)).toBe(applied);
-  expect(await runEffect(readAppliedSettings(dir, "notes"))).toEqual({ count: 7 });
-  expect(read(join(dir, "notes/example"))).toBe(marked);
-
-  select("");
-  cli(0, "sync", "--packages");
-  expect(existsSync(link)).toBe(false);
-  expect(read(join(dir, "notes/example"))).toBe(marked);
-  expect(existsSync(join(dir, "node_modules"))).toBe(false);
-}, 60_000);
+  o.write(defaults, "export const count = 9;");
+  o.write("packages/local/index.ts", notes.replace('id: "notes"', 'id: "references"'));
+  expect(o.cli(1, "sync")).toContain("duplicate selection of references");
+  expect(state()).toEqual(prior);
+  expect(await settings()).toEqual({ count: 7 });
+  o.write("packages/local/index.ts", notes);
+  const peer = join(realpathSync(join(o.dir, "node_modules/@office/core")), "../../effect");
+  const target = readlinkSync(peer);
+  unlinkSync(peer);
+  symlinkSync(join(o.dir, "node_modules/@effect/platform-bun"), peer);
+  expect(o.cli(1, "sync")).toContain("private effect resolves to a different installation");
+  expect(state()).toEqual(prior);
+  unlinkSync(peer);
+  symlinkSync(target, peer);
+  o.write("office.ts", standardProgram());
+  o.cli(0, "sync", "--packages");
+  expect(existsSync(join(o.dir, plugin))).toBe(false);
+  expect(o.read("trace")).toBe(prior.trace);
+}, 30_000);

@@ -1,4 +1,4 @@
-import { Package } from "@office/sdk";
+import { Package } from "@office/core/sdk";
 import { systemd } from "./handles.ts";
 
 export default Package.define({

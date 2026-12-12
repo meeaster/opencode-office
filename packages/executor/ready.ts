@@ -1,6 +1,6 @@
 import { Effect, Schedule } from "effect";
 import type { Duration } from "effect";
-import type { ExecutorAccess } from "@office/sdk";
+import type { ExecutorAccess } from "@office/core/sdk";
 
 /**
  * Waits for Executor while it starts, as after `office up` replaced Executor's container: an unreachable

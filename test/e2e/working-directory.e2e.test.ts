@@ -1,9 +1,10 @@
-import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runtime } from "../../src/build.ts";
-import { fixtureExecutable } from "../support/compiled.fixture.ts";
+import { standardProgram, typedProject } from "../support/typed-project.ts";
+import { declaration } from "./package-command.fixture.ts";
 
 // An end-to-end test spawns the compiled office many times; under a parallel run it gets 30s, not Bun's 5s.
 setDefaultTimeout(30_000);
@@ -14,6 +15,8 @@ setDefaultTimeout(30_000);
 const root = mkdtempSync(join(tmpdir(), "office-working-directory-"));
 const folder = join(root, "folder");
 const ran = join(root, "preload-ran");
+
+afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 beforeAll(() => {
   mkdirSync(folder);
@@ -57,14 +60,22 @@ test("with office's runtime options, the folder's preload doesn't run and its .e
   expect(existsSync(ran)).toBe(false);
 }, 60_000);
 
-test("the compiled office doesn't run the folder's preload", async () => {
+test("the compiled launcher and installed command ignore an outside folder's preload, environment and package", async () => {
+  using f = await typedProject();
   rmSync(ran, { force: true });
-  const exe = join(root, "office");
-
-  await fixtureExecutable(exe);
-  const out = runIn(exe, ["--version"]);
-
-  expect(out.exitCode).toBe(0);
-  expect(out.stdout.toString()).toStartWith("office ");
+  const version = runIn(f.exe, ["--version"]);
+  expect(version.exitCode).toBe(0);
+  expect(version.stdout.toString()).toStartWith("office ");
   expect(existsSync(ran)).toBe(false);
-}, 120_000);
+
+  f.write("packages/local/index.ts", declaration("probe", `{
+    commands: { "probe cwd": { summary: "Report the worker environment", result: ({ office }) =>
+      Effect.succeed(JSON.stringify([office.dir, process.cwd(), process.env.OFFICE_PROBE_FROM_DOTENV ?? "unset"])) } }
+  }`));
+  f.write("office.ts", standardProgram('import Probe from "@fixture/local";', "yield* Probe();"));
+  const result = Bun.spawnSync([f.exe, "--office", f.dir, "probe", "cwd"], { cwd: folder, env: f.env });
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  expect(result.stdout.toString()).toBe(JSON.stringify([f.dir, "/", "unset"]) + "\n");
+  expect(result.stderr.toString()).toBe("");
+  expect(existsSync(ran)).toBe(false);
+});

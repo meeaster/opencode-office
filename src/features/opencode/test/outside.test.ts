@@ -260,7 +260,7 @@ test("a claude on PATH in an office that doesn't select the claude package gets 
   expect(await claudeNoteFor([], `${empty}:${tools}`)).toBeUndefined();
 
   chmodSync(claude, 0o755);
-  expect(await claudeNoteFor([], `${empty}:${tools}`)).toBe(`Claude Code is on PATH (${claude}), and Claude Code sessions here get none of the office's instructions; \`- name: claude\` under packages in office.yaml brings them`);
+  expect(await claudeNoteFor([], `${empty}:${tools}`)).toBe(`Claude Code is on PATH (${claude}), and Claude Code sessions here get none of the office's instructions; \`yield* Claude()\` in office.ts brings them`);
   expect(await claudeNoteFor(["claude"], `${empty}:${tools}`)).toBeUndefined();
   expect(await claudeNoteFor([], empty)).toBeUndefined();
 });

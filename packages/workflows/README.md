@@ -4,11 +4,10 @@ An `office` package for the office's repeatable procedures (a deploy, a release,
 
 ## Install
 
-It is built into `office`. In `office.yaml`:
+In `office.ts`, add `import { Workflows } from "@office/core/workflows"` at module scope. Inside the generator after `Standard`, add or edit this call:
 
-```yaml
-packages:
-  - name: workflows
+```ts
+yield* Workflows();
 ```
 
 Run `office sync`. It has no settings.

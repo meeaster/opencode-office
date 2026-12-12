@@ -21,8 +21,8 @@ import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { Mcp } from "@opencode/plugin/effect";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import type { MCPDomain } from "@opencode/plugin/effect/mcp";
-import { officeRootOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/sdk/applied-settings";
-import { currentLink, readLocation, resolveTool, toolsLocationPath } from "@office/tools/applied";
+import { officeRootOf, packageFolderOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/core/sdk/applied-settings";
+import { currentLink, readLocation, resolveTool, toolsLocationPath } from "@office/core/tools/applied";
 import { agentBrowser } from "../tool.ts";
 
 class SkillFileError extends Schema.TaggedError<SkillFileError>()("SkillFileError", {
@@ -177,8 +177,9 @@ export interface Host {
 export default Plugin.define({
   id: "browser",
   effect: (ctx: Host) => Effect.gen(function* () {
+    const folder = yield* Effect.orDie(packageFolderOf(import.meta.dirname, "browser"));
     const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
-    const path = join(office, ".office/packages/browser/skills/browser-automation/SKILL.md");
+    const path = join(folder, "skills/browser-automation/SKILL.md");
     // The package's defaults until a sync applies its settings; a failed read keeps the last ones.
     const settings = yield* Ref.make(defaults);
     const lastSkill = yield* Ref.make(Option.none<Skill.Info>());

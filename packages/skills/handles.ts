@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import { Schema, SchemaGetter } from "effect";
-import { Registry } from "@office/sdk";
+import { Registry } from "@office/core/sdk";
 import { skillId } from "./settings.ts";
 
 /** A package skill directory or the office-relative parent of skill folders. */

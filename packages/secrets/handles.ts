@@ -2,8 +2,8 @@
 // values office up generates, on the package's behalf; a package adds the secrets its owner provides
 // with `secrets.add` in its setup.
 import { Schema } from "effect";
-import { Registry } from "@office/sdk";
-import type { AddContext } from "@office/sdk";
+import { Registry } from "@office/core/sdk";
+import type { AddContext } from "@office/core/sdk";
 
 const Name = Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]*$/));
 
@@ -30,7 +30,7 @@ const isRegExp = (source: string) => {
 /**
  * A value the owner provides with `office secrets set`: what `set` shows them (`label`, and `guide`,
  * where to get it), and a `pattern` the value must match. With `env: true` it is an environment
- * secret: kept in the file office.yaml's `secrets.server` names, and injected into the managed
+ * secret: kept in the file office.ts's `secrets.server` names, and injected into the managed
  * OpenCode server's environment; without it, kept in its owner's store and read on demand.
  */
 export const Provided = Schema.Struct({

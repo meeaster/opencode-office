@@ -198,10 +198,12 @@ test("the office of a package is found from its real folder, not the working fol
   const pkg = join(office, ".office/packages/demo");
 
   mkdirSync(pkg, { recursive: true });
-  writeFileSync(join(office, "office.yaml"), "name: [never parsed\nopencode: { url: http://127.0.0.1:49374 }\n");
+  writeFileSync(join(office, "package.json"), '{"office":{"format":1}}');
+  writeFileSync(join(pkg, "package.json"), '{"office":{"format":2}}');
+  writeFileSync(join(office, "office.ts"), "throw new Error()");
   // A link elsewhere, such as an OpenCode plugin link, resolves to the package's own office.
   mkdirSync(join(dir, "elsewhere"));
-  writeFileSync(join(dir, "elsewhere/office.yaml"), "");
+  writeFileSync(join(dir, "elsewhere/package.json"), '{"office":{"format":1}}');
   symlinkSync(pkg, join(dir, "elsewhere/demo"));
 
   expect(await run(officeRootOf(join(dir, "elsewhere/demo")))).toBe(office);
@@ -214,7 +216,7 @@ test("the office of a package is found from its real folder, not the working fol
   const noOffice = await failure(officeRootOf(join(dir, "loose")));
 
   expect(noOffice).toBeInstanceOf(PackageFolderError);
-  expect(noOffice).toMatchObject({ path: join(dir, "loose"), message: `no office.yaml above ${join(dir, "loose")}` });
+  expect(noOffice).toMatchObject({ path: join(dir, "loose"), message: `no package.json marked office.format: 1 above ${join(dir, "loose")}` });
   expect((await failure(officeRootOf(join(dir, "absent")))).message).toStartWith(`${join(dir, "absent")} can't be resolved: `);
 });
 
@@ -226,7 +228,7 @@ test("a plugin finds its package's folder: a local package's through sync's link
   mkdirSync(join(local, "extensions/server"), { recursive: true });
   mkdirSync(join(office, ".office/packages/pulled"), { recursive: true });
   mkdirSync(join(plugins, "pulled"), { recursive: true });
-  writeFileSync(join(office, "office.yaml"), "");
+  writeFileSync(join(office, "package.json"), '{"office":{"format":1}}');
   symlinkSync("../../packages/demo/extensions/server", join(plugins, "demo"));
 
   expect(await run(packageFolderOf(join(plugins, "demo"), "demo"))).toBe(local);
@@ -243,7 +245,7 @@ test("a plugin finds its package's folder: a local package's through sync's link
   const loose = await failure(packageFolderOf(join(dir, "loose"), "loose"));
 
   expect(loose).toBeInstanceOf(PackageFolderError);
-  expect(loose.message).toBe(`no office.yaml above ${join(realpathSync(dir), "loose")}`);
+  expect(loose.message).toBe(`no package.json marked office.format: 1 above ${join(realpathSync(dir), "loose")}`);
 });
 
 /** Runs a package's settings watch into a queue for the test's scope. */

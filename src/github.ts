@@ -13,26 +13,23 @@ import { ghLink, officeTool } from "./features/tools/host-tools.ts";
 import { runGit } from "./git.ts";
 import type { InstalledTool } from "./features/tools/mise-bootstrap.ts";
 import { clones } from "./layout.ts";
-import type { DeclaredAccess } from "./loader/access.ts";
-import { OfficeError, updateConfig } from "./office.ts";
+import type { AccessSource } from "../sdk/index.ts";
+import { OfficeError } from "./office.ts";
 import type { Office } from "./office.ts";
 import { decode, openDecodeOptions } from "./parse.ts";
 import { looseStruct } from "./schema.ts";
 import { CommandFailed, inherit, progress, say } from "./report/index.ts";
 import type { Ask } from "./report/index.ts";
 
-/** A declared clone source: a plugin clone, a package, or a repository a package declares, such as a reference or a working repository. */
+export type DeclaredAccess = AccessSource & { readonly owner: string };
+
+/** Content acquired after the project itself is installed. */
 export type Source = { what: string; url: string; pushes: boolean };
 
-/**
- * The office's sources, with `declared` the repositories packages' access declarations name
- * (src/loader/access.ts), each read before the package's own work fetches it.
- */
 export function sources(office: Office, declared: ReadonlyArray<DeclaredAccess> = []): Array<Source> {
   return [
     ...clones(office).map((clone) => ({ what: `${clone.kind} ${clone.name}`, url: clone.url, pushes: false })),
     ...declared.map((source) => ({ what: `${source.owner} ${source.name}`, url: source.url, pushes: source.access === "read-write" })),
-    ...office.packages.flatMap((entry) => (entry.source === undefined ? [] : [{ what: `package ${entry.name}`, url: entry.source.repo, pushes: false }])),
   ];
 }
 
@@ -119,14 +116,14 @@ function reachAll(urls: ReadonlyArray<string>, { anonymous = false } = {}) {
   return Effect.forEach(urls, (url) => reach(url, anonymous), { concurrency: "unbounded" });
 }
 
-/** What the office needs from GitHub: from office.yaml, and anonymous reads of its sources. */
+/** What the office needs from GitHub: from office.ts, and anonymous reads of its sources. */
 export type GithubPlan = {
   hosts: Array<string>;
   /** Sources on a GitHub host that don't read without a login. */
   private: Array<Source>;
   /** Sources on a GitHub host that agents push to, as packages declare them (read-write). */
   pushes: Array<Source>;
-  /** A login is required: a private source, or office.yaml shares the host's login. */
+  /** A login is required: a private source, or office.ts shares the host's login. */
   needed: boolean;
 };
 
@@ -260,49 +257,24 @@ const interactiveLogin = Effect.fnUntraced(function* (gh: InstalledTool, host: s
   })).pipe(Effect.catchTag("PlatformError", () => Effect.succeed(1)));
 });
 
-/**
- * The GitHub step of `office setup`. office.yaml's `git.credentials: gh` declares that the office
- * uses the host's gh login and authorizes what that needs; without it, the step only asks to add
- * it, interactively, when a source doesn't read without a login. Resumable: it inspects gh, the
- * login and git's helper each run, and returns the office re-read.
- */
+/** Only an explicit Git credential policy authorizes configuring the host's gh helper. */
 export const githubStep = Effect.fn("github.githubStep")(function* (office: Office, plan: GithubPlan, ask: Ask | undefined) {
-  let current = office;
-
   if (office.git?.credentials !== "gh") {
-    const readers = plan.pushes.filter((source) => !plan.private.includes(source));
-
-    if (plan.private.length === 0) {
-      if (readers.length > 0) {
-        yield* say(`${readers.map((source) => source.what).join(", ")} reads without a login, but agents can't push to it without one; to use your gh login, add \`credentials: gh\` under \`git:\` in office.yaml and rerun office setup`, "GitHub: ");
+    for (const source of plan.pushes) {
+      if (!plan.private.includes(source)) {
+        yield* say(`${source.what} reads without a login, but agents can't push to it without one`, "GitHub: ");
       }
-
-      return office;
     }
-
-    const reasons = plan.private.map((source) => `${source.what} doesn't read without a login`).join("; ");
-    const guidance = `${reasons}. To use your GitHub login through gh, add \`credentials: gh\` under \`git:\` in office.yaml and rerun office setup, or list only sources that read without a login`;
-
-    if (ask === undefined) {
-      return yield* new OfficeError({ message: guidance });
+    if (plan.private.length || plan.pushes.length) {
+      yield* say('Using native Git credentials. To share the host gh login, set git: { credentials: "gh" } in Office.define in office.ts and rerun office setup.', "GitHub: ");
     }
-
-    yield* say(`GitHub (${plan.hosts.join(", ")}): ${reasons}`);
-    yield* say(`Setting up GitHub uses one gh login made on this host: gh as git's HTTPS credential helper (gh auth setup-git, which writes your global git config).`);
-
-    if ((yield* ask("Set up GitHub and record git.credentials: gh in office.yaml? [yes/no]")) !== "yes") {
-      return yield* new OfficeError({ message: guidance });
-    }
-
-    current = yield* updateConfig(office, [[["git", "credentials"], "gh"]]);
-    yield* say("recorded git.credentials: gh in office.yaml (review and commit it)", "GitHub: ");
+    return;
   }
 
-  const recorded = current;
-  const gh = yield* officeTool(recorded, "gh");
+  const gh = yield* officeTool(office, "gh");
 
   if (gh === undefined) {
-    return yield* new OfficeError({ message: "office.yaml uses GitHub through gh (git.credentials: gh), but gh isn't installed on this host: rerun office setup --install-deps, which installs the office package's gh, or install gh on PATH" });
+    return yield* new OfficeError({ message: "office.ts selects GitHub through gh, but gh isn't installed. Rerun office setup --install-deps or install gh on PATH" });
   }
 
   for (const host of plan.hosts) {
@@ -356,8 +328,6 @@ export const githubStep = Effect.fn("github.githubStep")(function* (office: Offi
   }
 
   yield* say("ready", "GitHub: ");
-
-  return current;
 });
 
 /** Why git can't read a source, from its error and what is known of the host's login. */
@@ -385,7 +355,7 @@ function cause(error: string, loggedIn: boolean | undefined): string {
  * per source that doesn't read, with the likely cause.
  */
 export const unreachableSources = Effect.fn("github.unreachableSources")(function* (office: Office, declared: ReadonlyArray<DeclaredAccess>) {
-  const gh = yield* officeTool(office, "gh");
+  const gh = office.git?.credentials === "gh" ? yield* officeTool(office, "gh") : undefined;
   const all = sources(office, declared);
   const reads = yield* reachAll(all.map((source) => source.url));
 
@@ -399,7 +369,10 @@ export const unreachableSources = Effect.fn("github.unreachableSources")(functio
     const host = httpsHost(source.url);
     const loggedIn = host === undefined || gh === undefined ? undefined : (yield* ghLogin(gh, host))?.state === "success";
 
-    return [redactUrl(`${source.what} (${source.url}): ${cause(result.error, loggedIn)}`)];
+    const hint = host === "github.com" && office.git?.credentials !== "gh"
+      ? ' Check your Git credentials or set git: { credentials: "gh" } in Office.define in office.ts.'
+      : "";
+    return [redactUrl(`${source.what} (${source.url}): ${cause(result.error, loggedIn)}${hint}`)];
   }));
 
   return lines.flat();

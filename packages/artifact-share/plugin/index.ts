@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Effect, Option, Ref, Schema } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
-import { officeRootOf } from "@office/sdk/applied-settings";
+import { packageFolderOf } from "@office/core/sdk/applied-settings";
 
 class ArtifactShareFileError extends Schema.TaggedError<ArtifactShareFileError>()("ArtifactShareFileError", {
   path: Schema.String,
@@ -46,13 +46,12 @@ export interface Host {
 export default Plugin.define({
   id: "artifact-share",
   effect: (ctx: Host) => Effect.gen(function* () {
-    const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
-    const path = join(office, ".office/packages/artifact-share/skills/share-artifact/SKILL.md");
+    const folder = yield* Effect.orDie(packageFolderOf(import.meta.dirname, "artifact-share"));
+    const path = join(folder, "skills/share-artifact/SKILL.md");
     const last = yield* Ref.make(Option.none<Skill.Info>());
     // OpenCode calls a transform synchronously; its reads run there, logging through OpenCode's logger.
     const run = Effect.runSyncWith(yield* Effect.context<never>());
 
-    // Read on each load of the skills, so an updated package's text arrives without a restart.
     yield* ctx.skill.transform(editor => {
       const skill = run(readSkill(path).pipe(
         Effect.flatMap(skill => Ref.set(last, Option.some(skill))),

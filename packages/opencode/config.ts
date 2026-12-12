@@ -3,8 +3,8 @@
 import { join } from "node:path";
 import { Effect, FileSystem } from "effect";
 import type { Schema } from "effect";
-import { PackageError } from "@office/sdk";
-import type { Entry } from "@office/sdk";
+import { PackageError } from "@office/core/sdk";
+import type { Entry } from "@office/core/sdk";
 import type { ConfigEntry } from "./handles.ts";
 
 /** The merged document in the opencode package's machine folder; there only while some entry is kept. */

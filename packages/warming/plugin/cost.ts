@@ -1,9 +1,9 @@
 import { Effect, Option, Schema } from "effect";
-import { priceAt, priceKey } from "@office/opencode/prices";
-import type { ModelRef, Price, Usage } from "@office/opencode/prices";
+import { priceAt, priceKey } from "@office/core/opencode/prices";
+import type { ModelRef, Price, Usage } from "@office/core/opencode/prices";
 
-export { estimate, loadModelsDev, modelsDevPrices } from "@office/opencode/prices";
-export type { ModelRef, Price, Usage } from "@office/opencode/prices";
+export { estimate, loadModelsDev, modelsDevPrices } from "@office/core/opencode/prices";
+export type { ModelRef, Price, Usage } from "@office/core/opencode/prices";
 
 /** What the request would have paid more had its cache reads been written instead: the rebuild warming avoided. */
 export function rebuildAvoided(prices: ReadonlyArray<Price>, usage: Usage): number {

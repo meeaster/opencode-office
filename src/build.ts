@@ -1,7 +1,4 @@
-// Compiles `office` into one executable that carries the template, the built-in packages and the
-// base compose file. `bun src/build.ts` writes target/office; with --install it also
-// installs it as ~/.local/bin/office. With --prerelease <id> the version becomes <version>-<id>,
-// as the release workflow builds it.
+// The launcher embeds the starter. Package code comes from the installed project.
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -9,8 +6,9 @@ import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Console, Effect, FileSystem } from "effect";
 
 import manifest from "../package.json";
+import { starterFiles } from "./launcher/init.ts";
 import { home } from "./lib/env.ts";
-import { assets, bundledPlugins, bundlePlugin, builtinPackages, checkoutCommit, shippedFile, toolFiles } from "./tool.ts";
+import { checkoutCommit } from "./tool.ts";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -22,41 +20,29 @@ const root = resolve(import.meta.dir, "..");
  */
 export const runtime = { execArgv: ["--no-install"], autoloadBunfig: false, autoloadDotenv: false, autoloadPackageJson: true };
 
+const starterAssets = Effect.fnUntraced(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const stage = yield* fs.makeTempDirectoryScoped({ directory: join(root, "target"), prefix: "stage-" });
+  for (const file of (yield* starterFiles()).values()) {
+    const target = join(stage, file);
+    yield* fs.makeDirectory(dirname(target), { recursive: true });
+    yield* fs.copyFile(join(root, file), target);
+  }
+  return [join(stage, "template")];
+});
+
 /** Compiles the CLI from this checkout into `outfile`, stamped with `version` and the checkout's commit. */
 export const compile = Effect.fn("build.compile")(function* (outfile: string, version = manifest.version) {
   const fs = yield* FileSystem.FileSystem;
-
-  // The built-in packages as offices hold them, staged to be embedded as `packages`: the files that
-  // ship, with a bundled plugin's sources replaced by its one built plugin/index.js. Each build stages
-  // in its own folder, so builds running at once (parallel test files) never share one.
   yield* fs.makeDirectory(join(root, "target"), { recursive: true });
-  const staged = join(yield* fs.makeTempDirectoryScoped({ directory: join(root, "target"), prefix: "stage-" }), "packages");
-
-  for (const name of yield* builtinPackages()) {
-    for (const file of yield* toolFiles(`packages/${name}`)) {
-      if (!shippedFile(file)) {
-        continue;
-      }
-      yield* fs.makeDirectory(dirname(join(staged, name, file)), { recursive: true });
-      yield* fs.copyFile(join(root, "packages", name, file), join(staged, name, file));
-    }
-  }
-
-  for (const name of bundledPlugins) {
-    yield* fs.remove(join(staged, name, "plugin"), { recursive: true });
-    yield* fs.makeDirectory(join(staged, name, "plugin"));
-    yield* fs.writeFileString(join(staged, name, "plugin/index.js"), yield* bundlePlugin(name));
-  }
-
+  const embedded = yield* starterAssets();
   const commit = yield* checkoutCommit();
 
   const result = yield* Effect.promise(() => Bun.build({
-    entrypoints: [join(root, "src/cli.ts")],
-    // Bytecode spares every start parsing the bundle, all of effect included, which definitions
-    // share; Bun compiles it for ESM only without splitting.
+    entrypoints: [join(root, "src/launcher/main.ts")],
     format: "esm",
     bytecode: true,
-    compile: { outfile, ...runtime, assets: [...assets.map((path) => join(root, path)), staged] },
+    compile: { outfile, ...runtime, assets: embedded },
     define: { OFFICE_COMMIT: JSON.stringify(commit), OFFICE_VERSION: JSON.stringify(version) },
   }));
 

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Deferred, Effect, Option, Ref, Result, Schema, Stream } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
-import { officeRootOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/sdk/applied-settings";
+import { officeRootOf, packageFolderOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/core/sdk/applied-settings";
 
 class SkillFileError extends Schema.TaggedError<SkillFileError>()("SkillFileError", {
   path: Schema.String,
@@ -68,8 +68,9 @@ export interface Host {
 export default Plugin.define({
   id: "aws-emulator",
   effect: (ctx: Host) => Effect.gen(function* () {
+    const folder = yield* Effect.orDie(packageFolderOf(import.meta.dirname, "aws-emulator"));
     const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
-    const path = join(office, ".office/packages/aws-emulator/skills/floci/SKILL.md");
+    const path = join(folder, "skills/floci/SKILL.md");
     // Without applied settings there is no address to give yet: the skill is registered once a
     // sync applies them.
     const settings = yield* Ref.make(Option.none<Settings>());

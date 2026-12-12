@@ -1,7 +1,7 @@
 import { Effect, FileSystem, Path, Stream } from "effect";
 import { ChildProcess } from "effect/process";
-import { PackageError } from "@office/sdk";
-import type { DownInputs, Lifecycle, PackageServices } from "@office/sdk";
+import { PackageError } from "@office/core/sdk";
+import type { DownInputs, Lifecycle, PackageServices } from "@office/core/sdk";
 import { powershell, target, windowsCommand } from "./build-windows.ts";
 import { workspace } from "./build-workspace.ts";
 import { desktop } from "./handles.ts";

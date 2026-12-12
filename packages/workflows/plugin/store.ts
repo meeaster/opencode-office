@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync,
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Effect, Schema } from "effect";
-import { loadModelsDev } from "@office/opencode/prices";
+import { loadModelsDev } from "@office/core/opencode/prices";
 import { iso, snapshot } from "./metrics.ts";
 import type { Book, Revision, Run } from "./metrics.ts";
 

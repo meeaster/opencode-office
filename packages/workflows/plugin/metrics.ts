@@ -1,5 +1,5 @@
-import { estimate, priceAt, priceKey } from "@office/opencode/prices";
-import type { ModelRef, Price, Usage } from "@office/opencode/prices";
+import { estimate, priceAt, priceKey } from "@office/core/opencode/prices";
+import type { ModelRef, Price, Usage } from "@office/core/opencode/prices";
 
 export type Book = { fetchedAt: string; prices: ReadonlyMap<string, ReadonlyArray<Price>> };
 export type Model = ModelRef & { variant?: string };

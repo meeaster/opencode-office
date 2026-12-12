@@ -1,7 +1,4 @@
-// The tool's own files (the template, the built-in packages with their plugin bundles and the base
-// compose file), its version, and the command that runs it. In the compiled
-// executable the files are embedded assets under import.meta.dir (/$bunfs/root); run from a
-// checkout, they are the repository's.
+// The launcher embeds the starter; an installed core reads its own files from disk.
 import { dirname, join, resolve } from "node:path";
 
 import { Effect, FileSystem } from "effect";
@@ -11,7 +8,6 @@ import manifest from "../package.json";
 import { git } from "./git.ts";
 import { home, xdgCacheHome } from "./lib/env.ts";
 import { sha256 } from "./lib/hash.ts";
-import { bundleEntry } from "./lib/plugin-bundle.ts";
 import { OfficeError } from "./office.ts";
 
 /** The full commit `src/build.ts` compiled from, with "+uncommitted" for a tree with changes. Defined only in the executable. */
@@ -20,7 +16,8 @@ declare const OFFICE_COMMIT: string;
 /** The version `src/build.ts` compiled, such as 0.1.0 or a release's 0.1.0-20261116T154210Z. Defined only in the executable. */
 declare const OFFICE_VERSION: string;
 
-const root = Bun.isStandaloneExecutable ? import.meta.dir : resolve(import.meta.dir, "..");
+// The installed core is loaded from disk even in a compiled launcher process.
+const root = typeof OFFICE_VERSION === "string" ? import.meta.dir : resolve(import.meta.dir, "..");
 
 /** The tool's GitHub repository, which publishes its releases and first-party packages. */
 export const toolRepository = "meeaster/opencode-office";
@@ -31,73 +28,10 @@ export function toolPath(path: string): string {
 }
 
 /**
- * The asset folders and files `src/build.ts` embeds as they are, each a path relative to the
- * repository root (`sdk` is the SDK's source, which sync writes beside an office's packages for
- * editors). It also embeds `packages/` as offices get the built-in packages, staged per build.
- */
-export const assets = ["template", "LICENSE", "compose.yaml", "sdk"];
-
-/**
- * The built-in packages whose `plugin/` an office gets as one bundled `index.js`, because the
- * plugin imports the tool's own code: the office.yaml schema and its libraries, or the applied
- * settings reader, `@office/sdk/applied-settings`.
- */
-export const bundledPlugins = ["artifact-share", "aws-emulator", "browser", "design", "desktop", "executor", "fanout", "github", "knowledge", "office", "references", "repos", "typescript-lint", "warming", "workflows", "worktrees"];
-
-/**
- * A built-in package's plugin bundled into one `index.js` with what it imports but what OpenCode
- * supplies (`effect` and `@opencode/plugin`), so an office's copy needs no packages. The header
- * says where it comes from. Built from the repository, it is the same wherever `office` runs.
- */
-export const bundlePlugin = Effect.fn("tool.bundlePlugin")(function* (name: string) {
-  const banner = `// The ${name} package's plugin, bundled by the office tool from its packages/${name}/plugin/. \`office sync\` restores this copy; change the tool's.`;
-  const { text } = yield* bundleEntry(root, toolPath(`packages/${name}/plugin/index.ts`), banner).pipe(Effect.orDie);
-
-  return text;
-});
-
-/** The names of the built-in packages: every folder of the tool's `packages/`. */
-export const builtinPackages = Effect.fn("tool.builtinPackages")(function* () {
-  const entries = yield* (yield* FileSystem.FileSystem).readDirectoryEntries(toolPath("packages"));
-
-  return entries.filter((entry) => entry.type === "Directory").map((entry) => entry.name);
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
-
-/**
  * Whether a built-in package's file, by its path in the package, reaches offices. Its tests stay in the tool (`pnpm
  * test` runs them, an office never does), and so do its panel's sources: an office gets the built bundle in `gui/dist/`.
  */
 export const shippedFile = (file: string) => !file.startsWith("test/") && (!file.startsWith("gui/") || file.startsWith("gui/dist/"));
-
-// Decoded keeping a byte-order mark, as readFileSync's "utf8" did: the files are the tool's text.
-const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
-
-/**
- * The files of a built-in package as an office holds it, by path: the package without its tests,
- * with the tool's licence, and a bundled plugin as its one built `plugin/index.js`. The executable embeds them
- * that way (`src/build.ts`); run from a checkout, the plugin is bundled now.
- */
-export const builtinFiles = Effect.fn("tool.builtinFiles")(function* (name: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const read = (path: string) => fs.readFile(toolPath(path)).pipe(Effect.map(bytes => utf8.decode(bytes)));
-  const folder = `packages/${name}`;
-  const bundled = !Bun.isStandaloneExecutable && bundledPlugins.includes(name);
-  const files = new Map<string, string>();
-
-  for (const file of yield* toolFiles(folder)) {
-    if (shippedFile(file) && !(bundled && file.startsWith("plugin/"))) {
-      files.set(file, yield* read(`${folder}/${file}`));
-    }
-  }
-
-  if (bundled) {
-    files.set("plugin/index.js", yield* bundlePlugin(name));
-  }
-
-  files.set("LICENSE", yield* read("LICENSE"));
-
-  return new Map([...files].sort(([a], [b]) => a.localeCompare(b)));
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /**
  * Writes a tool file to `target`. Embedded files lose their mode, so scripts are recognised by
@@ -164,9 +98,6 @@ export const build = Effect.fn("tool.build")(function* () {
   return { version: Bun.isStandaloneExecutable ? OFFICE_VERSION : manifest.version, commit: sha.slice(0, 12), dirty } satisfies Build;
 });
 
-/** The `effect` the tool carries and gives every package definition: its manifest's exact pin. */
-export const effectVersion: string = manifest.dependencies.effect;
-
 /** `office --version`: the version and the commit it was built from. */
 export const version = Effect.fn("tool.version")(function* () {
   const { version: built, commit, dirty } = yield* build();
@@ -176,7 +107,10 @@ export const version = Effect.fn("tool.version")(function* () {
 
 /** How a systemd unit runs this office command: the executable itself, or the checkout's launcher. */
 export function officeCommand(): string {
-  return Bun.isStandaloneExecutable ? process.execPath : toolPath("bin/office");
+  if (Bun.isStandaloneExecutable) {
+    return process.execPath;
+  }
+  return Bun.main.endsWith("/src/launcher/main.ts") ? Bun.main : toolPath("bin/office");
 }
 
 /**

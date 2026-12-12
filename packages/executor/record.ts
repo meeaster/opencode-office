@@ -3,7 +3,7 @@
 import { dirname, join } from "node:path";
 
 import { Effect, FileSystem, Option } from "effect";
-import type { Entry } from "@office/sdk";
+import type { Entry } from "@office/core/sdk";
 import type { App } from "./handles.ts";
 import { contributedFolder, readManifest } from "./inventory.ts";
 import { appDescription, contributedFile } from "./session.ts";
@@ -30,7 +30,12 @@ export const recordContributed = Effect.fn("executor.recordContributed")(functio
   }
 
   const path = join(officeDir, contributedFile);
+  const text = `${JSON.stringify(apps, null, 2)}\n`;
+  const current = yield* fs.lstat(path).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
+  if (current?.type === "File" && Buffer.from(text).equals(yield* fs.readFile(path))) {
+    return;
+  }
 
   yield* fs.makeDirectory(dirname(path), { recursive: true });
-  yield* fs.writeFileString(path, `${JSON.stringify(apps, null, 2)}\n`);
+  yield* fs.writeFileString(path, text);
 });

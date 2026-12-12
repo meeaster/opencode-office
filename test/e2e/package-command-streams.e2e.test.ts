@@ -1,10 +1,12 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { noise, office } from "./package-command-output.fixture.ts";
 
+setDefaultTimeout(30_000);
+
 for (const launcher of ["compiled", "source"] as const) {
   test(`${launcher}: a run handler streams its script's output before it exits, with the script's status`, async () => {
-    const f = office(`run-${launcher}`);
+    using f = await office();
     const count = f.setups();
 
     expect(f.streams(launcher, ["probe", "act"], { TMPDIR: join(f.home, "missing") })).toEqual({ status: 23, stdout: "handler tty false\nhandler write\nscript stdout\n", stderr: `${noise}script stderr\n` });
@@ -37,7 +39,7 @@ for (const launcher of ["compiled", "source"] as const) {
   });
 
   test(`${launcher}: in a terminal, standard output and standard error stay apart`, async () => {
-    const f = office(`terminal-${launcher}`);
+    using f = await office();
 
     // Standard output is the terminal and standard error a file.
     expect(await f.terminal(launcher, ["probe", "text", "lines"], "stderr")).toEqual({ status: 0, screen: "one\ntwo\n", file: `${noise}handler log\n` });
@@ -52,8 +54,8 @@ for (const launcher of ["compiled", "source"] as const) {
     expect(await f.terminal(launcher, ["probe", "act"], "none")).toEqual({ status: 23, screen: `${noise}handler tty true\nhandler write\nscript stdout\nscript stderr\nscript tty\n`, file: "" });
   });
 
-  test(`${launcher}: standard output and standard error opened on one file separately stay apart`, () => {
-    const f = office(`separate-${launcher}`);
+  test(`${launcher}: standard output and standard error opened on one file separately stay apart`, async () => {
+    using f = await office();
     const diagnostics = `${noise}handler log\n`;
 
     // Standard error appended the diagnostics at its own offset; the result then went to standard output's, the file's start.

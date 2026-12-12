@@ -1,5 +1,5 @@
 // Where this app reaches the office's OpenCode server, and the office's folder as that server sees
-// it. `office apps deploy` replaces this file with the values office.yaml's `opencode:` gives; this
+// it. `office apps deploy` replaces this file with the values the selected OpenCode server gives; this
 // copy holds the example server's, for type-checking. Don't edit it by hand.
 export const origin = "http://host.docker.internal:49374";
 

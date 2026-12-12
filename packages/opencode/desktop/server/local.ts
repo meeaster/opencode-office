@@ -2,11 +2,12 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { Effect, FileSystem, Redacted, Schema, Stream } from "effect";
 import { ChildProcess } from "effect/process";
+import { readAppliedSettingsAs } from "@office/core/sdk/applied-settings";
 import { Info } from "./model.ts";
-import type { OfficeInfo } from "@office/sdk";
+import type { OfficeInfo } from "@office/core/sdk";
 import type { Get } from "./api.ts";
 
-const Config = Schema.Struct({ opencode: Schema.optionalKey(Schema.Struct({
+const Config = Schema.Struct({ server: Schema.optionalKey(Schema.Struct({
   url: Schema.String, listen_host: Schema.optionalKey(Schema.Literal("0.0.0.0")),
 })) });
 const Registration = Schema.fromJsonString(Schema.Struct({
@@ -26,8 +27,7 @@ function localOrigin(value: string, listen?: string) {
 
 export const connection = Effect.fnUntraced(function* (office: OfficeInfo, state: string = process.env.XDG_STATE_HOME || join(homedir(), ".local/state")) {
   const fs = yield* FileSystem.FileSystem;
-  const yaml = yield* fs.readFileString(join(office.dir, "office.yaml"));
-  const { opencode } = yield* Schema.decodeUnknownEffect(Config)(yield* Effect.try(() => Bun.YAML.parse(yaml)));
+  const { server: opencode } = yield* readAppliedSettingsAs(office.dir, "opencode", Config);
   if (!opencode) {
     return undefined;
   }

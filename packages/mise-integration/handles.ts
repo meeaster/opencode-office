@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { Registry } from "@office/sdk";
+import { Registry } from "@office/core/sdk";
 
 const taskFields = {
   name: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]*$/)),

@@ -1,5 +1,4 @@
-// The shape of office.yaml, shared by the CLI and the office plugin (which is bundled with it, so
-// an office needs no packages), and the Effect Schema pieces other files compose: the scalars
+// The projected host configuration and the Effect Schema pieces other files compose: the scalars
 // office's files share (`Name`, `Text`, `Version`, `Age`, …) and helpers for mappings, records and
 // defaults that read as office's messages do. Decoding returns the checked config, or one error per
 // problem, each naming the field and what it expected.
@@ -22,6 +21,13 @@ export const Text = Schema.String.annotate({ message: "must be text" }).check(Sc
 
 /** A release version such as 2.3.0 or 2.0.0-beta.49. YAML reads 2.3 as a number, so quote such a version. */
 export const Version = patternOf("must be a version such as 2.3.0", /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/, "must be a version such as 2.3.0");
+
+/** An age such as 36h, 3d or 2w in hours. */
+export function ageHours(age: string): number {
+  const amount = Number(age.slice(0, -1));
+
+  return age.endsWith("h") ? amount : age.endsWith("w") ? amount * 168 : amount * 24;
+}
 
 /** A minimum release age, as mise reads it: hours, days or weeks. */
 export const Age = patternOf("must be an age such as 1d", /^\d+[hdw]$/, "must be an age such as 36h, 1d or 2w");
@@ -59,7 +65,7 @@ export function orDefault<S extends Schema.Top>(schema: S, fallback: () => S["Ty
   );
 }
 
-/** A list of `item` with no name twice, empty where office.yaml gives none. */
+/** A list of `item` with no name twice, empty where office.ts gives none. */
 function namedList<S extends Schema.Top & { readonly Type: { readonly name: string } }>(item: S) {
   const message = "must be a list";
   const list = Schema.mutable(Schema.Array(item)).annotate({ message }).check(Schema.makeFilter((items) => new Set(items.map((each) => each.name)).size === items.length, { message: "lists a name twice" }));
@@ -142,14 +148,14 @@ const Opencode = Schema.Struct({
   );
 
 /**
- * The tools whose versions an office pins in office.yaml. sfw is Socket Firewall, which every
+ * The tools whose versions an office pins in office.ts. sfw is Socket Firewall, which every
  * package download goes through (src/features/tools/sfw.ts).
  */
 export const pinnedTools = ["executor", "mise", "sfw"] as const;
 
 export type PinnedTool = (typeof pinnedTools)[number];
 
-/** The minimum release age when office.yaml sets none: for package managers, mise, and every runtime without its own. */
+/** The minimum release age when office.ts sets none: for package managers, mise, and every runtime without its own. */
 export const defaultReleaseAge = "3d";
 
 /** Check the YAML boundary before decoding a mapping's typed fields: one issue per unknown key, at the mapping. */
@@ -261,7 +267,7 @@ function packageEntryValue({ name: packageName, settings, repo, path, ref, track
   return value;
 }
 
-/** An entry as office.yaml writes it. */
+/** An entry as office.ts writes it. */
 function packageEntryFields({ name: packageName, settings, source, minimumReleaseAge }: PackageEntryValue): PackageInput & { settings: Settings } {
   const fields: PackageInput & { settings: Settings } = { name: packageName, settings };
 
@@ -356,7 +362,7 @@ export const OfficeConfig = mappingOf(
   },
   "must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, plugins and packages",
 ).check(
-  Schema.makeFilter(({ secrets, opencode }) => secrets?.server === undefined || opencode !== undefined || { path: ["secrets", "server"], issue: "requires opencode: in office.yaml" }),
+  Schema.makeFilter(({ secrets, opencode }) => secrets?.server === undefined || opencode !== undefined || { path: ["secrets", "server"], issue: "requires an OpenCode server in office.ts" }),
   // Every file there is an owner's on-demand store; the server's file would inject one into every session.
   Schema.makeFilter(({ secrets }) => secrets?.server === undefined || !posix.normalize(secrets.server).startsWith("secrets/provided/") || { path: ["secrets", "server"], issue: "can't be in secrets/provided/, which holds the stores read on demand" }),
 );
@@ -366,18 +372,18 @@ export type OfficeConfig = typeof OfficeConfig.Type;
 /** A runtime as an office runs it: its version (undefined: the tool's default) and how old a release upgrade-tools takes must be. */
 type Runtime = { version: string | undefined; minimumReleaseAge: string };
 
-/** `tools` from office.yaml, with its defaults. */
+/** `tools` from office.ts, with its defaults. */
 export type ResolvedTools = {
   /** The age for package managers, mise and mise tools, and each runtime without its own. */
   minimumReleaseAge: string;
   runtimes: Record<PinnedTool, Runtime>;
-  /** Whether office.yaml pins versions, which office.lock then verifies; without, the tool's defaults run and upgrade-tools leaves them. */
+  /** Whether office.lock pins versions, which office.lock then verifies; without, the tool's defaults run and upgrade-tools leaves them. */
   pinsVersions: boolean;
   /** Whether package downloads go through Socket Firewall: on unless sfw's `enabled` is false. */
   socketFirewall: boolean;
 };
 
-/** Reads `minimum_release_age` and `tools` into one shape, with the default age where office.yaml gives none. */
+/** Reads `minimum_release_age` and `tools` into one shape, with the default age where office.ts gives none. */
 export function resolveTools(config: Pick<OfficeConfig, "tools" | "minimum_release_age">): ResolvedTools {
   const entries = config.tools ?? {};
   const general = config.minimum_release_age ?? defaultReleaseAge;

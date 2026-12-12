@@ -127,7 +127,7 @@ export const claudeNote = Effect.fn("opencode.claudeNote")(function* (packages: 
     const info = yield* fs.stat(candidate).pipe(Effect.orElseSucceed(() => undefined));
 
     if (info?.type === "File" && (info.mode & 0o111) !== 0) {
-      return `Claude Code is on PATH (${candidate}), and Claude Code sessions here get none of the office's instructions; \`- name: claude\` under packages in office.yaml brings them`;
+      return `Claude Code is on PATH (${candidate}), and Claude Code sessions here get none of the office's instructions; \`yield* Claude()\` in office.ts brings them`;
     }
   }
 

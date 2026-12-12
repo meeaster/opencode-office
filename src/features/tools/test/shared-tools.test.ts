@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { expectSyncRefusal, machineFixture } from "../../../../test/support/machine.fixture.ts";
+import { beforeEach, expect, expectTypeOf, test } from "bun:test";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { appliedSettingsPath } from "../../../../sdk/applied-settings.ts";
@@ -18,16 +18,16 @@ import { effectiveAge } from "../selection.ts";
 import { fakeMise as fakeMemory, isolationOf, miseFailure, pinnedWorld } from "../../../../test/support/mise.ts";
 import { reservedWord } from "../../../command-table.ts";
 import { bump } from "../../../commands/bump.ts";
-import { gatherPackages } from "../../../gather.ts";
+import { sharedBinding } from "../../../runtime-policy.ts";
+import type { DesiredProject } from "../../../desired.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { globalConfD } from "../../mise-integration/machine-files.ts";
 import { grantConsent } from "../../machine/record.ts";
-import { syncLines as sync } from "../../../../test/support/sync.fixture.ts";
+import { readUnit, syncUnit, unitMise, unitPackage, unitProject, writeUnit } from "../../../../test/support/typed-unit.ts";
 import { registryProblem } from "../../../../test/support/registries.fixture.ts";
-import { run as runEffect } from "../../../../test/support/effect.ts";
-import { applyOfficeTools, definitionText, settingsSchema, isOfficeTool, officeTools, sharedToolsLock, writePackage } from "../../../../test/support/test-package.ts";
+import { expectOfficeError, failureOf, run as runEffect } from "../../../../test/support/effect.ts";
+import { applyOfficeTools, settingsSchema, isOfficeTool, officeTools, sharedToolsLock } from "../../../../test/support/test-package.ts";
 import { lockSections } from "../../../versions.ts";
-import { readOffice } from "../../../../test/support/office.ts";
 
 let dir: string;
 
@@ -36,13 +36,10 @@ let office: string;
 /** office.lock's text, or null when there is none. */
 const lockText = () => existsSync(join(office, "office.lock")) ? readFileSync(join(office, "office.lock"), "utf8") : null;
 
-beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "office-shared-tools-"));
-  office = join(dir, "office");
-});
+const fixture = machineFixture();
 
-afterEach(() => {
-  rmSync(dir, { recursive: true, force: true });
+beforeEach(() => {
+  ({ dir, office } = fixture);
 });
 
 function write(path: string, content: string): void {
@@ -54,7 +51,7 @@ const openspec = "npm:@fission-ai/openspec";
 
 /** A local package whose setup is the Effect `body`, with `tools` imported; `settings` is its settings schema's source, if any. */
 function toolPackage(name: string, body: string, settings = ""): void {
-  writePackage(join(office, `packages/${name}/office.ts`), definitionText(`{${settings ? `settings:${settings},` : ""}setup: ctx => ${body}}`, 'import { tools } from "@office/tools";'), { dependencies: ["tools"] });
+  unitPackage(office, name, `{${settings ? `settings:${settings},` : ""}setup: ctx => ${body}}`, 'import { tools } from "@office/core/tools/handles";', ["tools"]);
 }
 
 function requires(name: string, tool: string, minimum: string, bin: string | Array<string> = "openspec"): void {
@@ -65,26 +62,22 @@ function provides(name: string, tool: string, version: string, bin: string): voi
   toolPackage(name, `tools.provide(ctx,{name:${JSON.stringify(tool)},versionSetting:"version",install:{task:"stage"},releases:()=>[],bin:${JSON.stringify(bin)}})`, settingsSchema({ version }));
 }
 
-/** office.yaml selecting each entry (`name`, or `name, <more keys>`), in an office with a three-day age. */
-function select(...entries: Array<string>): void {
-  write(join(office, "office.yaml"), `name: t\nstate: ./state\nopencode: {url: 'http://127.0.0.1:49999'}\nminimum_release_age: 3d\npackages: [${entries.map(entry => `{name: ${entry}}`).join(", ")}]\n`);
+function select(...packages: Array<string>) {
+  writeUnit(office, { packages });
 }
-
-const run = async () => sync(await readOffice(office), { scope: "packages" });
 
 /** An office selecting no package yet, with the office package's tools recorded and applied and consent to manage the machine; each test syncs once it has selected its packages. */
 async function seeded(): Promise<void> {
   mkdirSync(join(office, "packages"), { recursive: true });
   select();
   write(join(office, "office.lock"), sharedToolsLock());
-  await applyOfficeTools((await readOffice(office)).state);
-  await runEffect(grantConsent(await readOffice(office), ""));
+  const { office: config } = await readUnit(office);
+  await applyOfficeTools(config.state);
+  await runEffect(grantConsent(config, ""));
 }
 
 async function loaded() {
-  const config = await readOffice(office);
-  const gathered = await runEffect(gatherPackages(config, { machine: true }));
-
+  const { office: config, gather: gathered } = await readUnit(office);
   return { config, gathered };
 }
 
@@ -122,7 +115,7 @@ function fakeMise(installs: Record<string, string>, { warnings = [], failure, re
   return fakeMemory(world, { plan: () => failure === undefined ? Effect.succeed({ installs: planned, warnings }) : Effect.fail(failure) });
 }
 
-const lockedTools = () => {
+const lockedTools = (project: DesiredProject) => {
   const read = lockSections(lockText()).tools;
 
   if (!read.ok) {
@@ -130,7 +123,8 @@ const lockedTools = () => {
   }
 
   // The office package's tools stay as the fixture recorded them.
-  return Object.fromEntries([...read.value].filter(([tool]) => !isOfficeTool(tool)));
+  expect(new Set([...read.value.values()].map(row => row.policy))).toEqual(new Set([sharedBinding(project.office, project.gather.packages)]));
+  return Object.fromEntries([...read.value].flatMap(([name, row]) => isOfficeTool(name) ? [] : [[name, row.version]]));
 };
 
 const widgetReleases = () => [{ version: "1.0.0", published: "2026-11-01T00:00:00Z", digests: { widget: `sha256:${"a".repeat(64)}` } }];
@@ -142,10 +136,8 @@ test("a handle names its tool and executables, once the setup yields it", async 
 
   const requiring = tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: ["bun", "bun"], postinstall: "scripts/after.ts" });
   const providing = tools.provide(ctx, widget);
-  // @ts-expect-error It is the Effect to yield, not the handle.
-  const forgotten: ToolHandle = requiring;
-
-  expect(forgotten).not.toHaveProperty("name");
+  expectTypeOf(requiring).not.toMatchTypeOf<ToolHandle>();
+  expect(requiring).not.toHaveProperty("name");
   expect(added).toEqual([]);
   expect(await runEffect(Effect.all([requiring, providing]))).toEqual([{ name: "bun", bin: ["bun"], minimum: "1.4.4" }, { name: "widget", bin: ["widget", "widgetd"] }]);
   expect(added).toEqual([{ name: "bun", minimum: "1.4.4", bin: ["bun"], postinstall: "scripts/after.ts" }, { name: "widget", versionSetting: "version", install: { task: "stage-widget" }, releases: widgetReleases, bin: ["widget", "widgetd"] }]);
@@ -193,10 +185,10 @@ test("two packages requiring one npm tool share one demand at the higher minimum
   requires("beta", openspec, "2.1.0");
   select("alpha", "beta");
 
-  expect((await run()).join("\n")).not.toContain("FAILED");
+  await syncUnit(office);
   const { config, gathered } = await loaded();
   expect(gathered.complete).toBe(true);
-  expect([...(await runEffect(admitTools(config, gathered.packages))).demands.values()].filter(demand => !isOfficeTool(demand.name))).toEqual([
+  expect([...(await runEffect(admitTools(config, gathered.packages).pipe(Effect.provide(unitMise(office))))).demands.values()].filter(demand => !isOfficeTool(demand.name))).toEqual([
     { name: openspec, floor: "2.1.0", consumers: [{ package: "alpha", name: openspec, minimum: "2.0.0" }, { package: "beta", name: openspec, minimum: "2.1.0" }], bin: ["openspec"] },
     { name: "core:bun", floor: "1.4.4", consumers: [{ package: "opencode", name: "bun", minimum: "1.4.4" }], bin: ["bun"] },
   ]);
@@ -211,10 +203,10 @@ test("a short name, its aliases and its backend are one tool: one floor, every e
   requires("delta", "aqua:aws/aws-cli", "2.41.0", ["aws", "aws_completer"]);
   select("alpha", "beta", "gamma", "delta");
   write(join(office, "machine.toml"), '[tools]\n"core:bun" = "1.5.2"\nnode = "lts"\nzig = ["0.17.1", "0.15.2"]\n');
-  expect((await run()).join("\n")).not.toContain("FAILED");
+  await syncUnit(office);
 
   const { config, gathered } = await loaded();
-  const admission = await runEffect(admitTools(config, gathered.packages));
+  const admission = await runEffect(admitTools(config, gathered.packages).pipe(Effect.provide(unitMise(office))));
 
   expect(admission.problems).toEqual([]);
   expect([...admission.demands.values()].filter(demand => !isOfficeTool(demand.name))).toEqual([
@@ -231,27 +223,19 @@ async function refused(cases: Array<[() => void, Array<string>, string]>) {
   await seeded();
   requires("alpha", "bun", "1.4.4", "bun");
   select("alpha");
-  expect((await run()).join("\n")).not.toContain("FAILED");
+  await syncUnit(office);
   const before = await snapshot();
 
   for (const [arrange, selected, message] of cases) {
     arrange();
     select(...selected);
-    const output = (await run()).join("\n");
-
-    expect(output).toContain(message);
-    expect(output).toContain("no package set was published");
+    await expectSyncRefusal(office, message);
+    expectOfficeError(await failureOf(unitProject(office).pipe(Effect.provide(unitMise(office)))), message);
     expect(await snapshot()).toEqual({ ...before, machine: readIf(join(office, "machine.toml")) });
-    // up gathers first and starts nothing while gathering has a problem (src/commands/compose.ts).
-    const { gathered } = await loaded();
-    expect(gathered.complete).toBe(false);
-    expect(gathered.problems.map(problem => problem.message)).toContain(message);
     rmSync(join(office, "machine.toml"), { force: true });
   }
 }
 
-// Each case has packages of its own: this process caches a definition module by its path. Each
-// case is a refused sync, so a test takes a few to stay well inside the unit timeout.
 test("a conflicting claim is refused before publication, naming both parties, and sync and up change nothing: two providers, two tools' executable", async () => {
   await refused([
     [() => { provides("beta", "widget", "1.0.0", "widget"); provides("gamma", "widget", "1.0.0", "widgetd"); }, ["alpha", "beta", "gamma"], "tools.providers widget claimed by both package beta and package gamma"],
@@ -323,7 +307,7 @@ test("a shared tool takes its consumers' strictest effective age; a package entr
   expect(effectiveAge("3d", consumers, new Map([["plain", "72h"]]))).toBe("3d");
 });
 
-test("office bump runs one isolated dry run with office.yaml's ages, ignoring ambient mise config, records each tool by backend, and changes nothing applied", async () => {
+test("office bump runs one isolated dry run with the project's ages, ignoring ambient mise config, records each tool by backend, and changes nothing applied", async () => {
   expect(reservedWord("bump")).toBe(true);
   await seeded();
   requires("alpha", openspec, "2.0.0");
@@ -332,15 +316,16 @@ test("office bump runs one isolated dry run with office.yaml's ages, ignoring am
   requires("delta", "aws-cli", "2.40.0", "aws");
   requires("epsilon", "npm:tsrs", "7.1.0-beta", "tsrs-lint");
   // gamma's own age replaces the office's for bun; alpha's lower one is outweighed by beta's three days.
-  select("alpha, minimum_release_age: 0d", "beta", "gamma, minimum_release_age: 7d", "delta", "epsilon");
-  expect((await run()).join("\n")).not.toContain("FAILED");
+  writeUnit(office, { packages: ["alpha", "beta", "gamma", "delta", "epsilon"], standard: { tools: { ages: { alpha: "0d", gamma: "7d" } } } });
+  await syncUnit(office);
   // Ambient config the plan must not see: the office's own mise.toml and mise variables.
   write(join(office, "mise.toml"), '[settings]\nminimum_release_age = "0d"\n[tools]\nbun = "1.0.0"\n');
   const before = await snapshot({ lock: false });
   const warning = "mise WARN  newer bun release 1.4.5 (released 2026-11-19, eligible 2026-11-26 08:47 UTC) ignored by minimum_release_age (7d); latest eligible release is 1.4.4";
 
   const mise = fakeMise({ "aqua:aws/aws-cli": "2.42.1", bun: "1.4.4", [openspec]: "2.1.1", "npm:tsrs": "7.1.0-beta.tsrs6" }, { warnings: [warning] });
-  const result = await runEffect(bump(await readOffice(office), { mise: { argv: ["sfw", "mise"] } }).pipe(Effect.provide(mise.layer)));
+  const project = await readUnit(office);
+  const result = await runEffect(bump(project, { mise: { argv: ["sfw", "mise"] } }).pipe(Effect.provide(mise.layer)));
 
   expect(result).toEqual({
     ok: true,
@@ -352,14 +337,14 @@ test("office bump runs one isolated dry run with office.yaml's ages, ignoring am
       "office.lock: selected tool npm:tsrs 7.1.0-beta.tsrs6 for package epsilon",
     ],
   });
-  // office.lock records the exact versions alone; mise is asked only for its plan.
-  expect(lockedTools()).toEqual({ "aqua:aws/aws-cli": { version: "2.42.1" }, "core:bun": { version: "1.4.4" }, [openspec]: { version: "2.1.1" }, "npm:tsrs": { version: "7.1.0-beta.tsrs6" } });
+  // office.lock records exact versions bound to the demands; mise is asked only for its plan.
+  expect(lockedTools(project)).toEqual({ "aqua:aws/aws-cli": "2.42.1", "core:bun": "1.4.4", [openspec]: "2.1.1", "npm:tsrs": "7.1.0-beta.tsrs6" });
   const plans = mise.asked("plan");
 
   expect(mise.work().map(call => call.operation)).toEqual(["plan"]);
   // One age for the batch, and a tool's own only where its consumers' strictest differs (gamma's 7d; beta's 3d outweighs alpha's 0d).
   // A prerelease minimum lets mise select prereleases of that tool.
-  expect(plans[0].args.slice(2)).toEqual(["3d", [{ name: "aqua:aws/aws-cli" }, ...officeTools.map(({ tool }) => ({ name: tool })).toSorted((a, b) => a.name.localeCompare(b.name)), { name: "core:bun", age: "7d" }, { name: openspec }, { name: "npm:tsrs", prerelease: true }]]);
+  expect(plans[0].args.slice(2)).toEqual(["72h", [{ name: "aqua:aws/aws-cli" }, ...officeTools.map(({ tool }) => ({ name: tool })).toSorted((a, b) => a.name.localeCompare(b.name)), { name: "core:bun", age: "7d" }, { name: openspec }, { name: "npm:tsrs", prerelease: true }]]);
   expect(plans[0].args[0]).toEqual({ argv: ["sfw", "mise"] });
 
   // Isolated in a throwaway folder outside the office, whose environment the live layer builds (mise-live.test.ts).
@@ -377,9 +362,9 @@ test("machine.toml's exact pin is held outside the batch once mise lists it; a s
   requires("gamma", "bun", "1.4.4", "bun");
   select("alpha", "gamma");
   write(join(office, "machine.toml"), `[tools]\n"${openspec}" = { version = "2.1.0", postinstall = "true" }\n`);
-  expect((await run()).join("\n")).not.toContain("FAILED");
-  const config = await readOffice(office);
-  const select2 = (mise: ReturnType<typeof fakeMise>) => runEffect(bump(config, { mise: { argv: ["mise"] } }).pipe(Effect.provide(mise.layer)));
+  await syncUnit(office);
+  const project = await readUnit(office);
+  const select2 = (mise: ReturnType<typeof fakeMise>) => runEffect(bump(project, { mise: { argv: ["mise"] } }).pipe(Effect.provide(mise.layer)));
   const releases = { [openspec]: ["2.1.0"] };
 
   const held = fakeMise({ bun: "1.4.5" }, { releases });
@@ -391,7 +376,7 @@ test("machine.toml's exact pin is held outside the batch once mise lists it; a s
   expect(held.work().map(call => call.operation)).toEqual(["listsRelease", "plan"]);
   expect(held.asked("listsRelease")[0].args.slice(2)).toEqual([openspec, "2.1.0"]);
   expect(JSON.stringify(held.asked("plan")[0].args[3])).not.toContain(openspec);
-  expect(lockedTools()).toEqual({ "core:bun": { version: "1.4.5" }, [openspec]: { version: "2.1.0" } });
+  expect(lockedTools(project)).toEqual({ "core:bun": "1.4.5", [openspec]: "2.1.0" });
 
   const repeat = fakeMise({ bun: "1.4.5" }, { releases });
   expect((await select2(repeat)).lines).toEqual([`machine.toml holds tool ${openspec} at 2.1.0`]);
