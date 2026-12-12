@@ -276,6 +276,8 @@ export type CheckInputs<Settings = Readonly<Record<string, SettingValue>>> = Lif
  */
 export type UpInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & ExecutorInputs & {
   readonly host: Host;
+  /** True when this run applies upgrades with office up --upgrade. */
+  readonly upgrade?: boolean;
   /** Whether a package's tool postinstall failed in this up. */
   toolPostinstallFailed?(packageName: string): boolean;
 } & ExclusionUpdate;

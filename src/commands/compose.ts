@@ -387,7 +387,7 @@ const sharedToolsOutcome = Effect.fnUntraced(function* ({ lines, failures }: Too
   }
 });
 
-export const runUpHooks = Effect.fn("compose.runUpHooks")(function* (office: Office, packages: Gathered, failed: ReadonlySet<string>, record: Completed) {
+export const runUpHooks = Effect.fn("compose.runUpHooks")(function* (office: Office, packages: Gathered, failed: ReadonlySet<string>, record: Completed, upgrade: boolean) {
   for (const item of packages.packages) {
     if (!item.manifest.up) {
       continue;
@@ -396,7 +396,7 @@ export const runUpHooks = Effect.fn("compose.runUpHooks")(function* (office: Off
       yield* pendingHook(record, item.entry.name);
     }
     const hooks = runPackageHooks(office, { entries: packages.entries, packages: [item] }, {
-      phase: "up", toolPostinstallFailed: name => failed.has(name), starting: name => progress(`running package ${name}'s up`),
+      phase: "up", upgrade, toolPostinstallFailed: name => failed.has(name), starting: name => progress(`running package ${name}'s up`),
     });
     yield* Stream.runForEach(hooks, result => result.ok ? Effect.forEach(result.lines, line => say(line), { discard: true }) : Effect.fail(new OfficeError({ message: result.problem })));
   }
@@ -543,7 +543,7 @@ export const up = Effect.fn("compose.up")(function* (source: Office, { upgrade =
     yield* startServer(office, plan, upgrade, written);
   }
 
-  yield* runUpHooks(office, packages, failedPostinstalls, record);
+  yield* runUpHooks(office, packages, failedPostinstalls, record, upgrade);
 
   const packaged = (yield* serviceFiles(office)).length;
   const executor = `Executor${packaged > 0 ? ` and the services of ${packaged} ${packaged === 1 ? "package" : "packages"}` : ""}`;

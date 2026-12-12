@@ -2,6 +2,7 @@ import { Office as SelectionOffice } from "../sdk/selection.ts";
 import { Standard } from "./standard.ts";
 import { ArtifactShare } from "@office/core/artifact-share";
 import { AwsEmulator } from "@office/core/aws-emulator";
+import { Baku } from "@office/core/baku";
 import { Browser } from "@office/core/browser";
 import { ChatGPTApps } from "@office/core/chatgpt-apps";
 import { Claude } from "@office/core/claude";
@@ -39,6 +40,7 @@ export const Office = {
   Standard,
   ArtifactShare,
   AwsEmulator,
+  Baku,
   Browser,
   ChatGPTApps,
   Claude,

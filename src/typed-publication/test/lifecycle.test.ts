@@ -140,7 +140,7 @@ test("up requires current resolutions and records a down binding before a partia
     setup: () => Effect.void,
     requireResolved: ({ office, phase }) => existsSync(office.dir + "/ready")
       ? Effect.void : Effect.fail(new Error("not resolved for " + phase)),
-    up: () => Effect.fail(new Error("partial start")),
+    up: ({ upgrade }) => Effect.fail(new Error(upgrade ? "partial upgrade" : "partial start")),
   `);
   writeFileSync(join(root, "office.ts"), `
     import { Office } from "@office/core";
@@ -168,8 +168,10 @@ test("up requires current resolutions and records a down binding before a partia
   writeFileSync(join(root, "ready"), "");
   const packages = await run(isolated(deliveredPackages(record, gather)));
   expect(packages.packages[0].dir).toBe(join(root, ".office/packages/sample"));
-  const error = await failureOf(isolated(runUpHooks(record.office, packages, new Set(), record)));
-  expect(error.message).toContain("partial start");
+  for (const upgrade of [false, true]) {
+    const error = await failureOf(isolated(runUpHooks(record.office, packages, new Set(), record, upgrade)));
+    expect(error.message).toContain(upgrade ? "partial upgrade" : "partial start");
+  }
   expect((await failureOf(isolated(checkRetirement(root, new Set())))).message).toContain("sample");
   expect(existsSync(join(root, "log"))).toBe(false);
   writeFileSync(join(root, ".office/packages/sample/index.ts"), "edited");

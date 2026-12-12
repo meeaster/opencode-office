@@ -17,6 +17,7 @@
     "./sdk/redact-url": "./sdk/redact-url.ts",
     "./artifact-share": "./packages/artifact-share/declaration.ts",
     "./aws-emulator": "./packages/aws-emulator/declaration.ts",
+    "./baku": "./packages/baku/declaration.ts",
     "./browser": "./packages/browser/declaration.ts",
     "./chatgpt-apps": "./packages/chatgpt-apps/declaration.ts",
     "./claude": "./packages/claude/declaration.ts",
