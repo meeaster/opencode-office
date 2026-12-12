@@ -5,6 +5,19 @@ import { Result, Schema } from "effect";
 /** The office-relative folder the workflows are in. */
 export const folder = "workflows";
 
+export const sharedFolder = "_shared";
+
+export function skillLocation(name: string, shared: boolean) {
+  const directory = shared ? join(sharedFolder, name) : name;
+
+  return {
+    shared,
+    id: shared ? `workflow/${name}` : name,
+    directory,
+    file: join(directory, shared ? "SKILL.md" : "skill/SKILL.md"),
+  };
+}
+
 /** The frontmatter key under `metadata` that says whether loading a workflow asks the owner. */
 export const approvalKey = "office/approval";
 
@@ -63,20 +76,29 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 export function parseWorkflow(id: string, text: string): Workflow {
   const header = frontMatter.exec(text);
 
-  if (!header) return { id, name: id, approval: "ask", content: text };
+  if (!header) {
+    return { id, name: id, approval: "ask", content: text };
+  }
   const content = text.slice(header[0].length);
   const decoded = Result.try({ try: () => Bun.YAML.parse(header[1]), catch: message }).pipe(Result.flatMap(yaml => decodeHeader(yaml).pipe(Result.mapError(message))));
 
-  if (Result.isFailure(decoded)) return { id, name: id, approval: "ask", unreadable: decoded.failure, content };
+  if (Result.isFailure(decoded)) {
+    return { id, name: id, approval: "ask", unreadable: decoded.failure, content };
+  }
   const { name, description, metadata } = decoded.success;
   const approval = metadata?.[approvalKey];
 
+  type OptionalFields = { description?: string; unknownApproval?: string };
+  const optional: OptionalFields = {};
+
+  if (description?.trim()) { optional.description = description.trim(); }
+  if (approval !== undefined && approval !== "ask" && approval !== "allow") { optional.unknownApproval = String(approval); }
+
   return {
+    ...optional,
     id,
     name: name?.trim() || id,
-    ...(description?.trim() ? { description: description.trim() } : {}),
     approval: approval === "allow" ? "allow" : "ask",
-    ...(approval === undefined || approval === "ask" || approval === "allow" ? {} : { unknownApproval: String(approval) }),
     content,
   };
 }

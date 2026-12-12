@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Location } from "@opencode/plugin/effect";
 import { Skill } from "@opencode/plugin/effect";
-import type { Tool } from "@opencode/plugin/effect";
+import { Agent, Tool } from "@opencode/plugin/effect";
 import type { PermissionEvaluation } from "@opencode/plugin/effect/permission";
 import type { SkillEditor } from "@opencode/plugin/effect/skill";
 import type { ToolEditor } from "@opencode/plugin/effect/tool";
@@ -14,16 +14,27 @@ import { Effect, Schema } from "effect";
 import { sync } from "../../../src/commands/sync.ts";
 import { run } from "../../../test/support/effect.ts";
 import { readOffice } from "../../../test/support/office.ts";
-import { hookHandler, officePlugin, promptEvent, SessionID, settle, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { hookHandler, officePlugin, promptEvent, MessageID, SessionID, settle, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import { recordSharedTools } from "../../../test/support/sync.fixture.ts";
 import definition from "../office.ts";
-import { type Host, text } from "../plugin/index.ts";
+import type { Host } from "../plugin/index.ts";
+import { text } from "../plugin/index.ts";
 import { afterTheRun, parseWorkflow } from "../workflow.ts";
+
+const caller: Tool.Context = {
+  sessionID: Schema.decodeUnknownSync(SessionID)("ses_caller"),
+  agent: Schema.decodeUnknownSync(Agent.ID)("build"),
+  messageID: Schema.decodeUnknownSync(MessageID)("msg_caller"),
+  id: Schema.decodeUnknownSync(Tool.CallID)("call_caller"),
+  progress: () => Effect.void,
+};
 
 const scratch: Array<string> = [];
 
 afterEach(() => {
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of scratch.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 function temporary() {
@@ -74,14 +85,22 @@ test("check warns about a workflow whose ID is another skill's, one without a de
   const dir = temporary();
 
   write(join(dir, "workflows/AGENTS.md"), "# Workflows\n");
-  write(join(dir, "workflows/demo-ask/SKILL.md"), workflow("Ask. Use when asked."));
-  write(join(dir, "workflows/demo-allow/SKILL.md"), workflow("Allow. Use when asked.", "allow"));
-  write(join(dir, "workflows/clash/SKILL.md"), workflow("Clash."));
+  write(join(dir, "workflows/demo-ask/skill/SKILL.md"), workflow("Ask. Use when asked."));
+  write(join(dir, "workflows/demo-allow/skill/SKILL.md"), workflow("Allow. Use when asked.", "allow"));
+  write(join(dir, "workflows/clash/skill/SKILL.md"), workflow("Clash."));
   write(join(dir, ".agents/skills/team/clash/SKILL.md"), workflow("A normal skill, grouped in a folder."));
-  write(join(dir, "workflows/write-workflow/SKILL.md"), workflow("Clashes with the package's skill."));
+  write(join(dir, "workflows/write-workflow/skill/SKILL.md"), workflow("Clashes with the package's skill."));
   write(join(dir, ".office/packages/workflows/skills/write-workflow/SKILL.md"), workflow("Write one."));
-  write(join(dir, "workflows/bare/SKILL.md"), workflow(undefined));
-  write(join(dir, "workflows/odd/SKILL.md"), workflow("Odd.", "maybe"));
+  write(join(dir, "workflows/bare/skill/SKILL.md"), workflow(undefined));
+  write(join(dir, "workflows/odd/skill/SKILL.md"), workflow("Odd.", "maybe"));
+
+  for (const id of ["demo-ask", "demo-allow", "clash", "write-workflow", "bare", "odd"]) {
+
+    write(join(dir, "workflows", id, "README.md"), "Overview.");
+  }
+  write(join(dir, "workflows/old/SKILL.md"), workflow("Old location."));
+  write(join(dir, "workflows/missing/skill/SKILL.md"), workflow("No guide."));
+  write(join(dir, "workflows/_shared/demo-ask/SKILL.md"), workflow("Shared."));
 
   const problems = await run(definition.check!({
     office: { dir, name: "test", launcher: "office" },
@@ -92,19 +111,24 @@ test("check warns about a workflow whose ID is another skill's, one without a de
   }));
 
   expect(problems).toEqual([
-    { level: "warning", message: "workflows/bare/SKILL.md has no description, so workflow_search can match it only by its ID and name" },
-    { level: "warning", message: `workflows/clash/SKILL.md: the ID clash is also a skill in ${join(dir, ".agents/skills")}; the workflow is left out when OpenCode registers that skill first. Rename the workflow's folder` },
-    { level: "warning", message: "workflows/odd/SKILL.md: metadata.office/approval is \"maybe\", not ask or allow; loading it asks" },
-    { level: "warning", message: `workflows/write-workflow/SKILL.md: the ID write-workflow is also a skill in ${join(dir, ".office/packages/workflows/skills")}; the workflow is left out when OpenCode registers that skill first. Rename the workflow's folder` },
+    { level: "warning", message: "workflows/bare/skill/SKILL.md has no description, so workflow_search can match it only by its ID and name" },
+    { level: "warning", message: `workflows/clash/skill/SKILL.md: the ID clash is also a skill in ${join(dir, ".agents/skills")}; the workflow is left out when OpenCode registers that skill first. Rename the workflow's folder` },
+    { level: "warning", message: "workflows/missing/README.md is missing; explain the workflow in plain English" },
+    { level: "warning", message: "workflows/odd/skill/SKILL.md: metadata.office/approval is \"maybe\", not ask or allow; loading it asks" },
+    { level: "warning", message: "workflows/old/skill/SKILL.md is missing; put the workflow entrypoint here" },
+    { level: "warning", message: `workflows/write-workflow/skill/SKILL.md: the ID write-workflow is also a skill in ${join(dir, ".office/packages/workflows/skills")}; the workflow is left out when OpenCode registers that skill first. Rename the workflow's folder` },
   ]);
 });
 
 test("the plugin registers workflows out of the skill list and write-workflow in it, searches only workflows, asks before an ask workflow loads, follows edits and adds the Workflows section", async () => {
   const office = temporary();
 
-  write(join(office, "workflows/demo-ask/SKILL.md"), workflow("Deploy the demo. Use when asked to deploy the demo."));
-  write(join(office, "workflows/demo-allow/SKILL.md"), "---\nname: Demo report\ndescription: Report on the demo. Use when asked for a report.\nmetadata:\n  office/approval: allow\n---\nSteps.\n");
-  write(join(office, "workflows/clash/SKILL.md"), workflow("Clash."));
+  write(join(office, "workflows/demo-ask/skill/SKILL.md"), workflow("Deploy the demo. Use when asked to deploy the demo."));
+  write(join(office, "workflows/demo-allow/skill/SKILL.md"), "---\nname: Demo report\ndescription: Report on the demo. Use when asked for a report.\nmetadata:\n  office/approval: allow\n---\nSteps.\n");
+  write(join(office, "workflows/clash/skill/SKILL.md"), workflow("Clash."));
+
+  write(join(office, "workflows/_shared/demo-ask/SKILL.md"), workflow("Shared report."));
+  write(join(office, "workflows/demo-ask/README.md"), "For people only.");
 
   const plugin = await officePlugin<Host>("workflows", office, { workflows: {} });
   const transforms: Array<(editor: SkillEditor) => void> = [];
@@ -122,7 +146,10 @@ test("the plugin registers workflows out of the skill list and write-workflow in
     const added = new Map<string, Skill.Info>([["clash", normal]]);
     const editor: SkillEditor = { add: skill => { added.set(skill.id, skill); }, get: id => added.get(id), list: () => [...added.values()], update: () => {}, remove: () => {} };
 
-    for (const transform of transforms) transform(editor);
+    for (const transform of transforms) {
+
+      transform(editor);
+    }
 
     return added;
   };
@@ -144,7 +171,8 @@ test("the plugin registers workflows out of the skill list and write-workflow in
   try {
     const listed = skills();
 
-    expect(listed.get("demo-ask")).toMatchObject({ autoinvoke: false, path: join(office, "workflows/demo-ask/SKILL.md"), content: "Steps.\n" + afterTheRun(join(office, "workflows/demo-ask")) });
+    expect(listed.get("workflow/demo-ask")).toMatchObject({ autoinvoke: false, path: join(office, "workflows/_shared/demo-ask/SKILL.md"), content: "Steps.\n" });
+    expect(listed.get("demo-ask")).toMatchObject({ autoinvoke: false, path: join(office, "workflows/demo-ask/skill/SKILL.md"), content: "Steps.\n" + afterTheRun(join(office, "workflows/demo-ask")) });
     expect(listed.get("demo-ask")?.content).toContain(`${join(office, "workflows/demo-ask/journal.md")}`);
     expect(listed.get("write-workflow")?.content).not.toContain("## After the run");
     expect(listed.get("demo-allow")).toMatchObject({ name: "Demo report", autoinvoke: false });
@@ -153,7 +181,11 @@ test("the plugin registers workflows out of the skill list and write-workflow in
     expect(listed.get("clash")).toBe(normal);
 
     const [search] = tools;
-    const found = async (query?: string) => (await Effect.runPromise(search.execute(query === undefined ? {} : { query }, {} as Tool.Context))).output;
+    const found = async (query?: string) => {
+      const result = await Effect.runPromise(search.execute(query === undefined ? {} : { query }, caller));
+
+      return Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String, description: Schema.optionalKey(Schema.String) })))(result.output);
+    };
 
     expect(search.name).toBe("workflow_search");
     expect(search.options?.codemode).toBe(false);
@@ -172,6 +204,7 @@ test("the plugin registers workflows out of the skill list and write-workflow in
       return evaluation.effect;
     };
 
+    expect(await evaluate("workflow/demo-ask")).toBe("ask");
     expect(await evaluate("demo-ask")).toBe("ask");
     expect(await evaluate("demo-ask", "deny")).toBe("deny");
     expect(await evaluate("demo-ask", "allow", "read")).toBe("allow");
@@ -179,7 +212,7 @@ test("the plugin registers workflows out of the skill list and write-workflow in
     expect(await evaluate("write-workflow")).toBe("allow");
     expect(await evaluate("clash")).toBe("allow");
 
-    write(join(office, "workflows/later/SKILL.md"), workflow("Added while running."));
+    write(join(office, "workflows/later/skill/SKILL.md"), workflow("Added while running."));
     await settle(() => reloads > 0);
     expect(reloads).toBeGreaterThan(0);
     expect((await found("running")).map((match: { id: string }) => match.id)).toEqual(["later"]);

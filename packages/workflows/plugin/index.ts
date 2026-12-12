@@ -1,6 +1,3 @@
-// The workflows package's plugin: registers each workflows/<id>/SKILL.md as a skill left out of the model's
-// skill list, ending with an After the run section, the visible write-workflow skill, the workflow_search tool that finds the workflows, a permission
-// hook that asks the owner before a workflow loads unless it allows it, and the session's Workflows section.
 import { existsSync, readdirSync, readFileSync, watch } from "node:fs";
 import { join } from "node:path";
 import { Effect, Option, Queue, Ref, Result, Schema, Stream } from "effect";
@@ -10,7 +7,8 @@ import type { SessionDomain } from "@opencode/plugin/effect/session";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import type { ToolDomain } from "@opencode/plugin/effect/tool";
 import { officeRootOf, packageFolderOf } from "@office/sdk/applied-settings";
-import { afterTheRun, type Approval, folder, parseWorkflow } from "../workflow.ts";
+import type { Approval } from "../workflow.ts";
+import { afterTheRun, folder, parseWorkflow, sharedFolder, skillLocation } from "../workflow.ts";
 
 export const text = [
   "# Workflows",
@@ -35,34 +33,52 @@ const readWriteWorkflow = Effect.fn("workflows.readWriteWorkflow")(function* (pa
   const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new WorkflowsError({ message: `cannot read ${path}: ${message(error)}` }) });
   const read = parseWorkflow("write-workflow", text);
 
-  if (read.description === undefined) return yield* new WorkflowsError({ message: `${path} needs front matter with a description` });
+  if (read.description === undefined) {
+    return yield* new WorkflowsError({ message: `${path} needs front matter with a description` });
+  }
 
   return yield* Effect.fromResult(toSkill({ id: read.id, name: read.name, description: read.description, path, content: read.content }));
 });
 
-type Found = { readonly skill: Skill.Info; readonly approval: Approval };
+function summary({ id, name, description }: Match): Match {
+  return description === undefined ? { id, name } : { id, name, description };
+}
 
-/** Every workflows/<id>/SKILL.md, as a skill out of the model's list. One that can't be read is logged and left out. */
-const readWorkflows = Effect.fn("workflows.readWorkflows")(function* (root: string) {
-  if (!existsSync(root)) return [];
-  const ids = yield* Effect.try({ try: () => readdirSync(root, { withFileTypes: true }), catch: error => new WorkflowsError({ message: `cannot list ${root}: ${message(error)}` }) });
+type Found = { readonly skill: Skill.Info; readonly shared: boolean; readonly approval: Approval };
+
+const readWorkflows = Effect.fn("workflows.readWorkflows")(function* (root: string, shared: boolean) {
+  const parent = shared ? join(root, sharedFolder) : root;
+
+  if (!existsSync(parent)) {
+    return [];
+  }
+  const ids = yield* Effect.try({ try: () => readdirSync(parent, { withFileTypes: true }), catch: error => new WorkflowsError({ message: `cannot list ${parent}: ${message(error)}` }) });
   const found: Array<Found> = [];
 
   for (const entry of ids.toSorted((a, b) => a.name.localeCompare(b.name))) {
-    const path = join(root, entry.name, "SKILL.md");
+    if (!shared && entry.name === sharedFolder) {
+      continue;
+    }
+    const { id, directory, file } = skillLocation(entry.name, shared);
+    const path = join(root, file);
 
-    if (entry.name.startsWith(".") || !entry.isDirectory() || !existsSync(path)) continue;
+    if (entry.name.startsWith(".") || !entry.isDirectory() || !existsSync(path)) {
+      continue;
+    }
     const read = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new WorkflowsError({ message: `cannot read ${path}: ${message(error)}` }) }).pipe(
-      Effect.map(text => parseWorkflow(entry.name, text)),
-      Effect.flatMap(workflow => toSkill({ id: workflow.id, name: workflow.name, ...(workflow.description === undefined ? {} : { description: workflow.description }), autoinvoke: false, path, content: workflow.content + afterTheRun(join(root, entry.name)) }).pipe(
-        Result.map(skill => ({ skill, approval: workflow.approval })),
+      Effect.map(text => parseWorkflow(id, text)),
+      Effect.flatMap(workflow => toSkill({ ...summary(workflow), autoinvoke: false, path, content: shared ? workflow.content : workflow.content + afterTheRun(join(root, directory)) }).pipe(
+        Result.map(skill => ({ skill, shared, approval: workflow.approval })),
         Effect.fromResult,
       )),
       Effect.map(Option.some),
       Effect.catch(error => Effect.logError(`workflows plugin: ${error.message}`).pipe(Effect.as(Option.none<Found>()))),
     );
 
-    if (Option.isSome(read)) found.push(read.value);
+    if (Option.isSome(read)) {
+
+      found.push(read.value);
+    }
   }
 
   return found;
@@ -99,15 +115,18 @@ type Match = typeof SearchOutput.Type[number];
 export function search(workflows: ReadonlyArray<Match>, query: string | undefined): ReadonlyArray<Match> {
   const words = (query ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word => word !== "");
 
-  if (words.length === 0) return workflows;
+  if (words.length === 0) {
+    return workflows;
+  }
 
   return workflows
-    .map(workflow => {
+    .flatMap(workflow => {
       const haystack = `${workflow.id} ${workflow.name} ${workflow.description ?? ""}`.toLowerCase();
 
-      return { workflow, score: words.filter(word => haystack.includes(word)).length };
+      const score = words.filter(word => haystack.includes(word)).length;
+
+      return score > 0 ? [{ workflow, score }] : [];
     })
-    .filter(({ score }) => score > 0)
     .toSorted((a, b) => b.score - a.score)
     .map(({ workflow }) => workflow);
 }
@@ -128,7 +147,7 @@ export default Plugin.define({
     const writeWorkflow = join(yield* Effect.orDie(packageFolderOf(import.meta.dirname, "workflows")), "skills/write-workflow/SKILL.md");
     const lastWriteWorkflow = yield* Ref.make(Option.none<Skill.Info>());
     // The workflows the last skill list registered, by ID, with their approval.
-    let registered = new Map<string, { readonly path: string; readonly approval: Approval }>();
+    let registered = new Map<string, Found>();
     // OpenCode calls a transform synchronously; its reads run there, logging through OpenCode's logger.
     const run = Effect.runSyncWith(yield* Effect.context<never>());
 
@@ -139,10 +158,17 @@ export default Plugin.define({
         Effect.andThen(Ref.get(lastWriteWorkflow)),
       ));
 
-      if (Option.isSome(skill)) editor.add(skill.value);
-      const next = new Map<string, { readonly path: string; readonly approval: Approval }>();
+      if (Option.isSome(skill)) {
+        editor.add(skill.value);
+      }
+      const next = new Map<string, Found>();
 
-      for (const { skill, approval } of run(readWorkflows(root).pipe(Effect.catch(error => Effect.logError(`workflows plugin: ${error.message}`).pipe(Effect.as([])))))) {
+      const read = (shared: boolean) => run(readWorkflows(root, shared).pipe(
+        Effect.catch(error => Effect.logError(`workflows plugin: ${error.message}`).pipe(Effect.as([]))),
+      ));
+
+      for (const found of [...read(false), ...read(true)]) {
+        const { skill } = found;
         const other = editor.get(skill.id);
 
         // A skill already registered under the ID keeps it; office check warns about the workflow.
@@ -151,7 +177,7 @@ export default Plugin.define({
           continue;
         }
         editor.add(skill);
-        next.set(skill.id, { path: skill.path, approval });
+        next.set(skill.id, found);
       }
 
       registered = next;
@@ -169,9 +195,13 @@ export default Plugin.define({
     }));
 
     const workflows = ctx.skill.list().pipe(
-      Effect.map(({ data }) => data.flatMap(skill => registered.get(skill.id)?.path === skill.path
-        ? [{ id: skill.id, name: skill.name, ...(skill.description === undefined ? {} : { description: skill.description }) }]
-        : [])),
+      Effect.map(({ data }) => data.flatMap(skill => {
+        const entry = registered.get(skill.id);
+
+        return entry && !entry.shared && entry.skill.path === skill.path
+          ? [summary(skill)]
+          : [];
+      })),
       Effect.mapError(error => new Tool.Error({ message: `cannot list the skills: ${message(error)}` })),
     );
 
