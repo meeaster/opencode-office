@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 impl Workflows {
     pub(super) fn run_view(&self, ui: &Ui, body: El) -> El {
