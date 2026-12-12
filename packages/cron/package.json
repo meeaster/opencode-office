@@ -6,6 +6,9 @@
     ".": "./handles.ts"
   },
   "office": {
-    "definition": "./office.ts"
+    "definition": "./office.ts",
+    "integrations": {
+      "@office/desktop": "./desktop.ts"
+    }
   }
 }

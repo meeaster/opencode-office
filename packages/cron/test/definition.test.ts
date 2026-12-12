@@ -154,6 +154,15 @@ test("check names a timer missing, inactive, with another schedule or no longer 
   ]);
 });
 
+test("list --json includes override provenance only for effective jobs and never script paths", async () => {
+  write("packages/demo/digest.sh", "not executed");
+  const settings = { overrides: { "package.demo.digest": { schedule: "@daily" }, "package.demo.box": { enabled: false } } };
+  const output = await text("cron list", inputs([digest, box], settings, ["--json"]));
+  expect(output).toBe(JSON.stringify([{
+    id: "package.demo.digest", schedule: "@daily", calendar: "*-*-* 00:00:00 UTC", declared: digest.schedule, override: true,
+  }]));
+});
+
 test("list returns the ids of the jobs that apply, nothing with no job, and refuses extra words", async () => {
   write("packages/demo/digest.sh", "true");
   expect(await text("cron list", inputs([digest, box]))).toBe("package.demo.digest\npackage.demo.box");

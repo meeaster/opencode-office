@@ -38,3 +38,17 @@ A package that adds to them lists `@office/opencode` in its `package.json`'s `of
 - Only the office's managed server receives them. An office without `opencode:` has none.
 
 See [Register a package's OpenCode assets](../../docs/opencode-authoring.md) for the plugin and panel contract and the details.
+
+## Office Desktop · OpenCode
+
+Select Desktop to see **Now & next**, **Automations** and **Server**. The page is read-only. With no `opencode:` entry, it reports that this office has no managed server.
+
+- **Now & next** plots each active timer’s next reported slot in the snapshot’s UTC hour. Nearby labels combine; open the list for individual times. Times are never advanced locally. Event watches appear separately. The active session count includes children.
+- **Automations** lists the OpenCode automations visible across this server’s projects, separate from Office Cron. Switch between active and paused or done. Select a row to see its expression, zone, next due time, action type, last outcome, last run and count. Active is a lifecycle state; Running requires an explicit signal. Fired means triggered, not completed. Outcomes can change without another run.
+- **Server** compares the office’s systemd user unit with the registered process and the authenticated API. Check details shows the observations behind that comparison. Installed is read only when the running executable identifies the native launcher. Matching versions say nothing about whether a newer release exists. Session details are bounded to eight lookups per snapshot; unavailable details leave an ID. A session leaving the active set has an unknown outcome.
+
+The authenticated Desktop routes are `GET /api/opencode/snapshot` and `GET /api/opencode/activity`. The WSL handler checks the configured loopback origin against OpenCode’s existing registration and the unit PID before using the registered credential. It refuses redirects and rechecks process identity after reading activity. Credentials, prompts, commands, code, session titles, event payloads and outputs stay out of the responses. Paths outside the office use a neutral label.
+
+A shared OpenCode stream listens for session status and execution changes. Only a visible page reads activity on those signals. A stream reconnect requests a fresh snapshot. Use **Refresh** for automation changes, service changes or unavailable events. The hour strip, due dates and automation states refer to the last automation snapshot, even if session activity updates after midnight. The page does not poll while idle.
+
+A failed check hides unverified work; a missing or denied endpoint is distinct from an empty result. Oversized responses and lists over 512 active sessions or 1,024 visible automations show an explicit error instead of a partial list.

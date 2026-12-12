@@ -13,6 +13,42 @@ packages:
 
 Run `office sync`. The package in `.office/packages/knowledge/` follows the executable and is read-only. Its `office.ts` declares the starter files under its `seed/knowledge/` as seeds for `knowledge/`; sync lays one down only when the office has not handled it before, and preserves files already there. When the package changes a seed, sync replaces the office's file only while it is unchanged; an edited one is offered through `office seeds diff`. The office owns `knowledge/`.
 
+## Office Desktop
+
+Select both `knowledge` and `desktop` to add the read-only **Knowledge** page.
+Search articles by title, description, path or body. The Sources and Evidence
+tabs search metadata; opening a record loads its text. Dated items appear
+newest first, with legacy and undated notes still available. In search,
+Enter opens the first result and Escape clears the filter. **No references
+file** means the article is readable but its references file is missing.
+
+Open an article to read its Markdown alongside references. A margin note
+applies to the exact heading named by `supports:`, or to the introduction
+when the reference covers the whole article. Select a note to compare that
+section with the original source or observation. **Used in** shows how other
+articles cite the same file. **Quiet reading** hides the notes. **References**
+preserves the original entries, including unresolved locators.
+
+Follow linked articles at the end of the text. **Related** lists incoming
+and outgoing article links. **Atlas** draws those
+links around the current article and puts supporting files beneath it. Select
+a neighbor to center it, then **Read article**. Long titles and narrow windows
+use grouped links. Back returns to the previous view and search.
+
+The Desktop service watches the knowledge tree and this office’s review
+history. A reader can accept **New version available** to replace the text
+and connections together. **Daily review** shows the configured schedule and
+local review windows (after the start, through the finish, in UTC). Open
+means no receipt has been saved. Completed shows the saved receipt, even if
+maintenance has since been disabled. This view does not run a review.
+
+The authenticated GET endpoints under `/api/knowledge` are `/library`,
+`/record?path=…` (source or evidence Markdown relative to `knowledge/`),
+and `/review`. Hidden paths, symlinks, reserved guidance and origin files
+are excluded. The review query reads only window bounds and receipts, never
+session records. Like the files themselves, authored Markdown and receipts
+are visible to the office owner; keep credentials out of them.
+
 ## Plain-file knowledge
 
 | Path under `knowledge/` | Content |

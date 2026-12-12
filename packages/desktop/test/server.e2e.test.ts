@@ -37,7 +37,7 @@ test("compiled desktop serve authenticates package APIs with Office services and
     }),
   }`, 'import { desktop } from "@office/desktop";'), { dependencies: ["desktop"] });
   // Stop the native build after publication and credential setup, before fetching Rune or touching Windows.
-  f.select(`  - name: systemd\n  - name: desktop\n    settings: {port: ${port}, runeSource: ${f.home}/absent-rune}\n  - name: workflows\n  - name: demo\n`);
+  f.select(`  - name: systemd\n  - name: desktop\n    settings: {port: ${port}, runeSource: ${f.home}/absent-rune}\n  - name: workflows\n  - name: knowledge\n  - name: demo\n`);
   expect(f.cli(1, "sync", "--packages")).toContain("absent-rune");
   const endpoint = connection(readFileSync(file, "utf8"));
   expect(endpoint).toMatchObject({ port, office: "desktop-test" });
@@ -95,8 +95,16 @@ test("compiled desktop serve authenticates package APIs with Office services and
         buffer = buffer.slice(end + 2);
         return event(data.slice("data: ".length));
       };
-      expect(await next()).toEqual({ ready: ["workflows"] });
-      return { next, close: () => reader.cancel() };
+      expect(await next()).toEqual({ ready: expect.arrayContaining(["office", "opencode", "cron", "knowledge", "workflows"]) });
+      const workflowEvent = async () => {
+        for (;;) {
+          const change = await next();
+          if ("owner" in change && change.owner === "workflows") {
+            return change;
+          }
+        }
+      };
+      return { next: workflowEvent, close: () => reader.cancel() };
     };
     const first = await subscribe();
     const workflow = join(f.dir, "workflows/release");

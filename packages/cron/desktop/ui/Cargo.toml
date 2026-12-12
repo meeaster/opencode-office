@@ -1,0 +1,10 @@
+[package]
+name = "office-cron"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+office-ui.workspace = true
+rune.workspace = true
+rune-kit-core.workspace = true
+serde_json.workspace = true

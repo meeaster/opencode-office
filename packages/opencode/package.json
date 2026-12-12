@@ -8,6 +8,7 @@
   },
   "office": {
     "definition": "./office.ts",
+    "integrations": { "@office/desktop": "./desktop.ts" },
     "dependencies": [
       "@office/cron",
       "@office/mise-integration",

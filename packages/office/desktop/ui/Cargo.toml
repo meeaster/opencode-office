@@ -1,0 +1,10 @@
+[package]
+name = "office-packages"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rune.workspace = true
+rune-kit-core.workspace = true
+serde_json.workspace = true
+office-ui.workspace = true

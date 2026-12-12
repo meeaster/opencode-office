@@ -5,6 +5,9 @@
   "exports": {},
   "office": {
     "definition": "./office.ts",
+    "integrations": {
+      "@office/desktop": "./desktop.ts"
+    },
     "dependencies": [
       "@office/opencode",
       "@office/seeds"
