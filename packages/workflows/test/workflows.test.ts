@@ -5,11 +5,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Location } from "@opencode/plugin/effect";
 import { Skill } from "@opencode/plugin/effect";
-import { Agent, Tool } from "@opencode/plugin/effect";
+import type { SessionContext } from "@opencode/plugin/effect/session";
+import { Agent, Model, Tool } from "@opencode/plugin/effect";
 import type { PermissionEvaluation } from "@opencode/plugin/effect/permission";
 import type { SkillEditor } from "@opencode/plugin/effect/skill";
 import type { ToolEditor } from "@opencode/plugin/effect/tool";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Stream } from "effect";
 
 import { sync } from "../../../src/commands/sync.ts";
 import { run } from "../../../test/support/effect.ts";
@@ -130,11 +131,20 @@ test("the plugin registers workflows out of the skill list and write-workflow in
   write(join(office, "workflows/_shared/demo-ask/SKILL.md"), workflow("Shared report."));
   write(join(office, "workflows/demo-ask/README.md"), "For people only.");
 
+  write(join(office, "workflows/demo-allow/config.json"), '{"value":7}');
+  write(join(office, "workflows/demo-allow/tools/measure.ts"), `
+    import { Schema } from "${import.meta.resolve("effect")}"
+    export default {
+      description: "Read the configured value", input: Schema.Struct({}), output: Schema.Int,
+      execute: (_, ctx) => ctx.config.value,
+    }
+  `);
+
   const plugin = await officePlugin<Host>("workflows", office, { workflows: {} });
   const transforms: Array<(editor: SkillEditor) => void> = [];
   const tools: Array<Tool.Info> = [];
   const evaluations: Array<(evaluation: PermissionEvaluation) => Effect.Effect<void>> = [];
-  const prompts: Array<ReturnType<typeof hookHandler<"prompt">>> = [];
+  const hooks: Array<{ name: string; handler: ReturnType<typeof hookHandler> }> = [];
   const entries: Array<{ key: string; value: unknown }> = [];
   const location = Schema.decodeUnknownSync(Location.Info)({ directory: office, project: { id: "fixture", directory: office, canonical: office } });
   const registered = { dispose: Effect.void };
@@ -160,10 +170,15 @@ test("the plugin registers workflows out of the skill list and write-workflow in
       list: () => Effect.sync(() => ({ data: [...skills().values()], location })),
       reload: () => Effect.sync(() => { reloads += 1; }),
     },
-    tool: { transform: callback => Effect.sync(() => (callback(toolEditor(tool => { tools.push(tool); })), registered)) },
+    model: { list: () => Effect.die("unexpected model lookup") },
+    event: { subscribe: () => Stream.empty },
+    tool: { hook: () => Effect.succeed(registered), reload: () => Effect.void, transform: callback => Effect.sync(() => (callback(toolEditor(tool => { tools.push(tool); })), registered)) },
     permission: { hook: (name, callback) => Effect.sync(() => (expect(String(name)).toBe("evaluate"), evaluations.push(callback), registered)) },
     session: {
-      hook: (name, callback) => Effect.sync(() => (prompts.push(hookHandler(name, callback)), registered)),
+      create: () => Effect.die("unexpected session"), remove: () => Effect.void,
+      prompt: () => Effect.die("unexpected prompt"), context: () => Effect.succeed([]),
+      generate: () => Effect.die("unexpected generation"), wait: () => Effect.void,
+      hook: (name, callback) => Effect.sync(() => (hooks.push({ name, handler: hookHandler(name, callback) }), registered)),
       instructions: { entry: { put: input => Effect.sync(() => { entries.push({ key: input.key, value: input.value }); }) } },
     },
   });
@@ -218,8 +233,51 @@ test("the plugin registers workflows out of the skill list and write-workflow in
     expect((await found("running")).map((match: { id: string }) => match.id)).toEqual(["later"]);
     expect(await evaluate("later")).toBe("ask");
 
-    await Effect.runPromise(prompts[0]({ prompt: promptEvent("ses_test") }));
-    await Effect.runPromise(prompts[0]({ prompt: promptEvent("ses_test") }));
+    const measure = tools.find(tool => tool.name === "wf_demo_allow__measure");
+
+    if (!measure) {
+      throw new Error("missing workflow operation");
+    }
+    const visible = async (sessionID: typeof caller.sessionID, kind: "context" | "generate" | "compaction") => {
+      const request: SessionContext = {
+        sessionID, agent: caller.agent, model: Model.Ref.parse("provider/model"),
+        messages: [], options: {}, system: [], tools: { [measure.name]: { description: "Measure", input: { type: "object" } } },
+      };
+
+      for (const { name, handler } of hooks) {
+        if (name === kind) {
+          await Effect.runPromise(handler({ context: request, generate: request, compaction: request }));
+        }
+      }
+      return Object.keys(request.tools);
+    };
+    const prompt = async (attached: boolean) => {
+      const event = promptEvent(caller.sessionID);
+
+      if (attached) {
+        event.prompt = { text: "", skills: [{ id: Skill.ID.make("demo-allow") }] };
+      }
+      for (const { name, handler } of hooks) {
+        if (name === "prompt") {
+          await Effect.runPromise(handler({ prompt: event }));
+        }
+      }
+    };
+
+    expect(await visible(caller.sessionID, "context")).toEqual([]);
+    expect(await Effect.runPromise(Effect.flip(measure.execute({}, caller)))).toMatchObject({ message: "workflows: inactive workflow" });
+    await prompt(true);
+    expect(await visible(caller.sessionID, "context")).toEqual([measure.name]);
+    expect(await visible(caller.sessionID, "generate")).toEqual([]);
+    expect(await visible(caller.sessionID, "compaction")).toEqual([]);
+    const other = Schema.decodeSync(SessionID)("ses_unrelated");
+
+    expect(await visible(other, "context")).toEqual([]);
+    expect(await Effect.runPromise(Effect.flip(measure.execute({}, { ...caller, sessionID: other })))).toMatchObject({ message: "workflows: inactive workflow" });
+    expect(await Effect.runPromise(measure.execute({}, caller))).toMatchObject({ output: 7 });
+    await prompt(false);
+    expect(await visible(caller.sessionID, "context")).toEqual([]);
+    expect(await Effect.runPromise(Effect.flip(measure.execute({}, caller)))).toMatchObject({ message: "workflows: inactive workflow" });
     expect(entries).toEqual([{ key: "workflows", value: text }]);
   } finally {
     await close();

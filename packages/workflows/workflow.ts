@@ -30,7 +30,7 @@ export function afterTheRun(dir: string) {
     "",
     "Before your final reply, compare what this run did with the workflow above: where you departed",
     "from it, what it didn't cover, what you had to work out or ask the user, and what went wrong.",
-    `Read \`${join(dir, "journal.md")}\` (earlier runs are there; create it when missing) and append`,
+    `Read \`${join(dir, "journal.md")}\` (only if it exists; create it when missing) and append`,
     "an entry, even when nothing departed:",
     "",
     "```markdown",

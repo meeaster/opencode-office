@@ -43,6 +43,62 @@ metadata:
 
 `metadata.office/approval` says whether loading it asks the owner: `ask`, the default, or `allow`. Any other value asks.
 
+## Workflow tools and orchestration
+
+For a repeatable shell operation, put a script in `skill/scripts/`. When a step
+needs validated input and output or multiple model calls, put a TypeScript or
+JavaScript module in `tools/` beside `skill/`. For example,
+`workflows/triage/tools/review.ts` becomes `wf_triage__review`. See the
+[working pattern and authoring guide](skills/write-workflow/references/tools.md)
+for the module format and a full example.
+
+The same plugin registers these operations for the location. A successful workflow
+skill load or an explicit skill attachment enables its tools for the coordinator's
+primary model requests. Tool handlers also check the calling session. Shared skills
+preserve the caller; loading another workflow replaces it. A new user prompt,
+interruption or finished run clears access. Children and auxiliary requests don't
+inherit it. Tools are outside Code Mode. This is routing, not sandboxing: workflow
+modules are trusted local code imported at discovery, before any skill approval.
+Edits to tool entry files reload automatically.
+
+Use ordinary code for collection and validation. `ctx.map` runs a bounded set of
+jobs and reports missing or failed items in input order. `ctx.generate` asks for
+one judgment; `ctx.agent` runs an `explore` session for open-ended research. Both
+accept a role from `config.json`, data, a prompt and an optional Effect output
+schema. They use temporary sessions. Normal OpenCode subagents are also tracked.
+
+## Run records
+
+The plugin writes `workflows/<id>/runs/<UTC timestamp>_<runId>.json` on activation
+and updates it by atomic replacement. See the [v1 JSON Schema](run.schema.json).
+The skill tool gives the coordinator the run ID for its journal. Metrics describe
+OpenCode execution: a successful turn can still report a business failure. Read
+the journal and tool result for that distinction. A new prompt that supersedes an
+open run closes it as interrupted. A background subagent's wake-up can continue
+the same run. A hard server exit can leave a running snapshot.
+
+- `summary`, `byModel` and `byRole` derive from `requests`. `executions` gives each
+  coordinator, child and direct generation its **own** usage. Follow `parentId`
+  and `parentToolCallId` for the tree. Concurrent durations overlap. The inference
+  that called the entrypoint is included; earlier conversation and discovery are
+  excluded. Native subagent descriptions beginning `[role]` supply the role; other
+  native workers can have a null role.
+- `compactions` records terminal events with session and request IDs. Each execution
+  and the summary count completed auto/manual compactions and failures separately.
+  The associated request is charged once. `tools` records timing, output size and
+  status. No prompts, tool payloads, answers or compaction summaries are copied.
+- Each positive OpenCode cost wins. Zero or missing costs use the matching
+  models.dev rate (including context tiers, cache and reasoning as output).
+  `rates` snapshots applied prices. The machine caches models.dev for a day and can
+  use a stale copy offline. A first fetch can finish after the run. Totals are USD
+  API equivalents, not subscription bills. `cost.coverage` reports pricing gaps:
+  a partial total includes only priced requests, an unknown total is null.
+- `capture.gaps` flags missing observations, independently of pricing. Only visible
+  steps, compaction events and this plugin's generation results can be priced.
+  Internal provider retries and unrelated plugins' auxiliary calls may not expose
+  usage. `revision` fingerprints local procedure files and config separately,
+  excluding the README, run records and journal; it doesn't hash shared dependencies.
+
 ## What it does
 
 - **Registers the workflows out of the skill list.** Its plugin registers each `workflows/<id>/skill/SKILL.md` as a skill with `autoinvoke: false`: `GET /api/skill` lists it and the `skill` tool loads it by ID, but the model's list of available skills leaves it out. It watches `workflows/`, so a workflow added or edited while OpenCode runs is registered without a sync or a restart. A workflow whose ID another skill already has is left out, and that skill keeps the ID.

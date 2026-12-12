@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Location } from "@opencode/plugin/effect";
 import type { Skill } from "@opencode/plugin/effect";
 import type { SkillEditor } from "@opencode/plugin/effect/skill";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Stream } from "effect";
 
 import type { AppliedSettings } from "../../sdk/applied-settings.ts";
 import { officePlugin, skillEditor, startPlugin } from "../support/plugin-office.fixture.ts";
@@ -60,9 +60,11 @@ for (const { name, id, settings } of cases) {
         location,
         skill: { transform: callback => Effect.sync(() => (transforms.push(callback), registered)), list: () => Effect.succeed({ data: [], location }), reload: () => Effect.void },
         experimental: { automation: { create: () => Effect.die("not called"), list: () => Effect.succeed([]), delete: () => Effect.die("not called") } },
-        session: { create: () => Effect.die("not called"), list: () => Effect.die("not called"), switchModel: () => Effect.die("not called"), hook: () => Effect.succeed(registered), instructions: { entry: { put: () => Effect.void } }, compact: () => Effect.die("not called") },
+        event: { subscribe: () => Stream.empty },
+        model: { list: () => Effect.die("not called") },
+        session: { prompt: () => Effect.die("not called"), wait: () => Effect.void, context: () => Effect.succeed([]), generate: () => Effect.die("not called"), remove: () => Effect.void, create: () => Effect.die("not called"), list: () => Effect.die("not called"), switchModel: () => Effect.die("not called"), hook: () => Effect.succeed(registered), instructions: { entry: { put: () => Effect.void } }, compact: () => Effect.die("not called") },
         mcp: { transform: () => Effect.succeed(registered), reload: () => Effect.void },
-        tool: { transform: () => Effect.succeed(registered) },
+        tool: { hook: () => Effect.succeed(registered), reload: () => Effect.void, transform: () => Effect.succeed(registered) },
         permission: { hook: () => Effect.succeed(registered) },
       });
 

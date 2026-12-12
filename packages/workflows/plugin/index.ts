@@ -7,6 +7,9 @@ import type { SessionDomain } from "@opencode/plugin/effect/session";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import type { ToolDomain } from "@opencode/plugin/effect/tool";
 import { officeRootOf, packageFolderOf } from "@office/sdk/applied-settings";
+import { runtime } from "./runtime.ts";
+import type { Observation, followed } from "./tracker.ts";
+import type { ModelDomain } from "@opencode/plugin/effect/model";
 import type { Approval } from "../workflow.ts";
 import { afterTheRun, folder, parseWorkflow, sharedFolder, skillLocation } from "../workflow.ts";
 
@@ -86,7 +89,11 @@ const readWorkflows = Effect.fn("workflows.readWorkflows")(function* (root: stri
 
 const changesUnder = (dir: string, recursive: boolean) => Stream.callback<void, WorkflowsError>(queue => Effect.acquireRelease(
   Effect.try({
-    try: () => watch(dir, { recursive }, () => Queue.offerUnsafe(queue, undefined)),
+    try: () => watch(dir, { recursive }, (_, file) => {
+      if (!file || !file.split("/").includes("runs") && !file.endsWith("journal.md")) {
+        Queue.offerUnsafe(queue, undefined);
+      }
+    }),
     catch: error => new WorkflowsError({ message: `cannot watch ${dir}: ${message(error)}` }),
   }),
   watcher => Effect.sync(() => watcher.close()),
@@ -134,9 +141,11 @@ export function search(workflows: ReadonlyArray<Match>, query: string | undefine
 /** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
 export interface Host {
   readonly skill: Pick<SkillDomain, "transform" | "list" | "reload">;
-  readonly tool: Pick<ToolDomain, "transform">;
+  readonly tool: Pick<ToolDomain, "transform" | "hook" | "reload">;
+  readonly model: Pick<ModelDomain, "list">;
+  readonly event: { readonly subscribe: (input: { types: typeof followed }) => Stream.Stream<Observation, unknown> };
   readonly permission: Pick<PermissionDomain, "hook">;
-  readonly session: Pick<SessionDomain, "hook"> & { readonly instructions: { readonly entry: Pick<SessionDomain["instructions"]["entry"], "put"> } };
+  readonly session: Pick<SessionDomain, "hook" | "create" | "remove" | "prompt" | "context" | "generate" | "wait"> & { readonly instructions: { readonly entry: Pick<SessionDomain["instructions"]["entry"], "put"> } };
 }
 
 export default Plugin.define({
@@ -183,11 +192,6 @@ export default Plugin.define({
       registered = next;
     });
 
-    yield* watchWorkflows(office, root, ctx.skill.reload().pipe(Effect.catch(error => Effect.logError(`workflows plugin: cannot reload the skills: ${message(error)}`)))).pipe(
-      Effect.catch(error => Effect.logError(`workflows plugin: stopped watching ${root}: ${error.message}`)),
-      Effect.forkScoped({ startImmediately: true }),
-    );
-
     yield* ctx.permission.hook("evaluate", evaluation => Effect.sync(() => {
       if (evaluation.action === "skill" && evaluation.effect === "allow" && evaluation.resources.some(id => registered.get(id)?.approval === "ask")) {
         evaluation.effect = "ask";
@@ -226,5 +230,14 @@ export default Plugin.define({
         Effect.andThen(Effect.sync(() => attached.add(sessionID))),
         Effect.catch(error => Effect.logError(`workflows plugin: cannot add the Workflows section: ${message(error)}`)),
       ));
+    const refresh = yield* runtime(ctx, root, id => {
+      const found = registered.get(id);
+
+      return found && !found.shared ? found.skill.path : undefined;
+    });
+    yield* watchWorkflows(office, root, ctx.skill.reload().pipe(Effect.andThen(refresh()), Effect.catch(error => Effect.logError(`workflows plugin: cannot reload the skills: ${message(error)}`)))).pipe(
+      Effect.catch(error => Effect.logError(`workflows plugin: stopped watching ${root}: ${error.message}`)),
+      Effect.forkScoped({ startImmediately: true }),
+    );
   }),
 });

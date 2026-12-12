@@ -55,6 +55,14 @@ Shared skills are hidden from everyday discovery and `workflow_search`. They hav
 their own approval setting and no run journal. Check both callers after extraction;
 load existing workflows through the usual approval path before changing them.
 
+## Decide what needs a model
+
+Use code for collection, normalization, validation and coverage checks. Filter before
+sending data to a model, keeping the underlying evidence reachable. Use one generation
+for a judgment over supplied data, an agent when it has to choose what to investigate.
+Escalate when evidence warrants it. If a workflow needs a typed tool, bounded parallel
+jobs, or model calls from code, read [references/tools.md](references/tools.md).
+
 ## Single session or orchestrated
 
 - **Single session** (the default): the session that loads the workflow does every step.
@@ -66,7 +74,8 @@ load existing workflows through the usual approval path before changing them.
 Give each worker a standalone brief: the task, this run's inputs, scope, sources,
 limits and the evidence to return. Point it to just its local reference (absolute path)
 or shared skill ID. Keep routing, reconciliation of conflicting findings and the final
-journal entry with the coordinator.
+journal entry with the coordinator. Prefix the native subagent's short description
+with its model role, e.g. `[gather] Inspect logs`, for automatic role attribution.
 
 ## Models and effort
 
@@ -131,6 +140,9 @@ Find it with `workflow_search` and load it with the `skill` tool first, as for a
 
 Every workflow ends with an "After the run" section the package adds when it registers it: each run appends an entry to `journal.md` in the workflow's folder and proposes changes. When improving a workflow from them:
 
+- Use the plugin's `runs/*.json` to compare steps, costs and compactions across similar
+  runs. Check capture and pricing coverage first. Investigate repeated tool calls,
+  oversized outputs or frequent automatic compactions before changing models.
 - Read the journal across runs, not only the last entry. A departure that recurs, or one that cost a lot, is worth a change; one that happened once usually isn't.
 - Turn it into one general line, preferably in Gotchas, rather than new steps or a special case for that run's data.
 - Leave out what a capable agent would do anyway; the guidance above still holds.
