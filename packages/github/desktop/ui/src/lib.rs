@@ -293,6 +293,7 @@ impl Github {
                 }
             }
             list.value.rows = rows;
+            list.value.sso_hidden += old.value.sso_hidden;
             list.as_of = old.as_of.min(list.as_of);
             if old.partial() {
                 list.status = "partial".into();

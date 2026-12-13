@@ -450,7 +450,7 @@ impl Github {
             };
         };
         let data = &list.value;
-        if data.rows.is_empty() && data.next.is_none() {
+        if data.rows.is_empty() && data.next.is_none() && data.sso_hidden == 0 {
             let empty = col().w_full().grow(1.).center().gap(10.);
             if d.vanished {
                 return empty.child(title(k, "No longer in this view"));
@@ -521,12 +521,21 @@ impl Github {
             .child(title(k, "Authored by you").font(k.ty.ui_medium))
             .child(space())
             .child(small(k, "Recently updated"));
-        col()
-            .w_full()
-            .grow(1.)
-            .shrink()
-            .gap(6.)
-            .child(header)
-            .child(rows)
+        let mut queue = col().w_full().grow(1.).shrink().gap(6.).child(header);
+        if data.sso_hidden > 0 {
+            let count = data.sso_hidden;
+            let noun = if count == 1 { "PR" } else { "PRs" };
+            queue = queue.child(
+                line()
+                    .px(12.)
+                    .role("status")
+                    .child(glyph(&icons::INFO, k.c.icon_muted))
+                    .child(small(
+                        k,
+                        format!("{count} {noun} hidden without organization SSO."),
+                    )),
+            );
+        }
+        queue.child(rows)
     }
 }

@@ -35,6 +35,21 @@ fn pagination_deduplicates_by_repository_and_rejects_checks_from_an_older_head()
 }
 
 #[test]
+fn sso_hidden_count_accumulates_only_for_the_current_list() {
+    let mut p = Github::default();
+    for (append, hidden, expected) in [(false, 3, 3), (true, 2, 5), (false, 0, 0)] {
+        let mut value = json!({"rows":[], "next":"cursor"});
+        if hidden > 0 {
+            value["ssoHidden"] = json!(hidden);
+        }
+        p.receive(0, Read::Queue, append, false, Ok(ok(value)));
+        let list = p.desk.list.as_ref().unwrap();
+        assert_eq!(list.value.sso_hidden, expected);
+        assert!(!list.partial());
+    }
+}
+
+#[test]
 fn matching_names_across_pages_keep_distinct_runs_but_skip_repeated_nodes() {
     let mut p = Github::default();
     p.select(PR.into(), false);

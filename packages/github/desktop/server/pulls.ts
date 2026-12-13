@@ -142,7 +142,7 @@ function next(info: typeof Page.Type | undefined, unavailable: Set<string>) {
 }
 
 export function list(target: Extract<Target, { path: "/pulls" | "/related" }>, links: Jira, result: {
-  data: Data; viewer: Viewer; unavailable: Set<string>; missingChecks: Set<number>;
+  data: Data; viewer: Viewer; unavailable: Set<string>; missingChecks: Set<number>; ssoPulls: Set<number>;
 }) {
   const { data, viewer, unavailable, missingChecks } = result;
   const search = target.path === "/related" || !!target.repo || !!target.q || target.state !== "all";
@@ -153,8 +153,13 @@ export function list(target: Extract<Target, { path: "/pulls" | "/related" }>, l
   }
   const rows = [];
   const seen = new Set<string>();
+  let ssoHidden = 0;
 
   for (const [index, node] of results.nodes.entries()) {
+    if (!search && node === null && result.ssoPulls.has(index)) {
+      ssoHidden++;
+      continue;
+    }
     const pr = Option.getOrUndefined(Schema.decodeUnknownOption(Pull)(node));
 
     if (!pr) {
@@ -192,7 +197,7 @@ export function list(target: Extract<Target, { path: "/pulls" | "/related" }>, l
   const coverage = capped ? "First 1,000 matches · narrow your search" : target.path === "/related" ? "Mapped title matches only"
     : search ? "GitHub search index" : "Visible authored pull requests";
 
-  return { value: { rows }, coverage, after: next(results.pageInfo, unavailable), ttl: 60_000 };
+  return { value: { rows, ssoHidden: ssoHidden || undefined }, coverage, after: next(results.pageInfo, unavailable), ttl: 60_000 };
 }
 
 function context(item: typeof Context.Type, repo: string) {

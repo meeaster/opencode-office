@@ -163,6 +163,23 @@ exit 1
   }
 });
 
+test("SSO-hidden authored PRs count as visibility limits, without masking unrelated failures", async () => {
+  const path = ["viewer", "pullRequests", "nodes"];
+  const sso = { type: "FORBIDDEN", extensions: { saml_failure: true }, path: [...path, 0] };
+  const read = (nodes: ReadonlyArray<unknown>, ...errors: Array<unknown>) =>
+    run(fixture(() => json({ viewer: { ...viewer, pullRequests: page(nodes) } }, [sso, ...errors])).get(all));
+
+  expect(await read([null, pr])).toMatchObject({
+    status: "ok", value: { ssoHidden: 1, rows: [{ number: 482 }] },
+  });
+  expect(await read([null, null], { ...sso, path: [...path, 1] })).toMatchObject({
+    status: "ok", value: { ssoHidden: 2, rows: [] },
+  });
+  expect(await read([null, null, pr], { type: "FORBIDDEN", path: [...path, 2, "statusCheckRollup"] })).toMatchObject({
+    status: "partial", unavailable: ["checks", "pull requests"], value: { ssoHidden: 1, rows: [{ checks: null }] },
+  });
+});
+
 test("authored, filtered and related searches verify the results independently of the remote index", async () => {
   const closed = { ...pr, id: "closed", state: "CLOSED", isDraft: true };
   const merged = { ...pr, id: "merged", state: "MERGED", isDraft: true };

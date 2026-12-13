@@ -58,6 +58,9 @@ const Graph = Schema.Struct({
   message: Schema.optionalKey(Schema.String),
   errors: Schema.optionalKey(Schema.Array(Schema.Struct({
     type: Schema.optionalKey(Schema.String),
+    extensions: Schema.optionalKey(Schema.NullOr(Schema.Struct({
+      saml_failure: Schema.optionalKey(Schema.Boolean),
+    }))),
     path: Schema.optionalKey(Schema.Array(Schema.Union([Schema.String, Schema.Number]))),
     message: Schema.optionalKey(Schema.String),
   }))),
@@ -115,8 +118,12 @@ export function response(stdout: string, now: number) {
 
   const unavailable = new Set<string>();
   const missingChecks = new Set<number>();
-  for (const { path } of errors) {
-    if (path?.includes("statusCheckRollup")) {
+  const ssoPulls = new Set<number>();
+  for (const { path, type, extensions } of errors) {
+    if (type === "FORBIDDEN" && extensions?.saml_failure && path?.length === 4
+      && path[0] === "viewer" && path[1] === "pullRequests" && path[2] === "nodes" && typeof path[3] === "number") {
+      ssoPulls.add(path[3]);
+    } else if (path?.includes("statusCheckRollup")) {
       unavailable.add("checks");
       const index = path[path.indexOf("statusCheckRollup") - 1];
       if (typeof index === "number") {
@@ -131,5 +138,5 @@ export function response(stdout: string, now: number) {
     }
   }
 
-  return { data, viewer: data.viewer, unavailable, missingChecks, deadline, limited };
+  return { data, viewer: data.viewer, unavailable, missingChecks, ssoPulls, deadline, limited };
 }

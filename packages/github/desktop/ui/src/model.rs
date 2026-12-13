@@ -112,9 +112,12 @@ impl<T> Snapshot<T> {
 }
 
 #[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Pulls {
     pub rows: Vec<Row>,
     pub next: Option<String>,
+    #[serde(default)]
+    pub sso_hidden: usize,
 }
 
 #[derive(Clone, Deserialize)]
