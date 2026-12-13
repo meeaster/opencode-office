@@ -1,7 +1,8 @@
 // The office's guidance for a session, from the last application. The office
 // package's plugin adds it to each session; `office instructions [folder]` runs this same code to print it, so the
-// text is never hidden. Every folder of the office gets the same text: a session started inside a
-// working repository also loads that repository's own instructions, natively. Its reads are Node's,
+// text is never hidden. Every folder of the office gets the same text, naming the office's absolute
+// root so other packages' office-relative paths still resolve from a repository or worktree: a
+// session started inside a working repository also loads that repository's own instructions, natively. Its reads are Node's,
 // inside named Effects that need no services: OpenCode gives the plugin none.
 import { Effect, Option, Result } from "effect";
 import { officeRootAt, readSynced } from "@office/core/sdk/applied-settings";
@@ -26,11 +27,13 @@ function firewallLines(office: OfficeInfo): Array<string> {
   ];
 }
 
-function officeText(office: OfficeInfo): string {
+function officeText(root: string, office: OfficeInfo): string {
   return [
     `# The ${office.name} office`,
     "",
-    "This session is in an office: a source-controlled folder of work. Paths below are relative to the office root.",
+    "This session is in an office: a source-controlled folder of work.",
+    "",
+    `Office root: \`${root}\`. Unless otherwise stated, relative paths in office-provided context start there, even when this session is in a repository or worktree. Resolve those paths against the office root when calling tools from another directory.`,
     "",
     sessionScope.trimEnd(),
     "- `office.ts` selects packages from installed collections and local workspaces in `packages/<name>/`. Edit sources, never the managed copies in `.office/packages/`. After changing `office.ts`, run `office sync`. A package's desktop app panel gets installed on the app's machine when `office sync` runs.",
@@ -52,5 +55,5 @@ export const officeInstructions = Effect.fn("office.officeInstructions")(functio
 
   const read = yield* Effect.result(readSynced(dir.value));
 
-  return Result.isSuccess(read) ? officeText(read.success) : "# Office guidance unavailable\n\nThe applied record is missing or invalid. Run `office sync`.";
+  return Result.isSuccess(read) ? officeText(dir.value, read.success) : "# Office guidance unavailable\n\nThe applied record is missing or invalid. Run `office sync`.";
 });

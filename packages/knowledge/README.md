@@ -2,6 +2,14 @@
 
 This `office` package lists knowledge articles in every session and delivers the `knowledge-base` skill with its checker. The list refreshes on each prompt. The plugin reads files but never writes knowledge.
 
+## In a session
+
+Each prompt, the plugin renders a short introduction and the article index from the files, as the session's `knowledge` instruction entry. The introduction tells the agent to read matching articles before researching a topic, without loading a skill, and to load `knowledge-base` and read `knowledge/AGENTS.md` before changing anything. The index's paths are relative to the office root, which the `office` package's guidance names as an absolute path, so a session moved into a repository or worktree reads `<office>/knowledge/articles/…` without moving back.
+
+An edited description or a new article reaches every existing session on its next prompt, without `office sync` or a restart; an unchanged listing isn't sent again. The update supersedes the earlier entry, whose text can remain in the conversation history. A prompt already running sees the change on the next one.
+
+OpenCode may add `knowledge/AGENTS.md` to the conversation when a tool first reads a file under `knowledge/`, but only through its native file reads and only after that read; a shell command never triggers it. A local rule that must shape a lookup before the first read belongs in the owner's root instructions or in an article's description, not only in `knowledge/AGENTS.md`.
+
 ## Install
 
 New offices include the package. For another office, import `Knowledge` from `@office/core/knowledge` and add `yield* Knowledge()` to the selection in `office.ts`.

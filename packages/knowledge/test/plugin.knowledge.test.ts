@@ -109,11 +109,17 @@ test("distributed plugin registers its installed skill and discovers only articl
   expect(entries[0]).toContain("knowledge/articles/system.md");
   expect(entries[0]).toContain("knowledge/old/export.md");
   expect(entries[0]).not.toContain("Excluded material");
+  expect(entries[0]).toContain("A lookup needs no skill.");
+  expect(entries[0]).toContain("Before changing this knowledge base, load `knowledge-base` and read `knowledge/AGENTS.md`");
+  await prompt("ses_other");
   await prompt("ses_test");
-  expect(entries).toHaveLength(1);
+  expect(entries).toHaveLength(2);
   write(join(office, "knowledge/articles/new.md"), "---\ndescription: Newly discovered\n---\n");
   await prompt("ses_test");
-  expect(entries[1]).toContain("Newly discovered");
+  await prompt("ses_other");
+  await prompt("ses_other");
+  expect(entries).toHaveLength(4);
+  expect(entries.slice(2).every(entry => entry.includes("Newly discovered"))).toBe(true);
   await close();
 });
 

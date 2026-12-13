@@ -86,11 +86,11 @@ const listing = Effect.fn("knowledge.listing")(function* (office: string, knowle
   return [
     "# Knowledge",
     "",
-    "Paths are relative to the office root. Before looking up or changing knowledge, read `knowledge/AGENTS.md` if present. Proactively read articles whose descriptions match the task.",
+    "Before researching a topic or assuming how something here works, read the matching articles below and relevant articles they link to. A lookup needs no skill. Cite the sections used. Open `knowledge/references/<subject>.md` for provenance or observation dates. Consult sources or evidence when the articles don't answer the question or a check requires it. Verify current state against the authoritative system.",
     "",
     "Suggest a concrete durable addition or update only when it would save future research, preferably in an existing article. Write or capture only when asked or explicitly assigned. A suspected stale claim may justify a suggestion, not an automatic refresh. Re-check only when asked. Only explicitly enabled daily maintenance is assigned ongoing review.",
     "",
-    "Load `knowledge-base` before an assigned change. 'Save this' preserves a source or evidence; 'write this up' synthesizes maintained articles.",
+    "Before changing this knowledge base, load `knowledge-base` and read `knowledge/AGENTS.md` for local rules. “Save this” preserves a source or evidence; “write this up” synthesizes maintained articles.",
     "",
     ...(articles.length > 0 ? articles : ["No articles yet."]),
     ...(legacy.length > 0 ? ["", "## Legacy articles", "", "These remain readable. Conversion to articles/ with provenance requires an explicit migration; sync does not move or rewrite them.", "", ...legacy] : []),
