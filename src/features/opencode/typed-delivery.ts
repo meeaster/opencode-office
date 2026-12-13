@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Effect, FileSystem, Schema } from "effect";
 import { canonicalJson } from "../../../sdk/applied-settings.ts";
 import { pluginAssets } from "../../../sdk/plugin-assets.ts";
-import type { Gathered } from "../../gather.ts";
+import type { Gathered, GatheredPackage } from "../../gather.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { renameNoReplace } from "../../lib/no-replace.ts";
 import type { Office } from "../../office.ts";
@@ -42,13 +42,15 @@ const retainedDigest = Effect.fnUntraced(function* (path: string, validate: bool
   return yield* digestFiles(path, files);
 });
 
-const candidate = Effect.fnUntraced(function* (office: Office, staging: string, id: string, source: string, settings: Schema.JsonObject, previous: BundleRecord | undefined, resolution: string, staged: StagedPackage) {
+const candidate = Effect.fnUntraced(function* (office: Office, staging: string, pkg: GatheredPackage, source: string, previous: BundleRecord | undefined, resolution: string, staged: StagedPackage) {
+  const { entry: { name: id }, kind, settings } = pkg;
+  const prefix = kind === "built-in" ? "office.core." : kind === "local" ? `office.${office.name}.` : "";
   const fs = yield* FileSystem.FileSystem;
   const assets = join(staging, "plugin-assets", id);
   const entries = join(staging, "plugins", id);
   const text = canonicalJson({ packages: { [id]: settings } });
   const target = join(office.dir, pluginFolder, id);
-  const key = sha256(JSON.stringify([resolution, id, staged.digest, text]));
+  const key = sha256(JSON.stringify([resolution, id, prefix, staged.digest, text]));
   if (previous?.binding?.key === key && (yield* typeAt(target)) === "Directory" && (yield* recordCurrent(office.dir, source, previous))) {
     const retained = join(office.dir, pluginAssets(id, previous.binding.digest));
     if (yield* typeAt(retained)) {
@@ -59,7 +61,7 @@ const candidate = Effect.fnUntraced(function* (office: Office, staging: string, 
   yield* fs.copy(staged.folder, join(assets, "package"), { overwrite: false });
   yield* fs.writeFileString(join(assets, "settings.json"), text, { flag: "wx", mode: 0o600 });
   const content = yield* retainedDigest(assets, true);
-  const built = yield* bundlePackagePlugin(office.dir, id, source).pipe(
+  const built = yield* bundlePackagePlugin(office.dir, id, source, prefix).pipe(
     Effect.catchTag("PluginBundleError", failure => Effect.fail(error(`package ${id}: cannot bundle plugin: ${failure.message}`))),
   );
   const digest = sha256(JSON.stringify([id, content, built.record.inputs, built.record.files]));
@@ -218,7 +220,7 @@ export const preparePlugins = Effect.fn("opencode.preparePlugins")(function* (of
       if (office.plugins.some(plugin => plugin.name === id)) {
         return yield* error(`package ${id}: plugin conflicts with a configured clone`);
       }
-      items.push(yield* candidate(office, stagingDir, id, join(pkg.dir, paths.server), pkg.settings, previous.records.get(id), resolution, delivery));
+      items.push(yield* candidate(office, stagingDir, pkg, join(pkg.dir, paths.server), previous.records.get(id), resolution, delivery));
     }
   }
   yield* inspect(office, items, previous);

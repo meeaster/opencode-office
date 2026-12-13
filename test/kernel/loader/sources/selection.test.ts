@@ -6,7 +6,7 @@ test("source identity follows the installed collection, regardless of a shadow f
   using p = project();
   p.write("packages/office/index.ts", 'throw new Error("shadow package ran");');
   const { gather, origins } = await run(p.gather);
-  expect(gather.packages.filter(item => item.entry.name === "office").map(item => item.kind)).toEqual(["remote"]);
+  expect(gather.packages.filter(item => item.entry.name === "office").map(item => item.kind)).toEqual(["built-in"]);
   expect(origins.find(origin => origin.module.startsWith("packages/office/"))).toMatchObject({
     collection: "@office/core", revision: "a".repeat(40),
   });

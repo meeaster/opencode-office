@@ -19,7 +19,8 @@ test("compiled sync delivers real Fanout skills independent of the install and t
     join(import.meta.dir, "plugin.fanout-probe.fixture.ts"), join(f.dir, ".opencode/plugins/fanout/index.js"),
   ], { env: f.env, cwd: f.home });
   expect(probe.exitCode, probe.stderr.toString()).toBe(0);
-  const paths = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Schema.String)))(probe.stdout.toString());
+  const { id, paths } = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ id: Schema.String, paths: Schema.Array(Schema.String) })))(probe.stdout.toString());
+  expect(id).toBe("office.core.fanout");
   expect(paths).toHaveLength(1);
   expect(paths[0]).toStartWith(join(f.dir, ".office/runtime/plugins/fanout/"));
   expect(readFileSync(paths[0], "utf8")).toBe(expected);

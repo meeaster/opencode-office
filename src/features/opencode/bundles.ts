@@ -62,8 +62,8 @@ const buildIdentity = `bun ${Bun.version}`;
 
 // Bun caches resolution for the life of a process. Start the installed core's bundler in a
 // fresh Bun outside the project, then change directory only for office-relative output.
-const bundleInChild = Effect.fnUntraced(function* (base: string, entry: string, banner: string) {
-  const args = ["--no-install", "--no-env-file", "--config=/dev/null", toolPath("src/lib/plugin-bundle.ts"), base, entry, banner];
+const bundleInChild = Effect.fnUntraced(function* (base: string, entry: string, banner: string, prefix: string) {
+  const args = ["--no-install", "--no-env-file", "--config=/dev/null", toolPath("src/lib/plugin-bundle.ts"), base, entry, banner, prefix];
   const child = yield* ChildProcess.make(Bun.isStandaloneExecutable ? "bun" : process.execPath, args, {
     cwd: "/", extendEnv: true, detached: false, stdin: "ignore",
   });
@@ -89,7 +89,7 @@ const hashFile = (path: string) => Effect.flatMap(FileSystem.FileSystem, fs => f
  * was made from. Nothing of the package runs. Fails with `PluginBundleError` naming what can't be
  * bundled.
  */
-export const bundlePackagePlugin = Effect.fn("opencode.bundlePackagePlugin")(function* (officeDir: string, name: string, directory: string) {
+export const bundlePackagePlugin = Effect.fn("opencode.bundlePackagePlugin")(function* (officeDir: string, name: string, directory: string, prefix: string = "") {
   const found = pluginParts(directory);
 
   if (found.size === 0) {
@@ -100,7 +100,7 @@ export const bundlePackagePlugin = Effect.fn("opencode.bundlePackagePlugin")(fun
   const inputs = new Set<string>();
 
   for (const [file, source] of found) {
-    const bundled = yield* bundleInChild(officeDir, source, banner);
+    const bundled = yield* bundleInChild(officeDir, source, banner, file === "index.js" ? prefix : "");
 
     files.set(file, bundled.text);
 

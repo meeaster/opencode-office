@@ -11,4 +11,4 @@ const close = await startPlugin(loaded, {
   }) },
 });
 await close();
-process.stdout.write(JSON.stringify(registered));
+process.stdout.write(JSON.stringify({ id: loaded.id, paths: registered }));

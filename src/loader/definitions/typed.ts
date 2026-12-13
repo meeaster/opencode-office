@@ -8,6 +8,7 @@ import type { SelectedPackage } from "../../../sdk/selection.ts";
 import type { Office } from "../../office.ts";
 import { OfficeError } from "../../office.ts";
 import { decode } from "../../parse.ts";
+import { core } from "../../project/policy.ts";
 import { parseManifest } from "../sources/manifest-schema.ts";
 import { effectDefinition } from "./effect-definition.ts";
 import { importIntegrations } from "./integrations.ts";
@@ -105,7 +106,7 @@ export const loadDeclarations = Effect.fn("typed.loadDeclarations")(function* (o
     const access = metadata.access ? yield* accessFor(item, join(dir, metadata.access)) : [];
     const active = yield* importIntegrations(id, dir, enabled).pipe(Effect.mapError(errorAt(path)));
     const origin = { collection: collection.name, module: relative(collection.folder, path), revision: collection.commit };
-    const kind = collection.commit ? "remote" as const : "local" as const;
+    const kind = collection.name === core ? "built-in" as const : collection.commit ? "remote" as const : "local" as const;
     return { origin, access, installed: { entry, dir, kind, manifest, settings, integrations, active } };
   }));
 });

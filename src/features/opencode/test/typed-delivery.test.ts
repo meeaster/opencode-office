@@ -36,6 +36,7 @@ beforeEach(() => {
     import { Effect, Stream, Result } from "effect";
     import { officeRootOf, packageFolderOf, watchAppliedSettings } from "@office/core/sdk/applied-settings";
     import { code } from "../helper.ts";
+    export default { id: "reader-" + code, effect: () => Effect.void };
     export function read() {
       return Effect.runPromise(Effect.gen(function* () {
         const root = yield* officeRootOf(import.meta.dirname);
@@ -50,8 +51,8 @@ beforeEach(() => {
 
 afterEach(() => rmSync(dirname(dir), { recursive: true, force: true }));
 
-async function prepare(label: string, selected = true, staging = mkdtempSync(file("stage-"))) {
-  const office = await run(loadOffice(dir, Schema.decodeUnknownSync(OfficeConfig)({ name: "studio" })));
+async function prepare(label: string, selected = true, staging = mkdtempSync(file("stage-")), name = "studio") {
+  const office = await run(loadOffice(dir, Schema.decodeUnknownSync(OfficeConfig)({ name })));
   const pkg: GatheredPackage = {
     entry: { name: "demo", settings: {}, source: undefined }, kind: "local", dir: file("packages/demo"),
     manifest: Result.getOrThrow(parseManifest("demo", {})), settings: { label }, integrations: [], active: [],
@@ -68,8 +69,17 @@ async function publish(label: string, selected = true) {
 }
 
 const probe = Schema.decodeUnknownSync(Schema.Struct({
+  default: Schema.Struct({ id: Schema.String }),
   read: Schema.declare((value): value is () => Promise<ReadonlyArray<string>> => typeof value === "function"),
 }));
+
+test("a local plugin's computed ID follows the office name even when no package input changes", async () => {
+  await publish("first");
+  expect(probe(await import(file(entry))).default.id).toBe("office.studio.reader-A");
+  const renamed = await run(await prepare("first", true, undefined, "other"));
+  await run(renamed.deliver());
+  expect(probe(await import(`${file(entry)}?renamed`)).default.id).toBe("office.other.reader-A");
+});
 
 test("the stable entry switches code, skill and settings together, even for local sources and settings-only edits", async () => {
   await publish("first");
@@ -194,7 +204,8 @@ test("a collection's shipped plugin registers its retained skill without the ins
     join(import.meta.dir, "plugin.fanout-probe.fixture.ts"), file(".opencode/plugins/fanout/index.js"),
   ]);
   expect(result.exitCode, result.stderr.toString()).toBe(0);
-  const registered = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Schema.String)))(result.stdout.toString());
+  const { id, paths: registered } = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ id: Schema.String, paths: Schema.Array(Schema.String) })))(result.stdout.toString());
+  expect(id).toBe("fanout");
   expect(registered).toHaveLength(1);
   expect(registered[0]).toContain(file(".office/runtime/plugins/fanout/"));
   expect(readFileSync(registered[0], "utf8")).toBe(readFileSync(toolPath("packages/fanout/skills/fanout/SKILL.md"), "utf8"));

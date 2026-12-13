@@ -32,6 +32,8 @@ Select `yield* Notes()` in `office.ts` (replace the earlier title example; this 
 
 **Delivery.** Sync bundles each registered plugin, including workspace plugins, into `.opencode/plugins/<id>/`. It stages the entrypoints and retains package assets and decoded settings together under `.office/runtime/plugins/<id>/<digest>/`. A changed delivery can coexist with a running plugin still using an earlier one. Run sync after editing source, assets or settings. OpenCode must load the replacement to use them. A bundle error during preparation stops publication; for a conflict at the destination, inspect the files and [ownership records](opencode-sources.md#who-owns-each-source).
 
+**Server plugin IDs.** Use a short ID in `Plugin.define`. Sync prefixes that ID with `office.core.` for `@office/core` and `office.<office-name>.` for workspace packages. For example, a local `notes` plugin in an office named `studio` loads as `office.studio.notes`. Other Git collections keep their declared IDs. Delivery paths and settings use the package ID, and skills, commands and RPC definitions keep their own names. OpenCode scopes plugin storage by the full ID, so a changed prefix starts a fresh storage namespace.
+
 To offer standalone skills selected independently of the plugin, use `skills.add` from `@office/core/skills/handles` and declare `requires: ["skills"]` in addition to other requirements. See [Standalone skills](../README.md#standalone-skills).
 
 ## Set OpenCode config

@@ -13,9 +13,18 @@ export class PluginBundleError extends Schema.TaggedError<PluginBundleError>()("
  * and no bundler plugin or bunfig.toml applies. Paths in the bundle, and the `inputs` it read, are
  * relative to `base`, so the same sources give the same bytes wherever `base` is.
  */
-export const bundleEntry = Effect.fn("pluginBundle.bundleEntry")(function* (base: string, entry: string, banner: string) {
+export const bundleEntry = Effect.fn("pluginBundle.bundleEntry")(function* (base: string, entry: string, banner: string, prefix: string = "") {
+  // Resolve computed IDs only when OpenCode loads the bundle, never during sync.
+  const wrapper = ".office-server-entry.js";
+  const source = JSON.stringify(entry);
   const options = {
-    entrypoints: [entry],
+    entrypoints: prefix ? [`./${wrapper}`] : [entry],
+    files: prefix ? {
+      [`./${wrapper}`]: `import * as original from ${source};
+export * from ${source};
+const plugin = original.default;
+export default typeof plugin?.id === "string" ? { ...plugin, id: ${JSON.stringify(prefix)} + plugin.id } : plugin;`,
+    } : undefined,
     target: "bun" as const,
     external: pluginRuntime,
     banner,
@@ -50,7 +59,8 @@ export const bundleEntry = Effect.fn("pluginBundle.bundleEntry")(function* (base
     return yield* new PluginBundleError({ message: `it imports files a bundle can't carry (${extra.map(file => relative(".", file.path)).join(", ")})` });
   }
 
-  return { text: yield* Effect.promise(() => output.text()), inputs: Object.keys(result.metafile?.inputs ?? {}).sort() };
+  const inputs = Object.keys(result.metafile?.inputs ?? {}).filter(path => !prefix || path !== wrapper);
+  return { text: yield* Effect.promise(() => output.text()), inputs: inputs.sort() };
 });
 
 /** What the bundler prints: the bundle and its inputs, or why it can't be made. */
@@ -60,8 +70,8 @@ export const BundleOutcome = Schema.Union([
 ]);
 
 export const bundleChild = Effect.fn("pluginBundle.bundleChild")(function* (args: ReadonlyArray<string>) {
-  const [base = "", entry = "", banner = ""] = args;
-  const outcome: typeof BundleOutcome.Type = yield* bundleEntry(base, entry, banner).pipe(Effect.catchTag("PluginBundleError", error => Effect.succeed({ failure: error.message })));
+  const [base = "", entry = "", banner = "", prefix = ""] = args;
+  const outcome: typeof BundleOutcome.Type = yield* bundleEntry(base, entry, banner, prefix).pipe(Effect.catchTag("PluginBundleError", error => Effect.succeed({ failure: error.message })));
 
   yield* Effect.sync(() => process.stdout.write(JSON.stringify(outcome)));
 });
