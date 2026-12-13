@@ -1,16 +1,15 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Location, Skill } from "@opencode/plugin/effect";
-import type { Mcp, Tool } from "@opencode/plugin/effect";
-import type { MCPEditor } from "@opencode/plugin/effect/mcp";
+import type { Tool } from "@opencode/plugin/effect";
 import type { SessionHooks } from "@opencode/plugin/effect/session";
 import type { SkillEditor } from "@opencode/plugin/effect/skill";
 import type { ToolEditor } from "@opencode/plugin/effect/tool";
 import { Effect, Schema } from "effect";
 
-import { hookHandler, mcpEditor, officePlugin, promptEvent, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { hookHandler, officePlugin, promptEvent, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import type { Host } from "../plugin/index.ts";
 import { officeInstructions } from "../plugin/instructions.ts";
 
@@ -38,18 +37,15 @@ const next = (waiting: Array<() => void>) => new Promise<void>(resolve => {
   waiting.push(resolve);
 });
 
-/** The office plugin started with fake domains that apply skill transforms in registration order, as OpenCode does. */
+/** The office plugin started with fake domains that apply skill transforms in registration order, as OpenCode does; it gets no MCP domain. */
 async function started(settings: { ignore_claude_synced_skills: boolean; ignore_skill_folders: Array<string> }) {
   const digest = "a".repeat(64);
   const plugin = await officePlugin<Host>("office", office, { office: settings }, digest);
   const transforms: Array<(editor: SkillEditor) => void> = [];
   const registrations: Array<() => void> = [];
-  const mcpReloads: Array<() => void> = [];
   const prompts: Array<(events: Partial<SessionHooks>) => Effect.Effect<void>> = [];
   const puts: Array<{ key: string; value: unknown }> = [];
   const tools: Array<Tool.Info> = [];
-  const servers = new Map<string, Mcp.ServerConfig>();
-  let mcp: ((editor: MCPEditor) => void) | undefined;
   const location = Schema.decodeUnknownSync(Location.PublicRef)({ directory: office });
 
   const load = () => {
@@ -86,26 +82,15 @@ async function started(settings: { ignore_claude_synced_skills: boolean; ignore_
       compact: () => Effect.die("not called"),
     },
     tool: { transform: callback => Effect.sync(() => (callback(toolEditor(info => void tools.push(info))), { dispose: Effect.void })) },
-    mcp: {
-      transform: callback => Effect.sync(() => ((mcp = callback), { dispose: Effect.void })),
-      reload: () => Effect.sync(() => mcpReloads.splice(0).forEach(resolve => resolve())),
-    },
   });
 
   return {
     transforms,
     load,
     registered: () => next(registrations),
-    mcpReloaded: () => next(mcpReloads),
     prompt: (sessionID: string) => Effect.runPromise(Effect.forEach(prompts, hook => hook({ prompt: promptEvent(sessionID) }), { discard: true })),
     puts,
     tools,
-    servers: () => {
-      servers.clear();
-      mcp?.(mcpEditor((name, config) => void servers.set(name, config)));
-
-      return servers;
-    },
   };
 }
 
@@ -137,45 +122,4 @@ test("a session gets the office's guidance once while it is unchanged and the co
 
   expect(plugin.puts).toEqual([{ key: "office", value: await Effect.runPromise(officeInstructions(office)) }]);
   expect(plugin.tools.map(tool => [tool.name, tool.options])).toEqual([["compact_session", { codemode: false }]]);
-});
-
-const served = (bearer: string): Mcp.ServerConfig => ({ type: "remote", url: "http://127.0.0.1:49375/mcp?elicitation_mode=browser", oauth: false, headers: { Authorization: `Bearer ${bearer}` } });
-
-test("the office's Executor is served once up has written its address, with the key office executor token gives; a new key reloads the servers, and a key office can't give removes it", async () => {
-  const bin = join(dir, "bin");
-  const key = join(dir, "key");
-  const address = join(office, ".opencode/office-executor.url");
-  const path = process.env.PATH;
-
-  // A stand-in for the `office` on the server's PATH, which prints the key's bytes as they are.
-  mkdirSync(bin);
-  writeFileSync(join(bin, "office"), `#!/bin/sh\n[ "$1 $2 $3 $4" = "--office ${office} executor token" ] || exit 0\n[ -f ${key} ] && exec cat ${key}\necho "office: no Executor token" >&2\nexit 1\n`, { mode: 0o755 });
-  writeFileSync(key, "first key");
-  process.env.PATH = `${bin}:${path}`;
-
-  try {
-    const plugin = await started({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
-
-    expect(plugin.servers().size).toBe(0);
-
-    let reloaded = plugin.mcpReloaded();
-    writeFileSync(address, "http://127.0.0.1:49375\n");
-    await reloaded;
-    expect(plugin.servers().get("office-executor")).toEqual(served("first key"));
-
-    // Saving a key writes the address again.
-    reloaded = plugin.mcpReloaded();
-    writeFileSync(key, "second key");
-    writeFileSync(address, "http://127.0.0.1:49375\n");
-    await reloaded;
-    expect(plugin.servers().get("office-executor")).toEqual(served("second key"));
-
-    reloaded = plugin.mcpReloaded();
-    rmSync(key);
-    writeFileSync(address, "http://127.0.0.1:49375\n");
-    await reloaded;
-    expect(plugin.servers().size).toBe(0);
-  } finally {
-    process.env.PATH = path;
-  }
 });

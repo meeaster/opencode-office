@@ -24,14 +24,14 @@ const addressName = "office-executor.url";
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-const readAddress = Effect.fn("office.executorAddress")(function* (office: string) {
+const readAddress = Effect.fn("executor.address")(function* (office: string) {
   const path = join(office, ".opencode", addressName);
 
   return yield* Effect.try({ try: () => existsSync(path) ? readFileSync(path, "utf8").trim() || undefined : undefined, catch: error => new ExecutorFileError({ path, message: errorMessage(error) }) });
 });
 
 /** The office's key from `office executor token`, or why it couldn't be had; never the command's output on standard output. */
-const readKey = Effect.fn("office.executorKey")(function* (office: string) {
+const readKey = Effect.fn("executor.key")(function* (office: string) {
   const finished = yield* runOffice(office, ["executor", "token"]);
 
   if (finished === undefined) {
@@ -105,7 +105,7 @@ function watchAddress(office: string): Stream.Stream<void, ExecutorFileError> {
  * read finishes before the transform registers. No address, or no key: no server, one log line
  * for each new reason, at info for an office not up yet and at error otherwise.
  */
-export const serveExecutor = Effect.fn("office.serveExecutor")(function* (mcp: Pick<MCPDomain, "transform" | "reload">, office: string) {
+export const serveExecutor = Effect.fn("executor.serve")(function* (mcp: Pick<MCPDomain, "transform" | "reload">, office: string) {
   const current = yield* Ref.make<Read>({ connection: Option.none() });
   const served = yield* Ref.make(false);
   const first = yield* Deferred.make<void>();
@@ -117,7 +117,7 @@ export const serveExecutor = Effect.fn("office.serveExecutor")(function* (mcp: P
     const last = yield* Ref.getAndSet(current, next);
 
     if (next.problem !== undefined && next.problem !== last.problem) {
-      const message = `office plugin: no office-executor MCP server: ${next.problem}`;
+      const message = `executor plugin: no office-executor MCP server: ${next.problem}`;
 
       yield* next.waiting ? Effect.logInfo(message) : Effect.logError(message);
     }
@@ -134,7 +134,7 @@ export const serveExecutor = Effect.fn("office.serveExecutor")(function* (mcp: P
 
   yield* watchAddress(office).pipe(
     Stream.runForEach(() => Queue.offer(changes, undefined)),
-    Effect.catch(error => Effect.logError(`office plugin: stopped following the Executor address: ${error.message}`).pipe(Effect.andThen(Queue.offer(changes, undefined)))),
+    Effect.catch(error => Effect.logError(`executor plugin: stopped following the Executor address: ${error.message}`).pipe(Effect.andThen(Queue.offer(changes, undefined)))),
     Effect.forkScoped({ startImmediately: true }),
   );
 

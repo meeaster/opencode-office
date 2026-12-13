@@ -172,12 +172,12 @@ const prepareState = Effect.fnUntraced(function* (office: Office) {
   }
 });
 
-/** Executor's address for the office plugin, once office setup has saved a key. */
+/** Executor's address for the executor package's plugin, once office setup has saved a key. */
 const offerExecutorAddress = Effect.fnUntraced(function* (office: Office) {
   const key = yield* anyFailure(connection(office)).pipe(Effect.orElseSucceed(() => undefined));
 
   if (key === undefined) {
-    return yield* say("no Executor token yet, so sessions can't reach the office-executor MCP server; see README.md", "office: ");
+    return yield* say("no Executor token yet, so nothing can use the office's key; office setup saves one, see README.md", "office: ");
   }
 
   yield* writeExecutorAddress(office);

@@ -68,11 +68,38 @@ test("a plugin that failed to load, listed without an id, is named with its erro
   expect(reports).toEqual([
     "ok   root: agents: build",
     "FAIL root: plugins: plugprobe failed: Plugin must export a default definition with an id and an effect or setup function.",
-    `ok   root: office-executor MCP: no token yet: office setup saves one in ${join(rootDir, "state/office-executor.env")}`,
   ]);
   expect(root?.plugins.map((plugin) => plugin.id)).toEqual(["office", "references", undefined, "later"]);
 });
 
+/** The root's reports with a saved Executor token, when the applied selection does or doesn't deliver the executor package's plugin. */
+async function withToken(plugins: ReadonlyArray<string>, mcp: ReadonlyArray<unknown>) {
+  const project = await officeWith((folder) => ({
+    "/api/agent": { data: [{ id: "build" }] },
+    "/api/plugin": { data: [...plugins, "plugprobe"].map(name => ({ id: name, source: { type: "local", path: `${folder}${name}` }, state: { status: "active" } })) },
+    "/api/mcp": { data: mcp },
+  }));
+  const { report, lines } = collectReports();
+
+  await run(rootSession(project.office, report, { loaded: { plugins: new Set(plugins), panels: new Map() } }, { auth: { authorization: "Basic x" }, opencode: project.office.opencode?.url ?? "", hasToken: true }));
+
+  return lines();
+}
+
+test("with a token, an office whose selection has no executor plugin isn't checked or kept waiting for office-executor", async () => {
+  const started = Date.now();
+
+  expect(await withToken(["office"], [])).toEqual(["ok   root: agents: build", "ok   root: plugins: office, plugprobe active"]);
+  expect(Date.now() - started).toBeLessThan(1500);
+});
+
+test("with a token and the executor plugin selected, check reports the office-executor server's state", async () => {
+  expect(await withToken(["office", "executor"], [{ name: "office-executor", status: { status: "connected" } }])).toEqual([
+    "ok   root: agents: build",
+    "ok   root: plugins: office, executor, plugprobe active",
+    "ok   root: office-executor MCP: connected",
+  ]);
+});
 test("an answer check can't read is one line naming where it came from", async () => {
   const project = await officeWith(() => ({ "/api/agent": { data: [{ id: "build" }] }, "/api/skill": { data: [{ id: "a-skill" }] } }));
   const { reports, root } = await rootReports(project);

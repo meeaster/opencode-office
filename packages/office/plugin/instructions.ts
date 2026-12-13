@@ -34,7 +34,7 @@ function officeText(office: OfficeInfo): string {
     "",
     sessionScope.trimEnd(),
     "- `office.ts` selects packages from installed collections and local workspaces in `packages/<name>/`. Edit sources, never the managed copies in `.office/packages/`. After changing `office.ts`, run `office sync`. A package's desktop app panel gets installed on the app's machine when `office sync` runs.",
-    "- For onboarding use `office setup`. Owner credentials are human-only: let the human run `office executor credentials` in their terminal, never capture its output in an agent transcript. Keep private age identities and decrypted runtime state outside the office repository.",
+    "- For onboarding use `office setup`. Owner credentials are human-only: let the human run a command that reveals or saves them in their own terminal, and never capture its output in an agent transcript. Keep private age identities and decrypted runtime state outside the office repository.",
     "- Scheduled jobs are the `cron` package's: the office's own go under `Cron({ jobs })` in `office.ts`, changes to packages' jobs under `overrides`; `office cron list` shows which jobs apply in this office, and `office up` applies a schedule change.",
     "- `git` in `office.ts` sets the commit identity of the office's jobs; with `credentials: 'gh'`, HTTPS remotes use the user's GitHub login, which the user manages on the host. Never run `gh auth login`, `logout` or `switch` for them.",
     ...(office.phase === "incomplete" || office.fullSync === "failed" ? ["- The last sync is incomplete. Run `office sync` to finish applying it."] : []),

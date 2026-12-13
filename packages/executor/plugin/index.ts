@@ -1,4 +1,6 @@
-// Gives every session the office's Executor apps: its own executor-apps/ as they are now, the apps
+// Gives every session of the office its Executor: the `office-executor` MCP server, from executor.ts,
+// and the `executor` skill, from the package's skills/, on how to change, deploy and reach the
+// office's apps; and the office's Executor apps: its own executor-apps/ as they are now, the apps
 // packages contributed at the last sync and the catalog apps the applied settings list. The text is
 // read again on each prompt and written to the session's `executor` instruction entry when it
 // differs from what the session holds, which may be from before a restart; it is removed once there
@@ -6,12 +8,27 @@
 //
 // The office bundles it with the applied settings reader into the one index.js an office holds,
 // leaving `effect` and `@opencode/plugin` to OpenCode.
-import { Effect, Ref } from "effect";
-import { Plugin } from "@opencode/plugin/effect";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Effect, Option, Ref, Schema } from "effect";
+import { Plugin, Skill } from "@opencode/plugin/effect";
+import type { Location } from "@opencode/plugin/effect";
+import type { MCPDomain } from "@opencode/plugin/effect/mcp";
 import type { SessionDomain } from "@opencode/plugin/effect/session";
-import { officeRootOf, readAppliedSettingsAs } from "@office/core/sdk/applied-settings";
+import type { SkillDomain } from "@opencode/plugin/effect/skill";
+import { officeRootAt, officeRootOf, packageFolderOf, readAppliedSettingsAs } from "@office/core/sdk/applied-settings";
 import { sessionText } from "../session.ts";
 import { settingsSchema } from "../settings.ts";
+import { serveExecutor } from "./executor.ts";
+
+class SkillFileError extends Schema.TaggedError<SkillFileError>()("SkillFileError", {
+  path: Schema.String,
+  message: Schema.String,
+}) {}
+
+const Header = Schema.Struct({ description: Schema.String.check(Schema.makeFilter(text => text.trim() !== "")) });
+
+const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
 type Settings = typeof settingsSchema.Type;
 
@@ -21,8 +38,29 @@ type SessionID = Parameters<Plugin.Context["session"]["instructions"]["entry"]["
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
+/** The package's `executor` skill as OpenCode registers it. */
+const readSkill = Effect.fn("executor.readSkill")(function* (path: string) {
+  const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new SkillFileError({ path, message: errorMessage(error) }) });
+  const header = frontMatter.exec(text);
+
+  if (header === null) {
+    return yield* new SkillFileError({ path, message: `${path} has no front matter` });
+  }
+  const meta = yield* Effect.try({ try: () => Bun.YAML.parse(header[1]), catch: error => new SkillFileError({ path, message: `${path}: ${errorMessage(error)}` }) }).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(Header)),
+    Effect.mapError(() => new SkillFileError({ path, message: `${path} has no description` })),
+  );
+
+  return yield* Schema.decodeUnknownEffect(Skill.Info)({ id: "executor", name: "executor", description: meta.description, path, content: text.slice(header[0].length) }).pipe(
+    Effect.mapError(error => new SkillFileError({ path, message: error.message })),
+  );
+});
+
 /** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
 export interface Host {
+  readonly location: Pick<Location.Info, "directory">;
+  readonly skill: Pick<SkillDomain, "transform">;
+  readonly mcp: Pick<MCPDomain, "transform" | "reload">;
   readonly session: Pick<SessionDomain, "hook"> & { readonly instructions: { readonly entry: Pick<SessionDomain["instructions"]["entry"], "list" | "put" | "remove"> } };
 }
 
@@ -30,6 +68,11 @@ export default Plugin.define({
   id: "executor",
   effect: (ctx: Host) => Effect.gen(function* () {
     const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
+    const skillPath = join(yield* Effect.orDie(packageFolderOf(import.meta.dirname, "executor")), "skills/executor/SKILL.md");
+    // OpenCode calls a transform synchronously; its reads run there, logging through OpenCode's logger.
+    const run = Effect.runSyncWith(yield* Effect.context<never>());
+    // Read on each load of the skills; a skill that can't be read keeps its last good copy.
+    const lastSkill = yield* Ref.make(Option.none<Skill.Info>());
     // Unread until a read succeeds; withdrawn once the last sync deselected the package.
     const applied = yield* Ref.make<Applied>({ state: "unread" });
     // What each session's stored entry holds (undefined for none), once read or written here.
@@ -69,5 +112,24 @@ export default Plugin.define({
 
       stored.set(sessionID, wanted);
     }).pipe(Effect.catch(error => Effect.logError(`executor plugin: cannot list the Executor apps: ${errorMessage(error)}`))));
+
+    yield* ctx.skill.transform((editor) => {
+      const skill = run(readSkill(skillPath).pipe(
+        Effect.flatMap(skill => Ref.set(lastSkill, Option.some(skill))),
+        Effect.catch(error => Effect.logError(`executor plugin: cannot read the executor skill: ${error.message}`)),
+        Effect.andThen(Ref.get(lastSkill)),
+      ));
+
+      if (Option.isSome(skill)) {
+        editor.add(skill.value);
+      }
+    });
+
+    // Only a session folder inside an office gets that office's Executor, whatever the apps.
+    const served = yield* officeRootAt(ctx.location.directory);
+
+    if (Option.isSome(served)) {
+      yield* serveExecutor(ctx.mcp, served.value);
+    }
   }),
 });

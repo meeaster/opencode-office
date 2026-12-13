@@ -13,10 +13,13 @@ test("a failed or stale plan never withdraws the synced selection or exposes pri
   yield* fs.makeDirectory(join(dir, ".office/packages/old"), { recursive: true });
   yield* fs.makeDirectory(join(dir, ".office/packages/demo/skills/review"), { recursive: true });
   yield* fs.writeFileString(join(dir, ".office/packages/demo/skills/review/SKILL.md"), "PRIVATE");
+  // A folder named like an Executor app isn't evidence of one: the package's integrations say what it offers.
+  yield* fs.makeDirectory(join(dir, ".office/packages/demo/executor-app"), { recursive: true });
+  yield* fs.writeFileString(join(dir, ".office/packages/demo/executor-app/package.json"), "{}");
   yield* fs.writeFileString(join(dir, "office.ts"), 'throw new Error("PRIVATE")');
   yield* fs.makeDirectory(join(dir, "config"));
   const fingerprint = yield* inspectionFingerprint(dir);
-  const demo = { id: "demo", collection: "@office/core", slot: "Standard.demo", origin: "git" as const, commit: "a".repeat(40), settings: { token: "PRIVATE" } };
+  const demo = { id: "demo", collection: "@office/core", slot: "Standard.demo", origin: "git" as const, commit: "a".repeat(40), integrations: ["executor"], settings: { token: "PRIVATE" } };
   const jobs = [{ id: "office.daily", schedule: "@daily", calendar: "daily", override: false, script: "PRIVATE" }];
   yield* writeSynced(dir, {
     name: "studio", minimumReleaseAge: "3d", socketFirewall: true, phase: "complete", fullSync: "complete", warnings: 0,
@@ -27,7 +30,7 @@ test("a failed or stale plan never withdraws the synced selection or exposes pri
   });
   const rows = yield* inventory(dir);
   expect(rows.map(row => [row.name, row.status, row.notice])).toEqual([["demo", "Changed", ""], ["new", "Missing", ""], ["old", "Withdrawn", ""]]);
-  expect(rows[0]).toMatchObject({ contributions: ["Skill · review"], selection: "Standard.demo" });
+  expect(rows[0]).toMatchObject({ contributions: ["Skill · review"], integrations: ["executor"], selection: "Standard.demo" });
   expect(JSON.stringify(rows)).not.toContain("PRIVATE");
   yield* fs.writeFileString(join(dir, "config/helper.ts"), "throw new Error()");
   expect((yield* inventory(dir))[0].notice).toContain("Edited");

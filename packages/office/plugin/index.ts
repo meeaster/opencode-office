@@ -4,7 +4,6 @@
 //   instructions [folder]` also runs. It is attached as a session instruction entry, refreshed on
 //   each prompt, so it follows the applied guidance and reaches every provider (claude-agent included);
 // - every skill in this package's skills/ directory;
-// - the `office-executor` MCP server, the office's Executor;
 // - the `compact_session` tool, from compact-session.ts, which compacts the session calling it;
 // - none of the skills in the folders the office's `ignore_claude_synced_skills` and `ignore_skill_folders` settings name.
 //
@@ -19,12 +18,10 @@ import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { Registration } from "@opencode/plugin/effect/registration";
 import type { Location } from "@opencode/plugin/effect";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
-import type { MCPDomain } from "@opencode/plugin/effect/mcp";
 import type { SessionDomain } from "@opencode/plugin/effect/session";
 import type { ToolDomain } from "@opencode/plugin/effect/tool";
 import { officeRootAt, officeRootOf, packageFolderOf, readAppliedSettingsAs } from "@office/core/sdk/applied-settings";
 import { compactSessionTool } from "./compact-session.ts";
-import { serveExecutor } from "./executor.ts";
 import { expandFolder, ignoredFolders, inFolders } from "./ignored-skills.ts";
 import { officeInstructions } from "./instructions.ts";
 
@@ -74,7 +71,6 @@ const listSkills = Effect.fn("office.listSkills")(function* (skillsDir: string) 
 export interface Host {
   readonly location: Pick<Location.Info, "directory">;
   readonly skill: Pick<SkillDomain, "transform" | "list">;
-  readonly mcp: Pick<MCPDomain, "transform" | "reload">;
   readonly session: Pick<SessionDomain, "hook" | "compact"> & { readonly instructions: { readonly entry: Pick<SessionDomain["instructions"]["entry"], "put"> } };
   readonly tool: Pick<ToolDomain, "transform">;
 }
@@ -203,13 +199,9 @@ export default Plugin.define({
 
     yield* ctx.tool.transform((editor) => editor.add(compactSessionTool(input => ctx.session.compact(input))));
 
-    if (office === undefined) {
-      return;
+    if (office !== undefined) {
+      // A prompt never starts with one still listed.
+      yield* ctx.session.hook("prompt", () => removeIgnored);
     }
-
-    // A prompt never starts with one still listed.
-    yield* ctx.session.hook("prompt", () => removeIgnored);
-
-    yield* serveExecutor(ctx.mcp, office);
   }),
 });

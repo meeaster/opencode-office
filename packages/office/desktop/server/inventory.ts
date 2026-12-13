@@ -28,9 +28,6 @@ const contributions = Effect.fnUntraced(function* (folder: string, providers: Ar
   if ((yield* has("plugin/index.js")) || (yield* has("plugin/index.ts"))) {
     evidence.push("OpenCode plugin");
   }
-  if (yield* has("executor-app/package.json")) {
-    evidence.push("Executor app");
-  }
   if (yield* has("compose.yaml")) {
     evidence.push("Compose file");
   }

@@ -20,7 +20,8 @@ const Plugins = Listing(LoadedPlugin);
 const McpServers = Listing(Schema.Struct({ name: Schema.String, status: Schema.Struct({ status: Schema.String, error: Schema.optionalKey(Schema.String) }) }));
 
 /**
- * What the OpenCode server loads at the office root: agents, plugins and the office-executor MCP.
+ * What the OpenCode server loads at the office root: agents, plugins and, with the executor package's
+ * plugin, the office-executor MCP.
  * Succeeds with the root's skills and plugins once the server listed them.
  */
 export const rootSession = Effect.fn("check.rootSession")(function* (office: Office, report: Report, run: Pick<Context, "loaded">, { auth, opencode, hasToken }: { auth: { authorization: string }; opencode: string; hasToken: boolean }, stage?: Pick<Stage, "detail">) {
@@ -78,6 +79,11 @@ export const rootSession = Effect.fn("check.rootSession")(function* (office: Off
     const hint = movedLinks.length ? `; if sync just moved a link for ${movedLinks.join(", ")}, restart OpenCode to pick up its new target` : "";
 
     yield* report(pluginProblems.length === 0, "root: plugins", pluginProblems.length === 0 ? `${plugins.join(", ")} active` : pluginProblems.join("; ") + hint);
+
+    // The executor package's plugin serves office-executor: an office without it has no server to wait for.
+    if (!run.loaded.plugins.has("executor")) {
+      return;
+    }
 
     const mcp = yield* settle(
       getJson(`${opencode}/api/mcp`, McpServers, headers),
