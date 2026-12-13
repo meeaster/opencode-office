@@ -17,6 +17,7 @@
     "./sdk/redact-url": "./sdk/redact-url.ts",
     "./agent-desktop": "./packages/agent-desktop/declaration.ts",
     "./artifact-share": "./packages/artifact-share/declaration.ts",
+    "./atlassian": "./packages/atlassian/declaration.ts",
     "./aws-emulator": "./packages/aws-emulator/declaration.ts",
     "./baku": "./packages/baku/declaration.ts",
     "./browser": "./packages/browser/declaration.ts",

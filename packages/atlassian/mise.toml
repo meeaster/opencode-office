@@ -1,0 +1,2 @@
+[tasks.stage-twg]
+run = "bash stage-twg.sh"
