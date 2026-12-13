@@ -22,7 +22,7 @@ Examples below are generator calls or fragments of existing options. Import decl
 
 | To | Do |
 |---|---|
-| Add a working repository | `yield* Repos({ entries: [{ name: "notes", description: "Personal notes" }] })`. Add `url` to clone and optionally `ref` for the first checkout. Full sync later fetches without switching branches. Without a URL the owner creates `repos/notes/`. Use `scratch/` for throwaway work and `worktrees/` with Worktrees selected |
+| Add a working repository | `yield* Repos({ entries: [{ name: "notes", description: "Personal notes" }] })`. Add `url` to clone and optionally `ref` for the first checkout. Full sync later fetches without switching branches. Without a URL the owner creates `repos/notes/`. |
 | Add a read-only reference | Set `references: { entries: [{ name, url, ref, description }] }` in `Standard`. Full sync manages `references/<name>/`. `office references update` refreshes synced claims |
 | Enable a standalone skill | Create `skills/review/SKILL.md` and select `yield* Skills({ sources: [{ folder: "skills" }], enabled: ["review"] })`. Inspect `office skills list`; sync delivers to `.agents/skills/` |
 | Track Git skills | Add `{ id: "team", repo, track: "main", skills: [{ name: "review", path: "skills/review" }] }` to `sources`. For a fixed commit replace `id` and `track` with `ref` (full lowercase SHA). Run `office skills update` for tracks, review `skills.lock` even after failure (pins are written per source), then sync |

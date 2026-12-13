@@ -21,6 +21,7 @@ import { Workspace } from "@office/core/office";
 import { OpenCode } from "@office/core/opencode";
 import { References } from "@office/core/references";
 import { Repos } from "@office/core/repos";
+import { Scratch } from "@office/core/scratch";
 import { SecretScanning } from "@office/core/secret-scanning";
 import { Secrets } from "@office/core/secrets";
 import { Seeds } from "@office/core/seeds";
@@ -60,6 +61,7 @@ export const Office = {
   OpenCode,
   References,
   Repos,
+  Scratch,
   SecretScanning,
   Secrets,
   Seeds,

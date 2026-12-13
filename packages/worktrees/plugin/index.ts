@@ -6,7 +6,8 @@ import type { SessionDomain } from "@opencode/plugin/effect/session";
 export const text = [
   "# Worktrees",
   "",
-  "Git worktrees go in `worktrees/` at the office root, named `<repo>-<branch>`, such as `opencode-office-warming-package`. `scratch/` is for throwaway work. `office check` warns about a worktree whose branch is merged and one whose folder is gone; remove a worktree with `git worktree remove` once its branch has landed.",
+  "Git worktrees go in `worktrees/` at the office root, named `<repo>-<branch>`, such as `opencode-office-warming-package`.",
+  "After merging your changes, move the session back to the main checkout. If your worktree is clean, unlocked and no longer in use, run `git worktree remove <path>` from that checkout. `office check` flags possible leftovers; confirm the work has landed before removing one.",
 ].join("\n");
 
 /** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */

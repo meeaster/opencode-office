@@ -44,6 +44,7 @@
     "./references": "./packages/references/declaration.ts",
     "./references/handles": "./packages/references/repositories.ts",
     "./repos": "./packages/repos/declaration.ts",
+    "./scratch": "./packages/scratch/declaration.ts",
     "./secret-scanning": "./packages/secret-scanning/declaration.ts",
     "./secrets": "./packages/secrets/declaration.ts",
     "./secrets/handles": "./packages/secrets/handles.ts",

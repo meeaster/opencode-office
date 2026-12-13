@@ -44,4 +44,4 @@ A failed item makes `office sync` exit 1 while the other checkouts, references a
 
 Removing an entry, or the package, stops sync managing the checkout and sessions listing it. The folder, its commits and its local changes stay; delete it yourself when you no longer want it.
 
-The office's `.gitignore` keeps `repos/` (and `scratch/`) out of the office's own repository, whether or not the package is selected; `office check` says when the office's rules no longer ignore them, or when the office's repository already tracks files in them.
+The office's `.gitignore` keeps `repos/` out of the office's own repository, whether or not the package is selected; `office check` says when the office's rules no longer ignore it, or when the office's repository already tracks files in it.
