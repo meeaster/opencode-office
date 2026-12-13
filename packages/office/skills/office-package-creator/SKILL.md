@@ -1,11 +1,23 @@
 ---
 name: office-package-creator
-description: Create, extend or share an Office package, declare settings, registries or optional integrations, and verify the package in a consuming project.
+description: Create, extend, share or verify an Office package. Design its agent guidance, settings, registries and optional integrations.
 ---
 
 # Create an Office package
 
 Work in the consuming project. Inspect `office.ts`, `package.json` and the workspace policy. Edit `packages/<name>/` for a workspace package; `.office/packages/` contains read-only deliveries. For an installed collection change its source and install a reviewed revision. Choose a unique logical ID.
+
+## Decide what agents need to know
+
+Start with a request that doesn't name the package. What must the agent know to recognize a match and take the right first step? Use only the layers that help:
+
+- **Session guidance:** If the agent would otherwise miss a resource or choose the wrong approach, say when to use it and how to start. Include names and short descriptions when recognition depends on them. Keep simple lookup instructions here; skip a separate introduction when the skill description suffices.
+- **Advertised skill:** Name the tasks that need the procedure in its description. Put specialized steps in the skill and link longer references where needed. For example, Knowledge lists articles for immediate lookup but requires `knowledge-base` before changes.
+- **Local `AGENTS.md`:** Reserve it for the owner's conventions. Keep shared procedures in the package. If local rules must apply before an action, explicitly direct the agent to read them first. Shell reads and sessions in another checkout can miss nested instructions.
+
+For OpenCode, follow `opencode-plugin`. Use office-relative paths in guidance; resolve files from the office root in code. Render live inventories from their source on each prompt, as `knowledge/plugin/index.ts` does. Keep rendering separate from delivery. Don't require a writer to rebuild an index or run `office sync` after content edits.
+
+Verify from a nested checkout as well as the office root. For live content, change an item and check that an existing session sees it on the next prompt without repeated updates. To test discoverability, try the original request without naming the package or prescribing tool calls.
 
 ## Example: teach a skill
 
