@@ -2,5 +2,5 @@ Investigate from the office root. Once a change belongs to one repository, move 
 
 Run commands in build directories, test fixtures, and temporary offices as needed without moving the session there.
 
-- **OpenCode:** Call `tools.opencode.session_move({ directory: "<absolute target path>" })`. Omit `sessionID` to move this conversation; do destination-specific work in the next tool call.
+- **OpenCode:** Call `tools.opencode.session.move({ directory: "<absolute target path>" })`. Omit `sessionID` to move this conversation; do destination-specific work in the next tool call.
 - **Claude Code:** Give the user the exact `/cd <absolute target path>` command to enter at the Claude prompt. Wait for the session to move before editing; changing a shell command's working directory does not move the conversation.
