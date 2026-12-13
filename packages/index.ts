@@ -2,6 +2,7 @@ import { Office as SelectionOffice } from "../sdk/selection.ts";
 import { Standard } from "./standard.ts";
 import { AgentDesktop } from "@office/core/agent-desktop";
 import { ArtifactShare } from "@office/core/artifact-share";
+import { Atlassian } from "@office/core/atlassian";
 import { AwsEmulator } from "@office/core/aws-emulator";
 import { Baku } from "@office/core/baku";
 import { Browser } from "@office/core/browser";
@@ -42,6 +43,7 @@ export const Office = {
   Standard,
   AgentDesktop,
   ArtifactShare,
+  Atlassian,
   AwsEmulator,
   Baku,
   Browser,

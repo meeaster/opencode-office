@@ -1,0 +1,14 @@
+{
+  "name": "@office/atlassian",
+  "description": "Register Atlassian's remote MCP server with OpenCode and install the Teamwork Graph CLI (twg).",
+  "private": true,
+  "exports": {},
+  "office": {
+    "definition": "./office.ts",
+    "dependencies": [
+      "@office/mise-integration",
+      "@office/opencode",
+      "@office/tools"
+    ]
+  }
+}
