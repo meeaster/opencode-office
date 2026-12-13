@@ -20,10 +20,10 @@ function firewallLines(office: OfficeInfo): Array<string> {
     return [];
   }
 
-  const ages = /^0+[mhdw]$/.test(office.minimumReleaseAge) ? "Package managers take new releases as soon as they're published." : `Package managers take only releases at least ${office.minimumReleaseAge} old (\`minimumReleaseAge\` in \`pnpm-workspace.yaml\`), so a just-published version isn't found yet.`;
+  const ages = /^0+[mhdw]$/.test(office.minimumReleaseAge) ? "Releases are eligible as soon as they're published." : `Releases must be at least ${office.minimumReleaseAge} old (\`minimumReleaseAge\` in \`pnpm-workspace.yaml\`).`;
 
   return [
-    "- Package downloads go through Socket Firewall (`sfw`) wherever the office's environment is loaded (the managed OpenCode service, or a shell that sources `~/.local/share/office/env.sh`): `npm`, `npx`, `pnpm`, `pip`, `pip3`, `uv`, `uvx` and `cargo` are wrappers that run `sfw <command>`, and `mise install`, `use` and `upgrade` run behind it. A refused package fails the command with `=== Socket Firewall ===` and `blocked <ecosystem> package: name: …; reason: malware`: tell the user, and never route around the wrappers (a real binary by its path, another registry). " + ages + " A script that runs a mise-managed tool many times runs faster under `mise exec -- <script>`, which keeps the wrappers first.",
+    "- Socket Firewall (`sfw`) screens package managers and mise installs in the office environment. Report blocked downloads. Never bypass the wrappers, including via direct binaries, alternate registries or caches. " + ages + " For repeated tool calls, `mise exec -- <script>` keeps wrappers first.",
   ];
 }
 
@@ -31,15 +31,15 @@ function officeText(root: string, office: OfficeInfo): string {
   return [
     `# The ${office.name} office`,
     "",
-    "This session is in an office: a source-controlled folder of work.",
-    "",
-    `Office root: \`${root}\`. Unless otherwise stated, relative paths in office-provided context start there, even when this session is in a repository or worktree. Resolve those paths against the office root when calling tools from another directory.`,
+    `Office root: \`${root}\`. Unless otherwise stated, relative paths in office-provided context start there. Resolve them against this root even from repos and worktrees.`,
     "",
     sessionScope.trimEnd(),
-    "- `office.ts` selects packages from installed collections and local workspaces in `packages/<name>/`. Edit sources, never the managed copies in `.office/packages/`. After changing `office.ts`, run `office sync`. A package's desktop app panel gets installed on the app's machine when `office sync` runs.",
-    "- For onboarding use `office setup`. Owner credentials are human-only: let the human run a command that reveals or saves them in their own terminal, and never capture its output in an agent transcript. Keep private age identities and decrypted runtime state outside the office repository.",
-    "- Scheduled jobs are the `cron` package's: the office's own go under `Cron({ jobs })` in `office.ts`, changes to packages' jobs under `overrides`; `office cron list` shows which jobs apply in this office, and `office up` applies a schedule change.",
-    "- `git` in `office.ts` sets the commit identity of the office's jobs; with `credentials: 'gh'`, HTTPS remotes use the user's GitHub login, which the user manages on the host. Never run `gh auth login`, `logout` or `switch` for them.",
+    "Move with `tools.opencode.session.move({ directory: \"<absolute target path>\" })`, omitting `sessionID`. Wait until the next tool call for work there.",
+    "",
+    "- Edit package sources (`packages/<name>/` for local packages), never `.office/packages/`. Run `office sync` after changing `office.ts`.",
+    "- For onboarding, use `office setup`. Only the owner may reveal or save credentials in their own terminal. Never capture that output. Keep private age identities and decrypted state outside the repo.",
+    "- Configure jobs through `cron` in `office.ts`. Inspect with `office cron list`; apply changes with `office sync` then `office up`.",
+    "- `git` in `office.ts` sets job identity. The owner manages GitHub login. Never run `gh auth login`, `logout` or `switch` for them.",
     ...(office.phase === "incomplete" || office.fullSync === "failed" ? ["- The last sync is incomplete. Run `office sync` to finish applying it."] : []),
     ...firewallLines(office),
   ].join("\n");

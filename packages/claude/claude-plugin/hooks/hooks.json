@@ -3,7 +3,7 @@
     "SessionStart": [
       {
         "hooks": [
-          { "type": "command", "command": "cat \"${CLAUDE_PLUGIN_ROOT}/../../office/session-scope.txt\"" }
+          { "type": "command", "command": "cat \"${CLAUDE_PLUGIN_ROOT}/../../office/session-scope.txt\" \"${CLAUDE_PLUGIN_ROOT}/session-move.txt\"" }
         ]
       }
     ]

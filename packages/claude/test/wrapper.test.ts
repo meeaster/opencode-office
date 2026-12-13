@@ -148,5 +148,7 @@ test("the plugin's SessionStart hook prints the office package's session scope",
   }));
 
   expect(output.map(result => [result.status, result.stderr])).toEqual([[0, ""]]);
-  expect(output[0]?.stdout).toBe(readFileSync(join(source, "../office/session-scope.txt"), "utf8"));
+  expect(output[0]?.stdout).toStartWith(readFileSync(join(source, "../office/session-scope.txt"), "utf8"));
+  expect(output[0]?.stdout).toContain("/cd <absolute target path>");
+  expect(output[0]?.stdout).not.toContain("tools.opencode.session.move");
 });

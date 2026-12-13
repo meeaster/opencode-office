@@ -1,0 +1,1 @@
+Give the user the exact `/cd <absolute target path>` command and wait for the session to move. Changing a shell command’s working directory does not move the session.

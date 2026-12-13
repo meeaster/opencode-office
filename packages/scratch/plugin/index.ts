@@ -5,9 +5,9 @@ import type { SessionDomain } from "@opencode/plugin/effect/session";
 const text = [
   "# Scratch",
   "",
-  "For throwaway work, create a dedicated, descriptively named subfolder under `scratch/` at the office root for each task, e.g. `scratch/import-timing/`. Clean up your own intermediate files when done with them. You may leave useful work for follow-up for a few days to about a week. There's no automatic cleanup or guarantee files will remain.",
+  "Use a named folder per task under `scratch/` (e.g. `scratch/import-timing/`). Remove your intermediates; leave follow-up work for at most a week. No automatic cleanup or retention guarantee.",
   "",
-  "Never rely on scratch paths in durable records such as knowledge articles or field notes. First save any evidence you need in a durable location and cite that copy.",
+  "For lasting records, copy evidence to a durable location and cite that copy, never a scratch path.",
 ].join("\n");
 
 export interface Host {

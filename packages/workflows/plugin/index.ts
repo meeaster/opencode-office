@@ -15,12 +15,8 @@ import { afterTheRun, folder, parseWorkflow, sharedFolder, skillLocation } from 
 
 export const text = [
   "# Workflows",
-  "This office keeps repeatable procedures (deploys, releases, maintenance) as workflows in",
-  "`workflows/<id>/`. They are skills left out of your skill list. Use one only when the user",
-  "asks for a workflow by that word (\"run the deploy workflow\"): then find it with",
-  "`workflow_search` and load it with the `skill` tool. Otherwise don't look for workflows,",
-  "even when a request resembles one. To create or change one, use the `write-workflow` skill.",
-  "Loading a workflow may ask the user first; reading its files is not a way around that.",
+  "Search or run a workflow only when the user explicitly asks for a “workflow”. Find unlisted procedures in `workflows/<id>/` with `workflow_search`, then load with `skill`. Never bypass approval by reading files.",
+  "Use `write-workflow` to create or change a workflow.",
 ].join("\n");
 
 class WorkflowsError extends Schema.TaggedError<WorkflowsError>()("WorkflowsError", { message: Schema.String }) {}

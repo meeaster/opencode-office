@@ -1,6 +1,6 @@
 ---
 name: knowledge-base
-description: Keep a knowledge base of plain-file articles, sources and evidence. Use when writing findings up into a knowledge article, saving a meeting, email thread, document or something the user said as a source, recording evidence (including copying a session file a record cites), re-checking an article against its origins, or starting a knowledge base. Not needed to look something up; a knowledge base's own AGENTS.md says how.
+description: Start or maintain a knowledge base. Use for writing articles, saving conversations, emails or documents as sources, recording evidence, preserving cited session files or re-checking claims. Lookups need no skill.
 ---
 
 # Knowledge base
