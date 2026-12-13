@@ -7,10 +7,14 @@ import { snapshot } from "./desktop/server/api.ts";
 import type { Get } from "./desktop/server/api.ts";
 import { connection, installedVersion } from "./desktop/server/local.ts";
 import { watch } from "./desktop/server/events.ts";
+import { contextRoute, verifiedGet } from "./desktop/server/context.ts";
 
-export const handler = (requests: Queue.Queue<Get>): DesktopApi => ({ office, path, request }) => Effect.gen(function* () {
+export const handler = (requests: Queue.Queue<Get>, verify = verifiedGet): DesktopApi => ({ office, path, request }) => Effect.gen(function* () {
   if (request.method !== "GET") {
     return Response.json({ error: "Read only" }, { status: 405, headers: { Allow: "GET" } });
+  }
+  if (path.startsWith("/context/") && !new URL(request.url).search) {
+    return yield* contextRoute(office, path, yield* verify(office));
   }
   if ((path !== "/snapshot" && path !== "/activity") || new URL(request.url).search) {
     return Response.json({ error: "Not found" }, { status: 404 });

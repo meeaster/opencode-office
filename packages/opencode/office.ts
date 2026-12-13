@@ -5,6 +5,7 @@ import { cron } from "@office/core/cron/handles";
 import { mise } from "@office/core/mise-integration/handles";
 import { tools } from "@office/core/tools/handles";
 import { mergedConfig, writeConfig, writtenConfig } from "./config.ts";
+import { contextCommand, summary, usage } from "./context/command.ts";
 import { opencode } from "./handles.ts";
 import { Settings } from "./settings.ts";
 
@@ -14,6 +15,9 @@ const failure = (error: unknown) => new PackageError({ message: error instanceof
 
 export default Package.define({
   settings: Settings,
+  commands: {
+    "opencode context": { summary, usage, result: contextCommand },
+  },
   setup: ctx => Effect.gen(function* () {
     yield* ctx.registry(opencode.plugins);
     yield* ctx.registry(opencode.panels);

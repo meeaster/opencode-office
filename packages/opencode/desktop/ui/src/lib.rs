@@ -1,4 +1,5 @@
 mod automations;
+mod context;
 mod now;
 mod server;
 
@@ -18,6 +19,7 @@ enum Tab {
     Now,
     Automations,
     Server,
+    Context,
 }
 
 impl Tab {
@@ -26,6 +28,7 @@ impl Tab {
             Self::Now => "Now & next",
             Self::Automations => "Automations",
             Self::Server => "Server",
+            Self::Context => "Context",
         }
     }
 }
@@ -39,6 +42,7 @@ enum Detail {
 
 #[derive(Default)]
 struct OpenCode {
+    context: context::Context,
     data: Value,
     tab: Tab,
     paused: bool,
@@ -62,7 +66,13 @@ impl Page for OpenCode {
         true
     }
     fn refresh(&mut self, api: &mut Api) {
+        self.context.reset();
         self.load(api, true);
+    }
+    fn idle(&mut self, api: &mut Api) {
+        if self.tab == Tab::Context && self.error.is_none() && self.data["state"] == "verified" {
+            self.context.request(api);
+        }
     }
     fn changed(&mut self, keys: &BTreeSet<String>, api: &mut Api) {
         self.load(api, keys.is_empty() || self.data["state"] != "verified");
@@ -104,6 +114,7 @@ impl Page for OpenCode {
                     Tab::Now => self.now(ui),
                     Tab::Automations => self.automations(ui),
                     Tab::Server => self.server(ui),
+                    Tab::Context => return page.child(self.context.view(ui)),
                 },
             }
         };
@@ -125,11 +136,14 @@ impl OpenCode {
             if full { "/snapshot" } else { "/activity" },
             move |s, reply, api| match reply {
                 Ok(mut data) if data["state"].is_string() => {
+                    let changed_server = data["office"] != s.data["office"]
+                        || data["api"]["pid"] != s.data["api"]["pid"]
+                        || data["address"] != s.data["address"];
+                    if data["state"] != "verified" || changed_server {
+                        s.context.reset();
+                    }
                     if !full && data["state"] == "verified" {
-                        if data["office"] != s.data["office"]
-                            || data["api"]["pid"] != s.data["api"]["pid"]
-                            || data["address"] != s.data["address"]
-                        {
+                        if changed_server {
                             s.data = Value::Null;
                             s.load(api, true);
                             return;
@@ -154,7 +168,7 @@ impl OpenCode {
     fn tabs(&self, ui: &Ui) -> El {
         let k = ui.kit;
         let mut bar = flow().gap(6.).border_sides([0., 0., 1., 0.], k.c.border_muted);
-        for tab in [Tab::Now, Tab::Automations, Tab::Server] {
+        for tab in [Tab::Now, Tab::Automations, Tab::Server, Tab::Context] {
             let active = match self.detail {
                 Some(Detail::Timer(_)) => tab == Tab::Automations,
                 Some(_) => tab == Tab::Server,
@@ -164,6 +178,9 @@ impl OpenCode {
                 .variant(ButtonVariant::Ghost)
                 .pressed(active)
                 .on_press(ui.action(move |s: &mut Self, _| {
+                    if s.tab == Tab::Context && tab != Tab::Context {
+                        s.context.reset();
+                    }
                     s.tab = tab;
                     s.detail = None;
                 }))

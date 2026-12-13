@@ -5,7 +5,7 @@ supply pages in its sidebar and operations on its WSL service. Open the applicat
 without a chat session. The client and service are read-only: only GET is supported.
 
 **Packages** shows the office's inventory, including packages without a page.
-**OpenCode** reports server status, activity and configured automations.
+**OpenCode** reports server status, activity and configured automations. Its [Context tab](../opencode/README.md#office-desktop--opencode) inspects a session’s token usage and prompt contributions.
 Select **Cron** to inspect schedules and overlapping jobs, **Knowledge** to
 follow articles to their evidence, and **Workflows** to inspect procedures
 and their run history. Each page comes from its contributing package.

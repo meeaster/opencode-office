@@ -191,6 +191,7 @@ Commit the manifests and applicable locks together. `office sync` uses the insta
 | `office down` | Attempts package shutdown and recorded native cleanup. |
 | `office sync --release-machine` | Releases matching managed machine files and consent. It is not a dependency reset. |
 | `office opencode inspect [folder]` | Lists [OpenCode sources](docs/opencode-sources.md) on disk for an installed project. |
+| `office opencode context [--dir <folder>] [--model <m>]` / `--session <id>` | Estimates a new session's initial context by owner, or profiles an existing session, with no model request ([details](packages/opencode/README.md#context-diagnostics)). |
 | `office instructions [folder]` / `office instructions --session <id>` | Shows guidance for a folder or stored entries for a running session. |
 | `office pair [--origin <url>]` | Creates a short-lived, one-use connection link. |
 | `office gui dev <package>` | Watches a local panel build. |
@@ -208,6 +209,8 @@ Start with `office --office /path/to/studio status --json`. **Installed**, **des
 Timer services use recorded `applied` routes with an explicit office root. They do not evaluate a new `office.ts` on every firing. They still need a compatible installed runner and the relevant applied records. Package jobs verify the delivered folder before running its script; office jobs use the owner’s script in the office directory. After changing schedules run `office sync` then `office up`.
 
 ### Measuring what the office adds
+
+Three commands answer different questions. `office opencode inspect` lists the config and plugin files on disk. `office opencode context` asks the running server what a new session in a folder would start with, and which package put each part there, or profiles an existing session; it sends no model request and reports estimates ([details](packages/opencode/README.md#context-diagnostics)). `office context --model …` measures the office's overhead with two real provider requests per model, described below.
 
 Run `office context` in the folder you want to measure. Pass at least one model in OpenCode's `provider/model` notation, optionally followed by `#variant`:
 

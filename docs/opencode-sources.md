@@ -1,6 +1,6 @@
 # Which OpenCode config and plugins reach a folder of the office?
 
-`office opencode inspect [folder]` gathers the installed project’s current declarations and shows **on-disk candidates**, without starting OpenCode. Without `--office`, the folder is relative to the caller and defaults to the current directory. With `--office`, it is relative to that root and defaults to the root. To inspect another project use `office --office /path/to/studio opencode inspect repos/builder`. This command evaluates the selection; use `office status` for recorded facts if the project is broken.
+`office opencode inspect [folder]` gathers the installed project’s current declarations and shows **on-disk candidates**, without starting OpenCode. Without `--office`, the folder is relative to the caller and defaults to the current directory. With `--office`, it is relative to that root and defaults to the root. To inspect another project use `office --office /path/to/studio opencode inspect repos/builder`. This command evaluates the selection; use `office status` for recorded facts if the project is broken. To see what a session on the running server starts with, and which package put each part there, use [`office opencode context`](../packages/opencode/README.md#context-diagnostics).
 
 ```text
 office.ts                                    # yield* Common() inside Office.define
