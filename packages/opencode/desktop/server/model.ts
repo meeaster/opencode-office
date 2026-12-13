@@ -29,12 +29,26 @@ export const Automations = Schema.Array(automation);
 export const Active = Schema.Record(Schema.String, Schema.Struct({ type: Schema.Literal("running") })).check(
   Schema.makeFilter(value => Object.keys(value).every(Schema.is(sessionId))),
 );
+export const Jobs = Schema.Array(Schema.Struct({
+  kind: Schema.String,
+  status: Schema.String,
+  sessionID: sessionId,
+}));
+export const Locations = Schema.Array(Schema.Struct({ directory: Schema.NonEmptyString }));
+export const Shells = Schema.Array(Schema.Struct({
+  status: Schema.String,
+  metadata: Schema.Struct({
+    background: Schema.optionalKey(Schema.Boolean),
+    sessionID: Schema.optionalKey(sessionId),
+  }),
+}));
 export const Info = Schema.Struct({
   pid: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)),
   version: Schema.String.check(Schema.isPattern(/^[0-9]+\.[0-9]+\.[0-9]+[\w.+-]{0,64}$/)),
 });
 export const Session = Schema.Struct({
   id: sessionId,
+  title: Schema.optionalKey(Schema.String),
   parentID: Schema.optionalKey(sessionId),
   location: Schema.Struct({ directory: Schema.String }),
   time: Schema.Struct({ created: instant }),
@@ -54,8 +68,8 @@ export const stamp = (ms: number) => new Date(ms).toISOString().slice(0, 19).rep
 
 export function session(root: string, data: typeof Session.Type) {
   return {
-    id: data.id, directory: location(root, data.location.directory), parent: data.parentID,
-    kind: data.parentID ? "Child" : "Root", created: stamp(data.time.created),
+    id: data.id, title: clean(data.title ?? "").slice(0, 512) || "Untitled session",
+    directory: location(root, data.location.directory), created: stamp(data.time.created),
     model: data.model && clean(`${data.model.providerID} / ${data.model.id}`),
   };
 }

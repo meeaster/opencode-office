@@ -199,25 +199,10 @@ impl OpenCode {
         if let Some(error) = d["sessions"]["error"].as_str() {
             right = right.child(note(k, format!("Sessions · {error}")));
         } else {
-            let mut groups = std::collections::BTreeMap::new();
-            for session in sessions {
-                let group = groups
-                    .entry(field(session, "directory"))
-                    .or_insert((field(session, "id"), 0));
-                group.1 += 1;
-            }
-            for (dir, (id, n)) in groups.into_iter().take(3) {
-                let label = if n == 1 {
-                    "1 session".into()
-                } else {
-                    format!("{n} sessions")
-                };
-                let target = if n == 1 {
-                    link(ui, id, label, open(ui, id, Detail::Session(id.into())))
-                } else {
-                    jump(ui, id, label, Tab::Server)
-                };
-                right = right.child(flow().child(note(k, dir)).child(spacer()).child(target));
+            for session in sessions.iter().take(3) {
+                right = right.child(
+                    Self::session_row(ui, session).child(icon(&icons::CHEVRON_RIGHT, 16.).color(k.c.icon_accent)),
+                );
             }
         }
         for item in all.iter().filter(|v| v["running"] == true).take(3) {

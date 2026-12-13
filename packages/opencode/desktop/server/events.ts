@@ -3,7 +3,8 @@ import type { Get } from "./api.ts";
 
 const types = [
   "session.status", "session.execution.started", "session.execution.succeeded",
-  "session.execution.failed", "session.execution.interrupted",
+  "session.execution.failed", "session.execution.interrupted", "experimental.job.updated", "session.renamed",
+  "session.shell.started", "session.shell.ended",
 ] as const;
 const path = "/api/event?" + types.map(type => `types=${type}`).join("&");
 const activity = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ type: Schema.Literals(types) })));

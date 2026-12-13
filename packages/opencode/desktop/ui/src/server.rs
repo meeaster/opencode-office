@@ -6,6 +6,26 @@ fn pid(v: &Value) -> String {
         .map_or_else(|| field(v, "error").into(), |n| format!("PID {n}"))
 }
 impl OpenCode {
+    pub(super) fn session_row(ui: &Ui, item: &Value) -> El {
+        let k = ui.kit;
+        let id = field(item, "id");
+        let name = field(item, "title");
+        let directory = field(item, "directory");
+        record(
+            ui,
+            id,
+            format!("{name}, {directory}, running"),
+            Detail::Session(id.into()),
+        )
+        .child(
+            col()
+                .grow(1.)
+                .shrink()
+                .gap(4.)
+                .child(strong(k, name))
+                .child(note(k, directory)),
+        )
+    }
     fn diagnosis(&self) -> String {
         let d = &self.data;
         match field(d, "state") {
@@ -84,7 +104,7 @@ impl OpenCode {
             flow()
                 .child(title(k, format!("Active sessions   {}", sessions.len())))
                 .child(spacer())
-                .child(note(k, "On this server")),
+                .child(note(k, "Root sessions on this server")),
         );
         if sessions.is_empty() {
             return page.child(note(k, "No active sessions."));
@@ -101,13 +121,9 @@ impl OpenCode {
                 n += 1;
             }
             let short = &id[id.len().saturating_sub(n)..];
-            let mut line = record(ui, id, format!("Session {short}, running"), Detail::Session(id.into()))
-                .child(strong(k, field(item, "directory")).grow(1.))
-                .child(mono(k, format!("…{short}")).w(135.));
+            let mut line = Self::session_row(ui, item).child(mono(k, format!("…{short}")).w(100.));
             if ui.width >= 600. {
-                line = line
-                    .child(status(k, "running").w(145.))
-                    .child(note(k, field(item, "kind")).w(90.));
+                line = line.child(status(k, "running").w(100.));
             }
             list = list.child(line.child(icon(&icons::CHEVRON_RIGHT, 16.).color(k.c.icon_muted)));
         }
@@ -159,28 +175,19 @@ impl OpenCode {
     }
     pub(super) fn session(&self, ui: &Ui, id: &str) -> El {
         let k = ui.kit;
-        let page = stack()
-            .child(flow().child(self.back(ui)).child(heading(k, "Session details")))
-            .child(fact(k, "Session ID", id));
+        let page = stack().child(flow().child(self.back(ui)).child(heading(k, "Session details")));
         let Some(item) = self.sessions().iter().find(|v| v["id"] == id) else {
-            return page.child(note(
+            return page.child(fact(k, "Session ID", id)).child(note(
                 k,
                 self.data["sessions"]["error"]
                     .as_str()
                     .unwrap_or("No longer active. The outcome is unknown."),
             ));
         };
-        let mut page = page
-            .child(status(k, "running"))
+        page.child(flow().child(title(k, field(item, "title"))).child(status(k, "running")))
+            .child(fact(k, "Session ID", id))
             .child(fact(k, "Directory", field(item, "directory")))
-            .child(fact(k, "Type", field(item, "kind")));
-        if let Some(parent) = item["parent"].as_str() {
-            page = page.child(fact(k, "Parent session", parent));
-        }
-        page.child(fact(k, "Created (UTC)", field(item, "created"))).child(fact(
-            k,
-            "Selected model",
-            field(item, "model"),
-        ))
+            .child(fact(k, "Created (UTC)", field(item, "created")))
+            .child(fact(k, "Selected model", field(item, "model")))
     }
 }

@@ -1,7 +1,7 @@
 import type { PackageServices } from "@office/core/sdk";
 import { Clock, Effect, Result, Schema, Stream } from "effect";
 import { ChildProcess } from "effect/process";
-import { Active, Automations, Info, schedules, Session, session, stamp } from "./model.ts";
+import { Active, Automations, Info, Jobs, Locations, schedules, Session, session, Shells, stamp } from "./model.ts";
 
 export type Get = (path: string, signal: AbortSignal) => Promise<Response>;
 type Unit = { state: string; startup?: string; pid?: number };
@@ -64,20 +64,79 @@ function read<S extends Schema.ConstraintDecoder<unknown>>(get: Get, path: strin
   }).pipe(Effect.timeout(1500), Effect.catch(error => Effect.succeed({ error: typeof error === "string" ? error : "Timed out" })));
 }
 
+// User-started session shells are location-scoped and don't create background jobs.
+const sessionShells = Effect.fnUntraced(function* (get: Get) {
+  const locations = yield* read(get, "/api/debug/location", Locations);
+  if ("error" in locations) {
+    return locations;
+  }
+  const lists = yield* Effect.forEach(locations.value, ({ directory }) => {
+    const query = new URLSearchParams({ "location[directory]": directory });
+    return read(get, `/api/shell?${query}`, Schema.Struct({ data: Shells }));
+  }, { concurrency: 4 });
+  const ids = new Set<string>();
+  for (const list of lists) {
+    if ("error" in list) {
+      return list;
+    }
+    for (const { status, metadata } of list.value.data) {
+      if (status === "running" && metadata.background && metadata.sessionID) {
+        ids.add(metadata.sessionID);
+      }
+    }
+  }
+  return { ids };
+});
+
 const activity = Effect.fnUntraced(function* (root: string, get: Get) {
-  const active = yield* read(get, "/api/session/active", Schema.Struct({ data: Active }));
-  if (!("value" in active)) {
+  const [active, jobs, shells] = yield* Effect.all([
+    read(get, "/api/session/active", Schema.Struct({ data: Active })),
+    read(get, "/api/experimental/job?status=running", Schema.Struct({ data: Jobs })),
+    sessionShells(get),
+  ], { concurrency: 3 });
+  if ("error" in active) {
     return active;
   }
-  const ids = Object.keys(active.value.data).sort();
-  if (ids.length > 512) {
-    return { error: `${ids.length} active sessions exceed the 512-row display limit` };
+  if ("error" in jobs) {
+    return { error: `Background jobs: ${jobs.error}` };
   }
-  const details = yield* Effect.forEach(ids.slice(0, 8), id => read(get, `/api/session/${id}`, Schema.Struct({ data: Session })).pipe(
-    Effect.map(result => "value" in result && result.value.data.id === id ? session(root, result.value.data) : { id }),
-  ), { concurrency: 4 }).pipe(Effect.timeout(1200), Effect.orElseSucceed(() => []));
-  return { rows: ids.map((id, i) => details[i] ?? { id }) };
-});
+  if ("error" in shells) {
+    return { error: `Session shells: ${shells.error}` };
+  }
+  const ids = new Set([...Object.keys(active.value.data), ...shells.ids]);
+  for (const job of jobs.value.data) {
+    if (job.status === "running" && (job.kind === "shell" || job.kind === "subagent")) {
+      ids.add(job.sessionID);
+    }
+  }
+
+  const rows = [];
+  let pending = [...ids];
+  while (pending.length) {
+    const details = yield* Effect.forEach(pending, id => read(get, `/api/session/${id}`, Schema.Struct({ data: Session })), { concurrency: 4 });
+    const parents: Array<string> = [];
+    for (const [i, result] of details.entries()) {
+      if ("error" in result) {
+        return { error: `Session details: ${result.error}` };
+      }
+      const data = result.value.data;
+      if (data.id !== pending[i]) {
+        return { error: "Mismatched session ID" };
+      }
+      if (!data.parentID) {
+        rows.push(session(root, data));
+      } else if (!ids.has(data.parentID)) {
+        ids.add(data.parentID);
+        parents.push(data.parentID);
+      }
+    }
+    pending = parents;
+  }
+  if (rows.length > 512) {
+    return { error: `${rows.length} active sessions exceed the 512-row display limit` };
+  }
+  return { rows: rows.sort((a, b) => a.id.localeCompare(b.id)) };
+}, Effect.timeout(3000), Effect.orElseSucceed(() => ({ error: "Timed out" })));
 
 const timers = Effect.fnUntraced(function* (root: string, get: Get) {
   const result = yield* read(get, "/api/experimental/automation", Schema.Struct({ data: Automations }), 8_000_000);

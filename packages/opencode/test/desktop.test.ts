@@ -14,6 +14,10 @@ const unit = () => Effect.succeed({ state: "active", pid: 123 });
 const info = { pid: 123, version: "2.5.1" };
 const local = (get: Get) => ({ address: "127.0.0.1:49374", pid: 123, get });
 const data = (value: unknown) => Response.json({ data: value });
+const jobsPath = "/api/experimental/job?status=running";
+const details = (id: string, parentID?: string) => ({
+  id, parentID, title: parentID ? "PRIVATE" : `Title of ${id}`, time: { created: 42 }, location: { directory: "/studio" },
+});
 
 test("scope credentials to the registered loopback origin and refuse redirects", () => run(Effect.scoped(Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -100,27 +104,98 @@ test("a rejected recheck withholds work without claiming that the process change
   expect(result).not.toHaveProperty("sessions");
 });
 
-test("only eight session lookups run and oversized maps stop before enrichment", async () => {
-  let count = 10;
-  let lookups = 0;
+test("running descendants and background jobs keep idle roots visible once, even beyond eight sessions", async () => {
+  const children = Array.from({ length: 12 }, (_, i) => `ses_child${i}`);
+  const jobs = [
+    { kind: "shell", status: "running", sessionID: "ses_nested", command: "PRIVATE" },
+    { kind: "subagent", status: "running", sessionID: "ses_agent", description: "PRIVATE" },
+    { kind: "shell", status: "completed", sessionID: "ses_done" },
+    { kind: "image", status: "running", sessionID: "ses_image" },
+  ];
   const server = local(async path => {
     if (path === "/api/info") {
       return Response.json(info);
     }
-    if (path === "/api/session/active") {
-      return data(Object.fromEntries(Array.from({ length: count }, (_, i) => [`ses_${i}`, { type: "running" }])));
+    if (path === "/api/debug/location") {
+      return Response.json([]);
     }
-    lookups++;
-    return new Response("", { status: 404 });
+    if (path === "/api/session/active") {
+      return data(Object.fromEntries(children.map(id => [id, { type: "running" }])));
+    }
+    if (path === jobsPath) {
+      return data(jobs);
+    }
+    const id = path.slice("/api/session/".length);
+    if (id === "ses_nested") {
+      return data(details(id, "ses_middle"));
+    }
+    if (id === "ses_middle") {
+      return data(details(id, "ses_shell"));
+    }
+    return data(details(id, children.includes(id) ? "ses_parent" : undefined));
   });
   const result = await run(snapshot(office, server, false, unit));
-  expect(result).toHaveProperty("sessions.rows.length", 10);
-  expect(lookups).toBe(8);
-  count = 513;
+  expect(result).toMatchObject({ sessions: { rows: [
+    { id: "ses_agent", title: "Title of ses_agent" },
+    { id: "ses_parent", title: "Title of ses_parent" },
+    { id: "ses_shell", title: "Title of ses_shell" },
+  ] } });
+  expect(JSON.stringify(result)).not.toContain("PRIVATE");
+  jobs.length = 0;
+  children.length = 0;
+  expect(await run(snapshot(office, server, false, unit))).toMatchObject({ sessions: { rows: [] } });
+});
+
+test("a user shell in another loaded directory keeps its root active without an agent or job", async () => {
+  const server = local(async path => {
+    switch (path) {
+      case "/api/info": return Response.json(info);
+      case "/api/session/active": return data({});
+      case jobsPath: return data([]);
+      case "/api/debug/location": return Response.json([{ directory: "/studio" }, { directory: "/studio/site & docs" }]);
+      case "/api/session/ses_user": return data(details("ses_user"));
+      default: {
+        const url = new URL(path, "http://localhost");
+        if (url.pathname !== "/api/shell") {
+          return new Response("", { status: 404 });
+        }
+        return data(url.searchParams.get("location[directory]") === "/studio/site & docs" ? [
+          { status: "running", metadata: { background: true, sessionID: "ses_user" }, command: "PRIVATE" },
+          { status: "running", metadata: {} },
+          { status: "exited", metadata: { background: true, sessionID: "ses_done" } },
+        ] : []);
+      }
+    }
+  });
+  const result = await run(snapshot(office, server, false, unit));
+  expect(result).toMatchObject({ sessions: { rows: [{ id: "ses_user", title: "Title of ses_user" }] } });
+  expect(JSON.stringify(result)).not.toContain("PRIVATE");
+});
+
+test("the row limit applies to roots and unresolved session IDs are never shown as roots", async () => {
+  let denied = false;
+  const server = local(async path => {
+    if (path === "/api/info") {
+      return Response.json(info);
+    }
+    if (path === jobsPath) {
+      return data([]);
+    }
+    if (path === "/api/debug/location") {
+      return Response.json([]);
+    }
+    if (path === "/api/session/active") {
+      return data(Object.fromEntries(Array.from({ length: denied ? 1 : 513 }, (_, i) => [`ses_${i}`, { type: "running" }])));
+    }
+    return denied ? new Response("", { status: 403 }) : data(details(path.slice("/api/session/".length)));
+  });
   expect(await run(snapshot(office, server, false, unit))).toMatchObject({
     sessions: { error: expect.stringContaining("513 active sessions") },
   });
-  expect(lookups).toBe(8);
+  denied = true;
+  expect(await run(snapshot(office, server, false, unit))).toMatchObject({
+    sessions: { error: "Session details: Access denied (403)" },
+  });
 });
 
 test("wire envelopes, child sessions, timer order and independent outcomes; private fields never cross Desktop", async () => {
@@ -132,8 +207,11 @@ test("wire envelopes, child sessions, timer order and independent outcomes; priv
   const server = local(async path => {
     switch (path) {
       case "/api/info": return Response.json({ ...info, address: "PRIVATE" });
+      case "/api/debug/location": return Response.json([]);
+      case jobsPath: return data([{ kind: "shell", status: "running", sessionID: "ses_root", command: "PRIVATE" }]);
       case "/api/session/active": return data({ ses_child: { type: "running" }, ses_root: { type: "running" } });
-      case "/api/session/ses_child": return data({ id: "ses_child", title: "PRIVATE", parentID: "ses_root", time: { created: 42 }, location: { directory: "/studio-other/PRIVATE" } });
+      case "/api/session/ses_child": return data(details("ses_child", "ses_root"));
+      case "/api/session/ses_root": return data({ ...details("ses_root"), title: "  Check\nsite ", location: { directory: "/studio-other/PRIVATE" } });
       case "/api/experimental/automation": return data([
         { ...timer, id: "aut_event", trigger: { type: "event", event: "issue", server: "demo", args: { secret: "PRIVATE" } } },
         { ...timer, id: "aut_b" }, { ...timer, id: "aut_a" },
@@ -146,7 +224,7 @@ test("wire envelopes, child sessions, timer order and independent outcomes; priv
   expect(JSON.stringify(result)).not.toContain("PRIVATE");
   expect(result).toMatchObject({
     state: "verified",
-    sessions: { rows: [{ id: "ses_child", kind: "Child", directory: "Outside office" }, { id: "ses_root" }] },
+    sessions: { rows: [{ id: "ses_root", title: "Check site", directory: "Outside office" }] },
     automations: { rows: [
       { id: "aut_first", running: true, expression: "5 minutes" },
       { id: "aut_a", directory: "repos/site", outcome: "failed", count: 0, status: "active", zone: "Asia/Tokyo" },
@@ -162,7 +240,10 @@ test("idle, denied, invalid, unsupported and activity-only snapshots stay distin
     if (path === "/api/info") {
       return Response.json(info);
     }
-    return path === "/api/session/active" ? data({}) : new Response("PRIVATE", { status: 403 });
+    if (path === "/api/debug/location") {
+      return Response.json([]);
+    }
+    return path === "/api/session/active" ? data({}) : path === jobsPath ? data([]) : new Response("PRIVATE", { status: 403 });
   });
   expect(await run(snapshot(office, server, false, unit))).toMatchObject({ sessions: { rows: [] } });
   expect(calls).not.toContain("/api/experimental/automation");
@@ -182,6 +263,8 @@ test("the filtered subscription catches execution and status changes, ignoring h
       'status","data":"PRIVATE"}\r\n\r\n',
       'data: {"type":"session.execution.started"}\n\n',
       'data: {"type":"session.execution.failed","data":{"error":"PRIVATE"}}\n\n',
+      'data: {"type":"experimental.job.updated","data":{"command":"PRIVATE"}}\n\n',
+      'data: {"type":"session.renamed"}\n\n',
     ];
     return new Response(new ReadableStream({ start(controller) {
       for (const chunk of chunks) {
@@ -194,13 +277,13 @@ test("the filtered subscription catches execution and status changes, ignoring h
   await run(Effect.scoped(Effect.gen(function* () {
     yield* Effect.forkScoped(watch(requests, key => {
       seen.push(key);
-      if (seen.length === 5) {
+      if (seen.length === 7) {
         done.openUnsafe();
       }
     }));
     yield* done.await;
     yield* TestClock.adjust("3 seconds");
-    expect(seen).toEqual([undefined, "activity", "activity", "activity", undefined, undefined]);
+    expect(seen).toEqual([undefined, "activity", "activity", "activity", "activity", "activity", undefined, undefined]);
     const reconnect = Latch.makeUnsafe();
     yield* Queue.offer(requests, async () => {
       reconnect.openUnsafe();
@@ -213,6 +296,7 @@ test("the filtered subscription catches execution and status changes, ignoring h
   expect(subscription.pathname).toBe("/api/event");
   expect(subscription.searchParams.getAll("types")).toEqual([
     "session.status", "session.execution.started", "session.execution.succeeded",
-    "session.execution.failed", "session.execution.interrupted",
+    "session.execution.failed", "session.execution.interrupted", "experimental.job.updated", "session.renamed",
+    "session.shell.started", "session.shell.ended",
   ]);
 });
