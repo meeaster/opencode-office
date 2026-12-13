@@ -1,9 +1,38 @@
-# Verify a desktop contribution
+# Test Office Desktop on Windows from WSL
 
-Use an isolated test office. A real sync installs a Windows application and shortcut. For work in the Office repository verify `bin/scratch-office` supports typed projects before starting; stop if it expects YAML. Otherwise use `bin/scratch-office up` and source its `env.sh` before Office commands. Provision the scratch toolchain as described in the desktop package README. Give the API its own free port.
+**Testing an existing install?** Use the headless capture below. It runs a temporary copy of the installed Windows executable against that office's real WSL API. No sync, rebuild, Agent Desktop, foreground window or mouse control required. It tests the installed version, not unpublished source changes.
 
-1. Verify the package with Desktop absent. In `office.ts` select `yield* Systemd()`, `yield* Desktop()` and the contributor, run `office sync`, then `office up` and `office check`. A successful build alone does not show that the UI registered or that requests work.
-2. Read the Windows path from `<state>/data/desktop/windows-exe.txt`. Use `wslpath -u` on that path to find the installation from WSL. In a script, read `connection.json` beside the executable and send `Authorization: Bearer <token>` to `http://127.0.0.1:<port>/api/<package>/…`. Do not print the connection file or token. Check an authenticated result against the underlying data and check missing credentials return 401. Confirm authenticated POST requests return 405.
-3. Launch with `office desktop open`. Verify the selected page and a real interaction. For scripted checks start the installed executable from Windows PowerShell with `--snap view.png --tree view.json --scale 1` in an empty writable directory. Use `Start-Process -Wait -PassThru` and inspect both the PNG and the accessibility tree. Use `--script taps.json --at 1.5` with a script such as `[{"t":0.1,"type":"tap","key":"settings"},{"t":0.5,"type":"tap","key":"mode:Dark"}]`. Check component keys in the source. Script time is simulated; use a live window to verify background work if replies haven't arrived in a capture.
-4. For live pages change fixture data without pressing Refresh, check the selected record and scroll position, and restart the service to verify reconnection. Check manual Refresh too. Check empty and disconnected states. Open again and check the existing window comes forward. Rebuild with the app open after a source change: check the new executable restarts once with the saved appearance. Rebuilding unchanged sources keeps the same process.
-5. Remove only fixtures you created. Run `office desktop uninstall` while the package is selected. It preserves preferences and themes. For a fresh scratch installation remove the preferences and theme files you created before uninstall and check the directory and shortcut are gone. Run `bin/scratch-office down <dir>` from the checkout. Confirm no leftovers and no personal-office changes. Report actual observations, including what you couldn't exercise.
+**Testing changes?** [Build a scratch office](#scratch-install) first. A real sync can replace an installed executable and restart its window. Keep fixture edits, service restarts and uninstall checks in the scratch office.
+
+## Headless capture
+
+Use WSL2 with Windows interop, `wslpath`, Windows PowerShell and Python 3. Set `skill` to the directory containing this skill's `SKILL.md`, and `state` to the target office's resolved state directory in WSL. Check `$state/data/desktop/windows-exe.txt` exists and `office check` reports the target Desktop API ready.
+
+```bash
+proof=$(mktemp -d)
+capture() { python3 "$skill/scripts/capture.py" "$state" "$@"; }
+capture "$proof/start" --size 1280x840
+jq -r '.elements[] | select(.focusable) | .key' "$proof/start/view.json"
+
+cat >"$proof/taps.json" <<'JSON'
+[{"t":0.2,"type":"tap","key":"settings"},
+ {"t":0.6,"type":"tap","key":"mode:Dark"}]
+JSON
+capture "$proof/settings" --script "$proof/taps.json" --at 2 \
+  --size 1080x720 --expect-key appearance
+```
+
+Use a **new output directory per capture**. The helper copies the app, connection, appearance and optional event script into a Windows temp folder. It runs Rune with `--snap`, `--tree`, `--scale 1` and `--fps 60` via PowerShell `Start-Process -Wait -PassThru`. Only the copy's preferences change. The temporary folder is removed on exit. Treat the PNG, tree and any failure log as private; keep them out of Git.
+
+- **Target a page:** `--page github` starts on GitHub when selected in the office. To test actual navigation, tap `nav:github` from another page. Discover keys from the tree or the page's `.key(...)` calls. For keyboard journeys use events such as `{"t":2,"type":"key","name":"Enter"}`.
+- **Verify the result:** inspect `view.png` for layout and `view.json` for `accessibility`, `warnings`, and `elements` with `focused: true`. Choose a destination-only key: e.g. `gh:pull` for a loaded PR inspector, not the always-visible sidebar button. Check actual values against the API. A successful process exit, focus change or zero warnings alone doesn't prove that data loaded.
+- **Account for time:** `t` and `--at` are simulated seconds. Network and process calls run in wall time. If a tap fails, capture just before it and check the key exists and is enabled. If the tree still says Loading or Updating, move the dependent tap later and increase `--at` (e.g. 30, then 90). A settled error or partial result is evidence to investigate, not a timing failure. Check the endpoint and service before retrying.
+- **Keep the boundary clear:** live data can cause real provider reads. Use synthetic data for outage and account-switch tests. Headless runs don't establish OS focus, screen-reader behavior, browser launch or what the user's existing window currently displays. For those, inspect the live window separately; Windows accessibility may expose only the title bar.
+
+## Scratch install
+
+1. In the Office checkout verify `bin/scratch-office` supports typed projects; stop if it expects YAML. Run `bin/scratch-office up`. Source the printed `env.sh` before every Office command. Use `<scratch-dir>/state` for `state`. Provision the Windows build toolchain described in the Desktop README and choose a free API port.
+2. Verify the contributor with Desktop absent. Then select Systemd, Desktop and the contributor in the scratch `office.ts`. Run `office sync`, `office up` and `office check`. Capture the target page and exercise a real interaction at compact and wide sizes.
+3. For API checks, read the executable path from the receipt with `wslpath -u` and parse `connection.json` beside it inside the test process. Send `Authorization: Bearer <token>` to `http://127.0.0.1:<port>/api/<package>/…`. Never print or pass the token on the command line. Verify the data, 401 without credentials and 405 for authenticated POST.
+4. For live pages change fixture data without pressing Refresh. Verify selection and scroll position, service reconnection, manual Refresh, empty and disconnected states. For lifecycle checks use `office desktop open` twice: the existing window should come forward. A changed build restarts an open window once with saved appearance; an unchanged build keeps the process.
+5. Remove only fixtures you created. Close the scratch window. For a fresh scratch install remove only preferences and themes you created; `office desktop uninstall` preserves them. Run uninstall while Desktop is selected. Check the scratch installation and shortcut are gone. From the checkout run `bin/scratch-office down <dir>` and require `left over: none` and an unchanged personal office. Report observations, fixture boundaries and any untested behavior.
