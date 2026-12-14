@@ -24,6 +24,7 @@ const Plugin = Schema.Struct({
 
 export const Settings = Schema.Struct({
   server: Schema.optionalKey(Server),
+  windows_desktop: Schema.optionalKey(Schema.Boolean.annotate({ description: "On WSL, office up installs OpenCode's desktop app for the Windows user when it is missing, and office check warns until it is there; the app then updates itself" })),
   plugins: Schema.Array(Plugin).check(Schema.makeFilter(items => new Set(items.map(item => item.name)).size === items.length, { message: "lists a plugin name twice" }))
     .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });

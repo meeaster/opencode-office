@@ -8,6 +8,7 @@ import { mergedConfig, writeConfig, writtenConfig } from "./config.ts";
 import { contextCommand, summary, usage } from "./context/command.ts";
 import { opencode } from "./handles.ts";
 import { Settings } from "./settings.ts";
+import { installWindowsDesktop, windowsDesktopProblems } from "./windows-desktop.ts";
 
 const merge = ({ office, entries }: Lifecycle<typeof Settings.Type>) => mergedConfig(office.dir, entries(opencode.config));
 
@@ -39,9 +40,10 @@ export default Package.define({
 
     yield* writeConfig(inputs.machineData, text);
   }).pipe(Effect.mapError(failure)),
+  up: ({ office, settings }) => settings.windows_desktop === true ? installWindowsDesktop(office.dir) : Effect.succeed([]),
   check: inputs => Effect.gen(function* () {
     const configured = inputs.entries(opencode.config);
-    const problems: Array<Problem> = [];
+    const problems: Array<Problem> = inputs.settings.windows_desktop === true ? yield* windowsDesktopProblems(inputs.office.dir) : [];
 
     if (configured.length === 0 && (yield* writtenConfig(inputs.machineData)) === undefined) {
       return problems;
@@ -49,7 +51,7 @@ export default Package.define({
     const merged = yield* Effect.result(merge(inputs));
 
     if (Result.isFailure(merged)) {
-      return [{ level: "failed", message: merged.failure.message } satisfies Problem];
+      return [...problems, { level: "failed", message: merged.failure.message } satisfies Problem];
     }
     const { text, leftOut } = merged.success;
 

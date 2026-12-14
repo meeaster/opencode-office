@@ -31,6 +31,18 @@ A package that adds to them sets `requires: ["opencode"]` in `Package.declare`.
 - **Upgrades** it with a daily job, `package.opencode.upgrade`, at 07:30 UTC: `scripts/upgrade.sh` uses the applied `host-opencode-upgrade` route, which upgrades the managed server through OpenCode's own updater and verifies it (see "Managed OpenCode" in the [README](../../README.md)). In an office without a configured `opencode.server` it prints that there is nothing to upgrade and exits 0. In `Standard`’s `cron` options set `overrides: { "package.opencode.upgrade": { schedule: "15 9 * * *" } }` or use `{ enabled: false }` for that job. Run `office sync` then `office up`.
 - The launcher installation and upgrade job are separate from configuring a server.
 
+## Desktop app on Windows
+
+For an office in WSL, `windows_desktop: true` installs OpenCode's desktop app for the Windows user:
+
+```ts
+yield* Office.Standard({ opencode: { windows_desktop: true } });
+```
+
+- `office up` asks Windows whether the app is installed (its uninstall entry for the current user). While it is missing, `scripts/windows-desktop.sh` has PowerShell download OpenCode's own installer from <https://opencode.ai/update/api/latest/desktop/opencode> to a temporary Windows folder, require a valid Authenticode signature from Anomaly Innovations, run it silently for the current user and delete the download. It needs no administrator rights and doesn't start the app.
+- An installed app is left alone: it updates itself, so Office doesn't pin or upgrade a version.
+- `office check` warns while the app is missing. `office up` fails, in one line, when this isn't WSL with Windows interop and `/mnt/c`, or the download, signature or installer fails.
+- This is the Electron app on OpenCode's `latest` channel. Unset or `false` never asks Windows anything. Connecting the app to the office's server and uninstalling are left to the owner.
 ## Config entries
 
 - Two packages setting one key, or keys where one lies inside the other, fail `office sync`, naming both.
