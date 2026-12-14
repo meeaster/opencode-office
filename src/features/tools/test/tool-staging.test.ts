@@ -221,6 +221,32 @@ test("a managed install is fresh and contained: mise naming a file outside its n
   expect(existsSync(isolation.data ?? "")).toBe(false);
 });
 
+test("a cargo tool builds with the office's own Rust, in a cargo home and build folder of its stage's; an office without Rust fails it before mise runs, saying what to add", async () => {
+  await seeded();
+  requires("alpha", "cargo:cargo-hello", "1.0.0", "cargo-hello");
+  select("alpha");
+  await lock({ "cargo:cargo-hello": { version: "1.0.0" } });
+  const { office: config, gather: gathered } = await readUnit(office);
+  const rust = join(dir, "rust/toolchains/1.100.1/bin");
+  const stage = (runtimes: Array<string>, mise: ReturnType<typeof fakeMise>) => run(applyTools(config, gathered.packages, { mise: { argv: ["sfw", "mise"] }, registry, runtimes, upgrade: false }).pipe(Effect.provide(mise.layer)));
+
+  write(join(rust, "cargo"), "#!/bin/sh\n");
+  chmodSync(join(rust, "cargo"), 0o755);
+
+  const without = fakeMise();
+
+  expect(await stage([join(dir, "node/bin")], without)).toEqual({ lines: [], failures: ['tool cargo:cargo-hello@1.0.0 builds with cargo, and this office has no Rust installed: add a line rust = "<version>" to machine.mise.toml, install it with mise install rust, then run office up', "nothing was staged or switched"] });
+  expect(without.work()).toEqual([]);
+
+  const mise = fakeMise();
+
+  expect((await stage([rust], mise)).failures).toEqual([]);
+  const [{ isolation }] = installsOf(mise);
+
+  expect(isolation.runtimes).toEqual([rust]);
+  expect([isolation.variables?.CARGO_HOME, isolation.variables?.CARGO_TARGET_DIR]).toEqual([join(isolation.root, "cargo-home"), join(isolation.root, "cargo-target")]);
+});
+
 test("activation switches one link: the record and PATH name the same generation, and a link office doesn't own stops it", async () => {
   await seeded();
   requires("alpha", "core:bun", "1.4.4", "bun");

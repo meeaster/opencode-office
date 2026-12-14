@@ -43,7 +43,7 @@ import type { Isolation, PlannedTool, Program } from "./mise/mise.ts";
 /**
  * What selecting needs: the mise command (the office's Socket Firewall, then the operation's one
  * mise, at the office's pin, by absolute path), mise's registry, and the folders of the runtimes an
- * isolated run of mise needs, such as node and pnpm for npm tools, as the host's own toolchain
+ * isolated run of mise needs, such as node and pnpm for npm tools and Rust for cargo tools, as the host's own toolchain
  * resolves them (src/features/tools/host.ts).
  */
 export type SelectionInputs = { mise: Program; registry?: RegistryRead; runtimes?: ReadonlyArray<string> };

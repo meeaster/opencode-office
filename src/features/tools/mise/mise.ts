@@ -28,6 +28,7 @@ export class Mise extends Context.Service<Mise, MiseOperations>()("office/Mise")
       version: path => on("version", mise => mise.version(path)),
       registry: path => on("registry", mise => mise.registry(path)),
       resolve: (path, dir, command) => on("resolve", mise => mise.resolve(path, dir, command)),
+      sysroot: (path, dir) => on("sysroot", mise => mise.sysroot(path, dir)),
       installed: (path, tool) => on("installed", mise => mise.installed(path, tool)),
       installedExecutable: (path, tool, version, command) => on("installedExecutable", mise => mise.installedExecutable(path, tool, version, command)),
       installHost: (program, specs) => on("installHost", mise => mise.installHost(program, specs)),

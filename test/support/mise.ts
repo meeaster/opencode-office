@@ -26,6 +26,8 @@ export type FakeMiseWorld = {
   installed?: Record<string, Record<string, Record<string, string>>>;
   /** What `which` resolves each command to under the caller's config. */
   resolved?: Record<string, string>;
+  /** The sysroot of the Rust toolchain mise gives the office's folder; none when undefined. */
+  sysroot?: string;
   /** The warnings mise prints on selection runs (`listsRelease`, `plan`). */
   warnings?: ReadonlyArray<string>;
   /** What a bootstrap plan answers. */
@@ -71,6 +73,7 @@ export function fakeMise(world: FakeMiseWorld = {}, answers: Partial<MiseOperati
     version: path => Effect.sync(() => world.versions?.[path]),
     registry: () => Effect.sync(() => new Map(Object.entries(world.registry ?? {}))),
     resolve: (_mise, _dir, command) => Effect.sync(() => world.resolved?.[command]),
+    sysroot: () => Effect.sync(() => world.sysroot),
     installed: (_mise, tool) => Effect.sync(() => Object.keys(world.installed?.[tool] ?? {})),
     installedExecutable: (_mise, tool, version, command) => Effect.sync(() => world.installed?.[tool]?.[version]?.[command]),
     installHost: () => Effect.void,
@@ -148,6 +151,7 @@ export function fakeMise(world: FakeMiseWorld = {}, answers: Partial<MiseOperati
     version: recorded("version", operations.version),
     registry: recorded("registry", operations.registry),
     resolve: recorded("resolve", operations.resolve),
+    sysroot: recorded("sysroot", operations.sysroot),
     installed: recorded("installed", operations.installed),
     installedExecutable: recorded("installedExecutable", operations.installedExecutable),
     installHost: recorded("installHost", operations.installHost),

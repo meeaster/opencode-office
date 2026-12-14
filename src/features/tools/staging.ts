@@ -8,7 +8,8 @@
 //   office's Socket Firewall (src/features/tools/host.ts). mise verifies the artifact as its backend does; office adds no check
 //   of its own and turns none of mise's off, and any failure of mise's, a missing prerequisite
 //   included, fails the stage with mise's own words. An npm tool installs with pnpm, whose
-//   transitive releases wait the tool's age. Every path mise names must be inside that data folder.
+//   transitive releases wait the tool's age. A cargo tool builds with the office's own Rust, and
+//   without it fails before mise runs, saying to add it. Every path mise names must be inside that data folder.
 // - A provided tool runs its package's own mise task, behind Socket Firewall, in the package's real
 //   folder, which is the only config mise reads, with the applied tools first on PATH and the
 //   version and an empty staging folder in its environment. mise must find the task in a file of
@@ -104,6 +105,10 @@ export const stageManaged = Effect.fn("staging.stageManaged")(function* (office:
   const fs = yield* FileSystem.FileSystem;
   const service = yield* Mise;
   const spec = `${release.tool}@${release.version}`;
+
+  if (release.tool.startsWith("cargo:") && !runtimes.some(folder => Bun.which("cargo", { PATH: folder }) !== null)) {
+    return yield* failure(`tool ${spec} builds with cargo, and this office has no Rust installed: add a line rust = "<version>" to machine.mise.toml, install it with mise install rust, then run office up`);
+  }
   const version = yield* Effect.fromResult(versionFolder(release.tool, release.version));
   const parent = yield* owned(join(yield* owned(join(yield* owned(toolsState(office)), "managed")), toolFolder(release.tool)));
   const data = yield* fs.makeTempDirectory({ directory: parent, prefix: `${version}-` });
@@ -115,8 +120,9 @@ export const stageManaged = Effect.fn("staging.stageManaged")(function* (office:
     yield* fs.makeDirectory(stage);
     // An npm tool installs with pnpm, which waits the tool's age for every dependency.
     const npm = Object.fromEntries(release.tool.startsWith("npm:") ? [["MISE_NPM_PACKAGE_MANAGER", "pnpm"]] : []);
-    // Nothing an earlier install downloaded or stored is reused: pnpm's store and npm's cache are this run's.
-    const fresh = { pnpm_config_store_dir: join(root, "pnpm-store"), npm_config_cache: join(root, "npm-cache") };
+    // Nothing an earlier install downloaded, stored or built is reused: pnpm's store, npm's cache,
+    // cargo's home (its registry, crates and config) and its build folder are this run's.
+    const fresh = { pnpm_config_store_dir: join(root, "pnpm-store"), npm_config_cache: join(root, "npm-cache"), CARGO_HOME: join(root, "cargo-home"), CARGO_TARGET_DIR: join(root, "cargo-target") };
     const isolation: Isolation = { root, dir: stage, trusted: stage, runtimes, data, variables: { ...Object.fromEntries(releaseAgeVariables(release.age)), ...fresh, ...npm } };
     const real = yield* fs.realPath(data);
 

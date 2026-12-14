@@ -27,7 +27,7 @@ const script = (folder: string) => `#!${process.execPath}
 const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^_*MISE_|^PATH$|^pnpm_|^npm_|^OFFICE_(BEHIND_SFW|TOOL_|STAGE_DIR)/.test(key)));
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^_*MISE_|^PATH$|^pnpm_|^npm_|^RUSTUP_AUTO_INSTALL$|^OFFICE_(BEHIND_SFW|TOOL_|STAGE_DIR)/.test(key)));
 const at = (name) => path.join(${JSON.stringify(folder)}, name);
 const read = (name) => fs.existsSync(at(name)) ? fs.readFileSync(at(name), "utf8") : undefined;
 const name = args[0] === "--version" ? "version" : args[0];
@@ -147,6 +147,17 @@ test("resolve asks which in the office's folder under the caller's config, insta
 
   answer("which", "node\n");
   expect(await run(live(m => m.resolve(mise, dir, "node")))).toBeUndefined();
+});
+
+test("sysroot asks the rustc mise runs in the office's folder under the caller's config, installing nothing through mise or rustup; only an absolute path counts", async () => {
+  answer("exec", "/rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu\n");
+  process.env.MISE_ENV = "work";
+
+  expect(await run(live(m => m.sysroot(mise, dir)))).toBe("/rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu");
+  expect(calls()[0]).toMatchObject({ args: ["exec", "--", "rustc", "--print", "sysroot"], cwd: dir, env: { MISE_AUTO_INSTALL: "0", RUSTUP_AUTO_INSTALL: "0", MISE_ENV: "work" } });
+
+  answer("exec", "", { err: "mise ERROR rustc: command not found", status: 127 });
+  expect(await run(live(m => m.sysroot(mise, dir)))).toBeUndefined();
 });
 
 test("the host's installs are read and made from / without config, never asking or updating mise; an install goes through the program given", async () => {

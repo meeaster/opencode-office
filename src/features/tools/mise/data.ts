@@ -78,6 +78,8 @@ export interface MiseOperations {
   readonly registry: (mise: string) => Effect.Effect<ToolRegistry, OfficeError>;
   /** The absolute path mise resolves `command` to in `dir`, under the caller's config, installing nothing; undefined otherwise. */
   readonly resolve: (mise: string, dir: string, command: string) => Effect.Effect<string | undefined>;
+  /** The sysroot of the Rust toolchain mise gives `dir` under the caller's config (`rustc --print sysroot` through `mise exec`), installing nothing; undefined when there is none. */
+  readonly sysroot: (mise: string, dir: string) => Effect.Effect<string | undefined>;
 
   /** The versions of `tool` mise has installed, whichever config selects them or none; undefined when it can't say. */
   readonly installed: (mise: string, tool: string) => Effect.Effect<ReadonlyArray<string> | undefined>;

@@ -118,7 +118,7 @@ export function planningToml(age: string, tools: ReadonlyArray<PlannedTool>): st
  * The environment of an isolated run: the caller's without any MISE_ variable, every mise folder
  * inside `root`, and only `trusted` trusted. The caller's mise shims leave PATH too: a shim
  * resolves its tool through the config this run hides. The `runtimes` folders come first instead,
- * so a program the run needs, such as npm tools' node and pnpm, is the one the host's toolchain
+ * so a program the run needs, such as npm tools' node and pnpm or cargo tools' Rust, is the one the host's toolchain
  * resolved before isolating; `path` goes before them.
  */
 export function isolatedEnvironment(base: Environment, shims: string, { root, trusted, runtimes = [], ceiling = root, path = [], variables = {}, data }: Isolation): Variables {
@@ -334,6 +334,14 @@ export const make = (services: Context.Context<MiseServices>): Effect.Effect<Mis
       const path = result.stdout.trim();
 
       // mise doesn't resolve it here otherwise.
+      return result.status === 0 && path.startsWith("/") ? path : undefined;
+    }),
+
+    sysroot: (mise, dir) => Effect.gen(function* () {
+      // mise's rustc is rustup's proxy, which picks the toolchain mise selects; it must not install one either.
+      const result = yield* ran([mise, "exec", "--", "rustc", "--print", "sysroot"], { cwd: dir, timeout: 60_000, env: { ...(yield* callerEnvironment), MISE_AUTO_INSTALL: "0", RUSTUP_AUTO_INSTALL: "0" } });
+      const path = result.stdout.trim();
+
       return result.status === 0 && path.startsWith("/") ? path : undefined;
     }),
 

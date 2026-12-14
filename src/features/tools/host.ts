@@ -14,8 +14,8 @@
 // Each operation runs one mise, the exact version the office applied, by its real absolute path, for
 // its registry, planning and staging (officeMise), and runs it for planning and staging only behind
 // the office's own Socket Firewall: never bare, whatever office.ts says. It hands an isolated mise
-// run the node and pnpm the host's own toolchain resolves, by their folders.
-import { dirname } from "node:path";
+// run the node, pnpm and Rust toolchain the host's own toolchain resolves, by their folders.
+import { dirname, join } from "node:path";
 
 import { Effect, Predicate, Schema } from "effect";
 
@@ -36,7 +36,7 @@ import type { ToolPackage } from "../../runtime-policy.ts";
 import { planTools, selectTools, unmetTools } from "./selection.ts";
 import type { SelectionInputs, ToolSelection } from "./selection.ts";
 
-/** The runtimes an isolated mise run needs from the host, such as npm tools' node and pnpm. */
+/** The runtimes an isolated mise run needs from the host by command, such as npm tools' node and pnpm; Rust is found by its sysroot (runtimeFolders). */
 const runtimeCommands = ["node", "pnpm"];
 
 function onPath(path: string, skip: ReadonlyArray<string>, command: string): string | undefined {
@@ -46,8 +46,10 @@ function onPath(path: string, skip: ReadonlyArray<string>, command: string): str
 /**
  * The folder of each runtime as the host's own toolchain resolves it for the office: mise's choice
  * in the office's folder under the caller's config, else the first on PATH outside mise's shims and
- * the office's Socket Firewall wrappers, which aren't runtimes.
- * A runtime the host has neither way is left out; an install that needs it then fails, naming it.
+ * the office's Socket Firewall wrappers, which aren't runtimes. Rust is its toolchain's own bin
+ * folder (cargo, rustc), from the sysroot of the rustc mise runs there: mise's rust resolves to
+ * rustup's proxies, which choose a toolchain only with the environment mise gives them.
+ * A runtime the host has none of these ways is left out; an install that needs it then fails, naming it.
  */
 export const runtimeFolders = Effect.fn("host.runtimeFolders")(function* (office: Pick<Office, "dir">, mise: string) {
   const folders = yield* machineFolders;
@@ -55,8 +57,10 @@ export const runtimeFolders = Effect.fn("host.runtimeFolders")(function* (office
   const skip = [folders.miseShims, hostWrappers(folders)];
   const path = yield* pathVariable;
   const found = yield* Effect.forEach(runtimeCommands, command => service.resolve(mise, office.dir, command).pipe(Effect.map(resolved => resolved ?? onPath(path, skip, command))));
+  const sysroot = yield* service.sysroot(mise, office.dir);
+  const cargo = sysroot === undefined ? undefined : onPath(join(sysroot, "bin"), [], "cargo");
 
-  return [...new Set(found.flatMap(file => file ?? []).map(file => dirname(file)))];
+  return [...new Set([...found, cargo].flatMap(file => file ?? []).map(file => dirname(file)))];
 });
 
 /** What an operation on the shared tools runs: its one mise, attested, and the command and inputs it gives selection and staging. */

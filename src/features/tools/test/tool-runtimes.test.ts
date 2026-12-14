@@ -46,7 +46,21 @@ test("on a host whose node only mise resolves, with nothing but mise's shims on 
   process.env.PATH = hostFolders().miseShims;
 
   expect(await run(runtimeFolders({ dir: office }, "/pinned/mise").pipe(Effect.provide(mise.layer)))).toEqual([installs]);
-  expect(mise.calls).toEqual([{ operation: "resolve", args: ["/pinned/mise", office, "node"] }, { operation: "resolve", args: ["/pinned/mise", office, "pnpm"] }]);
+  expect(mise.calls).toEqual([{ operation: "resolve", args: ["/pinned/mise", office, "node"] }, { operation: "resolve", args: ["/pinned/mise", office, "pnpm"] }, { operation: "sysroot", args: ["/pinned/mise", office] }]);
+});
+
+test("Rust is the bin folder of the toolchain whose sysroot mise gives the office's folder, not the proxies mise's rust resolves to; none without a sysroot or a cargo in it", async () => {
+  const office = join(dir, "office");
+  const toolchain = join(dir, "rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu");
+  const mise = fakeMise({ resolved: { cargo: join(dir, "cargo/bin/cargo") }, sysroot: toolchain });
+
+  executable(join(toolchain, "bin/cargo"), "#!/bin/sh\n");
+  process.env.PATH = hostFolders().miseShims;
+
+  expect(await run(runtimeFolders({ dir: office }, "/pinned/mise").pipe(Effect.provide(mise.layer)))).toEqual([join(toolchain, "bin")]);
+  expect(mise.asked("sysroot")).toEqual([{ operation: "sysroot", args: ["/pinned/mise", office] }]);
+  expect(await run(runtimeFolders({ dir: office }, "/pinned/mise").pipe(Effect.provide(fakeMise({ sysroot: join(dir, "elsewhere") }).layer)))).toEqual([]);
+  expect(await run(runtimeFolders({ dir: office }, "/pinned/mise").pipe(Effect.provide(fakeMise().layer)))).toEqual([]);
 });
 
 test("a runtime mise doesn't resolve is the first on PATH outside mise's shims and the office's Socket Firewall wrappers; one the host has neither way is left out", async () => {
