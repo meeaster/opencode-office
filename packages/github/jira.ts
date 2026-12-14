@@ -21,24 +21,31 @@ export type Jira = typeof Jira.Type;
 
 const key = "[A-Z][A-Z0-9_]{1,31}-[1-9][0-9]{0,11}";
 export const Key = Schema.String.check(Schema.isPattern(new RegExp(`^${key}$`)));
-const leading = new RegExp(`^\\s*(?:\\[(${key})\\]|(${key}))(?=[:\\s]|$)`);
+const token = new RegExp(`(?<![\\p{L}\\p{N}_])${key}(?![\\p{L}\\p{N}_]|\\.\\w)`, "gu");
+const browse = new RegExp(`^/browse/(${key})/?$`);
+const url = /(?:\[[^\]\r\n]*\]\()?(https?:\/\/[^\s<>"`)\]]+)/gi;
 
-export function jiraLink(links: Jira, repo: string, isOrg: boolean, title: string) {
-  const match = leading.exec(title);
-
-  if (!match) {
-    return;
-  }
+export function jiraLinks(links: Jira, repo: string, isOrg: boolean, ...sources: ReadonlyArray<string>) {
   const exact = repo.toLowerCase();
   const scope = `${exact.split("/")[0]}/*`;
   const link = links.find(link => link.repository.toLowerCase() === exact)
     ?? (isOrg && links.find(link => link.repository.toLowerCase() === scope));
 
   if (!link) {
-    return;
+    return [];
   }
   const site = new URL(link.site).origin;
-  const key = match[1] ?? match[2];
-
-  return { key, site, url: `${site}/browse/${key}` };
+  const keys = new Set<string>();
+  for (const source of sources) {
+    // Consume URLs as units so a foreign site's path cannot become a bare key.
+    const text = source.replaceAll(url, (_, raw: string) => {
+      const ref = URL.parse(raw.replace(/[.,;:]+$/, ""));
+      const issue = ref?.origin === site && !ref.username && !ref.password && browse.exec(ref.pathname);
+      return issue ? ` ${issue[1]} ` : " ";
+    });
+    for (const match of text.matchAll(token)) {
+      keys.add(match[0]);
+    }
+  }
+  return [...keys].map(key => ({ key, site, url: `${site}/browse/${key}` }));
 }

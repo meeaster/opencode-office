@@ -135,6 +135,8 @@ pub struct Row {
     pub sha: String,
     pub checks: Option<Checks>,
     pub jira: Option<Jira>,
+    #[serde(default)]
+    pub issues: Vec<Jira>,
 }
 
 impl Row {

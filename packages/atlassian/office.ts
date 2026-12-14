@@ -17,6 +17,12 @@ export function releases(on = `${process.platform}-${process.arch}`) {
 
 export default Package.define({
   settings: Schema.Struct({
+    jira: Schema.optionalKey(Schema.Struct({
+      site: Schema.String.check(Schema.isPattern(/^https:\/\/[a-z0-9][a-z0-9-]*\.atlassian\.net$/)),
+      boards: Schema.NonEmptyArray(Schema.Int.check(Schema.isGreaterThan(0), Schema.isInt32())).check(
+        Schema.makeFilter(ids => new Set(ids).size === ids.length || "duplicate Jira board ID"),
+      ),
+    }).annotate({ description: "Jira Cloud site origin and Scrum board IDs in Desktop display order" })),
     opencode_mcp: Schema.Boolean.annotate({ description: "Register Atlassian's remote MCP server with OpenCode using OAuth" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
     twg: Schema.Boolean.annotate({ description: "Install Atlassian's Teamwork Graph CLI (twg)" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
     enable_skills: Schema.Boolean.annotate({ description: "Offer the bundled TWG, Jira and Confluence skills in OpenCode when twg is enabled" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),

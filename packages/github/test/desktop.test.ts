@@ -13,7 +13,7 @@ import { githubApi } from "../desktop/server/api.ts";
 import type { Data } from "../desktop/server/gh.ts";
 import { reader } from "../desktop/server/reader.ts";
 import { parse } from "../desktop/server/request.ts";
-import { Jira, jiraLink } from "../jira.ts";
+import { Jira, jiraLinks } from "../jira.ts";
 import type { Query } from "../desktop/server/queries.ts";
 
 const site = "https://example.atlassian.net";
@@ -94,11 +94,14 @@ test("Jira origins are explicit and repository overrides take precedence over or
   expect(valid([...links, { repository: "PathKit/Relay", site }])).toBe(false);
   expect(valid([{ repository: "*/relay", site }])).toBe(false);
   expect(valid(links)).toBe(true);
-  expect(jiraLink(links, "Pathkit/Relay", true, pr.title)).toEqual({ site, key: "APP-142", url: `${site}/browse/APP-142` });
-  expect(jiraLink(links, "pathkit/core", true, other.title)?.site).toBe("https://org.example.org");
-  expect(jiraLink(links, "pathkit/core", false, pr.title)).toBeUndefined();
-  for (const title of ["Other APP-142", "APP-0142", "APP-142.example.org", "[APP-142](https://bad.org)", "app-142"]) {
-    expect(jiraLink(links, repo, true, title)).toBeUndefined();
+  expect(jiraLinks(links, repo, true, "Fix APP-142", "fix/APP-27-cache",
+    `APP-27 ${site}/browse/APP-19?x https://wrong.example.org/browse/APP-17 APP-12x _APP-12`)
+    .map(issue => issue.key)).toEqual(["APP-142", "APP-27", "APP-19"]);
+  expect(jiraLinks(links, "Pathkit/Relay", true, pr.title)[0]).toEqual({ site, key: "APP-142", url: `${site}/browse/APP-142` });
+  expect(jiraLinks(links, "pathkit/core", true, other.title)[0]?.site).toBe("https://org.example.org");
+  expect(jiraLinks(links, "pathkit/core", false, pr.title)[0]).toBeUndefined();
+  for (const title of ["APP-0142", "APP-142.example.org", "[APP-142](https://wrong.example.org/browse/APP-142)", "app-142"]) {
+    expect(jiraLinks(links, repo, true, title)[0]).toBeUndefined();
   }
 });
 
@@ -183,7 +186,7 @@ test("SSO-hidden authored PRs count as visibility limits, without masking unrela
 test("authored, filtered and related searches verify the results independently of the remote index", async () => {
   const closed = { ...pr, id: "closed", state: "CLOSED", isDraft: true };
   const merged = { ...pr, id: "merged", state: "MERGED", isDraft: true };
-  const search = page([pr, other, { ...pr, id: "wrong", number: 500, title: "Unrelated APP-142" },
+  const search = page([pr, other, { ...pr, id: "wrong", number: 500, title: "Unrelated APP-1421" },
     { ...pr, id: "fork", repository: { ...pr.repository, nameWithOwner: "another/relay" } }, closed, merged]);
 
   const { get, queries } = fixture(query => query.query.includes("query Pulls")
@@ -195,7 +198,7 @@ test("authored, filtered and related searches verify the results independently o
   expect(queries[1].variables.query).toContain("author:@me sort:updated-desc is:closed is:unmerged repo:pathkit/relay 482");
   expect(await run(get("/pulls?state=merged"))).toMatchObject({ value: { rows: [{ state: "merged" }] } });
   expect(await run(get(related))).toMatchObject({ value: { rows: [{ number: 482 }, { number: 491 }] } });
-  expect(queries[3].variables.query).toBe('is:pr sort:updated-desc repo:pathkit/relay in:title "APP-142"');
+  expect(queries[3].variables.query).toBe('is:pr sort:updated-desc repo:pathkit/relay in:title,body "APP-142"');
 });
 
 test("a direct PR can have another author; check cursors stay bound to the resource and head", async () => {
@@ -301,3 +304,27 @@ test("contributions cover 14 UTC dates, with the calendar separate from sampled 
   });
   expect(result).toHaveProperty("value.days.13", { date: "2026-01-14", count: 8 });
 }))));
+
+test("Jira associations share direct PRs, exact branch and description hits across authors and drop stale matches on refresh", async () => {
+  const branch = { ...other, title: "Repair offline maps", headRefName: "fix/APP-142-offline" };
+  const linked = { ...pr, title: "Add tests", body: `See ${site}/browse/APP-142 and APP-142. Also APP-29.` };
+  const hidden = { ...pr, number: 300, title: "Wrong site", body: "https://foreign.example.org/browse/APP-142" };
+  let changed = false;
+  const { get, queries } = fixture(query => {
+    if (query.query.includes("query Pull(")) {
+      return json({ viewer, repository: { pullRequest: {
+        ...linked, baseRefName: "main", headRefName: "tests", changedFiles: 1, additions: 2, deletions: 0,
+        mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", latestReviews: page([]), reviewRequests: page([]),
+      } } });
+    }
+    return json({ viewer, search: page([hidden]), recent: page([changed ? { ...branch, headRefName: "fix/APP-1425" } : branch]) });
+  });
+
+  expect(await run(get(pull))).toMatchObject({ value: { row: { issues: [{ key: "APP-142" }, { key: "APP-29" }] } } });
+  const result = await run(get(related));
+  expect(result).toMatchObject({ value: { rows: [{ number: 482 }, { number: 491 }] } });
+  expect(JSON.stringify(result)).not.toContain("See https:");
+  expect(queries[1].variables.scope).toBe("is:pr sort:updated-desc repo:pathkit/relay");
+  changed = true;
+  expect(await run(get(`${related}&refresh=1`))).toMatchObject({ value: { rows: [] } });
+});

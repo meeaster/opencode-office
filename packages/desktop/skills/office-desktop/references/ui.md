@@ -54,6 +54,8 @@ impl Page for Reports {
 
 The shell owns navigation, title and Refresh. `Api::get` scopes each path to the contributor, reads the connection file and performs requests on a worker. Update the page in its completion callback. Keep `view` free of I/O. See `app/ui/src/lib.rs` and `app/ui/src/client.rs` in Desktop for exact signatures.
 
+If a page needs routing metadata before its first visit, implement `Page::initialize(&mut self, api: &mut Api)`. The shell calls it once for every selected package page when constructing the panels. Request only the local configuration needed by `accepts`; load content on activation. An initialization request can still be in flight at activation, so schedule the next read in `idle`.
+
 At startup for non-live pages and on sidebar selection, the shell calls `Page::activate`. It defaults to `refresh` when idle. Override it for ordinary reads when manual **Refresh** should revalidate cached data.
 
 Use `ui.width` for the available page width in logical points. The shell has already subtracted its sidebar and padding. Check the default 1080 × 720 window as well as a wider one. For a list and inspector, replace the list with the selected record and a named Back control when both panes would not fit.
