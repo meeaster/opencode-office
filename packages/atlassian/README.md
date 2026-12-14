@@ -45,10 +45,31 @@ The plugin loads the skills and their local references from `.office/data/atlass
 
 Office refreshes the files when it applies a new TWG release. To regenerate missing files, run `office tools postinstall atlassian --force`. To keep the CLI without the plugin, set `enable_skills: false` and run `office sync`.
 
+## Jira in Office Desktop
+
+With [Desktop](../desktop/README.md) and TWG enabled, the Atlassian page uses the WSL service user's `twg login`. Set one Jira Cloud site and its Scrum board IDs in display order. `twg jira board query --type scrum --site https://example.atlassian.net` lists accessible boards; use the numeric IDs of the boards you work on. Access alone doesn't mean the board is yours.
+
+```ts
+yield* Office.Atlassian({
+  jira: { site: "https://example.atlassian.net", boards: [17, 42] },
+});
+```
+
+Run `office sync` and `office up --upgrade` after changing the selection or settings. The page works with `opencode_mcp: false` and `enable_skills: false`.
+
+- **Active sprints** starts with your assignments. **Everyone** shows the whole sprint, including work assigned to teammates and unassigned issues. TWG lists each board's active sprints and reads the issues of those sprints. A sprint shared by boards can include work beyond a board's saved filter.
+- **Backlog** reads each board's backlog in Jira order, including items with closed sprint history. It keeps issues assigned to you or created by you, even after reassignment. A reporter change doesn't change the creator.
+- Choose a board or use **Ctrl F** to filter by key or summary. Counts cover the filtered list after pagination. An issue on multiple boards appears once under the first matching board. Select its other board to see that context.
+- Open an issue for its description, parent, links and latest comments. Descriptions and comments are plain-text excerpts (up to 8,000 characters and four comments of 1,000 characters each). The issue key opens Jira in the browser. At smaller widths use **Back to issues** to return to the list.
+- Optional [GitHub mappings](../github/README.md#jira-references) add matching pull requests and check summaries directly from GitHub. Open a PR for its inspector, select a key for a Jira preview, and use **Back** to return. GitHub's search and branch coverage is limited.
+
+The authenticated, read-only Desktop API exposes `/api/atlassian/config`, `/active`, `/backlog` and `/issue?site=https%3A%2F%2Fexample.atlassian.net&key=APP-142` under the same package prefix. Anyone with the Desktop bearer can read issues visible to the TWG account on that site, including linked issues outside the selected boards. The service rechecks the account and keeps up to 32 successful snapshots in memory for one minute. **Refresh** reloads the current view and visible detail. If a read fails or takes over 52 seconds the page reports the failure rather than showing a partial count.
+
 ## Settings
 
 | Setting | Default | Effect |
 |---|---|---|
+| `jira` | unset | Jira Cloud origin and ordered Scrum board IDs for Desktop. |
 | `opencode_mcp` | `true` | Register `atlassian` with OpenCode. Set to `false` for CLI only. |
 | `twg` | `true` | Install `twg`. Set to `false` for MCP only. |
 | `enable_skills` | `true` | Offer the three OpenCode skills when `twg` is enabled. |

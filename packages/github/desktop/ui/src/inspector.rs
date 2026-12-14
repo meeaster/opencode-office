@@ -3,16 +3,17 @@ use chrono::Local;
 use rune::{Color, col, el, row, text};
 use rune_kit_core::Kit;
 
-fn title_link(ui: &Ui, pr: &Row, jira: &Jira, before: &str, after: &str) -> El {
-    let k = ui.kit;
+fn issue_action(ui: &Ui, jira: &Jira) -> (String, rune::TxHandler) {
     let supported = ui.supports("atlassian", &jira.url);
-    let (label, action) = if supported {
+    if supported {
         let j = jira.clone();
         (
             format!("Preview {} in Jira", jira.key),
             ui.action(move |p: &mut Github, _| match p.desk.preview {
                 Preview::Loading => (),
-                Preview::Ready(_) => p.desk.preview = Preview::Closed,
+                Preview::Ready(_) if p.desk.preview_url == j.url => {
+                    p.desk.preview = Preview::Closed
+                }
                 _ => p.schedule(Read::Preview(j.clone()), None, false),
             }),
         )
@@ -21,7 +22,12 @@ fn title_link(ui: &Ui, pr: &Row, jira: &Jira, before: &str, after: &str) -> El {
             format!("Open {} in Jira in the default browser", jira.key),
             ui.browser(jira.url.clone()),
         )
-    };
+    }
+}
+
+fn title_link(ui: &Ui, pr: &Row, jira: &Jira, before: &str, after: &str) -> El {
+    let k = ui.kit;
+    let (label, action) = issue_action(ui, jira);
     let key = choice(k, col(), "jira:preview", label, action)
         .role("link")
         .help(format!(
@@ -141,7 +147,25 @@ impl Github {
             .gap(10.)
             .pt(5.);
         panel = panel.child(head);
-        if let Some((jira, _, _)) = jira
+        let mut links = line().flex_wrap();
+        let mut count = 0;
+        for (i, issue) in pr.issues.iter().enumerate() {
+            if (i == 0 && jira.is_some()) || issue.split(&issue.key).is_none() {
+                continue;
+            }
+            let id = if i == 0 {
+                "jira:preview".to_owned()
+            } else {
+                format!("jira:preview:{}", issue.key)
+            };
+            let (label, action) = issue_action(ui, issue);
+            links = links.child(link(k, &id, &issue.key, action).label(label));
+            count += 1;
+        }
+        if count > 0 {
+            panel = panel.child(links);
+        }
+        if let Some(jira) = pr.issues.iter().find(|j| j.url == d.preview_url)
             && !matches!(d.preview, Preview::Closed)
             && ui.supports("atlassian", &jira.url)
         {

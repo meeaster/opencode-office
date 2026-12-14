@@ -47,9 +47,11 @@ yield* GitHub({
 });
 ```
 
-Use an HTTPS origin without credentials, path, query or fragment. Repository names are case-insensitive and must be unique. An exact base repository wins over `organization/*`, which only applies to GitHub organizations. A title beginning `[APP-142] Fix authentication timeout` or `APP-142: Update authentication tests` links the key to the configured site's `/browse/APP-142`. Text alone does not verify an issue. Activate the link for a preview when a matching Desktop provider is present, or open it in the browser. GitHub does not contact Jira.
+Use an HTTPS origin without credentials, path, query or fragment. Repository names are case-insensitive and must be unique. An exact base repository wins over `organization/*`, which only applies to GitHub organizations. Desktop recognizes exact uppercase Jira keys anywhere in the title, head branch and description, including a matching site's explicit `/browse/APP-142` URL. For example, `fix/APP-142-timeout` and `Fix APP-142` on the same PR yield one link. Text alone does not verify an issue. Select the key for a preview and **Open issue** when [Atlassian](../atlassian/README.md#jira-in-office-desktop) serves that site, or open it in the browser.
 
-The authenticated GET API under `/api/github` serves `/pulls`, `/pull?repo=pathkit%2Frelay&number=482`, `/contributions` and `/related?site=https%3A%2F%2Fexample.atlassian.net&key=APP-142`. Related search sends the key to GitHub only for the mapped repositories and organizations, includes other authors and verifies the leading key and destination locally. These are indexed title matches, not explicit issue links. Pages use opaque continuations tied to the account and query.
+The authenticated GET API under `/api/github` serves `/pulls`, `/pull?repo=pathkit%2Frelay&number=482`, `/contributions` and `/related?site=https%3A%2F%2Fexample.atlassian.net&key=APP-142`. Related search sends the key to GitHub only for mapped scopes. It checks other authors too. Each request searches indexed titles and descriptions (25 results per page, up to 1,000), plus the 25 most recently updated PRs across the current batch of up to five mapped scopes. It checks the actual fields locally. GitHub search can lag and doesn't index head branches reliably, so older branch-only matches can be missing. **More GitHub results** follows the account- and query-bound continuation.
+
+The GitHub reader shares up to 256 matching PR summaries across the list, inspector and related results for one minute per viewer. Descriptions stay out of the Desktop response. Refreshing related results rebuilds that site's matches from GitHub, independently of Jira's development panel.
 
 ## Connecting sessions directly
 

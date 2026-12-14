@@ -88,6 +88,7 @@ struct Desk {
     detail: Option<Snapshot<Pull>>,
     expanded: Option<String>,
     preview: Preview,
+    preview_url: String,
     vanished: bool,
     record: bool,
     direct: bool,
@@ -121,7 +122,8 @@ impl Github {
 
     fn schedule(&mut self, read: Read, next: Option<String>, refresh: bool) {
         self.cancel();
-        if matches!(read, Read::Preview(_)) {
+        if let Read::Preview(jira) = &read {
+            self.desk.preview_url = jira.url.clone();
             self.desk.preview = Preview::Loading;
         } else {
             self.desk.problem = None;
@@ -392,7 +394,7 @@ impl Github {
                     detail.status = "partial".into();
                 }
             }
-            if old.value.row.jira.as_ref().map(|j| &j.url) != row.jira.as_ref().map(|j| &j.url) {
+            if !row.issues.iter().any(|j| j.url == d.preview_url) {
                 d.preview = Preview::Closed;
             }
         }

@@ -1,5 +1,5 @@
 import { Option, Schema } from "effect";
-import { jiraLink, Repository } from "../../jira.ts";
+import { jiraLinks, Repository } from "../../jira.ts";
 import type { Jira } from "../../jira.ts";
 import type { Data, Viewer } from "./gh.ts";
 import type { Target } from "./request.ts";
@@ -17,6 +17,7 @@ const Actor = Schema.Struct({ login: Login, id: Schema.optionalKey(Id) });
 const Pull = Schema.Struct({
   __typename: Schema.Literal("PullRequest"), id: Id, number: NumberField, title: Text, updatedAt: Timestamp, headRefOid: SHA,
   state: Schema.Literals(["OPEN", "CLOSED", "MERGED"]), isDraft: Schema.Boolean,
+  headRefName: Schema.optionalKey(Text), body: Schema.optionalKey(Schema.String),
   author: Schema.NullOr(Actor), viewerDidAuthor: Schema.Boolean, reviewDecision: Schema.optionalKey(Schema.NullOr(State)),
   repository: Schema.Struct({
     nameWithOwner: Repository, isPrivate: Schema.Boolean,
@@ -114,6 +115,7 @@ function checks(pr: typeof Pull.Type, unavailable: Set<string>, denied: boolean)
 
 function row(pr: typeof Pull.Type, links: Jira, unavailable: Set<string>, denied: boolean) {
   const repo = pr.repository.nameWithOwner;
+  const issues = jiraLinks(links, repo, pr.repository.owner?.__typename === "Organization", pr.title, pr.headRefName ?? "", pr.body ?? "");
   const state = pr.state === "MERGED" ? "merged" : pr.state === "CLOSED" ? "closed" : pr.isDraft ? "draft" : "open";
   const { summary, contexts } = checks(pr, unavailable, denied);
 
@@ -126,7 +128,7 @@ function row(pr: typeof Pull.Type, links: Jira, unavailable: Set<string>, denied
       repo, number: pr.number, title: clean(pr.title), url: `https://github.com/${repo}/pull/${pr.number}`,
       private: pr.repository.isPrivate, author: pr.author?.login ?? "Unknown", state, updatedAt: pr.updatedAt,
       sha: pr.headRefOid, review: pr.reviewDecision ?? null, checks: summary,
-      jira: jiraLink(links, repo, pr.repository.owner?.__typename === "Organization", pr.title),
+      jira: issues[0], issues,
     },
   };
 }
@@ -155,7 +157,11 @@ export function list(target: Extract<Target, { path: "/pulls" | "/related" }>, l
   const seen = new Set<string>();
   let ssoHidden = 0;
 
-  for (const [index, node] of results.nodes.entries()) {
+  const recent = target.path === "/related" ? Option.getOrUndefined(Schema.decodeUnknownOption(Results)(data.recent)) : undefined;
+  if (target.path === "/related" && !recent) {
+    unavailable.add("recent branches");
+  }
+  for (const [index, node] of [...results.nodes, ...recent?.nodes ?? []].entries()) {
     if (!search && node === null && result.ssoPulls.has(index)) {
       ssoHidden++;
       continue;
@@ -169,7 +175,7 @@ export function list(target: Extract<Target, { path: "/pulls" | "/related" }>, l
     const { row: item } = row(pr, links, unavailable, missingChecks.has(index));
 
     if (target.path === "/related") {
-      if (item.jira?.site !== target.site || item.jira.key !== target.key) {
+      if (item.jira && item.jira.site !== target.site) {
         continue;
       }
     } else {
@@ -194,7 +200,7 @@ export function list(target: Extract<Target, { path: "/pulls" | "/related" }>, l
     }
   }
   const capped = (results.issueCount ?? 0) > 1000;
-  const coverage = capped ? "First 1,000 matches · narrow your search" : target.path === "/related" ? "Mapped title matches only"
+  const coverage = capped ? "First 1,000 matches · narrow your search" : target.path === "/related" ? "Indexed titles and descriptions · branches of 25 recently updated PRs per scope batch"
     : search ? "GitHub search index" : "Visible authored pull requests";
 
   return { value: { rows, ssoHidden: ssoHidden || undefined }, coverage, after: next(results.pageInfo, unavailable), ttl: 60_000 };

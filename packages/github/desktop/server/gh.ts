@@ -72,7 +72,7 @@ const Graph = Schema.Struct({
     rateLimit: Schema.optionalKey(Schema.NullOr(Schema.Struct({
       remaining: Schema.Int, resetAt: Schema.String,
     }))),
-    repository: Schema.optionalKey(Schema.Unknown), search: Schema.optionalKey(Schema.Unknown),
+    repository: Schema.optionalKey(Schema.Unknown), search: Schema.optionalKey(Schema.Unknown), recent: Schema.optionalKey(Schema.Unknown),
   }))),
 });
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Graph));

@@ -15,6 +15,7 @@ pub trait Page: Any {
     fn take_focus(&mut self) -> Option<String> {
         None
     }
+    fn initialize(&mut self, _api: &mut Api) {}
     fn accepts(&self, _url: &str) -> bool {
         false
     }
@@ -144,8 +145,10 @@ pub struct Panel {
 }
 
 impl Panel {
-    pub fn new(package: &'static str, page: Box<dyn Page>, wake: Waker) -> Self {
-        Self { package, page, api: Api::new(package, wake), inbox: Default::default() }
+    pub fn new(package: &'static str, mut page: Box<dyn Page>, wake: Waker) -> Self {
+        let mut api = Api::new(package, wake);
+        page.initialize(&mut api);
+        Self { package, page, api, inbox: Default::default() }
     }
 
     pub fn busy(&self) -> bool {

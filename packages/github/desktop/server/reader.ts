@@ -51,6 +51,8 @@ export function reader(links: Jira, run = gh) {
   const lock = Semaphore.makeUnsafe(1);
   const pending = new Map<string, Deferred.Deferred<Reply>>();
   const cache = new Map<string, Entry>();
+  type Row = NonNullable<ReturnType<typeof list>>["value"]["rows"][number];
+  const associations = new Map<string, { row: Row; expires: number }>();
   const cursors = new Map<string, Cursor>();
   let office: string | undefined;
   let epoch = token();
@@ -63,6 +65,7 @@ export function reader(links: Jira, run = gh) {
     epoch = token();
     identity = undefined;
     cache.clear();
+    associations.clear();
     cursors.clear();
   }
 
@@ -100,7 +103,7 @@ export function reader(links: Jira, run = gh) {
       && (!entry.next || cursors.has(entry.next));
     const offset = cursor?.offset ?? 0;
     const batch = target.path === "/related" ? { ...target, repositories: target.repositories.slice(offset, offset + 5) } : target;
-    const query = warm ? confirm : document(batch, cursor?.after ?? null, start);
+    const query = warm ? confirm : document(batch, cursor?.after ?? null, start, links.length > 0);
     const output = yield* Effect.result(run(dir, query));
     const now = yield* Clock.currentTimeMillis;
 
@@ -155,6 +158,29 @@ export function reader(links: Jira, run = gh) {
         };
       }
     }
+    // Detail, authored lists and related searches all update the same viewer-scoped projection.
+    if (target.path === "/related" && refresh && !page) {
+      for (const [url, { row }] of associations) {
+        if (row.jira?.site === target.site) {
+          associations.delete(url);
+        }
+      }
+    }
+    const value = projected.value;
+    const rows = "rows" in value ? value.rows : "row" in value ? [value.row] : [];
+    for (const row of rows) {
+      const url = row.url.toLowerCase();
+      if (row.issues.length) {
+        remember(associations, url, { row, expires: now + 60_000 }, 256);
+      } else {
+        associations.delete(url);
+      }
+    }
+    if (target.path === "/related" && "rows" in value) {
+      value.rows = [...associations.values()]
+        .flatMap(({ row, expires }) => expires > now && row.issues.some(issue => issue.site === target.site && issue.key === target.key) ? [row] : [])
+        .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    }
     const after = "after" in projected ? projected.after : undefined;
     const more = target.path === "/related" && offset + 5 < target.repositories.length;
     const next = after || more ? token() : undefined;
@@ -170,7 +196,7 @@ export function reader(links: Jira, run = gh) {
       asOf: new Date(now).toISOString(), coverage: projected.coverage,
       value: { ...projected.value, next }, unavailable: unavailable.size ? [...unavailable] : undefined,
     };
-    if (Buffer.byteLength(JSON.stringify(snapshot)) <= 256 * 1024) {
+    if (target.path !== "/related" && Buffer.byteLength(JSON.stringify(snapshot)) <= 256 * 1024) {
       remember(cache, key, { result: snapshot, expires: now + projected.ttl, refreshed: refresh ? now : -Infinity, next }, 32);
     }
     return snapshot;
