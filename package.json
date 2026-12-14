@@ -34,6 +34,7 @@
     "./executor/handles": "./packages/executor/handles.ts",
     "./fanout": "./packages/fanout/declaration.ts",
     "./github": "./packages/github/declaration.ts",
+    "./hex": "./packages/hex/declaration.ts",
     "./knowledge": "./packages/knowledge/declaration.ts",
     "./mise-integration": "./packages/mise-integration/declaration.ts",
     "./mise-integration/handles": "./packages/mise-integration/handles.ts",

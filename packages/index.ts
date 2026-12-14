@@ -16,6 +16,7 @@ import { Desktop } from "@office/core/desktop";
 import { Executor } from "@office/core/executor";
 import { Fanout } from "@office/core/fanout";
 import { GitHub } from "@office/core/github";
+import { Hex } from "@office/core/hex";
 import { Knowledge } from "@office/core/knowledge";
 import { MiseIntegration } from "@office/core/mise-integration";
 import { Workspace } from "@office/core/office";
@@ -57,6 +58,7 @@ export const Office = {
   Executor,
   Fanout,
   GitHub,
+  Hex,
   Knowledge,
   MiseIntegration,
   Workspace,

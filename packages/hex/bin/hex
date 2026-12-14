@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Runs the Windows Hex CLI from WSL: Hex installs per Windows user and updates itself, so the
+# path is looked up on every run instead of recorded.
+set -euo pipefail
+
+cmd=/mnt/c/Windows/System32/cmd.exe
+if [ ! -e /proc/sys/fs/binfmt_misc/WSLInterop ] || [ ! -x "$cmd" ]; then
+  echo "hex: Hex runs on Windows, and this isn't WSL with Windows interop and /mnt/c" >&2
+  exit 127
+fi
+
+# cmd.exe warns about a Linux working directory, so ask from a Windows one; it would also read
+# the caller's stdin, which belongs to Hex (hex mcp speaks MCP on it).
+appdata=$(cd /mnt/c && "$cmd" /d /c 'echo %APPDATA%' </dev/null 2>/dev/null | tr -d '\r')
+exe="$(wslpath -u "$appdata" 2>/dev/null)/hex/bin/hex.com"
+if [ -z "$appdata" ] || [ ! -f "$exe" ]; then
+  echo "hex: Hex isn't installed for this Windows user; install it from https://anoma.ly/hex" >&2
+  exit 127
+fi
+
+exec "$exe" "$@"
