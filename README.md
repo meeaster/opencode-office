@@ -133,7 +133,7 @@ An office set up before `machine.mise.toml` existed kept pnpm and Socket Firewal
 
 8. Delete `pnpm-lock.yaml`, whose leading document recorded pnpm and is refused even when resolving, then run `office install --resolve --install-deps --office .`: it installs sfw and pnpm through mise and writes the lock anew. Review it as for a new project.
 9. `office sync`: it removes the old `sfw/sfw` binary from the machine folder and relinks `machine.mise.toml` into mise's global conf.d under its new name.
-10. `office up`, which points `host-tools/bin/sfw` at mise's install, then `office check`. Commit the changed files.
+10. `office up`, which points `host-tools/bin/sfw` at mise's install, then `office check`. Commit the changed files. If an OpenCode server was started outside the office's unit meanwhile, `office up` refuses until it is stopped or `office up --upgrade` takes over.
 
 ### Building from source
 
