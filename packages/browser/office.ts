@@ -9,6 +9,12 @@ import { agentBrowser } from "./tool.ts";
 
 const chrome = "/usr/bin/google-chrome-stable";
 
+/** deadbolt.py's exit status when the bridge never answered: Windows→WSL interop hung, not a configuration fault. */
+const interopTimeout = 3;
+
+/** deadbolt.py exited with interopTimeout: a check reports it as a warning; up still fails with it. */
+class DeadboltInteropTimeout extends Schema.TaggedError<DeadboltInteropTimeout>()("DeadboltInteropTimeout", { message: Schema.String }) {}
+
 const text = <E>(stream: Stream.Stream<Uint8Array, E>) => Stream.mkString(Stream.decodeText(stream));
 
 /** Runs the Deadbolt script: what it printed, or a failure with what it said went wrong. */
@@ -19,6 +25,10 @@ const deadbolt = Effect.fn("browser.deadbolt")(function* (dir: string, action: "
   return yield* Effect.scoped(Effect.gen(function* () {
     const child = yield* spawner.spawn(ChildProcess.make("/usr/bin/python3", [script, action], { detached: false, stdin: "ignore", stdout: "pipe", stderr: "pipe" }));
     const [stdout, stderr, status] = yield* Effect.all([text(child.stdout), text(child.stderr), child.exitCode], { concurrency: "unbounded" });
+
+    if (status === interopTimeout) {
+      return yield* new DeadboltInteropTimeout({ message: stderr.trim() });
+    }
 
     if (status !== 0) {
       return yield* new PackageError({ message: stderr.trim() || `deadbolt.py ${action} exited ${status}` });
@@ -63,8 +73,16 @@ export default Package.define({
       env: { AGENT_BROWSER_EXECUTABLE_PATH: chrome },
     });
   }),
-  up: ({ office, settings }) => settings.deadbolt ? deadbolt(office.dir, "install").pipe(Effect.map(line => [line])) : Effect.void,
+  up: ({ office, settings }) => settings.deadbolt
+    ? deadbolt(office.dir, "install").pipe(Effect.map(line => [line]), Effect.catchTag("DeadboltInteropTimeout", error => Effect.fail(new PackageError({ message: error.message }))))
+    : Effect.void,
   check: ({ office, settings }) => settings.deadbolt
-    ? deadbolt(office.dir, "check").pipe(Effect.as([]), Effect.catchTag("PackageError", error => Effect.succeed([{ level: "failed" as const, message: error.message }])))
+    ? deadbolt(office.dir, "check").pipe(
+      Effect.as([]),
+      Effect.catchTags({
+        DeadboltInteropTimeout: error => Effect.succeed([{ level: "warning" as const, message: error.message }]),
+        PackageError: error => Effect.succeed([{ level: "failed" as const, message: error.message }]),
+      }),
+    )
     : Effect.succeed([]),
 });

@@ -37,7 +37,11 @@ It registers `%LOCALAPPDATA%\Deadbolt\extension-native` with Deadbolt's updater 
 Windows Chrome to that WSL user's CLI via a current-user native messaging host.
 In `chrome://extensions`, enable Developer mode and **Load unpacked** from the printed folder.
 Create or unlock your vault using Deadbolt itself. `office check` checks the registered bridge's
-native messaging handshake; a locked or not-yet-created vault is valid. Loading the extension in
+native messaging handshake; a locked or not-yet-created vault is valid. The handshake runs
+`wsl.exe` from Windows back into WSL, which can hang when WSL2 can't open the socket it needs
+(`journalctl -k` then shows `order:7` allocation or `accept4` failures). So each handshake gets
+5 s and up to 3 attempts; when none answers, `office check` warns instead of failing and
+`office up` fails. A wrong answer, a missing bridge or registration fails at once. Loading the extension in
 Chrome and granting any access to an agent are separate user actions.
 
 Run `deadbolt update --check` to check for releases, then `deadbolt update` and click **Reload**

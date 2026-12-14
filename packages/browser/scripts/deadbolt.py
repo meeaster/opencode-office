@@ -25,10 +25,29 @@ def windows(path):
     return output("wslpath", "-w", path)
 
 
-def verify(exe, origin):
+# The exit status for a bridge that never answered: office check reports it as a warning.
+INTEROP_TIMEOUT = 3
+
+
+class InteropTimeout(Exception):
+    pass
+
+
+def verify(exe, origin, timeout=5, attempts=3):
     hello = b'{"id":"1","type":"hello"}'
     frame = struct.pack("<I", len(hello)) + hello
-    data = subprocess.check_output([exe, origin], input=frame, timeout=20)
+    # A healthy call takes about 0.15 s. When WSL2 can't open the Hyper-V socket a Windows→WSL
+    # call needs, wsl.exe hangs for about 27 s; a fresh attempt usually gets through.
+    for _ in range(attempts):
+        try:
+            data = subprocess.check_output([exe, origin], input=frame, timeout=timeout)
+            break
+        except subprocess.TimeoutExpired:
+            pass
+    else:
+        raise InteropTimeout(
+            f"Windows→WSL interop timed out: the native messaging host didn't answer in {attempts} "
+            f"attempts of {timeout} s each (wsl.exe hung); see journalctl -k for order:7 or accept4 failures")
     require(len(data) >= 4 and struct.unpack("<I", data[:4])[0] == len(data) - 4,
             "invalid native messaging response")
     reply = json.loads(data[4:])
@@ -122,8 +141,15 @@ def run(install):
     print(f"Deadbolt {state}; Windows Chrome → Load unpacked: {windows(extension)}")
 
 
-if __name__ == "__main__":
+def main(action):
     try:
-        run({"install": True, "check": False}[sys.argv[1]])
+        run({"install": True, "check": False}[action])
+    except InteropTimeout as error:
+        print(f"Deadbolt: {error}", file=sys.stderr)
+        sys.exit(INTEROP_TIMEOUT)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         sys.exit(f"Deadbolt: {error}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
