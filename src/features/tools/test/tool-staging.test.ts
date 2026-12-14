@@ -160,8 +160,8 @@ test("an applied executable that changed, went missing or resolves outside the t
     expect(await apply(fakeMise())).toEqual({ lines: [], failures: [] });
     expect(await active()).toEqual(fixed);
 
-    // With Socket Firewall off in Standard.tools, up that has nothing to select or stage runs no mise and succeeds.
-    writeUnit(office, { packages: ["alpha"], standard: { tools: { sfw: { track: "release", enabled: false } } } });
+    // With Socket Firewall off (machine.mise.toml has no sfw line), up that has nothing to select or stage runs no mise and succeeds.
+    writeUnit(office, { packages: ["alpha"] });
     const { office: config, gather } = await readUnit(office);
     await run(pin(config));
     const pinned = join(dir, "pinned-mise");

@@ -7,7 +7,7 @@
 // of them has no fragment.
 //
 // mise doesn't load a fragment where it is. Fragments take effect only through links in mise's
-// global conf.d (machine-files.ts), as does the office's `machine.toml`, which loads last; a
+// global conf.d (machine-files.ts), as does the office's `machine.mise.toml`, which loads last; a
 // mise.toml (the office's, a working repository's) wins over all of them in its folder, as project
 // config wins over global. mise does load `mise/config.toml` and `mise.toml` in place below
 // `.office/`, so `config` and `mise` are reserved package names, as is `machine`.
@@ -21,6 +21,7 @@ import type { PlatformError } from "effect";
 import { Toml } from "effect/encoding";
 
 import { packageDeliveryDir } from "../../bound-paths.ts";
+import { machineFile } from "../../machine-file.ts";
 import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { machineFolders } from "../machine/paths.ts";
@@ -34,8 +35,6 @@ import { looseStruct } from "../../schema.ts";
 /** Where sync writes packages' fragments: in the tool's `.office/`, where mise loads nothing by itself. */
 const fragmentsFolder = ".office/mise";
 
-/** The office's own machine-wide mise file, at its root, which mise doesn't load by itself either. */
-export const machineFile = "machine.toml";
 
 /** One TOML key path as written at the start of `text` (bare, "basic" and 'literal' keys joined by dots), and what follows it; undefined when it starts with none. */
 function keyPath(text: string): { path: Array<string>; rest: string } | undefined {
@@ -140,7 +139,7 @@ export function withoutTools(text: string, keys: ReadonlySet<string>): string | 
 }
 
 /**
- * What of the owner's machine.toml mise loads in an office whose packages require some of
+ * What of the owner's machine.mise.toml mise loads in an office whose packages require some of
  * its tools: the file without the [tools] entries `held` names (withoutTools, which admission
  * checks first). Those are the owner's holds of shared tools, which office.lock and the applied
  * tools carry (src/features/tools/), so mise's global config never selects a desired version. The
@@ -182,7 +181,7 @@ const platformFailure = (error: PlatformError.PlatformError) => Effect.fail(new 
 
 const exists = (path: string) => FileSystem.FileSystem.pipe(Effect.flatMap(fs => fs.exists(path)), Effect.orElseSucceed(() => false));
 
-/** The package whose setup the file at `path` holds, or undefined for one sync didn't write, such as machine.toml. */
+/** The package whose setup the file at `path` holds, or undefined for one sync didn't write, such as machine.mise.toml. */
 export const fragmentOwner = Effect.fn("mise.fragmentOwner")(function* (path: string) {
   const fs = yield* FileSystem.FileSystem;
 
@@ -502,7 +501,7 @@ export const orphanFragments = Effect.fn("mise.orphanFragments")(function* (offi
 
 /**
  * The office's machine-wide mise files, in the order mise loads their links in the global conf.d:
- * each package's fragment by name, and the office's own machine.toml last, so it wins.
+ * each package's fragment by name, and the office's own machine.mise.toml last, so it wins.
  */
 export const machineFiles = Effect.fn("mise.machineFiles")(function* (office: Office) {
   const own = join(office.dir, machineFile);
@@ -510,7 +509,7 @@ export const machineFiles = Effect.fn("mise.machineFiles")(function* (office: Of
   return [...(yield* packageFragments(office)).keys(), ...((yield* exists(own)) ? [own] : [])];
 }, Effect.catchTag("PlatformError", platformFailure));
 
-/** The machine-wide file that pins versions, which `office upgrade-tools` bumps: machine.toml. */
+/** The machine-wide file that pins versions, which `office upgrade-tools` bumps: machine.mise.toml. */
 export const pinnedMachineFiles = Effect.fn("mise.pinnedMachineFiles")(function* (office: Office) {
   const own = join(office.dir, machineFile);
 
@@ -531,5 +530,5 @@ export const strayFragments = Effect.fn("mise.strayFragments")(function* (office
   return (yield* fs.readDirectory(folder))
     .map((file) => join(folder, file))
     .filter((path) => !ours.has(path))
-    .map((path) => `${relative(office.dir, path)} isn't a fragment office sync wrote, and .office/ is the tool's, so nothing links it; move its tools to machine.toml`);
+    .map((path) => `${relative(office.dir, path)} isn't a fragment office sync wrote, and .office/ is the tool's, so nothing links it; move its tools to machine.mise.toml`);
 }, Effect.catchTag("PlatformError", platformFailure));

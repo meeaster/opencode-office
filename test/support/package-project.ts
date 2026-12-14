@@ -3,12 +3,12 @@ import { dirname, join } from "node:path";
 import type { AppliedSettings } from "../../sdk/applied-settings.ts";
 import type { PackageMetadata } from "../../sdk/selection.ts";
 import type { Standard } from "../../packages/standard.ts";
-import { noFirewallTools, standardProgram, typedProject } from "./typed-project.ts";
+import { standardProgram, typedProject } from "./typed-project.ts";
 
 type Selection = string | [id: string, settings: AppliedSettings];
 
 export async function packageProject(options?: { withInstaller?: boolean }) {
-  const office = await typedProject({ ...options, socketFirewall: false });
+  const office = await typedProject({ ...options, socketFirewall: options?.withInstaller === true });
   const { write, dir, bin } = office;
   const path = (file: string) => join(dir, file);
   const has = (file: string) => existsSync(path(file));
@@ -19,6 +19,11 @@ export async function packageProject(options?: { withInstaller?: boolean }) {
   const record = office.env.OFFICE_MACHINE_RECORD;
   mkdirSync(dirname(record), { recursive: true });
   writeFileSync(record, JSON.stringify({ office: { name: "studio", dir }, consented: "fixture", files: [] }));
+  // An installing project keeps Socket Firewall, which the launcher requires: as office up linked it.
+  if (options?.withInstaller === true) {
+    mkdirSync(join(office.env.XDG_DATA_HOME, "office/host-tools/bin"), { recursive: true });
+    writeFileSync(join(office.env.XDG_DATA_HOME, "office/host-tools/bin/sfw"), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
+  }
   mkdirSync(join(office.home, ".opencode/bin"), { recursive: true });
   writeFileSync(join(office.home, ".opencode/bin/opencode"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 
@@ -38,7 +43,7 @@ export async function packageProject(options?: { withInstaller?: boolean }) {
     write("office.ts", standardProgram(
       [imports, ...modules.map(([id], i) => `import Local${i} from "./packages/local/${id}/index.ts";`)].join("\n"),
       [calls, ...modules.map(([, settings], i) => `yield* Local${i}(${JSON.stringify(settings) ?? ""});`)].join("\n"),
-      JSON.stringify({ tools: noFirewallTools, cron: { overrides: {
+      JSON.stringify({ cron: { overrides: {
         "package.references.update": { enabled: false },
         "package.office.upgrade-tools": { enabled: false },
         "package.opencode.upgrade": { enabled: false },

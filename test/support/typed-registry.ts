@@ -52,8 +52,5 @@ export function projectRegistry(root: string) {
   for (const name of ["effect", "@effect/platform-bun", "yaml"]) {
     pack(toolPath("node_modules"), name);
   }
-  // pnpm resolves its own packageManager metadata even when the exact binary is running.
-  // It must never install or switch binaries: the registry has no such tarball.
-  add({ name: "pnpm", version: "12.28.0" }, "sha512-Hb5zvDuXWpKAPLWLXmXnYawi5gmQ5rxbXYm3PfYW7sdKruX4MpDd1ij+wpiP6Gn7+4gRf2iiyGxdElvatzITaQ==", "pnpm.tgz");
   return server;
 }

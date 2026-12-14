@@ -72,14 +72,13 @@ export async function machineUnitReport(dir: string) {
 export function makeMachineUnit(dir: string, { name = "t", demo = true } = {}) {
   writeUnit(dir, {
     identity: { name, state: join(dirname(dir), "state") },
-    standard: { tools: { sfw: { track: "release", enabled: false } } },
     packages: demo ? ["demo"] : [],
   });
   unitPackage(dir, "demo", `{
     setup: ctx => mise.installs.add(ctx, { name: "install", description: "Demo", destination: "~/.local/bin/demo", ready: "~/.local/bin/demo", script: "scripts/install.ts", executable: true }),
   }`, 'import { mise } from "@office/core/mise-integration/handles";', ["mise-integration"]);
   write(join(dir, "packages/demo/scripts/install.ts"), "");
-  write(join(dir, "machine.toml"), '# The office\'s own.\n[tools]\njq = "1.8.0"\n');
+  write(join(dir, "machine.mise.toml"), '# The office\'s own.\n[tools]\njq = "1.8.0"\n');
 }
 
 export async function syncMachineUnit(dir: string, minimumReleaseAgeHours = 72) {

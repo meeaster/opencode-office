@@ -10,7 +10,7 @@ import { failureOf, run } from "../../../../test/support/effect.ts";
 const fixture = machineFixture();
 const links = () => (existsSync(fixture.confD) ? readdirSync(fixture.confD).sort() : []);
 
-test("with consent, sync links the package fragment before the owner's machine.toml, records them, and a second sync changes nothing", async () => {
+test("with consent, sync links the package fragment before the owner's machine.mise.toml, records them, and a second sync changes nothing", async () => {
   const { office, dir, confD } = fixture;
 
   makeOffice(office);
@@ -19,9 +19,9 @@ test("with consent, sync links the package fragment before the owner's machine.t
   const changes = await sync(office);
 
   expect(changes).toContain(`linked ${confD}/office-t-1-demo.toml to .office/mise/demo.toml (package demo), so its setup applies in every folder on this machine`);
-  expect(changes).toContain(`linked ${confD}/office-t-2-machine.toml to machine.toml (the office's own), so its tools apply in every folder on this machine`);
-  expect(links()).toEqual(["office-t-1-demo.toml", "office-t-1-opencode.toml", "office-t-2-machine.toml"]);
-  expect(readlinkSync(join(confD, "office-t-2-machine.toml"))).toBe(join(office, "machine.toml"));
+  expect(changes).toContain(`linked ${confD}/office-t-2-machine.mise.toml to machine.mise.toml (the office's own), so its tools apply in every folder on this machine`);
+  expect(links()).toEqual(["office-t-1-demo.toml", "office-t-1-opencode.toml", "office-t-2-machine.mise.toml"]);
+  expect(readlinkSync(join(confD, "office-t-2-machine.mise.toml"))).toBe(join(office, "machine.mise.toml"));
   // The office package has tools only, so no fragment of its own.
   expect(existsSync(join(office, ".office/mise/office.toml"))).toBe(false);
   expect(await run(readMachine())).toEqual({
@@ -30,7 +30,7 @@ test("with consent, sync links the package fragment before the owner's machine.t
     files: [
       { kind: "link", path: join(confD, "office-t-1-demo.toml"), package: "demo", target: join(office, ".office/mise/demo.toml") },
       { kind: "link", path: join(confD, "office-t-1-opencode.toml"), package: "opencode", target: join(office, ".office/mise/opencode.toml") },
-      { kind: "link", path: join(confD, "office-t-2-machine.toml"), package: null, target: join(office, "machine.toml") },
+      { kind: "link", path: join(confD, "office-t-2-machine.mise.toml"), package: null, target: join(office, "machine.mise.toml") },
       { kind: "file", path: join(dir, "data/env.sh"), package: null, sha256: expect.stringMatching(/^[0-9a-f]{64}$/), contributions: [] },
     ],
   });
@@ -47,7 +47,7 @@ test("removing a package removes its link", async () => {
   makeOffice(office, { demo: false });
 
   expect(await sync(office)).toContain(`removed ${confD}/office-t-1-demo.toml, as package demo no longer has a fragment`);
-  expect(links()).toEqual(["office-t-1-opencode.toml", "office-t-2-machine.toml"]);
+  expect(links()).toEqual(["office-t-1-opencode.toml", "office-t-2-machine.mise.toml"]);
   expect((await run(readMachine()))?.files.map((file) => file.package)).toEqual(["opencode", null, null]);
 });
 
@@ -69,16 +69,16 @@ test("sync never replaces a path the record doesn't list, and check reports dang
   // Hand-edited: the link points somewhere else. Dangling: its target is gone.
   unlinkSync(join(confD, "office-t-1-demo.toml"));
   symlinkSync(join(dir, "elsewhere.toml"), join(confD, "office-t-1-demo.toml"));
-  rmSync(join(office, "machine.toml"));
+  rmSync(join(office, "machine.mise.toml"));
 
   const lines = await report(office);
 
   expect(lines.find((line) => line.name.endsWith("office-t-1-demo.toml"))).toEqual({ ok: false, name: `machine ${confD}/office-t-1-demo.toml`, detail: `changed since office wrote it to ${join(office, ".office/mise/demo.toml")}; office leaves it: delete it, then office sync` });
-  expect(lines.find((line) => line.name.endsWith("office-t-2-machine.toml"))?.detail).toStartWith(`dangling: ${join(office, "machine.toml")} is gone, so mise skips it silently; office sync removes it`);
+  expect(lines.find((line) => line.name.endsWith("office-t-2-machine.mise.toml"))?.detail).toStartWith(`dangling: ${join(office, "machine.mise.toml")} is gone, so mise skips it silently; office sync removes it`);
 
   const changes = await sync(office);
 
-  expect(changes).toContain(`removed ${confD}/office-t-2-machine.toml, as machine.toml is gone`);
+  expect(changes).toContain(`removed ${confD}/office-t-2-machine.mise.toml, as machine.mise.toml is gone`);
   expect(changes).toEqual(expect.arrayContaining([expect.stringMatching(/^FAILED to link .office\/mise\/demo.toml \(package demo\): .* changed since office wrote it/)]));
   expect(lstatSync(join(confD, "office-t-1-demo.toml")).isSymbolicLink() && readlinkSync(join(confD, "office-t-1-demo.toml"))).toBe(join(dir, "elsewhere.toml"));
 });

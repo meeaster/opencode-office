@@ -120,7 +120,7 @@ const main = Effect.fn("launcher.main")(function* (args: Array<string>) {
   }
   const dir = found.success;
   if (setup) {
-    yield* installProject(dir);
+    yield* installProject(dir, { installDeps: options.includes("--install-deps") });
   }
   if (action === "refresh" && !help) {
     if (words.some(word => word !== "refresh" && word !== "--verbose") || words.filter(word => word === "refresh").length !== 1) {

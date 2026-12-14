@@ -125,7 +125,7 @@ const changes = Effect.fnUntraced(function* (policy: Policy, old: Lock | undefin
   }
 });
 
-const install = Effect.fnUntraced(function* (directory: string, operation: Operation, tools?: BootstrapTools) {
+const install = Effect.fnUntraced(function* (directory: string, operation: Operation, bootstrapping: { tools?: BootstrapTools; installDeps?: boolean }) {
   const root = yield* discoverProject(directory, true);
   const policy = yield* projectPolicy(root);
   if (!policy.lock && operation.kind !== "resolve") {
@@ -137,7 +137,7 @@ const install = Effect.fnUntraced(function* (directory: string, operation: Opera
     yield* Effect.fromResult(graphOf(policy, old));
   }
   const frozen = operation.kind === "frozen" && old ? yield* Effect.fromResult(graphOf(policy, old)) : undefined;
-  const manager = yield* bootstrap(policy, tools);
+  const manager = yield* bootstrap(policy, bootstrapping);
   yield* manager.checkPolicy(root);
   const lock = operation.kind === "frozen" ? policy.lock : yield* resolveLock(policy, manager, names);
   if (!lock) {
@@ -173,6 +173,9 @@ const install = Effect.fnUntraced(function* (directory: string, operation: Opera
   return result;
 }, Effect.scoped, Effect.catchTag("PlatformError", error => Effect.fail(problem(error.message))));
 
-/** Only explicit install/setup may establish authorization. Frozen unless resolution was requested. */
-export const installProject = Effect.fn("project.install")((root: string, options: { tools?: BootstrapTools } & ({ resolve?: boolean; update?: never } | { update: ReadonlyArray<string>; resolve?: never }) = {}) =>
-  install(root, options.update ? { kind: "update", names: options.update } : { kind: options.resolve ? "resolve" : "frozen" }, options.tools));
+/**
+ * Only explicit install/setup may establish authorization. Frozen unless resolution was requested.
+ * `installDeps` lets it install a missing mise without asking.
+ */
+export const installProject = Effect.fn("project.install")((root: string, options: { tools?: BootstrapTools; installDeps?: boolean } & ({ resolve?: boolean; update?: never } | { update: ReadonlyArray<string>; resolve?: never }) = {}) =>
+  install(root, options.update ? { kind: "update", names: options.update } : { kind: options.resolve ? "resolve" : "frozen" }, { tools: options.tools, installDeps: options.installDeps }));

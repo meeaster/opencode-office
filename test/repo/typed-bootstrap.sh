@@ -3,19 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
-wrapper=$(dirname "$(command -v pnpm)")
-sfw=$(dirname "$wrapper")
 mise=${MISE_DATA_DIR:-$HOME/.local/share/mise}
-version=$(sed -n 's/.*"packageManager": "pnpm@\([^"]*\)".*/\1/p' template/office/package.json)
-if [[ ! -x $sfw/sfw || ! -x $mise/installs/pnpm/$version/pnpm || -z $version ]]; then
-  echo "Requires the Office Socket Firewall wrapper and mise-installed pnpm $version" >&2
-  exit 1
-fi
 fixture=$(mktemp -d /tmp/opencode/typed-bootstrap.XXXXXXXX)
 trap 'rm -rf -- "$fixture"' EXIT
 mkdir -m 700 "$fixture"/{home,tmp,run,core}
 env -i HOME="$fixture/home" TMPDIR="$fixture/tmp" XDG_RUNTIME_DIR="$fixture/run" \
-  PATH="$wrapper:$sfw:$mise/installs/pnpm/$version:$mise/installs/node/latest/bin:$(dirname "$(realpath "$(command -v bun)")"):/usr/bin:/bin" \
+  PATH="$mise/installs/node/latest/bin:$(dirname "$(realpath "$(command -v bun)")"):/usr/bin:/bin" \
   GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 \
   DOCKER_HOST="unix://$fixture/run/docker.sock" DBUS_SESSION_BUS_ADDRESS="unix:path=$fixture/run/bus" \
   GIT_ALLOW_PROTOCOL=file timeout -k 10s 180s bash -eu -o pipefail -s -- "$root" "$fixture" <<'CHECK'
@@ -46,7 +39,8 @@ bun --no-install -e '
   await Bun.write(file, JSON.stringify(project, null, 2) + "\n");
 ' "git+file://$fixture/core#$revision"
 cp package.json ../manifest
-"$office" install --resolve --office .
+# The fixture home has no mise: install fetches verified mise, then sfw and pnpm from machine.mise.toml.
+"$office" install --resolve --install-deps --office .
 cmp package.json ../manifest
 grep -Fq "$revision" pnpm-lock.yaml
 cp pnpm-lock.yaml ../lock
@@ -60,15 +54,8 @@ echo 'Starter typecheck passed'
 
 "$office" pin
 test -s office.lock
-test ! -e "$HOME/.local/share/office/host-tools/bin/mise"
-
-# Plan validates requirements against the exact registry shipped by the starter's mise.
-read -r version digest < <(sed -n 's/^  mise: { version: "\([^"]*\)", digest: "sha256:\([^"]*\)".*/\1 \2/p' ../core/src/versions.ts)
-bin=$HOME/.local/share/office/host-tools/bin
-mkdir -p "$bin"
-curl -qfsSL --connect-timeout 10 --max-time 40 --max-redirs 3 "https://github.com/jdx/mise/releases/download/v$version/mise-v$version-linux-x64" -o "$bin/mise"
-echo "$digest  $bin/mise" | sha256sum -c -
-chmod 700 "$bin/mise"
+# Plan validates requirements against the exact registry shipped by the starter's mise, which install fetched.
+test -x "$HOME/.local/share/office/host-tools/bin/mise"
 "$office" references --help | tee ../help
 grep -Fq 'Show desired references' ../help
 "$office" plan | tee ../plan
@@ -102,7 +89,7 @@ unchanged() {
   "$office" settings get cron | cmp ../cron.json -
 }
 
-sed -i -e 's/@daily/@weekly/' -e '/yield\* Browser();/d' office.ts
+sed -i -e 's/@daily/@weekly/' -e '/yield\* Office.Browser();/d' office.ts
 "$office" plan > ../edited
 grep -Fq Standard.tools ../edited
 if grep -Fq '  browser ·' ../edited; then exit 1; fi

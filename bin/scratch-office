@@ -83,24 +83,18 @@ export_line() {
   printf 'export %s=%q\n' "$1" "$2"
 }
 
-# Don't start the caller's mise shims or inherit entire bin directories.
+# Don't start the caller's mise shims or inherit entire bin directories. The scratch office's own
+# install fetches mise, then Socket Firewall and pnpm from its machine.mise.toml.
 stage_tools() {
   local mise=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}
-  local machine=${OFFICE_MACHINE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/office}
-  local tool found version
-  version=$(sed -n 's/.*"packageManager": "pnpm@\([^"]*\)".*/\1/p' "$repo/template/office/package.json")
-  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "missing starter pnpm version"
-  for tool in docker systemctl bun node jq pnpm sfw sops age age-keygen; do
+  local tool found
+  for tool in docker systemctl bun node jq sops age age-keygen; do
     found=$(type -P "$tool" || :)
-    case $tool in
-      sfw) [[ ! -x $machine/sfw/sfw ]] || found=$machine/sfw/sfw ;;
-      pnpm) [[ ! -x $mise/installs/pnpm/$version/pnpm ]] || found=$mise/installs/pnpm/$version/pnpm ;;
-    esac
     if [[ $found == */shims/* ]]; then
       found=$mise/installs/${tool%-keygen}/global/bin/$tool
       [[ -x $found ]] || found=$mise/installs/${tool%-keygen}/global/$tool
     fi
-    [[ -f $found && -x $found && $(realpath "$found") != */package-manager.sh ]] || die "missing bootstrap $tool (requires pnpm $version and Socket Firewall)"
+    [[ -f $found && -x $found && $(realpath "$found") != */package-manager.sh ]] || die "missing bootstrap $tool"
     ln -s -- "$(realpath "$found")" "$dir/tools/$tool"
   done
 }
@@ -260,7 +254,7 @@ PY
   "$office" init "$dir/office" --name "$name" >&2
   cd -- "$dir/office"
   configure_project "git+file://$dir/core#$revision"
-  "$office" install --resolve --office "$dir/office" >&2
+  "$office" install --resolve --install-deps --office "$dir/office" >&2
   grep -Fq "$revision" pnpm-lock.yaml || die "missing scratch revision in pnpm-lock.yaml"
   "$office" pin --office "$dir/office" >&2
   "$HOME/.opencode/bin/opencode" service set port "$opencode_port" >&2

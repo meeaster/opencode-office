@@ -31,7 +31,7 @@ import type { Office } from "../../office.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
 import { ageHours } from "../../schema.ts";
 import { lockFile, lockSections, readLockText } from "../../versions.ts";
-import { machineFile } from "../mise-integration/delivery.ts";
+import { machineFile } from "../../machine-file.ts";
 import { compareToolVersions } from "./versions.ts";
 import { admitTools, consumersThat } from "./admission.ts";
 import type { Demand } from "./admission.ts";

@@ -16,7 +16,7 @@ import { readUnit, unitMise, unitProject, writeUnit } from "../../support/typed-
 
 const capture = (lines: Array<string>) => (line: string) => Effect.sync(() => { lines.push(line); });
 
-test("batch lookup honors the age and leaves ranges and failed installs alone; a stale shared policy holds machine.toml", async () => {
+test("batch lookup honors the age and leaves ranges and failed installs alone; a stale shared policy holds machine.mise.toml", async () => {
   const root = mkdtempSync(join(tmpdir(), "office-upgrade-"));
   const dir = join(root, "studio");
   const project = '[tools]\nnode = "20"\njq = "1.7.1" # required\ngh = "2.75.0"\n';
@@ -24,13 +24,13 @@ test("batch lookup honors the age and leaves ranges and failed installs alone; a
 
   try {
     writeUnit(dir, { standard: { tools: {
-      executor: { pin: defaultPins.executor.version }, mise: { pin: defaultPins.mise.version }, sfw: { pin: defaultPins.sfw.version },
+      executor: { pin: defaultPins.executor.version }, mise: { pin: defaultPins.mise.version },
     } } });
     const { office, gather } = await run(unitProject(dir, 120).pipe(Effect.provide(unitMise(dir))));
     writeFileSync(join(dir, "office.lock"), sharedToolsLock());
     await writeRuntimeLock(office);
     writeFileSync(join(dir, "mise.toml"), project);
-    writeFileSync(join(dir, "machine.toml"), machine);
+    writeFileSync(join(dir, "machine.mise.toml"), machine);
     const mise = fakeMise({ executable: "mise" }, {
       outdated: () => Effect.succeed({ unchecked: [], rows: {
         node: { requested: "20", current: "20.5.0", latest: "24.0.0" },
@@ -45,10 +45,10 @@ test("batch lookup honors the age and leaves ranges and failed installs alone; a
     const options = { commit: false, applied: true, packages: toolInputs(gather.packages) };
     await failureOf(upgradeTools(office, stage, options).pipe(Effect.provide(mise.layer)));
     expect(errors).toEqual([expect.stringContaining("gh 2.75.0 → 2.80.0: install failed")]);
-    expect(warnings.join("\n")).toContain("Skipped shared tools and machine.toml: office.lock no longer matches the applied tool demands");
+    expect(warnings.join("\n")).toContain("Skipped shared tools and machine.mise.toml: office.lock no longer matches the applied tool demands");
     expect(mise.asked("outdated").map(call => call.args)).toEqual([["mise", dir, ["node@20", "jq@1.7.1", "gh@2.75.0"], "120h"]]);
     expect(readFileSync(join(dir, "mise.toml"), "utf8")).toBe(project.replace("1.7.1", "1.8.0"));
-    expect(readFileSync(join(dir, "machine.toml"), "utf8")).toBe(machine);
+    expect(readFileSync(join(dir, "machine.mise.toml"), "utf8")).toBe(machine);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -62,17 +62,14 @@ test("upgrade-tools waits a runtime's own age, else the office's, and the office
     writeUnit(dir);
     const defaults = (await readUnit(dir)).office;
     expect(ageFor(defaults)).toBe("72h");
-    expect(ageFor(defaults, "sfw")).toBe("72h");
     expect(ageFor(defaults, "executor")).toBe("7d");
 
     writeUnit(dir, { standard: { tools: {
-      sfw: { track: "release", minimum_release_age: "0d" },
       executor: { track: "release", minimum_release_age: "9d" },
       mise: { pin: defaultPins.mise.version },
     } } });
     const { office } = await run(unitProject(dir, 24).pipe(Effect.provide(unitMise(dir))));
     expect(ageFor(office)).toBe("24h");
-    expect(ageFor(office, "sfw")).toBe("0d");
     expect(ageFor(office, "executor")).toBe("9d");
     expect(ageFor(office, "mise")).toBe("24h");
   } finally {

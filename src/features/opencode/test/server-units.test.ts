@@ -26,7 +26,6 @@ function serverOffice(name = "t") {
     identity: { name, state: join(dir, "state") },
     standard: {
       opencode: { server: { url: "http://127.0.0.1:49999" } },
-      tools: { sfw: { track: "release", enabled: false } },
     },
   });
   return readUnit(office);
@@ -158,7 +157,7 @@ test("removing opencode stops and removes the previously recorded server", async
   await run(syncMachine(config, await run(machineReconciliation), gather));
   await run(writeServerUnit(config, plan, { upgrade: false }));
   await run(fake.service.start(plan.unit));
-  writeUnit(fixture.office, { standard: { tools: { sfw: { track: "release", enabled: false } } } });
+  writeUnit(fixture.office);
   await run(removeUnwantedServer((await readUnit(fixture.office)).office));
   expect(fake.state(plan.unit).active).toBe("inactive");
   expect(existsSync(plan.path)).toBe(false);

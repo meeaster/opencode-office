@@ -3,6 +3,7 @@ import { Argument, CliConfig, CliOutput, Command, Flag, GlobalFlag } from "effec
 
 import { updateCommand } from "../commands/update.ts";
 import { presenter } from "../help.ts";
+import { machineFile } from "../machine-file.ts";
 import { discoverProject, installProject } from "../project/install.ts";
 import { readReceipt } from "../project/receipt.ts";
 import { init } from "./init.ts";
@@ -10,7 +11,8 @@ import { init } from "./init.ts";
 export const launcherHelp = `Launcher commands:
 
   init <dir> [--name <name>]        Create a typed office on Git main
-  install [--resolve]               Restore the lock or resolve reviewed changes
+  install [--resolve] [--install-deps]
+                                    Restore the lock or resolve reviewed changes
   packages update [collection…]     Update Git resolutions in the project lock
   settings get <package>            Read the last applied settings
   status [--json]                   Inspect installation, sync and running services
@@ -49,11 +51,12 @@ const create = Command.make("init", {
 export function bootstrap(words: Array<string>, office: string | undefined) {
   const install = Command.make("install", {
     resolve: Flag.Boolean("resolve").pipe(Flag.withoutNegation, Flag.withDefault(false), Flag.withDescription("resolve reviewed manifest changes and write the lock")),
-  }, ({ resolve }) => Effect.gen(function* () {
+    installDeps: Flag.Boolean("install-deps").pipe(Flag.withoutNegation, Flag.withDefault(false), Flag.withDescription("install verified mise in office's host-tools if it is missing, without asking")),
+  }, ({ resolve, installDeps }) => Effect.gen(function* () {
     const dir = yield* installationRoot(office);
-    yield* installProject(dir, { resolve });
+    yield* installProject(dir, { resolve, installDeps });
     yield* Console.log(`installed the office in ${dir}`);
-  })).pipe(Command.withDescription("Install project dependencies from pnpm-lock.yaml"));
+  })).pipe(Command.withDescription(`Install project dependencies from pnpm-lock.yaml, with the pnpm and Socket Firewall ${machineFile} names`));
 
   const update = Command.make("update", {
     names: Argument.String("collection").pipe(Argument.variadic()),

@@ -325,7 +325,7 @@ test("staging installs exactly one release into its own data folder, never askin
 });
 
 test("bootstrap reads only the files given, linked in order into a scratch conf.d, with none of the variables that point mise at other config", async () => {
-  const files = [join(dir, "a.toml"), join(dir, "machine.toml")];
+  const files = [join(dir, "a.toml"), join(dir, "machine.mise.toml")];
 
   for (const file of files) {
     writeFileSync(file, "");

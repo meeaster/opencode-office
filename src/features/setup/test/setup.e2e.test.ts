@@ -72,8 +72,15 @@ beforeAll(async () => {
   `);
   writeFileSync(join(root, "office.ts"), author);
   for (const tool of ["docker", "mise", "sops", "age", "age-keygen", "gh"]) {
+    // The launcher's lookups of mise and of machine.mise.toml's pnpm and sfw, which installedTree provides, aren't setup's operations.
+    const launcher = tool === "mise" ? `case "$1 $3" in
+  "--version ") echo "${defaultPins.mise.version}"; exit 0 ;;
+  "which --tool=pnpm@"*) echo '${join(parent, "bin/pnpm")}'; exit 0 ;;
+  "which --tool=github:SocketDev/sfw-free@"*) echo '${join(parent, "machine/sfw/sfw")}'; exit 0 ;;
+esac
+` : "";
     writeFileSync(join(bin, tool), `#!/bin/sh
-echo "${tool} $*" >> "${log}"
+${launcher}echo "${tool} $*" >> "${log}"
 ${tool === "mise" ? fakeRegistry : ""}case "${tool} $*" in
   "docker info"|"docker compose version"|"docker buildx version") exit 0 ;;
   "mise --version"|"mise version") echo "${defaultPins.mise.version}" ;;

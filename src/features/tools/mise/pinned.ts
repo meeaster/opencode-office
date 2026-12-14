@@ -11,7 +11,7 @@ import { machineFolders } from "../../machine/paths.ts";
 import { GitHubReleases } from "../github-releases.ts";
 import { installMise } from "../mise-bootstrap.ts";
 import { hostMise } from "../registry.ts";
-import { hostPlatform, readApplied, wantedPins, writeApplied } from "../runtime-pins.ts";
+import { readApplied, wantedPins, writeApplied } from "../runtime-pins.ts";
 import { hostToolsRoot, managedMisePath } from "../tools-root.ts";
 
 export const pinnedMise = Effect.fn("pinnedMise.pinnedMise")(function* (office: Office) {
@@ -23,7 +23,7 @@ export const pinnedMise = Effect.fn("pinnedMise.pinnedMise")(function* (office: 
 
 /** The SHA-256 a pin records for this machine's mise file, in hex: office.lock records linux-x64's only. */
 export function lockedDigest(pin: { digest: string | undefined }): string | undefined {
-  return hostPlatform() === "linux-x64" ? pin.digest?.replace(/^sha256:/, "") : undefined;
+  return process.platform === "linux" && process.arch === "x64" ? pin.digest?.replace(/^sha256:/, "") : undefined;
 }
 
 /** mise `version`'s release on GitHub, to install. */

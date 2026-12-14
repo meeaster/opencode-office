@@ -16,7 +16,7 @@ import { grantConsent } from "../../machine/record.ts";
 import { miseAsset } from "../mise-bootstrap.ts";
 import { applyMise } from "../mise/pinned.ts";
 import { officeMise } from "../registry.ts";
-import { hostPlatform, readApplied, writeApplied } from "../runtime-pins.ts";
+import { readApplied, writeApplied } from "../runtime-pins.ts";
 import { hostToolsRoot } from "../tools-root.ts";
 import { writeRuntimeLock } from "../../../../test/support/runtime-lock.ts";
 import { defaultPins } from "../../../versions.ts";
@@ -27,6 +27,9 @@ import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { machineFixture } from "../../../../test/support/machine.fixture.ts";
 import { fakeMise } from "../../../../test/support/mise.ts";
 import { fixtureOffice } from "../../../../test/support/office.ts";
+
+/** office.lock records the digest of mise's linux-x64 file, which only this platform's install checks. */
+const linuxX64 = process.platform === "linux" && process.arch === "x64";
 
 const fixture = machineFixture({ scratchHome: true });
 const applied = "2026.11.14";
@@ -113,7 +116,7 @@ test("office check reports a pending mise bump as a warning naming office up --u
   expect(lines.filter(line => line.startsWith("WARN"))).toEqual([]);
 });
 
-test.skipIf(hostPlatform() !== "linux-x64")("office up --upgrade installs the bumped mise in host-tools, checked against office.lock, then applies it, and the shared tools run it", async () => {
+test.skipIf(!linuxX64)("office up --upgrade installs the bumped mise in host-tools, checked against office.lock, then applies it, and the shared tools run it", async () => {
   const office = await bumpedOffice();
   const world = host();
 
@@ -130,7 +133,7 @@ test.skipIf(hostPlatform() !== "linux-x64")("office up --upgrade installs the bu
   expect(world.urls).toHaveLength(1);
 });
 
-test.skipIf(hostPlatform() !== "linux-x64")("a release file office.lock doesn't record installs nothing, and the shared tools keep running the applied mise", async () => {
+test.skipIf(!linuxX64)("a release file office.lock doesn't record installs nothing, and the shared tools keep running the applied mise", async () => {
   const office = await bumpedOffice();
   const world = host({ served: `${fileOf(bumped)}# changed\n` });
 
@@ -142,7 +145,7 @@ test.skipIf(hostPlatform() !== "linux-x64")("a release file office.lock doesn't 
   expect(await run(officeMise(office).pipe(Effect.provide(world.layer)))).toEqual({ path: world.at, version: applied });
 });
 
-test.skipIf(hostPlatform() !== "linux-x64")("a pin moved back below the applied mise is pending the same way, and up --upgrade installs the older one checked against office.lock, then applies it; a file office.lock doesn't record leaves the newer one applied", async () => {
+test.skipIf(!linuxX64)("a pin moved back below the applied mise is pending the same way, and up --upgrade installs the older one checked against office.lock, then applies it; a file office.lock doesn't record leaves the newer one applied", async () => {
   const office = await pinnedOffice(applied, bumped);
   const lowered = { version: applied, digest: digestOf(fileOf(applied)) };
   const lines: Array<string> = [];

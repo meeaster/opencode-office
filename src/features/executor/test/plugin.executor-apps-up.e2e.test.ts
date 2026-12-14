@@ -11,7 +11,7 @@ test("up reconciles without a write or a type-check when nothing changed; withou
 
   widgets(f);
   const state = join(f.home, ".local/share/office/studio");
-  const options = '{ tools: { sfw: { track: "release", enabled: false } } }';
+  const options = "{}";
   writeFileSync(join(f.bin, "docker"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   writeFileSync(join(f.bin, "systemctl"), '#!/bin/sh\ncase "$*" in *FragmentPath*) exit 0;; *show*) echo ActiveState=active;; esac\nexit 0\n', { mode: 0o755 });
   await applyOfficeTools(state, builtinTools);

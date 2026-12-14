@@ -49,7 +49,7 @@ function project(program: string, files: Record<string, string> = {}) {
 
 test("a yielded preset projects the host config and gathers real registrations in order", async () => {
   const result = await run(project(`yield* Standard({
-    tools: { sfw: { pin: "1.2.3", enabled: false }, ages: { office: "7d" } },
+    tools: { ages: { office: "7d" } },
     opencode: { server: { url: "http://localhost:1234" }, plugins: [{ name: "lint", repo: "https://example.org/lint.git" }] },
     secrets: { server: "secrets/server.enc.json" },
   })`));
@@ -59,7 +59,6 @@ test("a yielded preset projects the host config and gathers real registrations i
   expect(office.plugins[0]?.url).toBe("https://example.org/lint.git");
   expect(office.secrets?.server).toBe("secrets/server.enc.json");
   expect(office.socketFirewall).toBe(false);
-  expect(office.tools.runtimes.sfw.version).toBe("1.2.3");
   expect(office.tools.minimumReleaseAge).toBe("24h");
   expect(office.tools.runtimes.executor.minimumReleaseAge).toBe("7d");
   expect(office.packages.find(item => item.name === "office")?.minimumReleaseAge).toBe("7d");

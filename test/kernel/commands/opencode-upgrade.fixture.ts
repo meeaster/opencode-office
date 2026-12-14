@@ -73,7 +73,8 @@ fi
 if [ -f "$r/fail-open" ]; then exit 5; fi
 if [ -f "$r/next" ]; then cp "$r/next" "$r/installed"; fi
 `, 0o755);
-    write("machine/sfw/sfw", `#!/bin/sh
+    // Socket Firewall at the stable link office up points at mise's install of machine.mise.toml's sfw.
+    write("data/office/host-tools/bin/sfw", `#!/bin/sh
 test "$#" = 2 && test "$1" = opencode && test "$2" = upgrade || exit 9
 printf 'screened\\n' >> ${place}/calls
 exec "$@"
@@ -105,7 +106,7 @@ esac
       office: { dir: project.dir, name: "studio" }, consented: "fixture",
       files: [
         { ...record(`units/${unit}`), service: "opencode", program: join(root, "home/.opencode/bin/opencode") },
-        record("machine/env.sh"), record("machine/sfw/sfw"),
+        record("machine/env.sh"),
       ],
     }));
     return applied;

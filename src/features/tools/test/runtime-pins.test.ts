@@ -24,7 +24,7 @@ test("wanted pins refuse a lock with no runtime section", async () => {
   }));
 
   const office = await fixtureOffice(dir, { tools: { executor: { version: defaultPins.executor.version } } });
-  expect((await failureOf(wantedPins(office))).message).toContain("office.lock has no matching resolution for executor, mise, sfw; run office pin");
+  expect((await failureOf(wantedPins(office))).message).toContain("office.lock has no matching resolution for executor, mise; run office pin");
 });
 
 test("applied pins track only the three tools and preserve the highest executor", async () => {

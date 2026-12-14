@@ -11,7 +11,7 @@
 // nothing is installed in that data folder. mise decides each release's age, including when its
 // backend has no date; its warnings are passed on.
 //
-// The owner's exact pin in machine.toml (admission accepts only one exact version) is that tool's
+// The owner's exact pin in machine.mise.toml (admission accepts only one exact version) is that tool's
 // hold: it stays out of the batch, since --bump rewrites exact pins too, and is recorded once mise
 // lists that version among the tool's releases, at no age limit, as exact requests aren't
 // age-filtered. Each selection must meet every applicable minimum; a selection never lowers what
@@ -31,7 +31,7 @@ import type { Office } from "../../office.ts";
 import type { ToolLock } from "../../lock-schema.ts";
 import { ageHours } from "../../schema.ts";
 import { editLock, lockFile, lockSections, readLockText } from "../../versions.ts";
-import { machineFile } from "../mise-integration/delivery.ts";
+import { machineFile } from "../../machine-file.ts";
 import { compareToolVersions } from "./versions.ts";
 import { admitTools, consumersOf, consumersThat } from "./admission.ts";
 import type { Admission, Consumer, Demand } from "./admission.ts";

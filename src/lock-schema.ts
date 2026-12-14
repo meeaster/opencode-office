@@ -1,31 +1,22 @@
 import { Result, Schema, Struct } from "effect";
 
 import { decodeOptions, issueLines } from "./parse.ts";
-import { mappingOf, Version } from "./schema.ts";
+import { Version } from "./schema.ts";
 
 const Digest = Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/, { message: "must be sha256:<64 hex digits>" }));
 
-/** The machines an office installs a pinned tool on: Linux and macOS, x64 and arm64, by Node's names. */
-const hostPlatforms = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"] as const;
-
-export type HostPlatform = (typeof hostPlatforms)[number];
-
-const platformsMessage = "must map linux-x64, linux-arm64, darwin-x64 and darwin-arm64 to digests";
-
 /**
  * One locked pin: a version and the SHA-256 of its linux-x64 release file (Executor: the digest of
- * the image `office up` runs). A tool `office up` installs on the machine (sfw) adds the SHA-256 of
- * each platform's release file, which the install verifies.
+ * the image `office up` runs).
  */
 export const LockEntry = Schema.Struct({
   version: Version,
   digest: Digest,
   policy: Schema.optionalKey(Digest),
-  platforms: Schema.optionalKey(mappingOf({ "linux-x64": Digest, "linux-arm64": Digest, "darwin-x64": Digest, "darwin-arm64": Digest }, platformsMessage)),
 });
 
 // Mutable keys: `office pin` builds a lock tool by tool.
-export const Lock = Schema.Struct(Struct.map({ executor: LockEntry, mise: LockEntry, sfw: LockEntry }, Schema.mutableKey));
+export const Lock = Schema.Struct(Struct.map({ executor: LockEntry, mise: LockEntry }, Schema.mutableKey));
 
 export type Lock = typeof Lock.Type;
 

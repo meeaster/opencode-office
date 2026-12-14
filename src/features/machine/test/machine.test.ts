@@ -21,11 +21,11 @@ test("without consent, sync writes nothing outside the office and says what to r
 
   const changes = await sync(office);
 
-  expect(changes).toContain(`not linking machine.toml and .office/mise/ into ${confD} or writing ${join(dir, "data/env.sh")} yet, so the office's tools apply nowhere: office writes outside its folder only once you agree; run office setup (unattended: office setup --manage-machine)`);
+  expect(changes).toContain(`not linking machine.mise.toml and .office/mise/ into ${confD} or writing ${join(dir, "data/env.sh")} yet, so the office's tools apply nowhere: office writes outside its folder only once you agree; run office setup (unattended: office setup --manage-machine)`);
   expect(existsSync(join(dir, "data"))).toBe(false);
   expect(existsSync(confD)).toBe(false);
   expect(await run(readMachine())).toBeUndefined();
-  expect(await report(office)).toEqual([{ ok: false, name: "machine", detail: expect.stringContaining(`no consent for this office to manage this machine, so machine.toml and the packages' setup in .office/mise/ apply nowhere and ${join(dir, "data/env.sh")} isn't written; run office setup`) }]);
+  expect(await report(office)).toEqual([{ ok: false, name: "machine", detail: expect.stringContaining(`no consent for this office to manage this machine, so machine.mise.toml and the packages' setup in .office/mise/ apply nowhere and ${join(dir, "data/env.sh")} isn't written; run office setup`) }]);
 });
 
 test("office sync --release-machine removes everything and the consent, keeping a file changed by hand", async () => {
@@ -65,7 +65,7 @@ test("a second office is refused, naming the one that manages the machine", asyn
   expect(await failureOf(grantConsent(await readOffice(other), ""))).toBeInstanceOf(OfficeError);
   expect(await sync(other)).toEqual(expect.arrayContaining([expect.stringContaining(`FAILED to link this office's tools on the machine: this machine is managed by office t in ${office}`)]));
   expect(await report(other)).toEqual([{ ok: false, name: "machine", detail: expect.stringContaining("managed by office t") }]);
-  expect(links()).toEqual(["office-t-1-demo.toml", "office-t-1-opencode.toml", "office-t-2-machine.toml"]);
+  expect(links()).toEqual(["office-t-1-demo.toml", "office-t-1-opencode.toml", "office-t-2-machine.mise.toml"]);
 
   // A copy of the same office beside it is another office too.
   const copy = join(dir, "copy");
@@ -102,7 +102,7 @@ test("an office that moved takes its record along and relinks its tools", async 
     [false, `the record names ${office}, where this office was`],
     [false, `dangling: ${join(office, ".office/mise/demo.toml")} is gone, so mise skips it silently`],
     [false, `dangling: ${join(office, ".office/mise/opencode.toml")} is gone, so mise skips it silently`],
-    [false, `dangling: ${join(office, "machine.toml")} is gone, so mise skips it silently`],
+    [false, `dangling: ${join(office, "machine.mise.toml")} is gone, so mise skips it silently`],
     [true, "written: the office's environment file"],
   ]);
 
@@ -110,7 +110,7 @@ test("an office that moved takes its record along and relinks its tools", async 
 
   expect(changes).toContain(`office t moved from ${office}; ${join(dir, "record/machine.json")} now names ${moved}`);
   expect(changes).toContain(`relinked ${confD}/office-t-1-demo.toml to .office/mise/demo.toml (package demo)`);
-  expect(readlinkSync(join(confD, "office-t-2-machine.toml"))).toBe(join(moved, "machine.toml"));
+  expect(readlinkSync(join(confD, "office-t-2-machine.mise.toml"))).toBe(join(moved, "machine.mise.toml"));
   expect((await run(readMachine()))?.office).toEqual({ name: "t", dir: moved });
   expect((await report(moved)).every((line) => line.ok === true)).toBe(true);
 });

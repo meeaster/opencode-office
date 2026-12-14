@@ -1,10 +1,9 @@
-// Looks up the releases of the three tools office.lock pins, on GitHub and (for Executor's image)
+// Looks up the releases of the tools office.lock pins, on GitHub and (for Executor's image)
 // its registry, without a login. Each tool's releases are filtered by tag to the line the office
 // runs, aged against the office's minimum release age, and the highest version wins.
 import { Clock, Effect } from "effect";
 
 import { OfficeError } from "../../office.ts";
-import type { HostPlatform } from "../../lock-schema.ts";
 import type { PinnedTool } from "../../schema.ts";
 import { compareVersions } from "../../versions.ts";
 import type { Pin } from "../../versions.ts";
@@ -19,21 +18,11 @@ type Source = {
   prereleases: boolean;
   /** The linux-x64 release file whose digest GitHub reports and the lock records; Executor is an image instead. */
   asset: ((version: string) => string) | undefined;
-  /** For a tool the office also installs on its machine, each platform's release file. */
-  platforms: Record<HostPlatform, string> | undefined;
 };
 
 const sources: Record<PinnedTool, Source> = {
-  mise: { repo: "jdx/mise", tag: /^v(\d+\.\d+\.\d+)$/, prereleases: false, asset: (version) => `mise-v${version}-linux-x64`, platforms: undefined },
-  executor: { repo: "UsefulSoftwareCo/executor", tag: /^executor@(2\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)$/, prereleases: true, asset: undefined, platforms: undefined },
-  // Socket Firewall publishes no checksum file; GitHub's digest of each release file is what the lock holds.
-  sfw: {
-    repo: "SocketDev/sfw-free",
-    tag: /^v(\d+\.\d+\.\d+)$/,
-    prereleases: false,
-    asset: () => "sfw-free-linux-x86_64",
-    platforms: { "linux-x64": "sfw-free-linux-x86_64", "linux-arm64": "sfw-free-linux-arm64", "darwin-x64": "sfw-free-macos-x86_64", "darwin-arm64": "sfw-free-macos-arm64" },
-  },
+  mise: { repo: "jdx/mise", tag: /^v(\d+\.\d+\.\d+)$/, prereleases: false, asset: (version) => `mise-v${version}-linux-x64` },
+  executor: { repo: "UsefulSoftwareCo/executor", tag: /^executor@(2\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)$/, prereleases: true, asset: undefined },
 };
 
 const executorImage = "usefulsoftwareco/executor-selfhost";
@@ -94,8 +83,8 @@ export function selectToolRelease(tool: PinnedTool, listed: ReadonlyArray<Releas
 }
 
 /**
- * The pin for a version: the digest GitHub reports for its linux-x64 release file (and for sfw each
- * platform's), or Executor's image digest. Fails when the release, its file or the image doesn't exist.
+ * The pin for a version: the digest GitHub reports for its linux-x64 release file, or Executor's
+ * image digest. Fails when the release, its file or the image doesn't exist.
  */
 export const pinFor = Effect.fn("releases.pinFor")(function* (tool: PinnedTool, version: string, release?: Release) {
   const source = sources[tool];
@@ -117,32 +106,12 @@ export const pinFor = Effect.fn("releases.pinFor")(function* (tool: PinnedTool, 
     return yield* new OfficeError({ message: `${source.repo} has no release ${version} among its newest hundred` });
   }
 
-  const { platforms } = source;
-  const names = [source.asset(version), ...(platforms === undefined ? [] : [platforms["linux-x64"], platforms["linux-arm64"], platforms["darwin-x64"], platforms["darwin-arm64"]])];
-  const digests = new Map(names.map((name) => [name, found.assets.find((entry) => entry.name === name && entry.state === "uploaded")?.digest ?? undefined]));
-  const missing = names.find((name) => digests.get(name) === undefined);
+  const name = source.asset(version);
+  const digest = found.assets.find((entry) => entry.name === name && entry.state === "uploaded")?.digest ?? undefined;
 
-  if (missing !== undefined) {
-    return yield* new OfficeError({ message: `${source.repo} ${version} has no uploaded ${missing} with a digest` });
+  if (digest === undefined) {
+    return yield* new OfficeError({ message: `${source.repo} ${version} has no uploaded ${name} with a digest` });
   }
 
-  const digestOf = (name: string) => digests.get(name) ?? "";
-  const digest = digestOf(source.asset(version));
-
-  if (platforms === undefined) {
-    return { version, digest } satisfies Pin;
-  }
-
-  return {
-    version,
-    digest,
-    platforms: { "linux-x64": digestOf(platforms["linux-x64"]), "linux-arm64": digestOf(platforms["linux-arm64"]), "darwin-x64": digestOf(platforms["darwin-x64"]), "darwin-arm64": digestOf(platforms["darwin-arm64"]) },
-  } satisfies Pin;
+  return { version, digest } satisfies Pin;
 });
-
-/** The download URL of a pinned tool's release file for a platform, which its lock entry's `platforms` verifies; undefined for a tool office installs on no host. */
-export function platformAsset(tool: PinnedTool, version: string, platform: HostPlatform): string | undefined {
-  const name = sources[tool].platforms?.[platform];
-
-  return name === undefined ? undefined : `https://github.com/${sources[tool].repo}/releases/download/v${version}/${name}`;
-}

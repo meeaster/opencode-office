@@ -15,7 +15,7 @@ test("consenting host sync and bound check agree on Browser's stable mise fragme
   const { dir, home, env, cli } = f;
   const path = join(dir, ".office/mise/browser.toml");
   const stable = ".office/packages/browser";
-  f.write("office.ts", standardProgram('import { Browser } from "@office/core/browser";', "yield* Browser();", "{ tools: { sfw: { track: 'release', enabled: false } } }"));
+  f.write("office.ts", standardProgram('import { Browser } from "@office/core/browser";', "yield* Browser();", "{}"));
   f.write("office.lock", sharedToolsLock("  core:bun: { version: 1.4.4 }", "  npm:agent-browser: { version: 0.43.0 }"));
   cli(0, "pin");
   mkdirSync(env.OFFICE_MACHINE_DIR, { recursive: true });

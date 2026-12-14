@@ -32,7 +32,7 @@ async function project() {
   const read = (file: string) => readFileSync(join(root, file), "utf8");
   const files = {
     "package.json": JSON.stringify({
-      name: "studio", office: { format: 1 }, packageManager: "pnpm@12.28.0",
+      name: "studio", office: { format: 1 },
       dependencies: { [core]: `git+${pathToFileURL(repo)}#main`, effect: "4.2.1", "@effect/platform-bun": "4.2.1" },
     }, null, 2),
     "pnpm-workspace.yaml": "packages: ['packages/*']\nautoInstallPeers: false\nstrictPeerDependencies: true\nblockExoticSubdeps: true\nminimumReleaseAge: 4320\n",
@@ -87,7 +87,6 @@ async function project() {
 set -eu
 bin=$(dirname "$0")
 case "$*" in
-  --version) echo 12.28.0 ;;
   *"config get minimumReleaseAge") echo 4320 ;;
   *"update --lockfile-only @office/core") cp "$bin/candidate" "$2/pnpm-lock.yaml" ;;
   *"install --frozen-lockfile")

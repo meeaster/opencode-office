@@ -48,7 +48,7 @@ test("the preflight names everything the build lacks in one failure, and how to 
   yield* executables(folder, ["cargo", "llvm-ar"]);
   const failure = (yield* Effect.flip(toolchain(dir, folder)));
   expect(failure).toEqual(new PackageError({ message: "Office Desktop can't build on this machine: "
-    + "rustup not on PATH: add a rust = \"<version>\" line under [tools] in the office's machine.toml (tested with 1.100.1) and run office up; "
+    + "rustup not on PATH: add a rust = \"<version>\" line under [tools] in the office's machine.mise.toml (tested with 1.100.1) and run office up; "
     + "clang, llvm-rc not on PATH or in /usr/lib/llvm-18/bin: set the desktop setting system_llvm to true and run office setup (Ubuntu 24.04 under WSL), or install LLVM 18 yourself; "
     + "cargo-xwin isn't installed for this office yet: office up installs it, then builds Desktop" }));
   yield* executables(folder, ["rustup", "clang"]);

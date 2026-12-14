@@ -26,6 +26,7 @@ const allowed: ReadonlyArray<Allowed> = [
   { from: "src/gather.ts", to: "features/tools", needsApi: true },
   { from: "src/gather.ts", to: "packages/secrets", needsApi: true },
   { from: "src/github.ts", to: "features/tools" },
+  { from: "src/project/pnpm.ts", to: "features/tools" },
   { from: "src/features/tools/host-tools.ts", to: "packages/office", needsApi: true },
   { from: "src/features/tools/host-tools.ts", to: "packages/secrets", needsApi: true },
   { from: "src/features/compose/package-services.ts", to: "packages/secrets", needsApi: true },

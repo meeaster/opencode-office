@@ -50,7 +50,7 @@ export const toolchain = Effect.fn("desktop.toolchain")(function* (officeDir: st
   const rust = yield* absent(searchPath, ["cargo", "rustup"]);
 
   if (rust.length) {
-    problems.push(`${rust.join(" and ")} not on PATH: add a rust = "<version>" line under [tools] in the office's machine.toml (tested with 1.100.1) and run office up`);
+    problems.push(`${rust.join(" and ")} not on PATH: add a rust = "<version>" line under [tools] in the office's machine.mise.toml (tested with 1.100.1) and run office up`);
   }
   const llvm = yield* absent(searchPath, ["clang", "llvm-ar", "llvm-rc"]);
 

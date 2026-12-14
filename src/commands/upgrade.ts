@@ -8,7 +8,8 @@ import { git } from "../git.ts";
 import { entryPattern, toolPins } from "../features/mise-integration/mise-toml.ts";
 import { firstError, Mise } from "../features/tools/mise/mise.ts";
 import { miseInstallCommand } from "../features/tools/firewall.ts";
-import { machineFile, pinnedMachineFiles } from "../features/mise-integration/delivery.ts";
+import { pinnedMachineFiles } from "../features/mise-integration/delivery.ts";
+import { machineFile } from "../machine-file.ts";
 
 import { OfficeError } from "../office.ts";
 import type { Office } from "../office.ts";
@@ -82,6 +83,10 @@ const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, s
   const pins = toolPins(text).filter(pin => !held.has(pin.tool));
   const moves: Array<Move> = [];
   const failures: Array<string> = [];
+
+  for (const pin of toolPins(text).filter(pin => held.has(pin.tool))) {
+    yield* stage.note(`${relative(office.dir, path)} holds tool ${pin.tool} at ${pin.version}, which the packages require, so upgrade-tools leaves it as it is`);
+  }
 
   if (!pins.length) {
     return { moves, failures };
@@ -427,6 +432,6 @@ export const upgradeToolsCommand = Command.make(
     }), { verbose: yield* VerboseFlag });
   }),
 ).pipe(
-  Command.withDescription("upgrade tracked runtimes and shared tools in office.lock, and eligible native pins in mise.toml and machine.toml"),
+  Command.withDescription("upgrade tracked runtimes and shared tools in office.lock, and eligible native pins in mise.toml and machine.mise.toml"),
   Command.withGlobalFlags([OfficeFlag, VerboseFlag]),
 );

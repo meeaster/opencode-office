@@ -33,7 +33,7 @@ function fixture() {
   const write = (name: string, text: string) => writeFileSync(join(dir, name), text);
   const read = (name: string) => readFileSync(join(dir, name), "utf8");
   const manifest = (source = spec) => write("package.json", JSON.stringify({
-    name: "studio", private: true, office: { format: 1 }, packageManager: "pnpm@12.28.0",
+    name: "studio", private: true, office: { format: 1 },
     dependencies: { [core]: source, effect: "4.2.1", [platform]: "4.2.1" },
   }));
   manifest();
@@ -64,13 +64,16 @@ test("discovery ignores unmarked manifests, never follows a marker link or walks
 });
 
 test("reject unsupported roles, credentials, substitutions, hooks and fractional hours before touching pnpm", async () => {
-  const { dir, manifest, write } = fixture();
+  const { dir, manifest, write, read } = fixture();
   for (const source of ["npm:other@1", "workspace:*", "github:owner/repo", "git+https://token:password@example.org/a#main", `${spec}&path:/pkg`]) {
     manifest(source);
     const failure = await failureOf(installProject(dir, { resolve: true }));
     expectOfficeError(failure, "credential-free Git URL");
     expect(failure.message).not.toContain("password");
   }
+  // pnpm's version is machine.mise.toml's pnpm line alone.
+  write("package.json", JSON.stringify({ ...JSON.parse(read("package.json")), packageManager: "pnpm@12.29.0" }));
+  expectOfficeError(await failureOf(installProject(dir, { resolve: true })), "package.json: remove packageManager; the pnpm line in machine.mise.toml chooses pnpm");
   manifest();
   for (const yaml of [workspace.replace("4320", "61"), `${workspace}overrides: {effect: 4.1.0}`, workspace.replace("packages/*", "**")]) {
     write("pnpm-workspace.yaml", yaml);

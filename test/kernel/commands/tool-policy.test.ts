@@ -39,7 +39,7 @@ test("plain demands survive publication, respect exact native holds and never lo
   const mise = fakeMise({ releases: { [name]: releases } });
   const select = () => run(selectBoundTools(office, packages, inputs).pipe(Effect.provide(mise.layer)));
   const row = async () => (await run(readLockSection(dir, "tools"))).get(name);
-  const native = join(dir, "machine.toml");
+  const native = join(dir, "machine.mise.toml");
 
   writeFileSync(native, `[tools]\n"${name}" = "1.0.0"\n`);
   expect((await select()).failures).toEqual([]);
@@ -99,10 +99,9 @@ test("shared policy parity includes consumer ages and provider versions, and per
 test("a rebound shared group skips admission and native hold edits while an independent tracked runtime moves", async () => {
   const office = await fixtureOffice(dir);
   office.tools.runtimes.executor.version = defaultPins.executor.version;
-  office.tools.runtimes.sfw.version = defaultPins.sfw.version;
   office.tools.runtimes.mise.version = undefined;
   await writeRuntimeLock(office);
-  const native = join(dir, "machine.toml");
+  const native = join(dir, "machine.mise.toml");
   const hold = '[tools]\nexample = "1.0.0"\n';
   writeFileSync(native, hold);
   const applied = demands("1.0.0");

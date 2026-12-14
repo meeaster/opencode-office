@@ -214,7 +214,7 @@ const miseInstall = Effect.fnUntraced(function* (office: Office, dir: string, tr
 
 /**
  * Trusts and installs the office's mise.toml with the host's mise, then the office's machine-wide
- * files (the packages' fragments in .office/mise/ and machine.toml). Those
+ * files (the packages' fragments in .office/mise/ and machine.mise.toml). Those
  * load only through their links in mise's global conf.d, which need no trust, and a
  * mise.toml in the office may pin the same tool at another version, so they install from the
  * filesystem root, where only global config applies; their postinstall hooks run there.
@@ -234,7 +234,7 @@ const installTools = Effect.fnUntraced(function* (office: Office) {
   if ((yield* claim(office)).kind !== "ours") {
     const confD = yield* globalConfD();
 
-    return yield* say(`machine.toml and the packages' setup in .office/mise/ aren't linked into ${confD}, so they apply nowhere and nothing installs them; run office setup (unattended: office setup --manage-machine), then office sync and office up`, "office: ");
+    return yield* say(`machine.mise.toml and the packages' setup in .office/mise/ aren't linked into ${confD}, so they apply nowhere and nothing installs them; run office setup (unattended: office setup --manage-machine), then office sync and office up`, "office: ");
   }
 
   yield* miseInstall(office, "/");
@@ -360,7 +360,7 @@ const choosePins = Effect.fnUntraced(function* (office: Office, upgrade: boolean
   if (!upgrade) {
     yield* anyFailure(Effect.gen(function* () {
       const wanted = yield* wantedPins(office);
-      const pending = changes(office, applied.pins, wanted);
+      const pending = changes(applied.pins, wanted);
 
       if (pending.length > 0) {
         const described = (yield* Effect.forEach(pending, (move) => describeMove(office, move))).join(", ");
@@ -374,7 +374,7 @@ const choosePins = Effect.fnUntraced(function* (office: Office, upgrade: boolean
 
   const pins = yield* wantedPins(office);
 
-  return { pins, moved: changes(office, applied.pins, pins) };
+  return { pins, moved: changes(applied.pins, pins) };
 });
 
 /** Says what the shared tools' step said; a failure stops up, naming each line that failed. */
@@ -498,7 +498,7 @@ export const up = Effect.fn("compose.up")(function* (source: Office, { upgrade =
   // Before the tools, so their installs go through it.
   yield* progress("installing Socket Firewall");
 
-  for (const line of yield* installSfw(office, pins.sfw)) {
+  for (const line of yield* installSfw(office)) {
     yield* say(line);
   }
 

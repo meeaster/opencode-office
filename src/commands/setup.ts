@@ -317,12 +317,12 @@ const nextSteps = Effect.fnUntraced(function* (office: Office, shell: string) {
 });
 
 const consentQuestion = Effect.fnUntraced(function* (office: Office) {
-  const firewall = office.socketFirewall ? `, Socket Firewall (sfw) and its wrappers for npm, pnpm, pip, uv, cargo and mise in ${hostLayout(yield* machineFolders, "").root}` : "";
+  const firewall = office.socketFirewall ? `, and the wrappers that run npm, pnpm, pip, uv, cargo and mise installs through Socket Firewall, in ${hostLayout(yield* machineFolders, "").root}` : "";
   const server = office.opencode === undefined ? "" : ` It also enables ${serverUnit(office)} for OpenCode.`;
   const confD = yield* globalConfD();
   const { envFile, machineRecord: record } = yield* machineFolders;
 
-  return `Office ${office.name} manages this machine: it links its machine.toml and the packages' setup in .office/mise/ into ${confD} as office-${office.name}-…toml, so its tools apply in every folder (without the links they apply nowhere), and writes ${envFile}, the environment your shell and agents share${firewall}.${server} It lists each file it writes in ${record}, changes no file it didn't write, and never edits your shell's startup files; office sync --release-machine removes them all. Allow it? [yes/no]`;
+  return `Office ${office.name} manages this machine: it links its machine.mise.toml and the packages' setup in .office/mise/ into ${confD} as office-${office.name}-…toml, so its tools apply in every folder (without the links they apply nowhere), and writes ${envFile}, the environment your shell and agents share${firewall}.${server} It lists each file it writes in ${record}, changes no file it didn't write, and never edits your shell's startup files; office sync --release-machine removes them all. Allow it? [yes/no]`;
 });
 
 /**
@@ -380,7 +380,7 @@ export const setupCommand = Command.make(
     ),
     manageMachine: Flag.Boolean("manage-machine").pipe(
       Flag.withoutNegation,
-      Flag.withDescription("let the office link machine.toml and its packages' tools into mise's global conf.d, as interactive setup asks; it never covers the system packages the office declares, which setup installs through mise only on a yes in a terminal"),
+      Flag.withDescription("let the office link machine.mise.toml and its packages' tools into mise's global conf.d, as interactive setup asks; it never covers the system packages the office declares, which setup installs through mise only on a yes in a terminal"),
       Flag.withDefault(false),
     ),
   },

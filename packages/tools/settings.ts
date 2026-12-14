@@ -6,17 +6,12 @@ const absent = Schema.optionalKey(Schema.Never);
 const pinned = { pin: Version, track: absent, minimum_release_age: absent };
 const tracked = { track: Schema.Literal("release"), pin: absent };
 const age = Schema.optionalKey(Age);
-const enabled = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)));
 const release = Effect.succeed({ track: "release" } as const);
 
 export const Settings = Schema.Struct({
   mise: Schema.Union([
     Schema.Struct(pinned),
     Schema.Struct({ ...tracked, minimum_release_age: age }),
-  ]).pipe(Schema.withDecodingDefaultKey(release)),
-  sfw: Schema.Union([
-    Schema.Struct({ ...pinned, enabled }),
-    Schema.Struct({ ...tracked, minimum_release_age: age, enabled }),
   ]).pipe(Schema.withDecodingDefaultKey(release)),
   executor: Schema.Union([
     Schema.Struct(pinned),

@@ -38,9 +38,10 @@ const Resolved = Schema.Struct({
   })),
   secrets: Schema.optionalKey(Schema.Struct({ executor_owner: Schema.optionalKey(Text), server: Schema.optionalKey(Text) })),
   tools: Schema.Struct({
-    minimumReleaseAge: Age, pinsVersions: Schema.Boolean, socketFirewall: Schema.Boolean,
-    runtimes: Schema.Struct({ executor: Runtime, mise: Runtime, sfw: Runtime }),
+    minimumReleaseAge: Age, pinsVersions: Schema.Boolean,
+    runtimes: Schema.Struct({ executor: Runtime, mise: Runtime }),
   }),
+  socketFirewall: Schema.Boolean,
   plugins: Schema.Array(Schema.Struct({ name: Name, url: Text, ref: Schema.optionalKey(Text) })),
   packages: Schema.Array(Schema.Struct({ name: Name, settings: Settings, minimumReleaseAge: Schema.optionalKey(Age) })),
 });
@@ -165,12 +166,12 @@ const readRecord = Effect.fnUntraced(function* (root: string) {
 }, Effect.catchTag("PlatformError", error => Effect.fail(problem(error.message))));
 
 function resolveOffice({ office, root, identity }: RecordData): Office {
-  const { executor, mise, sfw } = office.tools.runtimes;
+  const { executor, mise } = office.tools.runtimes;
   const runtime = (item: typeof executor) => ({ version: item.version, minimumReleaseAge: item.minimumReleaseAge });
   return {
     dir: root, name: identity.name, git: identity.git, state: office.state, opencode: office.opencode,
-    secrets: office.secrets, plugins: [...office.plugins], socketFirewall: office.tools.socketFirewall,
-    tools: { ...office.tools, runtimes: { executor: runtime(executor), mise: runtime(mise), sfw: runtime(sfw) } },
+    secrets: office.secrets, plugins: [...office.plugins], socketFirewall: office.socketFirewall,
+    tools: { ...office.tools, runtimes: { executor: runtime(executor), mise: runtime(mise) } },
     packages: office.packages.map(entry => ({ ...entry, source: undefined })),
   };
 }
@@ -275,7 +276,7 @@ export const beginApplication = Effect.fn("application.begin")(function* (candid
   const token = randomUUID();
   const text = JSON.stringify({
     format: 1, phase: "applying", token, root, graph, coreRevision, fingerprint, identity: selection.identity,
-    office: { state: office.state, opencode: office.opencode, secrets: office.secrets, tools: office.tools, plugins: office.plugins, packages: office.packages },
+    office: { state: office.state, opencode: office.opencode, secrets: office.secrets, tools: office.tools, socketFirewall: office.socketFirewall, plugins: office.plugins, packages: office.packages },
     packages, jobs, toolInputs: toolInputs(candidate.gather?.packages ?? []),
     deliveries: candidate.deliveries ?? Object.fromEntries([...staged.values()].map(item => [item.id, item.digest])),
   });

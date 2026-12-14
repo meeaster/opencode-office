@@ -5,7 +5,7 @@ import { parseAllDocuments } from "yaml";
 
 import { canonicalJson } from "../../sdk/applied-settings.ts";
 import { sha256 } from "../lib/hash.ts";
-import { core, fullCommit, gitSource, lockName, platform, pluginOverrides, pnpmVersion, problem } from "./policy.ts";
+import { core, fullCommit, gitSource, lockName, platform, pluginOverrides, problem } from "./policy.ts";
 import type { GitSource, Manifest, Policy } from "./policy.ts";
 
 export const launcherProtocols: ReadonlyArray<number> = [1];
@@ -51,21 +51,11 @@ export function parseLock(text: string) {
       }),
       catch: () => invalid,
     });
-    if (docs.length > 2 || !docs.length) {
+    // pnpm writes a leading document recording itself only for a packageManager field, which the policy refuses.
+    if (docs.length !== 1) {
       return yield* Result.fail(invalid);
     }
-    const decode = (index: number) => docs[index].pipe(Result.mapError(() => invalid));
-    if (docs.length === 2) {
-      const bootstrap = yield* decode(0);
-      const manager = bootstrap.importers["."]?.packageManagerDependencies;
-      if (Object.keys(manager ?? {}).length !== 1 || manager?.pnpm?.version !== pnpmVersion || manager.pnpm.specifier !== pnpmVersion) {
-        return yield* Result.fail(invalid);
-      }
-      if (Object.values(bootstrap.importers).some(item => Object.keys(item.configDependencies ?? {}).length)) {
-        return yield* Result.fail(invalid);
-      }
-    }
-    const lock = yield* decode(docs.length - 1);
+    const lock = yield* docs[0].pipe(Result.mapError(() => invalid));
     if (Object.values(lock.importers).some(item => item.configDependencies || item.packageManagerDependencies)) {
       return yield* Result.fail(invalid);
     }

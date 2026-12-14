@@ -14,7 +14,7 @@ import { claim, holdingRecord, ownedElsewhere, writeMachine } from "./record.ts"
 import type { LinkFile, MachineFile, MachineRecord, RealFile } from "./record.ts";
 
 /** A link, a file sync writes, or a file it leaves as recorded for another command to install. */
-export type WantedFile = { file: LinkFile; what: string; made: string } | { file: RealFile; what: string; made: string; text: string | undefined };
+export type WantedFile = { file: LinkFile; what: string; made: string } | { file: RealFile; what: string; made: string; text: string };
 
 /** The packages a run gathered, with the selected ones it couldn't read. */
 export type MachinePackages = { unread: ReadonlySet<string>; packages: Array<GatheredPackage> };
@@ -40,11 +40,8 @@ export type Reconciliation = ReleaseHooks & {
   removalReason(office: Office, file: MachineFile): MachineEffect<string>;
   prepareFolders(): MachineEffect<void>;
   syncWithoutConsent(office: Office): MachineEffect<string>;
-  afterPlacement(office: Office, lines: ReadonlyArray<Change>, files: ReadonlyArray<MachineFile>): MachineEffect<string | undefined>;
   initialReport(): MachineEffect<Array<MachineLine>>;
   reportWithoutConsent(): MachineEffect<MachineLine>;
-  reportDeferredFile(office: Office, file: MachineFile, mode: "record-only" | "wanted"): MachineEffect<MachineLine | undefined>;
-  missingDeferredFile(office: Office, file: MachineFile): MachineEffect<string | undefined>;
 };
 
 /** A recorded file against what is on disk. */
@@ -168,18 +165,12 @@ const make = Effect.fnUntraced(function* (wanted: WantedFile) {
 
   yield* fs.makeDirectory(dirname(wanted.file.path), { recursive: true });
 
-  if (wanted.file.kind === "link") {
+  if (!("text" in wanted)) {
     return yield* fs.symlink(wanted.file.target, wanted.file.path);
   }
 
-  const text = "text" in wanted ? wanted.text : undefined;
-
-  if (text === undefined) {
-    return;
-  }
-
-  yield* fs.writeFileString(wanted.file.path, text);
-  yield* fs.chmod(wanted.file.path, text.startsWith("#!") ? 0o755 : 0o644);
+  yield* fs.writeFileString(wanted.file.path, wanted.text);
+  yield* fs.chmod(wanted.file.path, wanted.text.startsWith("#!") ? 0o755 : 0o644);
 });
 
 /** Whether a recorded file is the wanted one, as it is on disk. */
@@ -204,16 +195,12 @@ export const stillRecorded = Effect.fn("machine.stillRecorded")(function* (recor
 
 /**
  * Makes one wanted file: created, rewritten or relinked from what the record says it was, or
- * refused. A file without text is only kept as recorded.
+ * refused.
  */
 const place = Effect.fnUntraced(function* (wanted: WantedFile, recorded: MachineFile | undefined, recordPath: string) {
   const fs = yield* FileSystem.FileSystem;
   const { file, what } = wanted;
   const verb = file.kind === "link" ? "link" : "write";
-
-  if ("text" in wanted && wanted.text === undefined) {
-    return { line: undefined, file: recorded } satisfies Placement;
-  }
 
   if (recorded === undefined) {
     if (yield* occupied(file.path)) {
@@ -310,12 +297,6 @@ export const syncMachine = Effect.fn("machine.syncMachine")(function* (office: O
     }
   }
 
-  const notice = yield* hooks.afterPlacement(office, lines, files);
-
-  if (notice !== undefined) {
-    lines.push(notice);
-  }
-
   const next: MachineRecord = { ...record, office: { name: office.name, dir: office.dir }, files };
 
   if (JSON.stringify(next) !== JSON.stringify(record)) {
@@ -358,7 +339,7 @@ export const machineReport = Effect.fn("machine.machineReport")(function* (offic
         continue;
       }
 
-      lines.push((yield* hooks.reportDeferredFile(office, file, "record-only")) ?? recordedLine(file, yield* fileState(file)));
+      lines.push(recordedLine(file, yield* fileState(file)));
     }
 
     return lines;
@@ -375,7 +356,7 @@ export const machineReport = Effect.fn("machine.machineReport")(function* (offic
 
     const want = wanted.find((entry) => entry.file.path === file.path);
 
-    lines.push((want === undefined ? undefined : yield* hooks.reportDeferredFile(office, file, "wanted")) ?? fileLine(file, yield* fileState(file), want));
+    lines.push(fileLine(file, yield* fileState(file), want));
   }
 
   for (const entry of wanted) {
@@ -384,7 +365,7 @@ export const machineReport = Effect.fn("machine.machineReport")(function* (offic
     }
 
     const { file } = entry;
-    const missing = (yield* hooks.missingDeferredFile(office, file)) ?? (file.kind === "link" ? `not linked yet; office sync links ${entry.what}` : `not written yet; office sync writes ${entry.what}`);
+    const missing = file.kind === "link" ? `not linked yet; office sync links ${entry.what}` : `not written yet; office sync writes ${entry.what}`;
 
     lines.push({ ok: false, name: `machine ${file.path}`, detail: (yield* occupied(file.path)) ? `exists but isn't in the record, so office won't put ${entry.what} there; move it away` : missing });
   }

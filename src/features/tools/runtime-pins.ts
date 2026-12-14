@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { Effect, FileSystem, Result, Schema } from "effect";
 
 import { Lock } from "../../lock-schema.ts";
-import type { HostPlatform } from "../../lock-schema.ts";
 import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { decode } from "../../parse.ts";
@@ -13,17 +12,6 @@ import type { PinnedTool } from "../../schema.ts";
 import { compareVersions } from "../../versions.ts";
 import type { Pin } from "../../versions.ts";
 
-/** The tools `office up` applies: Executor, and sfw while Socket Firewall is on, which `office up` installs on the machine. */
-export function toolsFor(office: Office): Array<PinnedTool> {
-  return office.socketFirewall ? ["executor", "sfw"] : ["executor"];
-}
-
-/** This machine's platform as office.lock names it, or undefined where the office installs nothing. */
-export function hostPlatform(platform = process.platform, arch = process.arch): HostPlatform | undefined {
-  const name = `${platform}-${arch}`;
-
-  return name === "linux-x64" || name === "linux-arm64" || name === "darwin-x64" || name === "darwin-arm64" ? name : undefined;
-}
 
 export const wantedPins = requireRuntimePins;
 
@@ -76,9 +64,9 @@ export const writeApplied = Effect.fn("runtimePins.writeApplied")(function* (off
   yield* fs.writeFileString(appliedPath(office), `${JSON.stringify({ pins, highest: { executor: highest } }, null, 2)}\n`);
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
-/** The tools whose applied pin differs from the wanted one, among those `office up --upgrade` moves: what `office up` applies, and the mise the shared tools run. */
-export function changes(office: Office, from: Lock, to: Lock): Array<{ tool: PinnedTool; from: string; to: string }> {
-  return [...toolsFor(office), "mise" as const].flatMap((tool) => (from[tool].version === to[tool].version && from[tool].digest === to[tool].digest ? [] : [{ tool, from: from[tool].version, to: to[tool].version }]));
+/** The tools whose applied pin differs from the wanted one, among those `office up --upgrade` moves: Executor, and the mise the shared tools run. */
+export function changes(from: Lock, to: Lock): Array<{ tool: PinnedTool; from: string; to: string }> {
+  return (["executor", "mise"] as const).flatMap((tool) => (from[tool].version === to[tool].version && from[tool].digest === to[tool].digest ? [] : [{ tool, from: from[tool].version, to: to[tool].version }]));
 }
 
 export function executorImage(pin: Pin): string {

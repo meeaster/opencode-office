@@ -7,7 +7,6 @@ import { withVersion } from "../../../commands/upgrade.ts";
 import { readUnit, syncUnit, unitMise, unitPackage, writeUnit } from "../../../../test/support/typed-unit.ts";
 import { Effect } from "effect";
 import { publishedView } from "../../../gather.ts";
-import { hostLayout } from "../sfw.ts";
 import { globalConfD } from "../../mise-integration/machine-files.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
@@ -85,11 +84,11 @@ test("sync deletes the fragment of a deselected package, and leaves a file it di
   mode();
   installDemo();
   write(join(office, ".office/mise/own.toml"), '[tools]\njq = "1.7.1"\n');
-  write(join(office, "machine.toml"), '[tools]\njq = "1.7.1"\n');
+  write(join(office, "machine.mise.toml"), '[tools]\njq = "1.7.1"\n');
   await syncMachineUnit(office);
 
-  expect((await run(machineFiles(await readOffice(office)))).map((path) => path.slice(office.length + 1))).toEqual([".office/mise/demo.toml", ".office/mise/opencode.toml", "machine.toml"]);
-  expect(await run(strayFragments(await readOffice(office)))).toEqual([".office/mise/own.toml isn't a fragment office sync wrote, and .office/ is the tool's, so nothing links it; move its tools to machine.toml"]);
+  expect((await run(machineFiles(await readOffice(office)))).map((path) => path.slice(office.length + 1))).toEqual([".office/mise/demo.toml", ".office/mise/opencode.toml", "machine.mise.toml"]);
+  expect(await run(strayFragments(await readOffice(office)))).toEqual([".office/mise/own.toml isn't a fragment office sync wrote, and .office/ is the tool's, so nothing links it; move its tools to machine.mise.toml"]);
 
   writeUnit(office);
 
@@ -241,7 +240,7 @@ test("the built-ins require their shared tools, age with both executables, and B
     imports: 'import { Browser } from "@office/core/browser"; import { AwsEmulator } from "@office/core/aws-emulator";',
     program: 'yield* Browser(); yield* AwsEmulator({ source_reference: false });',
   });
-  expect((await syncUnit(office)).join("\n")).toContain(`not selecting releases of tool aqua:aws/aws-cli, npm:agent-browser yet: Socket Firewall at ${hostLayout(hostFolders(), "").sfw} isn't the copy office installed`);
+  expect((await syncUnit(office)).join("\n")).toContain("not selecting releases of tool aqua:aws/aws-cli, npm:agent-browser yet: Socket Firewall is off for this office");
 
   const admitted = async () => {
     const { config, installed } = await loaded();

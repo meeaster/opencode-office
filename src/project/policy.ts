@@ -1,16 +1,19 @@
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { Effect, FileSystem, Result, Schema } from "effect";
 import { parse } from "yaml";
 
 import { sha256 } from "../lib/hash.ts";
+import { machineFile } from "../machine-file.ts";
 import { OfficeError } from "../office-error.ts";
 import { parseJson } from "../parse.ts";
 
-export const pnpmVersion = "12.28.0";
 export const core = "@office/core";
 export const platform = "@effect/platform-bun";
 export const lockName = "pnpm-lock.yaml";
 export const problem = (message: string) => new OfficeError({ message });
+
+/** Whether `file` is an absolute path outside the project at `root` and outside any node_modules: where the launcher's tools must be. */
+export const outside = (root: string, file: string) => isAbsolute(file) && resolve(file) !== root && !resolve(file).startsWith(`${root}/`) && !file.includes("/node_modules/");
 
 const Marker = Schema.Struct({ office: Schema.Struct({ format: Schema.Literal(1) }) });
 const Versions = Schema.Record(Schema.String, Schema.String);
@@ -115,8 +118,8 @@ export const projectPolicy = Effect.fn("project.policy")(function* (root: string
     return text;
   });
   const manifest = yield* Effect.fromResult(readManifest(yield* required("package.json"), "package.json", true));
-  if (manifest.packageManager !== `pnpm@${pnpmVersion}`) {
-    return yield* problem(`package.json must pin packageManager: pnpm@${pnpmVersion}`);
+  if (manifest.packageManager !== undefined) {
+    return yield* problem(`package.json: remove packageManager; the pnpm line in ${machineFile} chooses pnpm`);
   }
   const yaml = yield* required("pnpm-workspace.yaml");
   const workspace = yield* Effect.try({

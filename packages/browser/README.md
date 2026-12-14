@@ -46,7 +46,7 @@ package changes. Turning the setting off leaves the installation and vault intac
 
 ## agent-browser
 
-`office.ts` registers `npm:agent-browser` at the version the package was tested with. `office.lock` holds the desired release and `office up` installs it. Use `office bump` (or `office upgrade-tools`) to select a release, or pin an exact version at or above the minimum in `machine.toml`. Agent-browser needs Node: a project `mise.toml` supplies it in that project's folders; `machine.toml` can supply it everywhere.
+`office.ts` registers `npm:agent-browser` at the version the package was tested with. `office.lock` holds the desired release and `office up` installs it. Use `office bump` (or `office upgrade-tools`) to select a release, or pin an exact version at or above the minimum in `machine.mise.toml`. Agent-browser needs Node: a project `mise.toml` supplies it in that project's folders; `machine.mise.toml` can supply it everywhere.
 
 The plugin registers only the applied executable, and reloads when the active tools change.
 

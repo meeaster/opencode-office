@@ -8,6 +8,5 @@ export function writeRuntimeLock(office: Office, mise: Pin = defaultPins.mise) {
   return run(writeLock(office.dir, {
     executor: { ...defaultPins.executor, policy: runtimeBinding(office, "executor") },
     mise: { ...mise, policy: runtimeBinding(office, "mise") },
-    sfw: { ...defaultPins.sfw, policy: runtimeBinding(office, "sfw") },
   }));
 }

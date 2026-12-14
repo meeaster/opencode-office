@@ -95,7 +95,7 @@ async function snapshot({ lock = true } = {}) {
     installed: lstatSync(join(office, ".office/packages/office")).ino,
     settings: readIf(join(office, appliedSettingsPath)),
     lock: lock ? readIf(join(office, "office.lock")) : undefined,
-    machine: readIf(join(office, "machine.toml")),
+    machine: readIf(join(office, "machine.mise.toml")),
     record: readIf(hostFolders().machineRecord),
     links: existsSync(conf) ? readdirSync(conf).map(name => [name, readlinkSync(join(conf, name))]) : [],
   };
@@ -196,14 +196,14 @@ test("two packages requiring one npm tool share one demand at the higher minimum
   expect(gathered.entries(tools.providers)).toEqual([]);
 });
 
-test("a short name, its aliases and its backend are one tool: one floor, every executable, every consumer, and machine.toml's pin under any of them", async () => {
+test("a short name, its aliases and its backend are one tool: one floor, every executable, every consumer, and machine.mise.toml's pin under any of them", async () => {
   await seeded();
   requires("alpha", "bun", "1.4.4", "bun");
   requires("beta", "core:bun", "1.5.0", ["bun", "bunx"]);
   requires("gamma", "aws", "2.40.0", "aws");
   requires("delta", "aqua:aws/aws-cli", "2.41.0", ["aws", "aws_completer"]);
   select("alpha", "beta", "gamma", "delta");
-  write(join(office, "machine.toml"), '[tools]\n"core:bun" = "1.5.2"\nnode = "lts"\nzig = ["0.17.1", "0.15.2"]\n');
+  write(join(office, "machine.mise.toml"), '[tools]\n"core:bun" = "1.5.2"\nnode = "lts"\nzig = ["0.17.1", "0.15.2"]\n');
 
   const { config, gathered } = await pinnedSelection();
   const admission = await runEffect(admitTools(config, gathered.packages).pipe(Effect.provide(unitMise(office))));
@@ -215,10 +215,10 @@ test("a short name, its aliases and its backend are one tool: one floor, every e
   ]);
   // The owner's other entries, not one exact version, are no tool's hold and stay as written.
   expect([...admission.holds]).toEqual([["core:bun", { key: "core:bun", version: "1.5.2" }]]);
-  expect(readFileSync(join(office, "machine.toml"), "utf8")).toContain('node = "lts"');
+  expect(readFileSync(join(office, "machine.mise.toml"), "utf8")).toContain('node = "lts"');
 });
 
-/** Arranges each case, syncs, and checks it is refused before publication with `message`, leaving everything as `before` but machine.toml; up's gathering refuses too. */
+/** Arranges each case, syncs, and checks it is refused before publication with `message`, leaving everything as `before` but machine.mise.toml; up's gathering refuses too. */
 async function refused(cases: Array<[() => void, Array<string>, string]>) {
   await seeded();
   requires("alpha", "bun", "1.4.4", "bun");
@@ -231,8 +231,8 @@ async function refused(cases: Array<[() => void, Array<string>, string]>) {
     select(...selected);
     await expectSyncRefusal(office, message);
     expectOfficeError(await failureOf(unitProject(office).pipe(Effect.provide(unitMise(office)))), message);
-    expect(await snapshot()).toEqual({ ...before, machine: readIf(join(office, "machine.toml")) });
-    rmSync(join(office, "machine.toml"), { force: true });
+    expect(await snapshot()).toEqual({ ...before, machine: readIf(join(office, "machine.mise.toml")) });
+    rmSync(join(office, "machine.mise.toml"), { force: true });
   }
 }
 
@@ -252,18 +252,18 @@ test("a requirement its provider or mise can't serve is refused before publicati
   ]);
 });
 
-const machine = (text: string) => () => write(join(office, "machine.toml"), text);
+const machine = (text: string) => () => write(join(office, "machine.mise.toml"), text);
 
-const notOneVersion = (shown: string) => `machine.toml gives tool bun ${shown}, which isn't one exact version, and package alpha and package opencode require it as core:bun: pin one exact version there, or remove the entry`;
+const notOneVersion = (shown: string) => `machine.mise.toml gives tool bun ${shown}, which isn't one exact version, and package alpha and package opencode require it as core:bun: pin one exact version there, or remove the entry`;
 
-test("machine.toml must hold each tool once, at one exact version meeting all minima, in a form mise can load separately", async () => {
+test("machine.mise.toml must hold each tool once, at one exact version meeting all minima, in a form mise can load separately", async () => {
   await refused([
-    [machine('[tools]\n"core:bun" = "1.4.0"\n'), ["alpha"], "machine.toml pins tool core:bun 1.4.0, below the 1.4.4 package alpha needs, 1.4.4 package opencode needs; raise or remove the pin there"],
-    [machine('[tools]\nbun = "1.4.5"\n"core:bun" = "1.4.4"\n'), ["alpha"], "machine.toml pins tool core:bun twice, as bun and as core:bun, which package alpha and package opencode require; keep one entry"],
+    [machine('[tools]\n"core:bun" = "1.4.0"\n'), ["alpha"], "machine.mise.toml pins tool core:bun 1.4.0, below the 1.4.4 package alpha needs, 1.4.4 package opencode needs; raise or remove the pin there"],
+    [machine('[tools]\nbun = "1.4.5"\n"core:bun" = "1.4.4"\n'), ["alpha"], "machine.mise.toml pins tool core:bun twice, as bun and as core:bun, which package alpha and package opencode require; keep one entry"],
     // mise takes 1.4 as a prefix of several releases: no hold.
-    [machine('[tools]\nbun = "1.4"\n'), ["alpha"], "machine.toml gives tool bun 1.4, a prefix mise matches against several releases, and package alpha and package opencode require it as core:bun: pin one exact release there, such as 1.4.4, or remove the entry"],
+    [machine('[tools]\nbun = "1.4"\n'), ["alpha"], "machine.mise.toml gives tool bun 1.4, a prefix mise matches against several releases, and package alpha and package opencode require it as core:bun: pin one exact release there, such as 1.4.4, or remove the entry"],
     // An inline [tools] office can't take one entry out of, line by line.
-    [machine('tools = { bun = "1.4.5", zig = "0.15.2" }\n'), ["alpha"], 'machine.toml holds tool bun in a form office can\'t leave out of what mise loads; write each as key = "version" under [tools]'],
+    [machine('tools = { bun = "1.4.5", zig = "0.15.2" }\n'), ["alpha"], 'machine.mise.toml holds tool bun in a form office can\'t leave out of what mise loads; write each as key = "version" under [tools]'],
     [machine('[tools]\nbun = "latest"\n'), ["alpha"], notOneVersion('"latest"')],
     [machine('[tools]\nbun = ["1.4.4", "1.4.5"]\n'), ["alpha"], notOneVersion('["1.4.4","1.4.5"]')],
     [machine('[tools]\nbun = { version = "prefix:1.4" }\n'), ["alpha"], notOneVersion('{"version":"prefix:1.4"}')],
@@ -346,12 +346,12 @@ test("office bump runs one isolated dry run with the project's ages, ignoring am
   expect(await snapshot({ lock: false })).toEqual(before);
 });
 
-test("machine.toml's exact pin is held outside the batch once mise lists it; a selection never lowers office.lock; a release below a minimum or a missing one records nothing", async () => {
+test("machine.mise.toml's exact pin is held outside the batch once mise lists it; a selection never lowers office.lock; a release below a minimum or a missing one records nothing", async () => {
   await seeded();
   requires("alpha", openspec, "2.1.0");
   requires("gamma", "bun", "1.4.4", "bun");
   select("alpha", "gamma");
-  write(join(office, "machine.toml"), `[tools]\n"${openspec}" = { version = "2.1.0", postinstall = "true" }\n`);
+  write(join(office, "machine.mise.toml"), `[tools]\n"${openspec}" = { version = "2.1.0", postinstall = "true" }\n`);
   await syncUnit(office);
   const project = await readUnit(office);
   const select2 = (mise: ReturnType<typeof fakeMise>) => runEffect(bump(project, { mise: { argv: ["mise"] } }).pipe(Effect.provide(mise.layer)));
@@ -360,7 +360,7 @@ test("machine.toml's exact pin is held outside the batch once mise lists it; a s
   const held = fakeMise({ bun: "1.4.5" }, { releases });
   expect((await select2(held)).lines).toEqual([
     "office.lock: selected tool core:bun 1.4.5 for package gamma and package opencode",
-    `machine.toml holds tool ${openspec} at 2.1.0`,
+    `machine.mise.toml holds tool ${openspec} at 2.1.0`,
     `office.lock: selected tool ${openspec} 2.1.0 for package alpha`,
   ]);
   expect(held.work().map(call => call.operation)).toEqual(["listsRelease", "plan"]);
@@ -369,7 +369,7 @@ test("machine.toml's exact pin is held outside the batch once mise lists it; a s
   expect(lockedTools(project)).toEqual({ "core:bun": "1.4.5", [openspec]: "2.1.0" });
 
   const repeat = fakeMise({ bun: "1.4.5" }, { releases });
-  expect((await select2(repeat)).lines).toEqual([`machine.toml holds tool ${openspec} at 2.1.0`]);
+  expect((await select2(repeat)).lines).toEqual([`machine.mise.toml holds tool ${openspec} at 2.1.0`]);
   expect(repeat.work().map(call => call.operation)).toEqual(["listsRelease", "plan"]);
 
   expect((await select2(fakeMise({ "core:bun": "1.4.4" }, { releases }))).lines).toContain("kept tool core:bun at 1.4.5 in office.lock: mise selected the older 1.4.4");
@@ -380,7 +380,7 @@ test("machine.toml's exact pin is held outside the batch once mise lists it; a s
     [fakeMise({ bat: "0.26.1" }, { releases }), "FAILED mise selected no release of tool core:bun, which package gamma and package opencode require; office.lock is left as it was"],
     [fakeMise({}, { releases, failure: new MiseUnreadable({ json: true, issues: ["mise planned bun twice"], stderr: "" }) }), "FAILED mise planned bun twice; office.lock is left as it was"],
     [fakeMise({}, { releases, failure: miseFailure("mise ERROR network down", 1) }), "FAILED mise couldn't plan the tools' releases (exit 1): mise ERROR network down; office.lock is left as it was"],
-    [fakeMise({ "core:bun": "1.4.5" }, { releases: { [openspec]: ["2.1.0-beta.1", "2.1.0.1"] } }), `FAILED machine.toml holds tool ${openspec} at 2.1.0, which isn't one of the releases mise lists for ${openspec}; package alpha requires it: pin one exact release there, or remove the entry; office.lock is left as it was`],
+    [fakeMise({ "core:bun": "1.4.5" }, { releases: { [openspec]: ["2.1.0-beta.1", "2.1.0.1"] } }), `FAILED machine.mise.toml holds tool ${openspec} at 2.1.0, which isn't one of the releases mise lists for ${openspec}; package alpha requires it: pin one exact release there, or remove the entry; office.lock is left as it was`],
   ] as const) {
     const selection = await select2(mise);
 

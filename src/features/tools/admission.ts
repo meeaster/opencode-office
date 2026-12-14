@@ -4,19 +4,18 @@
 // applicable minimum), the union of the executables they name, and every consumer's age. A
 // package's own provision of a tool is that tool by its literal name. One release per tool must
 // satisfy every applicable minimum, one package at most provides a tool, no two tools expose the
-// same executable, and an owner's entry for a required tool in machine.toml must be one exact
+// same executable, and an owner's entry for a required tool in machine.mise.toml must be one exact
 // version at or above every minimum: it is then that tool's hold. Gathering reports these problems,
 // so sync refuses the candidate and up refuses to start, both naming who is involved.
-import { join } from "node:path";
-import { Effect, FileSystem, Result, Schema, SchemaGetter } from "effect";
-import { Toml } from "effect/encoding";
+import { Effect, Result, Schema, SchemaGetter } from "effect";
 
 import type { SettingValue } from "../../../sdk/index.ts";
 import type { PackageProblem } from "../../loader/sources/selection.ts";
 import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
-import { machineFile, withoutTools } from "../mise-integration/delivery.ts";
+import { withoutTools } from "../mise-integration/delivery.ts";
+import { exactVersion, machineFile, readMachineFile, releaseParts } from "../../machine-file.ts";
 import type { ToolPackage } from "../../runtime-policy.ts";
 import { compareToolVersions } from "./versions.ts";
 import { canonicalTool, officeRegistry } from "./registry.ts";
@@ -28,7 +27,7 @@ export type Consumer = { package: string; name: string; minimum: string };
 /** A tool the applicable requirements ask for, by its backend-qualified name: its floor, who asks, and every executable they name. */
 export type Demand = { name: string; floor: string; consumers: Array<Consumer>; bin: Array<string> };
 
-/** The owner's exact choice of a required tool in machine.toml, under the key it is written with. */
+/** The owner's exact choice of a required tool in machine.mise.toml, under the key it is written with. */
 type Hold = { key: string; version: string };
 
 type ToolProblem = PackageProblem & { named: true };
@@ -42,8 +41,6 @@ export type Admission = { demands: Map<string, Demand>; managed: Array<Demand>; 
 /** A tool one package installs itself, at the exact version its setting holds. */
 type Provided = { name: string; package: string; version: SettingValue | undefined; setting: string; bin: ReadonlyArray<string> };
 
-// One exact version as mise writes one: no range, prefix (`prefix:`), `latest`, `lts` or ref.
-const exactVersion = /^v?\d[0-9A-Za-z._+-]*$/;
 
 function byName(packages: ReadonlyArray<ToolPackage>): Array<ToolPackage> {
   return packages.toSorted((a, b) => a.entry.name.localeCompare(b.entry.name));
@@ -72,9 +69,6 @@ function lowConsumers(consumers: ReadonlyArray<Consumer>): string {
   return consumers.map(consumer => `${consumer.minimum} package ${consumer.package} needs`).join(", ");
 }
 
-// The owner's machine.toml as far as holds go: its [tools] entries, each read on its own.
-const MachineTools = Schema.Struct({ tools: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
-
 // One exact version, alone or as a mapping's `version` beside the owner's other options.
 const ExactVersion = Schema.String.check(Schema.isPattern(exactVersion));
 
@@ -83,34 +77,6 @@ const HeldEntry = Schema.Union([
   Schema.Struct({ version: ExactVersion }).pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform(entry => entry.version), encode: SchemaGetter.transform(version => ({ version })) })),
 ]);
 
-/** The office's machine.toml: its text and [tools] entries; undefined when there is none. Fails with why it can't be read. */
-const ownerTools = Effect.fnUntraced(function* (office: Office) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = join(office.dir, machineFile);
-  const bytes = yield* fs.readFile(path).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)), Effect.mapError(error => new OfficeError({ message: error.message })));
-
-  if (bytes === undefined) {
-    return undefined;
-  }
-  const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
-  const document = Toml.parse(text);
-
-  if (Result.isFailure(document)) {
-    return yield* new OfficeError({ message: document.failure.message });
-  }
-  const read = decode(MachineTools, document.success, openDecodeOptions);
-
-  if (Result.isFailure(read)) {
-    return yield* new OfficeError({ message: "its [tools] isn't a table" });
-  }
-
-  return { text, tools: read.success.tools };
-});
-
-/** How many dotted parts a version's release number has: 2 for 1.4, 3 for v1.4.4-rc.1. */
-function parts(version: string): number {
-  return version.replace(/^v/, "").split(/[-+]/)[0].split(".").length;
-}
 
 /**
  * Everything admission establishes about the packages' `@office/tools` claims. `registry` reads
@@ -188,7 +154,7 @@ export const admitTools = Effect.fn("admission.admitTools")(function* (office: O
   const keys = new Map<string, string>();
   const managed = [...demands.values()].filter(demand => !providedNames.has(demand.name));
 
-  const owner = managed.length ? yield* ownerTools(office).pipe(Effect.catch(error => Effect.sync(() => {
+  const owner = managed.length ? yield* readMachineFile(office.dir).pipe(Effect.catch(error => Effect.sync(() => {
     problems.push({ packages: managed.flatMap(demand => demand.consumers.map(consumer => consumer.package)), named: true, message: `${machineFile} can't be read, so the owner's choices for the tools packages require are unknown: ${error.message}` });
 
     return undefined;
@@ -229,7 +195,7 @@ export const admitTools = Effect.fn("admission.admitTools")(function* (office: O
       continue;
     }
 
-    const prefix = demand.consumers.find(consumer => parts(held.success) < parts(consumer.minimum));
+    const prefix = demand.consumers.find(consumer => releaseParts(held.success) < releaseParts(consumer.minimum));
 
     if (prefix !== undefined) {
       problems.push({ packages: consumers, named: true, message: `${machineFile} gives tool ${key} ${held.success}, a prefix mise matches against several releases, and ${consumersThat(demand, "requires", "require")} it as ${demand.name}: pin one exact release there, such as ${prefix.minimum}, or remove the entry` });
@@ -271,7 +237,7 @@ export const admitTools = Effect.fn("admission.admitTools")(function* (office: O
   return { demands, managed, holds, problems } satisfies Admission;
 });
 
-/** The keys of the owner's machine.toml entries that hold shared tools the packages require. */
+/** The keys of the owner's machine.mise.toml entries that hold shared tools the packages require. */
 export const heldKeys = Effect.fn("admission.heldKeys")(function* (office: Office, packages: ReadonlyArray<ToolPackage>) {
   return new Set([...(yield* admitTools(office, packages)).holds.values()].map(hold => hold.key));
 });

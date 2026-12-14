@@ -17,7 +17,7 @@ test("frozen installation uses the locked revision and refuses a stale ref, anot
   try {
     mkdirSync(root);
     const manifest = JSON.stringify({
-      name: "studio", private: true, office: { format: 1 }, packageManager: "pnpm@12.28.0",
+      name: "studio", private: true, office: { format: 1 },
       dependencies: { "@office/core": "git+https://example.org/core.git#main", effect: "4.2.1", "@effect/platform-bun": "4.2.1" },
     });
     write("package.json", manifest);

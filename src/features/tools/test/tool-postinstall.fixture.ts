@@ -64,7 +64,9 @@ case "$1" in
     fi
     ;;
   where) echo "$MISE_DATA_DIR" ;;
-  which) [ -f "$MISE_DATA_DIR/bin/$2" ] && echo "$MISE_DATA_DIR/bin/$2" ;;
+  which)
+    case "$3" in --tool=github:SocketDev/sfw-free@*) echo '${join(f.env.XDG_DATA_HOME, "office/host-tools/bin/sfw")}'; exit 0 ;; esac
+    [ -f "$MISE_DATA_DIR/bin/$2" ] && echo "$MISE_DATA_DIR/bin/$2" ;;
   *) exit 1 ;;
 esac
 `);
@@ -79,24 +81,12 @@ esac
   };
 }
 
+/** Socket Firewall on in machine.mise.toml, installed at its stable link, with this machine managed by the office. */
 async function recordFirewall(f: LifecycleProject) {
-  const path = join(f.env.OFFICE_MACHINE_DIR, "sfw/sfw");
-  const script = '#!/bin/sh\nexec "$@"\n';
-  const digest = sha256(script);
+  const path = join(f.env.XDG_DATA_HOME, "office/host-tools/bin/sfw");
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, script, { mode: 0o755 });
-  writeFileSync(f.env.OFFICE_MACHINE_RECORD, JSON.stringify({
-    office: { name: "studio", dir: f.dir }, consented: "fixture",
-    files: [{ kind: "file", path, package: null, sha256: digest }],
-  } satisfies MachineRecord));
-  await run(editLock(f.dir, sections => {
-    if (!sections.runtime) {
-      throw new Error("missing runtime pins");
-    }
-    const checksum = `sha256:${digest}`;
-    sections.runtime.sfw = {
-      ...sections.runtime.sfw, version: "1.16.1", digest: checksum,
-      platforms: { "linux-x64": checksum, "linux-arm64": checksum, "darwin-x64": checksum, "darwin-arm64": checksum },
-    };
-  }));
+  writeFileSync(path, '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
+  f.write("machine.mise.toml", '[tools]\n"github:SocketDev/sfw-free" = "1.16.1"\n');
+  mkdirSync(dirname(f.env.OFFICE_MACHINE_RECORD), { recursive: true });
+  writeFileSync(f.env.OFFICE_MACHINE_RECORD, JSON.stringify({ office: { name: "studio", dir: f.dir }, consented: "fixture", files: [] } satisfies MachineRecord));
 }

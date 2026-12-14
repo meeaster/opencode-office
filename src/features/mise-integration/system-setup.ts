@@ -2,10 +2,10 @@
 // manages its machine: the system setup the office's own files declare, and the managed OpenCode
 // server running with older settings.
 //
-// System setup. The packages' system recipes (src/features/mise-integration/system.ts) and the office's machine.toml
+// System setup. The packages' system recipes (src/features/mise-integration/system.ts) and the office's machine.mise.toml
 // declare mise `[bootstrap]` packages and files, such as Chrome from apt or the headers a tool
 // builds against. Setup asks mise what they would change, with mise reading only the office's own
-// files: a scratch MISE_CONFIG_DIR whose conf.d links the office's fragments and machine.toml, an
+// files: a scratch MISE_CONFIG_DIR whose conf.d links the office's fragments and machine.mise.toml, an
 // empty system config folder, from `/`. So bootstrap resources of the user's own mise config, of
 // another tool or of a project are never planned or applied here. Each applying block's prepare
 // script answers `--check` without sudo or network. With nothing to do it asks nothing. Otherwise
@@ -199,7 +199,7 @@ export const systemStep = Effect.fn("mise.systemStep")(function* (office: Office
     return "ready" satisfies SystemOutcome;
   }
 
-  yield* say(`the office's packages and machine.toml declare system packages and files this machine lacks:\n${list(status.pending)}`, "System setup: ");
+  yield* say(`the office's packages and machine.mise.toml declare system packages and files this machine lacks:\n${list(status.pending)}`, "System setup: ");
 
   if (ask === undefined) {
     yield* deferred("not applied without a terminal, as it needs sudo; rerun office setup in a terminal to apply it. Tools that build against these packages can fail to install until then");

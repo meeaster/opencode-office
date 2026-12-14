@@ -78,7 +78,7 @@ export const bumpCommand = Command.make("bump", {}, () => Effect.gen(function* (
     yield* exitStatus(1);
   }
 })).pipe(
-  Command.withDescription("select a release of each mise tool the packages require, meeting the project and package release ages, and record it in office.lock; installs nothing. machine.toml's exact pins are held"),
+  Command.withDescription("select a release of each mise tool the packages require, meeting the project and package release ages, and record it in office.lock; installs nothing. machine.mise.toml's exact pins are held"),
   Command.withShortDescription("select a release of each mise tool the packages require and record it in office.lock; installs nothing"),
   Command.withGlobalFlags([OfficeFlag]),
 );

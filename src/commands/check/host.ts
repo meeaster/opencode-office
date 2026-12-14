@@ -8,7 +8,9 @@ import { officeCommands, officeTool, officeToolNamed, required } from "../../fea
 import type { OfficeCommand, OfficeTool } from "../../features/tools/host-tools.ts";
 import { claim } from "../../features/machine/record.ts";
 import { hostWrappers, wrappedCommands } from "../../features/tools/sfw.ts";
-import { machineFile } from "../../features/mise-integration/delivery.ts";
+import { installedSfw, sfwVersion } from "../../features/tools/firewall.ts";
+import { sfwLink } from "../../features/tools/tools-root.ts";
+import { machineFile } from "../../machine-file.ts";
 import { toolPins } from "../../features/mise-integration/mise-toml.ts";
 import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
@@ -80,7 +82,7 @@ export const officeToolChecks = Effect.fn("check.officeToolChecks")(function* (o
   }
 
   if (duplicates.length > 0) {
-    yield* report("warn", "office tools", `${duplicates.join("; ")}, which the office package now requires as shared tools: machine.toml's exact pin holds office bump's selection, and mise.toml's applies only in the office folder, where agents can run another version than the office CLI does; you can remove these pins unless one holds a tool back on purpose`);
+    yield* report("warn", "office tools", `${duplicates.join("; ")}, which the office package now requires as shared tools: machine.mise.toml's exact pin holds office bump's selection, and mise.toml's applies only in the office folder, where agents can run another version than the office CLI does; you can remove these pins unless one holds a tool back on purpose`);
   }
 });
 
@@ -94,14 +96,14 @@ function hours(age: string): number | undefined {
 const MiseSettings = Schema.Struct({ settings: Schema.Struct({ minimum_release_age: Schema.String }) });
 
 /**
- * Notes on the project's `tools`, none a failure: a `[settings] minimum_release_age` in the office's machine.toml or mise.toml
+ * Notes on the project's `tools`, none a failure: a `[settings] minimum_release_age` in the office's machine.mise.toml or mise.toml
  * other than the office's, which MISE_MINIMUM_RELEASE_AGE in the office's environment overrides.
  */
 export const toolsNotes = Effect.fn("check.toolsNotes")(function* (office: Office) {
   const { tools } = office;
   const notes: Array<string> = [];
 
-  for (const name of ["machine.toml", "mise.toml"]) {
+  for (const name of ["machine.mise.toml", "mise.toml"]) {
     const text = yield* readIfAny(join(office.dir, name));
 
     if (text === undefined) {
@@ -151,8 +153,15 @@ export const firewallChecks = Effect.fn("check.firewallChecks")(function* (offic
   const folders = yield* machineFolders;
   const wrappers = hostWrappers(folders);
   const envFile = folders.envFile;
+  const version = yield* sfwVersion(office);
 
-  yield* report(true, "Socket Firewall", `on: ${wrappedCommands.join(", ")} and mise installs go through sfw, from ${wrappers} first on PATH in ${envFile} (each file is on its machine line below); ${ages}`);
+  if ((yield* installedSfw(office)) === undefined) {
+    yield* report(false, "Socket Firewall", `on, but sfw ${version} from ${machineFile} isn't installed at ${sfwLink(folders)}, so the wrappers refuse to run downloads; office up installs it`);
+
+    return;
+  }
+
+  yield* report(true, "Socket Firewall", `on: ${wrappedCommands.join(", ")} and mise installs go through sfw ${version} from ${machineFile}, from ${wrappers} first on PATH in ${envFile} (each file is on its machine line below); ${ages}`);
 });
 
 /**

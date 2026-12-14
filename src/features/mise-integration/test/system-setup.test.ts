@@ -134,7 +134,7 @@ describe("in a synced office whose demo system recipe is on", () => {
     const mise = machine({ check: ok(), plan: withHook });
 
     expect(await runEffect(step(loaded, installed, { mise: "mise", ask: undefined }, mise))).toBe("deferred");
-    expect(printed[0]).toBe(`System setup: the office's packages and machine.toml declare system packages and files this machine lacks:\n  - package demo: ${ready()} is missing, though mise has nothing left to install`);
+    expect(printed[0]).toBe(`System setup: the office's packages and machine.mise.toml declare system packages and files this machine lacks:\n  - package demo: ${ready()} is missing, though mise has nothing left to install`);
 
     write(ready(), "");
 
@@ -196,7 +196,7 @@ describe("in a synced office whose demo system recipe is on", () => {
 
 test("a fresh machine: setup lists what is pending, applies it in the office's scope on yes, and checks that nothing is left", async () => {
   makeOffice();
-  write(join(office, "machine.toml"), '[tools]\n\n[bootstrap.packages]\n"apt:libclang-dev" = { os = "linux" }\n');
+  write(join(office, "machine.mise.toml"), '[tools]\n\n[bootstrap.packages]\n"apt:libclang-dev" = { os = "linux" }\n');
 
   const { loaded, installed } = await prepare();
   // The apply installs what the ready path stands for.
@@ -204,25 +204,25 @@ test("a fresh machine: setup lists what is pending, applies it in the office's s
   const questions: Array<string> = [];
 
   expect(await runEffect(step(loaded, installed, { mise: "/opt/mise", ask: (text) => (questions.push(text), Effect.succeed("yes")) }, applying))).toBe("applied");
-  expect(printed[0]).toBe(`System setup: the office's packages and machine.toml declare system packages and files this machine lacks:\n  - package demo: add Google's repository\n  - package apt:demo-browser: create (now missing)\n  - package apt:libclang-dev: create (now missing)`);
+  expect(printed[0]).toBe(`System setup: the office's packages and machine.mise.toml declare system packages and files this machine lacks:\n  - package demo: add Google's repository\n  - package apt:demo-browser: create (now missing)\n  - package apt:libclang-dev: create (now missing)`);
   expect(questions).toHaveLength(1);
 
   // mise reads only the office's files, in the order its global conf.d links them, to plan and to apply.
-  const files = [join(office, ".office/mise/demo.toml"), join(office, ".office/mise/opencode.toml"), join(office, "machine.toml")];
+  const files = [join(office, ".office/mise/demo.toml"), join(office, ".office/mise/opencode.toml"), join(office, "machine.mise.toml")];
 
   expect(applying.calls).toEqual([{ operation: "bootstrapPlan", args: ["/opt/mise", files] }, { operation: "bootstrap", args: ["/opt/mise", files] }, { operation: "bootstrapPlan", args: ["/opt/mise", files] }]);
   expect(printed.at(-1)).toBe("System setup: applied, and nothing is left to do");
 });
 
-test("machine.toml's packages alone are offered, without any package recipe", async () => {
+test("machine.mise.toml's packages alone are offered, without any package recipe", async () => {
   makeOffice({ demo: false });
-  write(join(office, "machine.toml"), '[tools]\n\n[bootstrap.packages]\n"apt:nasm" = { os = "linux" }\n');
+  write(join(office, "machine.mise.toml"), '[tools]\n\n[bootstrap.packages]\n"apt:nasm" = { os = "linux" }\n');
 
   const { loaded, installed } = await prepare();
   const mise = fakeMise({ bootstrap: plan({ "apt:nasm": "create" }) });
 
   expect(await runEffect(step(loaded, installed, { mise: "mise", ask: undefined }, mise))).toBe("deferred");
-  expect(mise.calls).toEqual([{ operation: "bootstrapPlan", args: ["mise", [join(office, ".office/mise/opencode.toml"), join(office, "machine.toml")]] }]);
+  expect(mise.calls).toEqual([{ operation: "bootstrapPlan", args: ["mise", [join(office, ".office/mise/opencode.toml"), join(office, "machine.mise.toml")]] }]);
 });
 
 test("setup leaves the machine alone without consent, or with nothing declared", async () => {

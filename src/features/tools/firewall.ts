@@ -1,46 +1,21 @@
 import { basename } from "node:path";
 
-import { Effect, FileSystem, Result } from "effect";
+import { Effect, FileSystem } from "effect";
 
-import { isFailure } from "../../lib/change.ts";
-import type { Change } from "../../lib/change.ts";
 import { sha256 } from "../../lib/hash.ts";
+import { entryVersion, machineFile, readMachineFile, sfwCommand, sfwTool } from "../../machine-file.ts";
 import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
-import type { Lock } from "../../lock-schema.ts";
-import { defaultPins } from "../../versions.ts";
-import { hostPlatform, readApplied, wantedPins } from "./runtime-pins.ts";
-import { fileState, occupied } from "../machine/owned-files.ts";
-import type { MachineLine, WantedFile, WantedFiles } from "../machine/owned-files.ts";
-import { machineFolders } from "../machine/paths.ts";
-import type { MachineFolders } from "../machine/paths.ts";
-import { claim, consentCommand, holdingRecord, replaceReceipt } from "../machine/record.ts";
 import type { MachineFile } from "../machine/record.ts";
+import type { WantedFile, WantedFiles } from "../machine/owned-files.ts";
+import { machineFolders } from "../machine/paths.ts";
+import { claim, consentCommand } from "../machine/record.ts";
+import { installSfw as installSfwTool } from "./bootstrap.ts";
 import { Mise } from "./mise/mise.ts";
 import type { Program } from "./mise/mise.ts";
-import { platformAsset } from "./releases.ts";
 import { hostLayout, hostWrappers, wrapperFiles } from "./sfw.ts";
+import { sfwLink } from "./tools-root.ts";
 import { behindSfw, behindSfwVariable, path as pathVariable } from "../../lib/env.ts";
-import { downloadFile } from "./download.ts";
-import { runCommand } from "./process.ts";
-
-/** The sfw pin `office up` runs: the one it last applied, else office.lock's, else the tool's default. */
-const appliedSfw = Effect.fnUntraced(function* (office: Office) {
-  const applied = (yield* readApplied(office))?.pins.sfw;
-
-  if (applied !== undefined) {
-    return applied;
-  }
-
-  return yield* wantedPins(office).pipe(Effect.map(pins => pins.sfw), Effect.orElseSucceed(() => defaultPins.sfw));
-});
-
-/** The SHA-256 of a pin's release file for this machine, in hex, or undefined where office installs no sfw. */
-function sfwDigest(pin: Lock["sfw"]): string | undefined {
-  const platform = hostPlatform();
-
-  return platform === undefined ? undefined : pin.platforms?.[platform]?.replace(/^sha256:/, "");
-}
 
 export const wantedFirewall = Effect.fn("firewall.wantedFirewall")(function* (office: Office) {
   const wanted: Array<WantedFile> = [];
@@ -53,7 +28,6 @@ export const wantedFirewall = Effect.fn("firewall.wantedFirewall")(function* (of
   const folders = yield* machineFolders;
   const mise = yield* (yield* Mise).executable;
   const files = wrapperFiles(hostLayout(folders, mise ?? ""));
-  const digest = sfwDigest(yield* appliedSfw(office));
 
   wanted.push({ file: { kind: "file", path: files.script.path, package: null, sha256: sha256(files.script.text) }, what: "the Socket Firewall wrapper script", made: "", text: files.script.text });
 
@@ -67,42 +41,43 @@ export const wantedFirewall = Effect.fn("firewall.wantedFirewall")(function* (of
     problems.push(`no mise program found on PATH or in office's host-tools, so ${files.mise.path} isn't written and mise installs don't go through Socket Firewall; install mise (office setup --install-deps) and run office sync`);
   }
 
-  if (digest !== undefined) {
-    wanted.push({ file: { kind: "file", path: hostLayout(folders, "").sfw, package: null, sha256: digest }, what: "Socket Firewall", made: "", text: undefined });
-  }
-
   return { wanted, problems } satisfies WantedFiles;
 });
 
-/** How to run a mise install: behind the office's Socket Firewall when office installed it, else mise itself. */
-export const miseInstallCommand = Effect.fn("firewall.miseInstallCommand")(function* (office: Office, mise: string) {
-  const direct: Program = { argv: [mise] };
-
+/** The office's sfw, through its stable link, when Socket Firewall is on and the link leads to it; else undefined. */
+export const installedSfw = Effect.fn("firewall.installedSfw")(function* (office: Office) {
   if (!office.socketFirewall) {
-    return direct;
+    return undefined;
   }
-  const current = yield* claim(office);
-  const folders = yield* machineFolders;
-  const sfw = hostLayout(folders, "").sfw;
-  const installed = current.kind === "ours" ? current.record.files.find(file => file.path === sfw) : undefined;
-  const state = installed === undefined ? "missing" : yield* fileState(installed);
+  const fs = yield* FileSystem.FileSystem;
+  const link = sfwLink(yield* machineFolders);
+  const info = yield* fs.stat(link).pipe(Effect.orElseSucceed(() => undefined));
 
-  if (state === "missing") {
-    return direct;
+  return info?.type === "File" && (info.mode & 0o111) !== 0 ? link : undefined;
+});
+
+/**
+ * How to run a mise install: behind mise's install of the Socket Firewall the machine file names,
+ * refused while it isn't installed; mise itself only with the firewall off.
+ */
+export const miseInstallCommand = Effect.fn("firewall.miseInstallCommand")(function* (office: Office, mise: string) {
+  const version = yield* sfwVersion(office);
+
+  if (version === undefined) {
+    return { argv: [mise] } satisfies Program;
   }
+  const sfw = yield* (yield* Mise).installedExecutable(mise, sfwTool, version, sfwCommand);
 
-  if (state !== "present") {
-    return yield* new OfficeError({ message: `Socket Firewall at ${sfw} changed since office installed it; restore it before running mise installs` });
+  if (sfw === undefined) {
+    return yield* new OfficeError({ message: `Socket Firewall ${version} from ${machineFile} isn't installed, so mise installs nothing unscreened; office install or office up installs it` });
   }
   const path = yield* pathVariable;
+  const wrappers = hostWrappers(yield* machineFolders);
   const behind = { [behindSfwVariable]: "1" };
-  const screened = path === "" ? behind : { ...behind, PATH: path.split(":").filter(dir => dir !== hostWrappers(folders)).join(":") };
+  const screened = path === "" ? behind : { ...behind, PATH: path.split(":").filter(dir => dir !== wrappers).join(":") };
 
   return { argv: (yield* behindSfw) ? [mise] : [sfw, mise], env: screened } satisfies Program;
 });
-
-/** Whether a wanted file is sfw, which `office up` installs rather than sync. */
-const isSfw = (folders: MachineFolders) => (file: MachineFile) => file.path === hostLayout(folders, "").sfw;
 
 /** Removes the sfw folders when removing their files left them empty. */
 export const removeEmptyFirewallFolders = Effect.fn("firewall.removeEmptyFirewallFolders")(function* () {
@@ -121,113 +96,47 @@ export const removeEmptyFirewallFolders = Effect.fn("firewall.removeEmptyFirewal
 
 export const firewallRemovalReason = Effect.fn("firewall.firewallRemovalReason")(function* (office: Office, file: MachineFile) {
   if (file.path.startsWith(`${hostLayout(yield* machineFolders, "").root}/`)) {
-    return office.socketFirewall ? "as office no longer writes it" : "as office.ts turns Socket Firewall off";
+    return office.socketFirewall ? "as office no longer writes it" : `as ${machineFile} turns Socket Firewall off`;
   }
 
   return undefined;
 });
 
-export const firstFirewallInstallNotice = Effect.fn("firewall.firstFirewallInstallNotice")(function* (office: Office, lines: ReadonlyArray<Change>, files: ReadonlyArray<MachineFile>) {
-  const folders = yield* machineFolders;
-
-  if (office.socketFirewall && lines.some((line) => !isFailure(line) && line.startsWith(`wrote ${hostLayout(folders, "").script}`)) && !files.some(isSfw(folders))) {
-    return `Socket Firewall itself isn't installed yet, so the wrappers refuse to run downloads: office up installs sfw ${(yield* appliedSfw(office)).version}`;
-  }
-
-  return undefined;
-});
-
-export const missingSfw = Effect.fn("firewall.missingSfw")(function* (office: Office, file: MachineFile) {
-  if (isSfw(yield* machineFolders)(file)) {
-    return `not installed; office up installs sfw ${(yield* appliedSfw(office)).version}, and until then the wrappers refuse to run downloads`;
-  }
-
-  return undefined;
-});
-
-/** sfw's line: the version installed against the one office up applied and the one office.lock pins. */
-export const sfwLine = Effect.fn("firewall.sfwLine")(function* (office: Office, file: MachineFile, mode: "record-only" | "wanted") {
-  if (!isSfw(yield* machineFolders)(file) || (mode === "record-only" && !office.socketFirewall)) {
+/** The sfw version the machine file names, or undefined when Socket Firewall is off. */
+export const sfwVersion = Effect.fn("firewall.sfwVersion")(function* (office: Office) {
+  if (!office.socketFirewall) {
     return undefined;
   }
+  const version = entryVersion((yield* readMachineFile(office.dir))?.tools[sfwTool]);
 
-  const state = yield* fileState(file);
-  const name = `machine ${file.path}`;
-  const applied = yield* appliedSfw(office);
-  const installed = file.kind === "file" && file.sha256 === sfwDigest(applied) ? applied.version : undefined;
-
-  if (state === "changed") {
-    return { ok: false, name, detail: "changed since office installed it; office leaves it: delete it, then office up" } satisfies MachineLine;
+  if (version === undefined) {
+    return yield* new OfficeError({ message: `${machineFile}'s ${sfwTool} line gives no version; write it as "${sfwTool}" = "<version>" under [tools]` });
   }
 
-  if (state !== "present") {
-    return { ok: false, name, detail: `missing, so the wrappers refuse to run downloads; office up installs sfw ${applied.version}` } satisfies MachineLine;
-  }
-
-  if (installed === undefined) {
-    return { ok: false, name, detail: `Socket Firewall, but not the sfw ${applied.version} office applies; office up installs it` } satisfies MachineLine;
-  }
-
-  const wanted = yield* Effect.result(wantedPins(office));
-  const pending = Result.isFailure(wanted) ? `; ${wanted.failure.message}` : wanted.success.sfw.version !== applied.version ? `; office.lock pins ${wanted.success.sfw.version}, which office up --upgrade installs` : "";
-
-  return { ok: pending === "" ? true : "warn", name, detail: `Socket Firewall ${installed}, matching office.lock's SHA-256 for this machine${pending}` } satisfies MachineLine;
+  return version;
 });
 
 /**
- * `office up`'s part on the machine: installs sfw at `pin`, checked against office.lock's
- * SHA-256 for this machine and its own `--version`, and records it. Nothing without consent, or with
- * Socket Firewall off; an installed copy at the same digest stays. Returns one line per change.
+ * `office up`'s part on the machine: has mise install the sfw the machine file names, on its own,
+ * and points the wrappers' stable link at it. Nothing without consent, or with Socket Firewall off.
+ * Returns one line per change.
  */
-export const installSfw = Effect.fn("firewall.installSfw")(function* (office: Office, pin: Lock["sfw"]) {
-  if (!office.socketFirewall) {
+export const installSfw = Effect.fn("firewall.installSfw")(function* (office: Office) {
+  const version = yield* sfwVersion(office);
+
+  if (version === undefined) {
     return [];
   }
 
-  const current = yield* claim(office);
-
-  if (current.kind !== "ours") {
+  if ((yield* claim(office)).kind !== "ours") {
     return [`office: Socket Firewall isn't installed: office writes outside its folder only once you agree; run ${consentCommand}, then office sync and office up`];
   }
+  const mise = yield* (yield* Mise).executable;
 
-  const platform = hostPlatform();
-  const digest = sfwDigest(pin);
-  const url = platform === undefined ? undefined : platformAsset("sfw", pin.version, platform);
-
-  if (platform === undefined || digest === undefined || url === undefined) {
-    return yield* new OfficeError({ message: `office installs Socket Firewall on Linux and macOS, x64 and arm64, not ${process.platform}-${process.arch}; set tools.sfw.enabled to false in Standard() in office.ts` });
+  if (mise === undefined) {
+    return yield* new OfficeError({ message: "Socket Firewall isn't installed, as there is no mise to install it; install mise (office setup --install-deps) and run office up" });
   }
+  const { link, moved } = yield* installSfwTool(mise, version);
 
-  const folders = yield* machineFolders;
-  const path = hostLayout(folders, "").sfw;
-  const record = current.record;
-  const recorded = record.files.find((file) => file.path === path);
-  const state = recorded === undefined ? undefined : yield* fileState(recorded);
-
-  if (recorded !== undefined && state === "present" && recorded.kind === "file" && recorded.sha256 === digest) {
-    return [];
-  }
-
-  if (recorded === undefined ? yield* occupied(path) : state === "changed") {
-    return yield* new OfficeError({ message: `${path} ${recorded === undefined ? `exists and ${folders.machineRecord} doesn't list it` : "changed since office installed it"}, so office leaves it; move it away and run office up` });
-  }
-
-  yield* downloadFile(url, path, {
-    what: `sfw ${pin.version}`,
-    mode: 0o755,
-    sha256: { expected: digest, mismatch: () => new OfficeError({ message: `sfw ${pin.version} for ${platform} doesn't match office.lock's SHA-256; nothing was installed` }) },
-    check: (staged) => Effect.gen(function* () {
-      const reported = yield* runCommand([staged, "--version"], { timeout: 30_000 });
-
-      if (reported.status !== 0 || !reported.stdout.includes(`version ${pin.version}`)) {
-        return yield* new OfficeError({ message: `the downloaded sfw doesn't report version ${pin.version}; nothing was installed` });
-      }
-    }),
-  });
-
-  const file: MachineFile = { kind: "file", path, package: null, sha256: digest };
-
-  yield* replaceReceipt(record, file);
-
-  return [`office: installed Socket Firewall ${pin.version} in ${path}, checked against office.lock`];
-}, holdingRecord, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
+  return moved ? [`office: Socket Firewall ${version}, installed by mise from ${machineFile}, now runs from ${link}`] : [];
+});

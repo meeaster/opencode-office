@@ -59,7 +59,7 @@ test("an upgrade refuses a downgrade, a desired release below a minimum or off t
     [() => lock({ "core:bun": { version: "1.4.4" } }), "refused tool core:bun 1.4.4: it is older than 1.4.5, the highest version applied here, and a tool is never downgraded"],
     [() => lock({ "core:bun": { version: "1.4.3" } }), "office.lock records tool core:bun 1.4.3, below the 1.4.4 package alpha and package opencode need; run office bump"],
     [() => lock({}, { withoutBun: true }), "office.lock has no release of tool core:bun, which package alpha and package opencode require; run office bump"],
-    [async () => { await lock({ "core:bun": { version: "1.4.6" } }); write(join(office, "machine.toml"), '[tools]\nbun = "1.4.5"\n'); }, "machine.toml holds tool bun at 1.4.5, but office.lock records 1.4.6; run office bump"],
+    [async () => { await lock({ "core:bun": { version: "1.4.6" } }); write(join(office, "machine.mise.toml"), '[tools]\nbun = "1.4.5"\n'); }, "machine.mise.toml holds tool bun at 1.4.5, but office.lock records 1.4.6; run office bump"],
   ];
 
   for (const [arrange, refusal] of refusals) {
@@ -73,7 +73,7 @@ test("an upgrade refuses a downgrade, a desired release below a minimum or off t
   }
 
   // A prerequisite mise needs and doesn't find fails the stage with mise's error; nothing is substituted or switched.
-  rmSync(join(office, "machine.toml"));
+  rmSync(join(office, "machine.mise.toml"));
   await lock({ "core:bun": { version: "1.4.6" } });
   const missing = fakeMise({ broken: { "core:bun": "unzip is required to extract bun-linux-x64.zip but was not found" } });
   const prerequisite = await apply(missing, true);

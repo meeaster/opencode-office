@@ -8,8 +8,10 @@ import { join } from "node:path";
 
 import { ageHours } from "../../schema.ts";
 import { behindSfwVariable } from "../../lib/env.ts";
+import { machineFile } from "../../machine-file.ts";
 
 import type { MachineFolders } from "../machine/paths.ts";
+import { sfwLink } from "./tools-root.ts";
 
 /** The package managers whose commands go through sfw, by the names their wrappers have on PATH. */
 export const wrappedCommands = ["npm", "npx", "pnpm", "pip", "pip3", "uv", "uvx", "cargo"] as const;
@@ -44,10 +46,10 @@ export function releaseAgeVariables(age: string): Array<[string, string]> {
   ];
 }
 
-/** Where the sfw binary, its wrappers' script and their folder are, and the real mise the mise wrapper runs. */
+/** Where sfw, its wrappers' script and their folder are, and the real mise the mise wrapper runs. */
 export type SfwLayout = { root: string; sfw: string; script: string; bin: string; mise: string };
 
-/** The layout under `root`: sfw at `<root>/sfw`, the wrappers in `<root>/bin`, their script beside them. */
+/** The layout under `root`: the wrappers in `<root>/bin`, their script beside them, running `sfw`. */
 export function sfwLayout(root: string, sfw: string, mise: string): SfwLayout {
   return { root, sfw, script: join(root, "package-manager.sh"), bin: join(root, "bin"), mise };
 }
@@ -74,9 +76,9 @@ export const dropFromPath = (variable: string, entry: string) => [
   `${variable}=\${${variable}#:}`,
 ];
 
-/** Refuses to run a download without sfw, rather than run it unchecked: the office's sfw comes with `office up`. */
+/** Refuses to run a download without sfw, rather than run it unchecked: mise installs the office's sfw with `office install` and `office up`. */
 function missingSfw(layout: SfwLayout, indent: string): Array<string> {
-  const message = `office: Socket Firewall is not installed at ${layout.sfw}, so this download doesn't run; run office up in the office (or set tools.sfw.enabled to false in Standard() in office.ts and run office sync)`;
+  const message = `office: Socket Firewall is not installed at ${layout.sfw}, so this download doesn't run; run office up in the office, which installs the sfw ${machineFile} names (or remove that line to turn Socket Firewall off, and run office sync)`;
 
   return [`if [ ! -x ${shellQuote(layout.sfw)} ]; then`, `${indent}echo ${shellQuote(message)} >&2`, `${indent}exit 127`, "fi"];
 }
@@ -157,11 +159,9 @@ export function wrapperFiles(layout: SfwLayout): WrapperFiles {
 /** What the environment file sets: PATH entries, first to last, and plain variables. */
 export type Environment = { path: Array<string>; variables: Array<[string, string]> };
 
-/** The host's sfw layout, its mise wrapper running the real mise at `mise`. */
-export function hostLayout(folders: Pick<MachineFolders, "machineDir">, mise: string): SfwLayout {
-  const root = join(folders.machineDir, "sfw");
-
-  return sfwLayout(root, join(root, "sfw"), mise);
+/** The host's sfw layout: the wrappers in the machine folder, running sfw through its stable link and the real mise at `mise`. */
+export function hostLayout(folders: Pick<MachineFolders, "machineDir" | "xdg">, mise: string): SfwLayout {
+  return sfwLayout(join(folders.machineDir, "sfw"), sfwLink(folders), mise);
 }
 
 /** The folder of the host's wrappers, which the environment file puts first on PATH. */

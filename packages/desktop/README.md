@@ -27,7 +27,7 @@ PowerShell and a systemd user manager. The build runs in WSL with
 - **The `x86_64-pc-windows-msvc` Rust target** is added by the build itself
   (`rustup target add`, which does nothing once it is there).
 - **Rust** (tested with 1.100.1) stays the machine's: add a line such as
-  `rust = "1.100.1"` under `[tools]` in the office's `machine.toml`, which
+  `rust = "1.100.1"` under `[tools]` in the office's `machine.mise.toml`, which
   `office up` installs with rustup and cargo.
 - **Clang and LLVM 18**: `clang` (which cargo-xwin runs as `clang-cl`),
   `llvm-ar` and `llvm-rc`, found on PATH or in `/usr/lib/llvm-18/bin`. On

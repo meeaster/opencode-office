@@ -39,7 +39,6 @@ test("pin looks up only a version that is neither held nor the default, and fail
   expect(await run(pin(office).pipe(Effect.provide(github.layer)))).toEqual([
     `pinned executor (none) → 2.0.0-beta.50 ${digest(5)}`,
     `pinned mise (none) → 2026.11.7 ${defaultPins.mise.digest}`,
-    `pinned sfw (none) → ${defaultPins.sfw.version} ${defaultPins.sfw.digest}`,
   ]);
   expect(github.asked).toEqual([`image ${executorImage}:2.0.0-beta.50`]);
   expect(await run(pin(office).pipe(Effect.provide(github.layer)))).toEqual(["office.lock already matches the runtime policies"]);
@@ -49,7 +48,7 @@ test("pin looks up only a version that is neither held nor the default, and fail
   expect(await failureOf(pin(missing).pipe(Effect.provide(github.layer)))).toMatchObject({ message: `${executorImage}:2.0.0-beta.51 doesn't exist on ghcr.io` });
 });
 
-test("only tracked releases advance, preserving the binding and owner source even if a different lookup fails", async () => {
+test("only tracked releases advance, preserving the binding and owner source", async () => {
   const owner = "export default broken() // unrelated work in progress";
   writeFileSync(join(dir, "office.ts"), owner);
   const github = fakeGitHubReleases({
@@ -61,7 +60,6 @@ test("only tracked releases advance, preserving the binding and owner source eve
       ],
       "UsefulSoftwareCo/executor": [githubRelease("executor@2.0.0-beta.50", "2026-11-01T00:00:00Z", { prerelease: true })],
     },
-    failing: { "SocketDev/sfw-free": "rate limited" },
   });
   const office = await fixtureOffice(dir, { tools: { executor } });
 
@@ -71,12 +69,12 @@ test("only tracked releases advance, preserving the binding and owner source eve
 
   expect(bump).toEqual({
     moves: [{ tool: "mise", from: "2026.11.7", to: "2026.11.12" }],
-    failures: ["sfw: skipped, its release lookup failed (GitHub refused the request for SocketDev/sfw-free's releases (HTTP 403, probably its rate limit for requests without a login))"],
+    failures: [],
     changed: ["office.lock"],
   });
   expect(readFileSync(join(dir, "office.ts"), "utf8")).toBe(owner);
   expect((await run(readLock(dir)))?.mise).toEqual({ version: "2026.11.12", digest: digest(2), policy: runtimeBinding(office, "mise") });
-  expect(github.asked.toSorted()).toEqual([`image ${executorImage}:2.0.0-beta.50`, "releases SocketDev/sfw-free", "releases jdx/mise"]);
+  expect(github.asked.toSorted()).toEqual([`image ${executorImage}:2.0.0-beta.50`, "releases jdx/mise"]);
 });
 
 test("first pin uses tested releases, an age change rebinds without moving, and an applied job skips rebound policies", async () => {
@@ -88,7 +86,6 @@ test("first pin uses tested releases, an age change rebinds without moving, and 
   const office = await fixtureOffice(dir, { tools: pins });
   const policies = office.tools.runtimes;
   policies.executor.version = defaultPins.executor.version;
-  policies.sfw.version = defaultPins.sfw.version;
   policies.mise = { version: undefined, minimumReleaseAge: "1w" };
 
   expect((await failureOf(requireRuntimePins(office))).message).toContain("run office pin");
@@ -96,7 +93,6 @@ test("first pin uses tested releases, an age change rebinds without moving, and 
   expect(github.asked).toEqual([]);
   const first = await run(requireRuntimePins(office));
 
-  expect(first.sfw.platforms).toEqual(defaultPins.sfw.platforms);
   expect(first.mise.version).toBe(defaultPins.mise.version);
   const applied = structuredClone(office);
   policies.mise.minimumReleaseAge = "168h";
@@ -133,7 +129,7 @@ test("first pin uses tested releases, an age change rebinds without moving, and 
   expect(await run(requireRuntimePins(office))).toEqual(rebound);
 });
 
-test("bad release checksums never reach the lock; a changed SFW enabled policy also needs pin", async () => {
+test("bad release checksums never reach the lock", async () => {
   const office = await fixtureOffice(dir, { tools: pins });
   const github = fakeGitHubReleases({ images: { [`${executorImage}:2.0.0-beta.50`]: "sha256:bad" } });
 
@@ -141,8 +137,7 @@ test("bad release checksums never reach the lock; a changed SFW enabled policy a
   expect(await run(readLock(dir))).toBeUndefined();
   office.tools.runtimes.executor.version = defaultPins.executor.version;
   await run(pin(office).pipe(Effect.provide(github.layer)));
-  office.tools.socketFirewall = false;
-  expect((await failureOf(requireRuntimePins(office))).message).toContain("sfw; run office pin");
+  expect((await run(readLock(dir)))?.executor.version).toBe(defaultPins.executor.version);
 });
 
 test("applied maintenance commits a tracked move despite broken intent and independently dirty native groups", async () => {
@@ -153,27 +148,26 @@ test("applied maintenance commits a tracked move despite broken intent and indep
     },
   });
   office.tools.runtimes.executor.version = defaultPins.executor.version;
-  office.tools.runtimes.sfw.version = defaultPins.sfw.version;
   office.tools.runtimes.mise.version = undefined;
   await run(pin(office).pipe(Effect.provide(github.layer)));
   const write = (file: string, text: string) => writeFileSync(join(dir, file), text);
   write("office.ts", "export default {}");
   write("mise.toml", '[tools]\njq = "1.7.1"\n');
   write("mise.lock", "original");
-  write("machine.toml", "[tools]\n");
+  write("machine.mise.toml", "[tools]\n");
   git(["init", "-q"], dir);
   git(["add", "."], dir);
   git(["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qm", "baseline"], dir);
   write("office.ts", "throw new Error('broken unsynced intent')");
   write("mise.lock", "staged");
   git(["add", "mise.lock"], dir);
-  write("machine.toml", "# unsaved work\n");
+  write("machine.mise.toml", "# unsaved work\n");
   const warnings: Array<string> = [];
   const stage = { ...silentStage, warn: (line: string) => Effect.sync(() => void warnings.push(line)) };
   const job = upgradeTools(office, stage, { commit: true, applied: true, packages: [] });
   await run(atTime(Date.parse("2026-11-20T00:00:00Z"), job).pipe(Effect.provide([github.layer, fakeMise().layer])));
   expect(warnings.join("\n")).toContain("Skipped mise.toml and mise.lock");
-  expect(warnings.join("\n")).toContain("Skipped machine.toml");
+  expect(warnings.join("\n")).toContain("Skipped machine.mise.toml");
   expect(git(["diff", "--name-only", "HEAD^", "HEAD"], dir)).toBe("office.lock");
   expect(git(["diff", "--cached", "--name-only"], dir)).toBe("mise.lock");
   expect((await run(requireRuntimePins(office))).mise.version).toBe("2026.11.12");

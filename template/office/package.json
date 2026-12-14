@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "office": { "format": 1 },
-  "packageManager": "pnpm@12.28.0",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.plugins.json"
   },

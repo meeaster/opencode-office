@@ -12,7 +12,8 @@ import type { PlanContext, WantedFile } from "../machine/owned-files.ts";
 import { machineFolders } from "../machine/paths.ts";
 import type { LinkFile, MachineFile } from "../machine/record.ts";
 import { heldKeys } from "../tools/admission.ts";
-import { fragmentOwner, machineFile, machineFiles, ownerProjection } from "./delivery.ts";
+import { machineFile } from "../../machine-file.ts";
+import { fragmentOwner, machineFiles, ownerProjection } from "./delivery.ts";
 
 const platformFailure = (error: PlatformError.PlatformError) => Effect.fail(new OfficeError({ message: error.message }));
 
@@ -28,11 +29,11 @@ export const globalConfD = Effect.fn("mise.globalConfD")(function* () {
 
 /**
  * A link's name in the global conf.d, where mise loads files by name and the last wins: each
- * package's fragment (its setup), then machine.toml, so the owner's choices win.
+ * package's fragment (its setup), then machine.mise.toml, so the owner's choices win.
  */
 export function linkName(office: Office, file: string): string {
   if (file === join(office.dir, machineFile)) {
-    return `office-${office.name}-2-machine.toml`;
+    return `office-${office.name}-2-machine.mise.toml`;
   }
 
   return `office-${office.name}-1-${basename(file, ".toml")}.toml`;
@@ -42,7 +43,7 @@ function owner(file: MachineFile): string {
   return file.package === null ? "the office's own" : `package ${file.package}`;
 }
 
-/** The links the office wants in the global conf.d: one per machine-wide file, each package's fragment and machine.toml. */
+/** The links the office wants in the global conf.d: one per machine-wide file, each package's fragment and machine.mise.toml. */
 const wantedLinks = Effect.fnUntraced(function* (office: Office) {
   const confD = yield* globalConfD();
   const links: Array<WantedFile> = [];
@@ -57,7 +58,7 @@ const wantedLinks = Effect.fnUntraced(function* (office: Office) {
 });
 
 /**
- * machine.toml's entry: its link, or, while it holds shared tools the packages require, a file
+ * machine.mise.toml's entry: its link, or, while it holds shared tools the packages require, a file
  * of it without them (ownerProjection), so mise's global config activates none of their desired
  * versions; only office's applied tools run them.
  */

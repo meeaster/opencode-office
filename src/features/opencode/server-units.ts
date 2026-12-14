@@ -13,7 +13,7 @@ import { claim, consentCommand, holdingRecord, ownedElsewhere, removeReceipt, re
 import type { MachineFile, RealFile } from "../machine/record.ts";
 import { ownershipProblem, removeUnit, running, writeUnit } from "../systemd/user-units.ts";
 import { UserSystemd } from "../systemd/user-systemd.ts";
-import { hostLayout } from "../tools/sfw.ts";
+import { installedSfw } from "../tools/firewall.ts";
 import { serverUnitPath } from "./host-server.ts";
 import type { ServerPlan } from "./host-server.ts";
 
@@ -74,10 +74,8 @@ export const recordedUpgradeLaunch = Effect.fn("opencode.recordedUpgradeLaunch")
   const folders = yield* machineFolders;
   const unitPath = serverUnitPath(folders, office);
   const envPath = folders.envFile;
-  const sfwPath = hostLayout(folders, "").sfw;
   const server = files.find((file) => managedFile(file) && file.path === unitPath);
   const env = files.find((file) => file.path === envPath && file.kind === "file");
-  const sfw = files.find((file) => file.path === sfwPath && file.kind === "file");
 
   if (server?.kind !== "file" || server.program === undefined || (yield* fileState(server)) !== "present") {
     return yield* new OfficeError({ message: "the managed OpenCode unit needs to match the machine record; run office up first" });
@@ -87,10 +85,8 @@ export const recordedUpgradeLaunch = Effect.fn("opencode.recordedUpgradeLaunch")
     return yield* new OfficeError({ message: "the host environment needs to match the machine record; run office sync first" });
   }
 
-  // An unreadable firewall counts as unavailable, which the upgrade names as its reason to refuse.
-  const screened = office.socketFirewall && sfw !== undefined && (yield* fileState(sfw).pipe(Effect.orElseSucceed(() => undefined))) === "present" ? sfw.path : undefined;
-
-  return { program: server.program, env: env.path, sfw: screened };
+  // A missing firewall counts as unavailable, which the upgrade names as its reason to refuse.
+  return { program: server.program, env: env.path, sfw: yield* installedSfw(office) };
 });
 
 /** What `writeServerUnit` did: nothing to write, wrote and reloaded, or held a changed definition while the unit runs. */

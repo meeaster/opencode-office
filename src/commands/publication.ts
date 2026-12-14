@@ -77,7 +77,7 @@ const prior = Effect.fnUntraced(function* (root: string) {
 });
 
 const nativeInputs = (dir: string) => Effect.all([
-  readLockText(dir), regularText(join(dir, "skills.lock")), regularText(join(dir, "machine.toml")),
+  readLockText(dir), regularText(join(dir, "skills.lock")), regularText(join(dir, "machine.mise.toml")),
 ], { concurrency: 3 });
 
 const destinations = Effect.fnUntraced(function* (office: Office) {
@@ -86,7 +86,7 @@ const destinations = Effect.fnUntraced(function* (office: Office) {
   for (const path of [pulledFolder, ".office/tmp", ".office/resolved", ".office/resolved/checkout-leases", ".office/runtime", ".office/mise"]) {
     yield* checkPath(join(dir, path), "folder");
   }
-  for (const path of ["office.lock", "skills.lock", "machine.toml", toolsLocationPath, appliedSettingsPath, ".office/runtime/synced.json", ".office/runtime/desired.json"]) {
+  for (const path of ["office.lock", "skills.lock", "machine.mise.toml", toolsLocationPath, appliedSettingsPath, ".office/runtime/synced.json", ".office/runtime/desired.json"]) {
     yield* checkPath(join(dir, path), "file");
   }
 
@@ -216,7 +216,7 @@ export const publishProject = Effect.fn("publication.publishProject")(function* 
   yield* leaseProjectPublication(dir);
   yield* destinations(office);
   if ((yield* fingerprint(dir)) !== fingerprintBefore || !isDeepStrictEqual(yield* prior(dir), previous) || !isDeepStrictEqual(yield* nativeInputs(dir), inputs)) {
-    return yield* problem("Publication superseded: project inputs, applied record, locks or machine.toml changed; retry sync");
+    return yield* problem("Publication superseded: project inputs, applied record, locks or machine.mise.toml changed; retry sync");
   }
   yield* checkRetirement(dir, gather.selected);
   const plan = yield* replacements(office, staged, previous);

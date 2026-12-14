@@ -13,7 +13,7 @@ test("a failed upgrade fails the job, and missing sfw never falls back to a raw 
   expect(open).toMatchObject({ code: 1, error: expect.stringContaining("OpenCode update failed") });
   expect(calls()).toEqual(["screened", "opencode upgrade"]);
 
-  rmSync(join(root, "machine/sfw/sfw"));
+  rmSync(join(root, "data/office/host-tools/bin/sfw"));
   const unavailable = await result();
 
   expect(unavailable).toMatchObject({ code: 1, error: expect.stringContaining("not upgraded without screening") });

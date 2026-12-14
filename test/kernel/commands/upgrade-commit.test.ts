@@ -24,7 +24,7 @@ test("upgrade-tools commits only successful pin/lock pairs and leaves the owner'
 
   try {
     writeUnit(cwd, { standard: { tools: {
-      executor: { pin: defaultPins.executor.version }, mise: { pin: defaultPins.mise.version }, sfw: { pin: defaultPins.sfw.version },
+      executor: { pin: defaultPins.executor.version }, mise: { pin: defaultPins.mise.version },
     } } });
     const project = await readUnit(cwd);
     const pending = await run(beginApplication({ ...project, fingerprint: project.fingerprintBefore }));

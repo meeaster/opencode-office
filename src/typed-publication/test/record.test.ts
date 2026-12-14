@@ -206,7 +206,7 @@ test("timers use live owner scripts and verified deliveries without gathering br
   const { root, candidate, declaration } = await fixture();
   rmSync(join(root, "node_modules"));
   writeFileSync(join(root, "package.json"), JSON.stringify({
-    name: "studio", private: true, office: { format: 1 }, packageManager: "pnpm@12.28.0",
+    name: "studio", private: true, office: { format: 1 },
     dependencies: { "@office/core": "git+https://example.org/office.git#main", effect: "4.2.1", "@effect/platform-bun": "4.2.1" },
   }));
   writeFileSync(join(root, "pnpm-workspace.yaml"), `packages: ["test/plugin-host"]

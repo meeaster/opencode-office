@@ -47,6 +47,8 @@ async function prepare() {
   mkdirSync(dir);
   symlinkSync(git, join(root, "bin/git"));
   writeFileSync(join(dir, "run.sh"), "true\n");
+  // Socket Firewall on: its wrappers lead the job's PATH.
+  writeFileSync(join(dir, "machine.mise.toml"), '[tools]\n"github:SocketDev/sfw-free" = "1.16.1"\n');
 
   for (const key of Object.keys(process.env)) {
     delete process.env[key];

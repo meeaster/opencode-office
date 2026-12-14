@@ -32,7 +32,7 @@ export const versionChecks = Effect.fn("check.versionChecks")(function* (office:
   yield* report(true, "versions", `${list.join(", ")}, matching office.lock`);
 
   const applied = yield* readApplied(office);
-  const pending = applied === undefined ? [] : changes(office, applied.pins, wanted);
+  const pending = applied === undefined ? [] : changes(applied.pins, wanted);
 
   if (pending.length > 0) {
     const described = (yield* Effect.forEach(pending, (move) => describeMove(office, move))).join(", ");

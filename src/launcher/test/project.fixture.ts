@@ -29,12 +29,24 @@ function put(path: string, text: string, mode = 0o644) {
   writeFileSync(path, text, { mode });
 }
 
-/** A local frozen pnpm tree. The tool shims neither fetch nor run project code. */
+/**
+ * A local frozen pnpm tree. The tool shims neither fetch nor run project code; the mise shim installs
+ * nothing and answers with them for the pnpm and sfw lines of the office's machine.mise.toml.
+ */
 export async function installedTree(parent: string, dir: string) {
   put(join(parent, "machine/sfw/sfw"), '#!/bin/sh\nexec "$@"\n', 0o755);
+  put(join(dir, "machine.mise.toml"), '[tools]\n"github:SocketDev/sfw-free" = "1.16.1"\npnpm = "12.29.0"\n');
+  put(join(parent, "bin/mise"), `#!/bin/sh
+case "$1 $3" in
+  "--version "*) echo 2026.11.7 ;;
+  "install "*) ;;
+  "which --tool=pnpm@12.29.0") echo '${join(parent, "bin/pnpm")}' ;;
+  "which --tool=github:SocketDev/sfw-free@1.16.1") echo '${join(parent, "machine/sfw/sfw")}' ;;
+  *) exit 2 ;;
+esac
+`, 0o755);
   put(join(parent, "bin/pnpm"), `#!/bin/sh
 case "$*" in
-  --version) echo 12.28.0 ;;
   *"config get minimumReleaseAge") echo 4320 ;;
   *"update --lockfile-only @office/core") echo updated > "${join(dir, "updated")}" ;;
   *"install --frozen-lockfile"|*"peers check") ;;
