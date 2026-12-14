@@ -1,3 +1,4 @@
+mod description;
 mod view;
 use chrono::{DateTime, Utc};
 use office_ui::{Api, Page, Ui, icons};
@@ -62,7 +63,7 @@ struct Detail {
     url: String,
     kind: Option<String>,
     priority: Option<String>,
-    description: String,
+    description: Vec<description::Node>,
     parent: Option<Reference>,
     links: Option<Vec<Reference>>,
     comments: Option<Vec<Comment>>,

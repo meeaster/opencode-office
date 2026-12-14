@@ -54,6 +54,7 @@ pub struct Ui<'a> {
     package: &'static str,
     panels: &'a [Panel],
     navigate: fn(&'static str, usize, String) -> TxHandler,
+    wire_links: fn(El, &'static str, Vec<(String, Option<usize>)>) -> El,
     dispatch: fn(&'static str, Action) -> TxHandler,
 }
 
@@ -91,11 +92,19 @@ impl Ui<'_> {
     }
 
     pub fn browser(&self, url: String) -> TxHandler {
-        TxHandler::from_erased(move |_, tx| {
-            if !https(&url) || tx.open_url_redacted(&url).is_err() {
-                tx.announce("Cannot open this link", rune::LiveRegion::Polite);
+        TxHandler::from_erased(move |_, tx| open_browser(&url, tx))
+    }
+
+    pub fn links(&self, mut text: El, links: Vec<rune::Link>, current: &str) -> El {
+        let mut routes = Vec::new();
+        for link in links {
+            if https(&link.id) {
+                let destination = if link.id == current { None } else { self.destination(&link.id) };
+                routes.push((link.id.clone(), destination));
+                text = text.link(link);
             }
-        })
+        }
+        if routes.is_empty() { text } else { (self.wire_links)(text, self.package, routes) }
     }
 
     pub fn button(&self, key: &str, label: &str, action: TxHandler) -> El {
@@ -130,6 +139,12 @@ pub fn empty(k: &Kit, title: &str, detail: &str) -> El {
         .child(icon(&icons::GRID_PLUS, 28.).color(k.c.icon_muted))
         .child(text(title.to_owned()).font(k.ty.body_medium).color(k.c.text_strong))
         .child(text(detail.to_owned()).font(k.ty.ui).color(k.c.text_muted))
+}
+
+fn open_browser(url: &str, tx: &mut Tx) {
+    if !https(url) || tx.open_url_redacted(url).is_err() {
+        tx.announce("Cannot open this link", rune::LiveRegion::Polite);
+    }
 }
 
 pub trait Host {
@@ -192,6 +207,18 @@ impl Panel {
             busy: self.busy(),
             package: self.package,
             panels,
+            wire_links: |text, package, routes| {
+                text.on_link(move |s: &mut S, url, tx| {
+                    if s.active().package == package
+                        && let Some((_, destination)) = routes.iter().find(|(link, _)| link == url)
+                    {
+                        match destination {
+                            Some(index) => s.navigate(*index, url, tx),
+                            None => open_browser(url, tx),
+                        }
+                    }
+                })
+            },
             navigate: |package, index, url| {
                 TxHandler::new(move |s: &mut S, tx| {
                     if s.active().package == package {

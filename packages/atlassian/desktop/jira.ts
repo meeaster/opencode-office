@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import type { PackageServices } from "@office/core/sdk";
+import { description } from "./description.ts";
 
 export type Read = (args: ReadonlyArray<string>) => Effect.Effect<unknown, string, PackageServices>;
 export const Key = Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]{1,31}-[1-9]\d{0,11}$/));
@@ -122,7 +123,7 @@ export const detail = Effect.fn("atlassian.issue")(function* (read: Read, key: s
   }
   return {
     ...summary(key, issue, me), url, kind: issue.issuetype?.name, priority: issue.priority?.name,
-    parent: issue.parent ? ref(issue.parent) : undefined, description: plain(issue.description).slice(0, 8000),
+    parent: issue.parent ? ref(issue.parent) : undefined, description: description(issue.description),
     links: issue.issuelinks?.flatMap(link => link.inwardIssue ? [{ ...ref(link.inwardIssue), relation: link.type.inward }]
       : link.outwardIssue ? [{ ...ref(link.outwardIssue), relation: link.type.outward }] : []),
     comments: issue.comments?.map(comment => ({

@@ -71,6 +71,8 @@ Build a canonical HTTPS URL from validated data. Pass `ui.open(url)` to a button
 - `Page::accepts(&self, url: &str) -> bool`: match the exact configured site and resource format locally, without I/O. Only a unique match routes internally.
 - `Page::open(&mut self, url: &str, api: &mut Api)`: select the resource and load it with normal access checks. This replaces activation for the hop.
 
+For inline links, use `ui.links(text, links, current_url)` with a vector of `rune::Link::new(byte_range, https_url)`. Style the ranges with Rune spans. They navigate like `ui.open`, except links to the current resource open the original in the browser.
+
 For a preview, gate the action with `ui.supports("reports", &url)`: it checks that this specific package is the unique destination. On press, use `api.get_from::<Self>("reports", "/summary", done)`. It uses the caller's worker, callback and busy state and the same authenticated GET as `get`, with the target package's prefix. Pass a package-relative path and URL-encode query values. Handle a missing or failed API in the source view.
 
 The shell records the source page's `bookmark(&self) -> Box<dyn std::any::Any>` before a hop. Header Back (`resource:back`) calls `restore(&mut self, state: Box<dyn std::any::Any>, api: &mut Api)` on that page. Save enough to restore filters and selection even if a later hop opened a different resource on the same page. Check account changes before restoring sensitive state. The last 32 bookmarks live only in memory; the sidebar starts a new history.

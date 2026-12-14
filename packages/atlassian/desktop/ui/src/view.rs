@@ -682,14 +682,9 @@ impl Atlassian {
             .child(rule(k))
             .child(facts);
         if !d.description.is_empty() {
-            panel = panel.child(
-                text(d.description.clone())
-                    .font(k.ty.body)
-                    .color(k.c.text_base)
-                    .pt(6.)
-                    .w_full()
-                    .wrap_anywhere(),
-            );
+            panel = panel
+                .child(section(k, "Description"))
+                .child(description::render(ui, &d.description, &d.url));
         }
         panel = self.pulls(ui, panel);
         if let Some(links) = &d.links

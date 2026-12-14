@@ -8,6 +8,7 @@ import { desktop } from "@office/core/desktop/handles";
 import { run } from "../../../test/support/effect.ts";
 import { readUnit, writeUnit } from "../../../test/support/typed-unit.ts";
 import { jiraApi } from "../desktop/api.ts";
+import { description } from "../desktop/description.ts";
 import { board } from "../desktop/jira.ts";
 
 const site = "https://example.atlassian.net";
@@ -19,6 +20,27 @@ const fields = {
   assignee: other, creator: me, reporter: other, closedSprints: [{ id: 10 }],
 };
 const issue = { key: "MAP-17", fields };
+
+test("Jira descriptions keep nested blocks, safe link labels and formatting without private attributes", () => {
+  const content = [{ type: "bulletList", content: [{ type: "listItem", content: [
+    { type: "paragraph", content: [
+      { type: "text", text: "Read", marks: [{ type: "strong" }, { type: "link", attrs: { href: "https://example.org/maps" } }] },
+      { type: "hardBreak" },
+      { type: "mention", attrs: { id: "hidden", text: "@Alex" } },
+      { type: "text", text: "unsafe", marks: [{ type: "link", attrs: { href: "file:///example" } }] },
+    ] },
+  ] }] }];
+  expect(description({ type: "doc", content })).toEqual([{ type: "bulletList", content: [{ type: "listItem", content: [
+    { type: "paragraph", content: [
+      { type: "text", text: "Read", marks: ["strong"], href: "https://example.org/maps" },
+      { type: "hardBreak" }, { type: "mention", text: "@Alex" }, { type: "text", text: "unsafe" },
+    ] },
+  ] }] }]);
+  expect(description(null)).toEqual([]);
+  const large = description("a".repeat(63_999) + "🗺️");
+  expect(large[0]?.content?.[0]?.text).toHaveLength(63_999);
+  expect(large.at(-1)?.type).toBe("truncated");
+});
 
 test("only Desktop with TWG registers the Jira API and page; neither GitHub nor MCP nor skills is required", async () => {
   const root = mkdtempSync(join(tmpdir(), "jira-selection-"));
@@ -130,12 +152,14 @@ esac`;
     }
     writeFileSync(join(dir, "viewer"), JSON.stringify({ data: me }));
     writeFileSync(join(dir, "issue"), JSON.stringify({ data: [{
-      ...fields, key: issue.key, url: `${site}/browse/MAP-17`, description: { content: [{ text: "Filter maps" }] },
+      ...fields, key: issue.key, url: `${site}/browse/MAP-17`,
+      description: { type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Filter maps" }] }] },
       comments: [{ body: "Ready", author: me, created: fields.updated }],
       issuelinks: [{ type: { inward: "Depends on", outward: "Blocks" }, inwardIssue: { key: "MAP-8" } }],
     }] }));
     expect(await (await request(route)).json()).toMatchObject({
-      key: issue.key, title: fields.summary, assignee: "B", creator: "You", description: "Filter maps",
+      key: issue.key, title: fields.summary, assignee: "B", creator: "You",
+      description: [{ type: "heading", level: 2, content: [{ type: "text", text: "Filter maps" }] }],
       comments: [{ author: "You", text: "Ready" }], links: [{ relation: "Depends on", key: "MAP-8" }],
     });
     writeFileSync(join(dir, "issue"), "private error");
