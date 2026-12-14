@@ -11,6 +11,7 @@ import { Claude } from "@office/core/claude";
 import { Codex } from "@office/core/codex";
 import { CommitHooks } from "@office/core/commit-hooks";
 import { Cron } from "@office/core/cron";
+import { Datadog } from "@office/core/datadog";
 import { Design } from "@office/core/design";
 import { Desktop } from "@office/core/desktop";
 import { Executor } from "@office/core/executor";
@@ -53,6 +54,7 @@ export const Office = {
   Codex,
   CommitHooks,
   Cron,
+  Datadog,
   Design,
   Desktop,
   Executor,

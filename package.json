@@ -24,6 +24,7 @@
     "./chatgpt-apps": "./packages/chatgpt-apps/declaration.ts",
     "./claude": "./packages/claude/declaration.ts",
     "./codex": "./packages/codex/declaration.ts",
+    "./datadog": "./packages/datadog/declaration.ts",
     "./commit-hooks": "./packages/commit-hooks/declaration.ts",
     "./cron": "./packages/cron/declaration.ts",
     "./cron/handles": "./packages/cron/handles.ts",
