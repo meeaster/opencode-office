@@ -35,8 +35,10 @@ name: Datadog deploy
 description: Deploy Datadog configs from the monitors repo. Use when asked to deploy or roll out Datadog changes.
 metadata:
   office/approval: ask   # ask (default) | allow
+  office/model: provider/model#high   # optional
 ---
 ```
 
 - **The description is a trigger, not a summary.** Say what it does in a phrase, then when to use it: "Use when…", with the words the user will say ("roll out", "ship", the system's name). Search also sees the ID and name.
 - **Choose `office/approval`.** Loading a workflow asks the owner unless it says `allow`. Anything that changes something outside the office (deploys, pushes, messages, tickets, cloud resources) asks. Use `allow` only for read-only or office-local work the owner wants to run unattended. Leave it out to ask.
+- **`office/model` is optional.** It names the model, with optional `#effort`, that runs the workflow when the user asks for a subagent run; see [orchestration](orchestrate.md). Leave it out to use the session's model.

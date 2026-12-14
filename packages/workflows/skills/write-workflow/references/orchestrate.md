@@ -31,3 +31,8 @@ in preference order. Use available providers in `provider/model#effort` format:
 Instruct the coordinator to read `../config.json` before dispatch, resolve the role
 to the first available permitted entry and pass it to the subagent tool. If none
 works, ask rather than silently substituting. A single session uses the user's model.
+
+The one model outside `config.json` is `metadata.office/model` in the entrypoint's
+frontmatter: the model for the coordinator when the user asks for a subagent run.
+Set it when the procedure suits a particular model or effort. A model named in the
+request wins, and a run in the user's own session ignores it.

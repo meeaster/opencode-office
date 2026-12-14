@@ -17,7 +17,9 @@ test("check warns about a workflow whose ID is another skill's, one without a de
   write(join(dir, "workflows/bare/skill/SKILL.md"), workflow(undefined));
   write(join(dir, "workflows/odd/skill/SKILL.md"), workflow("Odd.", "maybe"));
 
-  for (const id of ["demo-ask", "demo-allow", "clash", "write-workflow", "bare", "odd"]) {
+  write(join(dir, "workflows/vague/skill/SKILL.md"), "---\ndescription: Vague. Use when asked.\nmetadata:\n  office/model: opus\n---\nSteps.\n");
+
+  for (const id of ["demo-ask", "demo-allow", "clash", "write-workflow", "bare", "odd", "vague"]) {
 
     write(join(dir, "workflows", id, "README.md"), "Overview.");
   }
@@ -39,6 +41,7 @@ test("check warns about a workflow whose ID is another skill's, one without a de
     { level: "warning", message: "workflows/missing/README.md is missing; explain the workflow in plain English" },
     { level: "warning", message: "workflows/odd/skill/SKILL.md: metadata.office/approval is \"maybe\", not ask or allow; loading it asks" },
     { level: "warning", message: "workflows/old/skill/SKILL.md is missing; put the workflow entrypoint here" },
+    { level: "warning", message: "workflows/vague/skill/SKILL.md: metadata.office/model is \"opus\", not provider/model or provider/model#effort; a subagent run uses the session's model" },
     { level: "warning", message: `workflows/write-workflow/skill/SKILL.md: the ID write-workflow is also a skill in ${join(dir, ".office/packages/workflows/skills")}; the workflow is left out when OpenCode registers that skill first. Rename the workflow's folder` },
   ]);
 });

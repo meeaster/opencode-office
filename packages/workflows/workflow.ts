@@ -21,6 +21,12 @@ export function skillLocation(name: string, shared: boolean) {
 /** The frontmatter key under `metadata` that says whether loading a workflow asks the owner. */
 export const approvalKey = "office/approval";
 
+/** The frontmatter key under `metadata` that names the model for a run in a subagent. */
+export const modelKey = "office/model";
+
+// OpenCode's model reference: provider/model with an optional #effort.
+const modelFormat = /^[^/\s#]+\/[^\s#]+(#[^\s#]+)?$/;
+
 export type Approval = "ask" | "allow";
 export function afterTheRun(dir: string) {
   return [
@@ -48,6 +54,10 @@ export type Workflow = {
   readonly approval: Approval;
   /** The approval as written, when it is neither `ask` nor `allow`; the workflow asks. */
   readonly unknownApproval?: string;
+  /** The model for a run in a subagent, as `provider/model` or `provider/model#effort`. */
+  readonly model?: string;
+  /** The model as written, when it isn't a model reference; a subagent run uses the session's model. */
+  readonly unknownModel?: string;
   /** Why the frontmatter couldn't be read, when it couldn't; the workflow has no name or description of its own. */
   readonly unreadable?: string;
   /** The body after the frontmatter. */
@@ -82,8 +92,16 @@ export function parseWorkflow(id: string, text: string): Workflow {
   const { name, description, metadata } = decoded.success;
   const approval = metadata?.[approvalKey];
 
-  type OptionalFields = { description?: string; unknownApproval?: string };
+  const model = metadata?.[modelKey];
+
+  type OptionalFields = { description?: string; unknownApproval?: string; model?: string; unknownModel?: string };
   const optional: OptionalFields = {};
+
+  if (typeof model === "string" && modelFormat.test(model.trim())) {
+    optional.model = model.trim();
+  } else if (model !== undefined) {
+    optional.unknownModel = String(model);
+  }
 
   if (description?.trim()) { optional.description = description.trim(); }
   if (approval !== undefined && approval !== "ask" && approval !== "allow") { optional.unknownApproval = String(approval); }

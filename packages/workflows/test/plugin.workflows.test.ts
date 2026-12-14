@@ -31,6 +31,8 @@ test("a workflow asks unless it allows, takes its name from the frontmatter and 
   expect(parseWorkflow("demo", workflow("Demo. Use when asked."))).toEqual({ id: "demo", name: "demo", description: "Demo. Use when asked.", approval: "ask", content: "Steps.\n" });
   expect(parseWorkflow("demo", "---\nname: Demo deploy\ndescription: Deploy.\nmetadata:\n  office/approval: allow\n---\nBody\n")).toMatchObject({ name: "Demo deploy", approval: "allow" });
   expect(parseWorkflow("demo", workflow("Demo.", "maybe"))).toMatchObject({ approval: "ask", unknownApproval: "maybe" });
+  expect(parseWorkflow("demo", "---\nmetadata:\n  office/model: demo/large#high\n---\n")).toMatchObject({ model: "demo/large#high" });
+  expect(parseWorkflow("demo", "---\nmetadata:\n  office/model: large\n---\n")).toMatchObject({ unknownModel: "large" });
   expect(parseWorkflow("demo", "No frontmatter.\n")).toEqual({ id: "demo", name: "demo", approval: "ask", content: "No frontmatter.\n" });
   expect(parseWorkflow("demo", "---\ndescription: [unterminated\n---\nBody\n")).toMatchObject({ approval: "ask", unreadable: expect.any(String) });
 });
@@ -39,7 +41,7 @@ test("the plugin registers workflows out of the skill list and write-workflow in
   const office = temporary();
 
   write(join(office, "workflows/demo-ask/skill/SKILL.md"), workflow("Deploy the demo. Use when asked to deploy the demo."));
-  write(join(office, "workflows/demo-allow/skill/SKILL.md"), "---\nname: Demo report\ndescription: Report on the demo. Use when asked for a report.\nmetadata:\n  office/approval: allow\n---\nSteps.\n");
+  write(join(office, "workflows/demo-allow/skill/SKILL.md"), "---\nname: Demo report\ndescription: Report on the demo. Use when asked for a report.\nmetadata:\n  office/approval: allow\n  office/model: demo/large#high\n---\nSteps.\n");
   write(join(office, "workflows/clash/skill/SKILL.md"), workflow("Clash."));
 
   write(join(office, "workflows/_shared/demo-ask/SKILL.md"), workflow("Shared report."));
@@ -131,13 +133,13 @@ test("the plugin registers workflows out of the skill list and write-workflow in
     const found = async (query?: string) => {
       const result = await Effect.runPromise(search.execute(query === undefined ? {} : { query }, caller));
 
-      return Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String, description: Schema.optionalKey(Schema.String) })))(result.output);
+      return Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String, description: Schema.optionalKey(Schema.String), model: Schema.optionalKey(Schema.String) })))(result.output);
     };
 
     expect(search.name).toBe("workflow_search");
     expect(search.options?.codemode).toBe(false);
     expect(await found()).toEqual([
-      { id: "demo-allow", name: "Demo report", description: "Report on the demo. Use when asked for a report." },
+      { id: "demo-allow", name: "Demo report", description: "Report on the demo. Use when asked for a report.", model: "demo/large#high" },
       { id: "demo-ask", name: "demo-ask", description: "Deploy the demo. Use when asked to deploy the demo." },
     ]);
     expect((await found("report")).map((match: { id: string }) => match.id)).toEqual(["demo-allow"]);

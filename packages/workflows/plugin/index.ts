@@ -17,6 +17,7 @@ export const text = [
   "# Workflows",
   "For explicit questions about existing procedures, use `workflow_search` for metadata. For review or editing use `workflow_inspect`; never bypass permission by reading files.",
   "Only run on an explicit request to run a workflow. Load its ID with `skill`, including on resumption after a new user prompt. Load shared workflow/<name> only as directed by the workflow. Chat cannot approve native prompts.",
+  "Run it in this session unless the user asks for a subagent or names a model. Then leave the skill unloaded here and start one `general` subagent briefed with the request's inputs to load the ID with `skill`, run it and report the outcome. Pass `model`: the one the user named, else `model` from `workflow_search`, else none.",
   "Use `write-workflow` to create or change a procedure. Follow workflows/AGENTS.md if present.",
 ].join("\n");
 
@@ -44,7 +45,7 @@ function summary({ id, name, description }: Match): Match {
   return description === undefined ? { id, name } : { id, name, description };
 }
 
-type Found = { readonly raw: string; readonly skill: Skill.Info; readonly shared: boolean; readonly approval: Approval };
+type Found = { readonly raw: string; readonly skill: Skill.Info; readonly shared: boolean; readonly approval: Approval; readonly model?: string };
 
 const readWorkflows = Effect.fn("workflows.readWorkflows")(function* (root: string, shared: boolean) {
   const parent = shared ? join(root, sharedFolder) : root;
@@ -68,7 +69,7 @@ const readWorkflows = Effect.fn("workflows.readWorkflows")(function* (root: stri
     const read = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new WorkflowsError({ message: `cannot read ${path}: ${message(error)}` }) }).pipe(
       Effect.map(raw => ({ raw, workflow: parseWorkflow(id, raw) })),
       Effect.flatMap(({ raw, workflow }) => toSkill({ ...summary(workflow), autoinvoke: false, path, content: shared ? workflow.content : workflow.content + afterTheRun(join(root, directory)) }).pipe(
-        Result.map(skill => ({ raw, skill, shared, approval: workflow.approval })),
+        Result.map(skill => ({ raw, skill, shared, approval: workflow.approval, ...(workflow.model === undefined ? {} : { model: workflow.model }) })),
         Effect.fromResult,
       )),
       Effect.map(Option.some),
@@ -111,7 +112,12 @@ const SearchInput = Schema.Struct({
   query: Schema.optionalKey(Schema.String.annotate({ description: "Words to look for in a workflow's ID, name and description. Omit to list every workflow." })),
 });
 
-const SearchOutput = Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String, description: Schema.optionalKey(Schema.String) }));
+const SearchOutput = Schema.Array(Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  description: Schema.optionalKey(Schema.String),
+  model: Schema.optionalKey(Schema.String.annotate({ description: "The model for running this workflow in a subagent." })),
+}));
 
 type Match = typeof SearchOutput.Type[number];
 
@@ -199,16 +205,17 @@ export default Plugin.define({
       Effect.map(({ data }) => data.flatMap(skill => {
         const entry = registered.get(skill.id);
 
-        return entry && !entry.shared && entry.skill.path === skill.path
-          ? [summary(skill)]
-          : [];
+        if (!entry || entry.shared || entry.skill.path !== skill.path) {
+          return [];
+        }
+        return [entry.model === undefined ? summary(skill) : { ...summary(skill), model: entry.model }];
       })),
       Effect.mapError(error => new Tool.Error({ message: `cannot list the skills: ${message(error)}` })),
     );
 
     yield* ctx.tool.transform(editor => editor.add({
       name: "workflow_search",
-      description: "Find the office's workflows: repeatable procedures such as deploys, releases and maintenance, kept in workflows/ and left out of the skill list. Use for requests about existing procedures. Returns only ID, name and description. Inspect with workflow_inspect; load with skill only for an explicitly requested run. Without a query, lists them all.",
+      description: "Find the office's workflows: repeatable procedures such as deploys, releases and maintenance, kept in workflows/ and left out of the skill list. Use for requests about existing procedures. Returns only ID, name, description and any model set for a subagent run. Inspect with workflow_inspect; load with skill only for an explicitly requested run. Without a query, lists them all.",
       input: SearchInput,
       output: SearchOutput,
       options: { codemode: false },

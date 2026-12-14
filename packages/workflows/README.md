@@ -47,6 +47,12 @@ scripts, references and assets under `skill/`. Keep `journal.md` and optional
 `config.json` at the workflow root. Delegated tasks name model roles; the agent
 looks up each role's ordered model preferences in `../config.json` under `models`.
 
+A requested run uses the current session and its model. Ask for a subagent, or
+name a model, to run the workflow in one subagent instead: that subagent loads
+the workflow and becomes its coordinator, with its tools, run record and journal.
+Its model is the one named in the request, else the workflow's
+`metadata.office/model`, else the session's own. The approval prompt for an `ask` workflow then comes from the subagent's session.
+
 For an existing workflow, move its SKILL.md and supporting resources into `skill/`,
 adjust settings paths and add the README. The old entrypoint is not registered.
 
@@ -64,10 +70,11 @@ name: Datadog deploy
 description: Deploy Datadog configs from the monitors repo. Use when asked to deploy or roll out Datadog changes.
 metadata:
   office/approval: ask   # ask (default) | allow
+  office/model: provider/model#high   # optional, for a run in a subagent
 ---
 ```
 
-`metadata.office/approval` says whether loading it asks the owner: `ask`, the default, or `allow`. Any other value asks.
+`metadata.office/approval` says whether loading it asks the owner: `ask`, the default, or `allow`. Any other value asks. `metadata.office/model` names the model, with optional `#effort`, for a run in a subagent.
 
 ## Workflow tools and orchestration
 
@@ -129,12 +136,12 @@ the same run. A hard server exit can leave a running snapshot.
 
 - **Registers the workflows out of the skill list.** Its plugin registers each `workflows/<id>/skill/SKILL.md` as a skill with `autoinvoke: false`: `GET /api/skill` lists it and the `skill` tool loads it by ID, but the model's list of available skills leaves it out. It watches `workflows/`, so a workflow added or edited while OpenCode runs is registered without a sync or a restart. A workflow whose ID another skill already has is left out, and that skill keeps the ID.
 - **Records outcomes.** The injected instructions ask for one dated line per logical run in `journal.md`, with run IDs, outcome and evidence or next step. Only meaningful exceptions and proposed fixes need bullets. A new user prompt requires reloading the workflow to resume. Recheck the target and completed actions before continuing; link the new metrics segment on the same line. A native permission reply or compaction alone does not start another segment.
-- **Finds them with `workflow_search`.** A direct tool, `workflow_search({ query? })`, returns each workflow's `id`, `name` and `description`, never its path or body. A query's words are matched against the ID, name and description, best match first; without one it lists them all.
+- **Finds them with `workflow_search`.** A direct tool, `workflow_search({ query? })`, returns each workflow's `id`, `name` and `description`, plus `model` when its frontmatter sets `office/model`, never its path or body. A query's words are matched against the ID, name and description, best match first; without one it lists them all.
 - **Asks before a workflow loads.** A permission hook turns the `skill` tool's `allow` into `ask` for a workflow that doesn't say `allow`, so OpenCode shows its usual permission prompt for that ID. A `deny` from the owner's rules stays. A skill the user attaches to a prompt themselves (`@datadog-deploy`) loads without the prompt, since OpenCode treats it as the user's own request.
 - **Inspects without running.** `workflow_inspect({ id })` checks the same native skill permission, including for `workflow/<name>`. It returns the directory and raw definition for review, without activating tools, metrics or journal instructions. A changed entrypoint requires fresh inspection. Supporting files are not pinned. Only an explicitly requested run uses `skill`; inspection does not authorize execution. These routing instructions are not a filesystem sandbox.
 - **Registers the `write-workflow` skill**, a normal skill in the list, which teaches writing a workflow: starting from a real run, running it in one session or orchestrating subagents, naming each part's models in `config.json` in OpenCode's `provider/model#effort` format, how a run proves it worked, a description that says when to use it, a Gotchas section, scripts for the fixed steps, `config.json` for setup values, and choosing `office/approval`.
 - **Respects optional `workflows/AGENTS.md`.** Use it for local conventions. Sync leaves old copies in place. Compare an old copy with its receipt under `.office/seeds/` and retire only the superseded package guidance, preserving local rules.
-- **`office check` warns**, without failing, about a missing README, a misplaced entrypoint, a workflow whose ID is also a skill in the office's or home's skill folders (`.opencode/skills`, `.claude/skills`, `.agents/skills`, `~/.config/opencode/skills`) or a package's `skills/`, at any depth; one without a description, which `workflow_search` can match only by ID and name; and an `office/approval` other than `ask` or `allow`.
+- **`office check` warns**, without failing, about a missing README, a misplaced entrypoint, a workflow whose ID is also a skill in the office's or home's skill folders (`.opencode/skills`, `.claude/skills`, `.agents/skills`, `~/.config/opencode/skills`) or a package's `skills/`, at any depth; one without a description, which `workflow_search` can match only by ID and name; an `office/approval` other than `ask` or `allow`; and an `office/model` that isn't `provider/model` or `provider/model#effort`.
 
 ```text
 WARN package workflows: workflows/office/skill/SKILL.md: the ID office is also a skill in /home/me/office/.office/packages/office/skills; the workflow is left out when OpenCode registers that skill first. Rename the workflow's folder

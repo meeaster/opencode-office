@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Effect, FileSystem } from "effect";
 import { opencode } from "@office/core/opencode/handles";
 import { Package } from "@office/core/sdk";
-import { approvalKey, folder, parseWorkflow, sharedFolder, skillLocation } from "./workflow.ts";
+import { approvalKey, folder, modelKey, parseWorkflow, sharedFolder, skillLocation } from "./workflow.ts";
 
 // The skill folders OpenCode reads in the office and the user's home, and the packages' skills/. A
 // plugin can register a skill from anywhere, so this finds the usual places, not every skill.
@@ -88,6 +88,9 @@ const problems = Effect.fnUntraced(function* (office: string) {
     }
     if (workflow.unknownApproval !== undefined) {
       warnings.push(`${where}: metadata.${approvalKey} is ${JSON.stringify(workflow.unknownApproval)}, not ask or allow; loading it asks`);
+    }
+    if (!shared && workflow.unknownModel !== undefined) {
+      warnings.push(`${where}: metadata.${modelKey} is ${JSON.stringify(workflow.unknownModel)}, not provider/model or provider/model#effort; a subagent run uses the session's model`);
     }
   }
 
