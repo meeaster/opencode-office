@@ -6,7 +6,7 @@ import { Command, Flag } from "effect/cli";
 
 import { git } from "../git.ts";
 import { entryPattern, toolPins } from "../features/mise-integration/mise-toml.ts";
-import { firstError, Mise } from "../features/tools/mise/mise.ts";
+import { lastLines, Mise } from "../features/tools/mise/mise.ts";
 import { miseInstallCommand } from "../features/tools/firewall.ts";
 import { pinnedMachineFiles } from "../features/mise-integration/delivery.ts";
 import { machineFile } from "../machine-file.ts";
@@ -104,7 +104,7 @@ const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, s
   if (Result.isFailure(batch)) {
     const failure = batch.failure;
 
-    return { moves, failures: [Predicate.isTagged(failure, "MiseFailed") ? `mise outdated: ${firstError(failure)}` : failure.json ? `mise outdated: ${failure.issues[0]}` : "mise outdated returned invalid JSON"] };
+    return { moves, failures: [Predicate.isTagged(failure, "MiseFailed") ? `mise outdated: ${lastLines(failure)}` : failure.json ? `mise outdated: ${failure.issues[0]}` : "mise outdated returned invalid JSON"] };
   }
 
   failures.push(...batch.success.unchecked);
@@ -122,7 +122,7 @@ const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, s
       const resolved = yield* service.latest(executable, dir, pin.tool, age).pipe(Effect.result);
 
       if (Result.isFailure(resolved)) {
-        failures.push(`${pin.tool}: ${firstError(resolved.failure)}`);
+        failures.push(`${pin.tool}: ${lastLines(resolved.failure)}`);
         continue;
       }
 
@@ -151,7 +151,7 @@ const upgradeFile = Effect.fnUntraced(function* (office: Office, path: string, s
     const installed = yield* service.install(yield* miseInstallCommand(office, executable), dir, [`${pin.tool}@${latest}`]).pipe(Effect.result);
 
     if (Result.isFailure(installed)) {
-      failures.push(`${pin.tool} ${pin.version} → ${latest}: install failed: ${firstError(installed.failure)}`);
+      failures.push(`${pin.tool} ${pin.version} → ${latest}: install failed: ${lastLines(installed.failure)}`);
       continue;
     }
 
@@ -336,7 +336,7 @@ export const upgradeTools = Effect.fn("upgrade.upgradeTools")(function* (office:
       if (Result.isFailure(locked)) {
         yield* fs.writeFile(path, before.pins);
         yield* fs.writeFile(lock, before.lock);
-        failures.push(`${name}: mise lock failed: ${firstError(locked.failure)}`);
+        failures.push(`${name}: mise lock failed: ${lastLines(locked.failure)}`);
         continue;
       }
 

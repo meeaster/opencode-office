@@ -6,6 +6,7 @@ import type { Effect, FileSystem, Path } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 
 import type { OfficeError } from "../../../office.ts";
+import { displayLines } from "../../../report/reporter.ts";
 
 /** Environment variables, by name. */
 export type Variables = Readonly<Record<string, string>>;
@@ -64,9 +65,11 @@ export function firstError({ status, stderr }: MiseFailed): string {
   return errors[0]?.replace(/^.*?ERROR\s*/, "") ?? (stderr.trim() || `exit ${status}`);
 }
 
-/** The last few lines of a failure that say what went wrong, without mise's version and verbosity notes. */
-export function lastLines({ stdout, stderr }: MiseFailed): string {
-  return (stderr || stdout).trim().split("\n").filter(line => !/^mise ERROR (Version:|Run with --verbose)|^hint:/.test(line)).slice(-3).join(" | ");
+/** The last few lines of a failure that say what went wrong, such as a build's errors before mise's own, without blank lines, terminal escapes or mise's version and verbosity notes. */
+export function lastLines({ status, stdout, stderr }: MiseFailed): string {
+  const lines = displayLines(stderr.trim() ? stderr : stdout).map(line => line.trim()).filter(line => !/^mise ERROR (Version:|Run with --verbose)|^hint:/.test(line));
+
+  return lines.length > 0 ? lines.slice(-3).join(" | ") : `exit ${status}`;
 }
 
 export interface MiseOperations {
