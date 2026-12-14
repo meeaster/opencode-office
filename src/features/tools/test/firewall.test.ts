@@ -147,7 +147,7 @@ test("turning the firewall off in machine.mise.toml removes the wrappers and rew
   expect(existsSync(join(data(), "sfw"))).toBe(false);
   expect(readFileSync(hostFolders().envFile, "utf8")).not.toContain(hostWrappers(hostFolders()));
   // OpenCode still contributes its install fragment, and machine.mise.toml is linked.
-  expect((await run(readMachine()))?.files.map((file) => file.path)).toEqual([join(fixture.confD, "office-t-1-opencode.toml"), join(fixture.confD, "office-t-2-machine.mise.toml"), hostFolders().envFile]);
+  expect((await run(readMachine()))?.files.map((file) => file.path)).toEqual([join(fixture.confD, "office-t-1-opencode.toml"), join(fixture.confD, "office-t-2-machine.toml"), hostFolders().envFile]);
 
   makeOffice(office, { firewall: true });
   await syncMachineUnit(office);

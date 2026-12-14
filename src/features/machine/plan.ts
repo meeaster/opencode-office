@@ -29,7 +29,7 @@ export const machineReconciliation = Effect.map(Effect.all([UserSystemd, Mise]),
   currentManagedFile: isCurrentServerUnit,
   removeManagedFile: (file, missing) => removeServerFile(file, missing).pipe(Effect.provideService(UserSystemd, systemd)),
   removalReason: (office, file) => Effect.gen(function* () {
-    return serverRemovalReason(file) ?? miseRemovalReason(file) ?? (yield* firewallRemovalReason(office, file)) ?? "as machine.mise.toml is gone";
+    return serverRemovalReason(file) ?? (yield* miseRemovalReason(office, file)) ?? (yield* firewallRemovalReason(office, file)) ?? "as machine.mise.toml is gone";
   }),
   removeEmptyFolders: removeEmptyFirewallFolders,
   prepareFolders: prepareConfD,

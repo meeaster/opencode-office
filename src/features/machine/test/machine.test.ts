@@ -65,7 +65,7 @@ test("a second office is refused, naming the one that manages the machine", asyn
   expect(await failureOf(grantConsent(await readOffice(other), ""))).toBeInstanceOf(OfficeError);
   expect(await sync(other)).toEqual(expect.arrayContaining([expect.stringContaining(`FAILED to link this office's tools on the machine: this machine is managed by office t in ${office}`)]));
   expect(await report(other)).toEqual([{ ok: false, name: "machine", detail: expect.stringContaining("managed by office t") }]);
-  expect(links()).toEqual(["office-t-1-demo.toml", "office-t-1-opencode.toml", "office-t-2-machine.mise.toml"]);
+  expect(links()).toEqual(["office-t-1-demo.toml", "office-t-1-opencode.toml", "office-t-2-machine.toml"]);
 
   // A copy of the same office beside it is another office too.
   const copy = join(dir, "copy");
@@ -110,7 +110,7 @@ test("an office that moved takes its record along and relinks its tools", async 
 
   expect(changes).toContain(`office t moved from ${office}; ${join(dir, "record/machine.json")} now names ${moved}`);
   expect(changes).toContain(`relinked ${confD}/office-t-1-demo.toml to .office/mise/demo.toml (package demo)`);
-  expect(readlinkSync(join(confD, "office-t-2-machine.mise.toml"))).toBe(join(moved, "machine.mise.toml"));
+  expect(readlinkSync(join(confD, "office-t-2-machine.toml"))).toBe(join(moved, "machine.mise.toml"));
   expect((await run(readMachine()))?.office).toEqual({ name: "t", dir: moved });
   expect((await report(moved)).every((line) => line.ok === true)).toBe(true);
 });

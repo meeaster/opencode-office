@@ -29,11 +29,12 @@ export const globalConfD = Effect.fn("mise.globalConfD")(function* () {
 
 /**
  * A link's name in the global conf.d, where mise loads files by name and the last wins: each
- * package's fragment (its setup), then machine.mise.toml, so the owner's choices win.
+ * package's fragment (its setup), then machine.mise.toml, so the owner's choices win. No dot
+ * before .toml: mise reads `<name>.<env>.toml` there as a fragment for MISE_ENV=<env> only.
  */
 export function linkName(office: Office, file: string): string {
   if (file === join(office.dir, machineFile)) {
-    return `office-${office.name}-2-machine.mise.toml`;
+    return `office-${office.name}-2-machine.toml`;
   }
 
   return `office-${office.name}-1-${basename(file, ".toml")}.toml`;
@@ -105,8 +106,17 @@ export const prepareConfD = Effect.fn("mise.prepareConfD")(function* () {
   yield* fs.makeDirectory(yield* globalConfD(), { recursive: true });
 }, Effect.catchTag("PlatformError", platformFailure));
 
-export function miseRemovalReason(file: MachineFile): string | undefined {
+export const miseRemovalReason = Effect.fn("mise.miseRemovalReason")(function* (office: Office, file: MachineFile) {
   if (file.package !== null) {
     return `as ${owner(file)} no longer has a fragment`;
   }
-}
+  const own = join(office.dir, machineFile);
+  const current = linkName(office, own);
+  const name = basename(file.path);
+
+  if (name.startsWith(`office-${office.name}-2-`) && name !== current && (yield* (yield* FileSystem.FileSystem).exists(own))) {
+    return `as ${machineFile} is now linked as ${current}`;
+  }
+
+  return undefined;
+}, Effect.catchTag("PlatformError", platformFailure));
