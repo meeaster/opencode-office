@@ -12,11 +12,6 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 
-// Format 2 keeps each article's references in references/<subject>.md, out of the article lookups read.
-const format = "2";
-
-const skillDir = resolve(import.meta.dirname, "..");
-
 const date = /^\d{4}-\d{2}-\d{2}$/;
 
 const originKeyPattern = /^[a-z][a-z0-9-]*:\S+$/;
@@ -493,25 +488,6 @@ function checkUnchanged(out, root) {
 
 function check(root) {
   const out = report();
-  const agents = join(root, "AGENTS.md");
-
-  if (!existsSync(agents)) {
-    out.error("AGENTS.md", "missing; `init` creates it");
-  } else {
-    const doc = read(agents);
-    const version = doc.meta.get("knowledge-base-format");
-
-    if (version === "1") {
-      out.error("AGENTS.md", "says `knowledge-base-format: 1`; run `kb.mjs migrate` to move each article's references to references/");
-    } else if (version !== format) {
-      out.error("AGENTS.md", `front matter must say \`knowledge-base-format: ${format}\`, not '${version ?? ""}'`);
-    }
-
-    if (doc.lines.join("\n").includes("{{")) {
-      out.warn("AGENTS.md", "still has `{{…}}` placeholders to fill in");
-    }
-  }
-
   const origins = loadOrigins(root, out);
   const cited = new Set();
 
@@ -585,12 +561,6 @@ function checkReferencesKept(out, root) {
 }
 
 function init(root, name) {
-  if (existsSync(join(root, "AGENTS.md"))) {
-    console.error(`${join(root, "AGENTS.md")} already exists; nothing changed`);
-
-    return 1;
-  }
-
   if (existsSync(root) && readdirSync(root).length > 0) {
     console.error(`${root} is not empty; use the skill's explicit free-form migration guidance; nothing changed`);
 
@@ -601,15 +571,9 @@ function init(root, name) {
     mkdirSync(join(root, folder), { recursive: true });
   }
 
-  const template = readFileSync(join(skillDir, "assets", "AGENTS.md"), "utf8");
-
-  writeFileSync(join(root, "AGENTS.md"), name === undefined ? template : template.replaceAll("{{name}}", name));
-
-  if (!existsSync(join(root, "origins.md"))) {
-    writeFileSync(join(root, "origins.md"), "# Origins\n\nThe systems this knowledge base's claims come from, and how to reach each.\n");
-  }
-
-  console.log(`started a knowledge base at ${root}; fill in the placeholders in AGENTS.md`);
+  writeFileSync(join(root, "README.md"), `# ${name ?? "Knowledge"}\n\nLook up subjects by their descriptions in \`articles/\`. Use the \`knowledge-base\` skill for changes.\n`);
+  writeFileSync(join(root, "origins.md"), "# Origins\n\nThe systems this knowledge base's claims come from, and how to reach each.\n");
+  console.log(`started a knowledge base at ${root}`);
 
   return 0;
 }
@@ -667,7 +631,7 @@ function stale(root, article, olderThan) {
   return 0;
 }
 
-// A reference line as format 2 writes it: a commit version shortened to 12 characters, and `supports:` left out
+// A reference line: a commit version shortened to 12 characters, and `supports:` left out
 // when it names every section, since a reference without one backs the whole article.
 function shortened(item, sectionNames) {
   return splitParts(item)
@@ -686,24 +650,16 @@ function shortened(item, sectionNames) {
 
 // Moves each article's References section to references/<subject>.md and links it from the article's end.
 function migrate(root) {
-  const agents = join(root, "AGENTS.md");
-  const version = existsSync(agents) ? read(agents).meta.get("knowledge-base-format") : undefined;
-
-  if (version === format) {
-    console.log(`already knowledge-base-format ${format}; nothing changed`);
+  const articles = markdownFiles(join(root, "articles")).filter(path => section(read(path), "References") !== null);
+  if (articles.length === 0) {
+    console.log("No inline References sections; nothing changed");
 
     return 0;
   }
 
-  if (version !== "1") {
-    console.error(`migrate converts knowledge-base-format 1, but AGENTS.md says '${version ?? ""}'`);
-
-    return 1;
-  }
-
-  // Refuse before writing any article, so a conflicting references file is never overwritten.
-  for (const path of markdownFiles(join(root, "articles"))) {
-    if (section(read(path), "References") !== null && existsSync(referencesFor(root, path))) {
+  // Check all destinations before moving the first section.
+  for (const path of articles) {
+    if (existsSync(referencesFor(root, path))) {
       console.error(`${referencesFor(root, path)} already exists; reconcile it before migrating; nothing changed`);
 
       return 1;
@@ -713,7 +669,7 @@ function migrate(root) {
   let before = 0;
   let after = 0;
 
-  for (const path of markdownFiles(join(root, "articles"))) {
+  for (const path of articles) {
     const raw = readFileSync(path, "utf8").split(/\r?\n/);
     const doc = read(path);
     const offset = raw.length - doc.lines.length;
@@ -743,9 +699,7 @@ function migrate(root) {
     console.log(`moved     ${rel(root, path)} → ${rel(root, references)}`);
   }
 
-  writeFileSync(agents, readFileSync(agents, "utf8").replace(/^knowledge-base-format:\s*1\s*$/m, `knowledge-base-format: ${format}`));
   console.log(`articles: ${before} → ${after} bytes`);
-  console.log(`AGENTS.md now says format ${format}; bring its lookup steps and rules in line with this skill's assets/AGENTS.md`);
 
   return 0;
 }

@@ -20,13 +20,13 @@ Sources and evidence are what articles rest on, and they are kept as they were s
 ## Before working
 
 1. **Find the knowledge base.** The user, the repository's guidance, or the session context names its folder. If none does and you are asked to start one, see the start task below; otherwise ask where it is.
-2. **Read its `AGENTS.md`.** It says what this knowledge base covers and its own rules, which add to this skill. This skill writes format 2. If its front matter says `knowledge-base-format: 1`, its articles still hold their own References sections: tell the user, and with their go-ahead run `bun scripts/kb.mjs migrate <folder>` and bring the base's `AGENTS.md` in line with [the template](assets/AGENTS.md). For a free-form office knowledge folder, read [migration](references/migration.md) and get approval before converting anything. If it names any other format, stop and tell the user.
+2. Read the base’s `AGENTS.md` if present for owner-specific rules. Leave free-form articles and inline References sections in place unless the owner approves [migration](references/migration.md).
 
 ## Tasks
 
 | Task | Read | Done when |
 | --- | --- | --- |
-| Start a knowledge base | Run `bun scripts/kb.mjs init <folder>` from this skill's directory, then fill in `AGENTS.md`'s placeholders with the user | `check` passes and `AGENTS.md` says what the base covers |
+| Start a knowledge base | Run `bun scripts/kb.mjs init <folder>` from this skill’s directory | `check` passes; record any requested scope in `README.md` |
 | Save a source | [sources](references/sources.md) | The source is saved in its shape under `sources/` and `check` passes |
 | Record evidence, or copy in a session file a record cites | [evidence](references/evidence.md) | The evidence names every origin it observed and `check` passes |
 | Write up an article | [articles](references/articles.md) | The article synthesizes reusable understanding as [articles](references/articles.md) describes, every section's claims are backed by its references file, each file in scope is cited or reported as left out with the reason, and `check` passes |
@@ -59,7 +59,7 @@ The prod network AWS account.
 
 ## Boundaries
 
-- Read relevant articles proactively. Suggest a specific durable addition or update when it would save future research, preferably to an existing article. Write or capture only when asked or explicitly assigned. Re-check only when asked; suspected staleness permits a suggestion, not an automatic refresh. This skill does not start automatic curation or ongoing maintenance.
+- Read relevant articles proactively. Suggest specific durable updates that would save research. Write, capture or re-check only on request or explicit assignment. An enabled daily review is the only standing assignment; it may verify claims and make evidenced updates, including splits and merges that preserve unique information. Leave unresolved conflicts and decisions to delete unique knowledge to the owner.
 - Interpret "save this" as preserving the material as a source or evidence, and "write this up" as synthesizing maintained articles.
 - An article records what exists and decides nothing. A choice about work or about a designed system goes where that work or design is recorded, citing the article.
 - What people stated reaches an article through a source, cited from the article's references file. A source's suggestions and decisions are not facts about a system until the user accepts them.

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Effect } from "effect";
@@ -44,8 +44,9 @@ test("Knowledge and Workflows contribute plugins and seed only missing guidance"
 
     mkdirSync(join(root, "knowledge/old"), { recursive: true });
     writeFileSync(join(root, "knowledge/old/export.md"), "Legacy article\n");
-    writeFileSync(join(root, "knowledge/AGENTS.md"), "Existing guidance\n");
     await run(applySeeds(root, declarations));
+    expect(existsSync(join(root, "knowledge/AGENTS.md"))).toBe(false);
+    writeFileSync(join(root, "knowledge/AGENTS.md"), "Existing guidance\n");
     const workflows = join(root, "workflows/AGENTS.md");
 
     expect(readFileSync(workflows, "utf8")).toBe(readFileSync(join(core, "packages/workflows/seed/workflows/AGENTS.md"), "utf8"));

@@ -1,6 +1,6 @@
 # Knowledge
 
-Read [AGENTS.md](AGENTS.md) before looking up or changing knowledge. Every session receives the article paths and descriptions, refreshed on each prompt.
+Start with the article descriptions in session context, refreshed on each prompt. Without the index, search `description:` lines under `articles/`. Read matching articles and relevant links, cite the sections used, and verify current state against the live system.
 
 Maintained articles live in `articles/`. Their provenance lives separately in `references/`; preserved material lives in `sources/` and `evidence/`. [origins.md](origins.md) records the systems and their access methods.
 

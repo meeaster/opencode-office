@@ -4,7 +4,7 @@ This `office` package lists knowledge articles in every session and delivers the
 
 ## In a session
 
-Each prompt, the plugin renders a short introduction and the article index from the files, as the session's `knowledge` instruction entry. The introduction tells the agent to read matching articles before researching a topic, without loading a skill, and to load `knowledge-base` and read `knowledge/AGENTS.md` before changing anything. The index's paths are relative to the office root, which the `office` package's guidance names as an absolute path, so a session moved into a repository or worktree reads `<office>/knowledge/articles/…` without moving back.
+Each prompt, the plugin renders a short introduction and the article index from the files, as the session's `knowledge` instruction entry. The introduction tells the agent to read matching articles before researching a topic, without loading a skill, and to load `knowledge-base` and follow any owner-provided `knowledge/AGENTS.md` before changing anything. The index's paths are relative to the office root, which the `office` package's guidance names as an absolute path, so a session moved into a repository or worktree reads `<office>/knowledge/articles/…` without moving back.
 
 An edited description or a new article reaches every existing session on its next prompt, without `office sync` or a restart; an unchanged listing isn't sent again. The update supersedes the earlier entry, whose text can remain in the conversation history. A prompt already running sees the change on the next one.
 
@@ -56,7 +56,7 @@ are visible to the office owner; keep credentials out of them.
 
 | Path under `knowledge/` | Content |
 |---|---|
-| `AGENTS.md` | Office-owned scope, lookup steps, and local rules |
+| `AGENTS.md` | Optional owner instructions; neither seeded nor required by the checker |
 | `articles/<subject>.md` | Maintained current understanding, with `description` and `updated` front matter |
 | `references/<subject>.md` | Section-specific provenance and observation dates for the matching article |
 | `sources/` | Preserved statements, meetings, pages, and threads; only threads may grow at their end |
@@ -79,7 +79,7 @@ The script also provides `init`, `stale`, and `migrate`; use `--help` for their 
 
 Free-form Markdown articles outside `articles/` remain listed as legacy, except reserved guidance files and provenance folders. The checker warns that these files are not format-checked. Sync neither moves articles nor invents references.
 
-Load the skill's [migration guide](skills/knowledge-base/references/migration.md) before an approved conversion. The script's `migrate` command handles only format 1's inline References sections, not free-form office articles. Existing office-owned `AGENTS.md` and README copies need manual reconciliation when the new guidance is wanted.
+Load the skill's [migration guide](skills/knowledge-base/references/migration.md) before an approved conversion. `migrate` finds inline `## References` sections under `articles/` directly. No version marker is needed. Sync leaves old `AGENTS.md` files in place; retain local rules and remove redundant package guidance.
 
 The format, references, and checker are adapted from Cairn's plain-file knowledge-base skill.
 

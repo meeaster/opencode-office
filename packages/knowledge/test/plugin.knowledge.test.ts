@@ -37,6 +37,7 @@ function base() {
   const root = join(temporary(), "knowledge");
 
   expect(run(checker, "init", root, "--name", "Test").status).toBe(0);
+  expect(existsSync(join(root, "AGENTS.md"))).toBe(false);
   write(join(root, "origins.md"), "# Origins\n\n## repo:example/system\n\nThe system.\n- Access: Read its repository.\n");
   write(join(root, "articles/system.md"), "---\ndescription: System ownership\nupdated: 2026-11-17\n---\n# System\n\n## Ownership\n\nThe platform team owns the system.\n\nProvenance: [references](../references/system.md)\n");
   write(join(root, "evidence/2026-11-17-system.md"), "---\ndescription: Repository ownership\nobserved: 2026-11-17\n---\n# Ownership\n\n## Findings\n\nPlatform owns it. [1]\n\n## Origins\n\n1. `repo:example/system` · CODEOWNERS\n");
@@ -110,7 +111,7 @@ test("distributed plugin registers its installed skill and discovers only articl
   expect(entries[0]).toContain("knowledge/old/export.md");
   expect(entries[0]).not.toContain("Excluded material");
   expect(entries[0]).toContain("A lookup needs no skill.");
-  expect(entries[0]).toContain("Before changing this knowledge base, load `knowledge-base` and read `knowledge/AGENTS.md`");
+  expect(entries[0]).toContain("Before changing this knowledge base, load `knowledge-base` and read `knowledge/AGENTS.md` if present");
   await prompt("ses_other");
   await prompt("ses_test");
   expect(entries).toHaveLength(2);
@@ -166,14 +167,14 @@ test("checker preserves evidence and non-thread sources and permits only byte-pr
   expect(result.text.match(/only a thread may grow/g)).toHaveLength(2);
 });
 
-test("free-form migration remains explicit and format 1 migration refuses conflicts before writing", () => {
+test("free-form migration remains explicit and inline reference migration refuses conflicts before writing", () => {
   const root = temporary();
   const legacy = "# Existing article\n";
 
   write(join(root, "legacy.md"), legacy);
   expect(run(checker, "init", root).status).toBe(1);
   expect(existsSync(join(root, "AGENTS.md"))).toBe(false);
-  write(join(root, "AGENTS.md"), "---\nknowledge-base-format: 1\n---\n# Local rules\n");
+  write(join(root, "AGENTS.md"), "# Local rules\n");
   const article = "---\ndescription: System\nupdated: 2026-11-17\n---\n# System\n\n## Ownership\n\nPlatform.\n\n## References\n\n- [statement](../sources/statements/owner.md)\n";
 
   write(join(root, "articles/system.md"), article);
@@ -186,6 +187,7 @@ test("free-form migration remains explicit and format 1 migration refuses confli
   expect(readFileSync(join(root, "articles/system.md"), "utf8")).not.toContain("## References");
   expect(readFileSync(join(root, "references/system.md"), "utf8")).toContain("../sources/statements/owner.md");
   expect(run(checker, "migrate", root).text).toContain("nothing changed");
+  expect(readFileSync(join(root, "AGENTS.md"), "utf8")).toBe("# Local rules\n");
   expect(readFileSync(join(root, "legacy.md"), "utf8")).toBe(legacy);
 });
 

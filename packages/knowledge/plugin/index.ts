@@ -90,7 +90,7 @@ const listing = Effect.fn("knowledge.listing")(function* (office: string, knowle
     "",
     "Suggest specific updates that save future research, preferably to existing articles. Flag stale claims rather than refreshing them. Write, capture or re-check only on request or explicit assignment. Only explicitly enabled daily maintenance is a standing assignment.",
     "",
-    "Before changing this knowledge base, load `knowledge-base` and read `knowledge/AGENTS.md`. “Save this” preserves sources or evidence; “write this up” synthesizes articles.",
+    "Before changing this knowledge base, load `knowledge-base` and read `knowledge/AGENTS.md` if present. “Save this” preserves sources or evidence; “write this up” synthesizes articles.",
     "",
     ...(articles.length > 0 ? articles : ["No articles yet."]),
     ...(legacy.length > 0 ? ["", "## Legacy articles", "", "These remain readable. Conversion to articles/ with provenance requires an explicit migration; sync does not move or rewrite them.", "", ...legacy] : []),

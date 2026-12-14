@@ -42,7 +42,7 @@ test("the official packages lay down their declared seeds with full receipts, of
     }
   }
 
-  expect(Object.keys(expected)).toHaveLength(7);
+  expect(existsSync(join(dir, "knowledge/AGENTS.md"))).toBe(false);
   expect(receipts(dir)).toEqual(expected);
 
   for (const [path, bytes] of Object.entries(files)) {
