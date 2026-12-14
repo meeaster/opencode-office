@@ -6,6 +6,7 @@ import { powershell, target, windowsCommand } from "./build-windows.ts";
 import { workspace } from "./build-workspace.ts";
 import { desktop } from "./handles.ts";
 import type { Settings } from "./settings.ts";
+import { machinePath, toolchain } from "./toolchain.ts";
 
 type Inputs = Lifecycle<typeof Settings.Type>;
 type Installation = Pick<DownInputs<typeof Settings.Type>, "office" | "machineData" | "settings">;
@@ -64,16 +65,18 @@ const windows = Effect.fnUntraced(function* ({ office, machineData }: Installati
   }
 });
 
-export const build: (inputs: Inputs) => Action = Effect.fn("desktop.build")(function* (inputs: Inputs) {
+export const build: (inputs: Inputs, searchPath?: string) => Action = Effect.fn("desktop.build")(function* (inputs: Inputs, searchPath: string = machinePath()) {
   const path = yield* Path.Path;
   const { office, machineData, entries } = inputs;
+  const PATH = yield* toolchain(office.dir, searchPath);
   yield* rune(inputs);
   const app = yield* workspace(path.join(office.dir, ".office/packages/desktop/app"), machineData, entries(desktop.pages));
+  yield* run("rustup", ["target", "add", target], app, { PATH });
 
   // Only the GUI executable needs a larger stack for Rune's debug build.
   yield* run("cargo", ["xwin", "rustc", "--target", target, "-j8", "--bin", "office-desktop", "--", "-C", "link-arg=/STACK:16777216"], app, {
     CARGO_TARGET_DIR: path.join(machineData, "target"),
-    PATH: `${process.env.PATH}:/usr/lib/llvm-18/bin`,
+    PATH,
   });
   yield* windows(inputs, "install");
 });

@@ -118,7 +118,7 @@ test("Desktop authenticates the score, refuses writes and arbitrary paths, and r
     mkdirSync(join(dir, ".office/runtime"), { recursive: true });
     writeFileSync(projection, JSON.stringify({ format: 1, time: 0, fingerprint: "a".repeat(64), ok: true, jobs: [], packages: [] }));
     await run(Effect.scoped(Effect.gen(function* () {
-      yield* serve({ office, machineData: dir, settings: { port }, entries: registry => readEntries(api, registry) }).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* serve({ office, machineData: dir, settings: { port, system_llvm: false }, entries: registry => readEntries(api, registry) }).pipe(Effect.forkScoped({ startImmediately: true }));
       yield* Effect.promise(async () => {
         const response = await fetch(url).catch(() => undefined);
         if (!response) {

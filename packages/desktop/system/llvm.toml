@@ -1,0 +1,6 @@
+# Clang, LLD and LLVM 18 for the Office Desktop build (system_llvm): clang, which cargo-xwin runs as
+# clang-cl, lld-link, llvm-ar and llvm-rc, all in /usr/lib/llvm-18/bin on Ubuntu 24.04.
+[bootstrap.packages]
+"apt:clang-18" = "latest"
+"apt:lld-18" = "latest"
+"apt:llvm-18" = "latest"

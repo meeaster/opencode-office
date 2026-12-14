@@ -37,7 +37,7 @@ test("rebuilding keeps the serving process's token and updates the endpoint", ()
   yield* prepare(inputs);
   const first = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ token: Schema.NonEmptyString, port: Schema.Int })))(yield* fs.readFileString(file));
   expect(first.port).toBe(47_831);
-  yield* prepare({ ...inputs, settings: { port: 47_832 } });
+  yield* prepare({ ...inputs, settings: { port: 47_832, system_llvm: false } });
   expect(JSON.parse(yield* fs.readFileString(file))).toEqual({ token: first.token, port: 47_832, office: "demo" });
 }))));
 

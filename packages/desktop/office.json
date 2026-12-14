@@ -7,6 +7,6 @@
   },
   "office": {
     "definition": "./office.ts",
-    "dependencies": ["@office/opencode", "@office/systemd"]
+    "dependencies": ["@office/mise-integration", "@office/opencode", "@office/systemd", "@office/tools"]
   }
 }
