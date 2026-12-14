@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-import { machineFixture, machineOffice as readOffice, machineUnitReport as report, write } from "../../../../test/support/machine.fixture.ts";
-import { syncUnit, unitMise, unitPackage, unitProject, writeUnit } from "../../../../test/support/typed-unit.ts";
+import { machineFixture, machineOffice as readOffice, machineUnitReport as report, write, syncMachineUnit } from "../../../../test/support/machine.fixture.ts";
+import { unitMise, unitPackage, unitProject, writeUnit } from "../../../../test/support/typed-unit.ts";
 import { sharedToolsLock } from "../../../../test/support/test-package.ts";
 import { sha256 } from "../../../lib/hash.ts";
 import { defaultPins } from "../../../versions.ts";
@@ -37,7 +37,7 @@ test.skipIf(hostPlatform() === undefined)("with the firewall on, sync writes the
   makeOffice(office);
   await run(grantConsent(await readOffice(office), ""));
 
-  const changes = await syncUnit(office);
+  const changes = await syncMachineUnit(office);
 
   expect(changes).toContain(`wrote ${join(data(), "env.sh")}, the office's environment file; source it from your shell's startup file (office setup prints the line)`);
   expect(changes).toContain(`wrote ${join(data(), "sfw/package-manager.sh")}, the Socket Firewall wrapper script`);
@@ -52,7 +52,7 @@ test.skipIf(hostPlatform() === undefined)("with the firewall on, sync writes the
 
   expect(env).toContain(`__office_path '${hostWrappers(hostFolders())}'`);
   expect(env).toContain("export NPM_CONFIG_MIN_RELEASE_AGE='3'");
-  expect(await syncUnit(office)).toEqual([]);
+  expect(await syncMachineUnit(office)).toEqual([]);
 
   // Until office up installs it, the wrappers refuse rather than download unchecked.
   const refused = Bun.spawnSync(["sh", "-c", "npm --version"], { env: { PATH: `${hostWrappers(hostFolders())}:/usr/bin:/bin` } });
@@ -86,7 +86,7 @@ test("office up installs sfw checked against the lock, records it, and leaves it
 
   makeOffice(office);
   await run(grantConsent(await readOffice(office), ""));
-  await syncUnit(office);
+  await syncMachineUnit(office);
 
   const { bytes, pin } = fakeSfw(defaultPins.sfw.version);
   const urls: Array<string> = [];
@@ -103,7 +103,7 @@ test("office up installs sfw checked against the lock, records it, and leaves it
   expect(urls.at(-1)).toStartWith(`https://github.com/SocketDev/sfw-free/releases/download/v${pin.version}/sfw-free-`);
   expect((await run(readMachine()))?.files.find((file) => file.path === sfwPath())).toEqual({ kind: "file", path: sfwPath(), package: null, sha256: pin.digest.replace("sha256:", "") });
   expect(await run(await install(office, pin, bytes, urls))).toEqual([]);
-  expect(await syncUnit(office)).toEqual([]);
+  expect(await syncMachineUnit(office)).toEqual([]);
 });
 
 test.skipIf(hostPlatform() === undefined)("while a package doesn't load, check still checks each recorded file against the record, and sfw against office.lock", async () => {
@@ -111,7 +111,7 @@ test.skipIf(hostPlatform() === undefined)("while a package doesn't load, check s
 
   makeOffice(office);
   await run(grantConsent(await readOffice(office), ""));
-  await syncUnit(office);
+  await syncMachineUnit(office);
   const { bytes, pin } = fakeSfw(defaultPins.sfw.version);
   await run(await install(office, pin, bytes));
   const config = await readOffice(office);
@@ -136,14 +136,14 @@ test("turning the firewall off removes sfw and its wrappers and rewrites the env
 
   makeOffice(office);
   await run(grantConsent(await readOffice(office), ""));
-  await syncUnit(office);
+  await syncMachineUnit(office);
 
   const { bytes, pin } = fakeSfw("1.16.0");
 
   await run(await install(office, pin, bytes));
   makeOffice(office, { firewall: false });
 
-  const changes = await syncUnit(office);
+  const changes = await syncMachineUnit(office);
 
   expect(changes).toContain(`removed ${sfwPath()}, as office.ts turns Socket Firewall off`);
   expect(changes).toContain(`removed ${join(hostWrappers(hostFolders()), "npm")}, as office.ts turns Socket Firewall off`);
@@ -154,7 +154,7 @@ test("turning the firewall off removes sfw and its wrappers and rewrites the env
   expect((await run(readMachine()))?.files.map((file) => file.path)).toEqual([join(fixture.confD, "office-t-1-opencode.toml"), hostFolders().envFile]);
 
   makeOffice(office, { firewall: true });
-  await syncUnit(office);
+  await syncMachineUnit(office);
   await run(await install(office, pin, bytes));
 
   expect(await run(releaseMachine(await readOffice(office), await run(machineReconciliation)))).toEqual(expect.arrayContaining([`removed ${sfwPath()}, as office sync --release-machine asked`, expect.stringMatching(/^office t no longer manages this machine/)]));

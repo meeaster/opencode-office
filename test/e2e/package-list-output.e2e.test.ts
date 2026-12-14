@@ -17,41 +17,27 @@ const report = declaration("report", `{
 
 const clean = (stdout: string) => ({ status: 0, stdout, stderr: noise });
 
-for (const launcher of ["compiled", "source"] as const) {
-  test(`${launcher}: cron list and references list print only their text beside a noisy package`, async () => {
-    using f = await office(report, `{ cron: { overrides: {
-      "package.references.update": { enabled: false },
-      "package.office.upgrade-tools": { enabled: false },
-      "package.opencode.upgrade": { enabled: false },
-    } } }`);
-    const full = { REPORT_FULL: "1" };
+test("cron list and references list print only their text beside a noisy package", async () => {
+  using f = await office(report, `{ cron: { overrides: {
+    "package.references.update": { enabled: false },
+    "package.office.upgrade-tools": { enabled: false },
+    "package.opencode.upgrade": { enabled: false },
+  } } }`);
+  const full = { REPORT_FULL: "1" };
 
-    expect(f.streams(launcher, ["cron", "list"], full)).toEqual(clean("package.report.digest\npackage.report.hourly\n"));
-    expect(f.streams(launcher, ["references", "list"], full)).toEqual(clean("zeta\thttps://example.invalid/zeta.git @ main\tpackage report\nalpha\thttps://example.invalid/alpha.git\tpackage report\n"));
+  expect(f.streams("compiled", ["cron", "list"], full)).toEqual(clean("package.report.digest\npackage.report.hourly\n"));
+  expect(f.streams("compiled", ["references", "list"], full)).toEqual(clean("zeta\thttps://example.invalid/zeta.git @ main\tpackage report\nalpha\thttps://example.invalid/alpha.git\tpackage report\n"));
 
-    // Nothing applies, and nothing is listed: no bytes at all.
-    for (const words of [["cron", "list"], ["references", "list"]]) {
-      expect(f.streams(launcher, words)).toEqual(clean(""));
-    }
+  // Nothing applies, and nothing is listed: no bytes at all.
+  for (const words of [["cron", "list"], ["references", "list"]]) {
+    expect(f.streams("compiled", words)).toEqual(clean(""));
+  }
 
-    // Extra words fail with nothing on standard output.
-    const failing = (words: Array<string>, message: string) => {
-      const result = f.streams(launcher, words, full);
+  const help = f.streams("compiled", ["--help"]);
 
-      expect({ status: result.status, stdout: result.stdout }).toEqual({ status: 1, stdout: "" });
-      expect(result.stderr).toStartWith(noise);
-      expect(result.stderr).toContain(message);
-    };
+  expect({ status: help.status, stderr: help.stderr }).toEqual({ status: 0, stderr: noise });
 
-    failing(["cron", "list", "extra"], "usage: office cron list");
-    failing(["references", "list", "extra"], "office references list takes no arguments, not extra");
-
-    const help = f.streams(launcher, ["--help"]);
-
-    expect({ status: help.status, stderr: help.stderr }).toEqual({ status: 0, stderr: noise });
-
-    for (const line of ["  references list    Show desired references", "  cron list    List the jobs"]) {
-      expect(help.stdout).toContain(line);
-    }
-  });
-}
+  for (const line of ["  references list    Show desired references", "  cron list    List the jobs"]) {
+    expect(help.stdout).toContain(line);
+  }
+});

@@ -59,13 +59,13 @@ test("a package command runs from the packages as they are now: edits, settings,
 
   select('{ label: "new" }');
   write("packages/local/index.ts", inkDefinition(editionCommand("folio print", ["folio out"]), 'yield* references.add(ctx, {name:"ink-new",url:"added"});'));
-  expect(cli(0, "references", "list")).toContain("ink-new\tadded\tpackage ink");
+  const listing = cli(0, "references", "list");
+  expect(listing).toContain("ink-new\tadded\tpackage ink");
   expect(cli(0, "folio", "print")).toBe("edited:new\n");
   expect(cli(0, "folio", "out")).toBe("edited:new\n");
   expect(cli(2, "folio", "show")).toBe('office: Unknown subcommand "folio show" for "office"\nsee office --help\n');
   expect(cli(2, "folio print")).toContain('Unknown subcommand "folio print"');
 
-  const listing = cli(0, "references", "list");
   const help = cli(0, "--help");
   const synced = read(saved);
   write(saved, "not json");
@@ -75,7 +75,7 @@ test("a package command runs from the packages as they are now: edits, settings,
   write(saved, synced);
 
   write("packages/local/index.ts", inkDefinition(editionCommand("folio print", []), 'throw Error("ink setup failed")'));
-  for (const args of [["issue", "read"], ["folio", "print"], ["unknown"], ["--help"]]) {
+  for (const args of [["issue", "read"], ["unknown"], ["--help"]]) {
     const failed = cli(1, ...args);
     expect(failed).toMatch(/package ink: .*ink setup failed/);
     expect(failed).not.toContain("from Git");

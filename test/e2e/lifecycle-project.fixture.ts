@@ -1,7 +1,7 @@
 import { mkdirSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { applyOfficeTools, builtinTools, fakeRegistry } from "../support/test-package.ts";
-import { standardProgram, typedProject } from "../support/typed-project.ts";
+import { noFirewallTools, standardProgram, typedProject } from "../support/typed-project.ts";
 
 export const disabled = {
   "package.references.update": { enabled: false },
@@ -47,7 +47,7 @@ exit 0
 `;
 
 export async function lifecycleProject(withInstaller = false) {
-  const o = await typedProject({ withInstaller });
+  const o = await typedProject({ withInstaller, socketFirewall: false });
   const state = join(o.root, "runtime-state");
   const units = o.env.OFFICE_SYSTEMD_USER_DIR;
   const calls = join(o.home, "calls");
@@ -69,7 +69,7 @@ exit 0
     const modules = names.map((id, i) => `import P${i} from "./packages/local/${id}/index.ts";`).join("\n");
     const calls = names.map((_, i) => `yield* P${i}();`).join("\n");
     const program = standardProgram(imports + "\n" + modules, before + "\n" + calls, JSON.stringify({
-      tools: { sfw: { track: "release", enabled: false } }, cron: { overrides: disabled }, ...options,
+      tools: noFirewallTools, cron: { overrides: disabled }, ...options,
     }));
     o.write("office.ts", program.replace('{ name: "studio" }', JSON.stringify({ name, state })));
   }
@@ -79,7 +79,6 @@ exit 0
     o.write("../home/.opencode/bin/opencode", "#!/bin/sh\nexit 0\n", 0o755);
   }
   select([]);
-  o.cli(0, "pin");
   return {
     ...o, state, units, select, consent,
     pkg: (id: string, definition: string, imports = "", metadata = "") =>

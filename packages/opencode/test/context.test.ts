@@ -81,7 +81,7 @@ describe("fresh estimate", () => {
   test("removes the probe when interrupted while reading", async () => {
     const fake = installFake(home, { ...freshScenario(office), hang: true });
 
-    await contextInterrupted(office, home, entries(), [], 1500);
+    await contextInterrupted(office, home, entries());
     expect(noWrites(fake.calls()).map(request => `${request.method} ${request.path}`)).toEqual(["POST /api/session", "POST /api/session/ses_probe1/prompt", "DELETE /api/session/ses_probe1"]);
   });
 

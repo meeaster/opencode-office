@@ -1,5 +1,5 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { readdirSync, existsSync, rmSync, symlinkSync } from "node:fs";
+import { readdirSync, existsSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { Result } from "effect";
 import { parseReceipts, receiptsFile, sha256 } from "../../packages/seeds/store.ts";
@@ -10,9 +10,8 @@ setDefaultTimeout(30_000);
 
 test("package handler errors print one line on stderr and exit 1", async () => {
   using f = await typedProject();
-  const { root, exe, dir, env, cli } = f;
+  const { root, exe, dir, env } = f;
   f.write("office.ts", standardProgram('import { Skills } from "@office/core/skills"; import { Executor } from "@office/core/executor";', "yield* Skills(); yield* Executor();"));
-  cli(0, "sync", "--packages");
 
   for (const [args, message] of [
     [["cron", "run", "nope"], "cron nope: not enabled for this office; see office cron list"],
@@ -34,20 +33,11 @@ test("package handler errors print one line on stderr and exit 1", async () => {
 
 test("a package handler's error naming two problems fits on one stderr line", async () => {
   using f = await typedProject();
-  const { root, exe, dir, env, cli } = f;
+  const { root, exe, dir, env } = f;
   const scripts = ["one.sh", "two.sh"];
   f.write("office.ts", standardProgram("", "", `{ cron: { jobs: {
     one: { schedule: "@daily", script: "one.sh" }, two: { schedule: "@daily", script: "two.sh" },
   } } }`));
-
-  for (const script of scripts) {
-    f.write(script, "true\n");
-  }
-  cli(0, "sync", "--packages");
-
-  for (const script of scripts) {
-    rmSync(join(dir, script));
-  }
 
   const result = Bun.spawnSync([exe, "--office", dir, "cron", "list"], { cwd: root, env });
   const errors = scripts.map(script => `cron office.${script.slice(0, -3)}: ${script} must be an existing regular script inside the office folder, with no symlink`);

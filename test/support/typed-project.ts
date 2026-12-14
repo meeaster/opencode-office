@@ -26,6 +26,13 @@ const exe = join(seed, "office");
 const ready = join(seed, "registry");
 const checkout = toolPath(".");
 const read = (path: string) => readFileSync(path, "utf8");
+const bunEnv: Record<string, string> = {};
+for (const name of ["BUN_JSC_useBaselineJIT", "BUN_JSC_numberOfGCMarkers", "BUN_RUNTIME_TRANSPILER_CACHE_PATH"]) {
+  const value = process.env[name];
+  if (value !== undefined) {
+    bunEnv[name] = value;
+  }
+}
 
 function write(path: string, text: string, mode = 0o644) {
   mkdirSync(dirname(path), { recursive: true });
@@ -62,6 +69,7 @@ function machine(root: string) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
   return {
+    ...bunEnv,
     HOME: home, TMPDIR: temp, XDG_RUNTIME_DIR: runtime, XDG_STATE_HOME: join(root, "state"),
     XDG_CONFIG_HOME: join(root, "config"), XDG_DATA_HOME: join(root, "data"), XDG_CACHE_HOME: join(root, "cache"),
     OFFICE_MACHINE_DIR: machineDir, OFFICE_MACHINE_RECORD: join(machineDir, "machine.json"),
@@ -101,6 +109,8 @@ export default Office.define({ name: "studio" }, Effect.gen(function* () {
   ${calls}
 }));
 `;
+
+export const noFirewallTools = { sfw: { track: "release", enabled: false } } as const;
 
 async function prepare() {
   if (existsSync(ready)) {
@@ -142,7 +152,13 @@ saveExact: true
     if (await child.exited !== 0) {
       throw new Error("Failed to install the local Git collection");
     }
-    execFileSync(exe, ["--office", dir, "pin"], { cwd: dir, env });
+    // Pin both fixture policies once. Each case can edit its own lock independently.
+    const pin = () => execFileSync(exe, ["--office", dir, "pin"], { cwd: dir, env });
+    write(join(dir, "office.ts"), standardProgram("", "", JSON.stringify({ tools: noFirewallTools })));
+    pin();
+    copyFileSync(join(dir, "office.lock"), join(seed, "no-firewall.lock"));
+    write(join(dir, "office.ts"), standardProgram());
+    pin();
     write(`${ready}.new`, server.url.origin);
   } finally {
     await server.stop(true);
@@ -164,11 +180,15 @@ function copy(source: string, destination: string) {
 }
 
 /** The installer option includes a private offline pnpm store for tests that actually install or update. */
-export async function typedProject({ withInstaller = false }: { withInstaller?: boolean } = {}) {
+export async function typedProject({ withInstaller = false, socketFirewall = true }: { withInstaller?: boolean; socketFirewall?: boolean } = {}) {
   const root = mkdtempSync(join(base, "typed-case-"));
   const dir = join(root, "studio");
   const env = machine(root);
   copy(join(seed, "studio"), dir);
+  if (!socketFirewall) {
+    write(join(dir, "office.ts"), standardProgram("", "", JSON.stringify({ tools: noFirewallTools })));
+    copyFileSync(join(seed, "no-firewall.lock"), join(dir, "office.lock"));
+  }
   if (withInstaller) {
     for (const folder of ["data", "cache"]) {
       copy(join(seed, folder), join(root, folder));

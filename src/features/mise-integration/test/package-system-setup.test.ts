@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { cpSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expectSyncRefusal } from "../../../../test/support/machine.fixture.ts";
+import { expectSyncRefusal, syncMachineUnit } from "../../../../test/support/machine.fixture.ts";
 import { readUnit, syncUnit, unitPackage, writeUnit } from "../../../../test/support/typed-unit.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { grantConsent } from "../../machine/record.ts";
@@ -12,6 +12,11 @@ import { readAppliedSettings } from "../../../../sdk/applied-settings.ts";
 import { demo, fragment, mode, notes, office, on, ready, recipe, systemOffice, write } from "./package-system.fixture.ts";
 
 systemOffice();
+
+function deliveredDemo() {
+  demo();
+  cpSync(join(office, "packages/demo"), join(office, ".office/packages/demo"), { recursive: true });
+}
 
 const systemPart = `# The system setup of package demo: Demo Browser from the distribution. office setup offers to apply it on this machine, from your terminal (mise asks for sudo); nothing else does, and what it installs stays when it is turned off.
 [vars]
@@ -31,11 +36,11 @@ content = "on\\n"
 `;
 
 test("an office that opts in on a supported host gets the setup in the fragment and the variable in the environment file, and check looks for what it installs", async () => {
-  demo();
+  deliveredDemo();
   mode(on);
   await run(grantConsent((await readUnit(office)).office, ""));
 
-  const changes = await syncUnit(office);
+  const changes = await syncMachineUnit(office);
 
   expect(changes).toContain("wrote package demo's system setup, Demo Browser from the distribution, to .office/mise/demo.toml: office setup offers to apply it on this machine (mise asks for sudo); nothing else does");
   expect(fragment()).toEndWith(`\n\n${systemPart}`);
@@ -54,7 +59,7 @@ test("an office that opts in on a supported host gets the setup in the fragment 
 
   expect((await notes()).notes).toContain("Demo Browser from the distribution is set up on this machine");
   // A second sync changes nothing: the setup is written once, and applying it is the user's.
-  expect((await syncUnit(office)).filter((line) => line.includes("system setup"))).toEqual([]);
+  expect((await syncMachineUnit(office)).filter((line) => line.includes("system setup"))).toEqual([]);
 });
 
 test("a variable an enabled recipe sets and another package also sets, in its recipe or its host env, is refused", async () => {
@@ -84,10 +89,10 @@ test("a variable an enabled recipe sets and another package also sets, in its re
 });
 
 test("the system recipe is independent of the install's setting, and off by default", async () => {
-  demo();
+  deliveredDemo();
   mode({ host: false, system: true });
 
-  await syncUnit(office);
+  await syncMachineUnit(office);
 
   expect(fragment()).not.toContain("[tasks.");
   expect(fragment()).toEndWith(`it applies in every folder.\n\n${systemPart}`);
@@ -95,7 +100,7 @@ test("the system recipe is independent of the install's setting, and off by defa
 
   mode();
 
-  const changes = await syncUnit(office);
+  const changes = await syncMachineUnit(office);
 
   expect(changes).toContain("removed package demo's system setup, Demo Browser from the distribution, from .office/mise/demo.toml: its system setting is off; what it installed stays on the machine");
   expect(fragment()).not.toContain("bootstrap");
@@ -104,11 +109,11 @@ test("the system recipe is independent of the install's setting, and off by defa
 });
 
 test("it applies only on the platforms the block names, and a platform without -wsl is no WSL machine", async () => {
-  demo();
+  deliveredDemo();
   // Sync and check decide alike (systemState), so one sync stands for each platform it doesn't name.
   process.env[systemPlatformVariable] = "ubuntu-24.04-amd64";
   mode({ host: false, system: true });
-  await syncUnit(office);
+  await syncMachineUnit(office);
 
   expect(fragment()).not.toContain("bootstrap");
 
@@ -125,7 +130,7 @@ test("it applies only on the platforms the block names, and a platform without -
 
   // A block's platform without -wsl covers the machine under WSL too.
   process.env[systemPlatformVariable] = "debian-13-arm64-wsl";
-  await syncUnit(office);
+  await syncMachineUnit(office);
 
   expect(fragment()).toContain("[bootstrap.packages]");
 });

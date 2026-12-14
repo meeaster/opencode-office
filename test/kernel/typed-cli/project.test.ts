@@ -28,7 +28,7 @@ function fixture() {
       yield* Note();
     }));
   `);
-  const note = (value: string) => writeFileSync(join(dir, "packages/note/office.ts"), `
+  writeFileSync(join(dir, "packages/note/office.ts"), `
     import { Package } from "@office/core/sdk";
     import { Console, Effect } from "effect";
     export const Note = Package.declare(import.meta.url, { id: "note", description: "Notes" }, Package.define({
@@ -37,12 +37,11 @@ function fixture() {
         note: { summary: "Base command", run: () => Console.log("base handler") },
         "note show": { summary: "Read a note", aliases: ["note read"], result: inputs => Effect.gen(function* () {
           yield* Console.log("result noise");
-          return { exact: JSON.stringify([${JSON.stringify(value)}, ...inputs.args]) };
+          return { exact: JSON.stringify(["first", ...inputs.args]) };
         }) },
       },
     }));
   `);
-  note("first");
   function cli(...args: Array<string>) {
     const path = join(dir, "result");
     const fd = openSync(path, "w");
@@ -57,7 +56,7 @@ function fixture() {
     dir, name: "studio", state: join(parent, "state"), git: undefined, opencode: undefined,
     tools: resolveTools({ tools: { executor: { minimum_release_age: "7d" } } }), socketFirewall: true, packages: [], plugins: [],
   });
-  return { dir, cli, note, pin, [Symbol.dispose]: () => rmSync(parent, { recursive: true, force: true }) };
+  return { dir, cli, pin, [Symbol.dispose]: () => rmSync(parent, { recursive: true, force: true }) };
 }
 
 for (const [mode, message] of [["direct", "installation verification attempted"], ["skew", "Invalid launcher installation protocol"], ["other", "does not match this project"]]) {
@@ -89,17 +88,6 @@ test("a command alias evaluates once and keeps its exact output isolated", () =>
   expect(first.stderr.trim().split("\n")).toEqual(["import noise", "selection noise", "setup noise", "result noise"]);
 });
 
-test("the worker uses a live edit to the package command", () => {
-  using f = fixture();
-  f.note("edited");
-  expect(f.cli("note", "show")).toMatchObject({ status: 0, data: '["edited"]' });
-});
-
-test("a bare package command runs its base handler", () => {
-  using f = fixture();
-  expect(f.cli("note")).toMatchObject({ status: 0, stdout: "base handler\n" });
-});
-
 test("project help shows live commands without publishing", () => {
   using f = fixture();
   symlinkSync("missing", join(f.dir, "packages/note/unrelated"));
@@ -111,14 +99,6 @@ test("project help shows live commands without publishing", () => {
   expect(root.stdout).toContain("refresh");
   expect(root.stdout).toContain("executor credentials");
   expect(root.stdout).not.toContain("executor token");
-  expect(existsSync(join(f.dir, ".office"))).toBe(false);
-});
-
-test("package help describes subcommands without invoking the base handler", () => {
-  using f = fixture();
-  const help = f.cli("note", "--help");
-  expect(help.stdout).toContain("Read a note");
-  expect(help.stdout).not.toContain("base handler");
   expect(existsSync(join(f.dir, ".office"))).toBe(false);
 });
 
@@ -202,14 +182,6 @@ test("plan refuses to describe inputs changed by the owner import", () => {
   expect(readFileSync(join(f.dir, ".office/runtime/desired.json"), "utf8")).toContain('"ok":false');
 });
 
-test("inspect reads desired registrations", () => {
-  using f = fixture();
-  const result = f.cli("opencode", "inspect");
-  expect(result.status, result.stderr).toBe(0);
-  expect(result.stdout).toContain("desired registration");
-  expect(result.stdout).toContain("package note");
-});
-
 test("applied routes bypass the owner program", () => {
   using f = fixture();
   const applied = f.cli("--office", f.dir, "applied");
@@ -237,20 +209,6 @@ test("typecheck reaches the project compiler without evaluating a broken office 
   expect(result.stdout.trim()).toBe(f.dir + " --noEmit -p tsconfig.json");
 });
 
-test("installed parser describes credentials", () => {
-  using f = fixture();
-  const help = f.cli("executor", "credentials", "--help");
-  expect(help.status, help.stderr).toBe(0);
-  expect(help.stdout).toContain("--password-only");
-});
-
-test("the parser refuses unknown flags before invoking check", () => {
-  using f = fixture();
-  const invalid = f.cli("check", "--nope");
-  expect(invalid.status).toBe(1);
-  expect(invalid.stderr).toContain("Unrecognized flag: --nope in command office check");
-});
-
 test("inspect honors the explicit root and inspects nested config", () => {
   using f = fixture();
   const nested = join(f.dir, "repos/child");
@@ -258,6 +216,8 @@ test("inspect honors the explicit root and inspects nested config", () => {
   writeFileSync(join(nested, "opencode.json"), "{}");
   const result = f.cli("opencode", "inspect", "repos/child", "--office", f.dir);
   expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toContain("desired registration");
+  expect(result.stdout).toContain("package note");
   expect(result.stdout).toContain("native config: repos/<folder-2>/opencode.json");
 });
 

@@ -3,12 +3,12 @@ import { dirname, join } from "node:path";
 import type { AppliedSettings } from "../../sdk/applied-settings.ts";
 import type { PackageMetadata } from "../../sdk/selection.ts";
 import type { Standard } from "../../packages/standard.ts";
-import { standardProgram, typedProject } from "./typed-project.ts";
+import { noFirewallTools, standardProgram, typedProject } from "./typed-project.ts";
 
 type Selection = string | [id: string, settings: AppliedSettings];
 
-export async function packageProject(options?: Parameters<typeof typedProject>[0]) {
-  const office = await typedProject(options);
+export async function packageProject(options?: { withInstaller?: boolean }) {
+  const office = await typedProject({ ...options, socketFirewall: false });
   const { write, dir, bin } = office;
   const path = (file: string) => join(dir, file);
   const has = (file: string) => existsSync(path(file));
@@ -38,7 +38,7 @@ export async function packageProject(options?: Parameters<typeof typedProject>[0
     write("office.ts", standardProgram(
       [imports, ...modules.map(([id], i) => `import Local${i} from "./packages/local/${id}/index.ts";`)].join("\n"),
       [calls, ...modules.map(([, settings], i) => `yield* Local${i}(${JSON.stringify(settings) ?? ""});`)].join("\n"),
-      JSON.stringify({ tools: { sfw: { track: "release", enabled: false } }, cron: { overrides: {
+      JSON.stringify({ tools: noFirewallTools, cron: { overrides: {
         "package.references.update": { enabled: false },
         "package.office.upgrade-tools": { enabled: false },
         "package.opencode.upgrade": { enabled: false },
@@ -47,7 +47,6 @@ export async function packageProject(options?: Parameters<typeof typedProject>[0
   }
 
   select([]);
-  office.cli(0, "pin");
   return { ...office, path, has, shim, declare, select, sync: (status = 0) => office.cli(status, "sync", "--packages") };
 }
 

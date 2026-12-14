@@ -9,5 +9,6 @@ Bun.plugin({
   name: "plugin-test-platform",
   setup(build) {
     build.module("@effect/platform-bun", () => ({ exports: platform, loader: "object" }));
+    build.module("@effect/platform-bun/BunServices", () => ({ exports: platform.BunServices, loader: "object" }));
   },
 });

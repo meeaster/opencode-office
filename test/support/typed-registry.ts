@@ -38,7 +38,9 @@ export function projectRegistry(root: string) {
     const pkg = Schema.decodeUnknownSync(Package)(readFileSync(join(dir, "package.json"), "utf8"));
     const tarball = `${name}/-/${name.split("/").at(-1)}-${pkg.version}.tgz`;
     const file = join(root, `${documents.size}.tgz`);
-    execFileSync("tar", ["-I", "gzip -1", "-cf", file, String.raw`--transform=s,^\.,package,`, "-C", dir, "."]);
+    // Every project gets a private copy. Effect exports dist/; keep its JS and declarations for tsc.
+    const exclude = name === "effect" ? ["--exclude=./src"] : [];
+    execFileSync("tar", ["--exclude=*.map", ...exclude, "-I", "gzip -1", "-cf", file, String.raw`--transform=s,^\.,package,`, "-C", dir, "."]);
     const integrity = createHash("sha512").update(readFileSync(file)).digest("base64");
     documents.set(`/${tarball}`, () => new Response(Bun.file(file)));
     add(pkg, `sha512-${integrity}`, tarball);

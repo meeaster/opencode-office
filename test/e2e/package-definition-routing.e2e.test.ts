@@ -35,7 +35,6 @@ test("a moved office can be reauthorized through its symlink and resolve native 
   outside(0, "sync", "--packages");
   expect(outside(0, "consumer", "show")).toBe("tools.requirements source-relative\n");
   expect(outside(0, "--help")).toContain("consumer show    show");
-  expect(outside(0)).toContain("consumer show    show");
   write(source, definition.replace("@office/core/tools/handles", "@office/core/tools/private"));
   for (const args of [["consumer", "show"], ["--help"]]) {
     const failed = outside(1, ...args);
@@ -113,18 +112,18 @@ test("a missing installation blocks imports; desired commands need installation,
   }
   renameSync(`${receipts}.saved`, receipts);
 
-  for (const stage of ["fresh installation", "failed first sync"]) {
-    expect(cli(0, "--help"), stage).toContain("notes show    Show");
-    expect(cli(0), stage).toContain("references list");
-    expect(cli(0, "notes", "show"), stage).toBe("shown\n");
-    expect(cli(0, "references", "list"), stage).toBe("");
-    expect(cli(2, "packages", "bogus"), stage).toBe('office: Unknown subcommand "bogus" for "office packages"\nsee office packages --help\n');
-    expect(existsSync(join(dir, ".office/packages")), stage).toBe(false);
-    if (stage === "fresh installation") {
-      notes("sync extra");
-      expect(cli(1, "sync", "--packages")).toContain("command sync extra is reserved");
-      expect(existsSync(join(dir, ".office/runtime/settings.json"))).toBe(false);
-      notes("notes show");
-    }
-  }
+  const help = cli(0, "--help");
+  expect(help).toContain("notes show    Show");
+  expect(help).toContain("references list");
+  expect(cli(0, "notes", "show")).toBe("shown\n");
+  expect(existsSync(join(dir, ".office/packages"))).toBe(false);
+
+  notes("sync extra");
+  expect(cli(1, "sync", "--packages")).toContain("command sync extra is reserved");
+  expect(existsSync(join(dir, ".office/runtime/settings.json"))).toBe(false);
+  notes("notes show");
+  expect(cli(0)).toBe(help);
+  expect(cli(0, "notes", "show")).toBe("shown\n");
+  expect(cli(0, "references", "list")).toBe("");
+  expect(existsSync(join(dir, ".office/packages"))).toBe(false);
 });

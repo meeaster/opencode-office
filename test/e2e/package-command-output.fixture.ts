@@ -85,7 +85,7 @@ export async function office(report?: string, options = "") {
     import Probe from "./packages/local/probe/index.ts";
     ${report ? 'import Report from "./packages/local/report/index.ts";' : ""}
   `, `yield* Noisy(); yield* Probe(); ${report ? "yield* Report();" : ""}`, options));
-  f.cli(0, "sync", "--packages");
+  writeFileSync(`${counter}.setups`, "");
   writeFileSync(gate, "");
 
   const launchers = { compiled: [exe], source: [join(checkout, "bin/office")] };

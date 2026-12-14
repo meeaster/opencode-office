@@ -132,10 +132,10 @@ const bumpSelected = () => Effect.gen(function* () {
 });
 
 /** An office selecting no package yet, with the office package's tools recorded and applied and consent to manage the machine. */
-async function seeded(): Promise<void> {
+async function seeded(...tools: Array<string>): Promise<void> {
   mkdirSync(join(office, "packages"), { recursive: true });
   select();
-  write(join(office, "office.lock"), sharedToolsLock());
+  write(join(office, "office.lock"), sharedToolsLock(...tools));
   const { office: config } = await project();
   await runEffect(pin(config));
   await applyOfficeTools(config.state);
@@ -391,12 +391,11 @@ test("the shared tools run only the mise the office pins, by its real path; anot
 
 /** A committed host-mode office whose package alpha's bun office.lock records at `bun`, with the owner's jq in machine.toml. */
 async function upgradeOffice(bun: string): Promise<void> {
-  await seeded();
+  await seeded(`  core:bun: { version: ${bun} }`);
   installSfw();
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
   answers({ "core:bun": bun });
-  await run();
   write(join(office, "machine.toml"), '[tools]\njq = "1.7.1"\n');
   git(["init", "-q"], office);
   git(["add", "office.ts", "office.lock", "machine.toml", "packages"], office);

@@ -29,34 +29,6 @@ Bun.plugin({
     }));
   },
 });
-if (args[0] === "fixture-record") {
-  const { cliLayer } = await import("../../../src/lib/services.ts");
-  const { evaluateDesired, desiredObservation } = await import("../../../src/desired.ts");
-  const { beginApplication, completeApplication } = await import("../../../src/typed-publication/record.ts");
-  const { stagePackages } = await import("../../../src/typed-publication/stage.ts");
-  const { writeSynced } = await import("../../../src/inspection.ts");
-  const { checkApplication } = await import("../../../src/commands/check/project.ts");
-  const { mkdirSync, renameSync } = await import("node:fs");
-  await Effect.runPromise(Effect.gen(function* () {
-    const project = yield* evaluateDesired(dir, true);
-    const { office, gather } = project;
-    const folder = resolve(dir, ".office/candidate");
-    mkdirSync(folder, { recursive: true });
-    const staged = yield* stagePackages(office, gather.packages, folder);
-    const pending = yield* beginApplication({ ...project, staged, fingerprint: project.fingerprintBefore });
-    if (args[1] === "complete") {
-      renameSync(resolve(folder, "packages"), resolve(dir, ".office/packages"));
-      yield* completeApplication(pending);
-      const { fingerprint, packages, jobs } = yield* desiredObservation(project);
-      yield* writeSynced(dir, {
-        fingerprint, packages, jobs, name: office.name, socketFirewall: office.socketFirewall,
-        minimumReleaseAge: office.tools.minimumReleaseAge, phase: "complete", fullSync: "skipped", warnings: 0,
-      });
-      yield* checkApplication(project);
-    }
-  }).pipe(Effect.provide(cliLayer)));
-  process.exit(0);
-}
 const { main } = await import("../../../src/project-cli.ts");
 const handoff = mode && mode !== "fixture-launch-direct" ? {
   protocol: mode === "fixture-launch-skew" ? 2 : 1,

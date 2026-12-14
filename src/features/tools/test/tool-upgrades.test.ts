@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readlinkSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readRecord } from "../../../../packages/tools/applied.ts";
 import { projectionPath, toolsState } from "../applied.ts";
-import { readUnit, syncUnit } from "../../../../test/support/typed-unit.ts";
+import { readUnit } from "../../../../test/support/typed-unit.ts";
 import { officeTools } from "../../../../test/support/test-package.ts";
 import { run } from "../../../../test/support/effect.ts";
 import { active, apply, dir, fakeMise, lock, measured, office, provides, requires, resolved, script, seeded, select, sha, stagingOffice, write } from "./tool-staging.fixture.ts";
@@ -15,13 +15,11 @@ test("a newer desired release waits for an upgrade, which stages every change be
   requires("alpha", "core:bun", "1.4.4", "bun");
   provides("gamma", "widget", "1.0.0", ["1.0.0", "1.1.0"]);
   select("alpha", "gamma");
-  await syncUnit(office);
   await lock({ "core:bun": { version: "1.4.4" } });
   expect((await apply(fakeMise())).failures).toEqual([]);
 
   // A bump and the owner's new provider version: plain apply keeps what is active; a consumer needing the newer one is told to upgrade.
   select("alpha", { name: "gamma", settings: { version: "1.1.0" } });
-  await syncUnit(office);
   await lock({ "core:bun": { version: "1.4.5" } });
   const held = await active();
 
@@ -53,7 +51,6 @@ test("an upgrade refuses a downgrade, a desired release below a minimum or off t
   await seeded();
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
-  await syncUnit(office);
   await lock({ "core:bun": { version: "1.4.5" } });
   expect((await apply(fakeMise())).failures).toEqual([]);
   const before = await active();
@@ -91,7 +88,6 @@ test("each run reconciles executables with the current consumers: nothing stages
   await seeded({ bunReady: true });
   requires("alpha", "aqua:FiloSottile/age", "1.3.2", "age");
   select("alpha");
-  await syncUnit(office);
   const age = officeTools.find(tool => tool.tool === "aqua:FiloSottile/age");
   const version = age?.version ?? "";
 
@@ -105,7 +101,6 @@ test("each run reconciles executables with the current consumers: nothing stages
   // A package needing a third executable of the same version: plain up stages it.
   requires("beta", "aqua:FiloSottile/age", "1.3.2", "age-plugin");
   select("alpha", "beta");
-  await syncUnit(office);
   const more = await apply(fakeMise());
 
   expect(more.lines).toHaveLength(1);
@@ -120,11 +115,9 @@ test("each run reconciles executables with the current consumers: a deselected t
   // tsrs, applied and then deselected, leaves PATH; its highest version is still recorded.
   requires("gamma", "npm:tsrs", "1.4.5", "tsrs");
   select("alpha", "gamma");
-  await syncUnit(office);
   await lock({ "npm:tsrs": { version: "1.4.5" } });
   expect((await apply(fakeMise())).failures).toEqual([]);
   select("alpha");
-  await syncUnit(office);
   expect((await apply(fakeMise())).lines).toEqual(["tool npm:tsrs left PATH: no package requires it here any more"]);
   expect(existsSync(join(projectionPath((await readUnit(office)).office), "tsrs"))).toBe(false);
   expect((await run(readRecord(toolsState((await readUnit(office)).office)))).highest["npm:tsrs"]).toBe("1.4.5");
@@ -132,7 +125,6 @@ test("each run reconciles executables with the current consumers: a deselected t
   // Selected again at a lower release, it is refused before staging.
   requires("delta", "npm:tsrs", "1.4.4", "tsrs");
   select("alpha", "delta");
-  await syncUnit(office);
   await lock({ "npm:tsrs": { version: "1.4.4" } });
   const lower = fakeMise();
 

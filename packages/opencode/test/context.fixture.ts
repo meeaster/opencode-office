@@ -4,7 +4,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { ConfigProvider, Effect, Schema } from "effect";
+import { ConfigProvider, Effect, Schedule, Schema } from "effect";
 import type { Entries } from "@office/core/sdk";
 import { readEntries } from "../../../src/gather.ts";
 import { failureOf, run } from "../../../test/support/effect.ts";
@@ -49,7 +49,10 @@ if (method === "POST" && bare === "/api/session") for (const flag of ["prompted"
 if (method === "POST" && /\\/prompt$/.test(bare)) writeFileSync(dir + "/prompted", "");
 if (/\\/context\\/usage$/.test(bare) && scenario.before !== undefined) {
   const prompted = existsSync(dir + "/prompted");
-  if (prompted && scenario.hang) setInterval(() => {}, 1000);
+  if (prompted && scenario.hang) {
+    writeFileSync(dir + "/reading", "");
+    setInterval(() => {}, 1000);
+  }
   else if (prompted && scenario.after === null) answer(500, { _tag: "UnknownError", message: "failed near ${sentinel}-ERROR" });
   else answer(200, prompted ? scenario.after : scenario.before);
 }
@@ -392,9 +395,14 @@ export async function context(office: string, home: string, entries: Entries, ar
   return typeof text === "string" ? text : text.exact;
 }
 
-/** Runs the command and interrupts it after `millis`, as Ctrl-C does; resolves once its finalizers ran. */
-export async function contextInterrupted(office: string, home: string, entries: Entries, args: ReadonlyArray<string>, millis: number): Promise<void> {
-  await run(withEnv(command()(inputs(office, entries, args)), home, office).pipe(Effect.timeoutOrElse({ duration: millis, orElse: () => Effect.void }), Effect.asVoid));
+/** Interrupt the live child only once it is waiting for usage, and await the command's finalizers. */
+export async function contextInterrupted(office: string, home: string, entries: Entries): Promise<void> {
+  const reading = Effect.sync(() => existsSync(join(home, ".opencode/bin/reading"))).pipe(
+    Effect.repeat({ schedule: Schedule.spaced("10 millis"), until: Boolean }),
+    Effect.timeout("3 seconds"),
+  );
+  const probe = withEnv(command()(inputs(office, entries, [])), home, office);
+  await run(Effect.raceFirst(reading, probe.pipe(Effect.andThen(Effect.die("probe finished before interruption")))));
 }
 
 /** The message the command fails with. */

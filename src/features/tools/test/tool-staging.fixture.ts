@@ -66,7 +66,7 @@ export function select(...packages: Array<UnitPackage>): void {
   writeUnit(office, { packages });
 }
 
-/** An office selecting no package yet, with the office package's tools recorded and applied and consent to manage the machine; each test syncs once it has selected its packages. */
+/** An office selecting no package yet, with the office package's tools recorded and applied and consent to manage the machine; only handle resolution needs sync to publish tools.json. */
 export async function seeded({ bunReady = false } = {}): Promise<void> {
   mkdirSync(join(office, "packages"), { recursive: true });
   select();

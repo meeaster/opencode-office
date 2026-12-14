@@ -18,6 +18,7 @@ import { effectiveAge } from "../selection.ts";
 import { fakeMise as fakeMemory, isolationOf, miseFailure, pinnedWorld } from "../../../../test/support/mise.ts";
 import { reservedWord } from "../../../command-table.ts";
 import { bump } from "../../../commands/bump.ts";
+import { pin } from "../../../commands/pin.ts";
 import { sharedBinding } from "../../../runtime-policy.ts";
 import type { DesiredProject } from "../../../desired.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
@@ -66,7 +67,7 @@ function select(...packages: Array<string>) {
   writeUnit(office, { packages });
 }
 
-/** An office selecting no package yet, with the office package's tools recorded and applied and consent to manage the machine; each test syncs once it has selected its packages. */
+/** An office with the office package's tools recorded and applied and consent to manage the machine. */
 async function seeded(): Promise<void> {
   mkdirSync(join(office, "packages"), { recursive: true });
   select();
@@ -76,8 +77,9 @@ async function seeded(): Promise<void> {
   await runEffect(grantConsent(config, ""));
 }
 
-async function loaded() {
+async function pinnedSelection() {
   const { office: config, gather: gathered } = await readUnit(office);
+  await runEffect(pin(config));
   return { config, gathered };
 }
 
@@ -179,14 +181,13 @@ test("mise's registry names a short name's or an alias's first backend; a backen
   expect([...Result.getOrThrow(registry)]).toEqual([["aws-cli", "aqua:aws/aws-cli"], ["bun", "core:bun"], ["aws", "aqua:other/aws"], ["awscli", "aqua:aws/aws-cli"]]);
 });
 
-test("two packages requiring one npm tool share one demand at the higher minimum, with no provider and nothing written to the active mise files", async () => {
+test("two packages requiring one npm tool share one demand at the higher minimum, with no provider", async () => {
   await seeded();
   requires("alpha", openspec, "2.0.0");
   requires("beta", openspec, "2.1.0");
   select("alpha", "beta");
 
-  await syncUnit(office);
-  const { config, gathered } = await loaded();
+  const { config, gathered } = await pinnedSelection();
   expect(gathered.complete).toBe(true);
   expect([...(await runEffect(admitTools(config, gathered.packages).pipe(Effect.provide(unitMise(office))))).demands.values()].filter(demand => !isOfficeTool(demand.name))).toEqual([
     { name: openspec, floor: "2.1.0", consumers: [{ package: "alpha", name: openspec, minimum: "2.0.0" }, { package: "beta", name: openspec, minimum: "2.1.0" }], bin: ["openspec"] },
@@ -203,9 +204,8 @@ test("a short name, its aliases and its backend are one tool: one floor, every e
   requires("delta", "aqua:aws/aws-cli", "2.41.0", ["aws", "aws_completer"]);
   select("alpha", "beta", "gamma", "delta");
   write(join(office, "machine.toml"), '[tools]\n"core:bun" = "1.5.2"\nnode = "lts"\nzig = ["0.17.1", "0.15.2"]\n');
-  await syncUnit(office);
 
-  const { config, gathered } = await loaded();
+  const { config, gathered } = await pinnedSelection();
   const admission = await runEffect(admitTools(config, gathered.packages).pipe(Effect.provide(unitMise(office))));
 
   expect(admission.problems).toEqual([]);
@@ -254,26 +254,16 @@ test("a requirement its provider or mise can't serve is refused before publicati
 
 const machine = (text: string) => () => write(join(office, "machine.toml"), text);
 
-test("machine.toml's entry for a required tool, under any of its names, must be at or above every minimum, once", async () => {
+const notOneVersion = (shown: string) => `machine.toml gives tool bun ${shown}, which isn't one exact version, and package alpha and package opencode require it as core:bun: pin one exact version there, or remove the entry`;
+
+test("machine.toml must hold each tool once, at one exact version meeting all minima, in a form mise can load separately", async () => {
   await refused([
     [machine('[tools]\n"core:bun" = "1.4.0"\n'), ["alpha"], "machine.toml pins tool core:bun 1.4.0, below the 1.4.4 package alpha needs, 1.4.4 package opencode needs; raise or remove the pin there"],
     [machine('[tools]\nbun = "1.4.5"\n"core:bun" = "1.4.4"\n'), ["alpha"], "machine.toml pins tool core:bun twice, as bun and as core:bun, which package alpha and package opencode require; keep one entry"],
-  ]);
-});
-
-test("machine.toml's entry for a required tool must be one exact version, in a form office can leave out of what mise loads", async () => {
-  await refused([
     // mise takes 1.4 as a prefix of several releases: no hold.
     [machine('[tools]\nbun = "1.4"\n'), ["alpha"], "machine.toml gives tool bun 1.4, a prefix mise matches against several releases, and package alpha and package opencode require it as core:bun: pin one exact release there, such as 1.4.4, or remove the entry"],
     // An inline [tools] office can't take one entry out of, line by line.
     [machine('tools = { bun = "1.4.5", zig = "0.15.2" }\n'), ["alpha"], 'machine.toml holds tool bun in a form office can\'t leave out of what mise loads; write each as key = "version" under [tools]'],
-  ]);
-});
-
-const notOneVersion = (shown: string) => `machine.toml gives tool bun ${shown}, which isn't one exact version, and package alpha and package opencode require it as core:bun: pin one exact version there, or remove the entry`;
-
-test("machine.toml's entry for a required tool that isn't one exact version is refused before publication", async () => {
-  await refused([
     [machine('[tools]\nbun = "latest"\n'), ["alpha"], notOneVersion('"latest"')],
     [machine('[tools]\nbun = ["1.4.4", "1.4.5"]\n'), ["alpha"], notOneVersion('["1.4.4","1.4.5"]')],
     [machine('[tools]\nbun = { version = "prefix:1.4" }\n'), ["alpha"], notOneVersion('{"version":"prefix:1.4"}')],

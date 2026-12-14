@@ -145,7 +145,7 @@ test("two packages setting one host variable are refused before publication, nam
   const { office } = fixture;
   makeOffice(office, { env: { DEMO_HOME: "/opt/demo" } });
   await run(grantConsent(await readOffice(office), ""));
-  await syncUnit(office);
+  await sync(office);
   const env = readFileSync(hostFolders().envFile, "utf8");
 
   unitPackage(office, "other", '{ host: { env: { DEMO_HOME: "/opt/other" } } }');

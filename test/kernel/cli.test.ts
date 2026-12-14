@@ -65,6 +65,9 @@ test("installed help lists every public command, with detailed flags on each com
   await run(capturingLog(runProjectCommand(["sync", "--help"], outside), sync));
   expect(sync.join("\n")).toStartWith("usage: office sync [--packages] [--release-machine] [--office <dir>] [--verbose]\n");
   expect(sync.join("\n")).toMatch(/^ {2}--release-machine +only remove every file the office wrote on this machine, and its consent$/m);
+  const credentials: Array<string> = [];
+  await run(capturingLog(runProjectCommand(["executor", "credentials", "--help"], outside), credentials));
+  expect(credentials.join("\n")).toContain("--password-only");
 });
 
 test("settings supports discovery and an explicit root; init takes its own directory", () => {

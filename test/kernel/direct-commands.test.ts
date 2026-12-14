@@ -91,6 +91,7 @@ test("the longest declared name or alias starting the words runs, with the rest 
   expect(await printed(["notes", "show", "a/b.md", "--raw"])).toEqual([`show ["a/b.md","--raw"] ${dir}`]);
   expect(await printed(["notes", "cat", "my notes/a b.md"])).toEqual([`show ["my notes/a b.md"] ${dir}`]);
   expect(await printed(["notes", "show"])).toEqual([`show [] ${dir}`]);
+  expect(await printed(["notes"])).toEqual([`notes [] ${dir}`]);
   expect(await printed(["notes", "showing"])).toEqual([`notes ["showing"] ${dir}`]);
   expect(await run(dispatchCommand({ dir }, ["note", "show"]))).toEqual({ found: false, failures: [] });
   expect((await run(commandHelp({ dir }))).filter(line => line.startsWith("  notes"))).toEqual(["  notes    Notes", "  notes show <path> | notes cat <path>    Show a note"]);

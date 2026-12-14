@@ -22,7 +22,6 @@ test("plain apply installs what is missing, verified against office.lock, and a 
   requires("alpha", "core:bun", "1.4.4", "bun");
   requires("beta", openspec, "2.1.0", "openspec");
   select("alpha", "beta");
-  await syncUnit(office);
   await lock({ "core:bun": { version: "1.4.4" }, [openspec]: { version: "2.1.1" } });
   const config = (await readUnit(office)).office;
 
@@ -62,7 +61,6 @@ test("a provider's task must be its own package's, and it runs behind the firewa
   const fixture = await active();
   provides("alpha", "widget", "1.0.0", ["1.0.0"]);
   select("alpha");
-  await syncUnit(office);
   write(join(office, "mise.toml"), '[tasks.stage]\nrun = "true"\n');
 
   const foreign = await apply(fakeMise({ foreign: true }));
@@ -206,7 +204,6 @@ test("a managed install is fresh and contained: mise naming a file outside its n
   await seeded();
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
-  await syncUnit(office);
   await lock({ "core:bun": { version: "1.4.4" } });
   const before = await active();
   const outside = join(dir, "outside/bun");
@@ -228,7 +225,6 @@ test("activation switches one link: the record and PATH name the same generation
   await seeded();
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
-  await syncUnit(office);
   await lock({ "core:bun": { version: "1.4.4" } });
   const tools = toolsState((await readUnit(office)).office);
   const fixture = await active();
@@ -247,7 +243,6 @@ test("activation switches one link: the record and PATH name the same generation
   mkdirSync(currentLink(tools));
   requires("beta", "aqua:sharkdp/bat", "0.26.1", "bat");
   select("alpha", "beta");
-  await syncUnit(office);
   await lock({ "core:bun": { version: "1.4.4" }, "aqua:sharkdp/bat": { version: "0.26.1" } });
   const generations = readdirSync(join(tools, "generations"));
   const refused = fakeMise();

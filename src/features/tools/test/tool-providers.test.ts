@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { readUnit, syncUnit, writeUnit } from "../../../../test/support/typed-unit.ts";
+import { readUnit, writeUnit } from "../../../../test/support/typed-unit.ts";
 import { applyTools } from "../apply.ts";
 import { toolsState } from "../applied.ts";
 import { isOfficeTool } from "../../../../test/support/test-package.ts";
@@ -19,7 +19,6 @@ test("each provider's task runs in its own package folder, whatever the caller's
   provides("alpha", "widget", "1.0.0", ["1.0.0"]);
   provides("beta", "gadget", "2.0.0", ["1.0.0"]);
   select("alpha", "beta");
-  await syncUnit(office);
 
   const first = fakeMise();
   const unlisted = await apply(first);
@@ -30,7 +29,6 @@ test("each provider's task runs in its own package folder, whatever the caller's
   expect(await active()).toEqual(fixture);
 
   select("alpha", { name: "beta", settings: { version: "1.0.0" } });
-  await syncUnit(office);
   const ambient = process.env.MISE_CONFIG_DIR;
   const mise = fakeMise();
 
@@ -67,8 +65,6 @@ test("a provided release installs only when its list states a trusted publicatio
 
   provides("alpha", "widget", "1.0.0", ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0"], { "1.1.0": undefined, "1.2.0": "last tuesday", "1.3.0": "2026-12-01T00:00:00Z", "1.4.0": "2026-11-20T12:00:00Z" });
   requires("beta", "widget", "1.0.0", "widget");
-  chooseProviderVersion("1.0.0");
-  await syncUnit(office);
 
   const run = async (version: string, upgrade = true, mise = fakeMise()) => {
     chooseProviderVersion(version);
@@ -101,7 +97,6 @@ test("provided tools get folders of their own, and staging never replaces or fol
   provides("alpha", "a/b", "1.0.0", ["1.0.0"]);
   provides("beta", "a-b", "1.0.0", ["1.0.0"]);
   select("alpha", "beta");
-  await syncUnit(office);
   const tools = toolsState((await readUnit(office)).office);
 
   // Something else in a version's folder: refused before anything stages, and left as it is.
@@ -136,7 +131,6 @@ test("a provided stage whose output isn't what its release list states activates
   await seeded({ bunReady: true });
   provides("alpha", "widget", "1.0.0", ["1.0.0"]);
   select("alpha");
-  await syncUnit(office);
   const before = await active();
   const result = await apply(fakeMise({ wrong: ["widget"] }));
   const altered = sha(`${script("widget", "1.0.0")}echo altered\n`);
