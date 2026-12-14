@@ -32,6 +32,7 @@ export function ageHours(age: string): number {
 /** A minimum release age, as mise reads it: hours, days or weeks. */
 export const Age = patternOf("must be an age such as 1d", /^\d+[hdw]$/, "must be an age such as 36h, 1d or 2w");
 
+const trueOrFalse = "must be true or false";
 
 export const mapping = "must be a mapping of the fields this schema knows";
 
@@ -146,8 +147,11 @@ const Opencode = Schema.Struct({
     }),
   );
 
-/** The tools whose versions an office pins in office.lock. */
-export const pinnedTools = ["executor", "mise"] as const;
+/**
+ * The tools whose versions an office pins in office.ts. sfw is Socket Firewall, which every
+ * package download goes through (src/features/tools/sfw.ts).
+ */
+export const pinnedTools = ["executor", "mise", "sfw"] as const;
 
 export type PinnedTool = (typeof pinnedTools)[number];
 
@@ -161,30 +165,36 @@ function mappingKeys(message: string, allowed: ReadonlyArray<string>, explain: (
     .check(Schema.makeFilter((value) => Object.keys(value).filter((key) => !allowed.includes(key)).map(explain)));
 }
 
-const RuntimeEntry = Schema.Struct({ version: Schema.optionalKey(Version), minimum_release_age: Schema.optionalKey(Age) });
+const RuntimeEntry = Schema.Struct({ version: Schema.optionalKey(Version), minimum_release_age: Schema.optionalKey(Age), enabled: Schema.optionalKey(Schema.Boolean.annotate({ message: trueOrFalse })) });
 
-/** One runtime under `tools`: a version, or a mapping of `version` and `minimum_release_age`. Both forms decode to the mapping. */
-function runtimeEntry() {
-  const message = "must be a version such as 2.3.0, or a mapping of version and minimum_release_age";
-  const entry = mappingKeys(message, ["version", "minimum_release_age"], (key) => `has an unknown key ${key}: an entry maps version and minimum_release_age`).pipe(Schema.decodeTo(RuntimeEntry));
+/**
+ * One runtime under `tools`: a version, or a mapping of `version` and `minimum_release_age` (sfw
+ * also takes `enabled`). Both forms decode to the mapping.
+ */
+function runtimeEntry(tool: PinnedTool) {
+  const keys = tool === "sfw" ? ["version", "minimum_release_age", "enabled"] : ["version", "minimum_release_age"];
+  const described = tool === "sfw" ? "version, minimum_release_age and enabled" : "version and minimum_release_age";
+  const message = `must be a version such as 2.3.0, or a mapping of ${described}`;
+  const entry = mappingKeys(message, keys, (key) => (key === "enabled" ? "has enabled, which only sfw (Socket Firewall) has" : `has an unknown key ${key}: an entry maps ${described}`)).pipe(Schema.decodeTo(RuntimeEntry));
   // The mapping comes first, so the union encodes an entry as one.
   const pinned = Version.pipe(Schema.decodeTo(RuntimeEntry, { decode: SchemaGetter.transform((pin) => ({ version: pin })), encode: SchemaGetter.forbidden(() => "a runtime encodes as a mapping") }));
 
   return Schema.Union([entry, pinned]).annotate({ message });
 }
 
-const toolsMessage = "must be a mapping of executor and mise";
+const toolsMessage = "must be a mapping of executor, mise and sfw";
 
 /**
  * The runtimes an office runs: each a version or a mapping with its own release age, which
  * otherwise is the office's `minimum_release_age` (default 3d).
  */
 const Tools = Schema.NullOr(
-  mappingKeys(toolsMessage, pinnedTools, (key) => `has an unknown key ${key}: tools maps executor and mise`).pipe(
+  mappingKeys(toolsMessage, pinnedTools, (key) => `has an unknown key ${key}: tools maps executor, mise and sfw`).pipe(
     Schema.decodeTo(
       Schema.Struct({
-        executor: Schema.optionalKey(runtimeEntry()),
-        mise: Schema.optionalKey(runtimeEntry()),
+        executor: Schema.optionalKey(runtimeEntry("executor")),
+        mise: Schema.optionalKey(runtimeEntry("mise")),
+        sfw: Schema.optionalKey(runtimeEntry("sfw")),
       }),
     ),
   ),
@@ -369,6 +379,8 @@ export type ResolvedTools = {
   runtimes: Record<PinnedTool, Runtime>;
   /** Whether office.lock pins versions, which office.lock then verifies; without, the tool's defaults run and upgrade-tools leaves them. */
   pinsVersions: boolean;
+  /** Whether package downloads go through Socket Firewall: on unless sfw's `enabled` is false. */
+  socketFirewall: boolean;
 };
 
 /** Reads `minimum_release_age` and `tools` into one shape, with the default age where office.ts gives none. */
@@ -376,7 +388,7 @@ export function resolveTools(config: Pick<OfficeConfig, "tools" | "minimum_relea
   const entries = config.tools ?? {};
   const general = config.minimum_release_age ?? defaultReleaseAge;
   const runtime = (tool: PinnedTool): Runtime => ({ version: entries[tool]?.version, minimumReleaseAge: entries[tool]?.minimum_release_age ?? general });
-  const runtimes = { executor: runtime("executor"), mise: runtime("mise") } satisfies Record<PinnedTool, Runtime>;
+  const runtimes = { executor: runtime("executor"), mise: runtime("mise"), sfw: runtime("sfw") } satisfies Record<PinnedTool, Runtime>;
 
-  return { minimumReleaseAge: general, runtimes, pinsVersions: pinnedTools.some((tool) => entries[tool]?.version !== undefined) };
+  return { minimumReleaseAge: general, runtimes, pinsVersions: pinnedTools.some((tool) => entries[tool]?.version !== undefined), socketFirewall: entries.sfw?.enabled ?? true };
 }

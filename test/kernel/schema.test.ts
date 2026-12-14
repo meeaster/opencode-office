@@ -33,18 +33,18 @@ test("managed server settings require a loopback origin and secrets require a se
   expect(errors({ name: "t", opencode: { ...opencode, env_commands: { PATH: "gh auth token" } } })).not.toEqual([]);
 });
 
-test("tools takes a version or a mapping per runtime, and refuses unknown keys", () => {
-  expect(errors({ name: "t", minimum_release_age: "3d", tools: { mise: "2026.11.9", executor: { version: "2.0.0-beta.49", minimum_release_age: "7d" } } })).toEqual([]);
-  expect(errors({ name: "t", tools: { node: "26.0.0" } })).toEqual(["tools: has an unknown key node: tools maps executor and mise"]);
+test("tools takes a version or a mapping per runtime, and refuses unknown keys and enabled outside sfw", () => {
+  expect(errors({ name: "t", minimum_release_age: "3d", tools: { mise: "2026.11.9", executor: { version: "2.0.0-beta.49", minimum_release_age: "7d" }, sfw: { version: "1.16.0", enabled: false } } })).toEqual([]);
+  expect(errors({ name: "t", tools: { node: "26.0.0" } })).toEqual(["tools: has an unknown key node: tools maps executor, mise and sfw"]);
   // Claude Code and Codex are packages now, which install and update them; tools pins neither.
-  expect(errors({ name: "t", tools: { claude: "2.1.327", codex: { version: "0.170.0" } } })).toEqual(["tools: has an unknown key claude: tools maps executor and mise", "tools: has an unknown key codex: tools maps executor and mise"]);
-  expect(errors({ name: "t", tools: { opencode: "2.3.2" } })).toEqual(["tools: has an unknown key opencode: tools maps executor and mise"]);
+  expect(errors({ name: "t", tools: { claude: "2.1.327", codex: { version: "0.170.0" } } })).toEqual(["tools: has an unknown key claude: tools maps executor, mise and sfw", "tools: has an unknown key codex: tools maps executor, mise and sfw"]);
+  expect(errors({ name: "t", tools: { opencode: "2.3.2" } })).toEqual(["tools: has an unknown key opencode: tools maps executor, mise and sfw"]);
   expect(errors({ name: "t", tools: { mise: { version: "2.3.2", age: "1d" } } })).toEqual(["tools.mise: has an unknown key age: an entry maps version and minimum_release_age"]);
-  // Socket Firewall is a line of machine.mise.toml, not a runtime office.ts pins.
-  expect(errors({ name: "t", tools: { sfw: { version: "1.16.0" } } })).toEqual(["tools: has an unknown key sfw: tools maps executor and mise"]);
+  expect(errors({ name: "t", tools: { executor: { version: "2.0.0-beta.49", enabled: false } } })).toEqual(["tools.executor: has enabled, which only sfw (Socket Firewall) has"]);
+  expect(errors({ name: "t", tools: { sfw: { version: "1.16.0", pinned: true } } })).toEqual(["tools.sfw: has an unknown key pinned: an entry maps version, minimum_release_age and enabled"]);
   expect(errors({ name: "t", minimum_release_age: "3 days" })).toEqual(["minimum_release_age: must be an age such as 36h, 1d or 2w"]);
   // The office's age is top-level; under tools it is an unknown key like any other.
-  expect(errors({ name: "t", tools: { minimum_release_age: "3d" } })).toEqual(["tools: has an unknown key minimum_release_age: tools maps executor and mise"]);
+  expect(errors({ name: "t", tools: { minimum_release_age: "3d" } })).toEqual(["tools: has an unknown key minimum_release_age: tools maps executor, mise and sfw"]);
   expect(errors({ name: "t", packages: [{ name: "demo", minimum_release_age: "0d" }, { name: "other", minimum_release_age: "soon" }] })).toEqual(["packages[1].minimum_release_age: must be an age such as 36h, 1d or 2w"]);
   expect(errors({ name: "t", tools: { mise: 2026.11 } })).toEqual(["tools.mise: must be a version such as 2.3.0, or a mapping of version and minimum_release_age"]);
   expect(errors({ name: "t", tools: { mise: { version: "latest" } } })).toEqual(["tools.mise.version: must be a version such as 2.3.0"]);
@@ -90,11 +90,11 @@ test("empty lists and settings read as empty, a package from a repository carrie
 
 test("tools defaults to a three-day age for everything, and a runtime without its own inherits the office's", () => {
   const runtime = { version: undefined, minimumReleaseAge: "3d" };
-  const defaults: ResolvedTools["runtimes"] = { executor: runtime, mise: runtime };
+  const defaults: ResolvedTools["runtimes"] = { executor: runtime, mise: runtime, sfw: runtime };
 
-  expect(resolveTools({})).toEqual({ minimumReleaseAge: "3d", runtimes: defaults, pinsVersions: false } satisfies ResolvedTools);
+  expect(resolveTools({})).toEqual({ minimumReleaseAge: "3d", runtimes: defaults, pinsVersions: false, socketFirewall: true } satisfies ResolvedTools);
 
-  const result = decode(OfficeConfig, { name: "t", minimum_release_age: "1d", tools: { mise: "2026.11.9" } });
+  const result = decode(OfficeConfig, { name: "t", minimum_release_age: "1d", tools: { mise: "2026.11.9", sfw: { enabled: false } } });
   if (Result.isFailure(result)) {
     throw new Error(result.failure.join("\n"));
   }
@@ -103,5 +103,7 @@ test("tools defaults to a three-day age for everything, and a runtime without it
   expect(resolved.minimumReleaseAge).toBe("1d");
   expect(resolved.runtimes.executor).toEqual({ version: undefined, minimumReleaseAge: "1d" });
   expect(resolved.runtimes.mise).toEqual({ version: "2026.11.9", minimumReleaseAge: "1d" });
+  expect(resolved.runtimes.sfw).toEqual({ version: undefined, minimumReleaseAge: "1d" });
   expect(resolved.pinsVersions).toBe(true);
+  expect(resolved.socketFirewall).toBe(false);
 });

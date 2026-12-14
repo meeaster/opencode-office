@@ -3,14 +3,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigProvider, Effect } from "effect";
-import { installedTree } from "../../../../src/launcher/test/project.fixture.ts";
+import { fixtureSfw, installedTree } from "../../../../src/launcher/test/project.fixture.ts";
 import { installProject, verifyInstallation } from "../../../../src/project/install.ts";
 import { expectOfficeError, failureOf, run } from "../../../support/effect.ts";
 
 test("frozen installation uses the locked revision and refuses a stale ref, another path, or a contradictory full SHA before revoking it", async () => {
   const home = mkdtempSync(join(tmpdir(), "loader-lock-"));
   const root = join(home, "office");
-  const tools = { pnpm: join(home, "bin/pnpm"), sfw: join(home, "machine/sfw/sfw") };
+  const tools = { pnpm: join(home, "bin/pnpm"), sfw: fixtureSfw(join(home, "data")) };
   const write = (file: string, text: string) => writeFileSync(join(root, file), text);
   const config = ConfigProvider.fromEnv({ env: { HOME: home, XDG_STATE_HOME: join(home, "state") } });
   const install = installProject(root, { tools }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, config));
@@ -28,7 +28,7 @@ blockExoticSubdeps: true
 minimumReleaseAge: 4320
 `);
     write("office.ts", 'throw new Error("installation evaluated office.ts");');
-    await installedTree(home, root);
+    await installedTree(home, root, join(home, "data"));
     const original = await run(install);
     expect(original.coreRevision).toBe("a".repeat(40));
     const lock = readFileSync(join(root, "pnpm-lock.yaml"), "utf8");

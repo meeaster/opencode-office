@@ -84,7 +84,7 @@ export_line() {
 }
 
 # Don't start the caller's mise shims or inherit entire bin directories. The scratch office's own
-# install fetches mise, then Socket Firewall and pnpm from its machine.mise.toml.
+# install fetches mise and Socket Firewall, then pnpm from its machine.mise.toml.
 stage_tools() {
   local mise=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}
   local tool found

@@ -29,19 +29,22 @@ function put(path: string, text: string, mode = 0o644) {
   writeFileSync(path, text, { mode });
 }
 
+/** Where the launcher finds the office's Socket Firewall for a machine whose data folder is `data`. */
+export const fixtureSfw = (data: string) => join(data, "office/host-tools/bin/sfw");
+
 /**
- * A local frozen pnpm tree. The tool shims neither fetch nor run project code; the mise shim installs
- * nothing and answers with them for the pnpm and sfw lines of the office's machine.mise.toml.
+ * A local frozen pnpm tree. The tool shims neither fetch nor run project code: Socket Firewall,
+ * installed where office installs it in `data` (the caller's data folder by default), runs what it is
+ * given, and the mise shim installs nothing and answers with the pnpm shim for machine.mise.toml's line.
  */
-export async function installedTree(parent: string, dir: string) {
-  put(join(parent, "machine/sfw/sfw"), '#!/bin/sh\nexec "$@"\n', 0o755);
-  put(join(dir, "machine.mise.toml"), '[tools]\n"github:SocketDev/sfw-free" = "1.16.1"\npnpm = "12.29.0"\n');
+export async function installedTree(parent: string, dir: string, data = process.env.XDG_DATA_HOME ?? join(parent, ".local/share")) {
+  put(fixtureSfw(data), '#!/bin/sh\nexec "$@"\n', 0o755);
+  put(join(dir, "machine.mise.toml"), '[tools]\npnpm = "12.29.0"\n');
   put(join(parent, "bin/mise"), `#!/bin/sh
 case "$1 $3" in
   "--version "*) echo 2026.11.7 ;;
   "install "*) ;;
   "which --tool=pnpm@12.29.0") echo '${join(parent, "bin/pnpm")}' ;;
-  "which --tool=github:SocketDev/sfw-free@1.16.1") echo '${join(parent, "machine/sfw/sfw")}' ;;
   *) exit 2 ;;
 esac
 `, 0o755);

@@ -10,7 +10,7 @@ import { loadSelection, Office, replayDeclaration, withSlot } from "../../../sdk
 import { expectOfficeError, failureOf, run } from "../../../test/support/effect.ts";
 import { fakeMise, pinnedWorld } from "../../../test/support/mise.ts";
 import { pin } from "../../commands/pin.ts";
-import { installedTree } from "../../launcher/test/project.fixture.ts";
+import { fixtureSfw, installedTree } from "../../launcher/test/project.fixture.ts";
 import { installProject } from "../../project/install.ts";
 import { runAppliedJob } from "../jobs.ts";
 import { sha256 } from "../../lib/hash.ts";
@@ -215,9 +215,9 @@ autoInstallPeers: false
 strictPeerDependencies: true
 blockExoticSubdeps: true
 `);
-  await installedTree(dir, root);
+  await installedTree(dir, root, join(dir, "data"));
   const installed = await run(isolated(installProject(root, {
-    tools: { pnpm: join(dir, "bin/pnpm"), sfw: join(dir, "machine/sfw/sfw") },
+    tools: { pnpm: join(dir, "bin/pnpm"), sfw: fixtureSfw(join(dir, "data")) },
   })));
   const [delivered, live] = candidate.jobs;
   mkdirSync(dirname(delivered.script), { recursive: true });

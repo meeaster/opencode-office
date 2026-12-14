@@ -22,12 +22,9 @@ import { fakeMise as inMemory, miseFailure } from "../../../../test/support/mise
 import { Effect, Layer } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { fixtureOffice } from "../../../../test/support/office.ts";
-import { writeApplied } from "../runtime-pins.ts";
+import { hostPlatform, writeApplied } from "../runtime-pins.ts";
 import { writeRuntimeLock } from "../../../../test/support/runtime-lock.ts";
 import { defaultPins } from "../../../versions.ts";
-
-/** office.lock records the digest of mise's linux-x64 file, which only this platform's install checks. */
-const linuxX64 = process.platform === "linux" && process.arch === "x64";
 
 let dir: string;
 const previous = { PATH: process.env.PATH, XDG_DATA_HOME: process.env.XDG_DATA_HOME };
@@ -38,6 +35,9 @@ beforeEach(() => {
   process.env.XDG_DATA_HOME = join(dir, "data");
   mkdirSync(process.env.PATH, { recursive: true });
 });
+
+/** These offices turn Socket Firewall off, so setup's mise installs are mise itself; the firewall's own tests are in firewall.test.ts. */
+const firewallOff = { sfw: { enabled: false } };
 
 afterEach(() => {
   for (const key of ["PATH", "XDG_DATA_HOME"] as const) {
@@ -66,12 +66,12 @@ function executable(path: string, version: string): void {
   writeFileSync(path, `#!${process.execPath}\nconsole.log(${JSON.stringify(version)});\n`, { mode: 0o755 });
 }
 
-async function office(): Promise<Office> {
+async function office(firewall = false): Promise<Office> {
   const root = join(dir, "office");
 
   mkdirSync(root, { recursive: true });
 
-  const host = await fixtureOffice(root);
+  const host = await fixtureOffice(root, firewall ? {} : { tools: firewallOff });
   await writeRuntimeLock(host);
   return host;
 }
@@ -197,12 +197,12 @@ async function pinningOffice(version: string, digest: string): Promise<Office> {
   const root = join(dir, "office");
 
   mkdirSync(root, { recursive: true });
-  const host = await fixtureOffice(root, { state: "./state", tools: { mise: { version } } });
+  const host = await fixtureOffice(root, { state: "./state", tools: { ...firewallOff, mise: { version } } });
   await writeRuntimeLock(host, { version, digest });
   return host;
 }
 
-test.skipIf(!linuxX64)("setup installs the mise the office's shared tools run, office.ts's pin before anything is applied, not the newest release, checked against office.lock", async () => {
+test.skipIf(hostPlatform() !== "linux-x64")("setup installs the mise the office's shared tools run, office.ts's pin before anything is applied, not the newest release, checked against office.lock", async () => {
   const pinned = miseDownload("2026.11.15");
   const github = fakeGitHubReleases({ releases: { "jdx/mise": [miseDownload("2026.11.16").release, pinned.release] } });
   const managed = join(hostToolsRoot(hostFolders()), "bin/mise");
@@ -223,7 +223,7 @@ test.skipIf(!linuxX64)("setup installs the mise the office's shared tools run, o
   expect(mise.asked("installHost").map(call => call.args[0])).toEqual([{ argv: [managed] }]);
 });
 
-test.skipIf(!linuxX64)("once office up applied a mise, setup installs that one, with applied.json's digest, while office.ts's bump waits for office up --upgrade", async () => {
+test.skipIf(hostPlatform() !== "linux-x64")("once office up applied a mise, setup installs that one, with applied.json's digest, while office.ts's bump waits for office up --upgrade", async () => {
   const applied = miseDownload("2026.11.14");
   const bump = miseDownload("2026.11.15");
   const github = fakeGitHubReleases({ releases: { "jdx/mise": [bump.release, applied.release] } });
@@ -362,10 +362,7 @@ test("office and the generated firewall wrapper use the managed mise ahead of an
   const external = join(dir, "path/mise");
   const native = join(dir, "native/mise");
   const wrapper = join(hostWrappers(hostFolders()), "mise");
-  // Socket Firewall on, so the office wants the wrapper.
-  mkdirSync(join(dir, "office"), { recursive: true });
-  writeFileSync(join(dir, "office/machine.mise.toml"), '[tools]\n"github:SocketDev/sfw-free" = "1.16.1"\n');
-  const config = await office();
+  const config = await office(true);
 
   const wrapperText = async () => {
     const entry = (await run(wantedFirewall(config))).wanted.find(({ file }) => file.path === wrapper);

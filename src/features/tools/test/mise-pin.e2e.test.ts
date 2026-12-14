@@ -6,11 +6,9 @@ import { join } from "node:path";
 import { Schema } from "effect";
 import { run } from "../../../../test/support/effect.ts";
 
+import { hostPlatform } from "../runtime-pins.ts";
 import { lifecycleProject } from "../../../../test/e2e/lifecycle-project.fixture.ts";
 import { defaultPins, editLock } from "../../../versions.ts";
-
-/** office.lock records the digest of mise's linux-x64 file, which only this platform's install checks. */
-const linuxX64 = process.platform === "linux" && process.arch === "x64";
 
 /** A server answering `answers` on loopback from a thread of its own (see github-api.worker.ts), and its origin. */
 async function serve(answers: Record<string, Schema.Json>) {
@@ -32,7 +30,7 @@ const original = defaultPins.mise.version;
 
 const miseAsset = (version: string) => `mise-v${version}-linux-x64`;
 
-test.skipIf(!linuxX64)("sync and check use applied mise until explicit upgrade verifies the locked bytes; rollback uses the same checks", async () => {
+test.skipIf(hostPlatform() !== "linux-x64")("sync and check use applied mise until explicit upgrade verifies the locked bytes; rollback uses the same checks", async () => {
   using f = await lifecycleProject();
   f.consent();
   f.sync();

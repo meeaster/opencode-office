@@ -3,7 +3,6 @@ import { join, resolve } from "node:path";
 import { Effect, FileSystem, PlatformError } from "effect";
 
 import { home as homeFolder } from "./lib/env.ts";
-import { machineFile, readMachineFile, socketFirewallOn } from "./machine-file.ts";
 import { OfficeError } from "./office-error.ts";
 import { resolveTools } from "./schema.ts";
 import type { OfficeConfig, ResolvedTools } from "./schema.ts";
@@ -29,7 +28,7 @@ export type Office = {
   secrets?: OfficeConfig["secrets"];
   /** The runtimes' versions and every release age, from Tools. */
   tools: ResolvedTools;
-  /** Whether package downloads go through Socket Firewall: on while the machine file has its sfw line (src/machine-file.ts). */
+  /** Whether package downloads go through Socket Firewall: on unless sfw's `enabled` under `tools` is false. */
   socketFirewall: boolean;
   plugins: Array<{ name: string; url: string; ref?: string }>;
   packages: Array<PackageEntry>;
@@ -58,10 +57,10 @@ const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 const readText = (path: string) => Effect.flatMap(FileSystem.FileSystem, fs => Effect.map(fs.readFile(path), bytes => utf8.decode(bytes)));
 
 export const loadOffice = Effect.fn("office.loadOffice")(function* (dir: string, config: OfficeConfig) {
-  return officeFrom(dir, config, yield* homeFolder, socketFirewallOn(yield* readMachineFile(dir).pipe(Effect.mapError(error => new OfficeError({ message: `${machineFile} can't be read: ${error.message}` })))));
+  return officeFrom(dir, config, yield* homeFolder);
 });
 
-function officeFrom(dir: string, config: OfficeConfig, home: string, socketFirewall: boolean): Office {
+function officeFrom(dir: string, config: OfficeConfig, home: string): Office {
   const tools = resolveTools(config);
 
   return {
@@ -72,7 +71,7 @@ function officeFrom(dir: string, config: OfficeConfig, home: string, socketFirew
     git: config.git,
     secrets: config.secrets,
     tools,
-    socketFirewall,
+    socketFirewall: tools.socketFirewall,
     plugins: config.plugins.map((plugin) => ({ name: plugin.name, url: plugin.repo, ref: plugin.ref })),
     packages: config.packages,
   };

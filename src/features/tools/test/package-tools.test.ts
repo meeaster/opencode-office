@@ -7,6 +7,7 @@ import { withVersion } from "../../../commands/upgrade.ts";
 import { readUnit, syncUnit, unitMise, unitPackage, writeUnit } from "../../../../test/support/typed-unit.ts";
 import { Effect } from "effect";
 import { publishedView } from "../../../gather.ts";
+import { hostLayout } from "../sfw.ts";
 import { globalConfD } from "../../mise-integration/machine-files.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
@@ -240,7 +241,7 @@ test("the built-ins require their shared tools, age with both executables, and B
     imports: 'import { Browser } from "@office/core/browser"; import { Aws } from "@office/core/aws";',
     program: 'yield* Browser(); yield* Aws();',
   });
-  expect((await syncUnit(office)).join("\n")).toContain("not selecting releases of tool aqua:aws/aws-cli, npm:agent-browser yet: Socket Firewall is off for this office");
+  expect((await syncUnit(office)).join("\n")).toContain(`not selecting releases of tool aqua:aws/aws-cli, npm:agent-browser yet: Socket Firewall isn't installed at ${hostLayout(hostFolders(), "").sfw}`);
 
   const admitted = async () => {
     const { config, installed } = await loaded();

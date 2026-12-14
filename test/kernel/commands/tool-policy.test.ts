@@ -99,6 +99,7 @@ test("shared policy parity includes consumer ages and provider versions, and per
 test("a rebound shared group skips admission and native hold edits while an independent tracked runtime moves", async () => {
   const office = await fixtureOffice(dir);
   office.tools.runtimes.executor.version = defaultPins.executor.version;
+  office.tools.runtimes.sfw.version = defaultPins.sfw.version;
   office.tools.runtimes.mise.version = undefined;
   await writeRuntimeLock(office);
   const native = join(dir, "machine.mise.toml");

@@ -89,17 +89,17 @@ function installer(root: string, env: Machine, registry: string, offline: boolea
     throw new Error("Expected a loopback registry");
   }
   const bin = join(root, "bin");
-  // The launcher's mise: it "installs" nothing and answers with the fixture's sfw and pnpm, whose
-  // shims point pnpm at the loopback registry.
+  // The launcher's mise: it "installs" nothing and answers with the fixture's pnpm, whose shim points
+  // pnpm at the loopback registry.
   write(join(bin, "mise"), `#!/bin/sh
 case "$1 $3" in
   "install "*) exit 0 ;;
   "which --tool=pnpm@"*) echo "$(dirname "$0")/pnpm" ;;
-  "which --tool=github:SocketDev/sfw-free@"*) echo "$(dirname "$0")/sfw" ;;
   *) exec '${join(base, "zz-registry/mise")}' "$@" ;;
 esac
 `, 0o755);
-  write(join(bin, "sfw"), `#!/bin/sh
+  // The office's Socket Firewall, where the launcher installs it.
+  write(join(env.XDG_DATA_HOME, "office/host-tools/bin/sfw"), `#!/bin/sh
 exec '${join(tools, "sfw")}' "$@"
 `, 0o755);
   write(join(bin, "pnpm"), `#!/bin/sh
@@ -123,6 +123,7 @@ export default Office.define({ name: "studio" }, Effect.gen(function* () {
 }));
 `;
 
+export const noFirewallTools = { sfw: { track: "release", enabled: false } } as const;
 
 async function prepare() {
   if (existsSync(ready)) {
@@ -130,7 +131,7 @@ async function prepare() {
   }
   for (const name of ["pnpm", "sfw"]) {
     if (!existsSync(join(tools, name))) {
-      throw new Error(`Typed project tests need external ${name}; install pnpm and Socket Firewall before running bin/test`);
+      throw new Error(`Typed project tests need external ${name}: bin/test takes pnpm from PATH and Socket Firewall from office's host-tools (office install puts it there) or $SFW`);
     }
   }
   mkdirSync(seed);
@@ -164,8 +165,13 @@ saveExact: true
     if (await child.exited !== 0) {
       throw new Error("Failed to install the local Git collection");
     }
-    // Pin once. Each case can edit its own lock independently.
-    execFileSync(exe, ["--office", dir, "pin"], { cwd: dir, env });
+    // Pin both fixture policies once. Each case can edit its own lock independently.
+    const pin = () => execFileSync(exe, ["--office", dir, "pin"], { cwd: dir, env });
+    write(join(dir, "office.ts"), standardProgram("", "", JSON.stringify({ tools: noFirewallTools })));
+    pin();
+    copyFileSync(join(dir, "office.lock"), join(seed, "no-firewall.lock"));
+    write(join(dir, "office.ts"), standardProgram());
+    pin();
     write(`${ready}.new`, server.url.origin);
   } finally {
     await server.stop(true);
@@ -186,10 +192,10 @@ function copy(source: string, destination: string) {
   execFileSync("cp", ["-a", "--reflink=auto", "--", source, destination]);
 }
 
-/** The installer option includes a private offline pnpm store for tests that actually install or update. */
 /**
- * A copy of the seed office. With `socketFirewall: false`, machine.mise.toml loses Socket Firewall's
- * line, which turns the firewall off for office's commands; the launcher then refuses to install.
+ * A copy of the seed office. The installer option includes a private offline pnpm store for tests
+ * that actually install or update. With `socketFirewall: false`, office.ts turns Socket Firewall off
+ * for office's commands; the launcher still installs behind it.
  */
 export async function typedProject({ withInstaller = false, socketFirewall = true }: { withInstaller?: boolean; socketFirewall?: boolean } = {}) {
   const root = mkdtempSync(join(base, "typed-case-"));
@@ -197,7 +203,8 @@ export async function typedProject({ withInstaller = false, socketFirewall = tru
   const env = machine(root);
   copy(join(seed, "studio"), dir);
   if (!socketFirewall) {
-    write(join(dir, "machine.mise.toml"), read(join(dir, "machine.mise.toml")).replace(/^"github:SocketDev\/sfw-free" = .*\n/m, ""));
+    write(join(dir, "office.ts"), standardProgram("", "", JSON.stringify({ tools: noFirewallTools })));
+    copyFileSync(join(seed, "no-firewall.lock"), join(dir, "office.lock"));
   }
   if (withInstaller) {
     for (const folder of ["data", "cache"]) {

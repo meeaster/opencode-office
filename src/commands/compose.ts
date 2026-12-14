@@ -360,7 +360,7 @@ const choosePins = Effect.fnUntraced(function* (office: Office, upgrade: boolean
   if (!upgrade) {
     yield* anyFailure(Effect.gen(function* () {
       const wanted = yield* wantedPins(office);
-      const pending = changes(applied.pins, wanted);
+      const pending = changes(office, applied.pins, wanted);
 
       if (pending.length > 0) {
         const described = (yield* Effect.forEach(pending, (move) => describeMove(office, move))).join(", ");
@@ -374,7 +374,7 @@ const choosePins = Effect.fnUntraced(function* (office: Office, upgrade: boolean
 
   const pins = yield* wantedPins(office);
 
-  return { pins, moved: changes(applied.pins, pins) };
+  return { pins, moved: changes(office, applied.pins, pins) };
 });
 
 /** Says what the shared tools' step said; a failure stops up, naming each line that failed. */
@@ -498,7 +498,7 @@ export const up = Effect.fn("compose.up")(function* (source: Office, { upgrade =
   // Before the tools, so their installs go through it.
   yield* progress("installing Socket Firewall");
 
-  for (const line of yield* installSfw(office)) {
+  for (const line of yield* installSfw(office, pins.sfw)) {
     yield* say(line);
   }
 

@@ -1,7 +1,7 @@
 // The office's machine-wide mise file, machine.mise.toml at the office root: the owner's tools and
 // mise settings for every folder on the machine. It is native mise TOML, read here as mise reads it.
-// Two of its lines are the office's bootstrap: pnpm, which the launcher installs the office with,
-// and Socket Firewall, which screens every download after it.
+// One of its lines is the office's bootstrap: pnpm, which the launcher has mise install the office
+// with, behind Socket Firewall.
 import { join } from "node:path";
 import { Effect, FileSystem, Result, Schema } from "effect";
 import { Toml } from "effect/encoding";
@@ -10,15 +10,6 @@ import { OfficeError } from "./office-error.ts";
 import { decode, openDecodeOptions } from "./parse.ts";
 
 export const machineFile = "machine.mise.toml";
-
-/**
- * Socket Firewall's key in the machine file. mise installs it from SocketDev's GitHub releases,
- * checking the asset against the SHA-256 GitHub reports and its GitHub artifact attestation.
- */
-export const sfwTool = "github:SocketDev/sfw-free";
-
-/** The program that release installs. */
-export const sfwCommand = "sfw-free";
 
 const MachineTools = Schema.Struct({ tools: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
 
@@ -67,6 +58,3 @@ export function entryVersion(entry: unknown): string | undefined {
 
   return typeof entry === "object" && entry !== null && "version" in entry && typeof entry.version === "string" ? entry.version : undefined;
 }
-
-/** Whether the machine file turns Socket Firewall on: it has the sfw line. */
-export const socketFirewallOn = (machine: MachineTools | undefined) => machine !== undefined && Object.hasOwn(machine.tools, sfwTool);

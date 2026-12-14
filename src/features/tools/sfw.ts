@@ -8,10 +8,9 @@ import { join } from "node:path";
 
 import { ageHours } from "../../schema.ts";
 import { behindSfwVariable } from "../../lib/env.ts";
-import { machineFile } from "../../machine-file.ts";
 
 import type { MachineFolders } from "../machine/paths.ts";
-import { sfwLink } from "./tools-root.ts";
+import { managedSfwPath } from "./tools-root.ts";
 
 /** The package managers whose commands go through sfw, by the names their wrappers have on PATH. */
 export const wrappedCommands = ["npm", "npx", "pnpm", "pip", "pip3", "uv", "uvx", "cargo"] as const;
@@ -76,9 +75,9 @@ export const dropFromPath = (variable: string, entry: string) => [
   `${variable}=\${${variable}#:}`,
 ];
 
-/** Refuses to run a download without sfw, rather than run it unchecked: mise installs the office's sfw with `office install` and `office up`. */
+/** Refuses to run a download without sfw, rather than run it unchecked: the office's sfw comes with `office install` and `office up`. */
 function missingSfw(layout: SfwLayout, indent: string): Array<string> {
-  const message = `office: Socket Firewall is not installed at ${layout.sfw}, so this download doesn't run; run office up in the office, which installs the sfw ${machineFile} names (or remove that line to turn Socket Firewall off, and run office sync)`;
+  const message = `office: Socket Firewall is not installed at ${layout.sfw}, so this download doesn't run; run office up in the office (or set tools.sfw.enabled to false in Standard() in office.ts and run office sync)`;
 
   return [`if [ ! -x ${shellQuote(layout.sfw)} ]; then`, `${indent}echo ${shellQuote(message)} >&2`, `${indent}exit 127`, "fi"];
 }
@@ -159,9 +158,9 @@ export function wrapperFiles(layout: SfwLayout): WrapperFiles {
 /** What the environment file sets: PATH entries, first to last, and plain variables. */
 export type Environment = { path: Array<string>; variables: Array<[string, string]> };
 
-/** The host's sfw layout: the wrappers in the machine folder, running sfw through its stable link and the real mise at `mise`. */
+/** The host's sfw layout: the wrappers in the machine folder, running the office's sfw and the real mise at `mise`. */
 export function hostLayout(folders: Pick<MachineFolders, "machineDir" | "xdg">, mise: string): SfwLayout {
-  return sfwLayout(join(folders.machineDir, "sfw"), sfwLink(folders), mise);
+  return sfwLayout(join(folders.machineDir, "sfw"), managedSfwPath(folders), mise);
 }
 
 /** The folder of the host's wrappers, which the environment file puts first on PATH. */

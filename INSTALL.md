@@ -14,7 +14,7 @@ Ask the user every question below, together, before you run any command other th
 4. **Working repositories**: the Git repositories the user works in from this office, each with a folder name, one line on what it holds and, when it has one, its clone URL, such as `notes`: "reading and research notes". None is fine. A repository without a URL is listed for sessions; the user creates or moves its checkout into `repos/<name>/` themselves.
 5. **Executor owner email**: a real address in the form `user@domain.tld`. It becomes the login of the office's Executor account. `office setup` generates the password and stores it encrypted. You never see it.
 6. **Commit identity**: the name and email the office commits as. Offer the output of `git config --global user.name` and `git config --global user.email` if they are set.
-7. **May `office` install its tools on this machine?** That means mise, then Socket Firewall, pnpm, SOPS, age and gh through it, installed into the user's home folder (`~/.local/share/office/host-tools` and mise's own folder), with no sudo and no shell profile changes. `office install` asks this first, when it fetches mise. It also covers creating an age key at `~/.config/sops/age/keys.txt` (or reusing the one already there), which encrypts the office's secrets. If the user says no, they must install mise, SOPS and age themselves. Also ask whether the office may link its tools into mise's global configuration (`--manage-machine`).
+7. **May `office` install its tools on this machine?** That means mise and Socket Firewall, then pnpm, SOPS, age and gh through mise, installed into the user's home folder (`~/.local/share/office/host-tools` and mise's own folder), with no sudo and no shell profile changes. `office install` asks this first, when it fetches mise and Socket Firewall. It also covers creating an age key at `~/.config/sops/age/keys.txt` (or reusing the one already there), which encrypts the office's secrets. If the user says no, `office install` stops, since it runs pnpm only behind the Socket Firewall it installs itself, unless mise and sfw are already in `~/.local/share/office/host-tools`; they then install SOPS and age themselves. Also ask whether the office may link its tools into mise's global configuration (`--manage-machine`).
 8. **Private GitHub repositories**: will the office clone private repositories, or push to GitHub? If yes, the user logs in to GitHub themselves later (see step 4).
 
 ## 2. Boundaries
@@ -35,7 +35,7 @@ Read-only checks are always fine: `docker info`, `git --version`, `command -v`, 
 
 ## 3. Install
 
-Check the prerequisites. If one is missing, the user installs it, because it needs sudo. Everything else, pnpm and Socket Firewall included, `office` fetches itself:
+Check the prerequisites. If one is missing, the user installs it, because it needs sudo. Everything else, mise, Socket Firewall and pnpm included, `office` fetches itself:
 
 ```sh
 docker info >/dev/null && docker compose version && docker buildx version && git --version
@@ -60,14 +60,14 @@ office init <folder> --name <name>
 cd <folder>
 ```
 
-**Review the project before authorizing code execution.** Check the collection URL and ref in `package.json`, the dependency policy in `pnpm-workspace.yaml`, and the `pnpm` and Socket Firewall (`github:SocketDev/sfw-free`) lines in `machine.mise.toml`, which choose the versions `office install` runs. The ref must contain the typed distribution. Arrange access to any private Git collection before installation.
+**Review the project before authorizing code execution.** Check the collection URL and ref in `package.json`, the dependency policy in `pnpm-workspace.yaml`, and the `pnpm` line in `machine.mise.toml`, which chooses the version `office install` runs. The ref must contain the typed distribution. Arrange access to any private Git collection before installation.
 
 Edit `office.ts` using the [configuration example](README.md#configure-an-office):
 - Set `git.name` and `git.email` on the identity passed to `Office.define`. Include `credentials: "gh"` in `git` for private GitHub repositories.
 - For working repositories, import `Repos` from `@office/core/repos` and add `yield* Repos({ entries: [...] })` to the existing generator. Give each entry a name, description and, when available, URL.
 - Set `opencode.server.url` in the existing `Standard` call. For no server, remove its `server` setting and `executor-apps/opencode/`. For a managed server follow [OpenCode on the host](README.md#opencode-on-the-host); the user handles the server password.
 
-Resolve the new project and inspect the generated lock before running the project. `office install` fetches verified mise into `~/.local/share/office/host-tools` if the machine has none (leave out `--install-deps` if the user refused tool installs, question 7; it then stops and names what's missing), has mise install Socket Firewall on its own, then pnpm behind it, at the versions `machine.mise.toml` names:
+Resolve the new project and inspect the generated lock before running the project. `office install` fetches verified mise and Socket Firewall into `~/.local/share/office/host-tools` when they are missing (leave out `--install-deps` if the user refused tool installs, question 7; it then stops and names what's missing), then has mise install pnpm behind Socket Firewall, at the version `machine.mise.toml` names:
 
 ```sh
 office install --resolve --install-deps --office .

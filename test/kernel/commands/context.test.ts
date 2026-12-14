@@ -1,5 +1,5 @@
 import { officeCommand } from "../../support/cli.ts";
-import { installedTree } from "../../../src/launcher/test/project.fixture.ts";
+import { fixtureSfw, installedTree } from "../../../src/launcher/test/project.fixture.ts";
 import { init } from "../../../src/launcher/init.ts";
 import { installProject } from "../../../src/project/install.ts";
 import { toolPath } from "../../../src/tool.ts";
@@ -226,7 +226,7 @@ test("context requires --model, rejects a folder argument and measures the calle
   const parent = mkdtempSync(join(tmpdir(), "context-cli-"));
   cleanups.push(() => rmSync(parent, { recursive: true, force: true }));
   const { dir } = await run(init(join(parent, "studio")));
-  const core = await installedTree(parent, dir);
+  const core = await installedTree(parent, dir, join(parent, "data"));
   const cwd = join(dir, "repos/notes");
   mkdirSync(cwd, { recursive: true });
   writeFileSync(join(parent, "secrets.env"), "OPENCODE_PASSWORD=fixture\n");
@@ -243,7 +243,7 @@ test("context requires --model, rejects a folder argument and measures the calle
       return Number(process.exitCode ?? 0);
     }
   `);
-  await run(installProject(dir, { tools: { sfw: join(parent, "machine/sfw/sfw"), pnpm: join(parent, "bin/pnpm") } }));
+  await run(installProject(dir, { tools: { sfw: fixtureSfw(join(parent, "data")), pnpm: join(parent, "bin/pnpm") } }));
 
   const previous = process.exitCode;
   try {

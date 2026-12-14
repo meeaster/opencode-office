@@ -20,7 +20,8 @@ for name in pnpm sfw; do
     ln -s "$target" "$root/typed-tools/$name"
     break
   done < <(
-    if [[ $name == sfw ]]; then printf '%s\n' "${SFW:-${XDG_DATA_HOME:-$HOME/.local/share}/office/sfw/sfw}"; fi
+    # Socket Firewall where office installs it (src/features/tools/tools-root.ts), unless $SFW names another.
+    if [[ $name == sfw ]]; then printf '%s\n' "${SFW:-${XDG_DATA_HOME:-$HOME/.local/share}/office/host-tools/bin/sfw}"; fi
     type -aP "$name" || :
   )
 done

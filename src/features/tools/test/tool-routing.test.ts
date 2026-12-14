@@ -55,7 +55,6 @@ case "$1" in
   outdated) cat "$FAKE_MISE/outdated" ;;
   latest) echo "$2" | sed 's/.*@//' ;;
   install) ;;
-  which) [ "$2" = sfw-free ] && echo "$FAKE_MISE/sfw-free" ;;
   *) exit 1 ;;
 esac
 `;
@@ -64,13 +63,11 @@ const fixture = machineFixture();
 
 beforeEach(() => {
   ({ dir, office } = fixture);
-  // sfw's link is in the data folder every test in this file shares.
+  // sfw's place is in the data folder every test in this file shares.
   rmSync(hostLayout(hostFolders(), "").sfw, { force: true });
   fake = join(dir, "fake");
   mkdirSync(fake, { recursive: true });
   writeFileSync(join(fake, "mise"), fakeMise, { mode: 0o755 });
-  // mise's install of machine.mise.toml's Socket Firewall, which runs the command it is given.
-  writeFileSync(join(fake, "sfw-free"), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
   writeFileSync(join(fake, "calls"), "");
   process.env.PATH = `${fake}:${saved.PATH}`;
   process.env.FAKE_MISE = fake;
@@ -92,21 +89,10 @@ function write(path: string, content: string): void {
   writeFileSync(path, content);
 }
 
-/** machine.mise.toml's Socket Firewall line, which turns the firewall on. */
-const sfwPin = '"github:SocketDev/sfw-free" = "1.16.1"\n';
-
-/** The office's machine.mise.toml: Socket Firewall's line, then `tools`. */
-function machineToml(tools = ""): void {
-  write(join(office, "machine.mise.toml"), `[tools]\n${sfwPin}${tools}`);
-}
-
-/** Socket Firewall on in machine.mise.toml, and installed at the stable link office up points at mise's install. */
+/** Socket Firewall where the launcher and office up install it. */
 function installSfw(): void {
   const path = hostLayout(hostFolders(), "").sfw;
 
-  if (!existsSync(join(office, "machine.mise.toml"))) {
-    machineToml();
-  }
   write(path, '#!/bin/sh\nexec "$@"\n');
   chmodSync(path, 0o755);
 }
@@ -126,7 +112,7 @@ function requires(name: string, tool: string, minimum: string, bin: string): voi
 }
 
 const pins = {
-  mise: { pin: defaultPins.mise.version }, executor: { pin: defaultPins.executor.version },
+  mise: { pin: defaultPins.mise.version }, executor: { pin: defaultPins.executor.version }, sfw: { pin: defaultPins.sfw.version },
 };
 
 function select(...packages: Array<string>) {
@@ -224,7 +210,6 @@ test("while Socket Firewall is on but not installed, sync leaves a new tool unse
   await seeded();
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
-  machineToml();
   const notInstalled = sfwNotInstalled();
 
   expect(await run()).toContain(`not selecting releases of tool core:bun yet: ${notInstalled}`);
@@ -232,15 +217,15 @@ test("while Socket Firewall is on but not installed, sync leaves a new tool unse
   expect(readFileSync(join(fake, "calls"), "utf8")).not.toContain("upgrade");
 });
 
-test("with Socket Firewall turned off in machine.mise.toml, sync leaves a new tool unselected, and bump, upgrade-tools and up ask mise nothing", async () => {
+test("with Socket Firewall turned off in Standard.tools, sync leaves a new tool unselected, and bump, upgrade-tools and up ask mise nothing", async () => {
   await seeded();
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
 
   // The owner's setting stands, and nothing runs mise bare in its place.
   installSfw();
-  write(join(office, "machine.mise.toml"), "[tools]\n");
-  const off = "Socket Firewall is off for this office (machine.mise.toml has no github:SocketDev/sfw-free line), and office selects and installs shared tools only behind it; add the line, then run office sync and office up";
+  writeUnit(office, { packages: ["alpha"], standard: { tools: { ...pins, sfw: { ...pins.sfw, enabled: false } } } });
+  const off = "Socket Firewall is off for this office (tools.sfw.enabled is false in office.ts), and office selects and installs shared tools only behind it; turn it on, then run office up";
 
   expect(await run()).toContain(`not selecting releases of tool core:bun yet: ${off}`);
   expect(await failureOf(bumpSelected())).toEqual(new OfficeError({ message: `office bump asked mise nothing: ${off}` }));
@@ -278,7 +263,7 @@ test("the CLI's lookups, the environment file and native tasks take the applied 
   unitPackage(office, "beta", '{setup: ctx => mise.tasks.add(ctx, {name:"audit",description:"Run audit",script:"audit.sh"})}', 'import { mise } from "@office/core/mise-integration/handles";', ["mise-integration"]);
   write(join(office, "packages/beta/audit.sh"), "true\n");
   select("alpha", "beta");
-  const owner = `[settings]\nexperimental = true\n\n[tools]\n${sfwPin}bun = "1.4.4" # the owner's hold\nzig = "0.15.2"\n`;
+  const owner = '[settings]\nexperimental = true\n\n[tools]\nbun = "1.4.4" # the owner\'s hold\nzig = "0.15.2"\n';
 
   write(join(office, "machine.mise.toml"), owner);
   answers({});
@@ -392,7 +377,7 @@ async function upgradeOffice(bun: string): Promise<void> {
   requires("alpha", "core:bun", "1.4.4", "bun");
   select("alpha");
   answers({ "core:bun": bun });
-  machineToml('jq = "1.7.1"\n');
+  write(join(office, "machine.mise.toml"), '[tools]\njq = "1.7.1"\n');
   git(["init", "-q"], office);
   git(["add", "office.ts", "office.lock", "machine.mise.toml", "packages"], office);
   git(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "start"], office);
@@ -427,7 +412,7 @@ test("upgrade-tools bumps the shared tools' desired releases as bump does, shows
   expect(result.output).toContain(miseWarning.trim());
   expect(result.output).toContain(`shared tools: mise ${defaultPins.mise.version} at ${join(fake, "mise")}`);
   expect(locked()).toEqual({ "core:bun": "1.4.5" });
-  expect(readFileSync(join(office, "machine.mise.toml"), "utf8")).toBe(`[tools]\n${sfwPin}jq = "1.8.0"\n`);
+  expect(readFileSync(join(office, "machine.mise.toml"), "utf8")).toBe('[tools]\njq = "1.8.0"\n');
   expect(git(["show", "--stat", "--format=%s", "HEAD"], office)).toContain("core:bun 1.4.4 → 1.4.5");
   expect(git(["show", "--name-only", "--format=", "HEAD"], office).split("\n").toSorted()).toEqual(["machine.mise.toml", "office.lock"]);
   // Nothing was installed for the shared tool: only mise's own outdated, plan and lock ran for it.
@@ -438,21 +423,21 @@ test("upgrade-tools leaves the owner's holds of shared tools, shows mise's warni
   await upgradeOffice("1.4.5");
 
   // A held shared tool in machine.mise.toml is the owner's: the job leaves its line alone.
-  machineToml('bun = "1.4.5"\njq = "1.8.0"\n');
+  write(join(office, "machine.mise.toml"), '[tools]\nbun = "1.4.5"\njq = "1.8.0"\n');
   writeFileSync(join(fake, "outdated"), '{"bun":{"requested":"1.4.5","current":"1.4.5","latest":"1.4.9"},"jq":{"requested":"1.8.0","current":"1.8.0","latest":"1.8.0"}}');
   writeFileSync(join(fake, "releases"), "1.4.5\n");
   writeFileSync(join(fake, "calls"), "");
   const held = await upgrade();
   expect(held.ok).toBe(true);
   expect(held.output).toContain("machine.mise.toml holds tool bun at 1.4.5, which the packages require, so upgrade-tools leaves it as it is");
-  expect(readFileSync(join(office, "machine.mise.toml"), "utf8")).toBe(`[tools]\n${sfwPin}bun = "1.4.5"\njq = "1.8.0"\n`);
+  expect(readFileSync(join(office, "machine.mise.toml"), "utf8")).toBe('[tools]\nbun = "1.4.5"\njq = "1.8.0"\n');
   expect(work().some(line => line.includes("bun@"))).toBe(false);
 
   // A selection refused after mise's plan still shows mise's warnings beside the failure.
   writeFileSync(join(fake, "warn"), miseWarning);
   requires("alpha", "core:bun", "1.4.6", "bun");
   writeFileSync(join(fake, "releases"), "");
-  machineToml();
+  rmSync(join(office, "machine.mise.toml"));
   answers({ "core:bun": "1.4.5" });
   const below = await upgrade();
 
@@ -494,7 +479,7 @@ test("one mise, by its real absolute path, runs every step of an operation, with
   process.env.PATH = `${shims}:${runtimes}:${path}`;
 
   try {
-    // sfw's link is in the data folder this test moved.
+    // sfw's place is in the data folder this test moved.
     installSfw();
     expect(hostFolders().miseShims).toBe(shims);
     const tools = await runEffect(firewalledMise((await project()).office));

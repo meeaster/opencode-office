@@ -1,7 +1,7 @@
 import { mkdirSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { applyOfficeTools, builtinTools, fakeRegistry } from "../support/test-package.ts";
-import { standardProgram, typedProject } from "../support/typed-project.ts";
+import { noFirewallTools, standardProgram, typedProject } from "../support/typed-project.ts";
 
 export const disabled = {
   "package.references.update": { enabled: false },
@@ -47,7 +47,7 @@ exit 0
 `;
 
 export async function lifecycleProject(withInstaller = false) {
-  const o = await typedProject({ withInstaller, socketFirewall: withInstaller });
+  const o = await typedProject({ withInstaller, socketFirewall: false });
   const state = join(o.root, "runtime-state");
   const units = o.env.OFFICE_SYSTEMD_USER_DIR;
   const calls = join(o.home, "calls");
@@ -61,20 +61,16 @@ exit 0
 `);
   script("mise", `#!/bin/sh
 ${fakeRegistry}
-case "$1 $3" in "which --tool=pnpm@"*) echo "${o.bin}/pnpm";; "which --tool=github:SocketDev/sfw-free@"*) echo "${o.bin}/sfw";; esac
+case "$1 $3" in "which --tool=pnpm@"*) echo "${o.bin}/pnpm";; esac
 case "$1" in --version) echo 2026.11.7;; outdated) echo '{}';; esac
 exit 0
 `);
-  // An installing project keeps Socket Firewall, which the launcher requires: as office up linked it.
-  if (withInstaller) {
-    o.write(relative(o.dir, join(o.env.XDG_DATA_HOME, "office/host-tools/bin/sfw")), '#!/bin/sh\nexec "$@"\n', 0o755);
-  }
   await applyOfficeTools(state, builtinTools.filter(tool => tool.short === "bun"));
   function select(names: Array<string>, { imports = "", before = "", options = {}, name = "studio" } = {}) {
     const modules = names.map((id, i) => `import P${i} from "./packages/local/${id}/index.ts";`).join("\n");
     const calls = names.map((_, i) => `yield* P${i}();`).join("\n");
     const program = standardProgram(imports + "\n" + modules, before + "\n" + calls, JSON.stringify({
-      cron: { overrides: disabled }, ...options,
+      tools: noFirewallTools, cron: { overrides: disabled }, ...options,
     }));
     o.write("office.ts", program.replace('{ name: "studio" }', JSON.stringify({ name, state })));
   }

@@ -6,7 +6,7 @@ import { Settings as Tools } from "../../../packages/tools/settings.ts";
 
 const strict = { onExcessProperty: "error" } as const;
 
-test("only a tracked runtime can override the workspace age, and nothing has an off switch", () => {
+test("only a tracked runtime can override the workspace age; only SFW has an off switch", () => {
   const decode = Schema.decodeUnknownResult(Tools, strict);
 
   for (const settings of [

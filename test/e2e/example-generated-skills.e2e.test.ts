@@ -7,6 +7,8 @@ import { check, install } from "./author-example.fixture.ts";
 test("generated skills offers meeting notes immediately and only spec-kit imports tool handles", async () => {
   using f = await typedProject({ withInstaller: true });
   install(f, "generated-skills");
+  // Without Socket Firewall, sync selects no tool release, so spec-review's tool waits for office up.
+  rmSync(join(f.env.XDG_DATA_HOME, "office/host-tools/bin/sfw"));
   expect(f.cli(0, "sync", "--packages")).toContain("enabled skills spec-review are deferred");
   expect(f.read(".agents/skills/meeting-notes/SKILL.md")).toContain("name: meeting-notes");
   const script = Bun.spawnSync([process.execPath, "--no-install", ".office/packages/spec-kit/scripts/spec-review.ts"], {

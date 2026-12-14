@@ -24,7 +24,8 @@ test("batch lookup honors the age and leaves ranges and failed installs alone; a
 
   try {
     writeUnit(dir, { standard: { tools: {
-      executor: { pin: defaultPins.executor.version }, mise: { pin: defaultPins.mise.version },
+      // Socket Firewall off, so the native pins' installs run mise itself.
+      executor: { pin: defaultPins.executor.version }, mise: { pin: defaultPins.mise.version }, sfw: { pin: defaultPins.sfw.version, enabled: false },
     } } });
     const { office, gather } = await run(unitProject(dir, 120).pipe(Effect.provide(unitMise(dir))));
     writeFileSync(join(dir, "office.lock"), sharedToolsLock());
@@ -62,14 +63,17 @@ test("upgrade-tools waits a runtime's own age, else the office's, and the office
     writeUnit(dir);
     const defaults = (await readUnit(dir)).office;
     expect(ageFor(defaults)).toBe("72h");
+    expect(ageFor(defaults, "sfw")).toBe("72h");
     expect(ageFor(defaults, "executor")).toBe("7d");
 
     writeUnit(dir, { standard: { tools: {
+      sfw: { track: "release", minimum_release_age: "0d" },
       executor: { track: "release", minimum_release_age: "9d" },
       mise: { pin: defaultPins.mise.version },
     } } });
     const { office } = await run(unitProject(dir, 24).pipe(Effect.provide(unitMise(dir))));
     expect(ageFor(office)).toBe("24h");
+    expect(ageFor(office, "sfw")).toBe("0d");
     expect(ageFor(office, "executor")).toBe("9d");
     expect(ageFor(office, "mise")).toBe("24h");
   } finally {

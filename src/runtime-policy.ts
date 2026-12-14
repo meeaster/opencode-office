@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { Effect, Schema } from "effect";
 import { sha256 } from "./lib/hash.ts";
 import { LockEntry } from "./lock-schema.ts";
@@ -13,8 +14,11 @@ type RuntimeOffice = Pick<Office, "tools">;
 
 export function runtimePolicy(office: RuntimeOffice, tool: PinnedTool) {
   const { version, minimumReleaseAge } = office.tools.runtimes[tool];
+  const enabled = tool === "sfw" ? { enabled: office.tools.socketFirewall } : {};
 
-  return version === undefined ? { track: "release" as const, hours: ageHours(minimumReleaseAge) } : { pin: version };
+  return version === undefined
+    ? { track: "release" as const, hours: ageHours(minimumReleaseAge), ...enabled }
+    : { pin: version, ...enabled };
 }
 
 export function runtimeBinding(office: RuntimeOffice, tool: PinnedTool) {
@@ -22,12 +26,12 @@ export function runtimeBinding(office: RuntimeOffice, tool: PinnedTool) {
 }
 
 export function validArtifact(tool: PinnedTool, pin: Pin) {
-  if (!Schema.is(LockEntry)(pin)) {
+  if (!Schema.is(LockEntry)(pin) || (tool === "sfw" && pin.platforms?.["linux-x64"] !== pin.digest)) {
     return false;
   }
   const tested = defaultPins[tool];
 
-  return pin.version !== tested.version || pin.digest === tested.digest;
+  return pin.version !== tested.version || (pin.digest === tested.digest && isDeepStrictEqual(pin.platforms, tested.platforms));
 }
 
 export function matchesPolicy(office: RuntimeOffice, tool: PinnedTool, pin: Pin) {

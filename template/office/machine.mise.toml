@@ -8,10 +8,6 @@
 # is folder-scoped instead: what the office repository itself needs, in the office's folders only,
 # where it wins over this file, as a working repository's mise.toml does in its own.
 [tools]
-# Socket Firewall, which every later download goes through: office install and office up have mise
-# install it first, on its own, checked against GitHub's digest and artifact attestation. office
-# install requires this line, under this key, at one exact version. Add minimum_release_age = "0d"
-# to take its releases at once.
-"github:SocketDev/sfw-free" = "1.16.1"
-# The pnpm office install runs, behind Socket Firewall.
+# The pnpm office install runs: the launcher has mise install it, behind the Socket Firewall office
+# installs itself. office install requires this line at one exact version.
 pnpm = "12.29.0"

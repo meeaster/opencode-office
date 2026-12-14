@@ -19,6 +19,16 @@ export type Pin = Lock[PinnedTool];
 export const defaultPins: Lock = {
   executor: { version: "2.0.0-beta.49", digest: "sha256:cc693691db13635ad5abb456fa132634816ec7acc73f04bd6b8932e0a8c45038" },
   mise: { version: "2026.11.7", digest: "sha256:8f5426d9971eaf713b37509749174ca69cf2f08b8b25e389168dcfcab9cd1a4d" },
+  sfw: {
+    version: "1.16.0",
+    digest: "sha256:1f24d2628aeb3995f1f2651509e37641c7c41d07749ac68594ecb5bb2dd44d8a",
+    platforms: {
+      "linux-x64": "sha256:1f24d2628aeb3995f1f2651509e37641c7c41d07749ac68594ecb5bb2dd44d8a",
+      "linux-arm64": "sha256:474cdb684e42d33d4b697dedd7d90c159d71380be0e53c496f0e7097c3617a6c",
+      "darwin-x64": "sha256:b574931bc2b3c36a9bf07ac07b9c07894f8cd314efc91bc5e4fe1c371b56adca",
+      "darwin-arm64": "sha256:29df049df2ef705a8ce726c6c41fe73a6034f6b1cd0d87f3f15a780d074b6d83",
+    },
+  },
 };
 
 /**
@@ -151,7 +161,8 @@ export function readLockSection<Key extends keyof Sections>(dir: string, key: Ke
 
 const runtimeHeader = [
   "# Written by `office pin` and `office upgrade-tools`; don't edit. Each digest is the SHA-256 GitHub",
-  "# reports for its linux-x64 release file (Executor: the digest of the image office up runs).",
+  "# reports for its linux-x64 release file (Executor: the digest of the image office up runs), and",
+  "# for sfw, which office installs and verifies on each machine, that of each platform's file.",
 ];
 
 const toolsHeader = [
@@ -174,9 +185,9 @@ function renderLock({ runtime: pins, tools }: Sections): string | null {
       if (pin === undefined) {
         return [];
       }
-      const { version: pinned, digest, policy } = pin;
+      const { version: pinned, digest, platforms, policy } = pin;
 
-      return [`${tool}:`, `  version: ${pinned}`, `  digest: ${digest}`, ...(policy ? [`  policy: ${policy}`] : [])];
+      return [`${tool}:`, `  version: ${pinned}`, `  digest: ${digest}`, ...(policy ? [`  policy: ${policy}`] : []), ...(platforms === undefined ? [] : ["  platforms:", ...Object.entries(platforms).map(([platform, value]) => `    ${platform}: ${value}`)])];
     }),
   ];
 

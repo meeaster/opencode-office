@@ -15,9 +15,7 @@ import { defaultPins } from "../../../versions.ts";
 import { resolveTools } from "../../../schema.ts";
 import { writeRuntimeLock } from "../../../../test/support/runtime-lock.ts";
 import { miseAsset } from "../mise-bootstrap.ts";
-
-/** office.lock records the digest of mise's linux-x64 file, which only this platform's install checks. */
-const linuxX64 = process.platform === "linux" && process.arch === "x64";
+import { hostPlatform } from "../runtime-pins.ts";
 
 const core = resolve(import.meta.dir, "../../../..");
 const version = "2026.11.15";
@@ -110,7 +108,7 @@ test("bootstrap never substitutes a built-in alias when the installed registry l
 });
 
 test("a mismatched authoritative digest prevents installation and registry access", async () => {
-  const locked = linuxX64;
+  const locked = hostPlatform() === "linux-x64";
   const mismatch = `sha256:${"0".repeat(64)}`;
   await lock(locked ? mismatch : digest);
   const f = host(true, fixtureRegistry, locked ? digest : mismatch);

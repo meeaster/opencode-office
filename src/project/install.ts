@@ -175,7 +175,7 @@ const install = Effect.fnUntraced(function* (directory: string, operation: Opera
 
 /**
  * Only explicit install/setup may establish authorization. Frozen unless resolution was requested.
- * `installDeps` lets it install a missing mise without asking.
+ * `installDeps` lets it install a missing mise and Socket Firewall without asking.
  */
 export const installProject = Effect.fn("project.install")((root: string, options: { tools?: BootstrapTools; installDeps?: boolean } & ({ resolve?: boolean; update?: never } | { update: ReadonlyArray<string>; resolve?: never }) = {}) =>
   install(root, options.update ? { kind: "update", names: options.update } : { kind: options.resolve ? "resolve" : "frozen" }, { tools: options.tools, installDeps: options.installDeps }));

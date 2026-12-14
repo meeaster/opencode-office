@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { expectOfficeError, failureOf, run } from "../../../test/support/effect.ts";
-import { installedTree } from "../../launcher/test/project.fixture.ts";
+import { fixtureSfw, installedTree } from "../../launcher/test/project.fixture.ts";
 import { discoverProject, installProject, verifyInstallation } from "../install.ts";
 import { core, platform } from "../policy.ts";
 import { receiptPath } from "../receipt.ts";
@@ -29,7 +29,7 @@ function fixture() {
   created.push(parent);
   const dir = join(parent, "studio");
   mkdirSync(dir);
-  const tools = { pnpm: join(parent, "bin/pnpm"), sfw: join(parent, "machine/sfw/sfw") };
+  const tools = { pnpm: join(parent, "bin/pnpm"), sfw: fixtureSfw(join(parent, "data")) };
   const write = (name: string, text: string) => writeFileSync(join(dir, name), text);
   const read = (name: string) => readFileSync(join(dir, name), "utf8");
   const manifest = (source = spec) => write("package.json", JSON.stringify({
@@ -45,7 +45,7 @@ function fixture() {
 async function authorized() {
   const fixtureData = fixture();
   const { parent, dir, tools } = fixtureData;
-  const folder = await installedTree(parent, dir);
+  const folder = await installedTree(parent, dir, join(parent, "data"));
   const file = await run(receiptPath(dir));
   expect(existsSync(file)).toBe(false);
   created.push(file);

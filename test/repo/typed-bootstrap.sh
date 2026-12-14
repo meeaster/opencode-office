@@ -39,7 +39,7 @@ bun --no-install -e '
   await Bun.write(file, JSON.stringify(project, null, 2) + "\n");
 ' "git+file://$fixture/core#$revision"
 cp package.json ../manifest
-# The fixture home has no mise: install fetches verified mise, then sfw and pnpm from machine.mise.toml.
+# The fixture home has no mise or sfw: install fetches both, verified, then has mise fetch pnpm from machine.mise.toml behind sfw.
 "$office" install --resolve --install-deps --office .
 cmp package.json ../manifest
 grep -Fq "$revision" pnpm-lock.yaml
@@ -56,6 +56,7 @@ echo 'Starter typecheck passed'
 test -s office.lock
 # Plan validates requirements against the exact registry shipped by the starter's mise, which install fetched.
 test -x "$HOME/.local/share/office/host-tools/bin/mise"
+test -f "$HOME/.local/share/office/host-tools/bin/sfw" && test ! -L "$HOME/.local/share/office/host-tools/bin/sfw"
 "$office" references --help | tee ../help
 grep -Fq 'Show desired references' ../help
 "$office" plan | tee ../plan

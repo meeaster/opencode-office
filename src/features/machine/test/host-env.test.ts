@@ -76,8 +76,7 @@ test("Zsh setup recognizes its own quoted handoff and leaves indirect activation
 });
 
 function makeOffice(office: string, { firewall = true, path = [], env = {} }: { firewall?: boolean; path?: Array<string>; env?: Record<string, string | number> } = {}) {
-  writeUnit(office, { packages: ["demo"] });
-  write(join(office, "machine.mise.toml"), firewall ? '[tools]\n"github:SocketDev/sfw-free" = "1.16.1"\n' : "[tools]\n");
+  writeUnit(office, { packages: ["demo"], standard: { tools: { sfw: { track: "release", enabled: firewall } } } });
   unitPackage(office, "demo", JSON.stringify({ host: { path, env } }));
 }
 

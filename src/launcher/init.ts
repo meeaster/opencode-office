@@ -35,6 +35,6 @@ export const init = Effect.fn("launcher.init")(function* (target: string, name?:
 
   return {
     dir,
-    nextSteps: `Review office.ts and the @office/core Git ref in package.json. In ${dir}, run office install --resolve --install-deps --office . (it installs mise if it is missing, then Socket Firewall and pnpm from ${machineFile}) and review and commit pnpm-lock.yaml. Then run office pin and office setup.`,
+    nextSteps: `Review office.ts and the @office/core Git ref in package.json. In ${dir}, run office install --resolve --install-deps --office . (it installs mise and Socket Firewall if they are missing, then pnpm from ${machineFile} behind Socket Firewall) and review and commit pnpm-lock.yaml. Then run office pin and office setup.`,
   };
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

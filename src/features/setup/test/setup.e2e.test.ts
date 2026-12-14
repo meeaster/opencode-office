@@ -41,7 +41,7 @@ const author = `
 beforeAll(async () => {
   await fixtureExecutable(exe);
   expect(cli("init", root).status).toBe(0);
-  const core = await installedTree(parent, root);
+  const core = await installedTree(parent, root, join(parent, ".local/share"));
   for (const name of ["effect", "@effect/platform-bun"]) {
     const peer = join(root, "node_modules", name);
     copyFileSync(toolPath(`node_modules/${name}/package.json`), join(peer, "package.json"));
@@ -72,11 +72,10 @@ beforeAll(async () => {
   `);
   writeFileSync(join(root, "office.ts"), author);
   for (const tool of ["docker", "mise", "sops", "age", "age-keygen", "gh"]) {
-    // The launcher's lookups of mise and of machine.mise.toml's pnpm and sfw, which installedTree provides, aren't setup's operations.
+    // The launcher's lookups of mise and of machine.mise.toml's pnpm, which installedTree provides, aren't setup's operations.
     const launcher = tool === "mise" ? `case "$1 $3" in
   "--version ") echo "${defaultPins.mise.version}"; exit 0 ;;
   "which --tool=pnpm@"*) echo '${join(parent, "bin/pnpm")}'; exit 0 ;;
-  "which --tool=github:SocketDev/sfw-free@"*) echo '${join(parent, "machine/sfw/sfw")}'; exit 0 ;;
 esac
 ` : "";
     writeFileSync(join(bin, tool), `#!/bin/sh

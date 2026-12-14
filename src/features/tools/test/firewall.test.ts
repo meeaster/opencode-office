@@ -1,36 +1,38 @@
 import { expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { machineFixture, machineOffice as readOffice, write, syncMachineUnit } from "../../../../test/support/machine.fixture.ts";
 import { unitMise, unitPackage, unitProject, writeUnit } from "../../../../test/support/typed-unit.ts";
 import { sharedToolsLock } from "../../../../test/support/test-package.ts";
-import { fakeMise } from "../../../../test/support/mise.ts";
+import { sha256 } from "../../../lib/hash.ts";
+import { behindSfwVariable } from "../../../lib/env.ts";
+import { defaultPins } from "../../../versions.ts";
+import { hostPlatform } from "../runtime-pins.ts";
 import { machineReport, releaseMachine } from "../../machine/owned-files.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { machineReconciliation } from "../../machine/plan.ts";
 import { grantConsent, readMachine } from "../../machine/record.ts";
-import { installSfw } from "../firewall.ts";
+import { installSfw, miseInstallCommand, sfwState } from "../firewall.ts";
 import { hostWrappers, wrappedCommands } from "../sfw.ts";
-import { sfwLink } from "../tools-root.ts";
+import { managedSfwPath } from "../tools-root.ts";
 import { expectOfficeError, failureOf, run } from "../../../../test/support/effect.ts";
-import { Effect } from "effect";
+import { ConfigProvider, Effect, Layer } from "effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
 
 const fixture = machineFixture({ scratchHome: true });
-const sfwLine = (version: string) => `[tools]\n"github:SocketDev/sfw-free" = "${version}"\n`;
-
-function makeOffice(office: string, { firewall = true, version = "1.16.1" } = {}) {
-  writeUnit(office, { packages: ["demo"] });
+function makeOffice(office: string, { firewall = true } = {}) {
+  writeUnit(office, { packages: ["demo"], standard: { tools: { sfw: { track: "release", enabled: firewall } } } });
   unitPackage(office, "demo", "{}");
-  write(join(office, "machine.mise.toml"), firewall ? sfwLine(version) : "[tools]\n");
   if (!existsSync(join(office, "office.lock"))) {
     write(join(office, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
   }
 }
 
 const data = () => join(fixture.dir, "data");
+const sfwPath = () => managedSfwPath(hostFolders());
 
-test("with the firewall on, sync writes the wrappers and the environment file and records each; until mise installs sfw the wrappers refuse", async () => {
+test("with the firewall on, sync writes the wrappers and the environment file and records each; until sfw is installed the wrappers and mise installs refuse", async () => {
   const { office } = fixture;
 
   makeOffice(office);
@@ -52,63 +54,83 @@ test("with the firewall on, sync writes the wrappers and the environment file an
   expect(env).toContain("export NPM_CONFIG_MIN_RELEASE_AGE='3'");
   expect(await syncMachineUnit(office)).toEqual([]);
 
-  // Until mise installs it, the wrappers refuse rather than download unchecked.
+  // Until sfw is installed, the wrappers and office's mise installs refuse rather than download unchecked.
   const refused = Bun.spawnSync(["sh", "-c", "npm --version"], { env: { PATH: `${hostWrappers(hostFolders())}:/usr/bin:/bin` } });
 
   expect(refused.exitCode).toBe(127);
-  expect(refused.stderr.toString()).toStartWith(`office: Socket Firewall is not installed at ${sfwLink(hostFolders())}`);
+  expect(refused.stderr.toString()).toStartWith(`office: Socket Firewall is not installed at ${sfwPath()}`);
+  expectOfficeError(await failureOf(miseInstallCommand(await readOffice(office), "/bin/mise")), `Socket Firewall isn't installed at ${sfwPath()}, so mise installs nothing unscreened`);
+  expect(await run(sfwState(await readOffice(office)))).toEqual({ ok: false, detail: `sfw isn't installed at ${sfwPath()}, so the wrappers refuse to run downloads; office up installs sfw ${defaultPins.sfw.version}` });
 });
 
-/** office up's Socket Firewall step, with a mise that installs sfw-free where `installs` says. */
-function up(office: string) {
-  const installs = join(fixture.dir, "installs");
-  const installed: Record<string, Record<string, Record<string, string>>> = {};
-  const mise = fakeMise({ executable: join(fixture.dir, "mise"), installed }, {
-    installHost: (_program, specs) => Effect.sync(() => {
-      for (const spec of specs) {
-        const version = spec.slice(spec.lastIndexOf("@") + 1);
-        const path = join(installs, version, "sfw-free");
-        mkdirSync(dirname(path), { recursive: true });
-        writeFileSync(path, "#!/bin/sh\nexec \"$@\"\n", { mode: 0o755 });
-        installed["github:SocketDev/sfw-free"] = { ...installed["github:SocketDev/sfw-free"], [version]: { "sfw-free": path } };
-      }
-    }),
-  });
-  const step = Effect.gen(function* () {
-    return yield* installSfw(yield* Effect.promise(() => readOffice(office)));
-  }).pipe(Effect.provide(mise.layer));
+/** A fake sfw, and a pin whose digest on every platform is its SHA-256. */
+function fakeSfw(version: string) {
+  const bytes = new TextEncoder().encode(`#!/bin/sh\necho "Socket Firewall Free, version ${version}"\n`);
+  const digest = `sha256:${sha256(bytes)}`;
 
-  return { step, mise, path: (version: string) => join(installs, version, "sfw-free") };
+  return { bytes, pin: { version, digest, platforms: { "linux-x64": digest, "linux-arm64": digest, "darwin-x64": digest, "darwin-arm64": digest } } };
 }
 
-test("office up has mise install the machine file's sfw on its own and points the wrappers' link at it; a bumped line moves the link", async () => {
+/** installSfw with every download answering `bytes`, each URL asked for added to `urls`. */
+async function install(office: string, pin: typeof defaultPins.sfw, bytes: Uint8Array, urls: Array<string> = []) {
+  const client = HttpClient.make((request) => Effect.sync(() => {
+    urls.push(request.url);
+
+    return HttpClientResponse.fromWeb(request, new Response(bytes));
+  }));
+
+  return installSfw(await readOffice(office), pin).pipe(Effect.provide(Layer.succeed(HttpClient.HttpClient, client)));
+}
+
+test.skipIf(hostPlatform() === undefined)("office up installs sfw checked against the lock, leaves it on the next run, and mise installs then run behind it", async () => {
   const { office } = fixture;
 
   makeOffice(office);
-  const sfw = up(office);
+  const { bytes, pin } = fakeSfw(defaultPins.sfw.version);
+  const urls: Array<string> = [];
 
   // Without consent, nothing is installed.
-  expect(await run(sfw.step)).toEqual(["office: Socket Firewall isn't installed: office writes outside its folder only once you agree; run office setup (unattended: office setup --manage-machine), then office sync and office up"]);
-  expect(sfw.mise.asked("installHost")).toEqual([]);
+  expect(await run(await install(office, pin, bytes, urls))).toEqual([`office: Socket Firewall ${pin.version} isn't installed: office writes outside its folder only once you agree; run office setup (unattended: office setup --manage-machine), then office sync and office up`]);
+  expect(urls).toEqual([]);
 
   await run(grantConsent(await readOffice(office), ""));
   await syncMachineUnit(office);
 
-  expect(await run(sfw.step)).toEqual([`office: Socket Firewall 1.16.1, installed by mise from machine.mise.toml, now runs from ${sfwLink(hostFolders())}`]);
-  expect(sfw.mise.asked("installHost").map(call => call.args)).toEqual([[{ argv: [join(fixture.dir, "mise")] }, ["github:SocketDev/sfw-free@1.16.1"]]]);
-  expect(readlinkSync(sfwLink(hostFolders()))).toBe(sfw.path("1.16.1"));
-  expect(await run(sfw.step)).toEqual([]);
+  // A download that doesn't match office.lock installs nothing.
+  expectOfficeError(await failureOf(await install(office, defaultPins.sfw, bytes, urls)), "doesn't match the SHA-256 the office pins for it; nothing was installed");
+  expect(existsSync(sfwPath())).toBe(false);
 
-  // The wrappers now run downloads through it.
-  const allowed = Bun.spawnSync(["sh", "-c", "npm --version"], { env: { PATH: `${hostWrappers(hostFolders())}:/usr/bin:/bin` } });
-  expect(allowed.stderr.toString()).not.toContain("Socket Firewall is not installed");
+  expect(await run(await install(office, pin, bytes, urls))).toEqual([`office: installed Socket Firewall ${pin.version} in ${sfwPath()}, checked against office.lock`]);
+  expect(urls.at(-1)).toStartWith(`https://github.com/SocketDev/sfw-free/releases/download/v${pin.version}/sfw-free-`);
+  expect(await run(await install(office, pin, bytes, urls))).toEqual([]);
+  expect(await syncMachineUnit(office)).toEqual([]);
+  expect((await run(miseInstallCommand(await readOffice(office), "/bin/mise"))).argv).toEqual([sfwPath(), "/bin/mise"]);
 
-  makeOffice(office, { version: "1.16.2" });
-  expect(await run(sfw.step)).toEqual([`office: Socket Firewall 1.16.2, installed by mise from machine.mise.toml, now runs from ${sfwLink(hostFolders())}`]);
-  expect(readlinkSync(sfwLink(hostFolders()))).toBe(sfw.path("1.16.2"));
+  // A newer pin replaces it; check names the copy that isn't the applied one.
+  const newer = fakeSfw("1.17.0");
+  expect(await run(await install(office, newer.pin, newer.bytes, urls))).toEqual([`office: installed Socket Firewall 1.17.0 in ${sfwPath()}, checked against office.lock`]);
+  expect(await run(sfwState(await readOffice(office)))).toEqual({ ok: false, detail: `${sfwPath()} isn't the sfw ${defaultPins.sfw.version} office applies; office up installs it` });
+});
 
-  write(join(office, "machine.mise.toml"), '[tools]\n"github:SocketDev/sfw-free" = { minimum_release_age = "0d" }\n');
-  expectOfficeError(await failureOf(sfw.step), "machine.mise.toml's github:SocketDev/sfw-free line gives no version");
+test("with the firewall off in office.ts, mise installs run mise itself and office up installs no sfw", async () => {
+  const { office } = fixture;
+
+  makeOffice(office, { firewall: false });
+  await run(grantConsent(await readOffice(office), ""));
+  const { bytes, pin } = fakeSfw(defaultPins.sfw.version);
+  const urls: Array<string> = [];
+
+  expect(await run(miseInstallCommand(await readOffice(office), "/bin/mise"))).toEqual({ argv: ["/bin/mise"] });
+  expect(await run(await install(office, pin, bytes, urls))).toEqual([]);
+  expect(urls).toEqual([]);
+
+  // Behind the wrappers already, mise runs alone.
+  mkdirSync(dirname(sfwPath()), { recursive: true });
+  writeFileSync(sfwPath(), "#!/bin/sh\n", { mode: 0o755 });
+  makeOffice(office);
+  const env = { ...process.env, [behindSfwVariable]: "1" } as Record<string, string>;
+  const behind = await run(miseInstallCommand(await readOffice(office), "/bin/mise").pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env }))));
+  expect(behind.argv).toEqual(["/bin/mise"]);
 });
 
 test("while a package doesn't load, check still checks each recorded file against the record", async () => {
@@ -132,22 +154,24 @@ test("while a package doesn't load, check still checks each recorded file agains
   expect(line(join(hostWrappers(hostFolders()), "npm"))).toEqual({ ok: true, name: `machine ${join(hostWrappers(hostFolders()), "npm")}`, detail: `links to ${join(data(), "sfw/package-manager.sh")}, as office wrote it` });
 });
 
-test("turning the firewall off in machine.mise.toml removes the wrappers and rewrites the environment file; releasing the machine removes the rest", async () => {
+test("turning the firewall off in office.ts removes the wrappers and rewrites the environment file; releasing the machine removes the rest and leaves the launcher's sfw", async () => {
   const { office } = fixture;
 
   makeOffice(office);
   await run(grantConsent(await readOffice(office), ""));
   await syncMachineUnit(office);
+  mkdirSync(dirname(sfwPath()), { recursive: true });
+  writeFileSync(sfwPath(), "#!/bin/sh\n", { mode: 0o755 });
   makeOffice(office, { firewall: false });
 
   const changes = await syncMachineUnit(office);
 
-  expect(changes).toContain(`removed ${join(hostWrappers(hostFolders()), "npm")}, as machine.mise.toml turns Socket Firewall off`);
+  expect(changes).toContain(`removed ${join(hostWrappers(hostFolders()), "npm")}, as office.ts turns Socket Firewall off`);
   expect(changes).toContain(`rewrote ${hostFolders().envFile}, the office's environment file`);
   expect(existsSync(join(data(), "sfw"))).toBe(false);
   expect(readFileSync(hostFolders().envFile, "utf8")).not.toContain(hostWrappers(hostFolders()));
-  // OpenCode still contributes its install fragment, and machine.mise.toml is linked.
-  expect((await run(readMachine()))?.files.map((file) => file.path)).toEqual([join(fixture.confD, "office-t-1-opencode.toml"), join(fixture.confD, "office-t-2-machine.toml"), hostFolders().envFile]);
+  // OpenCode still contributes its install fragment.
+  expect((await run(readMachine()))?.files.map((file) => file.path)).toEqual([join(fixture.confD, "office-t-1-opencode.toml"), hostFolders().envFile]);
 
   makeOffice(office, { firewall: true });
   await syncMachineUnit(office);
@@ -156,4 +180,5 @@ test("turning the firewall off in machine.mise.toml removes the wrappers and rew
   expect(existsSync(join(data(), "sfw"))).toBe(false);
   expect(existsSync(hostFolders().envFile)).toBe(false);
   expect(await run(readMachine())).toBeUndefined();
+  expect(existsSync(sfwPath())).toBe(true);
 });

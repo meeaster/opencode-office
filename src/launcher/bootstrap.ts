@@ -51,12 +51,12 @@ const create = Command.make("init", {
 export function bootstrap(words: Array<string>, office: string | undefined) {
   const install = Command.make("install", {
     resolve: Flag.Boolean("resolve").pipe(Flag.withoutNegation, Flag.withDefault(false), Flag.withDescription("resolve reviewed manifest changes and write the lock")),
-    installDeps: Flag.Boolean("install-deps").pipe(Flag.withoutNegation, Flag.withDefault(false), Flag.withDescription("install verified mise in office's host-tools if it is missing, without asking")),
+    installDeps: Flag.Boolean("install-deps").pipe(Flag.withoutNegation, Flag.withDefault(false), Flag.withDescription("install verified mise and Socket Firewall in office's host-tools if they are missing, without asking")),
   }, ({ resolve, installDeps }) => Effect.gen(function* () {
     const dir = yield* installationRoot(office);
     yield* installProject(dir, { resolve, installDeps });
     yield* Console.log(`installed the office in ${dir}`);
-  })).pipe(Command.withDescription(`Install project dependencies from pnpm-lock.yaml, with the pnpm and Socket Firewall ${machineFile} names`));
+  })).pipe(Command.withDescription(`Install project dependencies from pnpm-lock.yaml, with the pnpm ${machineFile} names, behind Socket Firewall`));
 
   const update = Command.make("update", {
     names: Argument.String("collection").pipe(Argument.variadic()),

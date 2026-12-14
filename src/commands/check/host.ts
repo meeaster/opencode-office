@@ -8,8 +8,7 @@ import { officeCommands, officeTool, officeToolNamed, required } from "../../fea
 import type { OfficeCommand, OfficeTool } from "../../features/tools/host-tools.ts";
 import { claim } from "../../features/machine/record.ts";
 import { hostWrappers, wrappedCommands } from "../../features/tools/sfw.ts";
-import { installedSfw, sfwVersion } from "../../features/tools/firewall.ts";
-import { sfwLink } from "../../features/tools/tools-root.ts";
+import { sfwState } from "../../features/tools/firewall.ts";
 import { machineFile } from "../../machine-file.ts";
 import { toolPins } from "../../features/mise-integration/mise-toml.ts";
 import { OfficeError } from "../../office.ts";
@@ -153,15 +152,15 @@ export const firewallChecks = Effect.fn("check.firewallChecks")(function* (offic
   const folders = yield* machineFolders;
   const wrappers = hostWrappers(folders);
   const envFile = folders.envFile;
-  const version = yield* sfwVersion(office);
+  const sfw = yield* sfwState(office);
 
-  if ((yield* installedSfw(office)) === undefined) {
-    yield* report(false, "Socket Firewall", `on, but sfw ${version} from ${machineFile} isn't installed at ${sfwLink(folders)}, so the wrappers refuse to run downloads; office up installs it`);
+  if (sfw.ok === false) {
+    yield* report(false, "Socket Firewall", `on, but ${sfw.detail}`);
 
     return;
   }
 
-  yield* report(true, "Socket Firewall", `on: ${wrappedCommands.join(", ")} and mise installs go through sfw ${version} from ${machineFile}, from ${wrappers} first on PATH in ${envFile} (each file is on its machine line below); ${ages}`);
+  yield* report(sfw.ok, "Socket Firewall", `on: ${wrappedCommands.join(", ")} and mise installs go through ${sfw.detail}, from ${wrappers} first on PATH in ${envFile} (each file is on its machine line below); ${ages}`);
 });
 
 /**

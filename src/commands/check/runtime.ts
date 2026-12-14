@@ -3,7 +3,7 @@ import { Base64 } from "effect/encoding";
 import { HttpClient } from "effect/http";
 import { join } from "node:path";
 
-import { executorImage } from "../../features/tools/runtime-pins.ts";
+import { executorImage, toolsFor } from "../../features/tools/runtime-pins.ts";
 import { executorPort } from "../../lib/env.ts";
 import { executorEnvFile, readEnvFile } from "../../office.ts";
 import type { Office } from "../../office.ts";
@@ -81,7 +81,7 @@ const runningImages = Effect.fnUntraced(function* (office: Office, report: Repor
   yield* report(
     behind.length === 0,
     "running versions",
-    behind.length === 0 ? `the containers run the applied version (executor ${pins.executor.version})` : `${behind.map(([service, image]) => (images.get(service)?.startsWith("sha256:") ? `${service} runs an older build of ${image}` : `${service} runs ${images.get(service)}, not ${image}`)).join("; ")}; run office up`,
+    behind.length === 0 ? `the containers run the applied versions (${toolsFor(office).map((tool) => `${tool} ${pins[tool].version}`).join(", ")})` : `${behind.map(([service, image]) => (images.get(service)?.startsWith("sha256:") ? `${service} runs an older build of ${image}` : `${service} runs ${images.get(service)}, not ${image}`)).join("; ")}; run office up`,
   );
 });
 

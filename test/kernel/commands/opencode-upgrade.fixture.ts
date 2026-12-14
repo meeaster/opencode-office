@@ -73,7 +73,7 @@ fi
 if [ -f "$r/fail-open" ]; then exit 5; fi
 if [ -f "$r/next" ]; then cp "$r/next" "$r/installed"; fi
 `, 0o755);
-    // Socket Firewall at the stable link office up points at mise's install of machine.mise.toml's sfw.
+    // Socket Firewall where office installs it.
     write("data/office/host-tools/bin/sfw", `#!/bin/sh
 test "$#" = 2 && test "$1" = opencode && test "$2" = upgrade || exit 9
 printf 'screened\\n' >> ${place}/calls

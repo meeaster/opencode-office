@@ -4,9 +4,9 @@
 //   it (none yet, below a raised minimum, or off the owner's hold) gets an eligible one recorded in
 //   office.lock, with one native batch plan behind Socket Firewall. Nothing is installed or
 //   activated, and a sync whose tools are all served asks mise nothing. While the office's Socket
-//   Firewall can't run (mise hasn't installed it yet, or machine.mise.toml turns it off), a tool with
-//   no release yet waits, and a recorded release that no longer serves stops the sync: no package
-//   set is published against it.
+//   Firewall can't run (it isn't installed yet, or office.ts turns it off), a tool with no release
+//   yet waits, and a recorded release that no longer serves stops the sync: no package set is
+//   published against it.
 // - Up: checks what it can before starting any service (checkTools), then records what is still
 //   missing the same way, installs what is missing and, with --upgrade, stages every change before
 //   switching any (src/features/tools/apply.ts).
@@ -23,7 +23,6 @@ import type { Gathered } from "../../gather.ts";
 import { path as pathVariable } from "../../lib/env.ts";
 import { hostLayout, hostWrappers } from "./sfw.ts";
 import { machineFolders } from "../machine/paths.ts";
-import { machineFile, sfwTool } from "../../machine-file.ts";
 import { installedSfw } from "./firewall.ts";
 import type { Office } from "../../office.ts";
 import { lockFile } from "../../versions.ts";
@@ -68,14 +67,13 @@ export class FirewallMissing extends Schema.TaggedError<FirewallMissing>()("Fire
 
 /**
  * The operation's one mise (officeMise) behind the office's Socket Firewall: refused while the
- * firewall is off (machine.mise.toml has no sfw line) or mise hasn't installed it. Planning and
- * staging never run mise without it.
+ * firewall is off in office.ts or isn't installed. Planning and staging never run mise without it.
  */
 export const firewalledMise = Effect.fn("host.firewalledMise")(function* (office: Office, attested?: AttestedMise) {
   const mise = attested ?? (yield* officeMise(office));
 
   if (!office.socketFirewall) {
-    return yield* new FirewallMissing({ reason: `Socket Firewall is off for this office (${machineFile} has no ${sfwTool} line), and office selects and installs shared tools only behind it; add the line, then run office sync and office up` });
+    return yield* new FirewallMissing({ reason: `Socket Firewall is off for this office (tools.sfw.enabled is false in office.ts), and office selects and installs shared tools only behind it; turn it on, then run office up` });
   }
   const sfw = yield* installedSfw(office);
 
