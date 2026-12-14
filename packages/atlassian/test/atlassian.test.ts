@@ -18,7 +18,7 @@ afterEach(() => {
   }
 });
 
-type Settings = { opencode_mcp?: boolean; twg?: boolean; twg_version?: string };
+type Settings = { opencode_mcp?: boolean; twg?: boolean; twg_version?: string; enable_skills?: boolean };
 
 const own = <T>(rows: ReadonlyArray<{ value: T; owner: string }>) => rows.flatMap(row => row.owner === "atlassian" ? [row.value] : []);
 
@@ -39,25 +39,35 @@ function office(settings?: Settings) {
 async function registered(settings?: Settings) {
   const { gather } = await readUnit(office(settings).dir);
 
-  return { config: own(gather.entries(opencode.config)), providers: own(gather.entries(tools.providers)) };
+  return {
+    config: own(gather.entries(opencode.config)),
+    providers: own(gather.entries(tools.providers)),
+    plugins: own(gather.entries(opencode.plugins)),
+    requirements: own(gather.entries(tools.requirements)),
+  };
 }
 
 test("by default the office registers the atlassian MCP server with OpenCode's OAuth and installs twg at the tested release", async () => {
-  const { config, providers } = await registered();
+  const { config, providers, plugins, requirements } = await registered();
 
   expect(config).toEqual([server]);
   expect(providers).toMatchObject([{ name: "twg", versionSetting: "twg_version", install: { task: "stage-twg" }, bin: ["twg"] }]);
+  expect(plugins).toEqual([{ directory: "plugin" }]);
+  expect(requirements).toMatchObject([{ name: "twg", postinstall: "collect-skills.sh" }]);
 });
 
 test.each([
-  [{ opencode_mcp: false }, [], ["twg"]],
-  [{ twg: false }, [server], []],
-  [{ opencode_mcp: false, twg: false }, [], []],
-])("each setting turns off only its part: %j", async (settings, config, provided) => {
+  [{ opencode_mcp: false }, [], ["twg"], true],
+  [{ twg: false }, [server], [], false],
+  [{ enable_skills: false }, [server], ["twg"], false],
+  [{ opencode_mcp: false, twg: false }, [], [], false],
+])("each setting turns off only its part: %j", async (settings, config, provided, skills) => {
   const registrations = await registered(settings);
 
   expect(registrations.config).toEqual(config);
   expect(registrations.providers.map(entry => entry.name)).toEqual(provided);
+  expect(registrations.plugins).toHaveLength(skills ? 1 : 0);
+  expect(registrations.requirements).toHaveLength(skills ? 1 : 0);
 });
 
 test("sync hands the managed server the atlassian MCP server without credentials", async () => {

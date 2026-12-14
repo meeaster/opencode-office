@@ -19,6 +19,7 @@ export default Package.define({
   settings: Schema.Struct({
     opencode_mcp: Schema.Boolean.annotate({ description: "Register Atlassian's remote MCP server with OpenCode using OAuth" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
     twg: Schema.Boolean.annotate({ description: "Install Atlassian's Teamwork Graph CLI (twg)" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+    enable_skills: Schema.Boolean.annotate({ description: "Offer the bundled TWG, Jira and Confluence skills in OpenCode when twg is enabled" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
     twg_version: Schema.String.annotate({ description: "The twg release to install, one the package's releases.json lists" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed("1.5.0"))),
   }),
   setup: ctx => Effect.gen(function* () {
@@ -27,6 +28,10 @@ export default Package.define({
     }
     if (ctx.settings.twg) {
       yield* tools.provide(ctx, { name: "twg", versionSetting: "twg_version", install: mise.task("stage-twg"), releases, bin: "twg" });
+      if (ctx.settings.enable_skills) {
+        yield* tools.require(ctx, { name: "twg", minimum: "1.5.0", bin: "twg", postinstall: "collect-skills.sh" });
+        yield* opencode.plugins.add(ctx, { directory: "plugin" });
+      }
     }
   }),
 });

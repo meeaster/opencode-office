@@ -33,12 +33,25 @@ twg doctor
 
 Follow the browser prompt to choose a site. `twg` stores the login in your user account and reuses it for subsequent commands. Use `twg logout` to sign out. Use `twg login` rather than the interactive installer or `twg setup`, which can also configure skills and updates. Leave upgrades and removal of the executable to Office.
 
+## OpenCode skills
+
+With TWG enabled, `office sync` delivers the Atlassian plugin and `office up` extracts three skills from the installed CLI:
+
+- `twg` for CLI usage and command discovery
+- `twg-jira` for Jira issues, boards and sprints
+- `twg-confluence` for Confluence pages, spaces and search
+
+The plugin loads the skills and their local references from `.office/data/atlassian/skills/`. The installer runs with a temporary home so it doesn't change your TWG profile or install skills globally. OpenCode lists these skills independently of `twg skills list` and `Office.Skills()`. For example, ask OpenCode to find your open Jira issues or look up a Confluence page after `twg login`.
+
+Office refreshes the files when it applies a new TWG release. To regenerate missing files, run `office tools postinstall atlassian --force`. To keep the CLI without the plugin, set `enable_skills: false` and run `office sync`.
+
 ## Settings
 
 | Setting | Default | Effect |
 |---|---|---|
 | `opencode_mcp` | `true` | Register `atlassian` with OpenCode. Set to `false` for CLI only. |
 | `twg` | `true` | Install `twg`. Set to `false` for MCP only. |
+| `enable_skills` | `true` | Offer the three OpenCode skills when `twg` is enabled. |
 | `twg_version` | `"1.5.0"` | Select an exact CLI release listed in [releases.json](releases.json). |
 
 Disabling a connection leaves its login in place. After `office sync`, `office up` removes a disabled CLI from the office's PATH. Removing the MCP entry requires a server restart.
