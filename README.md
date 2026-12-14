@@ -151,6 +151,9 @@ Nothing converts an office; in the office folder, follow the procedure for where
 
 5. Delete the link `~/.local/share/office/host-tools/bin/sfw` (under `$XDG_DATA_HOME` when set), so office installs its own verified copy in its place.
 6. `office sync`, `office up`, which installs Socket Firewall at the pin, then `office check`. Commit the changed files.
+
+To go back after either procedure, save copies before you start of the files you change, the two records outside the office and the old launcher, and put them back in place. The new release's `office sync` rewrote some of the office's delivered packages, which the old record doesn't describe, so the old release's `office sync` stops with `.office/packages/<name> is unowned or changed since sync; move it aside`. Move aside each `.office/packages/<name>` folder changed since you started, then run `office install --office .`, `office sync`, `office up` and `office check` with the old launcher.
+
 ### Building from source
 
 To build it from this checkout, use the versions in `mise.toml` (Bun 1.4.5 and pnpm 12.28.0):
