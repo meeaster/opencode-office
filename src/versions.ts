@@ -20,13 +20,13 @@ export const defaultPins: Lock = {
   executor: { version: "2.0.0-beta.49", digest: "sha256:cc693691db13635ad5abb456fa132634816ec7acc73f04bd6b8932e0a8c45038" },
   mise: { version: "2026.11.7", digest: "sha256:8f5426d9971eaf713b37509749174ca69cf2f08b8b25e389168dcfcab9cd1a4d" },
   sfw: {
-    version: "1.16.0",
-    digest: "sha256:1f24d2628aeb3995f1f2651509e37641c7c41d07749ac68594ecb5bb2dd44d8a",
+    version: "1.16.1",
+    digest: "sha256:302353af088475ef0aa85afaffe67ef42bd564c437208c92c6a753bc3c4c901d",
     platforms: {
-      "linux-x64": "sha256:1f24d2628aeb3995f1f2651509e37641c7c41d07749ac68594ecb5bb2dd44d8a",
-      "linux-arm64": "sha256:474cdb684e42d33d4b697dedd7d90c159d71380be0e53c496f0e7097c3617a6c",
-      "darwin-x64": "sha256:b574931bc2b3c36a9bf07ac07b9c07894f8cd314efc91bc5e4fe1c371b56adca",
-      "darwin-arm64": "sha256:29df049df2ef705a8ce726c6c41fe73a6034f6b1cd0d87f3f15a780d074b6d83",
+      "linux-x64": "sha256:302353af088475ef0aa85afaffe67ef42bd564c437208c92c6a753bc3c4c901d",
+      "linux-arm64": "sha256:2e49fcb3246093983bb3468abf392d74f6883de6c40658842d84f4ffc8d42a4e",
+      "darwin-x64": "sha256:e3de70acf897947c34003b6bad2cb99096251a6d2b2be3c5b705d542f73e8c21",
+      "darwin-arm64": "sha256:13df606a3eb5ca277f4bd7edd59f68f030c401d305c35e7ebf4a49df9c46bd57",
     },
   },
 };

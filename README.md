@@ -134,7 +134,7 @@ Nothing converts an office; in the office folder, follow the procedure for where
 3. `office pin` refuses an `office.lock` without an `sfw:` block, so add one at the version and linux-x64 SHA-256 the launcher ships with, then run `office pin`, which completes it:
 
    ```sh
-   printf 'sfw:\n  version: 1.16.0\n  digest: sha256:1f24d2628aeb3995f1f2651509e37641c7c41d07749ac68594ecb5bb2dd44d8a\n' >> office.lock
+   printf 'sfw:\n  version: 1.16.1\n  digest: sha256:302353af088475ef0aa85afaffe67ef42bd564c437208c92c6a753bc3c4c901d\n' >> office.lock
    office pin
    ```
 

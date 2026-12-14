@@ -94,7 +94,8 @@ async function recordFirewall(f: LifecycleProject) {
     }
     const checksum = `sha256:${digest}`;
     sections.runtime.sfw = {
-      ...sections.runtime.sfw, version: "1.16.1", digest: checksum,
+      // A version the launcher never ships, whose pin may carry the fixture's own digest.
+      ...sections.runtime.sfw, version: "0.0.1", digest: checksum,
       platforms: { "linux-x64": checksum, "linux-arm64": checksum, "darwin-x64": checksum, "darwin-arm64": checksum },
     };
   }));
