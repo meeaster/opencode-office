@@ -10,7 +10,7 @@ import { gatherProject } from "../../src/typed-gather.ts";
 import { run } from "../support/effect.ts";
 import { fakeMise, pinnedWorld } from "../support/mise.ts";
 
-test("Knowledge and Workflows contribute plugins and seed only missing guidance", async () => {
+test("Knowledge and Workflows contribute plugins and leave local guidance to owners", async () => {
   const root = mkdtempSync(join(tmpdir(), "collection-seeds-"));
   const core = resolve(import.meta.dir, "../..");
   const entry = join(root, "office.ts");
@@ -39,7 +39,7 @@ test("Knowledge and Workflows contribute plugins and seed only missing guidance"
 
     for (const id of ["knowledge", "workflows"]) {
       expect(plugins).toContain(id);
-      expect(declarations.map(item => item.owner)).toContain(id);
+      expect(declarations.map(item => item.owner).includes(id)).toBe(id === "knowledge");
     }
 
     mkdirSync(join(root, "knowledge/old"), { recursive: true });
@@ -49,7 +49,8 @@ test("Knowledge and Workflows contribute plugins and seed only missing guidance"
     writeFileSync(join(root, "knowledge/AGENTS.md"), "Existing guidance\n");
     const workflows = join(root, "workflows/AGENTS.md");
 
-    expect(readFileSync(workflows, "utf8")).toBe(readFileSync(join(core, "packages/workflows/seed/workflows/AGENTS.md"), "utf8"));
+    expect(existsSync(workflows)).toBe(false);
+    mkdirSync(join(root, "workflows"));
     writeFileSync(workflows, "Our own\n");
     expect(await run(applySeeds(root, declarations))).toEqual([]);
     expect(readFileSync(workflows, "utf8")).toBe("Our own\n");

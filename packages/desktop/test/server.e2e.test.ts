@@ -60,6 +60,7 @@ test("compiled desktop serve authenticates package APIs with Office services and
   renameSync(modules, hidden);
   expect(f.cli(1, "applied", "desktop", "serve")).toContain("run office install");
   renameSync(hidden, modules);
+  mkdirSync(join(f.dir, "workflows"));
   const child = Bun.spawn(["/bin/bash", "serve.sh"], {
     cwd: join(f.dir, ".office/packages/desktop"), env: { ...f.env, DESKTOP_LAUNCHER: f.exe }, stderr: "pipe", stdout: "pipe",
   });

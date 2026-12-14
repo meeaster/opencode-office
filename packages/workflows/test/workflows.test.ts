@@ -8,7 +8,6 @@ import { temporary, workflow, write } from "./workflows.fixture.ts";
 test("check warns about a workflow whose ID is another skill's, one without a description and an unknown approval, and passes good ones", async () => {
   const dir = temporary();
 
-  write(join(dir, "workflows/AGENTS.md"), "# Workflows\n");
   write(join(dir, "workflows/demo-ask/skill/SKILL.md"), workflow("Ask. Use when asked."));
   write(join(dir, "workflows/demo-allow/skill/SKILL.md"), workflow("Allow. Use when asked.", "allow"));
   write(join(dir, "workflows/clash/skill/SKILL.md"), workflow("Clash."));

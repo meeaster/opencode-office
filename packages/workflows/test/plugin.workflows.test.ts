@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Location } from "@opencode/plugin/effect";
 import { Skill } from "@opencode/plugin/effect";
@@ -63,6 +64,7 @@ test("the plugin registers workflows out of the skill list and write-workflow in
   const registered = { dispose: Effect.void };
   const normal = Schema.decodeUnknownSync(Skill.Info)({ id: "clash", name: "clash", description: "A normal skill.", path: join(office, ".agents/skills/clash/SKILL.md"), content: "" });
   let reloads = 0;
+  let approval: Effect.Effect<void, Tool.Error> = Effect.void;
 
   // The skill list as OpenCode builds it: the normal skill first, then the plugin's transform.
   const skills = () => {
@@ -86,7 +88,13 @@ test("the plugin registers workflows out of the skill list and write-workflow in
     model: { list: () => Effect.die("unexpected model lookup") },
     event: { subscribe: () => Stream.empty },
     tool: { hook: () => Effect.succeed(registered), reload: () => Effect.void, transform: callback => Effect.sync(() => (callback(toolEditor(tool => { tools.push(tool); })), registered)) },
-    permission: { hook: (name, callback) => Effect.sync(() => (expect(String(name)).toBe("evaluate"), evaluations.push(callback), registered)) },
+    permission: {
+      hook: (name, callback) => Effect.sync(() => (expect(String(name)).toBe("evaluate"), evaluations.push(callback), registered)),
+      assert: input => {
+        expect(input).toMatchObject({ action: "skill", sessionID: caller.sessionID, resources: ["demo-allow"], save: [], metadata: { workflowInspection: true } });
+        return approval;
+      },
+    },
     session: {
       create: () => Effect.die("unexpected session"), remove: () => Effect.void,
       prompt: () => Effect.die("unexpected prompt"), context: () => Effect.succeed([]),
@@ -108,7 +116,18 @@ test("the plugin registers workflows out of the skill list and write-workflow in
     expect(listed.get("write-workflow")?.description).toContain("Use when");
     expect(listed.get("clash")).toBe(normal);
 
-    const [search] = tools;
+    const [search, inspect] = tools;
+    const review = () => inspect.execute({ id: "demo-allow" }, caller);
+    expect(await Effect.runPromise(Effect.flip(inspect.execute({ id: "clash" }, caller)))).toMatchObject({ message: "Unknown workflow: clash" });
+    approval = Effect.fail(new Tool.Error({ message: "denied" }));
+    expect(await Effect.runPromise(Effect.flip(review()))).toMatchObject({ message: "denied" });
+    const file = join(office, "workflows/demo-allow/skill/SKILL.md");
+    const original = readFileSync(file, "utf8");
+    approval = Effect.sync(() => write(file, workflow("Changed.")));
+    expect(await Effect.runPromise(Effect.flip(review()))).toMatchObject({ message: expect.stringContaining("changed") });
+    write(file, original);
+    approval = Effect.void;
+    expect((await Effect.runPromise(review())).output).toMatchObject({ definition: original });
     const found = async (query?: string) => {
       const result = await Effect.runPromise(search.execute(query === undefined ? {} : { query }, caller));
 

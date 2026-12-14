@@ -22,27 +22,21 @@ export function skillLocation(name: string, shared: boolean) {
 export const approvalKey = "office/approval";
 
 export type Approval = "ask" | "allow";
-/** The section every workflow ends with as the plugin registers it: a journal entry and proposed changes after each run. */
 export function afterTheRun(dir: string) {
   return [
     "",
+    "## Run boundaries",
+    "Before acting, check workflows/AGENTS.md if present. After delayed approval, verify the target and inputs again.",
+    "A new user prompt ends this segment. To resume, reload the workflow with skill, check prior results and live state,",
+    "then continue from the first unfinished step. If an effect is uncertain, stop and reconcile it before retrying.",
+    "Compaction or returning from a native permission prompt in this turn does not require a reload.",
+    "",
     "## After the run",
-    "",
-    "Before your final reply, compare what this run did with the workflow above: where you departed",
-    "from it, what it didn't cover, what you had to work out or ask the user, and what went wrong.",
-    `Read \`${join(dir, "journal.md")}\` (only if it exists; create it when missing) and append`,
-    "an entry, even when nothing departed:",
-    "",
-    "```markdown",
-    "## <YYYY-MM-DD> · <session ID> · <done | stopped | failed>",
-    "- Departed: <what, or nothing>",
-    "- Proposed: <a change, or nothing> (open)",
-    "```",
-    "",
-    "Then give the user at most three changes that would change what a later run does, written as",
-    "the `write-workflow` skill asks: general guidance, preferably a Gotchas line rather than new",
-    "steps, and nothing for a one-off or for what a capable agent would do anyway. Say when an",
-    "earlier run proposed the same change. Don't edit the workflow: the user decides.",
+    `Before replying, record one concise line in \`${join(dir, "journal.md")}\` (create if missing):`,
+    "`YYYY-MM-DD · <run ID(s)> · done | stopped | failed · <verified outcome or next step>`.",
+    `List \`${join(dir, "runs")}/<timestamp>_<runId>.json\`; match sessionId and startedAt. Read only those fields and runId. On resume update the original line, keeping all segment IDs.`,
+    "Only add bullets for meaningful departures or recurring fixes. Before proposing a fix, search the journal for previous decisions.",
+    "Mark new proposals (open); suggest up to three to the owner. Leave the procedure unchanged.",
     "",
   ].join("\n");
 }
