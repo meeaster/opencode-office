@@ -426,6 +426,10 @@ function providedProblem(value: unknown, namespace: string, variables: ReadonlyA
   if (variables.includes(name)) {
     return ` ${name}: is also the variable of one of the package's settings`;
   }
+
+  if ("service" in value && value.service === true && variables.includes(`${name}_FILE`)) {
+    return ` ${name}: its file's variable, ${name}_FILE, is also the variable of one of the package's settings`;
+  }
 }
 
 /**

@@ -28,7 +28,8 @@ import { requireResolutions } from "../resolutions.ts";
 import type { Completed } from "../typed-publication/record.ts";
 import { packageDigest } from "../typed-publication/stage.ts";
 import { runPackageHooks } from "../lifecycle-inputs.ts";
-import { OfficeError, readEnvFile } from "../office.ts";
+import { machineData, OfficeError, readEnvFile } from "../office.ts";
+import { removeServiceFiles } from "../../packages/secrets/service.ts";
 import type { Office } from "../office.ts";
 import { markServerStopped, planServer, serverIncumbent, startServer } from "../features/opencode/host-server.ts";
 import { claim } from "../features/machine/record.ts";
@@ -605,5 +606,7 @@ export const down = Effect.fn("compose.down")(function* (office: Office) {
 
   yield* finishSweep;
   yield* stopped;
+  // The service secrets' plaintext exists only while the office is up; office up writes it again.
+  yield* fromPackage(removeServiceFiles(machineData(office, "secrets")));
   yield* removeExecutorAddress(office);
 });

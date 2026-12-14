@@ -1,13 +1,19 @@
-import { Effect } from "effect";
+import { join } from "node:path";
+import { Effect, FileSystem } from "effect";
 
-import { prepareServices, serviceStatus as composeStatus, sharedNamespaces as composeNamespaces } from "./services.ts";
+import { packageComposeFile, prepareServices, serviceStatus as composeStatus, sharedNamespaces as composeNamespaces } from "./services.ts";
 import type { ComposeSource } from "./services.ts";
 import { ensureGenerated, generatedFile } from "../../../packages/secrets/generated.ts";
 import type { Secret } from "../../../packages/secrets/generated.ts";
-import { isGenerated, secrets } from "../../../packages/secrets/handles.ts";
+import { isEnvironment, isGenerated, isService, secrets } from "../../../packages/secrets/handles.ts";
+import type { Provided } from "../../../packages/secrets/handles.ts";
+import { readServiceValues, removeServiceFiles, writeServiceFiles } from "../../../packages/secrets/service.ts";
+import type { ServiceValue } from "../../../packages/secrets/service.ts";
+import { ownerFile } from "../../../packages/secrets/store.ts";
+import { secretsTools } from "../tools/host-tools.ts";
 import type { Gathered } from "../../gather.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
-import { machineData } from "../../office.ts";
+import { machineData, OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { say } from "../../report/index.ts";
 import { fromPackage } from "../../office-error.ts";
@@ -29,14 +35,60 @@ export const serviceStatus = Effect.fn("packageServices.serviceStatus")(function
   return yield* composeStatus(office, source(item));
 });
 
-/** Use the same selection for service definitions and generated secrets. */
+/**
+ * The service secrets of each package with a compose file, decrypted, so a missing or locked one
+ * stops `office up` before any service changes. An environment secret is read from the server's file.
+ */
+const serviceValues = Effect.fn("packageServices.serviceValues")(function* (office: Office, installed: ReadonlyArray<InstalledPackage>, declared: ReadonlyMap<string, ReadonlyArray<Provided>>) {
+  const fs = yield* FileSystem.FileSystem;
+  const values = new Map<string, ReadonlyArray<ServiceValue>>();
+  const wanted = installed.flatMap(item => declared.has(item.entry.name) ? [item] : []);
+  const composed: Array<InstalledPackage> = [];
+
+  for (const item of wanted) {
+    if (yield* fs.exists(join(item.dir, packageComposeFile)).pipe(Effect.orElseSucceed(() => false))) {
+      composed.push(item);
+    }
+  }
+
+  if (composed.length === 0) {
+    return values;
+  }
+  const tools = yield* secretsTools(office);
+
+  for (const item of composed) {
+    const owner = item.entry.name;
+    const list = declared.get(owner) ?? [];
+    const environment = list.filter(isEnvironment).map(secret => secret.name);
+    const own = list.filter(secret => !isEnvironment(secret)).map(secret => secret.name);
+    const server = office.secrets?.server;
+
+    if (environment.length > 0 && server === undefined) {
+      return yield* new OfficeError({ message: `package ${owner}'s service secret ${environment.join(", ")} is declared env: true, but office.ts names no secrets.server file to read it from` });
+    }
+
+    values.set(owner, [
+      ...own.length > 0 ? yield* fromPackage(readServiceValues(office.dir, owner, ownerFile(owner), own, tools)) : [],
+      ...environment.length > 0 && server !== undefined ? yield* fromPackage(readServiceValues(office.dir, owner, server, environment, tools)) : [],
+    ]);
+  }
+
+  return values;
+});
+
+/** Use the same selection for service definitions, generated secrets and service secrets. */
 export const preparePackageServices = Effect.fn("packageServices.preparePackageServices")(function* (office: Office, upgrade: boolean, gathered: Gathered) {
   const { packages: installed, selected, entries } = gathered;
   const plan = yield* prepareServices(office, installed.map(source), selected, upgrade);
   const envFile = (name: string) => generatedPath(office, name);
   const declared = new Map<string, Record<string, Secret>>();
+  const service = new Map<string, Array<Provided>>();
 
   for (const { owner, value } of entries(secrets)) {
+    if (isService(value)) {
+      service.set(owner, [...service.get(owner) ?? [], value]);
+    }
+
     if (!isGenerated(value)) {
       continue;
     }
@@ -45,8 +97,12 @@ export const preparePackageServices = Effect.fn("packageServices.preparePackageS
     declared.set(owner, { ...declared.get(owner), [name]: secret });
   }
 
+  const decrypted = yield* serviceValues(office, installed, service);
+  const machine = machineData(office, "secrets");
+
   const apply = Effect.gen(function* () {
     const { dropped, includes } = yield* plan.applyDefinitions(envFile);
+    const delivered = new Set<string>();
 
     for (const item of installed) {
       const name = item.entry.name;
@@ -66,9 +122,17 @@ export const preparePackageServices = Effect.fn("packageServices.preparePackageS
       }
 
       if (include) {
-        yield* include;
+        const files = yield* fromPackage(writeServiceFiles(machine, name, decrypted.get(name) ?? []));
+
+        if (Object.keys(files).length > 0) {
+          delivered.add(name);
+        }
+
+        yield* include(files);
       }
     }
+
+    yield* fromPackage(removeServiceFiles(machine, delivered));
 
     return dropped;
   });

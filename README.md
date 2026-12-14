@@ -284,7 +284,7 @@ The state folder holds:
 | `applied.json` | The versions `office up` last applied, and the highest Executor the office has run |
 | `backups/` | What `office up --upgrade` saved before an upgrade: `<time>-executor-<version>.tar.gz` (Executor's data volume) and `<time>-package-<name>-<volume>.tar.gz` (a package's named volume) |
 | `packages/` | Package services (see "Services"), private (mode 700): `<name>/`, a package's applied `compose.yaml` with the `settings.env` and `include.yaml` `office up` writes beside it |
-| `data/` | Each package's own folder on this machine, `data/<package>/` (see "Machine folder"). The `secrets` package keeps the packages' generated secrets in `data/secrets/generated/<name>.env` (mode 600, in a folder of mode 700) |
+| `data/` | Each package's own folder on this machine, `data/<package>/` (see "Machine folder"). The `secrets` package keeps the packages' generated secrets in `data/secrets/generated/<name>.env` (mode 600, in a folder of mode 700), and, while the office is up, their service secrets in `data/secrets/service/<name>/` |
 
 Executor keeps its database and keys in the `office-<name>_executor-data` volume.
 
@@ -915,6 +915,20 @@ setup: ctx => Effect.gen(function* () {
 
 The name starts with the namespace in capitals with `_` for `-`, and can't be one of its generated secrets or a setting's variable; a generated secret comes only from the definition's `secrets` field. The owner stores the value with `office secrets set <package> <name>`, and `office check` warns while it is missing (see "Provided secrets"). With `env: true` it is an environment secret instead: kept in the managed server's secrets file and injected into the server's environment, where every session's shell can read it. Prefer `readSecret` whenever the package's plugin or script can read on demand.
 
+A package's services get a provided secret with `service: true`. Before any service changes, `office up` decrypts it from wherever it is kept, the owner's store or, with `env: true` as well, the server's file. It writes the value, exactly as stored, to a mode-600 file of its own in the secrets package's machine folder (`<state>/data/secrets/service/<package>/`, mode 700). The package's compose file reads the file's path as `${<NAME>_FILE}`, a variable that wins over the shell's like the package's settings, so `<NAME>_FILE` can't be a setting's variable. Mount it as a Compose secret, and have the service read its `…_FILE`:
+
+```yaml
+services:
+  vault:
+    environment:
+      VAULT_PASSWORD_FILE: /run/secrets/vault-password
+    secrets: [vault-password]
+secrets:
+  vault-password:
+    file: ${VAULT_PASSWORD_FILE}
+```
+
+A service secret that isn't provided, or can't be decrypted here, stops `office up` before anything changes, naming the `office secrets set` command. The file's name carries a digest of the value keyed by this machine, so a new value is a new path: after `office secrets set`, plain `office up` recreates the service with it. `office down` deletes the files, so the plaintext exists only while the office is up. Like a generated secret on disk, it is readable by the office's user; it stays out of every process's environment and out of `docker inspect`. The file belongs to that user with mode 600, so the service must read it as root or as the same uid.
 A plugin or script reads it with `readSecret(officeRoot, { package, name })` from `@office/core/secrets/applied` (`effect`, Node's built-ins and `@office/core/tools/applied` only, so a plugin bundle carries it). It runs the office's applied SOPS directly, with the process's age identity, and never fails: it succeeds with `{ state: "ready", value }`, a `Redacted` value exactly as stored; `{ state: "missing" }`, from the file's plain key names, without decrypting; or `{ state: "locked", reason }` when the office's SOPS isn't ready or this machine can't decrypt the file. It waits for SOPS, so it can't run in a transform's synchronous callback: decrypt in the plugin's effect, again for each element of `watchSecret(officeRoot, package)`, which follows the file through a write in place, a replacement, a removal and the creation of `secrets/` and `secrets/provided/`, and serve the value it holds. The `design` package's plugin does this with Doop's agent key.
 
 ### Tools
@@ -1375,7 +1389,7 @@ WARN package secrets: package design's secret DOOP_AGENT_KEY is stored but nothi
 FAIL package secrets: package design's secrets in secrets/provided/design.enc.json can't be decrypted here: this machine has no age identity for it; on a machine that can decrypt it, add this machine's recipient (age-keygen -y <identity>) to .sops.yaml and run: sops updatekeys secrets/provided/design.enc.json
 ```
 
-It reports environment secrets the same way, against the server's file: one not in it is not provided, and a key there nothing declares is named for removal (`secrets/server.enc.json holds LEGACY_THING, which nothing declares; run: office secrets remove office LEGACY_THING, or declare it with env: true`); a declaration with no `secrets.server` is a warning too. A declared secret that isn't provided is a warning: `office setup` doesn't ask for it, since a key such as Doop's can only be made once the service runs. It covers every owner that declares something, `office`, and every store in `secrets/provided/`, so a package removed from `office.ts` leaves its values named for removal; a file there that isn't `<owner>.enc.json` is a warning too. A provided secret reaches its package's plugin or script only on demand, through `readSecret`, and is never put in a process's environment, so an accidental `env` or log doesn't show it. A same-user session can still read it on purpose, with `office secrets get` or the age identity: keep a credential sessions must not reach in Executor.
+It reports environment secrets the same way, against the server's file: one not in it is not provided, and a key there nothing declares is named for removal (`secrets/server.enc.json holds LEGACY_THING, which nothing declares; run: office secrets remove office LEGACY_THING, or declare it with env: true`); a declaration with no `secrets.server` is a warning too. A declared secret that isn't provided is a warning: `office setup` doesn't ask for it, since a key such as Doop's can only be made once the service runs. It covers every owner that declares something, `office`, and every store in `secrets/provided/`, so a package removed from `office.ts` leaves its values named for removal; a file there that isn't `<owner>.enc.json` is a warning too. A provided secret reaches its package's plugin or script only on demand, through `readSecret`, and is never put in a process's environment, so an accidental `env` or log doesn't show it; one declared `service: true` is also written to a private file its package's services mount while the office is up (see "Declaring a provided secret"). A same-user session can still read it on purpose, with `office secrets get` or the age identity: keep a credential sessions must not reach in Executor.
 
 An earlier `office` had a Claude gateway (a `claude:` block feeding Claude Code a gateway token and base URL). It is gone: delete the `claude:` block and retire its credential and settings. Check for the old plaintext `<state>/runtime/claude/gateway.json` and remove it if no other installation uses it.
 

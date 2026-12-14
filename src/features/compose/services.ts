@@ -6,8 +6,8 @@
 // for `office up --upgrade`, and a package that left office.ts stops contributing. Each copy is
 // reached through a generated include file, because Compose resolves relative paths of every `-f`
 // file against the first file's folder; an include gives the copy the package's folder as its
-// project directory, and its own env files (the package's generated secrets and its settings) for
-// interpolation.
+// project directory, and its own env files (the package's generated secrets, its settings, and the
+// paths of its service secrets' files) for interpolation.
 import { join } from "node:path";
 
 import { Effect, FileSystem, Result, Schema } from "effect";
@@ -150,6 +150,15 @@ export function settingsEnv(installed: ComposeSource): Result.Result<string, str
   return Result.map(Result.all(lines), (texts) => texts.join(""));
 }
 
+/** The paths of a package's service secrets' files as an env file, single-quoted like its settings; or why one can't be. */
+export function secretFilesEnv(installed: ComposeSource, paths: Readonly<Record<string, string>>): Result.Result<string, string> {
+  const bad = Object.entries(paths).find(([, path]) => /['\n]/.test(path));
+
+  return bad === undefined
+    ? Result.succeed(Object.entries(paths).map(([key, path]) => `${key}='${path}'\n`).join(""))
+    : Result.fail(`package ${installed.name}: the path of ${bad[0]} holds a quote or a line break, which can't reach its compose file`);
+}
+
 /** A change to the compose file a package runs: `from` the applied copy, `to` the package's current file; undefined is none. */
 type ServiceChange = { name: string; from: string | undefined; to: string | undefined };
 
@@ -231,14 +240,19 @@ export const serviceFiles = Effect.fn("composeServices.serviceFiles")(function* 
   return files;
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
-/** Applied settings win over shell variables, just as they do for a package's plugin. */
+/** The env file beside a package's applied copy holding its service secrets' paths. */
+const secretFilesFile = "secret-files.env";
+
+/** Applied settings and service secrets' paths win over shell variables, just as they do for a package's plugin. */
 export const serviceSettings = Effect.fn("composeServices.serviceSettings")(function* (office: Project) {
   const settings: Record<string, string> = {};
 
   for (const name of (yield* appliedServices(office)).keys()) {
-    // settingsEnv writes single-quoted literals, unlike the unquoted secrets files.
-    for (const [key, value] of Object.entries(yield* readEnvFile(join(appliedDir(office, name), "settings.env")))) {
-      settings[key] = value.slice(1, -1);
+    // These files hold single-quoted literals, unlike the unquoted secrets files.
+    for (const file of ["settings.env", secretFilesFile]) {
+      for (const [key, value] of Object.entries(yield* readEnvFile(join(appliedDir(office, name), file)))) {
+        settings[key] = value.slice(1, -1);
+      }
     }
   }
 
@@ -335,11 +349,13 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
     return [{ name: change.name, services: Result.isSuccess(read) ? Object.keys(read.success.services) : [], volumes }];
   });
 
-  const include = (item: ComposeSource, environmentPath: (name: string) => string) => Effect.gen(function* () {
+  const include = (item: ComposeSource, environmentPath: (name: string) => string, secretFiles: Readonly<Record<string, string>>) => Effect.gen(function* () {
     const dir = appliedDir(office, item.name);
     const settings = join(dir, "settings.env");
+    const files = join(dir, secretFilesFile);
 
     yield* fs.writeFileString(settings, yield* Effect.fromResult(settingsEnv(item)).pipe(Effect.mapError((message) => new OfficeError({ message }))));
+    yield* fs.writeFileString(files, yield* Effect.fromResult(secretFilesEnv(item, secretFiles)).pipe(Effect.mapError((message) => new OfficeError({ message }))));
 
     // The label describes what the applied copy runs, so a copy waiting for --upgrade keeps its own.
     if (!plan.pending.includes(item.name)) {
@@ -353,7 +369,7 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
     yield* fs.writeFileString(
       join(dir, "include.yaml"),
       `# Written by office up: package ${item.name}'s applied compose file, with its folder for relative paths and its own variables.\n${stringify({
-        include: [{ path: join(dir, packageComposeFile), project_directory: item.dir, env_file: [environmentPath(item.name), settings] }],
+        include: [{ path: join(dir, packageComposeFile), project_directory: item.dir, env_file: [environmentPath(item.name), settings, files] }],
       })}`,
     );
   }).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
@@ -391,11 +407,11 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
     }
 
     const running = yield* appliedServices(office);
-    const includes = new Map<string, Effect.Effect<void, OfficeError>>();
+    const includes = new Map<string, (secretFiles: Readonly<Record<string, string>>) => Effect.Effect<void, OfficeError>>();
 
     for (const item of installed) {
       if (running.has(item.name)) {
-        includes.set(item.name, include(item, environmentPath));
+        includes.set(item.name, secretFiles => include(item, environmentPath, secretFiles));
       }
     }
 

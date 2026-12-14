@@ -241,7 +241,7 @@ test("office up runs the applied copy through an include in the package's folder
   const state = join(dir, "state/packages");
   const include = parse(readFileSync(join(state, "demo/include.yaml"), "utf8"));
 
-  expect(include).toEqual({ include: [{ path: join(state, "demo/compose.yaml"), project_directory: join(office, ".office/packages/demo"), env_file: [join(dir, "state/data/secrets/generated/demo.env"), join(state, "demo/settings.env")] }] });
+  expect(include).toEqual({ include: [{ path: join(state, "demo/compose.yaml"), project_directory: join(office, ".office/packages/demo"), env_file: [join(dir, "state/data/secrets/generated/demo.env"), join(state, "demo/settings.env"), join(state, "demo/secret-files.env")] }] });
   expect(readFileSync(join(state, "demo/settings.env"), "utf8")).toBe("DEMO_URL='https://example.com'\n");
   expect(statSync(state).mode & 0o777).toBe(0o700);
 

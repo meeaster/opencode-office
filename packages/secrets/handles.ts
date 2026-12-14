@@ -31,7 +31,9 @@ const isRegExp = (source: string) => {
  * A value the owner provides with `office secrets set`: what `set` shows them (`label`, and `guide`,
  * where to get it), and a `pattern` the value must match. With `env: true` it is an environment
  * secret: kept in the file office.ts's `secrets.server` names, and injected into the managed
- * OpenCode server's environment; without it, kept in its owner's store and read on demand.
+ * OpenCode server's environment; without it, kept in its owner's store and read on demand. With
+ * `service: true`, `office up` also decrypts it to a file of its own for the package's compose file,
+ * which names that file's path as `${<NAME>_FILE}`.
  */
 export const Provided = Schema.Struct({
   name: Name,
@@ -39,6 +41,7 @@ export const Provided = Schema.Struct({
   guide: Schema.optionalKey(Schema.String),
   pattern: Schema.optionalKey(Schema.String.check(Schema.makeFilter(isRegExp, { message: "must be a regular expression" }))),
   env: Schema.optionalKey(Schema.Boolean),
+  service: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Provided = typeof Provided.Type;
@@ -52,6 +55,16 @@ export function isGenerated(secret: Secret): secret is Generated {
 /** Whether `secret` is injected into the managed OpenCode server's environment. */
 export function isEnvironment(secret: Secret): secret is Provided & { readonly env: true } {
   return !isGenerated(secret) && secret.env === true;
+}
+
+/** Whether `office up` delivers `secret` to its package's services as a file. */
+export function isService(secret: Secret): secret is Provided & { readonly service: true } {
+  return !isGenerated(secret) && secret.service === true;
+}
+
+/** The compose variable that holds the path of service secret `name`'s file. */
+export function serviceVariable(name: string): string {
+  return `${name}_FILE`;
 }
 
 // Provided first: a package's own addition is one, and a failure names the first member's fields;

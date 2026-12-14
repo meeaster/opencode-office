@@ -12,7 +12,7 @@ import { floors } from "@office/core/office/floors";
 import { declaredSecrets, officeOwner } from "./declared.ts";
 import type { Declared, Settings } from "./declared.ts";
 import { generatedValue } from "./generated.ts";
-import { isEnvironment, isGenerated } from "./handles.ts";
+import { isEnvironment, isGenerated, isService } from "./handles.ts";
 import type { Provided, Secret } from "./handles.ts";
 import { decrypt, identityFile, ownerFile, removeValue, requireHostIdentity, storedNames, storedValue, storeValue } from "./store.ts";
 import type { Tools } from "./store.ts";
@@ -143,6 +143,10 @@ export const set: Command<Settings> = {
     yield* checked(secret, value);
     yield* storeValue(office.dir, file, name, value, tools);
     yield* Console.log(environment ? `Stored in ${file}. ${restartPending}` : `stored ${owner} ${name} in ${file}`);
+
+    if (isService(secret)) {
+      yield* Console.log(`Its services get it when office up next runs.`);
+    }
   }),
 };
 
