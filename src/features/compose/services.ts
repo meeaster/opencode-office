@@ -30,7 +30,14 @@ export type ComposeSource = {
   dir: string;
   settings: Record<string, SettingValue>;
   spawnLabel?: string;
+  /** The boolean setting without which its compose.yaml doesn't count. */
+  servicesSetting?: string;
 };
+
+/** Whether the package's services setting is off, so its compose.yaml doesn't count. */
+export function servicesOff(installed: ComposeSource): boolean {
+  return installed.servicesSetting !== undefined && installed.settings[installed.servicesSetting] !== true;
+}
 
 /** The file at a package's root that gives it services. */
 export const packageComposeFile = "compose.yaml";
@@ -165,10 +172,11 @@ type ServiceChange = { name: string; from: string | undefined; to: string | unde
 /**
  * Which packages' compose files to apply now, and which wait for `--upgrade`. `current` holds each
  * readable package office.ts lists, with its file or undefined; `listed`, every package it lists,
- * so one that can't be read keeps its applied copy. A package new to the office, and the removal
- * of one that left office.ts, apply without `--upgrade`.
+ * so one that can't be read keeps its applied copy; `off`, the readable ones whose services setting
+ * is off. A package new to the office, and the removal of one that left office.ts or turned its
+ * services off, apply without `--upgrade`.
  */
-export function planServices(current: ReadonlyMap<string, string | undefined>, applied: ReadonlyMap<string, string>, listed: ReadonlySet<string>, upgrade: boolean) {
+export function planServices(current: ReadonlyMap<string, string | undefined>, applied: ReadonlyMap<string, string>, listed: ReadonlySet<string>, upgrade: boolean, off: ReadonlySet<string> = new Set()) {
   const apply: Array<ServiceChange> = [];
   const pending: Array<string> = [];
 
@@ -184,6 +192,15 @@ export function planServices(current: ReadonlyMap<string, string | undefined>, a
     }
 
     if (!current.has(name)) {
+      continue;
+    }
+
+    // A setting the owner turned off stops the services at once, as leaving office.ts does.
+    if (off.has(name)) {
+      if (from !== undefined) {
+        apply.push({ name, from, to: undefined });
+      }
+
       continue;
     }
 
@@ -259,7 +276,8 @@ export const serviceSettings = Effect.fn("composeServices.serviceSettings")(func
   return settings;
 });
 
-const currentFile = (installed: ComposeSource) => readText(join(installed.dir, packageComposeFile));
+/** The package's compose file, or undefined when it has none or its services setting is off. */
+const currentFile = (installed: ComposeSource) => servicesOff(installed) ? Effect.succeed(undefined) : readText(join(installed.dir, packageComposeFile));
 
 /** What `office check` says of a package's services: what it contributes, its problems, and whether its file waits for `--upgrade`. */
 export const serviceStatus = Effect.fn("composeServices.serviceStatus")(function* (office: Project, installed: ComposeSource) {
@@ -267,7 +285,8 @@ export const serviceStatus = Effect.fn("composeServices.serviceStatus")(function
   const applied = (yield* appliedServices(office)).get(installed.name);
 
   if (text === undefined) {
-    return { services: [], problems: [], pending: applied !== undefined };
+    // Services turned off stop at the next office up, without --upgrade.
+    return { services: [], problems: [], pending: applied !== undefined && !servicesOff(installed) };
   }
 
   const read = parseCompose(text);
@@ -322,7 +341,9 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
   }
 
   const applied = yield* appliedServices(office);
-  const plan = planServices(current, applied, listed, upgrade);
+  const off = new Set(installed.flatMap((item) => (servicesOff(item) ? [item.name] : [])));
+  const settingOf = new Map(installed.map((item) => [item.name, item.servicesSetting]));
+  const plan = planServices(current, applied, listed, upgrade, off);
   const problems = plan.apply.flatMap((change) => (change.to === undefined ? [] : composeProblems(namespaceOf(change.name), change.to).map((problem) => `package ${change.name}: ${packageComposeFile}: ${problem}`)));
 
   if (problems.length > 0) {
@@ -392,7 +413,9 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
 
         yield* fs.remove(dir, { recursive: true, force: true });
         yield* say(
-          listed.has(change.name)
+          off.has(change.name)
+            ? `package ${change.name}'s setting ${settingOf.get(change.name)} is off, so its services stop; their volumes stay`
+            : listed.has(change.name)
             ? `package ${change.name} no longer has a ${packageComposeFile}, so its services stop; their volumes stay`
             : `package ${change.name} left office.ts, so its services stop; their volumes and ${environmentPath(change.name)} stay`,
           "office: ",

@@ -411,6 +411,13 @@ export type Definition<S extends SettingsSchema = NoSettings> = {
    */
   host?: { path?: ReadonlyArray<string>; env?: { readonly [variable: string]: HostValue } };
   spawns?: { label: string };
+  /**
+   * The boolean setting that turns its services on; loading fails when it names no boolean setting.
+   * While it is anything but true, `office up` treats the package as having no compose.yaml: it
+   * starts none of them, and stops those it ran (their volumes stay) without waiting for
+   * `--upgrade`. Without it, a compose.yaml always counts.
+   */
+  servicesSetting?: string;
 };
 
 /** Makes package definitions. */

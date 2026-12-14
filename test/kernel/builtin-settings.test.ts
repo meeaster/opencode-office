@@ -40,14 +40,20 @@ async function additions(item: InstalledPackage) {
 
 const addedValues = async (pkg: InstalledPackage) => (await additions(pkg)).flatMap(row => row.id === "opencode.plugins" ? [] : [row.value]);
 
-test("aws-emulator: ports, a storage mode and no source reference", async () => {
-  const item = await read("aws-emulator", { port: 4600, ui_port: 4501, storage: "persistent", source_reference: false });
+test("aws: alone only the AWS CLI; SAM, CDK and the emulator each add their own", async () => {
+  const alone = await read("aws", {});
 
-  expect(item.settings).toEqual({ port: 4600, ui_port: 4501, storage: "persistent", source_reference: false });
-  expect((await read("aws-emulator", {})).settings).toEqual({ port: 4566, ui_port: 4500, storage: "memory", source_reference: true });
-  // Turned off, it adds no reference; on by default, it adds Floci's.
-  expect(await addedValues(item)).toMatchObject([{ name: "aws-cli" }]);
-  expect(await addedValues(await read("aws-emulator", {}))).toMatchObject([{ name: "aws-cli" }, { name: "floci" }]);
+  expect(alone.settings).toEqual({ sam: false, cdk: false, emulator: false, port: 4566, ui_port: 4500, storage: "memory", source_reference: true });
+  expect(alone.manifest.servicesSetting).toBe("emulator");
+  expect(await additions(alone)).toMatchObject([{ id: "tools.requirements", value: { name: "aws-cli", minimum: "2.40.4", bin: ["aws"] } }]);
+  expect(await addedValues(await read("aws", { sam: true }))).toMatchObject([{ name: "aws-cli" }, { name: "aws-sam-cli", minimum: "1.175.0", bin: ["sam"] }]);
+  expect(await addedValues(await read("aws", { cdk: true }))).toMatchObject([{ name: "aws-cli" }, { name: "npm:aws-cdk", minimum: "2.1150.0", bin: ["cdk"] }]);
+
+  // The emulator brings its plugin, which registers the floci skill, and Floci's source unless turned off.
+  const emulator = await read("aws", { emulator: true, port: 4600, ui_port: 4501, storage: "persistent" });
+  expect((await additions(emulator)).map(row => row.id)).toEqual(["tools.requirements", "opencode.plugins", "references"]);
+  expect(await addedValues(emulator)).toMatchObject([{ name: "aws-cli" }, { name: "floci" }]);
+  expect(await addedValues(await read("aws", { emulator: true, source_reference: false }))).toMatchObject([{ name: "aws-cli" }]);
 });
 
 test("browser: tool profiles, Browse off and system Chrome on; its recipe's setting defaults to off", async () => {

@@ -21,10 +21,10 @@ export function referenceProject(o: Awaited<ReturnType<typeof typedProject>>) {
   write(join(home, ".gitconfig"), `[url "${upstream}"]\n\tinsteadOf = ${floci}\n`);
 
   const configure = (packages: Array<string>, owner = "z-owner") => o.write("office.ts", standardProgram(`
-    import { AwsEmulator } from "@office/core/aws-emulator";
+    import { Aws } from "@office/core/aws";
     import { Manual } from "@fixture/local";
   `, packages.join("\n"), JSON.stringify({ references: { entries: [owner, "a-owner"].map(name => ({ name, url: wanted })) } })));
-  const aws = "yield* AwsEmulator();";
+  const aws = "yield* Aws({ emulator: true });";
   const manual = "yield* Manual();";
   const definition = (body: string) => o.write("packages/local/index.ts", `
     import { Effect } from "effect";

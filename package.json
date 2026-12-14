@@ -18,7 +18,7 @@
     "./agent-desktop": "./packages/agent-desktop/declaration.ts",
     "./artifact-share": "./packages/artifact-share/declaration.ts",
     "./atlassian": "./packages/atlassian/declaration.ts",
-    "./aws-emulator": "./packages/aws-emulator/declaration.ts",
+    "./aws": "./packages/aws/declaration.ts",
     "./baku": "./packages/baku/declaration.ts",
     "./browser": "./packages/browser/declaration.ts",
     "./chatgpt-apps": "./packages/chatgpt-apps/declaration.ts",

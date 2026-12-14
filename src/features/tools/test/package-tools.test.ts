@@ -237,8 +237,8 @@ test("check reports a fragment sync would rewrite", async () => {
 
 test("the built-ins require their shared tools, age with both executables, and Bun for Browse and OpenCode", async () => {
   writeUnit(office, {
-    imports: 'import { Browser } from "@office/core/browser"; import { AwsEmulator } from "@office/core/aws-emulator";',
-    program: 'yield* Browser(); yield* AwsEmulator({ source_reference: false });',
+    imports: 'import { Browser } from "@office/core/browser"; import { Aws } from "@office/core/aws";',
+    program: 'yield* Browser(); yield* Aws();',
   });
   expect((await syncUnit(office)).join("\n")).toContain("not selecting releases of tool aqua:aws/aws-cli, npm:agent-browser yet: Socket Firewall is off for this office");
 
@@ -249,7 +249,7 @@ test("the built-ins require their shared tools, age with both executables, and B
   const demands = await admitted();
 
   expect([...demands.values()].map(demand => [demand.name, demand.floor, demand.bin, demand.consumers.map(consumer => consumer.package)])).toEqual([
-    ["aqua:aws/aws-cli", "2.40.4", ["aws"], ["aws-emulator"]],
+    ["aqua:aws/aws-cli", "2.40.4", ["aws"], ["aws"]],
     ["npm:agent-browser", "0.43.0", ["agent-browser"], ["browser"]],
     ["core:bun", "1.4.4", ["bun"], ["browser", "opencode"]],
     ["aqua:getsops/sops", "3.13.3", ["sops"], ["office"]],

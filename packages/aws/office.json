@@ -1,0 +1,15 @@
+{
+  "name": "@office/aws",
+  "description": "The AWS CLI as a shared tool, with AWS SAM CLI, AWS CDK and a local AWS emulator, Floci (https://github.com/floci-io/floci), as options: the emulator runs with its web console in the office's compose project, and sessions get the floci skill.",
+  "private": true,
+  "exports": {},
+  "office": {
+    "definition": "./office.ts",
+    "access": "./access.ts",
+    "dependencies": [
+      "@office/opencode",
+      "@office/references",
+      "@office/tools"
+    ]
+  }
+}

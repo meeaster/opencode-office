@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { Effect, FileSystem } from "effect";
 
-import { packageComposeFile, prepareServices, serviceStatus as composeStatus, sharedNamespaces as composeNamespaces } from "./services.ts";
+import { packageComposeFile, prepareServices, servicesOff, serviceStatus as composeStatus, sharedNamespaces as composeNamespaces } from "./services.ts";
 import type { ComposeSource } from "./services.ts";
 import { ensureGenerated, generatedFile } from "../../../packages/secrets/generated.ts";
 import type { Secret } from "../../../packages/secrets/generated.ts";
@@ -24,7 +24,7 @@ export function generatedPath(office: Office, name: string): string {
 }
 
 function source(item: InstalledPackage): ComposeSource {
-  return { name: item.entry.name, namespace: item.manifest.namespace, dir: item.dir, settings: item.settings, spawnLabel: item.manifest.spawns?.label };
+  return { name: item.entry.name, namespace: item.manifest.namespace, dir: item.dir, settings: item.settings, spawnLabel: item.manifest.spawns?.label, servicesSetting: item.manifest.servicesSetting };
 }
 
 export function sharedNamespaces(installed: Array<InstalledPackage>) {
@@ -46,7 +46,7 @@ const serviceValues = Effect.fn("packageServices.serviceValues")(function* (offi
   const composed: Array<InstalledPackage> = [];
 
   for (const item of wanted) {
-    if (yield* fs.exists(join(item.dir, packageComposeFile)).pipe(Effect.orElseSucceed(() => false))) {
+    if (!servicesOff(source(item)) && (yield* fs.exists(join(item.dir, packageComposeFile)).pipe(Effect.orElseSucceed(() => false)))) {
       composed.push(item);
     }
   }

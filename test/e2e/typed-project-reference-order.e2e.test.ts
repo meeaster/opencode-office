@@ -33,7 +33,7 @@ test("references publish in selection order, rejecting incomplete writes and con
   expect(lstatSync(applied).isFile()).toBe(true);
   // The settings' own first, then the packages' in the order they were set up: manual before floci, not alphabetically.
   expect(listedNames(list())).toEqual(["z-owner", "a-owner", "manual", "floci"]);
-  expect(Schema.decodeUnknownSync(ResolvedFile)(read(applied), { onExcessProperty: "error" }).references.find(row => row.name === "floci")).toEqual({ name: "floci", url: floci, ref: "main", description: expect.any(String), owner: "aws-emulator" });
+  expect(Schema.decodeUnknownSync(ResolvedFile)(read(applied), { onExcessProperty: "error" }).references.find(row => row.name === "floci")).toEqual({ name: "floci", url: floci, ref: "main", description: expect.any(String), owner: "aws" });
   expect(read(applied)).not.toContain(dir);
   expect(headOf(checkout)).toBe(first);
   expect(headOf(join(dir, "references/floci"))).toBe(first);
@@ -44,13 +44,13 @@ test("references publish in selection order, rejecting incomplete writes and con
 
   configure([aws, manual], "floci");
   write(join(checkout, "document"), "keep through rejection");
-  expect(cli(1, "sync")).toContain("reference floci claimed by both office.ts and package aws-emulator");
+  expect(cli(1, "sync")).toContain("reference floci claimed by both office.ts and package aws");
   // The record and the reference checkouts stay; check names the clash too.
   expect(read(applied)).toBe(recorded);
   expect(read(join(checkout, "document"))).toBe("keep through rejection");
-  expect(cli(1, "references", "list")).toContain("reference floci claimed by both office.ts and package aws-emulator");
+  expect(cli(1, "references", "list")).toContain("reference floci claimed by both office.ts and package aws");
   expect(cli(1, "check")).toContain("Application incomplete");
-  configure(["yield* AwsEmulator({source_reference: false});", manual], "floci");
+  configure(["yield* Aws({emulator: true, source_reference: false});", manual], "floci");
   cli(0, "sync", "--packages");
   expect(list()).toContain("floci\t../../origin\toffice.ts");
 }, 40_000);

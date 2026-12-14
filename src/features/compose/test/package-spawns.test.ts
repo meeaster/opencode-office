@@ -33,7 +33,7 @@ function write(path: string, content: string): void {
 const manifest = (name: string, head: string, label: string) => parseManifest(name, parse(`${head}spawns:\n  label: "${label}"\n`));
 
 test("a spawns label is one key=value naming the office and the package's namespace", () => {
-  expect(manifest("aws-emulator", "namespace: floci\n", "floci_namespace=office-${OFFICE_NAME}-floci")).toMatchObject(Result.succeed({ spawns: { label: "floci_namespace=office-${OFFICE_NAME}-floci" } }));
+  expect(manifest("aws", "namespace: floci\n", "floci_namespace=office-${OFFICE_NAME}-floci")).toMatchObject(Result.succeed({ spawns: { label: "floci_namespace=office-${OFFICE_NAME}-floci" } }));
   expect(Result.isSuccess(manifest("tool", "", "io.example.owner=${OFFICE_NAME}.tool"))).toBe(true);
 
   const officeError = ["spawns.label: its value must hold ${OFFICE_NAME} once and nothing else to interpolate, so it names only this office's resources"];
@@ -48,7 +48,7 @@ test("a spawns label is one key=value naming the office and the package's namesp
 
   expect(manifest("tool", "", "tool_namespace=office-${OFFICE_NAME}")).toEqual(Result.fail(namespaceError));
   expect(manifest("tool", "", "tool_namespace=office-${OFFICE_NAME}-toolbox")).toEqual(Result.fail(namespaceError));
-  expect(manifest("aws-emulator", "namespace: floci\n", "ns=office-${OFFICE_NAME}-aws-emulator")).toEqual(Result.fail(namespaceError));
+  expect(manifest("aws", "namespace: floci\n", "ns=office-${OFFICE_NAME}-aws")).toEqual(Result.fail(namespaceError));
 
   // Compose's own project label would match the office's own containers.
   expect(manifest("tool", "", "com.docker.compose.project=office-${OFFICE_NAME}-tool")).toMatchObject(Result.fail(["spawns.label: must not use a com.docker. key, which Docker and Compose set themselves"]));

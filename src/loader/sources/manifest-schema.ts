@@ -316,8 +316,10 @@ export function packageManifestSchema(packageName: string) {
       }), mapping),
       // The label on Docker resources its services create themselves, which `office down` removes.
       spawns: optionalField(SpawnsBlock, mapping),
+      // The boolean setting without which its compose.yaml doesn't count.
+      servicesSetting: optionalField(Schema.String, "must be the name of a setting"),
     },
-    "must be a mapping of namespace, settings, commands, setup, resolve, requireResolved, sync, fullSync, check, up, down, committed, secrets, host and spawns",
+    "must be a mapping of namespace, settings, commands, setup, resolve, requireResolved, sync, fullSync, check, up, down, committed, secrets, host, spawns and servicesSetting",
   ).check(
     // Every compose file of the office is interpolated with the same process environment, which wins
     // over a package's own values, so a package's secrets carry its namespace.
@@ -326,6 +328,12 @@ export function packageManifestSchema(packageName: string) {
       const shadowed = shadowedSettings(manifest);
 
       return shadowed.length === 0 || { path: ["secrets"], issue: shadowed.map((setting) => `${settingVariable(manifest.namespace, setting)} is also the variable of the setting ${setting}`).join("; ") };
+    }),
+    Schema.makeFilter((manifest) => {
+      const name = manifest.servicesSetting;
+      const property = name === undefined ? undefined : settingProperties(manifest.settings)[name];
+
+      return name === undefined || (isMapping(property) && property.type === "boolean") || { path: ["servicesSetting"], issue: `${name} must be a boolean setting the package declares` };
     }),
     // Two packages of an office can't share a label: namespaces are unique.
     Schema.makeFilter((manifest) => manifest.spawns === undefined || spawnsNamesNamespace(manifest.spawns.label, manifest.namespace) || { path: ["spawns", "label"], issue: "its value must name the package's namespace (its name unless it sets namespace:) as a part between - _ or ., such as office-${OFFICE_NAME}-tool" }),

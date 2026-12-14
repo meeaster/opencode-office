@@ -103,7 +103,7 @@ esac
 test("the office and references plugins' bundles load in a fresh process: the guidance office instructions prints, and the references with their owners", async () => {
   using o = await packageProject();
   const { dir, root, env, cli } = o;
-  o.select([], {}, 'import { AwsEmulator } from "@office/core/aws-emulator";', "yield* AwsEmulator();");
+  o.select([], {}, 'import { Aws } from "@office/core/aws";', "yield* Aws({ emulator: true });");
   o.write("office.lock", o.read("office.lock").replace("tools:\n", "tools:\n  aqua:aws/aws-cli: { version: 2.40.4 }\n"));
   cli(0, "sync", "--packages");
   expect(read(join(dir, ".opencode/plugins/office/index.js"))).not.toMatch(/from ["']@office\/(?:core\/)?sdk/);
@@ -142,6 +142,6 @@ test("the office and references plugins' bundles load in a fresh process: the gu
   const guidance = entry("office", "office");
   expect(guidance).toBe(cli(0, "instructions", dir).trimEnd());
   expect(guidance).not.toContain("references/floci/");
-  expect(entry("references", "references")).toMatch(/`references\/floci\/`: .*\(package aws-emulator\)/);
-  expect(JSON.parse(readFileSync(join(dir, ".office/data/references/resolved.json"), "utf8")).references).toContainEqual(expect.objectContaining({ name: "floci", owner: "aws-emulator", ref: "main" }));
+  expect(entry("references", "references")).toMatch(/`references\/floci\/`: .*\(package aws\)/);
+  expect(JSON.parse(readFileSync(join(dir, ".office/data/references/resolved.json"), "utf8")).references).toContainEqual(expect.objectContaining({ name: "floci", owner: "aws", ref: "main" }));
 }, 60_000);

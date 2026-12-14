@@ -38,7 +38,7 @@ test("reference order, checkouts and session guidance follow successful syncs, n
     expect(text).toStartWith("# References (read-only checkouts declared at the last sync; `office sync` updates them, `office check` verifies origins)\n");
     expect(text).toContain("- `references/z-owner/`\n");
     expect(text).toContain("references/floci/`: ");
-    expect(text).toContain("(package aws-emulator)");
+    expect(text).toContain("(package aws)");
     expect(text).toContain("- `references/manual/` (package manual)");
     expect((await promptEntries(bin, dir, folder)).office ?? "").not.toContain("references/manual/");
   }

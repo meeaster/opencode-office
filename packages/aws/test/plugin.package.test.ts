@@ -17,7 +17,7 @@ import definition from "../office.ts";
 import { run } from "../../../test/support/effect.ts";
 
 const packageDir = join(import.meta.dir, "..");
-const scratch = mkdtempSync(join(tmpdir(), "aws-emulator-"));
+const scratch = mkdtempSync(join(tmpdir(), "aws-"));
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -28,7 +28,7 @@ type Compose = { services: { floci: { environment: Record<string, string>; netwo
 const compose: Compose = parse(composeText);
 
 // The loader reads an Effect definition's settings as their derived JSON Schema.
-const manifest = parseManifest("aws-emulator", { ...definition, settings: definition.settings && new EffectSettings(definition.settings) });
+const manifest = parseManifest("aws", { ...definition, settings: definition.settings && new EffectSettings(definition.settings) });
 
 test("office accepts the manifest and the compose file", () => {
   if (Result.isFailure(manifest)) {
@@ -36,6 +36,8 @@ test("office accepts the manifest and the compose file", () => {
   }
 
   expect(manifest.success.namespace).toBe("floci");
+  // Its services run only while the emulator is on.
+  expect(manifest.success.servicesSetting).toBe("emulator");
   expect(composeProblems(manifest.success.namespace, composeText)).toEqual([]);
 });
 
@@ -56,9 +58,9 @@ test("the compose file uses only the package's settings and the office's name", 
   const { namespace, settings } = manifest.success;
   const used = new Set([...composeText.matchAll(/\$\{([A-Z0-9_]+)/g)].map((match) => match[1]));
 
-  // source_reference reaches the compose file's environment too, but no service needs it.
+  // The other settings reach the compose file's environment too, but no service needs them.
   expect([...used].sort()).toEqual([...["port", "ui_port", "storage"].map(key => settingVariable(namespace, key)), "OFFICE_NAME"].sort());
-  expect(Object.keys(settingProperties(settings)).sort()).toEqual(["port", "source_reference", "storage", "ui_port"]);
+  expect(Object.keys(settingProperties(settings)).sort()).toEqual(["cdk", "emulator", "port", "sam", "source_reference", "storage", "ui_port"]);
 });
 
 type Settings = { port: number; ui_port: number; storage: string };
@@ -67,7 +69,7 @@ const registered = { dispose: Effect.void };
 
 /** The plugin started in an office that applied `packages`: its skill as each load would see it, and its reloads in order. */
 async function started(office: string, packages: Parameters<typeof officePlugin>[2]) {
-  const plugin = await officePlugin<Host>("aws-emulator", office, packages);
+  const plugin = await officePlugin<Host>("aws", office, packages);
   const reloads = Effect.runSync(Queue.unbounded<string | undefined>());
   let transform: ((editor: SkillEditor) => void) | undefined;
 
@@ -95,7 +97,7 @@ async function started(office: string, packages: Parameters<typeof officePlugin>
 
 /** The skill as the plugin registers it, delivered to an office that applied these settings. */
 async function registeredSkill(settings: Settings, office: string) {
-  const plugin = await officePlugin<Host>("aws-emulator", office, { "aws-emulator": settings });
+  const plugin = await officePlugin<Host>("aws", office, { aws: settings });
   const added: Array<Skill.Info> = [];
   const close = await startPlugin(plugin, {
     skill: { transform: callback => Effect.sync(() => (callback(skillEditor(skill => { added.push(skill); })), registered)), reload: () => Effect.void },
@@ -117,7 +119,7 @@ test("the plugin registers the floci skill with this office's addresses", async 
   expect(skills.map((skill) => String(skill.id))).toEqual(["floci"]);
   expect(String(skills[0].name)).toBe("floci");
   expect(skills[0].description).toStartWith("Run AWS CLI and SDK calls against the office's local AWS emulator");
-  expect(String(skills[0].path)).toBe(join(scratch, "host/.office/packages/aws-emulator/skills/floci/SKILL.md"));
+  expect(String(skills[0].path)).toBe(join(scratch, "host/.office/packages/aws/skills/floci/SKILL.md"));
   expect(skills[0].content).toContain("- Endpoint: http://localhost.floci.io:4566\n");
   expect(skills[0].content).toContain("- Console: http://floci.localhost:4500\n");
   expect(skills[0].content).toContain("a restart of Floci starts empty");
@@ -141,13 +143,13 @@ test("Floci advertises the endpoint name, which its service answers to on the co
 test("the skill reloads when sync applies new settings for the package, not for another package or the same ones", async () => {
   const office = join(scratch, "watch");
   const settings = { port: 4566, ui_port: 4500, storage: "memory" };
-  const session = await started(office, { "aws-emulator": settings, design: { port: 41_441 } });
+  const session = await started(office, { aws: settings, design: { port: 41_441 } });
 
   try {
     // As sync publishes: a whole new file renamed over the old one. Had another package's change
     // or the same values reloaded, that reload would come first, with the old port.
-    await run(writeAppliedSnapshot(office, { "aws-emulator": settings, design: { port: 41_442 } }));
-    await run(writeAppliedSnapshot(office, { "aws-emulator": { ...settings, port: 4600 }, design: { port: 41_442 } }));
+    await run(writeAppliedSnapshot(office, { aws: settings, design: { port: 41_442 } }));
+    await run(writeAppliedSnapshot(office, { aws: { ...settings, port: 4600 }, design: { port: 41_442 } }));
     expect(await session.reloaded()).toContain("- Endpoint: http://localhost.floci.io:4600\n");
     expect(session.pending()).toBe(0);
   } finally {
@@ -163,11 +165,11 @@ test("a plugin linked before its settings are applied registers the skill once a
   try {
     expect(session.skill()).toBeUndefined();
 
-    await run(writeAppliedSnapshot(office, { "aws-emulator": { port: 4600, ui_port: 4500, storage: "memory" }, office: {} }));
+    await run(writeAppliedSnapshot(office, { aws: { port: 4600, ui_port: 4500, storage: "memory" }, office: {} }));
     expect(await session.reloaded()).toContain("- Endpoint: http://localhost.floci.io:4600\n");
 
     // Only the skill's text changes, as in a new release of the package.
-    replacePackage(office, "aws-emulator", folder => {
+    replacePackage(office, "aws", folder => {
       const file = join(folder, "skills/floci/SKILL.md");
 
       writeFileSync(file, `${readFileSync(file, "utf8")}\nNew guidance.\n`);

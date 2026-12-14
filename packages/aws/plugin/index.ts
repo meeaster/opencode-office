@@ -1,4 +1,5 @@
 // Registers the package's floci skill in every session, with where this office's Floci answers.
+// Setup registers this plugin only while the emulator is on, so it never runs without Floci.
 //
 // The office bundles it with the applied settings reader into the one index.js an office holds,
 // leaving `effect` and `@opencode/plugin` to OpenCode, so it runs with nothing installed.
@@ -38,7 +39,7 @@ function consoleAddress(settings: Settings): string {
 }
 
 /** The skill as OpenCode registers it, with this office's addresses. */
-const readSkill = Effect.fn("aws-emulator.readSkill")(function* (path: string, settings: Settings) {
+const readSkill = Effect.fn("aws.readSkill")(function* (path: string, settings: Settings) {
   const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new SkillFileError({ path, message: errorMessage(error) }) });
   const header = frontMatter.exec(text);
 
@@ -66,9 +67,9 @@ export interface Host {
 }
 
 export default Plugin.define({
-  id: "aws-emulator",
+  id: "aws",
   effect: (ctx: Host) => Effect.gen(function* () {
-    const folder = yield* Effect.orDie(packageFolderOf(import.meta.dirname, "aws-emulator"));
+    const folder = yield* Effect.orDie(packageFolderOf(import.meta.dirname, "aws"));
     const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const path = join(folder, "skills/floci/SKILL.md");
     // Without applied settings there is no address to give yet: the skill is registered once a
@@ -82,19 +83,19 @@ export default Plugin.define({
     const reload = Effect.when(ctx.skill.reload(), Deferred.isDone(registered));
 
     // Only a change to this package's settings reloads the skill, not another package's.
-    yield* watchAppliedSettingsAs(office, "aws-emulator", Settings).pipe(
+    yield* watchAppliedSettingsAs(office, "aws", Settings).pipe(
       Stream.runForEach(result => Result.match(result, {
-        onFailure: error => Effect.logError(`aws-emulator plugin: cannot read the applied settings: ${error.message}`),
+        onFailure: error => Effect.logError(`aws plugin: cannot read the applied settings: ${error.message}`),
         onSuccess: next => Ref.set(settings, Option.some(next)).pipe(Effect.andThen(reload)),
       }).pipe(Effect.andThen(Deferred.succeed(read, undefined)))),
-      Effect.catch(error => Effect.logError(`aws-emulator plugin: stopped following the applied settings: ${error.message}`)),
+      Effect.catch(error => Effect.logError(`aws plugin: stopped following the applied settings: ${error.message}`)),
       Effect.ensuring(Deferred.succeed(read, undefined)),
       Effect.forkScoped({ startImmediately: true }),
     );
     // A new package set can bring new skill text.
-    yield* watchPackageFolder(office, "aws-emulator").pipe(
+    yield* watchPackageFolder(office, "aws").pipe(
       Stream.runForEach(() => reload),
-      Effect.catch(error => Effect.logError(`aws-emulator plugin: stopped following the package's replacement: ${error.message}`)),
+      Effect.catch(error => Effect.logError(`aws plugin: stopped following the package's replacement: ${error.message}`)),
       Effect.forkScoped({ startImmediately: true }),
     );
     yield* Deferred.await(read);
@@ -104,7 +105,7 @@ export default Plugin.define({
         ? Effect.succeed(Option.none<Skill.Info>())
         : readSkill(path, current.value).pipe(
           Effect.flatMap(skill => Ref.set(last, Option.some(skill))),
-          Effect.catch(error => Effect.logError(`aws-emulator plugin: cannot read floci: ${error.message}`)),
+          Effect.catch(error => Effect.logError(`aws plugin: cannot read floci: ${error.message}`)),
           Effect.andThen(Ref.get(last)),
         )));
 

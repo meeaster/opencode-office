@@ -10,7 +10,7 @@ import { Effect, Schema, Stream } from "effect";
 import type { AppliedSettings } from "../../sdk/applied-settings.ts";
 import { officePlugin, skillEditor, startPlugin } from "../support/plugin-office.fixture.ts";
 import type { Host as ArtifactShareHost } from "../../packages/artifact-share/plugin/index.ts";
-import type { Host as AwsEmulatorHost } from "../../packages/aws-emulator/plugin/index.ts";
+import type { Host as AwsHost } from "../../packages/aws/plugin/index.ts";
 import type { Host as BrowserHost } from "../../packages/browser/plugin/index.ts";
 import type { Host as DesignHost } from "../../packages/design/plugin/index.ts";
 import type { Host as DesktopHost } from "../../packages/desktop/plugin/index.ts";
@@ -23,11 +23,11 @@ import type { Host as SkillsHost } from "../../packages/skills/plugin/index.ts";
 import type { Host as WorkflowsHost } from "../../packages/workflows/plugin/index.ts";
 
 /** What every plugin below calls, so one context starts each. */
-type Host = ArtifactShareHost & AwsEmulatorHost & BrowserHost & DesignHost & DesktopHost & FanoutHost & GitHubHost & KnowledgeHost & OfficeHost & OpenCodeHost & SkillsHost & WorkflowsHost;
+type Host = ArtifactShareHost & AwsHost & BrowserHost & DesignHost & DesktopHost & FanoutHost & GitHubHost & KnowledgeHost & OfficeHost & OpenCodeHost & SkillsHost & WorkflowsHost;
 
 const cases: Array<{ name: string; id: string; settings: AppliedSettings }> = [
   { name: "artifact-share", id: "share-artifact", settings: { url: "https://example.github.io/artifacts", title: "Artifacts", theme: "paper" } },
-  { name: "aws-emulator", id: "floci", settings: { port: 4566, ui_port: 4500, storage: "memory" } },
+  { name: "aws", id: "floci", settings: { emulator: true, port: 4566, ui_port: 4500, storage: "memory" } },
   { name: "browser", id: "browser-automation", settings: { agent_browser_tools: "", browse: false, system_chrome: false } },
   { name: "design", id: "doop", settings: { port: 41_441, url: "", executor_app: true, opencode_mcp: true, oauth: true } },
   { name: "desktop", id: "office-desktop", settings: { port: 47_831 } },
