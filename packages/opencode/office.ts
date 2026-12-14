@@ -22,6 +22,7 @@ export default Package.define({
     yield* ctx.registry(opencode.plugins);
     yield* ctx.registry(opencode.panels);
     yield* ctx.registry(opencode.config);
+    yield* opencode.plugins.add(ctx, { directory: "plugin" });
     yield* tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: "bun" });
     yield* mise.installs.add(ctx, {
       name: "install",

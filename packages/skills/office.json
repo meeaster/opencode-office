@@ -7,6 +7,7 @@
   },
   "office": {
     "definition": "./office.ts",
-    "access": "./access.ts"
+    "access": "./access.ts",
+    "integrations": { "@office/opencode": "./opencode.ts" }
   }
 }

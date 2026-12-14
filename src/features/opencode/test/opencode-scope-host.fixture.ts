@@ -44,7 +44,7 @@ for (const dir of dirs) {
     continue;
   }
   for (const name of readdirSync(folder)) {
-    if (name === "office" || name === "references") {
+    if (name === "office" || name === "opencode" || name === "references") {
       continue;
     }
     plugins.push(name.endsWith(".js") ? join(folder, name) : join(folder, name, "index.js"));

@@ -17,11 +17,13 @@ import type { Host as DesktopHost } from "../../packages/desktop/plugin/index.ts
 import type { Host as FanoutHost } from "../../packages/fanout/plugin/index.ts";
 import type { Host as GitHubHost } from "../../packages/github/plugin/index.ts";
 import type { Host as KnowledgeHost } from "../../packages/knowledge/plugin/index.ts";
+import type { Host as OpenCodeHost } from "../../packages/opencode/plugin/index.ts";
 import type { Host as OfficeHost } from "../../packages/office/plugin/index.ts";
+import type { Host as SkillsHost } from "../../packages/skills/plugin/index.ts";
 import type { Host as WorkflowsHost } from "../../packages/workflows/plugin/index.ts";
 
 /** What every plugin below calls, so one context starts each. */
-type Host = ArtifactShareHost & AwsEmulatorHost & BrowserHost & DesignHost & DesktopHost & FanoutHost & GitHubHost & KnowledgeHost & OfficeHost & WorkflowsHost;
+type Host = ArtifactShareHost & AwsEmulatorHost & BrowserHost & DesignHost & DesktopHost & FanoutHost & GitHubHost & KnowledgeHost & OfficeHost & OpenCodeHost & SkillsHost & WorkflowsHost;
 
 const cases: Array<{ name: string; id: string; settings: AppliedSettings }> = [
   { name: "artifact-share", id: "share-artifact", settings: { url: "https://example.github.io/artifacts", title: "Artifacts", theme: "paper" } },
@@ -32,12 +34,15 @@ const cases: Array<{ name: string; id: string; settings: AppliedSettings }> = [
   { name: "fanout", id: "fanout", settings: {} },
   { name: "github", id: "github", settings: { opencode_mcp: true, executor_app: true, readonly: false, act: true } },
   { name: "knowledge", id: "knowledge-base", settings: {} },
-  { name: "office", id: "opencode-plugin", settings: { ignore_claude_synced_skills: true, ignore_skill_folders: [] } },
+  { name: "opencode", id: "opencode-plugin", settings: {} },
+  { name: "opencode", id: "opencode-sessions", settings: {} },
+  { name: "office", id: "office", settings: { ignore_claude_synced_skills: true, ignore_skill_folders: [] } },
+  { name: "skills", id: "skill-creator", settings: {} },
   { name: "workflows", id: "write-workflow", settings: {} },
 ];
 
 for (const { name, id, settings } of cases) {
-  test(`${name} keeps its last good skill on reload and reads the repaired file`, async () => {
+  test(`${name} keeps its last good ${id} skill on reload and reads the repaired file`, async () => {
     const office = mkdtempSync(join(tmpdir(), `${name}-skills-`));
     let close: (() => Promise<void>) | undefined;
 

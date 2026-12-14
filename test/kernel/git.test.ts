@@ -243,7 +243,7 @@ test("sync of an office that is a Git worktree excludes its plumbing in the excl
     })).map(changeText);
   }).pipe(Effect.provide(unitMise(office)));
   const changes = await run(sync);
-  const block = `# mine\n${excludeStart}\n/.office/*\n/.office/runtime/\n!/.office/seeds/\n/.opencode/plugins/demo\n/.opencode/plugins/office\n/.opencode/plugins/references\n${excludeEnd}\n`;
+  const block = `# mine\n${excludeStart}\n/.office/*\n/.office/runtime/\n!/.office/seeds/\n/.opencode/plugins/demo\n/.opencode/plugins/office\n/.opencode/plugins/opencode\n/.opencode/plugins/references\n${excludeEnd}\n`;
 
   expect(changes.filter(line => line.startsWith("FAILED"))).toEqual([]);
   expect(changes).toContain("excluded /.opencode/plugins/demo from commits (info/exclude)");

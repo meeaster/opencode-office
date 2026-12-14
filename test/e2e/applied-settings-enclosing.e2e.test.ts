@@ -19,10 +19,10 @@ test("an office inside another repository's worktree publishes only when that re
   expect(read(exclude)).toBe(excluded);
 
   write(join(enclosing, ".gitignore"), "/studio/.office/\n");
-  expect(sync(1)).toContain("Git doesn't ignore .opencode/plugins/office/");
-  expect(existsSync(join(dir, ".opencode/plugins/office"))).toBe(false);
+  expect(sync(1)).toContain("Git doesn't ignore .opencode/plugins/opencode/");
+  expect(existsSync(join(dir, ".opencode/plugins/opencode"))).toBe(false);
   expect(read(exclude)).toBe(excluded);
-  write(join(enclosing, ".gitignore"), "/studio/.office/\n/studio/.opencode/plugins/office/\n/studio/.opencode/plugins/references/\n");
+  write(join(enclosing, ".gitignore"), "/studio/.office/\n/studio/.opencode/plugins/office/\n/studio/.opencode/plugins/opencode/\n/studio/.opencode/plugins/references/\n");
   sync(0);
   expect(existsSync(join(dir, snapshotPath))).toBe(true);
   expect(read(exclude)).toBe(excluded);

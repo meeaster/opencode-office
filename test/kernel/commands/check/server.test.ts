@@ -56,6 +56,7 @@ test("a plugin that failed to load, listed without an id, is named with its erro
     "/api/plugin": {
       data: [
         { id: "office", source: { type: "local", path: `${folder}office` }, features: { server: true }, state: { status: "active" } },
+        { id: "opencode", source: { type: "local", path: `${folder}opencode` }, state: { status: "active" } },
         { id: "references", source: { type: "local", path: `${folder}references` }, state: { status: "active" } },
         { source: { type: "local", path: `${folder}plugprobe` }, features: { server: true }, state: { status: "failed", error: "Plugin must export a default definition with an id and an effect or setup function.", ref: "err_1" } },
         { id: "later", source: { type: "package", target: "later@1", outdated: true }, features: { server: true, gui: true }, state: { status: "active" }, added: { anything: 1 } },
@@ -69,7 +70,7 @@ test("a plugin that failed to load, listed without an id, is named with its erro
     "ok   root: agents: build",
     "FAIL root: plugins: plugprobe failed: Plugin must export a default definition with an id and an effect or setup function.",
   ]);
-  expect(root?.plugins.map((plugin) => plugin.id)).toEqual(["office", "references", undefined, "later"]);
+  expect(root?.plugins.map((plugin) => plugin.id)).toEqual(["office", "opencode", "references", undefined, "later"]);
 });
 
 /** The root's reports with a saved Executor token, when the applied selection does or doesn't deliver the executor package's plugin. */

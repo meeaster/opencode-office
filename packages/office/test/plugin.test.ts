@@ -98,7 +98,7 @@ test("skills in the ignored folders are removed after a load, even ones a later 
   const synced = join(dir, "synced");
   const plugin = await started({ ignore_claude_synced_skills: false, ignore_skill_folders: [synced] });
 
-  expect(plugin.load().get("opencode-plugin")?.path).toContain(`.office/runtime/plugins/office/${"a".repeat(64)}/package/skills/`);
+  expect(plugin.load().get("office")?.path).toContain(`.office/runtime/plugins/office/${"a".repeat(64)}/package/skills/`);
 
   // OpenCode reads the global skill folders in a transform registered after the plugin's.
   plugin.transforms.push(editor => {

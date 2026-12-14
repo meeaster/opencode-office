@@ -1,5 +1,7 @@
 # opencode
 
+Its server plugin offers `opencode-plugin` for building and verifying plugins and desktop panels, and `opencode-sessions` for searching conversation history.
+
 `OpenCode` (selected by `Standard`) is how other packages reach OpenCode. It owns three registries, which packages add to in their `setup` with handles from `@office/core/opencode/handles`:
 
 | Registry | Adds | What office does with it |

@@ -1,5 +1,7 @@
 # Standalone skills
 
+With OpenCode selected, this package automatically provides `skill-creator` for creating and updating skills. This replaces `openai-skill-creator` from the `office` package. It needs no `enabled` entry.
+
 In your `Office.define` program, import `Skills` from `@office/core/skills` and select it with the sources and IDs you want:
 
 ```ts
