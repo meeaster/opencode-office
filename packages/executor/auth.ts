@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { dirname, join, posix } from "node:path";
+import { join, posix } from "node:path";
 import { Config, Effect, FileSystem, Option, Redacted, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
@@ -9,6 +8,7 @@ import type { OnboardInputs, PackageInputs } from "@office/core/sdk";
 import { decrypt, encryptVerified, parsed, toolsOf } from "@office/core/secrets/sops";
 import { client, localKey } from "./client.ts";
 import { connectionFile, pointer } from "./connection.ts";
+import { publishFile } from "./publish-file.ts";
 import type { Settings } from "./settings.ts";
 
 type Inputs = PackageInputs<Settings>;
@@ -64,16 +64,6 @@ const createOwner = Effect.fnUntraced(function* ({ office, machineData, settings
 });
 
 // Both files are watched: readers must see a complete replacement.
-const publishFile = Effect.fnUntraced(function* (path: string, text: string) {
-  const fs = yield* FileSystem.FileSystem;
-  yield* fs.makeDirectory(dirname(path), { recursive: true });
-  const temporary = `${path}.${randomUUID()}.new`;
-  yield* fs.writeFileString(temporary, text, { mode: 0o600, flag: "wx" }).pipe(
-    Effect.andThen(fs.rename(temporary, path)),
-    Effect.ensuring(fs.remove(temporary, { force: true }).pipe(Effect.ignore)),
-  );
-});
-
 const saveKey = (file: string, key: string, organization: string) =>
   publishFile(file, `EXECUTOR_TOKEN=${key}\nEXECUTOR_ORGANIZATION=${organization}\n`);
 

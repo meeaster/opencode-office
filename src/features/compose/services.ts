@@ -43,7 +43,7 @@ export function servicesOff(installed: ComposeSource): boolean {
 export const packageComposeFile = "compose.yaml";
 
 /** The office's own services, which no package may define or change. */
-const coreServices = new Set(["executor", "opencode"]);
+const coreServices = new Set(["opencode"]);
 
 /** Applied Compose copies live in subdirectories here; sibling secret files have a separate owner. */
 function servicesState(office: Project): string {
@@ -325,16 +325,16 @@ export const plannedServices = Effect.fn("composeServices.plannedServices")(func
   const off = new Set(installed.flatMap((item) => (servicesOff(item) ? [item.name] : [])));
   const plan = planServices(current, applied, listed, upgrade, off);
   // Know whether to stop the last project before removing its include and env files.
-  const active = new Set(applied.keys());
+  const active = new Map(applied);
   for (const change of plan.apply) {
     if (change.to === undefined) {
       active.delete(change.name);
     } else {
-      active.add(change.name);
+      active.set(change.name, change.to);
     }
   }
-  const files = [...active].sort().map(name => join(appliedDir(office, name), "include.yaml"));
-  return { current, off, plan, files };
+  const files = [...active.keys()].sort().map(name => join(appliedDir(office, name), "include.yaml"));
+  return { current, off, plan, files, active };
 }, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /**
@@ -357,7 +357,7 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
     return yield* new OfficeError({ message: `refusing to start package services: ${claims.join("; ")}; give one of them another namespace in its package definition` });
   }
 
-  const { current, off, plan, files } = yield* plannedServices(office, installed, listed, upgrade);
+  const { current, off, plan, files, active } = yield* plannedServices(office, installed, listed, upgrade);
   const settingOf = new Map(installed.map((item) => [item.name, item.servicesSetting]));
   const problems = plan.apply.flatMap((change) => (change.to === undefined ? [] : composeProblems(namespaceOf(change.name), change.to).map((problem) => `package ${change.name}: ${packageComposeFile}: ${problem}`)));
 
@@ -456,5 +456,5 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
     return { dropped, includes };
   }).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
-  return { upgraded, applyDefinitions, files };
+  return { upgraded, applyDefinitions, files, active };
 });

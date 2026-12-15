@@ -17,7 +17,6 @@ export type Pin = Lock[PinnedTool];
 
 /** Tested initial releases for the first explicit resolution. */
 export const defaultPins: Lock = {
-  executor: { version: "2.0.0-beta.49", digest: "sha256:cc693691db13635ad5abb456fa132634816ec7acc73f04bd6b8932e0a8c45038" },
   mise: { version: "2026.11.7", digest: "sha256:8f5426d9971eaf713b37509749174ca69cf2f08b8b25e389168dcfcab9cd1a4d" },
   sfw: {
     version: "1.16.1",
@@ -161,7 +160,7 @@ export function readLockSection<Key extends keyof Sections>(dir: string, key: Ke
 
 const runtimeHeader = [
   "# Written by `office pin` and `office upgrade-tools`; don't edit. Each digest is the SHA-256 GitHub",
-  "# reports for its linux-x64 release file (Executor: the digest of the image office up runs), and",
+  "# reports for its linux-x64 release file, and",
   "# for sfw, which office installs and verifies on each machine, that of each platform's file.",
 ];
 

@@ -22,7 +22,7 @@ test("published settings and scripts invalidate receipts, failed generation leav
   f.sync();
   const failure = f.cli(0, "up");
   expect(failure).toContain("postinstall scripts/spec-review.ts failed: exited 1");
-  expect(failure).toContain("Executor running");
+  expect(failure).toContain("no containers");
   expect(read(receipt)).toBe(goodKey);
   expect(read(join(folder, "spec-review/SKILL.md"))).toContain("Replacement profile:");
   expect(read(join(delivery, "SKILL.md"))).toContain('Review profile: "revised"');

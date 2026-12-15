@@ -52,7 +52,7 @@ async function prepare() {
     delete process.env[key];
   }
   Object.assign(process.env, {
-    PATH: `/opt/m/mise/installs/node/22/bin:${root}/bin:/usr/bin:/bin`, HOME: join(root, "home"), UNRELATED: "x", EXECUTOR_PORT: "42440",
+    PATH: `/opt/m/mise/installs/node/22/bin:${root}/bin:/usr/bin:/bin`, HOME: join(root, "home"), UNRELATED: "x",
     XDG_CONFIG_HOME: join(root, "home/.config"), OFFICE_SYSTEMD_USER_DIR: join(root, "units"),
   });
 

@@ -1,18 +1,11 @@
-# An office's core service, Executor. Run it through `office up`, which names the project
-# office-<name>, sets the OFFICE_* variables below and adds the office's own compose.yaml.
-#
-# Every port is published on loopback only. Services reach each other by name on the compose
-# network, and reach the host's OpenCode server through host.docker.internal.
-
 services:
   executor:
-    # The release and digest resolved in office.lock.
-    image: ${OFFICE_EXECUTOR_IMAGE:?run this through office up}
+    image: ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.90@sha256:f3b7d4d0dcafafcfd755a08b92ad2552e07de5fb5929f82a24e6c72ec305ff1e
     restart: unless-stopped
     init: true
     environment:
       # Must match the address the browser opens exactly, or sign-in is rejected.
-      BETTER_AUTH_URL: http://localhost:${EXECUTOR_PORT:-41440}
+      BETTER_AUTH_URL: http://localhost:${EXECUTOR_PORT}
       # App code may reach private addresses, so apps can start sessions on the host's server.
       # Every app in this Executor shares that network position.
       EXECUTOR_APPS_ALLOW_PRIVATE_FETCH: "true"
@@ -21,7 +14,7 @@ services:
       - executor-data:/app/data
       - executor-traces:/app/motel-data
     ports:
-      - "127.0.0.1:${EXECUTOR_PORT:-41440}:4400"
+      - "127.0.0.1:${EXECUTOR_PORT}:4400"
 
 volumes:
   executor-data:

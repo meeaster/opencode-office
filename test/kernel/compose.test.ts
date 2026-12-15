@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { startCompose } from "../../src/commands/compose.ts";
 import { requireDocker } from "../../src/commands/setup.ts";
 import { readCompose } from "../../src/features/recovery/native.ts";
-import { defaultPins } from "../../src/versions.ts";
 import { run } from "../support/effect.ts";
 import { readUnit, unitPackage, writeUnit } from "../support/typed-unit.ts";
 import { preparePackageServices, setupServiceFiles } from "../../src/features/compose/package-services.ts";
@@ -50,7 +49,7 @@ async function start(enabled: boolean) {
   select(enabled);
   const { office, gather } = await readUnit(root);
   const services = await run(preparePackageServices(office, false, gather));
-  await run(startCompose(office, services.files, defaultPins, services.apply));
+  await run(startCompose(office, services.files, services.apply));
   return office;
 }
 

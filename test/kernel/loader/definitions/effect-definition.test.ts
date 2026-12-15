@@ -116,12 +116,12 @@ test("an entry its Effect registry's schema refuses fails its package, named wit
 test("a setup's capabilities are Effects: registering a registry another package owns and requiring an unselected provider fail it with their message", async () => {
   using p = declarations();
   p.pkg("thief", "{ setup: ctx => ctx.registry(items) }", items);
-  p.pkg("needy", '{ setup: Effect.fn("needy.setup")(function* (ctx) { if (ctx.providers.selected("executor")) return; yield* ctx.providers.require("executor", "needy\'s apps"); }) }');
+  p.pkg("needy", '{ setup: Effect.fn("needy.setup")(function* (ctx) { if (ctx.providers.selected("bridge")) return; yield* ctx.providers.require("bridge", "needy\'s apps"); }) }');
   p.select("thief", "needy");
 
   expect((await gather(p)).failures).toEqual([
     "thief: invalid or duplicate registry provider.items",
-    "needy: needy's apps needs package executor, which office.ts doesn't select; add executor to office.ts, or turn it off",
+    "needy: needy's apps needs package bridge, which office.ts doesn't select; add bridge to office.ts, or turn it off",
   ]);
 });
 
@@ -152,12 +152,12 @@ test("every Effect a setup leaves unrun is named, in the order it was built", as
   p.pkg("several", `{ setup: ctx => Effect.sync(() => {
     items.add(ctx, { name: "first" });
     ctx.registry(Registry.define({ id: "several.own", schema: Schema.Struct({ name: Schema.String }) }));
-    ctx.providers.require("executor", "several's apps");
+    ctx.providers.require("bridge", "several's apps");
     items.add(ctx, { step: 1 });
   }) }`, items);
   p.select("provider", "several");
 
-  expect((await gather(p)).failures).toEqual([`several: its setup built Effects it never ran: add to provider.items (first), registry several.own, providers.require executor, add to provider.items; ${hint}`]);
+  expect((await gather(p)).failures).toEqual([`several: its setup built Effects it never ran: add to provider.items (first), registry several.own, providers.require bridge, add to provider.items; ${hint}`]);
 });
 
 test("a setup that yields everything it builds, and one built in a branch it didn't take, pass", async () => {
@@ -167,7 +167,7 @@ test("a setup that yields everything it builds, and one built in a branch it did
     settings: Schema.Struct({ extra: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) }),
     setup: Effect.fn("careful.setup")(function* (ctx) {
       yield* ctx.registry(Registry.define({ id: "careful.own", schema: Schema.Struct({ name: Schema.String }) }));
-      if (ctx.providers.selected("executor")) yield* ctx.providers.require("executor", "careful's apps");
+      if (ctx.providers.selected("bridge")) yield* ctx.providers.require("bridge", "careful's apps");
       if (ctx.settings.extra) items.add(ctx, { name: "extra" });
       yield* items.add(ctx, { name: "careful" });
     }),

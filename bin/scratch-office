@@ -101,7 +101,7 @@ stage_tools() {
 
 build_snapshot() (
   cd -- "$repo"
-  git ls-files -co --exclude-standard -z -- LICENSE README.md compose.yaml package.json sdk src packages template bin/scratch-office-mise.ts |
+  git ls-files -co --exclude-standard -z -- LICENSE README.md package.json sdk src packages template bin/scratch-office-mise.ts |
     while IFS= read -r -d '' file; do
       if [[ -f $file || -L $file ]]; then printf '%s\0' "$file"; fi
     done | xargs -0 cp -P --parents -t "$dir/core"
@@ -183,7 +183,6 @@ ENV
     export_line TMPDIR "$dir/tmp"
     export_line PATH "$home/.local/bin:$home/.local/share/office/sfw/bin:$dir/tools:/usr/bin:/bin"
     export_line OPENCODE_PORT "$opencode_port"
-    export_line EXECUTOR_PORT "$executor_port"
     printf 'if [[ -d %q ]]; then cd -- %q || return; fi\n' "$dir/office" "$dir/office"
   } > "$dir/env.sh"
 }

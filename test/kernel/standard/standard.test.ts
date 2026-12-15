@@ -21,7 +21,7 @@ test("Standard selects the explicit eight in order and returns their decoded def
     const base = yield* Standard();
 
     expect(base).toEqual({
-      tools: { mise: { track: "release" }, sfw: { track: "release", enabled: true }, executor: { track: "release", minimum_release_age: "7d" }, ages: {} },
+      tools: { mise: { track: "release" }, sfw: { track: "release", enabled: true }, ages: {} },
       mise: {},
       opencode: { executor_app: false, plugins: [], ignore_claude_synced_skills: true, ignore_skill_folders: [] },
       office: {},
@@ -49,7 +49,7 @@ test("Standard selects the explicit eight in order and returns their decoded def
 test("slots take encoded inputs, snapshot them at construction and return frozen settings", async () => {
   const server = { url: "http://127.0.0.1:49374", env_commands: { TOKEN: "read-token" } };
   const options = {
-    tools: { mise: { pin: "1.2.3" }, sfw: { track: "release", enabled: false }, executor: { track: "release", minimum_release_age: "0d" }, ages: { github: "7d" } },
+    tools: { mise: { pin: "1.2.3" }, sfw: { track: "release", enabled: false }, ages: { github: "7d" } },
     opencode: { server, ignore_claude_synced_skills: false, plugins: [{ name: "sample", repo: "https://example.org/sample.git" }] },
     references: { entries: [{ name: "sample", url: "https://example.org/sample.git" }] },
     cron: { overrides: { "package.opencode.upgrade": { enabled: false } } },
@@ -96,7 +96,7 @@ test("the preset's type exposes only configurable slots and decodes defaults", (
   type Base = Effect.Success<ReturnType<typeof Standard>>;
 
   expectTypeOf<keyof Options>().toEqualTypeOf<"tools" | "opencode" | "references" | "cron" | "secrets">();
-  expectTypeOf<{ pin: "1.2.3"; track: "release" }>().not.toMatchTypeOf<ToolsInput["executor"]>();
+  expectTypeOf<{ pin: "1.2.3"; track: "release" }>().not.toMatchTypeOf<ToolsInput["mise"]>();
   expectTypeOf<{ github: "7m" }>().not.toMatchTypeOf<ToolsInput["ages"]>();
   expectTypeOf<{ server: { listen_host: "0.0.0.0" } }>().not.toMatchTypeOf<Options["opencode"]>();
   expectTypeOf<Base["tools"]["sfw"]["enabled"]>().toEqualTypeOf<boolean>();

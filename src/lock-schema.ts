@@ -13,9 +13,8 @@ export type HostPlatform = (typeof hostPlatforms)[number];
 const platformsMessage = "must map linux-x64, linux-arm64, darwin-x64 and darwin-arm64 to digests";
 
 /**
- * One locked pin: a version and the SHA-256 of its linux-x64 release file (Executor: the digest of
- * the image `office up` runs). A tool `office up` installs on the machine (sfw) adds the SHA-256 of
- * each platform's release file, which the install verifies.
+ * One locked pin: a version and the SHA-256 of its linux-x64 release file. For sfw,
+ * include each platform's digest so the host can verify its own download.
  */
 export const LockEntry = Schema.Struct({
   version: Version,
@@ -25,7 +24,7 @@ export const LockEntry = Schema.Struct({
 });
 
 // Mutable keys: `office pin` builds a lock tool by tool.
-export const Lock = Schema.Struct(Struct.map({ executor: LockEntry, mise: LockEntry, sfw: LockEntry }, Schema.mutableKey));
+export const Lock = Schema.Struct(Struct.map({ mise: LockEntry, sfw: LockEntry }, Schema.mutableKey));
 
 export type Lock = typeof Lock.Type;
 

@@ -151,7 +151,7 @@ test("requires the evaluator's project, strict identity, external state and decl
   ]) {
     await rejects(loadSelection(async () => ({ default: unchecked.define(value, Effect.void) })));
   }
-  const metadata = { id: "bad", description: "Bad", integrations: { executor: "../escape.ts" } };
+  const metadata = { id: "bad", description: "Bad", integrations: { bridge: "../escape.ts" } };
   expect(() => Package.declare(import.meta.url, metadata, plain)).toThrow("inside the package");
   expect(() => Package.declare(import.meta.url, { id: "bad", description: "Bad" }, {})).toThrow("Package.define");
 });

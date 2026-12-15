@@ -196,6 +196,8 @@ export type PackageInputs<Settings = Readonly<Record<string, SettingValue>>> = {
 } & MachineData;
 
 export type ResolutionInputs<Settings = Readonly<Record<string, SettingValue>>> = PackageInputs<Settings> & {
+  /** This run's package compose.yaml during up, including a held definition awaiting --upgrade. */
+  readonly compose?: string;
   readonly phase: "sync" | "up" | "check";
 };
 
@@ -229,6 +231,8 @@ export type CheckInputs<Settings = Readonly<Record<string, SettingValue>>> = Lif
  * can't be changed, so an up stops before placing what it would exclude.
  */
 export type UpInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & {
+  /** This run's package compose.yaml during up, including a held definition awaiting --upgrade. */
+  readonly compose?: string;
   readonly host: Host;
   /** True when this run applies upgrades with office up --upgrade. */
   readonly upgrade?: boolean;

@@ -10,6 +10,7 @@ import { adoptCatalog, organizationPath } from "./catalog.ts";
 import { deploy, frameworkProblems } from "./deploy.ts";
 import type { Reporting } from "./deploy.ts";
 import { appFolders } from "./inventory.ts";
+import { guardVersion, recordVersion } from "./version.ts";
 import { ready } from "./ready.ts";
 import { recordContributed } from "./record.ts";
 import { settingsSchema } from "./settings.ts";
@@ -33,10 +34,13 @@ const terminal = (verbose: boolean): Reporting => ({ line: text => Console.log(t
 
 const usage = (command: string) => new PackageError({ message: `usage: office ${command}` });
 
-const reconcile = Effect.fnUntraced(function* (inputs: Inputs, setup?: { email?: string; prompt?: OnboardInputs<Settings> }) {
+const reconcile = Effect.fnUntraced(function* (inputs: Inputs & { compose?: string }, setup?: { email?: string; prompt?: OnboardInputs<Settings> }) {
   const { office, settings, machineData } = inputs;
   const { url } = pointer(machineData, settings.port);
   yield* ready(access({ url }));
+  if (!setup) {
+    yield* recordVersion(inputs);
+  }
   const key = yield* ensureKey(inputs, setup);
   yield* publish(inputs);
   if (!key) {
@@ -69,6 +73,7 @@ const reconcile = Effect.fnUntraced(function* (inputs: Inputs, setup?: { email?:
 const dashboard = ({ machineData, settings }: Inputs) => `Executor dashboard: ${pointer(machineData, settings.port).url}`;
 
 export default Package.define({
+  namespace: "executor",
   settings: settingsSchema,
   commands: {
     "executor setup": {
@@ -130,7 +135,12 @@ export default Package.define({
     },
   },
   setup: ctx => ctx.registry(executor.apps),
-  requireResolved: inputs => distinctStore(inputs),
+  requireResolved: inputs => Effect.gen(function* () {
+    yield* distinctStore(inputs);
+    if (inputs.phase === "up") {
+      yield* guardVersion(inputs);
+    }
+  }),
   sync: inputs => Effect.gen(function* () {
     yield* recordContributed(inputs.office.dir, yield* inventory(inputs));
   }),

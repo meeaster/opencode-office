@@ -49,7 +49,7 @@ function collection() {
   const repo = join(seed, "core");
   git(["init", "-q", "-b", "main", repo]);
   const files = git(["ls-files", "-co", "--exclude-standard", "-z", "--",
-    "LICENSE", "README.md", "compose.yaml", "package.json", "src", "sdk", "packages"], checkout);
+    "LICENSE", "README.md", "package.json", "src", "sdk", "packages"], checkout);
   for (const file of files.split("\0")) {
     if (file && existsSync(join(checkout, file))) {
       mkdirSync(dirname(join(repo, file)), { recursive: true });

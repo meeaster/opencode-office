@@ -36,7 +36,7 @@ for (const [body, field] of [
   ['{ description: "Notes" }', "description"],
   ['{ integrations: { skills: { requested: () => true } } }', "integrations"],
   ['{ integrations: { skills: { enabledByDefault: true } } }', "integrations"],
-  ["{ executor_app: {} }", "executor_app"],
+  ["{ bridge_app: {} }", "bridge_app"],
   ["{ settings_schema: Schema.Struct({}) }", "settings_schema"],
 ]) {
   test(`invalid definition names the declaring file and field: ${body}`, async () => {

@@ -135,20 +135,14 @@ test("last start wins over a later sync and only successful stops clear pending 
   expect(readFileSync(join(root, "log"), "utf8")).toEndWith("one:1\ntwo:9\n");
 });
 
-test("up requires current resolutions and records a down binding before a partially failed start", async () => {
-  declaration("sample", "", `
-    setup: () => Effect.void,
-    requireResolved: ({ office, phase }) => existsSync(office.dir + "/ready")
-      ? Effect.void : Effect.fail(new Error("not resolved for " + phase)),
-    up: ({ upgrade }) => Effect.fail(new Error(upgrade ? "partial upgrade" : "partial start")),
-  `);
+async function publish(ids: Array<string>) {
   writeFileSync(join(root, "office.ts"), `
     import { Office } from "@office/core";
     import { Standard } from "@office/core/standard";
     import { Effect } from "effect";
-    import { Feature } from "./packages/local/sample/index.ts";
+    ${ids.map(id => `import { Feature as ${id} } from "./packages/local/${id}/index.ts";`).join("\n")}
     export default Office.define({ name: "studio" }, Effect.gen(function* () {
-      yield* Feature({ count: "7" });
+      ${ids.map(id => `yield* ${id}({ count: "7" });`).join("\n")}
       yield* Standard();
     }));
   `);
@@ -162,7 +156,54 @@ test("up requires current resolutions and records a down binding before a partia
   })));
   renameSync(join(stage, "packages"), join(root, ".office/packages"));
   await run(isolated(completeApplication(pending)));
-  const { record, gather } = await run(isolated(replayProject(installation, "up")));
+  return run(isolated(replayProject(installation, "up")));
+}
+
+test("resolution and start see the same held, upgraded, new or absent Compose definition", async () => {
+  const ids = ["changed", "added", "plain"];
+  for (const id of ids) {
+    declaration(id, "", `
+      setup: () => Effect.void,
+      requireResolved: ({ phase, compose, office }) => Effect.sync(() => {
+        if (phase === "up") appendFileSync(office.dir + "/resolved", JSON.stringify(["${id}", compose === undefined ? "absent" : compose]) + "\\n");
+      }),
+      up: ({ compose, office }) => Effect.sync(() => {
+        appendFileSync(office.dir + "/started", JSON.stringify(["${id}", compose === undefined ? "absent" : compose]) + "\\n");
+        return [];
+      }),
+    `);
+  }
+  const held = "services: { changed: { image: demo:1 } }\n";
+  const changed = "services: { changed: { image: demo:2 } }\n";
+  const added = "services: { added: { image: demo:3 } }\n";
+  writeFileSync(join(local, "changed/compose.yaml"), changed);
+  writeFileSync(join(local, "added/compose.yaml"), added);
+  const { record, gather } = await publish(ids);
+  const dir = join(record.office.state, "packages/changed");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "compose.yaml"), held);
+  for (const upgrade of [false, true]) {
+    const { office, packages, plan } = await run(isolated(prepareAppliedUp(record, gather, upgrade)));
+    const fixtures = { ...packages, packages: packages.packages.filter(item => ids.includes(item.entry.name)) };
+    await run(isolated(runUpHooks(office, fixtures, new Set(), record, upgrade, plan.active)));
+    for (const file of ["resolved", "started"]) {
+      const path = join(root, file);
+      expect(readFileSync(path, "utf8").trim().split("\n")).toEqual([
+        ["changed", upgrade ? changed : held], ["added", added], ["plain", "absent"],
+      ].map(row => JSON.stringify(row)));
+      rmSync(path);
+    }
+  }
+});
+
+test("up requires current resolutions and records a down binding before a partially failed start", async () => {
+  declaration("sample", "", `
+    setup: () => Effect.void,
+    requireResolved: ({ office, phase }) => existsSync(office.dir + "/ready")
+      ? Effect.void : Effect.fail(new Error("not resolved for " + phase)),
+    up: ({ upgrade }) => Effect.fail(new Error(upgrade ? "partial upgrade" : "partial start")),
+  `);
+  const { record, gather } = await publish(["sample"]);
   expect((await failureOf(isolated(prepareAppliedUp(record, gather)))).message).toContain("not resolved for up");
   await run(isolated(checkRetirement(root, new Set())));
   writeFileSync(join(root, "ready"), "");

@@ -8,15 +8,7 @@ import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { requireRuntimePins } from "../../runtime-policy.ts";
-import { Version } from "../../schema.ts";
 import type { PinnedTool } from "../../schema.ts";
-import { compareVersions } from "../../versions.ts";
-import type { Pin } from "../../versions.ts";
-
-/** The tools `office up` applies: Executor, and sfw while Socket Firewall is on, which `office up` installs on the machine. */
-export function toolsFor(office: Office): Array<PinnedTool> {
-  return office.socketFirewall ? ["executor", "sfw"] : ["executor"];
-}
 
 /** This machine's platform as office.lock names it, or undefined where the office installs nothing. */
 export function hostPlatform(platform = process.platform, arch = process.arch): HostPlatform | undefined {
@@ -27,14 +19,7 @@ export function hostPlatform(platform = process.platform, arch = process.arch): 
 
 export const wantedPins = requireRuntimePins;
 
-/** What `office up` last applied, and the highest Executor this office has run. */
-const Applied = Schema.Struct({
-  pins: Lock,
-  highest: Schema.Struct({ executor: Version }),
-  // Read and never used: nothing writes it now, but a state folder may still hold it.
-  refreshed: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\d{4}-(?:0[1-9]|1[0-2])-(?:[12]\d|0[1-9]|3[01])[T ](?:0\d|1\d|2[0-3])(?::[0-5]\d){2}(?:\.\d{1,9})?(?:Z| ?[+-](?:0\d|1\d|2[0-3])(?::?[0-5]\d)?)$/u, { expected: "an ISO timestamp" }))),
-});
-
+const Applied = Schema.Struct({ pins: Lock });
 export type Applied = typeof Applied.Type;
 
 function appliedPath(office: Pick<Office, "state">): string {
@@ -64,32 +49,18 @@ export const readApplied = Effect.fn("runtimePins.readApplied")(function* (offic
   return result.success;
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
-/** Records `pins` as what `office up` applied, keeping the highest Executor ever applied. */
 export const writeApplied = Effect.fn("runtimePins.writeApplied")(function* (office: Pick<Office, "state">, pins: Lock) {
   const fs = yield* FileSystem.FileSystem;
-  const before = yield* readApplied(office);
-
-  const previous = before?.highest.executor;
-  const highest = previous !== undefined && compareVersions(previous, pins.executor.version) > 0 ? previous : pins.executor.version;
-
   yield* fs.makeDirectory(office.state, { recursive: true });
-  yield* fs.writeFileString(appliedPath(office), `${JSON.stringify({ pins, highest: { executor: highest } }, null, 2)}\n`);
+  yield* fs.writeFileString(appliedPath(office), `${JSON.stringify({ pins }, null, 2)}\n`);
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
-/** The tools whose applied pin differs from the wanted one, among those `office up --upgrade` moves: what `office up` applies, and the mise the shared tools run. */
+/** A disabled firewall keeps its pin but isn't installed. */
 export function changes(office: Office, from: Lock, to: Lock): Array<{ tool: PinnedTool; from: string; to: string }> {
-  return [...toolsFor(office), "mise" as const].flatMap((tool) => (from[tool].version === to[tool].version && from[tool].digest === to[tool].digest ? [] : [{ tool, from: from[tool].version, to: to[tool].version }]));
+  const tools: Array<PinnedTool> = office.socketFirewall ? ["sfw", "mise"] : ["mise"];
+  return tools.flatMap((tool) => (from[tool].version === to[tool].version && from[tool].digest === to[tool].digest ? [] : [{ tool, from: from[tool].version, to: to[tool].version }]));
 }
 
-export function executorImage(pin: Pin): string {
-  return `ghcr.io/usefulsoftwareco/executor-selfhost:${pin.version}@${pin.digest}`;
+export function describeMove(move: { tool: PinnedTool; from: string; to: string }) {
+  return `${move.tool} ${move.from} → ${move.to}`;
 }
-
-/** A move as `office up` and `office check` show it, naming a downgrade `office up --upgrade` refuses. */
-export const describeMove = Effect.fn("runtimePins.describeMove")(function* (office: Office, move: { tool: PinnedTool; from: string; to: string }) {
-  const highest = (yield* readApplied(office))?.highest;
-  const ceiling = move.tool === "executor" ? highest?.executor : undefined;
-  const refused = ceiling !== undefined && compareVersions(move.to, ceiling) < 0;
-
-  return `${move.tool} ${move.from} → ${move.to}${refused ? ` (refused: older than the ${ceiling} this office has run)` : ""}`;
-});

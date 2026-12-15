@@ -5,6 +5,8 @@ description: Change, add, deploy or adopt the office's Executor apps, list catal
 
 # The office's Executor
 
+`Office.Executor()` selects the Compose service and its apps. Set the dashboard port with `Office.Executor({ port: 45000 })`. The image is pinned in the package’s `compose.yaml`; after sync, `office up --upgrade` backs up both volumes before applying a changed definition. The owner’s root `compose.yaml` merges last; leave the image pin in the package for the downgrade check.
+
 The `executor` package connects sessions to the office's Executor as the `office-executor` MCP server and deploys its apps. Use apps through `office-executor` by name; Executor's own MCP introduction and skills explain its operations.
 
 ## Credentials
@@ -19,7 +21,7 @@ The Executor owner's login and the office's key are human-only. Let the owner ru
 | Install a catalog app | List it by catalog ID in `yield* Executor({ catalog_apps: [...] })` in `office.ts`, sync, then run `office apps deploy`. Connect its accounts in Executor |
 | Customize a catalog app | `office apps adopt <catalog-id>` copies it to `executor-apps/<catalog-id>/`; keep it in `catalog_apps`, commit the folder with its `.office-catalog`, edit it and deploy |
 | Offer an app from a package | Keep the app in a folder of the package, such as `executor-app/` with its `package.json`, `index.ts` and a `package.ts` holding the settings' defaults. Declare `integrations: { executor: "./executor.ts" }` and in that adapter `yield* executor.apps.add(ctx, { directory: "executor-app" })`, with `executor` from `@office/core/executor/handles`. The app deploys under the package's namespace with a `package.ts` generated from the office's settings; the installed `design` package's `executor.ts` is the example. Verify with `office apps deploy` against a scratch office's Executor |
-| Let a service in `compose.yaml` call Executor | Add `env_file: [{ path: "${OFFICE_STATE}/data/executor/office-executor.env", required: false }]` and `EXECUTOR_URL: http://executor:4400` to the service, then sync and run `office up`. It gets the office's key as `EXECUTOR_TOKEN` and `EXECUTOR_ORGANIZATION`; never print or copy them |
+| Let a service in `compose.yaml` call Executor | For a package service declare `requires: ["executor"]`. Add `depends_on: [executor]`, `env_file: [{ path: "${OFFICE_STATE}/data/executor/office-executor.env", required: false }]` and `EXECUTOR_URL: http://executor:4400` to the service, then sync and run `office up`. It gets the office's key as `EXECUTOR_TOKEN` and `EXECUTOR_ORGANIZATION`; never print or copy them |
 
 Give the user the native connect link printed by deploy for an unlinked account. Other apps on the same OpenCode host can reuse its linked account.
 

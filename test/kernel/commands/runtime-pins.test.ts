@@ -1,4 +1,4 @@
-// What `office pin` and upgrade-tools do with the runtimes' releases GitHub and Executor's registry
+// What `office pin` and upgrade-tools do with the runtimes' releases GitHub
 // list, held in memory, at a time the test clock gives.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,9 +20,7 @@ import { git } from "../../support/git.ts";
 import { fakeMise } from "../../support/mise.ts";
 import { fixtureOffice } from "../../support/office.ts";
 
-const executorImage = "usefulsoftwareco/executor-selfhost";
-const executor = { version: "2.0.0-beta.50" };
-const pins = { executor, mise: { version: "2026.11.7" } };
+const pins = { mise: { version: "2026.11.7" } };
 const digest = (n: number) => `sha256:${String(n).repeat(64)}`;
 let dir = "";
 
@@ -33,37 +31,36 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 test("pin looks up only a version that is neither held nor the default, and fails for one the registry lacks", async () => {
-  const github = fakeGitHubReleases({ images: { [`${executorImage}:2.0.0-beta.50`]: digest(5) } });
+  const github = fakeGitHubReleases({ releases: { "jdx/mise": [
+    githubRelease("v2026.11.8", "2026-11-08T00:00:00Z", { assets: { "mise-v2026.11.8-linux-x64": digest(5) } }),
+  ] } });
 
-  const office = await fixtureOffice(dir, { tools: pins });
+  const office = await fixtureOffice(dir, { tools: { mise: { version: "2026.11.8" } } });
   expect(await run(pin(office).pipe(Effect.provide(github.layer)))).toEqual([
-    `pinned executor (none) → 2.0.0-beta.50 ${digest(5)}`,
-    `pinned mise (none) → 2026.11.7 ${defaultPins.mise.digest}`,
+    `pinned mise (none) → 2026.11.8 ${digest(5)}`,
     `pinned sfw (none) → ${defaultPins.sfw.version} ${defaultPins.sfw.digest}`,
   ]);
-  expect(github.asked).toEqual([`image ${executorImage}:2.0.0-beta.50`]);
+  expect(github.asked).toEqual(["releases jdx/mise"]);
   expect(await run(pin(office).pipe(Effect.provide(github.layer)))).toEqual(["office.lock already matches the runtime policies"]);
   expect(github.asked).toHaveLength(1);
 
-  const missing = await fixtureOffice(dir, { tools: { executor: { version: "2.0.0-beta.51" } } });
-  expect(await failureOf(pin(missing).pipe(Effect.provide(github.layer)))).toMatchObject({ message: `${executorImage}:2.0.0-beta.51 doesn't exist on ghcr.io` });
+  const missing = await fixtureOffice(dir, { tools: { mise: { version: "2026.11.9" } } });
+  expect(await failureOf(pin(missing).pipe(Effect.provide(github.layer)))).toMatchObject({ message: "jdx/mise has no release 2026.11.9 among its newest hundred" });
 });
 
 test("only tracked releases advance, preserving the binding and owner source even if a different lookup fails", async () => {
   const owner = "export default broken() // unrelated work in progress";
   writeFileSync(join(dir, "office.ts"), owner);
   const github = fakeGitHubReleases({
-    images: { [`${executorImage}:2.0.0-beta.50`]: digest(5) },
     releases: {
       "jdx/mise": [
         githubRelease("v2026.11.20", "2026-11-19T00:00:00Z", { assets: { "mise-v2026.11.20-linux-x64": digest(1) } }),
         githubRelease("v2026.11.12", "2026-11-12T00:00:00Z", { assets: { "mise-v2026.11.12-linux-x64": digest(2) } }),
       ],
-      "UsefulSoftwareCo/executor": [githubRelease("executor@2.0.0-beta.50", "2026-11-01T00:00:00Z", { prerelease: true })],
     },
     failing: { "SocketDev/sfw-free": "rate limited" },
   });
-  const office = await fixtureOffice(dir, { tools: { executor } });
+  const office = await fixtureOffice(dir, {});
 
   await run(pin(office).pipe(Effect.provide(github.layer)));
 
@@ -76,7 +73,7 @@ test("only tracked releases advance, preserving the binding and owner source eve
   });
   expect(readFileSync(join(dir, "office.ts"), "utf8")).toBe(owner);
   expect((await run(readLock(dir)))?.mise).toEqual({ version: "2026.11.12", digest: digest(2), policy: runtimeBinding(office, "mise") });
-  expect(github.asked.toSorted()).toEqual([`image ${executorImage}:2.0.0-beta.50`, "releases SocketDev/sfw-free", "releases jdx/mise"]);
+  expect(github.asked.toSorted()).toEqual(["releases SocketDev/sfw-free", "releases jdx/mise"]);
 });
 
 test("first pin uses tested releases, an age change rebinds without moving, and an applied job skips rebound policies", async () => {
@@ -87,7 +84,6 @@ test("first pin uses tested releases, an age change rebinds without moving, and 
   });
   const office = await fixtureOffice(dir, { tools: pins });
   const policies = office.tools.runtimes;
-  policies.executor.version = defaultPins.executor.version;
   policies.sfw.version = defaultPins.sfw.version;
   policies.mise = { version: undefined, minimumReleaseAge: "1w" };
 
@@ -121,7 +117,7 @@ test("first pin uses tested releases, an age change rebinds without moving, and 
   const rebound = await run(requireRuntimePins(office));
   expect(rebound.mise.version).toBe("2026.11.12");
   expect(rebound.mise.policy).not.toBe(first.mise.policy);
-  expect(rebound.executor).toEqual(first.executor);
+  expect(rebound.sfw).toEqual(first.sfw);
   await run(versionChecks(applied, (ok, name, detail) => Effect.sync(() => { lines.push(`${ok} ${name}: ${detail}`); })));
   expect(lines.at(-1)).toContain("false versions: office.lock has no matching resolution for mise; run office pin");
   const warnings: Array<string> = [];
@@ -135,11 +131,14 @@ test("first pin uses tested releases, an age change rebinds without moving, and 
 
 test("bad release checksums never reach the lock; a changed SFW enabled policy also needs pin", async () => {
   const office = await fixtureOffice(dir, { tools: pins });
-  const github = fakeGitHubReleases({ images: { [`${executorImage}:2.0.0-beta.50`]: "sha256:bad" } });
+  office.tools.runtimes.mise.version = "2026.11.8";
+  const github = fakeGitHubReleases({ releases: { "jdx/mise": [
+    githubRelease("v2026.11.8", "2026-11-08T00:00:00Z", { assets: { "mise-v2026.11.8-linux-x64": "sha256:bad" } }),
+  ] } });
 
   expect((await failureOf(pin(office).pipe(Effect.provide(github.layer)))).message).toContain("invalid release digests");
   expect(await run(readLock(dir))).toBeUndefined();
-  office.tools.runtimes.executor.version = defaultPins.executor.version;
+  office.tools.runtimes.mise.version = defaultPins.mise.version;
   await run(pin(office).pipe(Effect.provide(github.layer)));
   office.tools.socketFirewall = false;
   expect((await failureOf(requireRuntimePins(office))).message).toContain("sfw; run office pin");
@@ -152,7 +151,6 @@ test("applied maintenance commits a tracked move despite broken intent and indep
       "jdx/mise": [githubRelease("v2026.11.12", "2026-11-12T00:00:00Z", { assets: { "mise-v2026.11.12-linux-x64": digest(2) } })],
     },
   });
-  office.tools.runtimes.executor.version = defaultPins.executor.version;
   office.tools.runtimes.sfw.version = defaultPins.sfw.version;
   office.tools.runtimes.mise.version = undefined;
   await run(pin(office).pipe(Effect.provide(github.layer)));

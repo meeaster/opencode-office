@@ -76,7 +76,8 @@ case "$*" in
     git -C "$run/core" rev-parse HEAD > pnpm-lock.yaml
     grep -Fq "git+file://$run/core#$(cat pnpm-lock.yaml)" package.json
     grep -Fq "name: \"$name\", state: \"../state\"" office.ts
-    grep -Fq "Office.Executor({ port: $EXECUTOR_PORT })" office.ts
+    port=$(sed -nE 's/.*Office.Executor\(\{ port: ([0-9]+) \}\).*/\1/p' office.ts)
+    [[ -n $port && $port != "$OPENCODE_PORT" ]]
     grep -Fq "http://127.0.0.1:$OPENCODE_PORT\"" office.ts ;;
   "pin --office $root") test -s pnpm-lock.yaml; touch office.lock ;;
   "setup --office $root --manage-machine --generate-age-key")
@@ -124,7 +125,7 @@ dir=$(echo "$TMPDIR"/office-scratch.*)
   # shellcheck source=/dev/null
   source "$dir/env.sh"
   [[ $(command -v office) == "$dir/home/.local/bin/office" && $PWD == "$dir/office" ]]
-  [[ -z ${GIT_DIR-}${OFFICE_DIR-} && $EXECUTOR_PORT != "$OPENCODE_PORT" ]]
+  [[ -z ${GIT_DIR-}${OFFICE_DIR-} && -z ${EXECUTOR_PORT-} ]]
 )
 echo 'throw new Error("broken")' > "$dir/office/office.ts"
 cp "$dir/env.sh" good

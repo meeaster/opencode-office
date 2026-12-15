@@ -90,7 +90,7 @@ export const packageLines = Effect.fn("lifecycleInputs.packageLines")(function* 
 
 type SyncRun = { phase: "sync" } & Pick<SyncInputs, "exclude">;
 
-type UpRun = { phase: "up"; starting: (name: string) => Effect.Effect<void> } & Pick<UpInputs, "toolPostinstallFailed" | "upgrade">;
+type UpRun = { phase: "up"; starting: (name: string) => Effect.Effect<void> } & Pick<UpInputs, "toolPostinstallFailed" | "upgrade" | "compose">;
 
 type HookRun = SyncRun | UpRun;
 
@@ -108,7 +108,7 @@ const runHook = Effect.fnUntraced(function* (office: Office, gathered: Pick<Gath
   yield* run.starting(name);
   const host = yield* packageHost(office, name);
 
-  return yield* packageLines(name, run.phase, () => manifest.up?.({ ...inputs(), host, upgrade: run.upgrade, toolPostinstallFailed: run.toolPostinstallFailed, updateExcluded }));
+  return yield* packageLines(name, run.phase, () => manifest.up?.({ ...inputs(), host, compose: run.compose, upgrade: run.upgrade, toolPostinstallFailed: run.toolPostinstallFailed, updateExcluded }));
 });
 
 /**

@@ -2,7 +2,7 @@
 
 This runbook is for an AI agent installing `office` for a person, and readable by that person. It gets you from nothing to a running office that is committed and checked. Read all of it before you run anything. For background, see [README.md](README.md). This file is the procedure.
 
-An **office** is a git repository for a person's work: instructions, skills, packages and the working repositories they edit. OpenCode serves the office from this machine, and Executor, in Docker on this machine, holds service accounts and schedules.
+An **office** is a git repository for a person's work: instructions, skills, packages and the working repositories they edit. OpenCode serves the office from this machine, and the starter’s optional Executor package runs in Docker and holds service accounts and schedules.
 
 ## 1. Ask first, in one message
 
@@ -12,7 +12,7 @@ Ask the user every question below, together, before you run any command other th
 2. **Folder**: where the office repository goes. It must not exist yet, or must be empty. Default: `~/office`.
 3. **OpenCode server**: the office's sessions run on an OpenCode server on this machine, so agents work directly on it. The office runs it as a systemd user service (Linux with systemd) at a loopback URL; the default is `http://127.0.0.1:49374`, OpenCode's background service port. Ask for the URL, or whether the office should have no OpenCode server.
 4. **Working repositories**: the Git repositories the user works in from this office, each with a folder name, one line on what it holds and, when it has one, its clone URL, such as `notes`: "reading and research notes". None is fine. A repository without a URL is listed for sessions; the user creates or moves its checkout into `repos/<name>/` themselves.
-5. **Executor owner email**: a real address in the form `user@domain.tld`. It becomes the login of the office's Executor account. `office setup` generates the password and stores it encrypted. You never see it.
+5. **Executor owner email** (only with `Office.Executor()` selected): a real address in the form `user@domain.tld`. It becomes the login of the office's Executor account. `office setup` generates the password and stores it encrypted. You never see it.
 6. **Commit identity**: the name and email the office commits as. Offer the output of `git config --global user.name` and `git config --global user.email` if they are set.
 7. **May `office` install its tools on this machine?** That means mise and Socket Firewall, then pnpm, SOPS, age and gh through mise, installed into the user's home folder (`~/.local/share/office/host-tools` and mise's own folder), with no sudo and no shell profile changes. `office install` asks this first, when it fetches mise and Socket Firewall. It also covers creating an age key at `~/.config/sops/age/keys.txt` (or reusing the one already there), which encrypts the office's secrets. If the user says no, `office install` stops, since it runs pnpm only behind the Socket Firewall it installs itself, unless mise and sfw are already in `~/.local/share/office/host-tools`; they then install SOPS and age themselves. Also ask whether the office may link its tools into mise's global configuration (`--manage-machine`).
 8. **Private GitHub repositories**: will the office clone private repositories, or push to GitHub? If yes, the user logs in to GitHub themselves later (see step 4).
@@ -38,7 +38,9 @@ Read-only checks are always fine: `docker info`, `git --version`, `command -v`, 
 Check the prerequisites. If one is missing, the user installs it, because it needs sudo. Everything else, mise, Socket Firewall and pnpm included, `office` fetches itself:
 
 ```sh
-docker info >/dev/null && docker compose version && docker buildx version && git --version
+git --version
+# The starter selects Executor. Skip this check for an office without Compose services.
+docker info >/dev/null && docker compose version && docker buildx version
 command -v python3   # needed for the gitleaks commit hook (the commit-hooks package's pre-commit); see step 5 if missing
 uname -sm            # releases are Linux x86_64 only
 ```
@@ -80,6 +82,7 @@ office pin
 **Run setup once, unattended**, from the office folder:
 
 ```sh
+# Omit the email variable if Executor is not selected.
 EXECUTOR_OWNER_EMAIL='<owner email>' office setup --install-deps --generate-age-key
 ```
 
@@ -127,5 +130,5 @@ If they'd rather set it globally, they can run `git config --global ...` themsel
 - **Back up the age key** `~/.config/sops/age/keys.txt` somewhere safe and private. Without it, the office's encrypted secrets can't be recovered. Never commit it.
 - **Connect the app:** run `office pair` in the office folder, which prints a one-time link for the OpenCode app or a browser. The link grants access, so the user runs it.
 - **Model sign-in is theirs.** A new office can already use OpenCode's free hosted models with no login. Prompts then go to OpenCode's service. For another provider, they use `/connect` in OpenCode.
-- The Executor dashboard is at `http://localhost:41440`. They get its login by running `office executor credentials` themselves.
+- With `Office.Executor()` selected, the Executor dashboard is at `http://localhost:41440`. They get its login by running `office executor credentials` themselves.
 - Anything you stopped on or skipped, with its exact output.

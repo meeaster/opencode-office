@@ -18,10 +18,6 @@ export const Settings = Schema.Struct({
     Schema.Struct({ ...pinned, enabled }),
     Schema.Struct({ ...tracked, minimum_release_age: age, enabled }),
   ]).pipe(Schema.withDecodingDefaultKey(release)),
-  executor: Schema.Union([
-    Schema.Struct(pinned),
-    Schema.Struct({ ...tracked, minimum_release_age: Age.pipe(Schema.withDecodingDefaultKey(Effect.succeed("7d" as const))) }),
-  ]).pipe(Schema.withDecodingDefaultKey(release)),
   ages: Schema.Record(Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]*$/)), Age)
     .pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });

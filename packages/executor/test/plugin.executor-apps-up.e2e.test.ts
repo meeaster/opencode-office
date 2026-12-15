@@ -42,6 +42,7 @@ test("up reconciles without a write or a type-check when nothing changed; withou
   // Not selected: an executor-apps/ folder is just files.
   f.write("executor-apps/assistant/package.json", "{}\n");
   select(f, "yield* Widgets();", options);
+  await cli(f, 0, "down");
   await cli(f, 0, "sync", "--packages");
   const requests = f.executor.requests.length;
 

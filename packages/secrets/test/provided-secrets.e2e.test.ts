@@ -29,7 +29,6 @@ const options = JSON.stringify({ secrets: { entries: [{ name: "ROUTER_PASSWORD",
 /** An office selecting design (whose direct route declares DOOP_AGENT_KEY) and an office entry, whose applied SOPS and age are the host's. */
 async function provided(f: Awaited<ReturnType<typeof typedProject>>) {
   const identity = join(f.env.XDG_CONFIG_HOME, "sops/age/keys.txt");
-  Object.assign(f.env, { EXECUTOR_PORT: "1" });
   const trace = join(f.home, "trace.jsonl");
 
   /** Runs office with `args`, `stdin` on its standard input, and checks its status. */

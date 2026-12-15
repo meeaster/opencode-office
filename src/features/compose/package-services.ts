@@ -80,10 +80,14 @@ export const setupServiceFiles = Effect.fn("packageServices.setupServiceFiles")(
   return (yield* plannedServices(office, gathered.packages.map(source), gathered.selected, false)).files;
 });
 
+export const planPackageServices = Effect.fn("packageServices.planPackageServices")(function* (office: Office, upgrade: boolean, gathered: Gathered) {
+  return yield* prepareServices(office, gathered.packages.map(source), gathered.selected, upgrade);
+});
+
 /** Use the same selection for service definitions, generated secrets and service secrets. */
-export const preparePackageServices = Effect.fn("packageServices.preparePackageServices")(function* (office: Office, upgrade: boolean, gathered: Gathered) {
-  const { packages: installed, selected, entries } = gathered;
-  const plan = yield* prepareServices(office, installed.map(source), selected, upgrade);
+export const preparePackageServices = Effect.fn("packageServices.preparePackageServices")(function* (office: Office, upgrade: boolean, gathered: Gathered, planned?: Effect.Success<ReturnType<typeof planPackageServices>>) {
+  const { packages: installed, entries } = gathered;
+  const plan = planned ?? (yield* planPackageServices(office, upgrade, gathered));
   const envFile = (name: string) => generatedPath(office, name);
   const declared = new Map<string, Record<string, Secret>>();
   const service = new Map<string, Array<Provided>>();

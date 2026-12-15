@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import type { DesiredProject } from "../desired.ts";
 import { publishProject } from "./publication.ts";
+import type { Completed } from "../typed-publication/record.ts";
 import { replayProject } from "../typed-publication/replay.ts";
 import { requireSharedPolicy, runtimeOffice } from "../runtime-policy.ts";
 import { precheckTools } from "../features/tools/host.ts";
@@ -17,9 +18,7 @@ import { globalConfD } from "../features/mise-integration/machine-files.ts";
 import { planServer, queueStaleRestart, restartStaleServer, serverUnit, staleServer } from "../features/opencode/host-server.ts";
 import type { ServerPlan } from "../features/opencode/host-server.ts";
 import { hostIdentity, hostTool, onboardHostTools, requireOfficeTool } from "../features/tools/host-tools.ts";
-import type { Completed } from "../typed-publication/record.ts";
 import { onboardPackages } from "../lifecycle-inputs.ts";
-import type { Gathered } from "../gather.ts";
 import { claim, consentCommand, grantConsent, ownedElsewhere } from "../features/machine/record.ts";
 import { requireServerConsent, writeServerUnit } from "../features/opencode/server-units.ts";
 import { OfficeError } from "../office.ts";
@@ -32,7 +31,8 @@ import { configureStartup, interactiveShell, startupLine } from "../features/mac
 import { offerRestart, systemStep, verifySystems } from "../features/mise-integration/system-setup.ts";
 import { check } from "./check/run.ts";
 import { setupServiceFiles } from "../features/compose/package-services.ts";
-import { composeFiles, prepareAppliedUp, up } from "./compose.ts";
+import { composeFiles, prepareAppliedUp, startPreparedUp } from "./compose.ts";
+import type { PreparedUp } from "./compose.ts";
 import { finishSync, syncClones } from "./sync.ts";
 import { commandProject, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
@@ -161,16 +161,18 @@ export const setup = Effect.fn("setup.setup")(function* (project: DesiredProject
   yield* finishSync(stage, changes);
 
   const { office: applied, gather, record } = yield* replayProject(project.installation, "up");
-  const { office: resolved, packages } = yield* prepareAppliedUp(record, gather);
+  const prepared = yield* prepareAppliedUp(record, gather);
+  const { office: resolved, packages } = prepared;
   yield* requireSharedPolicy(office, record, packages.packages);
   const tools = yield* precheckTools(resolved, packages, { upgrade: false });
   if (tools.failures.length) {
     return yield* new OfficeError({ message: tools.failures.join("\n") });
   }
-  yield* finishSetup(applied, packages, record, shell, reporter, queued);
+  yield* finishSetup(applied, prepared, shell, reporter, queued);
 });
 
-const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, gathered: Gathered, record: Completed, shell: string, reporter: Reporter, queued: Ref.Ref<ServerPlan | undefined>) {
+const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, prepared: PreparedUp, shell: string, reporter: Reporter, queued: Ref.Ref<ServerPlan | undefined>) {
+  const { packages: gathered, record } = prepared;
   const ask = yield* terminalAsk;
 
   // System packages: before office up installs tools, some of which build against them.
@@ -189,7 +191,7 @@ const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, ga
 
   yield* stage.done(outcome === "applied" ? "applied" : outcome === "deferred" ? "not applied" : undefined);
 
-  const start = up(record.office, { gathered, appliedRecord: record });
+  const start = startPreparedUp(record.office, prepared);
   const verify = (stage: Stage) => Effect.gen(function* () {
     yield* stage.detail("running the packages' system checks");
 
@@ -231,7 +233,7 @@ const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, ga
 
 export const setupServices = Effect.fn("setup.services")(function* <E, R, E2, R2>(
   reporter: Reporter, bindings: Completed["packages"], instructions: string,
-  start: Effect.Effect<Effect.Success<ReturnType<typeof up>>, E, R>,
+  start: Effect.Effect<Effect.Success<ReturnType<typeof startPreparedUp>>, E, R>,
   verify: (stage: Stage) => Effect.Effect<void, E2, R2>,
 ) {
   const services = yield* reporter.stage("Services", { key: "services" });

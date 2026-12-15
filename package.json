@@ -69,7 +69,6 @@
     "./worktrees": "./packages/worktrees/declaration.ts"
   },
   "files": [
-    "compose.yaml",
     "sdk",
     "src",
     "packages",

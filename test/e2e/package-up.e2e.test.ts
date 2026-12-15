@@ -5,6 +5,7 @@ import { lifecycleProject } from "./lifecycle-project.fixture.ts";
 
 test("up replays setup once after sync, starts Compose before hooks, and reconciles isolated timers only after resync", async () => {
   using o = await lifecycleProject();
+  o.write("compose.yaml", "services: {cache: {image: redis}}\n");
   Object.assign(o.env, { OFFICE_OPENCODE_URL: "http://stale.example:4096" });
   o.pkg("notes", `{
     settings: Schema.Struct({ two: Schema.Boolean, at: Schema.String }),
@@ -63,6 +64,7 @@ test("up replays setup once after sync, starts Compose before hooks, and reconci
 
 test("failed up stops later hooks without undoing earlier starts; replay failure starts nothing", async () => {
   using o = await lifecycleProject();
+  o.write("compose.yaml", "services: {cache: {image: redis}}\n");
   for (const name of ["first", "after"]) {
     o.pkg(name, `{up: ({office}) => Effect.sync(() => writeFileSync(join(office.dir, "${name}-up"), ""))}`);
   }

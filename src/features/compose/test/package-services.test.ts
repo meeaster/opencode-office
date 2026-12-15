@@ -81,7 +81,7 @@ volumes:
   expect(composeProblems("doop", valid)).toEqual([]);
 
   const invalid = `services:
-  executor:
+  opencode:
     image: x
   doop:
     ports: ["8080:80", 3000, { target: 80 }]
@@ -94,7 +94,7 @@ networks:
 `;
 
   expect(composeProblems("doop", invalid)).toEqual([
-    "services.executor: must be named doop or doop-*",
+    "services.opencode: must be named doop or doop-*",
     "volumes.data: must be named doop or doop-*",
     "networks.doopnet: must be named doop or doop-*",
     'services.doop.ports[0]: must bind 127.0.0.1, such as "127.0.0.1:8080:80" or host_ip: 127.0.0.1',
@@ -103,7 +103,7 @@ networks:
     "services.doop-host: network_mode host would publish every port beyond 127.0.0.1",
   ]);
 
-  expect(composeProblems("executor", "services:\n  executor-x:\n    image: x\n")).toEqual(["executor is one of the office's own services, so a package with that namespace can't have a compose.yaml"]);
+  expect(composeProblems("opencode", "services:\n  opencode-x:\n    image: x\n")).toEqual(["opencode is one of the office's own services, so a package with that namespace can't have a compose.yaml"]);
 });
 
 test("a package's secrets carry its namespace, its name by default, and don't take a setting's variable", () => {
@@ -164,10 +164,12 @@ test.skipIf(Bun.which("docker") === null)("Compose resolves owner and package pa
   const office = join(dir, "office");
   const before = process.env.CANVAS_PORT;
 
-  writeUnit(office, { packages: [{ name: "canvas", settings: { port: 43_219, title: "Cost = lunch" } }] });
+  writeUnit(office, { packages: ["store", { name: "canvas", settings: { port: 43_219, title: "Cost = lunch" } }] });
   unitPackage(office, "canvas", "{ settings: Schema.Struct({ port: Schema.Int, title: Schema.String }) }");
-  write(join(office, "packages/canvas/compose.yaml"), 'services:\n  canvas:\n    image: busybox\n    build: ./app\n    environment:\n      TITLE: ${CANVAS_TITLE}\n    ports: ["127.0.0.1:${CANVAS_PORT}:${CANVAS_PORT}"]\n');
-  write(join(office, "compose.yaml"), "services: {local: {build: ./app}}\n");
+  unitPackage(office, "store", "{}");
+  write(join(office, "packages/store/compose.yaml"), 'services: {store: {image: redis, restart: always, volumes: ["store-data:/data"]}}\nvolumes: {store-data: null}\n');
+  write(join(office, "packages/canvas/compose.yaml"), 'services:\n  canvas:\n    depends_on: [store]\n    image: busybox\n    build: ./app\n    environment:\n      TITLE: ${CANVAS_TITLE}\n    ports: ["127.0.0.1:${CANVAS_PORT}:${CANVAS_PORT}"]\n');
+  write(join(office, "compose.yaml"), 'services: {local: {build: ./app}, store: {restart: "no"}}\n');
   write(join(office, "packages/canvas/.env"), "CANVAS_PORT=11111\n");
 
   const project = await readUnit(office);
@@ -177,6 +179,9 @@ test.skipIf(Bun.which("docker") === null)("Compose resolves owner and package pa
   try {
     const config = JSON.parse(await run(compose(project.office, ["config", "--format", "json"], { capture: true })));
 
+    expect(config.services.canvas.depends_on.store.condition).toBe("service_started");
+    expect(config.services.store.restart).toBe("no");
+    expect(config.volumes["store-data"].name).toBe("office-t_store-data");
     expect(config.services.local.build.context).toBe(join(office, "app"));
     expect(config.services.canvas.build.context).toBe(join(office, "packages/canvas/app"));
     expect(config.services.canvas.ports).toEqual([{ mode: "ingress", host_ip: "127.0.0.1", target: 43_219, published: "43219", protocol: "tcp" }]);
@@ -220,7 +225,7 @@ test("a new package applies at once, a changed file waits for --upgrade, and a r
   expect(planServices(current, applied, listed, true).apply.map((change) => change.name)).toEqual(["changed", "dropped-file", "gone", "new"]);
 });
 
-test("office up runs the applied copy through an include in the package's folder, between the tool's files and the office's", async () => {
+test("office up runs the applied copy through an include in the package's folder, before the office's own file", async () => {
   const office = join(dir, "office");
   const services = "services:\n  demo:\n    image: busybox\nvolumes:\n  demo-data:\n";
 
@@ -249,7 +254,7 @@ test("office up runs the applied copy through an include in the package's folder
 
   const files = await run(composeFiles(loaded, await run(serviceFiles(loaded))));
 
-  expect(files.slice(-3)).toEqual([join(state, "demo/include.yaml"), join(state, "zeta/include.yaml"), join(office, "compose.yaml")]);
+  expect(files).toEqual([join(state, "demo/include.yaml"), join(state, "zeta/include.yaml"), join(office, "compose.yaml")]);
 
   // A change waits: the applied copy stays until --upgrade, which names what to back up.
   write(join(office, "packages/demo/compose.yaml"), `${services}# changed\n`);
@@ -308,6 +313,7 @@ test("compose omits the server URL when the office has no server", async () => {
   const office = join(dir, "office");
   const bin = join(dir, "bin");
   writeUnit(office);
+  write(join(office, "compose.yaml"), "services: {}\n");
   write(join(bin, "docker"), '#!/bin/sh\nprintf "%s\\n" "${OFFICE_OPENCODE_URL-unset}" >> "$OFFICE_DIR/compose-env"\nprintf "%s" "${OFFICE_OPENCODE_URL-unset}"\n');
   const { chmodSync } = await import("node:fs");
   chmodSync(join(bin, "docker"), 0o755);

@@ -25,7 +25,7 @@ test("upgrade-tools commits only successful pin/lock pairs and leaves the owner'
   try {
     writeUnit(cwd, { standard: { tools: {
       // Socket Firewall off, so the native pins' installs run mise itself.
-      executor: { pin: defaultPins.executor.version }, mise: { pin: defaultPins.mise.version }, sfw: { pin: defaultPins.sfw.version, enabled: false },
+      mise: { pin: defaultPins.mise.version }, sfw: { pin: defaultPins.sfw.version, enabled: false },
     } } });
     const project = await readUnit(cwd);
     const pending = await run(beginApplication({ ...project, fingerprint: project.fingerprintBefore }));

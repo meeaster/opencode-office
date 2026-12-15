@@ -473,6 +473,11 @@ function violation(from: string, origin: Location, destination: Location, pkg: P
 
 const edgeKey = (from: string, to: string) => `${from} → ${to}`;
 
+test("the kernel and SDK never name Executor", () => {
+  const files = new Bun.Glob("{src,sdk}/**/*").scanSync({ cwd: root, onlyFiles: true });
+  expect([...files].filter(path => !path.includes("/test/") && /executor/i.test(readFileSync(join(root, path), "utf8")))).toEqual([]);
+});
+
 test("imports follow loader entry points, and production imports follow the layout and have no src/ cycles", () => {
   const files = [...typescript.scanSync({ cwd: root, dot: true })].filter(path => !path.split("/").includes("node_modules")).sort();
   const production = new Set(files.filter(path => /^(src|packages)\//.test(path) && !testFolders.test(path) && !/\.(test|fixture)\.ts$/.test(path)));

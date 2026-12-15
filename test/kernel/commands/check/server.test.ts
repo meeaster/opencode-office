@@ -86,6 +86,7 @@ async function runtimeReports(project: Awaited<ReturnType<typeof readUnit>>, row
   const { report, lines } = collectReports();
   const bin = join(dir, "bin");
   mkdirSync(bin);
+  writeFileSync(join(dir, "compose.yaml"), "services: {}\n");
   writeFileSync(join(bin, "docker"), `#!/bin/sh
 case "$*" in
   *"config --format json"*) echo '{"services":{"cache":{"image":"cache@sha256:new"},"web":{},"init":{},"debug":{"profiles":["debug"]}}}' ;;

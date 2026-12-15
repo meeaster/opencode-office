@@ -14,7 +14,7 @@ const repo = join(fixture, "core");
 
 try {
   const files = execFileSync("git", ["ls-files", "-co", "--exclude-standard", "-z", "--",
-    "LICENSE", "README.md", "compose.yaml", "package.json", "sdk", "src", "packages", "template"],
+    "LICENSE", "README.md", "package.json", "sdk", "src", "packages", "template"],
   { cwd: root, encoding: "utf8" }).split("\0").filter(file => file && existsSync(join(root, file)));
 
   for (const file of files) {

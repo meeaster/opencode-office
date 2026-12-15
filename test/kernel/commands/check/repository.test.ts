@@ -33,9 +33,9 @@ async function versionReports(office: Office) {
 }
 
 async function pinned(version: string) {
-  const config = Schema.decodeUnknownSync(OfficeConfig)({ name: "t", state: "./state", tools: { executor: version } });
+  const config = Schema.decodeUnknownSync(OfficeConfig)({ name: "t", state: "./state", tools: { mise: version } });
   const office = await run(loadOffice(dir, config));
-  const pins = { ...defaultPins, executor: { ...defaultPins.executor, version } };
+  const pins = { ...defaultPins, mise: { ...defaultPins.mise, version } };
   for (const tool of pinnedTools) {
     pins[tool] = { ...pins[tool], policy: runtimeBinding(office, tool) };
   }
@@ -44,21 +44,21 @@ async function pinned(version: string) {
 }
 
 test("matching policies and applied versions distinguish pinned and tracked runtimes", async () => {
-  const { office, pins } = await pinned("2.0.0-beta.64");
+  const { office, pins } = await pinned("2026.11.14");
   await run(writeApplied(office, pins));
   const reports = await versionReports(office);
 
-  expect(reports).toEqual([[true, "versions", expect.stringContaining("executor 2.0.0-beta.64 (pinned)")]]);
+  expect(reports).toEqual([[true, "versions", expect.stringContaining("mise 2026.11.14 (pinned)")]]);
   expect(reports[0][2]).toContain("track release");
 });
 
-test("an Executor downgrade is reported as pending and refused", async () => {
-  const { office } = await pinned("2.0.0-beta.48");
-  await run(writeApplied(office, { ...defaultPins, executor: { ...defaultPins.executor, version: "2.0.0-beta.64" } }));
+test("a runtime change is reported as pending", async () => {
+  const { office } = await pinned("2026.11.18");
+  await run(writeApplied(office, { ...defaultPins, mise: { ...defaultPins.mise, version: "2026.11.14" } }));
   const reports = await versionReports(office);
 
   expect(reports).toEqual([
-    [true, "versions", expect.stringContaining("executor 2.0.0-beta.48")],
-    ["warn", "pending upgrade", expect.stringContaining("executor 2.0.0-beta.64 → 2.0.0-beta.48 (refused: older than the 2.0.0-beta.64 this office has run)")],
+    [true, "versions", expect.stringContaining("mise 2026.11.18")],
+    ["warn", "pending upgrade", expect.stringContaining("mise 2026.11.14 → 2026.11.18")],
   ]);
 });

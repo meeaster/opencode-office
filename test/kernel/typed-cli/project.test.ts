@@ -54,7 +54,7 @@ function fixture() {
   }
   const pin = () => writeRuntimeLock({
     dir, name: "studio", state: join(parent, "state"), git: undefined, opencode: undefined,
-    tools: resolveTools({ tools: { executor: { minimum_release_age: "7d" } } }), socketFirewall: true, packages: [], plugins: [],
+    tools: resolveTools({}), socketFirewall: true, packages: [], plugins: [],
   });
   return { dir, cli, pin, [Symbol.dispose]: () => rmSync(parent, { recursive: true, force: true }) };
 }

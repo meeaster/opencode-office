@@ -12,6 +12,10 @@ test("setup evaluates the owner once and replays the applied gathering once befo
     imports: 'import { appendFileSync } from "node:fs";',
     before: String.raw`appendFileSync(process.env.HOME + "/trace","owner\n");`,
   });
-  o.cli(0, "setup");
+  o.write("../bin/docker", '#!/bin/sh\necho docker >> "$HOME/calls"\nexit 1\n', 0o755);
+  const output = o.cli(0, "setup");
+  expect(output).toContain("no containers");
+  expect(output + o.read("office.lock")).not.toMatch(/executor|41440/i);
+  expect(o.take()).not.toContain("docker");
   expect(o.read("../home/trace")).toBe("owner\nsetup\nsync\nsetup\nup\ncheck\n");
 }, 40_000);

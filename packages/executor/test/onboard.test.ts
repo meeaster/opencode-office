@@ -61,6 +61,7 @@ function answers<Q extends OnboardQuestion>(question: Q, value: string): value i
 function inputs() {
   const port = Number(new URL(executor.url).port);
   return {
+    compose: readFileSync(join(import.meta.dir, "../compose.yaml"), "utf8"),
     office: { dir, name: "studio", launcher: "office" },
     settings: Schema.decodeUnknownSync(settingsSchema)({ port, owner_store: file }),
     machineData: join(state, "data/executor"),

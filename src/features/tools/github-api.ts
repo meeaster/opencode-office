@@ -1,4 +1,4 @@
-// GitHubReleases' live implementation (github-releases.ts): GitHub's REST API and ghcr.io over the
+// GitHubReleases' live implementation (github-releases.ts): GitHub's REST API over the
 // CLI's HTTP client, without a login.
 import { join } from "node:path";
 import { Effect, FileSystem, Option, Result, Schema } from "effect";
@@ -23,9 +23,9 @@ export const Release = Schema.Struct({
 export type Release = typeof Release.Type;
 
 /** What a request got back: its status, body and the headers office reads. */
-type Got = { status: number; body: string; link: string | undefined; etag: string | undefined; digest: string | undefined };
+type Got = { status: number; body: string; link: string | undefined; etag: string | undefined };
 
-/** How long a request to GitHub or its registry may take. */
+/** How long a request to GitHub may take. */
 const requestTimeoutMs = 30_000;
 
 const send = Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientRequest) {
@@ -36,7 +36,7 @@ const send = Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientR
     const response = yield* client.execute(request);
     const header = (name: string) => Option.getOrUndefined(Headers.get(response.headers, name));
 
-    return { status: response.status, body: yield* response.text, link: header("link"), etag: header("etag"), digest: header("docker-content-digest") } satisfies Got;
+    return { status: response.status, body: yield* response.text, link: header("link"), etag: header("etag") } satisfies Got;
   }).pipe(
     Effect.catchTag("HttpClientError", (error) => Effect.fail(unreachable(transportFailure(error)))),
     Effect.timeoutOrElse({ duration: requestTimeoutMs, orElse: () => Effect.fail(unreachable(`no answer within ${requestTimeoutMs / 1000} seconds`)) }),
@@ -121,45 +121,7 @@ const releasePage = Effect.fnUntraced(function* (url: string, repo: string, cach
   return answer;
 });
 
-const TokenAnswer = Schema.Struct({ token: Schema.String });
-
-const imageDigest = function* (image: string, version: string) {
-  const token = yield* getJson(`https://ghcr.io/token?scope=repository:${image}:pull`, {});
-
-  if (token.status !== 200) {
-    return yield* new OfficeError({ message: `ghcr.io refused an anonymous token (HTTP ${token.status})` });
-  }
-
-  const parsed = yield* Effect.try({ try: () => decode(TokenAnswer, JSON.parse(token.body), openDecodeOptions), catch: () => undefined }).pipe(Effect.orElseSucceed(() => undefined));
-
-  if (parsed === undefined || Result.isFailure(parsed)) {
-    return yield* new OfficeError({ message: "ghcr.io's token answer has an unexpected shape" });
-  }
-
-  const response = yield* send(HttpClientRequest.head(`https://ghcr.io/v2/${image}/manifests/${version}`, {
-    headers: {
-      authorization: `Bearer ${parsed.success.token}`,
-      accept: [
-        "application/vnd.oci.image.index.v1+json",
-        "application/vnd.docker.distribution.manifest.list.v2+json",
-        "application/vnd.oci.image.manifest.v1+json",
-        "application/vnd.docker.distribution.manifest.v2+json",
-      ].join(", "),
-    },
-  }));
-
-  if (response.status === 404) {
-    return undefined;
-  }
-
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new OfficeError({ message: `ghcr.io answered HTTP ${response.status} for ${image}:${version}` });
-  }
-
-  return response.digest;
-};
-
-/** The service answering from GitHub's API at `api` and ghcr.io, with the HTTP client and file system in `services`. */
+/** The service answering from GitHub's API at `api`, with the HTTP client and file system in `services`. */
 export function make(api: string, services: Context.Context<HttpClient.HttpClient | FileSystem.FileSystem>) {
   return {
     releases: Effect.fn("GitHubReleases.releases")(function* (repo: string, { pages = 1, cache }: { readonly pages?: number; readonly cache?: string } = {}) {
@@ -180,6 +142,5 @@ export function make(api: string, services: Context.Context<HttpClient.HttpClien
 
       return (yield* githubAnswer(response, Release, `${repo}'s release ${tag}`))?.value;
     }, Effect.provideContext(services)),
-    imageDigest: Effect.fn("GitHubReleases.imageDigest")(imageDigest, Effect.provideContext(services)),
   };
 }

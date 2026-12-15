@@ -1,6 +1,6 @@
 // The live GitHubReleases layer against a local server standing in for GitHub's API, which
 // OFFICE_GITHUB_API_URL points it at: the requests it sends, paging, the ETag cache and how it
-// words what GitHub refuses. Executor's registry is ghcr.io itself and has no stand-in here.
+// words what GitHub refuses.
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

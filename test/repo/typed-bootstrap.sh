@@ -14,7 +14,7 @@ env -i HOME="$fixture/home" TMPDIR="$fixture/tmp" XDG_RUNTIME_DIR="$fixture/run"
   GIT_ALLOW_PROTOCOL=file timeout -k 10s 180s bash -eu -o pipefail -s -- "$root" "$fixture" <<'CHECK'
 root=$1
 fixture=$2
-git ls-files -co --exclude-standard -z -- LICENSE README.md compose.yaml package.json sdk src packages template |
+git ls-files -co --exclude-standard -z -- LICENSE README.md package.json sdk src packages template |
   while IFS= read -r -d '' file; do
     if [[ -f $file ]]; then printf '%s\0' "$file"; fi
   done | xargs -0 cp --parents -t "$fixture/core"

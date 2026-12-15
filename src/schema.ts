@@ -19,7 +19,7 @@ export const Name = patternOf("must be a name", /^[a-z0-9][a-z0-9-]*$/, "must be
 
 export const Text = Schema.String.annotate({ message: "must be text" }).check(Schema.isMinLength(1, { message: "must not be empty" }));
 
-/** A release version such as 2.3.0 or 2.0.0-beta.49. YAML reads 2.3 as a number, so quote such a version. */
+/** A release version such as 2.3.0 or 2.0.0-beta.90. YAML reads 2.3 as a number, so quote such a version. */
 export const Version = patternOf("must be a version such as 2.3.0", /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/, "must be a version such as 2.3.0");
 
 /** An age such as 36h, 3d or 2w in hours. */
@@ -151,7 +151,7 @@ const Opencode = Schema.Struct({
  * The tools whose versions an office pins in office.ts. sfw is Socket Firewall, which every
  * package download goes through (src/features/tools/sfw.ts).
  */
-export const pinnedTools = ["executor", "mise", "sfw"] as const;
+export const pinnedTools = ["mise", "sfw"] as const;
 
 export type PinnedTool = (typeof pinnedTools)[number];
 
@@ -182,17 +182,16 @@ function runtimeEntry(tool: PinnedTool) {
   return Schema.Union([entry, pinned]).annotate({ message });
 }
 
-const toolsMessage = "must be a mapping of executor, mise and sfw";
+const toolsMessage = "must be a mapping of mise and sfw";
 
 /**
  * The runtimes an office runs: each a version or a mapping with its own release age, which
  * otherwise is the office's `minimum_release_age` (default 3d).
  */
 const Tools = Schema.NullOr(
-  mappingKeys(toolsMessage, pinnedTools, (key) => `has an unknown key ${key}: tools maps executor, mise and sfw`).pipe(
+  mappingKeys(toolsMessage, pinnedTools, (key) => `has an unknown key ${key}: tools maps mise and sfw`).pipe(
     Schema.decodeTo(
       Schema.Struct({
-        executor: Schema.optionalKey(runtimeEntry("executor")),
         mise: Schema.optionalKey(runtimeEntry("mise")),
         sfw: Schema.optionalKey(runtimeEntry("sfw")),
       }),
@@ -388,7 +387,7 @@ export function resolveTools(config: Pick<OfficeConfig, "tools" | "minimum_relea
   const entries = config.tools ?? {};
   const general = config.minimum_release_age ?? defaultReleaseAge;
   const runtime = (tool: PinnedTool): Runtime => ({ version: entries[tool]?.version, minimumReleaseAge: entries[tool]?.minimum_release_age ?? general });
-  const runtimes = { executor: runtime("executor"), mise: runtime("mise"), sfw: runtime("sfw") } satisfies Record<PinnedTool, Runtime>;
+  const runtimes = { mise: runtime("mise"), sfw: runtime("sfw") } satisfies Record<PinnedTool, Runtime>;
 
   return { minimumReleaseAge: general, runtimes, pinsVersions: pinnedTools.some((tool) => entries[tool]?.version !== undefined), socketFirewall: entries.sfw?.enabled ?? true };
 }

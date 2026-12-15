@@ -5,6 +5,7 @@ import { lifecycleProject } from "./lifecycle-project.fixture.ts";
 
 test("missing or redirected completion evidence prevents unbound hooks without blocking recorded native shutdown", async () => {
   using o = await lifecycleProject();
+  o.write("compose.yaml", "services: {cache: {image: redis}}\n");
   o.pkg("keeper", '{down: ({office}) => Effect.sync(() => rmSync(join(office.dir,"marker")))}');
   o.select(["keeper"]);
   o.sync();

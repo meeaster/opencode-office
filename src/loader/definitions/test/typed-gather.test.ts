@@ -61,7 +61,6 @@ test("a yielded preset projects the host config and gathers real registrations i
   expect(office.socketFirewall).toBe(false);
   expect(office.tools.runtimes.sfw.version).toBe("1.2.3");
   expect(office.tools.minimumReleaseAge).toBe("24h");
-  expect(office.tools.runtimes.executor.minimumReleaseAge).toBe("7d");
   expect(office.packages.find(item => item.name === "office")?.minimumReleaseAge).toBe("7d");
   expect(gather.entries(cron.jobs).map(row => row.owner)).toContain("office");
 });
@@ -70,7 +69,7 @@ test("smaller selection: generated secrets retain ownership, inactive adapters s
   const result = await run(project(`yield* Custom(); ${explicit} yield* Secrets();`, {
     "custom/index.ts": `import { Package } from "@office/core/sdk";
       export const Custom = Package.declare(import.meta.url, {
-        id: "custom", description: "local", integrations: { executor: "./bad.ts" }
+        id: "custom", description: "local", integrations: { optional: "./bad.ts" }
       }, Package.define({ secrets: { CUSTOM_KEY: { generate: "hex", bytes: 32 } } }));`,
     "custom/bad.ts": 'throw new Error("dormant")',
   }));

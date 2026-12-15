@@ -10,7 +10,8 @@ test("only a tracked runtime can override the workspace age; only SFW has an off
   const decode = Schema.decodeUnknownResult(Tools, strict);
 
   for (const settings of [
-    { executor: { pin: "1.2.3", track: "release" } },
+    { executor: { pin: "1.2.3" } },
+    { mise: { pin: "1.2.3", track: "release" } },
     { mise: { pin: "1.2.3", minimum_release_age: "1d" } },
     { mise: { track: "release", enabled: false } },
     { sfw: { version: "1.2.3" } },

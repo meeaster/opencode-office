@@ -39,7 +39,7 @@ const Resolved = Schema.Struct({
   secrets: Schema.optionalKey(Schema.Struct({ server: Schema.optionalKey(Text) })),
   tools: Schema.Struct({
     minimumReleaseAge: Age, pinsVersions: Schema.Boolean, socketFirewall: Schema.Boolean,
-    runtimes: Schema.Struct({ executor: Runtime, mise: Runtime, sfw: Runtime }),
+    runtimes: Schema.Struct({ mise: Runtime, sfw: Runtime }),
   }),
   plugins: Schema.Array(Schema.Struct({ name: Name, url: Text, ref: Schema.optionalKey(Text) })),
   packages: Schema.Array(Schema.Struct({ name: Name, settings: Settings, minimumReleaseAge: Schema.optionalKey(Age) })),
@@ -165,12 +165,12 @@ const readRecord = Effect.fnUntraced(function* (root: string) {
 }, Effect.catchTag("PlatformError", error => Effect.fail(problem(error.message))));
 
 function resolveOffice({ office, root, identity }: RecordData): Office {
-  const { executor, mise, sfw } = office.tools.runtimes;
-  const runtime = (item: typeof executor) => ({ version: item.version, minimumReleaseAge: item.minimumReleaseAge });
+  const { mise, sfw } = office.tools.runtimes;
+  const runtime = (item: typeof mise) => ({ version: item.version, minimumReleaseAge: item.minimumReleaseAge });
   return {
     dir: root, name: identity.name, git: identity.git, state: office.state, opencode: office.opencode,
     secrets: office.secrets, plugins: [...office.plugins], socketFirewall: office.tools.socketFirewall,
-    tools: { ...office.tools, runtimes: { executor: runtime(executor), mise: runtime(mise), sfw: runtime(sfw) } },
+    tools: { ...office.tools, runtimes: { mise: runtime(mise), sfw: runtime(sfw) } },
     packages: office.packages.map(entry => ({ ...entry, source: undefined })),
   };
 }

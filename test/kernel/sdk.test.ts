@@ -59,7 +59,7 @@ const definition = Package.define({
     // An entry is added before defaults, read after them.
     yield* items.add(ctx, { name: "a" });
     yield* seeds.add(ctx, { destination: "notes/README.md", text: "x" });
-    yield* ctx.providers.require("executor", "typed's apps");
+    yield* ctx.providers.require("bridge", "typed's apps");
     const enabled: boolean = ctx.settings.enable;
     // @ts-expect-error a field the schema doesn't declare
     yield* items.add(ctx, { name: "b", other: 1 });

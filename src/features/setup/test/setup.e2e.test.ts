@@ -48,7 +48,7 @@ beforeAll(async () => {
     symlinkSync(toolPath(`node_modules/${name}/dist`), join(peer, "dist"));
   }
   symlinkSync(toolPath("node_modules/yaml"), join(root, "node_modules/yaml"));
-  for (const name of ["src", "sdk", "packages", "compose.yaml"]) {
+  for (const name of ["src", "sdk", "packages"]) {
     cpSync(toolPath(name), join(core, name), { recursive: true });
   }
   writeFileSync(join(core, "package.json"), JSON.stringify({
@@ -71,6 +71,7 @@ beforeAll(async () => {
     }));
   `);
   writeFileSync(join(root, "office.ts"), author);
+  writeFileSync(join(root, "compose.yaml"), "services: {}\n");
   for (const tool of ["docker", "mise", "sops", "age", "age-keygen", "gh"]) {
     // The launcher's lookups of mise and of machine.mise.toml's pnpm, which installedTree provides, aren't setup's operations.
     const launcher = tool === "mise" ? `case "$1 $3" in

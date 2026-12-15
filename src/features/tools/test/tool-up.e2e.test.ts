@@ -21,6 +21,7 @@ test("provider readiness stops up before services; a missing tool with SFW off s
 ${fakeRegistry}
 case "$1" in --version) echo ${defaultPins.mise.version} ;; *) echo "mise $*" >> "$HOME/calls" ;; esac
 `);
+  f.write("compose.yaml", "services: {cache: {image: redis}}\n");
   f.select(["needsbat", "widget"]);
   f.cli(0, "pin");
   f.sync();
@@ -39,5 +40,5 @@ case "$1" in --version) echo ${defaultPins.mise.version} ;; *) echo "mise $*" >>
   expect(calls.some(line => / up -d /.test(line))).toBe(true);
   expect(calls.filter(line => /^mise (install|upgrade|use) |^systemctl .*\benable\b/.test(line))).toEqual([]);
   expect(existsSync(join(f.home, "up-ran"))).toBe(false);
-  expect(JSON.parse(readFileSync(join(f.state, "applied.json"), "utf8")).pins.executor.version).toBe(defaultPins.executor.version);
+  expect(JSON.parse(readFileSync(join(f.state, "applied.json"), "utf8")).pins.mise.version).toBe(defaultPins.mise.version);
 }, 30_000);

@@ -1,6 +1,3 @@
-// Looks up the releases of the three tools office.lock pins, on GitHub and (for Executor's image)
-// its registry, without a login. Each tool's releases are filtered by tag to the line the office
-// runs, aged against the office's minimum release age, and the highest version wins.
 import { Clock, Effect } from "effect";
 
 import { OfficeError } from "../../office.ts";
@@ -15,28 +12,22 @@ type Source = {
   repo: string;
   /** Matches the tags of the line the office runs; the first group is the version. */
   tag: RegExp;
-  /** Executor marks its v2 releases as pre-releases; the others' pre-releases don't count. */
-  prereleases: boolean;
-  /** The linux-x64 release file whose digest GitHub reports and the lock records; Executor is an image instead. */
-  asset: ((version: string) => string) | undefined;
+  /** The linux-x64 release file whose digest GitHub reports and the lock records. */
+  asset: (version: string) => string;
   /** For a tool the office also installs on its machine, each platform's release file. */
   platforms: Record<HostPlatform, string> | undefined;
 };
 
 const sources: Record<PinnedTool, Source> = {
-  mise: { repo: "jdx/mise", tag: /^v(\d+\.\d+\.\d+)$/, prereleases: false, asset: (version) => `mise-v${version}-linux-x64`, platforms: undefined },
-  executor: { repo: "UsefulSoftwareCo/executor", tag: /^executor@(2\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)$/, prereleases: true, asset: undefined, platforms: undefined },
+  mise: { repo: "jdx/mise", tag: /^v(\d+\.\d+\.\d+)$/, asset: (version) => `mise-v${version}-linux-x64`, platforms: undefined },
   // Socket Firewall publishes no checksum file; GitHub's digest of each release file is what the lock holds.
   sfw: {
     repo: "SocketDev/sfw-free",
     tag: /^v(\d+\.\d+\.\d+)$/,
-    prereleases: false,
     asset: () => "sfw-free-linux-x86_64",
     platforms: { "linux-x64": "sfw-free-linux-x86_64", "linux-arm64": "sfw-free-linux-arm64", "darwin-x64": "sfw-free-macos-x86_64", "darwin-arm64": "sfw-free-macos-arm64" },
   },
 };
-
-const executorImage = "usefulsoftwareco/executor-selfhost";
 
 /** A duration such as 36h, 1d or 2w in milliseconds. */
 export function ageMs(age: string): number {
@@ -76,7 +67,7 @@ export function selectToolRelease(tool: PinnedTool, listed: ReadonlyArray<Releas
     const version = source.tag.exec(release.tag_name)?.[1];
     const published = Date.parse(release.published_at ?? "");
 
-    if (version === undefined || release.draft || !Number.isFinite(published) || (release.prerelease && !source.prereleases)) {
+    if (version === undefined || release.draft || !Number.isFinite(published) || release.prerelease) {
       ignored.push(release.tag_name);
       continue;
     }
@@ -95,21 +86,11 @@ export function selectToolRelease(tool: PinnedTool, listed: ReadonlyArray<Releas
 
 /**
  * The pin for a version: the digest GitHub reports for its linux-x64 release file (and for sfw each
- * platform's), or Executor's image digest. Fails when the release, its file or the image doesn't exist.
+ * platform's).
  */
 export const pinFor = Effect.fn("releases.pinFor")(function* (tool: PinnedTool, version: string, release?: Release) {
   const source = sources[tool];
   const github = yield* GitHubReleases;
-
-  if (source.asset === undefined) {
-    const digest = yield* github.imageDigest(executorImage, version);
-
-    if (digest === undefined) {
-      return yield* new OfficeError({ message: `${executorImage}:${version} doesn't exist on ghcr.io` });
-    }
-
-    return { version, digest } satisfies Pin;
-  }
 
   const found = release ?? (yield* github.releases(source.repo)).find((entry) => source.tag.exec(entry.tag_name)?.[1] === version);
 

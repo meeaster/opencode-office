@@ -13,6 +13,7 @@ const stop = `{
 
 test("down uses the last started settings without owner or setup, continues past import and hook failures, and retries before retirement", async () => {
   using o = await lifecycleProject();
+  o.write("compose.yaml", "services: {cache: {image: redis}}\n");
   o.pkg("keeper", `{
     settings: Schema.Struct({ count: Schema.Number }),
     up: () => Effect.void,

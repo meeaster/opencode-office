@@ -25,6 +25,8 @@ Use `office up` to start services and apply schedule changes.
 OpenCode's native config is in `.opencode/opencode.jsonc`. To let Executor start
 sessions on the managed server, set `executor_app: true` alongside `server` in
 `Standard`'s `opencode` settings and keep `Office.Executor()` selected.
+The optional root `compose.yaml` merges after package services, so it can
+override `executor` in the same project. Keep its image pin in the package.
 Create `executor-apps/<slug>/` for an app you maintain yourself.
 Keep age private keys and runtime credentials outside the repository.
 For secrets commit only encrypted records and public recipients. Track seed history in

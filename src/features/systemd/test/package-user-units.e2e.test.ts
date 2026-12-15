@@ -5,9 +5,9 @@ import { lifecycleProject } from "../../../../test/e2e/lifecycle-project.fixture
 
 const shipped = "[Unit]\nDescription=Greeter\nAfter=network-online.target\n\n[Service]\nExecStart=/usr/bin/env sleep infinity\nRestart=always\n\n[Install]\nWantedBy=default.target\n";
 
-test("office up installs a package's native unit, holds it unchanged, check sees it without containers, upgrades it explicitly, leaves it running when a tool it needs fails to stage, records the containers' pins when it fails to start, and down removes it", async () => {
+test("office up installs a package's native unit, holds it unchanged, check sees it without containers, upgrades it explicitly, leaves it running when a tool it needs fails to stage, retries a failed start, and down removes it", async () => {
   using o = await lifecycleProject();
-  const { home, state, dir } = o;
+  const { home, dir } = o;
   const pkg = join(dir, "packages/local/greeter");
   const unit = join(o.units, "office-studio-pkg-greeter.greeter.service");
   const cli = (...args: Array<string>) => o.cli(0, ...args);
@@ -59,28 +59,17 @@ test("office up installs a package's native unit, holds it unchanged, check sees
   define();
   cli("sync", "--packages");
 
-  // An upgrade moves Executor, then a stopped unit fails to start: up fails, but the containers' new pins stay recorded.
-  const record = join(state, "applied.json");
-  const applied = JSON.parse(readFileSync(record, "utf8"));
-  const executor = applied.pins.executor.version;
-
-  applied.pins.executor.version = "0.0.1";
-  applied.highest.executor = "0.0.1";
-  writeFileSync(record, JSON.stringify(applied));
   rmSync(join(home, "manager/office-studio-pkg-greeter.greeter.service"));
   writeFileSync(join(home, "manager/broken"), "");
   const broken = o.invoke("up", "--upgrade");
 
   expect(broken.status).toBe(1);
   expect(broken.stderr).toContain("office up stopped there, before the packages' up functions");
-  expect(JSON.parse(readFileSync(record, "utf8")).pins.executor.version).toBe(executor);
   rmSync(join(home, "manager/broken"));
   calls();
   const retried = cli("up");
 
-  expect(retried).not.toContain("applies executor");
   expect(retried).toContain("office-studio-pkg-greeter.greeter.service: started, ready as PID 103");
-  expect(JSON.parse(readFileSync(record, "utf8")).pins.executor.version).toBe(executor);
   calls();
 
   cli("down");

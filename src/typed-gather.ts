@@ -65,13 +65,13 @@ function configOf(selection: SelectedOffice, hours: number) {
         return yield* Result.fail([`tools.ages.${id}: package not selected`]);
       }
     }
-    function runtime(value: typeof tools.mise | typeof tools.sfw | typeof tools.executor) {
+    function runtime(value: typeof tools.mise | typeof tools.sfw) {
       const { pin, track: _, ...rest } = value;
       return pin === undefined ? rest : { ...rest, version: pin };
     }
     const config = {
       ...selection.identity, minimum_release_age: `${hours}h`,
-      tools: { mise: runtime(tools.mise), sfw: runtime(tools.sfw), executor: runtime(tools.executor) },
+      tools: { mise: runtime(tools.mise), sfw: runtime(tools.sfw) },
       plugins: opencode.plugins, secrets,
       packages: selection.packages.map(({ id, input }) => {
         const entry = { name: id, settings: input };

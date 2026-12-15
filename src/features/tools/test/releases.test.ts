@@ -56,16 +56,13 @@ test("the newest release is chosen at the time the clock reads, from the tool's 
   expect(github.asked).toEqual(["releases jdx/mise", "releases jdx/mise", "releases jdx/mise"]);
 });
 
-test("a pin without the release in hand finds it among the newest releases; Executor's is its image's digest", async () => {
+test("a pin without the release in hand finds it among the newest releases", async () => {
   const github = fakeGitHubReleases({
     releases: { "jdx/mise": [githubRelease("v2026.11.12", "2026-11-12T00:00:00Z", { assets: { "mise-v2026.11.12-linux-x64": digest(4) } })] },
-    images: { "usefulsoftwareco/executor-selfhost:2.0.0-beta.50": digest(5) },
   });
   const pin = (...args: Parameters<typeof pinFor>) => pinFor(...args).pipe(Effect.provide(github.layer));
 
   expect(await run(pin("mise", "2026.11.12"))).toEqual({ version: "2026.11.12", digest: digest(4) });
-  expect(await run(pin("executor", "2.0.0-beta.50"))).toEqual({ version: "2.0.0-beta.50", digest: digest(5) });
   expect(await failureOf(pin("mise", "2026.11.9"))).toMatchObject({ message: "jdx/mise has no release 2026.11.9 among its newest hundred" });
-  expect(await failureOf(pin("executor", "2.0.0-beta.51"))).toMatchObject({ message: "usefulsoftwareco/executor-selfhost:2.0.0-beta.51 doesn't exist on ghcr.io" });
-  expect(github.asked).toEqual(["releases jdx/mise", "image usefulsoftwareco/executor-selfhost:2.0.0-beta.50", "releases jdx/mise", "image usefulsoftwareco/executor-selfhost:2.0.0-beta.51"]);
+  expect(github.asked).toEqual(["releases jdx/mise", "releases jdx/mise"]);
 });

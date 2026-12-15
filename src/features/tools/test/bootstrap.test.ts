@@ -43,16 +43,17 @@ function pinOf(version: string, bytes: string) {
   return { version, digest, platforms: { "linux-x64": digest, "linux-arm64": digest, "darwin-x64": digest, "darwin-arm64": digest } };
 }
 
+const put = (file: string, text: string) => {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text, { mode: 0o755 });
+};
+
 /**
  * A machine whose downloads answer the fixture's mise and sfw at `versions`, and whose mise, once
  * there, installs pnpm where `pnpmPath` says. `events` lists downloads and mise installs in order.
  */
 function host({ mise = false, sfwInstalled = false, path = "/usr/bin:/bin", versions = defaultPins } = {}) {
   const events: Array<string> = [];
-  const put = (file: string, text: string) => {
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, text, { mode: 0o755 });
-  };
   if (mise) {
     put(managed(), miseBytes(versions.mise.version));
   }
@@ -92,7 +93,7 @@ function host({ mise = false, sfwInstalled = false, path = "/usr/bin:/bin", vers
 test.skipIf(!supported)("a new office's first install fetches verified mise, then Socket Firewall, then has mise install pnpm from machine.mise.toml behind it", async () => {
   machine('[tools]\npnpm = "12.29.0"\n');
   // office.lock's pins, which each download must match.
-  const pins = { executor: defaultPins.executor, mise: pinOf("2026.11.7", miseBytes("2026.11.7")), sfw: pinOf("1.16.0", sfwBytes("1.16.0")) };
+  const pins = { mise: pinOf("2026.11.7", miseBytes("2026.11.7")), sfw: pinOf("1.16.0", sfwBytes("1.16.0")) };
   await run(writeLock(root, pins));
   const f = host({ versions: pins });
 

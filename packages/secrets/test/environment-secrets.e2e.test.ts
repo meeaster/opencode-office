@@ -26,7 +26,6 @@ function holding(folder: string, text: string): Array<string> {
 test("an env: true entry is set into the server's file, listed and checked; a name the server can't take is refused when packages load; the value is nowhere else", async () => {
   using f = await typedProject();
   const identity = join(f.env.XDG_CONFIG_HOME, "sops/age/keys.txt");
-  Object.assign(f.env, { EXECUTOR_PORT: "1" });
   const trace = join(f.home, "trace.jsonl");
 
   const office = async (status: number, args: Array<string>, stdin?: string) => {

@@ -6,8 +6,6 @@ import type { PlatformError } from "effect/PlatformError";
 
 import manifest from "../package.json";
 import { git } from "./git.ts";
-import { home, xdgCacheHome } from "./lib/env.ts";
-import { sha256 } from "./lib/hash.ts";
 import { OfficeError } from "./office.ts";
 
 /** The full commit `src/build.ts` compiled from, with "+uncommitted" for a tree with changes. Defined only in the executable. */
@@ -112,36 +110,3 @@ export function officeCommand(): string {
   }
   return Bun.main.endsWith("/src/launcher/main.ts") ? Bun.main : toolPath("bin/office");
 }
-
-/**
- * The tool's compose.yaml as a real file, for Docker, which can't read files inside the
- * executable. It is unpacked once per content under ~/.cache/office/, so a build with a different
- * file never reuses a stale one; older folders are removed.
- */
-export const unpackedCompose = Effect.fn("tool.unpackedCompose")(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const exists = (path: string) => fs.exists(path).pipe(Effect.orElseSucceed(() => false));
-  // Decoded keeping a byte-order mark, as readFileSync's "utf8" did: it is the file Docker reads.
-  const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(yield* fs.readFile(toolPath("compose.yaml")));
-  const cache = join((yield* xdgCacheHome) ?? join(yield* home, ".cache"), "office");
-  const dir = join(cache, `compose-${sha256(text).slice(0, 16)}`);
-  const file = join(dir, "compose.yaml");
-
-  if (yield* exists(dir)) {
-    return file;
-  }
-
-  for (const entry of (yield* exists(cache)) ? yield* fs.readDirectory(cache) : []) {
-    if (entry.startsWith("compose-")) {
-      yield* fs.remove(join(cache, entry), { recursive: true, force: true });
-    }
-  }
-
-  // Written beside the final folder and renamed, so an interrupted unpack is never used.
-  const staging = `${dir}.${process.pid}`;
-
-  yield* writeToolFile(join(staging, "compose.yaml"), text);
-  yield* fs.rename(staging, dir);
-
-  return file;
-}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));

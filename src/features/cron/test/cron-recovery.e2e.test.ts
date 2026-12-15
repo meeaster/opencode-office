@@ -5,6 +5,7 @@ import { lifecycleProject } from "../../../../test/e2e/lifecycle-project.fixture
 
 test("down names a changed report without a temp folder; missing core still permits native timer and Compose cleanup", async () => {
   using o = await lifecycleProject();
+  o.write("compose.yaml", "services: {cache: {image: redis}}\n");
   o.pkg("report", "{}");
   o.select(["report"], { options: { cron: {} } });
   o.sync();

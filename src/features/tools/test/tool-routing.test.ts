@@ -24,7 +24,7 @@ import { hostToolsRoot } from "../tools-root.ts";
 import { officeTool } from "../host-tools.ts";
 import { globalConfD, linkName } from "../../mise-integration/machine-files.ts";
 import { grantConsent } from "../../machine/record.ts";
-import { expectOfficeError, failureOf, run as runEffect } from "../../../../test/support/effect.ts";
+import { failureOf, run as runEffect } from "../../../../test/support/effect.ts";
 import { publishUnit, unitPackage, unitProject, writeUnit } from "../../../../test/support/typed-unit.ts";
 import { applyOfficeTools, isOfficeTool, officePlan, officeRegistry, sharedToolsLock } from "../../../../test/support/test-package.ts";
 import { defaultPins, lockSections } from "../../../versions.ts";
@@ -112,7 +112,7 @@ function requires(name: string, tool: string, minimum: string, bin: string): voi
 }
 
 const pins = {
-  mise: { pin: defaultPins.mise.version }, executor: { pin: defaultPins.executor.version }, sfw: { pin: defaultPins.sfw.version },
+  mise: { pin: defaultPins.mise.version }, sfw: { pin: defaultPins.sfw.version },
 };
 
 function select(...packages: Array<string>) {

@@ -5,11 +5,11 @@ import { project } from "../publication/project.fixture.ts";
 
 test("the declaration owns its description, required edges and optional module paths", async () => {
   using p = project();
-  p.demo("", 'requires: ["tools"], integrations: { executor: "./adapters/apps.ts" }');
+  p.demo("", 'requires: ["tools"], integrations: { bridge: "./adapters/apps.ts" }');
   p.write("packages/local/demo/adapters/apps.ts", 'throw new Error("unselected provider");');
   const { selection, gather } = await run(p.gather);
   expect(selection.packages.at(-1)?.metadata).toEqual({
-    id: "demo", description: "Example", requires: ["tools"], integrations: { executor: "./adapters/apps.ts" },
+    id: "demo", description: "Example", requires: ["tools"], integrations: { bridge: "./adapters/apps.ts" },
   });
   expect(gather.packages.at(-1)?.active).toEqual([]);
 });
@@ -34,7 +34,7 @@ for (const [metadata, error] of [
 
 test("a linked adapter cannot load outside the declaring package, even for an inactive provider", async () => {
   using p = project();
-  p.demo("", 'integrations: { executor: "./adapter.ts" }');
+  p.demo("", 'integrations: { bridge: "./adapter.ts" }');
   p.write("packages/local/other.ts", 'throw new Error("outside adapter loaded");');
   symlinkSync("../other.ts", p.path("packages/local/demo/adapter.ts"));
   expectOfficeError(await failureOf(p.gather), "demo: ./adapter.ts must be a file inside");

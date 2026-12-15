@@ -103,11 +103,11 @@ test("verbose plain output prints every subprocess line as it comes", async () =
   await run(Effect.gen(function* () {
     const stage = yield* reporter.stage("Services", { key: "services" });
 
-    yield* stage.output("Container office-t-executor-1 Started");
+    yield* stage.output("Container office-t-bridge-1 Started");
     yield* Effect.flatMap(stage.part("references/a", "cloning"), part => part.output("Receiving objects: 100%"));
   }));
 
-  expect(out).toEqual(["services: | Container office-t-executor-1 Started", "services: cloning references/a", "services: | references/a: Receiving objects: 100%"]);
+  expect(out).toEqual(["services: | Container office-t-bridge-1 Started", "services: cloning references/a", "services: | references/a: Receiving objects: 100%"]);
 });
 
 test("the plain renderer never prompts, and a stop or an interruption goes to stderr", async () => {

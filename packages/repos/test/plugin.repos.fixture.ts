@@ -40,7 +40,6 @@ const touching = (lines: Array<string>, folder: string) => lines.filter(line => 
 /** An office selecting repos with `entries`, beside a reference; every Git command is logged with its folder. */
 export async function office(name: string) {
   const f = await typedProject({ withInstaller: name === "checkouts" });
-  Object.assign(f.env, { EXECUTOR_PORT: "1" });
   if (name === "checkouts") {
     f.write("package.json", f.read("package.json").replace(/#[a-f0-9]{40}/, "#main"));
     f.cli(0, "install", "--resolve");

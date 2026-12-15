@@ -94,7 +94,7 @@ const office = () => run(loadOffice(dir, Schema.decodeUnknownSync(OfficeConfig)(
 const stage = () => mkdtempSync(file("stage-"));
 
 test("real independent copies retain runtime assets and modes; a receipt detects changed or extra files", async () => {
-  const assets = ["gui/dist/panel.cjs", "executor-app/package.json", "app/src/main.rs", "scripts/job.sh", "skills/a/SKILL.md", "seed/.hidden"];
+  const assets = ["gui/dist/panel.cjs", "widget/package.json", "app/src/main.rs", "scripts/job.sh", "skills/a/SKILL.md", "seed/.hidden"];
   const omitted = ["test/unit.ts", "gui/src/index.ts", "app/target/output", "node_modules/peer/x", "temp.ignored", ".source.json"];
   for (const path of [...assets, ...omitted]) {
     write(`packages/example/${path}`);
